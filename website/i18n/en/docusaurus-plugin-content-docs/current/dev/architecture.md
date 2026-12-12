@@ -103,6 +103,15 @@ Projects reference material identities. Material storage holds the bytes, and ea
 
 `lib/generation/` persists and schedules tasks. The generation worker limits image, video, and audio concurrency per provider. Text tasks share a process-wide limit of 16 in flight. The worker claims up to four text tasks per cycle, leaving the rest queued and cancellable. Each text task records the provider selected at execution time. Local rendering has a dedicated serial lane. Project state updates when a task reaches a terminal state.
 
+Web uses the project endpoints `POST generation/estimate` and `POST generation/submit`. The corresponding MCP tools are `estimate_generation` and `submit_generation`. Both accept the same request. Set `action` to `asset`, `storyboard`, or `video` and choose a `scope`.
+
+- For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`.
+- For `export`, pass `action: video` and a `timeline_id`. The server lists `gaps` per clip and counts each shot once for estimation and submission.
+
+The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote. When a video moves to another duration tier, the creator confirms the requested seconds in `confirmed_request_durations`.
+
+Submission immediately returns `generation_batch.batch_id` and a receipt for each target in `members[].receipt`. Both `submitted` and `existing` include a task row. If a queued or running task for the same target has different inputs, `conflict` indicates that no new task was submitted. The existing task ID is in `problem.params.task_id`. Once the task finishes, the creator can regenerate the output.
+
 Clients can use `GET /api/v1/tasks/active` to read queued and running tasks. The optional `project_name` query parameter limits the snapshot to one project. `GET /api/v1/projects/{project_name}/tasks/active` provides the same project snapshot. The response contains `items` and `truncated`. When more than 5,000 visible tasks are active, the snapshot returns 5,000 rows and sets `truncated` to `true`. The recent task list remains paginated by update time.
 
 `POST /api/v1/tasks/lookup` takes a `task_ids` string array and an optional `project_name`. Each ID is processed once, and requests with more than 200 distinct IDs return HTTP 400. The `items` field follows the visibility and localization rules of the single-task endpoint. `missing_ids` contains IDs that do not exist or are outside the lookup scope. Task rows report `updated_at` in UTC ISO 8601 with microsecond precision. Retrying a download moves the task back to running with a strictly later timestamp than the failed row. See [ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md).

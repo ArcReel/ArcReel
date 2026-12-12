@@ -16,7 +16,6 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest, make_display_names
 from tests.fakes import (
     fake_reference_request_projector,
-    use_active_tasks_lookup,
     use_generation_queue,
     use_project_manager,
     use_reference_projection,
@@ -30,20 +29,6 @@ def _list_tasks(client: TestClient) -> list[dict[str, Any]]:
 
 def _get_task(client: TestClient, task_id: str) -> dict[str, Any] | None:
     return asyncio.run(client.queue.get_task(task_id))
-
-
-def _enqueue_active_unit_task(client: TestClient, unit_id: str) -> dict[str, Any]:
-    return asyncio.run(
-        client.queue.enqueue_task(
-            project_name="demo",
-            task_type="reference_video",
-            media_type="video",
-            resource_id=unit_id,
-            script_file="scripts/episode_1.json",
-            payload={"script_file": "scripts/episode_1.json", "reference_request_options": {}},
-            user_id="u1",
-        )
-    )
 
 
 @pytest.fixture
@@ -618,7 +603,6 @@ def _patch_batch_admission(
     durations: list[int],
     quote_amount: float | None = None,
     fail_enqueue_after: int | None = None,
-    ignore_active_tasks: bool = False,
 ) -> None:
     """配置参考生视频批量的投影与报价边界；入队与在途任务默认走真实 SQLite 队列。"""
 
@@ -639,13 +623,6 @@ def _patch_batch_admission(
 
     use_reference_projection(monkeypatch, _projection_with_durations(durations))
     monkeypatch.setattr(admission_mod, "quote_video_request", _quote)
-    if ignore_active_tasks:
-
-        async def _empty_active(**_kwargs):
-            return []
-
-        use_active_tasks_lookup(monkeypatch, _empty_active)
-
     if fail_enqueue_after is not None:
         real_enqueue = queue_client_mod.enqueue_task_only
         calls = 0
@@ -747,29 +724,6 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
     assert body["enqueue_failures"] == []
 
 
-def test_generate_batch_creates_zero_tasks_when_one_unit_is_blocked(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """一个单元有问题即整批不成立，另一个单元如实报告是被谁扣下的。"""
-
-    first = _seed_unit(reference_videos_client)
-    second = _seed_second_unit(reference_videos_client)
-    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-    _enqueue_active_unit_task(reference_videos_client, second)
-    before = _list_tasks(reference_videos_client)
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert body["task_ids"] == []
-    assert _list_tasks(reference_videos_client) == before
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes[second] == ["generation_active_task_conflict"]
-    assert codes[first] == ["generation_batch_admission_withheld"]
-
-
 def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_consent(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -777,12 +731,11 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
     second = _seed_second_unit(reference_videos_client)
     _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
 
-    pending = reference_videos_client.post(BATCH_ENDPOINT, json={})
+    pending = reference_videos_client.post(PREVIEW_ENDPOINT, json={})
 
     assert pending.status_code == 200, pending.text
     body = pending.json()
     assert body["decision"] == "confirmation_required"
-    assert body["task_ids"] == []
     assert _list_tasks(reference_videos_client) == []
     tiers = body["confirmation"]["tiers"]
     assert len(tiers) == 1
@@ -869,8 +822,8 @@ def test_generate_batch_repeating_an_admitted_request_reports_dedup(
 ) -> None:
     """重复提交不产生第二批任务：真实 SQLite 队列去重命中即如实报告。"""
 
-    _seed_unit(reference_videos_client)
-    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], ignore_active_tasks=True)
+    uid = _seed_unit(reference_videos_client)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     first = reference_videos_client.post(BATCH_ENDPOINT, json={})
     second = reference_videos_client.post(BATCH_ENDPOINT, json={})
@@ -878,6 +831,10 @@ def test_generate_batch_repeating_an_admitted_request_reports_dedup(
     assert first.json()["deduped"] is False
     assert second.json()["deduped"] is True
     assert first.json()["task_ids"] == second.json()["task_ids"]
+    url = f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}"
+    assert reference_videos_client.patch(url, json={"prompt": "镜头1：@张三 关门"}).is_success
+    changed = reference_videos_client.post(BATCH_ENDPOINT, json={}).json()
+    assert changed["generation_batch"]["members"][0]["receipt"] == "conflict"
     assert len(_list_tasks(reference_videos_client)) == 1
 
 

@@ -21,12 +21,13 @@ from lib.generation.generation_batch import (
 )
 from lib.generation.generation_queue import (
     TASK_WORKER_LEASE_TTL_SEC,
+    ActiveTaskRequestConflict,
     GenerationQueue,
     cleanup_fresh_generation_batch,
     get_generation_queue,
     read_queue_poll_interval,
 )
-from lib.generation.generation_result import GenerationAction, GenerationProblem
+from lib.generation.generation_result import GenerationAction, GenerationProblem, enqueue_problem
 from lib.i18n import _ as translate_default
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
@@ -209,7 +210,8 @@ async def enqueue_task_only(
 ) -> dict[str, Any]:
     queue = queue or get_generation_queue()
 
-    if not await queue.is_worker_online(name=lease_name):
+    # 持久批次无需等待 Worker 上线；同步等待的调用仍检查租约。
+    if batch_id is None and not await queue.is_worker_online(name=lease_name):
         raise WorkerOfflineError("queue worker is offline")
 
     raw_resource_type = (payload or {}).get("resource_type")
@@ -531,6 +533,26 @@ async def _enqueue_sequentially(
                 ),
                 queue=queue,
             )
+        except ActiveTaskRequestConflict as exc:
+            non_busy_error = True
+            code = "generation_active_task_conflict"
+            problem = GenerationProblem(
+                code=code,
+                detail=translate_default(code),
+                action=GenerationAction.WAIT_FOR_TASK,
+                params={"task_id": exc.existing_task_id},
+            )
+            failures.append(
+                BatchTaskResult(
+                    resource_id=spec.unit_id or spec.resource_id,
+                    task_id="",
+                    status="failed",
+                    error=problem.detail,
+                    enqueue_problem=problem,
+                )
+            )
+            failed_resource_ids.add(spec.resource_id)
+            continue
         except AssetResourceBusy as exc:
             busy_error = busy_error or exc
             detail = translate_default(exc.key)
@@ -625,7 +647,9 @@ async def save_generation_batch_enqueue_problems(
     user_id: str,
 ) -> None:
     enqueue_problems = {
-        failure.resource_id: failure.enqueue_problem for failure in failures if failure.enqueue_problem is not None
+        failure.resource_id: failure.enqueue_problem or enqueue_problem(None, interrupted=True)
+        for failure in failures
+        if failure.enqueue_problem is not None or failure.enqueue_interrupted
     }
     if enqueue_problems:
         await queue.save_generation_batch_snapshot(

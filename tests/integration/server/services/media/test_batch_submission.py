@@ -244,17 +244,13 @@ async def test_batch_query_and_cancellation_read_the_durable_queue(db_factory, t
     cancelled = await cancel_generation_batch(request, scope, caller, services)
 
     assert read.value is not None
-    assert [member.model_dump(mode="json") for member in read.value.members] == [
-        {
-            "unit_id": "E1S01",
-            "task_id": enqueued["task_id"],
-            "task_type": "storyboard",
-            "status": "queued",
-            "deduped": False,
-            "problem": None,
-            "admission": {},
-        }
-    ]
+    (member,) = read.value.members
+    assert (member.unit_id, member.task_id, member.status, member.receipt) == (
+        "E1S01",
+        enqueued["task_id"],
+        "queued",
+        "submitted",
+    )
     assert read.value.done is False
     assert cancelled.value is not None
     assert cancelled.value.model_dump(mode="json") == {

@@ -1,0 +1,304 @@
+"""按稳定目标预检或提交。只有提交会创建批次，两个入口各自重新读取项目。"""
+
+import asyncio
+from dataclasses import replace
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+
+from lib.catalog.errors import ModelNotInCatalogError
+from lib.config.resolver import ImageBucketCapabilityError
+from lib.edit_timeline.errors import EditTimelineError, edit_timeline_message
+from lib.edit_timeline.service import EditTimelineService
+from lib.generation.generation_result import (
+    GenerationAction,
+    GenerationBatchResult,
+    GenerationProblem,
+    GenerationResultBuilder,
+    GenerationSelectionMode,
+)
+from lib.project.project_manager import find_episode
+from lib.video_runtime.image_resolution import ImageRuntime
+from server.services.admission.asset_sheet_batch import (
+    DERIVATIVE_OWNER_SHEET_MISSING,
+    AssetBatchEpisodeNotFound,
+    AssetSheetBatchPlan,
+    AssetSheetScope,
+    load_asset_sheet_batch_plan,
+)
+from server.services.admission.cost_estimation import ImageLane, estimate_image_batch_cost
+from server.services.admission.image_references import i2i_external_image_supply_problem
+from server.services.admission.storyboard_batch import (
+    StoryboardBatchEpisodeNotFound,
+    StoryboardBatchRouteMismatch,
+    StoryboardImageBatchPlan,
+    load_storyboard_image_batch_plan,
+)
+from server.services.media.batch_submission import GenerationToolValue, submit_media_generation
+from server.services.media.videos import (
+    AllTarget,
+    GenerateVideosRequest,
+    SelectedTarget,
+    preview_video_generation,
+    submit_video_generation,
+)
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
+from server.services.tasks.formal_image_commit import get_aspect_ratio
+
+
+class GenerationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scope: Literal["single", "batch", "export"]
+    action: Literal["storyboard", "asset", "video"]
+    episode_id: int | None = Field(default=None, ge=1)
+    unit_ids: list[str] | None = Field(
+        default=None, min_length=1, description="镜头 ID 或设定图 ID（如 character/小林）"
+    )
+    timeline_id: str | None = Field(default=None, min_length=1)
+    force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
+    confirmed_request_durations: dict[str, PositiveInt] | None = None
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> Self:
+        ids = self.unit_ids or []
+        if any(not key.strip() for key in ids):
+            raise ValueError("empty unit ID")
+        if self.scope == "single" and len(ids) != 1:
+            raise ValueError("single requires exactly one unit ID")
+        if self.scope == "export":
+            if self.action != "video" or not self.timeline_id or ids or self.force or self.episode_id is not None:
+                raise ValueError("export requires a timeline and fills its missing videos")
+        elif self.timeline_id or (not self.episode_id and self.action != "asset"):
+            raise ValueError("select an episode for storyboard or video generation")
+        if self.force and not ids:
+            raise ValueError("force requires explicit unit IDs")
+        if self.action != "video" and self.confirmed_request_durations is not None:
+            raise ValueError("duration applies only to video")
+        return self
+
+
+async def _images(
+    args: GenerationRequest,
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+    *,
+    preview: bool,
+) -> ToolOutcome[GenerationToolValue]:
+    plan: StoryboardImageBatchPlan | AssetSheetBatchPlan
+    lanes: dict[str, ImageLane]
+    if args.action == "asset":
+        project, plan = await load_asset_sheet_batch_plan(
+            services.projects,
+            services.queue,
+            project_name=scope.project_name,
+            user_id=caller.user_id,
+            scope=AssetSheetScope(episode_id=args.episode_id, unit_ids=tuple(args.unit_ids or ()), force=args.force),
+        )
+        lanes = {key: "i2i" if plan.units[key].image_to_image else "t2i" for key in plan.target_ids}
+        dependencies = plan.dependencies
+    else:
+        assert args.episode_id is not None
+        loaded, plan = await load_storyboard_image_batch_plan(
+            services.projects,
+            services.queue,
+            project_name=scope.project_name,
+            episode_id=args.episode_id,
+            user_id=caller.user_id,
+            unit_ids=args.unit_ids,
+            force=args.force,
+        )
+        project = loaded.project
+        lanes = dict(plan.lanes)
+        dependencies = None
+    problems: dict[ImageLane, GenerationProblem] = {}
+    for lane in set(lanes.values()):
+        try:
+            await ImageRuntime(services.capabilities).read_bucket(project, lane)
+        except (ImageBucketCapabilityError, ModelNotInCatalogError) as exc:
+            problems[lane] = GenerationProblem(
+                code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
+            )
+        except ValueError:
+            problems[lane] = GenerationProblem(
+                code="image_default_model_not_set",
+                detail="请选择可用的图片模型",
+                action=GenerationAction.CONFIGURE_PROVIDER,
+            )
+        else:
+            if lane == "i2i" and (problem := await i2i_external_image_supply_problem(project)):
+                problems[lane] = problem
+    if problems:
+        builder = GenerationResultBuilder.from_preflight(plan.preflight)
+        accepted = []
+        for target in plan.targets:
+            key = target.unit_id
+            issue = problems.get(lanes[key])
+            if not issue and dependencies and dependencies.get(key) in builder.recorded_ids:
+                issue = GenerationProblem(
+                    code=DERIVATIVE_OWNER_SHEET_MISSING,
+                    params={"name": dependencies[key].split("/", 1)[-1]},
+                    detail="请先生成基础造型",
+                    action=GenerationAction.GENERATE_DEPENDENCY,
+                )
+            if issue:
+                builder.block(key, problem=issue)
+            else:
+                accepted.append(target)
+        plan = replace(plan, targets=tuple(accepted), preflight=builder.build())
+    if not preview:
+        submitted = await submit_media_generation(
+            scope=scope,
+            caller=caller,
+            services=services,
+            operation=plan.preflight.operation,
+            preflight=plan.preflight,
+            pending_ids=plan.target_ids,
+            specs=plan.task_specs(source=caller.source),
+            states=dict(plan.states),
+            dependencies=dependencies,
+        )
+        return ToolOutcome(value=submitted.batch)
+    cost = await estimate_image_batch_cost(
+        project,
+        [lanes[key] for key in plan.new_task_ids],
+        aspect_ratio=get_aspect_ratio(project, "characters" if args.action == "asset" else "storyboards"),
+        resolver=services.capabilities,
+        session_factory=services.sessions,
+    )
+    return ToolOutcome(
+        value={
+            "targets": [{"unit_id": key} for key in plan.new_task_ids],
+            "skipped": [
+                *({"unit_id": key, "reason": "generating"} for key in plan.target_ids if key in plan.generating),
+                *({"unit_id": row.unit_id, "reason": "reuse"} for row in plan.preflight.skipped),
+                *({"unit_id": row.unit_id, "reason": row.problem.code} for row in plan.preflight.items if row.problem),
+            ],
+            **cost.to_payload(),
+        }
+    )
+
+
+async def _empty_batch(
+    scope: ProjectScope, caller: CallerContext, services: Services, preflight: GenerationBatchResult | None = None
+) -> ToolOutcome[GenerationToolValue]:
+    result = preflight or GenerationResultBuilder("generate_videos", GenerationSelectionMode.MISSING_ONLY).build()
+    submitted = await submit_media_generation(
+        scope=scope,
+        caller=caller,
+        services=services,
+        operation=result.operation,
+        preflight=result,
+        pending_ids=[],
+        specs=[],
+    )
+    return ToolOutcome(value=submitted.batch)
+
+
+async def _videos(
+    args: GenerationRequest,
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+    *,
+    preview: bool,
+) -> ToolOutcome[GenerationToolValue]:
+    episode = args.episode_id
+    ids = args.unit_ids
+    gaps = []
+    if args.timeline_id:
+        view = await EditTimelineService(services.projects).read(scope.project_name, args.timeline_id)
+        episode = view.timeline.episode
+        gaps = [
+            {"clip_id": clip.id, "unit_id": clip.unit_id, "reason": clip.status}
+            for clip in view.clips
+            if clip.status != "ready"
+        ]
+        ids = list(dict.fromkeys(row["unit_id"] for row in gaps if row["reason"] == "video_missing"))
+        if not ids:
+            if not preview:
+                return await _empty_batch(scope, caller, services)
+            return ToolOutcome(
+                value={"gaps": gaps, "targets": [], "skipped": [], "estimated_cost": None, "unpriced_count": 0}
+            )
+    assert episode is not None
+    project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
+    entry = find_episode(project, episode)
+    if not entry or not entry.get("script_file"):
+        raise StoryboardBatchEpisodeNotFound(episode)
+    request = GenerateVideosRequest(
+        script=entry["script_file"].removeprefix("scripts/"),
+        target=SelectedTarget(scope="selected", ids=list(dict.fromkeys(ids))) if ids else AllTarget(scope="all"),
+        force=args.force,
+        confirmed_request_durations=args.confirmed_request_durations,
+    )
+    if not preview:
+        outcome = await submit_video_generation(ToolRequest(request), scope, caller, services)
+        if isinstance(outcome.value, dict) and "generation_result" in outcome.value:
+            return await _empty_batch(scope, caller, services, outcome.value["generation_result"])
+        return outcome
+    result = await preview_video_generation(ToolRequest(request), scope, caller, services)
+    if not isinstance(result.value, dict):
+        return result
+    sheet = result.value["video_quote"]
+    return ToolOutcome(
+        value={
+            "targets": [{"unit_id": row["unit_id"]} for row in sheet["units"] if row["outcome"] == "generate"],
+            "skipped": [
+                {"unit_id": row["unit_id"], "reason": row["problems"][0]["code"] if row["problems"] else "reuse"}
+                for row in sheet["units"]
+                if row["outcome"] != "generate"
+            ],
+            "estimated_cost": sheet["estimated_total"] or None,
+            "unpriced_count": sheet["unpriced_count"],
+            "confirmed_request_durations": sheet["confirmed_request_durations"],
+            "gaps": gaps,
+        }
+    )
+
+
+async def _run(
+    request: ToolRequest[GenerationRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+    *,
+    preview: bool,
+) -> ToolOutcome[GenerationToolValue]:
+    args = request.value
+    try:
+        handle = _videos if args.action == "video" else _images
+        return await handle(args, scope, caller, services, preview=preview)
+    except StoryboardBatchEpisodeNotFound, AssetBatchEpisodeNotFound:
+        problem = ToolProblem("episode_not_found", "episode_not_found", params={"episode": args.episode_id})
+    except StoryboardBatchRouteMismatch:
+        problem = ToolProblem("video_route_is_reference_video", "video_route_is_reference_video")
+    except FileNotFoundError:
+        problem = ToolProblem("project_not_found", "project_not_found", params={"name": scope.project_name})
+    except EditTimelineError as exc:
+        key, params = edit_timeline_message(exc.code, exc.params) or ("edit_timeline_invalid", {})
+        problem = ToolProblem(key, str(exc), params=params)
+    except ValueError:
+        problem = ToolProblem(
+            "storyboard_batch_script_invalid", "storyboard_batch_script_invalid", params={"episode": args.episode_id}
+        )
+    return ToolOutcome(problem=problem)
+
+
+async def estimate_generation(
+    request: ToolRequest[GenerationRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[GenerationToolValue]:
+    return await _run(request, scope, caller, services, preview=True)
+
+
+async def submit_generation(
+    request: ToolRequest[GenerationRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[GenerationToolValue]:
+    return await _run(request, scope, caller, services, preview=False)

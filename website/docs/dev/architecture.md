@@ -103,6 +103,15 @@ flowchart TB
 
 `lib/generation/` 负责持久化生成任务并调度执行。生成 Worker 按供应商分别限制图像、视频和音频并发。文本任务共享进程级额度，最多同时执行 16 条，每轮最多认领 4 条，其余任务保持排队并可取消。任务行在执行时记录实际解析的文本供应商。本地渲染独占一条串行车道。任务进入终态后会驱动项目状态同步更新。
 
+Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。两端共用请求结构。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
+
+- 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。
+- 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
+
+估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。视频跨档时，创作者确认的是 `confirmed_request_durations` 中的申请秒数。
+
+提交后立即返回 `generation_batch.batch_id` 和逐目标回执 `members[].receipt`。新建（`submitted`）和复用在途任务（`existing`）都附带任务行。同一目标有不同输入的在途任务时，`conflict` 表示本次未提交，`problem.params.task_id` 指向已有任务。任务结束后可以主动重做。
+
 客户端可通过 `GET /api/v1/tasks/active` 获取正在排队或执行的任务。传入可选查询参数 `project_name` 可限定项目，也可使用 `GET /api/v1/projects/{project_name}/tasks/active`。响应包含 `items` 和 `truncated`。可见的活跃任务超过 5000 条时，返回 5000 条且将 `truncated` 设为 `true`。最近任务列表继续按更新时间分页。
 
 `POST /api/v1/tasks/lookup` 接收 `task_ids` 字符串数组和可选的 `project_name`。同一 ID 只处理一次，超过 200 个不同 ID 时返回 HTTP 400。响应中的 `items` 使用单条任务详情的可见范围及本地化规则，`missing_ids` 包含不存在或超出查询范围的 ID。任务行的 `updated_at` 使用带微秒的 UTC ISO 8601 时间，重试下载回到执行中时，时间严格晚于失败行。参见 [ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md)。

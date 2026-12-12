@@ -14,7 +14,6 @@ from enum import StrEnum
 from lib.db import async_session_factory
 from lib.generation.batch_admission import (
     DURATION_CONFIRMATION_CODE,
-    REFERENCE_OVERFLOW_CODE,
     BatchAdmission,
     UnitAdmissionTicket,
 )
@@ -96,12 +95,10 @@ class VideoQuoteSheet:
 
     @property
     def submittable(self) -> bool:
-        """带上确认档位正式提交时整批能入队。"""
+        """确认档位后可提交合格目标，或全部复用。"""
 
-        blocked = [unit for unit in self.units if unit.outcome is VideoQuoteOutcome.BLOCKED]
-        return not blocked or (
-            any(unit.outcome is VideoQuoteOutcome.GENERATE for unit in self.units)
-            and all(all(problem.code == REFERENCE_OVERFLOW_CODE for problem in unit.problems) for unit in blocked)
+        return any(unit.outcome is VideoQuoteOutcome.GENERATE for unit in self.units) or not any(
+            unit.outcome is VideoQuoteOutcome.BLOCKED for unit in self.units
         )
 
     @property

@@ -156,6 +156,7 @@ async def submit_asset_sheet_batch_route(project_name: str, request: AssetSheetB
     )
     task_by_unit = {task.unit_id: task for task in enqueued if task.unit_id is not None}
     return {
+        "generation_batch": batch,
         "batch_id": batch.batch_id,
         "members": [
             {

@@ -16,6 +16,7 @@ from server.services.media.batch_submission import (
     generation_structured,
     generation_summary,
 )
+from server.services.media.generation import GenerationRequest, estimate_generation, submit_generation
 from server.services.media.image_edits import EditImagesRequest, edit_images
 from server.services.media.narration_audio import GenerateNarrationAudioRequest, generate_narration_audio
 from server.services.media.storyboards import (
@@ -125,7 +126,7 @@ SUBMIT_VIDEO_GENERATION = generation_tool(
     name="submit_video_generation",
     description=(
         "提交分镜图生视频或参考生视频批次，默认复用已有可用成片。仅查询报价用 preview_video_generation。"
-        "需跨档时长确认或有阻断项时零任务入队，确认后带上原样 confirmed_request_durations 正式提交。"
+        "受阻的镜头单独报告。跨档时长确认后带上 confirmed_request_durations 提交对应镜头。"
     ),
     request_model=GenerateVideosRequest,
     handler=submit_video_generation,
@@ -145,7 +146,27 @@ MANAGE_END_FRAME = ToolDeclaration(
     summary=manage_end_frame_summary,
 )
 
+ESTIMATE_GENERATION = ToolDeclaration(
+    name="estimate_generation",
+    risk=ToolRisk.READ_ONLY,
+    migration=BLOCKED,
+    description="只读估算单项、批量或时间线缺失视频。返回可执行目标、跳过原因、分币种金额和未知数量。不会提交任务。",
+    request_model=GenerationRequest,
+    domain_key="generation_estimate",
+    handler=estimate_generation,
+    projection=generation_structured,
+)
+
+SUBMIT_GENERATION = generation_tool(
+    name="submit_generation",
+    description="按当前输入提交设定图、分镜图、视频或时间线补片。按目标返回任务和提交回执。force 只用于点名重做。",
+    request_model=GenerationRequest,
+    handler=submit_generation,
+)
+
 MEDIA_GENERATION_TOOLS = (
+    ESTIMATE_GENERATION,
+    SUBMIT_GENERATION,
     GET_ASSET_SHEET_STATUS,
     GENERATE_ASSETS,
     GENERATE_STORYBOARDS,

@@ -1,10 +1,10 @@
 import asyncio
+from contextlib import asynccontextmanager
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.control_plane import ProviderAssetDetail
@@ -13,6 +13,7 @@ from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.user import User
 from lib.db.repositories.asset_library_repo import AssetLibraryRepository
 from lib.db.repositories.task_repo import TaskRepository
+from lib.generation import asset_admission
 from lib.generation.asset_admission import AssetResourceBusy, AssetTarget, require_asset_idle
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import batch_enqueue_and_wait
@@ -140,6 +141,24 @@ async def test_cross_user_asset_occupancy(asset_project, db_factory, kind, resou
                 await require_asset_idle(session, "demo", target)
 
 
+def _hold_first_asset_lock_until_contended(monkeypatch):
+    """批次提交先写请求，再持资产锁写任务。只在真正取得资产锁后放行竞争方。"""
+    locked = asyncio.Event()
+    contended = observe_file_lock_contention(monkeypatch)
+    acquire = asset_admission.admission_file_lock
+
+    @asynccontextmanager
+    async def hold(*key):
+        async with acquire(*key):
+            if not locked.is_set():
+                locked.set()
+                await asyncio.wait_for(contended.wait(), 10)
+            yield
+
+    monkeypatch.setattr(asset_admission, "admission_file_lock", hold)
+    return locked
+
+
 @pytest.mark.parametrize(
     ("first", "second", "statuses"),
     [
@@ -151,19 +170,9 @@ async def test_cross_user_asset_occupancy(asset_project, db_factory, kind, resou
 async def test_asset_admission_contention(asset_project, file_db_factory, monkeypatch, first, second, statuses):
     asset_project.add_project_scene("demo", "Harbor", "a port")
     use_project_manager(monkeypatch, asset_project)
-    committing = asyncio.Event()
-    contention = observe_file_lock_contention(monkeypatch)
-
-    class PausedCommitSession(AsyncSession):
-        async def commit(self):
-            if not committing.is_set():
-                committing.set()
-                await asyncio.wait_for(contention.wait(), 15)
-            await super().commit()
-
-    factory = async_sessionmaker(file_db_factory.kw["bind"], class_=PausedCommitSession, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    queue = GenerationQueue(session_factory=factory, project_manager=asset_project)
+    locked = _hold_first_asset_lock_until_contended(monkeypatch)
+    bind_session_factory(monkeypatch, file_db_factory)
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     monkeypatch.setattr(generate, "get_generation_queue", lambda: queue)
     app = FastAPI()
     register_error_handlers(app)
@@ -196,7 +205,7 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
 
         async with asyncio.TaskGroup() as group:
             initial = group.create_task(submit(first))
-            await asyncio.wait_for(committing.wait(), 15)
+            await asyncio.wait_for(locked.wait(), 15)
             contender = group.create_task(submit(second))
         assert (initial.result(), contender.result()) == statuses
         exported = (await http.get("/api/v1/assets")).json()["items"]
@@ -278,9 +287,6 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
 
     reading_inputs = asyncio.Event()
     release_apply = asyncio.Event()
-    committing = asyncio.Event()
-    release_enqueue = asyncio.Event()
-    contended = observe_file_lock_contention(monkeypatch)
     ensure_global_image = global_library.ensure_global_image
 
     async def hold_library_image(data_root, path, *, session_factory=None):
@@ -291,14 +297,7 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
 
     monkeypatch.setattr(global_library, "ensure_global_image", hold_library_image)
 
-    class PausedCommitSession(AsyncSession):
-        async def commit(self):
-            committing.set()
-            await asyncio.wait_for(release_enqueue.wait(), 10)
-            await super().commit()
-
-    factory = async_sessionmaker(file_db_factory.kw["bind"], class_=PausedCommitSession, expire_on_commit=False)
-    queue = GenerationQueue(session_factory=factory, project_manager=asset_project)
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     monkeypatch.setattr(generate, "get_generation_queue", lambda: queue)
     project_dir = asset_project.get_project_path("demo")
     sheet = project_dir / "characters" / "Archer.png"
@@ -351,13 +350,10 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
             await session.commit()
         original_links = await _project_links(file_db_factory)
         assert len(original_links) == 1
+        locked = _hold_first_asset_lock_until_contended(monkeypatch)
         queued = group.create_task(apply_client.post("/api/v1/projects/demo/generate/character/Archer"))
-        await asyncio.wait_for(committing.wait(), 10)
+        await asyncio.wait_for(locked.wait(), 10)
         release_apply.set()
-        try:
-            await asyncio.wait_for(contended.wait(), 5)
-        finally:
-            release_enqueue.set()
 
     enqueue_response = queued.result()
     assert enqueue_response.status_code == 200, enqueue_response.text

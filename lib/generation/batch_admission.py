@@ -275,9 +275,13 @@ class BatchAdmission:
         self.record_blocked_units(builder, states=states)
 
     def record_blocked_units(
-        self, builder: GenerationResultBuilder, *, states: Mapping[str, GenerationTargetState] | None = None
+        self,
+        builder: GenerationResultBuilder,
+        *,
+        states: Mapping[str, GenerationTargetState] | None = None,
+        partial: bool = False,
     ) -> None:
-        for ticket in self.refused_tickets if self.admitted else self.tickets:
+        for ticket in self.refused_tickets if partial or self.admitted else self.tickets:
             withheld = self.withheld_problem_for(ticket)
             problem = ticket.problems[0] if ticket.problems else withheld
             if problem is None:

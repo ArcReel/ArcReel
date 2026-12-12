@@ -1,4 +1,4 @@
-"""generate_videos 的整批准入：全有或全无、逐单元结论与按调用方隔离的在途任务。"""
+"""视频准入、逐目标提交和调用方隔离。"""
 
 from typing import Any
 from unittest.mock import AsyncMock
@@ -12,7 +12,6 @@ from tests.fakes import use_reference_projection
 from tests.integration.server.agent_tool_support import (
     ToolHarness,
     fake_reference_projection,
-    read_generation_result,
     reference_video_script,
     run_generate_videos,
     use_reference_route,
@@ -38,10 +37,10 @@ def _admission_codes(out: ToolOutcome[Any]) -> dict[str, list[str]]:
     }
 
 
-async def test_generate_videos_episode_scope_batch_is_all_or_nothing_when_a_unit_is_occupied(
+async def test_video_batch_submits_free_targets_while_reporting_occupied_targets(
     idle_fake_ctx: ToolHarness, concurrent_session_factory
 ) -> None:
-    """在途任务冲突拦下整批：一个都不入队，其余 unit 报告自己是被谁扣下的。"""
+    """只在当前用户内去重，输入冲突不阻止其他目标。"""
     fake_ctx = idle_fake_ctx
     fake_ctx.pm.script_payload["segments"] = [
         {"segment_id": "E1S01", "novel_text": "第一段旁白。", "video_prompt": "第一镜"},
@@ -60,7 +59,7 @@ async def test_generate_videos_episode_scope_batch_is_all_or_nothing_when_a_unit
         await session.commit()
     from dataclasses import replace
 
-    fake_ctx.caller = replace(fake_ctx.caller, user_id="tenant-user")
+    fake_ctx.caller = replace(fake_ctx.caller, user_id="tenant-user", batch_waiter=None)
     other_user = await fake_ctx.queue.enqueue_task(
         project_name="demo",
         task_type="video",
@@ -94,11 +93,7 @@ async def test_generate_videos_episode_scope_batch_is_all_or_nothing_when_a_unit
     assert other_task["user_id"] == "default"
     assert occupied_task is not None
     assert occupied_task["user_id"] == "tenant-user"
-    result = read_generation_result(out)
-    assert sorted(result.blocked) == ["E1S01", "E1S02"]
-    codes = {item.unit_id: item.problem.code for item in result.items if item.problem is not None}
-    assert codes["E1S02"] == "generation_active_task_conflict"
-    assert codes["E1S01"] == "generation_batch_admission_withheld"
+    assert {m.unit_id: m.receipt for m in out.value.members} == {"E1S01": "submitted", "E1S02": "conflict"}
 
 
 _WEB_SCRIPT_FILE = "scripts/episode_1.json"
@@ -114,30 +109,6 @@ def _enqueue_reference_video_as_web(fake_ctx: ToolHarness) -> Any:
         script_file=_WEB_SCRIPT_FILE,
         provider_id="fake",
     )
-
-
-async def test_generate_reference_videos_refuses_a_unit_the_web_route_already_queued(
-    idle_fake_ctx: ToolHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Web 先入队同一单元：Agent 整集生成在准入处被「已在队列中」拦下，不再入队计费。"""
-    fake_ctx = idle_fake_ctx
-    use_reference_projection(monkeypatch, fake_reference_projection())
-    use_reference_route(fake_ctx)
-    fake_ctx.pm.script_payload = reference_video_script()
-    queued = await _enqueue_reference_video_as_web(fake_ctx)
-    enqueue = AsyncMock(return_value=([], []))
-
-    out = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
-
-    enqueue.assert_not_awaited()
-    result = read_generation_result(out)
-    assert result.blocked == ["E1U1"]
-    codes = {item.unit_id: item.problem.code for item in result.items if item.problem is not None}
-    assert codes["E1U1"] == "generation_active_task_conflict"
-    active = await fake_ctx.queue.get_active_tasks_for_resources(
-        project_name="demo", task_type="reference_video", resource_ids=["E1U1"], script_file="episode_1.json"
-    )
-    assert [task["task_id"] for task in active] == [queued["task_id"]]
 
 
 async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queued(
@@ -173,10 +144,18 @@ async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queu
     assert web["task_id"] == agent_task_ids[0]
 
 
-async def test_generate_videos_all_scope_creates_zero_tasks_when_one_artifact_state_is_unreadable(
-    fake_ctx: ToolHarness,
-) -> None:
-    """产物状态读不出的场景属于这次请求：它带着自己的问题进准入，整批停下，健康的场景不入队计费。"""
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"video_clip": _UNREADABLE_CLIP}, "generation_artifact_state_unavailable"),
+        ({"characters_in_segment": ["无名氏"]}, "reference_asset_unregistered"),
+    ],
+)
+async def test_one_unusable_target_does_not_withhold_the_other_video(fake_ctx: ToolHarness, changes, code):
+    from dataclasses import replace
+
+    fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
+    image = "storyboards/scene_E1S02.png"
     fake_ctx.pm.script_payload["segments"].append(
         {
             "segment_id": "E1S02",
@@ -184,52 +163,17 @@ async def test_generate_videos_all_scope_creates_zero_tasks_when_one_artifact_st
             "novel_text": "清晨的山道上落着薄雾。",
             "video_prompt": "镜头推近",
             "duration_seconds": 4,
-            "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png", "video_clip": _UNREADABLE_CLIP},
+            "characters_in_segment": changes.get("characters_in_segment", []),
+            "generated_assets": {"storyboard_image": image, "video_clip": changes.get("video_clip")},
         }
     )
     (fake_ctx.project_path / "storyboards").mkdir(parents=True, exist_ok=True)
-    (fake_ctx.project_path / "storyboards" / "scene_E1S02.png").write_bytes(b"\x89PNG")
-    enqueue = AsyncMock(return_value=([], []))
-
-    out = await run_generate_videos(fake_ctx, _ALL, batch_waiter=enqueue)
-
-    assert out.value["batch_admission"]["decision"] == "blocked"
-    enqueue.assert_not_awaited()
-    codes = _admission_codes(out)
-    assert codes["E1S02"] == ["generation_artifact_state_unavailable"]
-    assert codes["E1S01"] == ["generation_batch_admission_withheld"]
-
-
-async def test_generate_videos_all_scope_blocks_a_reference_gap_and_withholds_the_batch(
-    fake_ctx: ToolHarness,
-) -> None:
-    """图生视频的整批准入与单条提交同判：引用有缺口的场景阻断，整批一个都不入队。"""
-
-    fake_ctx.pm.script_payload["segments"].append(
-        {
-            "segment_id": "E1S02",
-            "image_prompt": "山道清晨",
-            "novel_text": "清晨的山道上落着薄雾。",
-            "video_prompt": "镜头推近",
-            "duration_seconds": 4,
-            "characters_in_segment": ["无名氏"],
-            "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png"},
-        }
-    )
-    (fake_ctx.project_path / "storyboards").mkdir(parents=True, exist_ok=True)
-    (fake_ctx.project_path / "storyboards" / "scene_E1S02.png").write_bytes(b"\x89PNG")
-
-    enqueue = AsyncMock(return_value=([], []))
-
-    out = await run_generate_videos(fake_ctx, _ALL, batch_waiter=enqueue)
-
-    assert out.value["batch_admission"]["decision"] == "blocked"
-    enqueue.assert_not_awaited()
-    units = {unit["unit_id"]: unit for unit in out.value["batch_admission"]["units"]}
-    assert [problem["code"] for problem in units["E1S02"]["problems"]] == ["reference_asset_unregistered"]
-    assert units["E1S02"]["problems"][0]["action"] == "generate_dependency"
-    assert units["E1S02"]["problems"][0]["params"]["missing_text"] == "无名氏"
-    assert [problem["code"] for problem in units["E1S01"]["problems"]] == ["generation_batch_admission_withheld"]
+    (fake_ctx.project_path / image).write_bytes(b"png")
+    out = await run_generate_videos(fake_ctx, _ALL)
+    members = {m.unit_id: m for m in out.value.members}
+    assert members["E1S01"].task_id
+    assert members["E1S02"].problem.code == code
+    assert members["E1S02"].task_id is None
 
 
 async def test_generate_reference_episode_refuses_a_non_scalar_unit_id(
