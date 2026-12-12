@@ -164,6 +164,7 @@ export default {
   'studio_bin': 'Kho tư liệu',
   'studio_mount_pending': '“{{name}}” đang được kết nối vào bàn làm việc mới.',
   'studio_script_loading': 'Đang tải kịch bản tập này',
+  'studio_script_load_failed': 'Không tải được kịch bản tập này',
   'studio_script_missing': 'Tập này chưa có kịch bản',
   'studio_shots_count': 'Cảnh quay · {{count}}',
   'studio_shot_title': 'Cảnh quay {{id}}',

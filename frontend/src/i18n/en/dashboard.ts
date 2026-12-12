@@ -163,6 +163,7 @@ export default {
   'studio_bin': 'Media bin',
   'studio_mount_pending': '“{{name}}” is being connected to the new workbench.',
   'studio_script_loading': 'Loading this episode\'s script',
+  'studio_script_load_failed': 'Couldn\'t load this episode\'s script',
   'studio_script_missing': 'This episode has no script yet',
   'studio_shots_count': 'Shots · {{count}}',
   'studio_shot_title': 'Shot {{id}}',

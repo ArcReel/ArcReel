@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { API } from "@/api";
+import { Button } from "@/components/ui/button";
 import { useStudioGlassScope } from "@/studio-glass";
 import type { ProjectSummary } from "@/types";
-import { reportNonAbortError } from "@/utils/async";
+import { errMsg, isAbortError } from "@/utils/async";
 import { studioProjectPath } from "./studio-location";
 
 /**
@@ -14,14 +15,20 @@ import { studioProjectPath } from "./studio-location";
 export function StudioLobby() {
   useStudioGlassScope();
   const { t } = useTranslation("dashboard");
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const [result, setResult] = useState<{ projects: ProjectSummary[] } | { error: string } | null>(null);
+  const projects = result && "projects" in result ? result.projects : null;
   useEffect(() => {
+    if (result !== null) return;
     const controller = new AbortController();
     API.listProjects({ signal: controller.signal })
-      .then((res) => setProjects(res.projects))
-      .catch((error: unknown) => reportNonAbortError("studio:list-projects", error, controller.signal));
+      .then((res) => {
+        if (!controller.signal.aborted) setResult(res);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && !isAbortError(error)) setResult({ error: errMsg(error) });
+      });
     return () => controller.abort();
-  }, []);
+  }, [result]);
 
   return (
     <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
@@ -29,6 +36,13 @@ export function StudioLobby() {
         <h1 className="text-sm font-semibold">{t("studio_lobby_title")}</h1>
       </header>
       <main className="surface-island min-h-0 flex-1 relative overflow-y-auto p-4">
+        {result === null ? <p role="status" className="text-sm text-muted-foreground">{t("loading_projects")}</p> : null}
+        {result && "error" in result ? (
+          <div className="flex flex-col items-start gap-2">
+            <p role="alert" className="text-sm wrap-break-word text-destructive">{t("lobby_load_failed", { message: result.error })}</p>
+            <Button variant="outline" size="sm" onClick={() => setResult(null)}>{t("common:retry")}</Button>
+          </div>
+        ) : null}
         {projects?.length === 0 ? <p className="text-sm text-muted-foreground">{t("studio_lobby_empty")}</p> : null}
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
           {projects?.map((project) => (

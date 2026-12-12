@@ -164,6 +164,7 @@ export default {
   'studio_bin': '素材库',
   'studio_mount_pending': '「{{name}}」正在接入新工作台。',
   'studio_script_loading': '正在加载本集脚本',
+  'studio_script_load_failed': '本集脚本加载失败',
   'studio_script_missing': '本集还没有脚本',
   'studio_shots_count': '镜头 · {{count}}',
   'studio_shot_title': '镜头 {{id}}',

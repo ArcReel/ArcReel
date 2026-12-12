@@ -1,26 +1,19 @@
-import { useCallback, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useStudio } from "./studio-context";
-import { useCloseOnEscape } from "./StudioStage";
 
 /**
  * Agent 面板挂载位（F2 #4501 在此落地会话面板）。占列时宽度来自列宽方案；视口 < 1180 时覆盖在侧栏右侧。
- * 面板从侧栏或定位目标打开，关闭时清除会话和审批，焦点回到原会话行。
+ * 面板从侧栏或定位目标打开，关闭时清除会话和审批，焦点回到原会话行或会话组按钮。
  */
-export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
+export function StudioAgentPanel({ drawer = false, onClose }: { drawer?: boolean; onClose: () => void }) {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go } = useStudio();
+  const { location, layout } = useStudio();
   const session = useAssistantStore((s) => s.sessions.find((entry) => entry.id === location.session) ?? null);
-  const close = useCallback(() => {
-    go({ ...location, session: null, approvalId: null });
-    const row = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`);
-    row?.focus({ preventScroll: true });
-  }, [go, location]);
-  useCloseOnEscape(drawer, close);
   const name = session?.title || t("studio_session_untitled");
   const drawerVars = drawer
     ? ({ "--studio-drawer-left": `${layout.sidebarPx + 2 * layout.gap}px`, "--studio-drawer-w": `${layout.agentDrawerPx}px` } as CSSProperties)
@@ -30,6 +23,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     <aside
       aria-label={t("studio_agent_panel")}
       data-testid="studio-agent"
+      data-studio-drawer={drawer ? "agent" : undefined}
       data-overlay={drawer ? "true" : undefined}
       style={drawerVars}
       className={cn(
@@ -41,7 +35,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={name}>
           {name}
         </h2>
-        <Button variant="ghost" size="icon-sm" aria-label={t("studio_agent_close")} title={t("studio_agent_close")} onClick={close}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("studio_agent_close")} title={t("studio_agent_close")} onClick={onClose}>
           <X aria-hidden />
         </Button>
       </div>

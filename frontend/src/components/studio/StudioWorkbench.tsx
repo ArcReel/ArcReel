@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { API } from "@/api";
+import { TaskFailureListener } from "@/components/layout/TaskFailureListener";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
@@ -48,6 +49,31 @@ function stageColumns(
     bin: columns.bin,
     wideStage: location.stage === "shots" && aspectRatio === "16:9",
   };
+}
+
+/** 一次 Escape 只收起一个抽屉。焦点在外时，先收起最近打开的抽屉。 */
+function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => void) {
+  const latest = useRef<"agent" | "inspector">("inspector");
+  useEffect(() => {
+    if (agent) latest.current = "agent";
+  }, [agent]);
+  useEffect(() => {
+    if (inspector) latest.current = "inspector";
+  }, [inspector]);
+
+  useEffect(() => {
+    if (!agent && !inspector) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      const focused = target?.closest<HTMLElement>("[data-studio-drawer]")?.dataset.studioDrawer;
+      event.preventDefault();
+      if (agent && (!inspector || (focused ?? latest.current) === "agent")) closeAgent();
+      else useStudioStore.getState().setInspectorDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [agent, inspector, closeAgent]);
 }
 
 export function StudioWorkbench() {
@@ -140,6 +166,14 @@ function StudioProject({
     inspectorDrawerOpen,
   });
 
+  const closeAgent = useCallback(() => {
+    go({ ...location, session: null, approvalId: null });
+    const row = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`);
+    const target = row ?? document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
+    target?.focus({ preventScroll: true });
+  }, [go, location]);
+  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent);
+
   const value = useMemo<StudioContextValue>(
     () => ({ location, layout, go, openFocus, canReturn: returnStack.length > 0, returnToOrigin, dismissReturn }),
     [dismissReturn, go, layout, location, openFocus, returnStack.length, returnToOrigin],
@@ -153,6 +187,7 @@ function StudioProject({
 
   return (
     <StudioContext.Provider value={value}>
+      {live ? <TaskFailureListener projectName={project} /> : null}
       {rootRedirect ? <Redirect to={rootRedirect} replace /> : null}
       <div
         data-testid="studio-shell"
@@ -168,9 +203,9 @@ function StudioProject({
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
         <StudioSidebar />
-        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
+        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel onClose={closeAgent} /> : null}
         <StudioWorkArea />
-        {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
+        {layout.agent === "drawer" ? <StudioAgentPanel drawer onClose={closeAgent} /> : null}
       </div>
     </StudioContext.Provider>
   );

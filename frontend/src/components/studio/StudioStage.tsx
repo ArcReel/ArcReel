@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
@@ -99,8 +99,6 @@ function InspectorHeader({ closable }: { closable: boolean }) {
 function Inspector({ children }: { children: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
-  const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
-  useCloseOnEscape(layout.inspectorDocked, () => setDrawerOpen(false));
   return (
     <aside
       aria-label={t("studio_inspector")}
@@ -118,13 +116,12 @@ function InspectorOverlay({ children }: { children: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
   const open = useStudioStore((s) => s.inspectorDrawerOpen);
-  const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
-  useCloseOnEscape(open, () => setDrawerOpen(false));
   if (!open) return null;
   return (
     <aside
       aria-label={t("studio_inspector")}
       data-testid="studio-inspector"
+      data-studio-drawer="inspector"
       data-overlay="true"
       style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
       className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-sticky flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
@@ -133,17 +130,6 @@ function InspectorOverlay({ children }: { children: ReactNode }) {
       <div className="min-h-0 flex-1 relative overflow-y-auto p-3">{children}</div>
     </aside>
   );
-}
-
-export function useCloseOnEscape(active: boolean, close: () => void) {
-  useEffect(() => {
-    if (!active) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, close]);
 }
 
 function PendingNote({ name }: { name: string }) {
@@ -173,8 +159,13 @@ function NoEpisodeStage() {
   );
 }
 
-/** 本集投影：只读当前集已加载的脚本，不触发额外请求。 */
-function useEpisodeShots(): { status: "loading" | "missing" | "segmented" | "ready"; shots: Array<{ id: string; excerpt: string }> } {
+type EpisodeShots = { shots: ReturnType<typeof listEpisodeItems> } & (
+  | { status: "loading" | "missing" | "segmented" | "ready" }
+  | { status: "error"; retry: () => void }
+);
+
+/** 只读当前集投影，用户明确重试时才重新请求绑定的脚本。 */
+function useEpisodeShots(): EpisodeShots {
   const { location } = useStudio();
   const project = useStudioProject();
   const episode = project?.episodes.find((entry) => entry.episode === location.episode);
@@ -186,17 +177,35 @@ function useEpisodeShots(): { status: "loading" | "missing" | "segmented" | "rea
     return { status: "loading", shots: [] };
   }
   // 无稿或尚待确认时，投影加载器会清空活动脚本，不会再发起脚本请求。
-  if (!shouldLoadEpisodeScript(episode)) {
+  if (!episode || !file || !shouldLoadEpisodeScript(episode)) {
     return { status: episode?.script_status === "segmented" ? "segmented" : "missing", shots: [] };
   }
-  if (active.episode === location.episode && active.status === "missing") return { status: "missing", shots: [] };
+  const sameEpisode = active.projectName === location.project && active.episode === episode.episode;
+  if (sameEpisode && (active.scriptFile === null || active.scriptFile === file)) {
+    if (active.status === "missing") return { status: "missing", shots: [] };
+    if (active.status === "error") {
+      return {
+        status: "error",
+        shots: [],
+        retry: () => void useProjectsStore.getState().loadEpisodeScript(location.project, episode.episode, file),
+      };
+    }
+  }
   if (!script || script.episode !== location.episode) return { status: "loading", shots: [] };
   return { status: "ready", shots };
 }
 
-function ScriptStatus() {
+function ScriptStatus(result: EpisodeShots) {
   const { t } = useTranslation("dashboard");
-  const { status, shots } = useEpisodeShots();
+  const { status, shots } = result;
+  if (status === "error") {
+    return (
+      <div className="flex items-center gap-2">
+        <span role="alert" className="text-sm text-destructive">{t("studio_script_load_failed")}</span>
+        <Button variant="outline" size="sm" onClick={result.retry}>{t("common:retry")}</Button>
+      </div>
+    );
+  }
   if (status === "loading") return <p className="text-sm text-muted-foreground">{t("studio_script_loading")}</p>;
   if (status === "segmented") return <p className="text-sm text-muted-foreground">{t("review_status_pending")}</p>;
   if (status === "missing") return <p className="text-sm text-muted-foreground">{t("studio_script_missing")}</p>;
@@ -205,10 +214,11 @@ function ScriptStatus() {
 
 function ScriptStage() {
   const { t } = useTranslation("dashboard");
+  const result = useEpisodeShots();
   return (
     <>
       <StageHeader title={t("studio_stage_script")}>
-        <ScriptStatus />
+        <ScriptStatus {...result} />
       </StageHeader>
       <div className="p-4">
         <PendingNote name="studio_stage_script" />
@@ -220,7 +230,8 @@ function ScriptStage() {
 function ShotsStage() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const { status, shots } = useEpisodeShots();
+  const result = useEpisodeShots();
+  const { status, shots } = result;
   const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? `shots.list:${location.episode}` : null);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
@@ -233,7 +244,7 @@ function ShotsStage() {
   return (
     <>
       <StageHeader title={t("studio_stage_shots")}>
-        <ScriptStatus />
+        <ScriptStatus {...result} />
       </StageHeader>
       <div ref={scrollRef} data-testid="studio-shot-list" className="min-h-0 flex-1 relative overflow-y-auto p-3">
         {status === "ready" ? (

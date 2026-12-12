@@ -178,9 +178,74 @@ describe("工作台定位", () => {
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
   });
 
+  it("其他集的失败不替换本集的加载状态", () => {
+    renderWorkbench("episodes/1/shots");
+    act(() => useProjectsStore.setState((state) => ({
+      currentScripts: {},
+      activeEpisodeScript: {
+        ...state.activeEpisodeScript, projectName: DEMO_PROJECT_NAME, episode: 2, scriptFile: null, status: "error",
+      },
+    })));
+    expect(screen.getByTestId("studio-stage")).toHaveTextContent("正在加载本集脚本");
+    expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+  });
+
   it("从分镜切到尚未写稿的集，结束加载并提示本集没有脚本", () => {
     renderWorkbench("episodes/1/shots");
     fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
     expect(screen.getByTestId("studio-stage")).toHaveTextContent("本集还没有脚本");
+  });
+});
+
+describe("工作台抽屉", () => {
+  beforeEach(() => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1179);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["关闭检查器", /工作区通知/])("焦点在 %s 时，Escape 关闭检查器并保留会话和审批", (name) => {
+    const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
+    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    const target = screen.getByRole("button", { name });
+    target.focus();
+    fireEvent.keyDown(target, { key: "Escape" });
+    expect(screen.queryByTestId("studio-inspector")).not.toBeInTheDocument();
+    expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
+    expect(router.history.at(-1)).toMatch(/session=s1&approval=a1$/);
+  });
+
+  it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {
+    const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
+    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    const target = screen.getByRole("button", { name: "关闭 Agent 面板" });
+    target.focus();
+    fireEvent.keyDown(target, { key: "Escape" });
+    expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
+    expect(router.history.at(-1)).toMatch(/\/shots$/);
+  });
+
+  it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", () => {
+    const router = renderWorkbench("episodes/1/shots");
+    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    act(() => router.navigate(`/app/studio/${DEMO_PROJECT_NAME}/episodes/1/shots?session=s1`));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
+    expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("studio-inspector")).not.toBeInTheDocument();
+  });
+
+  it("通知浮层消费 Escape 时不关闭抽屉", async () => {
+    renderWorkbench("episodes/1/shots?session=s1");
+    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    const target = await openShotNotification("E1S3");
+    target.focus();
+    fireEvent.keyDown(target, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "查看" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
+    expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
   });
 });

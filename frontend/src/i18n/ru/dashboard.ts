@@ -164,6 +164,7 @@ export default {
   'studio_bin': 'Медиатека',
   'studio_mount_pending': '«{{name}}» подключается к новой студии.',
   'studio_script_loading': 'Загрузка сценария эпизода',
+  'studio_script_load_failed': 'Не удалось загрузить сценарий эпизода',
   'studio_script_missing': 'У этого эпизода ещё нет сценария',
   'studio_shots_count': 'Кадры · {{count}}',
   'studio_shot_title': 'Кадр {{id}}',
