@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError
 from lib.generation.asset_admission import AssetResourceBusy, AssetTarget, idle_asset_write
@@ -23,6 +24,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_types import resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
+from lib.project.project_manager import ProjectManager
 from lib.video_runtime.audio import AudioRuntime
 from server.services.runtime import (
     CallerContext,
@@ -185,6 +187,35 @@ async def generate_character_voice_sample(
     )
 
 
+def install_voice_sample(manager: ProjectManager, project_name: str, char_name: str, content: bytes) -> str:
+    """两入口都在释放项目锁前发布确认事件，避免补扫先把音频当成普通角色编辑。"""
+    project_dir = manager.get_project_path(project_name)
+    ref_audio_rel = f"characters/refs_audio/{char_name}.wav"
+    with project_metadata_lock(project_dir, journal=False):
+        project = manager.install_character_reference_audio(project_name, char_name, ref_audio_rel, content)
+        key = resolve_asset_key(project["characters"], char_name) or char_name
+        try:
+            emit_project_change_batch(
+                project_name,
+                [
+                    {
+                        "entity_type": "character",
+                        "action": "updated",
+                        "entity_id": key,
+                        **build_change_label("character_reference_audio", id=key),
+                        "fields": ["reference_audio", "voice_updated_at"],
+                        "important": False,
+                        "asset_fingerprints": {ref_audio_rel: (project_dir / ref_audio_rel).stat().st_mtime_ns},
+                    }
+                ],
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "voice sample change notification failed project=%s character=%s", project_name, key, exc_info=True
+            )
+    return ref_audio_rel
+
+
 async def confirm_character_voice_sample(
     request: ToolRequest[ConfirmCharacterVoiceSampleRequest],
     scope: ProjectScope,
@@ -255,40 +286,8 @@ async def confirm_character_voice_sample(
         if not safe_exists(project_dir, sample_rel):
             raise FileNotFoundError(sample_rel)
         sample_abs = safe_join(project_dir, sample_rel)
-        content = sample_abs.read_bytes()
-        ref_audio_rel = f"characters/refs_audio/{char_name}.wav"
-        target_path = project_dir / ref_audio_rel
         with project_change_source("worker"):
-            services.projects.install_character_reference_audio(
-                scope.project_name,
-                char_name,
-                ref_audio_rel,
-                content,
-            )
-        try:
-            emit_project_change_batch(
-                scope.project_name,
-                [
-                    {
-                        "entity_type": "character",
-                        "action": "updated",
-                        "entity_id": char_name,
-                        **build_change_label("character_reference_audio", id=char_name),
-                        "fields": ["reference_audio", "voice_updated_at"],
-                        "important": False,
-                        "asset_fingerprints": {ref_audio_rel: target_path.stat().st_mtime_ns},
-                    }
-                ],
-                source="worker",
-            )
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "voice sample change notification failed project=%s character=%s",
-                scope.project_name,
-                char_name,
-                exc_info=True,
-            )
-        return ref_audio_rel
+            return install_voice_sample(services.projects, scope.project_name, char_name, sample_abs.read_bytes())
 
     try:
         async with idle_asset_write(

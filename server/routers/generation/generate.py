@@ -44,7 +44,7 @@ from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, DerivativeSheetSource, resolve_derivative_sheet_source
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
-from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
+from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets, is_pending_authoring
@@ -71,6 +71,7 @@ from server.services.admission.image_references import (
     require_i2i_external_image_supply_if_needed,
 )
 from server.services.admission.reference_admission import require_admitted_storyboard_references
+from server.services.assets.voice_samples import install_voice_sample
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
 from server.services.tasks.image_edit_tasks import (
@@ -651,39 +652,11 @@ async def confirm_character_voice_sample(
         sample_abs = safe_join(project_dir, sample_rel)
         content = sample_abs.read_bytes()
 
-        filename = f"{char_name}.wav"
-        ref_audio_rel = f"characters/refs_audio/{filename}"
-        target_path = project_dir / ref_audio_rel
         try:
             with project_change_source("webui"):
-                pm_local.install_character_reference_audio(project_name, char_name, ref_audio_rel, content)
+                return {"path": install_voice_sample(pm_local, project_name, char_name, content)}
         except KeyError as exc:
             raise NotFoundError("character_not_found", name=char_name) from exc
-
-        try:
-            emit_project_change_batch(
-                project_name,
-                [
-                    {
-                        "entity_type": "character",
-                        "action": "updated",
-                        "entity_id": char_name,
-                        **build_change_label("character_reference_audio", id=char_name),
-                        "fields": ["reference_audio", "voice_updated_at"],
-                        "important": False,
-                        "asset_fingerprints": {ref_audio_rel: target_path.stat().st_mtime_ns},
-                    }
-                ],
-                source="webui",
-            )
-        except Exception:
-            logger.exception(
-                "发送试听样本确认项目事件失败 project=%s character=%s",
-                project_name,
-                char_name,
-            )
-
-        return {"path": ref_audio_rel}
 
     async with idle_asset_write(project_name, AssetTarget("character", char_name, "voice")):
         saved = await run_sync_transaction(_sync)

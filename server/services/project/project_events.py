@@ -18,6 +18,7 @@ from lib import PROJECT_ROOT
 from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
 )
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.infra.content_digest import FileIdentity, file_identity, file_version
 from lib.infra.path_safety import try_safe_join
 from lib.project.asset_types import ASSET_SPECS
@@ -60,7 +61,9 @@ def read_project_state(pm: ProjectManager, project_name: str) -> ProjectState:
     """只读加载项目状态：不回写剧本迁移、不同步集索引，无法解析的剧本跳过。"""
     project_path = pm.get_project_path(project_name)
     scripts_dir = project_path / "scripts"
-    project = pm.load_project(project_name)
+    # 与资产写入共用锁，避免在文件提交和来源投递之间把同一改动当成未知来源。
+    with project_metadata_lock(project_path, journal=False):
+        project = pm.load_project(project_name)
     scripts: dict[str, dict[str, Any]] = {}
     if scripts_dir.exists():
         for script_path in sorted(scripts_dir.glob("*.json")):

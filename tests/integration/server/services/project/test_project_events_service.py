@@ -435,8 +435,18 @@ class TestProjectEventService:
                     release.set()
                     await asyncio.wait_for(failed.wait(), timeout=2)
                 if edit_description:
+                    # 另一个字段已落盘但没有来源。B 回传相同值，不能把这个字段算到 B 名下。
+                    def write_without_hint():
+                        with pm.file_lock(pm.get_project_path("demo") / pm.PROJECT_FILE):
+                            pm.update_project_locked(
+                                "demo", lambda p: p["characters"]["林夕"].update(voice_style="轻柔")
+                            )
+
+                    await asyncio.to_thread(write_without_hint)
                     response = await client.patch(
-                        path, json={"description": "新描述"}, headers={"X-ArcReel-Window-Id": "B"}
+                        path,
+                        json={"description": "新描述", "voice_style": "轻柔"},
+                        headers={"X-ArcReel-Window-Id": "B"},
                     )
                     assert response.status_code == 200, response.text
                 elif deferred:
@@ -457,12 +467,13 @@ class TestProjectEventService:
                 assert not change["important"]
                 assert change["fields"] == ["reference_audio", "voice_updated_at"]
                 assert list(change["asset_fingerprints"]) == ["characters/refs_audio/林夕.wav"]
-                swept = [event for event in events if event is not audio]
-                assert len(swept) == int(edit_description)
+                assert len(events) == (3 if edit_description else 1)
                 if edit_description:
-                    assert swept[0]["origin"] == {"kind": "unknown"}
-                    (extra,) = swept[0]["changes"]
-                    assert (extra["entity_id"], extra["fields"], extra["important"]) == ("林夕", ["description"], True)
+                    (edited,) = [e for e in events if e["origin"] == {"kind": "webui", "window_id": "B"}]
+                    (swept,) = [e for e in events if e["origin"] == {"kind": "unknown"}]
+                    for event, field in [(edited, "description"), (swept, "voice_style")]:
+                        (extra,) = event["changes"]
+                        assert (extra["entity_id"], extra["fields"], extra["important"]) == ("林夕", [field], True)
         finally:
             release.set()
             await service.shutdown()
