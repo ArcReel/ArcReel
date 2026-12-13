@@ -10,7 +10,6 @@ from lib.episode.episode_source_commands import EpisodeSource
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
 from lib.project.source_language import project_source_language
-from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.formal_script import formal_script_filename
 from lib.script.patch_operations import PatchInsertOperation, PatchRemoveOperation, PatchUpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_field_filled, visual_layer_complete
@@ -177,32 +176,26 @@ class ScriptWriter:
         return operation, position
 
     def _commit(self, batch: list[ScriptBatchOperation], position: int) -> None:
-        if self.base is None:
-            try:
-                self.file = start_blank_script(
-                    self.pm, self.name, self.episode, expected_source_revision=self.source.revision
-                )
-            except BlankScriptError as exc:
-                if exc.code == "episode_source_conflict":
-                    raise WritingStopped("writing_source_changed") from exc
-                raise WritingStopped("writing_conflict") from exc
-            self.base = 1
         result = ScriptBatchEditor(self.pm).execute(
             self.name,
             ScriptBatchEditCommand(
                 episode=self.episode,
                 expected_script_file=self.file,
-                expected_revision=self.base,
+                expected_revision=self.base or 1,
                 operations=[*self.remove, *batch],
             ),
             generation_id=self.generation,
-            writing=WritingProgress(self.source.revision, position, tuple(self.ids), len(batch), self.redo),
+            writing=WritingProgress(
+                self.source.revision, position, tuple(self.ids), len(batch), self.redo, create=self.base is None
+            ),
         )
         if not result.success:
             code = result.problems[0].code
             if code == "episode_source_conflict":
                 raise WritingStopped("writing_source_changed")
             raise WritingStopped("writing_conflict" if code == "revision_conflict" else "writing_invalid")
+        if self.base is None:
+            self.base = result.revision
         self.remove.clear()
         self.redo = False
         self.ids.extend(result.affected_ids[-len(batch) :])
