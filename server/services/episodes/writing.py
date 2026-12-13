@@ -16,6 +16,7 @@ from lib.episode.episode_ids import episode_resource_id
 from lib.episode.episode_source_commands import EpisodeSourceError, read_episode_source
 from lib.generation.generation_queue import TaskType
 from lib.generation.generation_result import GenerationAction
+from lib.generation.video_request_facts import VideoRequestFacts
 from lib.i18n import _
 from lib.script.script_writer import ScriptWriter, WritingStopped
 from server.services.episodes.text_task_queue import submit_text_task
@@ -34,6 +35,7 @@ from server.services.runtime import (
     unexpected_problem,
     unsupported_reasoning_effort_problem,
 )
+from server.services.tasks.video_caps import reference_request_facts_lookup, storyboard_request_facts
 
 
 class WriteScriptRequest(BaseModel):
@@ -86,6 +88,16 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
             ScriptWriter, services.projects, scope.project_name, source, task["task_id"], payload.get("base_revision")
         )
         if writer.gaps:
+            if writer.kind == "video_units":
+                lookup = reference_request_facts_lookup(writer.project, services.capabilities)
+                references = await lookup("r2v")
+                if isinstance(references, VideoRequestFacts):
+                    writer.reference_durations = references.allowed_durations
+                facts = await lookup("i2v")
+            else:
+                facts = await storyboard_request_facts(writer.project, services.capabilities)
+            if isinstance(facts, VideoRequestFacts):
+                writer.durations = facts.allowed_durations
             generator = await TextGenerator.create(
                 TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
             )
