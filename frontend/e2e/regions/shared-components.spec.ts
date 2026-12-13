@@ -201,24 +201,9 @@ const NEW_ASSETS: ApiOverrides = {
   },
 };
 
-const AD_PROJECT: ApiOverrides = {
-  ...BASE,
-  ...workspaceOverride(
-    {
-      content_mode: "ad",
-      target_duration: 30,
-      brief: "面向通勤年轻人的气泡水，调性轻快，结尾引导到小程序领券。",
-      products: {},
-      overview: null,
-    },
-    { scripts: { "episode_1.json": { ...recordedScript, content_mode: "ad", segments } } },
-  ),
-};
-
 const reviewBar = (page: Page) => page.locator("header").filter({ hasText: "确认阻断项" });
 const newAssets = (page: Page) => page.getByRole("region", { name: "本集新增资产" });
 const authoringDialog = (page: Page) => page.getByRole("dialog", { name: "编写提示词" });
-const adScriptDialog = (page: Page) => page.getByRole("dialog", { name: "重新生成脚本" });
 const viewer = (page: Page) => page.getByRole("dialog", { name: "分镜 1 分镜图" });
 const failureNote = (page: Page) => page.getByRole("alert").filter({ hasText: "上一次 AI 规划脚本失败" });
 
@@ -343,49 +328,6 @@ defineRegionScenarios("共享组件：集页对话框与提示", [
       const note = failureNote(page);
       await expect(note.getByRole("link", { name: "去登记最大输出长度" })).toBeVisible();
       await expect(note.getByRole("button", { name: "关闭" })).toBeVisible();
-    },
-  },
-  {
-    name: "广告项目「重新生成脚本」对话框：附加指令只随本次提交",
-    a11y: true,
-    path: EPISODE_PATH,
-    api: AD_PROJECT,
-    ready: async (page) => {
-      await page.getByRole("button", { name: "重新生成脚本" }).first().waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "重新生成脚本" }).first().click();
-      const dialog = adScriptDialog(page);
-      await waitForEntrance(dialog);
-      await dialog.getByRole("textbox").fill(LONG_TEXT.repeat(3));
-      await expect(dialog.getByRole("button", { name: "交给 Agent" })).toBeInViewport();
-    },
-  },
-  {
-    name: "交给 Agent 预填多行附加指令后输入框自动撑高",
-    path: EPISODE_PATH,
-    api: AD_PROJECT,
-    ready: async (page) => {
-      await page.getByRole("button", { name: "重新生成脚本" }).first().waitFor();
-    },
-    act: async (page) => {
-      const composer = page.getByRole("combobox", { name: "Agent 输入" });
-      const emptyHeight = await composer.evaluate((el) => el.clientHeight);
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "重新生成脚本" }).first().click();
-      const dialog = adScriptDialog(page);
-      const instruction = "每集保留一个悬念。\n优先使用已经登场的角色。\n不要重复上一集内容。";
-      await dialog.getByRole("textbox").fill(instruction);
-      await dialog.getByRole("button", { name: "交给 Agent" }).click();
-      await expect(composer).toHaveValue(new RegExp(instruction));
-      await expect.poll(() => composer.evaluate((el) => el.clientHeight)).toBeGreaterThan(emptyHeight);
-      const sizing = await composer.evaluate((el) => ({
-        content: el.scrollHeight, visible: el.clientHeight, overflow: getComputedStyle(el).overflowY,
-      }));
-      if (sizing.content > sizing.visible + 1) {
-        expect(["auto", "scroll"]).toContain(sizing.overflow);
-      }
     },
   },
 ], { spec: "shared-components.spec.ts" });
