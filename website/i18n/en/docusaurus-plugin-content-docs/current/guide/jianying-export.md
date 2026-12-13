@@ -41,9 +41,9 @@ C:\Users\<username>\AppData\Local\JianyingPro\User Data\Projects\com.lveditor.dr
 If the episode has no edit timeline yet, the edit view offers two entries:
 
 - **Ask Agent to edit**: fills an editing request into the chat input so the Agent can make a cut
-- **New edit timeline**: creates one directly from the script, using every video unit in full with hard cuts between clips
+- **New edit timeline** places shots in script order with hard cuts between clips.
 
-Both entries require at least one generated video in the episode. Rendering never creates an edit timeline automatically.
+You can create a timeline without videos. Before exporting a Jianying draft, check the issue list and supply missing footage, adjust in and out points, or remove unwanted clips. Rendering never creates a timeline automatically.
 
 > **Tip**: **Export project** in the top bar only downloads the whole project as an archive. Final cuts and Jianying drafts are exported from each episode's edit view.
 

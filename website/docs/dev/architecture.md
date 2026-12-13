@@ -176,6 +176,10 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 每集可以有多条具名时间线。1.0 的剪辑模型以各自的最新修订为写入基准。首次装配后，每条时间线独立保存片段顺序和占时，素材跟随镜头当前选中的视频版本。预览与导出共用同一份时间安排。参见 [ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-independent-timeline-revisions.md)、[ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md)。
 
+视频和配音在生成或导入时按内容版本记录轨道与时长。时间线详情的 `clips` 以秒表示时间，`trim.basis_version` 仅记录剪入时的版本。换版不会改变入出点。片段状态 `video_short` 表示视频过短，`unit_deleted` 表示镜头已删除，`range_unknown` 表示旧片段的区间无法确认。
+
+项目内的 `GET /edit-timelines/{id}/preview-media` 可传 `revision` 指定修订，默认读取最新版。`schedule` 使用整数微秒。按 `clip_id` 区分同一镜头的不同用法，按 `content_version_id` 复用画面。预览、成片与剪映草稿共用 `place_timeline` 排好的画面、定格、转场、旁白、字幕和配乐。成片将各处绝对边界映射到输出帧。
+
 项目内的 `GET /edit-timelines/{id}` 和 `get_timeline(view="detail")` 支持用 `revision` 读取历史快照。编辑时，`POST /edit-timelines/{id}/edit` 和 `edit_timeline` 共用 `base_revision`、`summary`、`operations`。恢复旧版时，`POST /edit-timelines/{id}/restore` 和 `restore_timeline_revision` 同时提交当前稿的 `base_revision` 和目标 `revision`。
 
 服务在该时间线的写锁内核对基线。即使改动的是不同片段，基线过期也会整批拒绝。Web 返回 409，`diagnostic` 提供 `revision_conflict`、`latest_revision` 和最新的 `summary`。Web 保留草稿供作者核对，Agent 重读后重新规划。每条时间线保留最近 200 版，另保留迁入的历史、恢复过的来源版本和排队或执行中的渲染任务引用的修订。
