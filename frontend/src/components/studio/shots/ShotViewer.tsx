@@ -43,15 +43,15 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : "videos", shot && !unselected ? shot.id : null);
   const versions = unselected ? videoHistory : mediaVersions;
   const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
-  const versionKey = `${shot?.id}:${media}`;
+  const versionKey = `${location.project}:${shot?.id}:${media}`;
   const ordered = versions ?? [];
   // 视频只提供单个与并排；从图片的「滑动」切到视频时按并排处理，切回图片恢复滑动。不足两版时只看单个。
   const modes: Compare[] = media === "video" ? ["off", "side"] : ["off", "side", "slide"];
   const canCompare = ordered.length > 1;
   const compare: Compare = !canCompare ? "off" : modes.includes(chosen) ? chosen : "side";
   const current = ordered.find((v) => v.is_current) ?? ordered[0];
-  const a = picks.key === versionKey && picks.a !== null ? picks.a : (current?.version ?? null);
-  const b = picks.key === versionKey && picks.b !== null ? picks.b : (ordered.find((v) => v.version !== a)?.version ?? null);
+  const a = picks.key === versionKey && ordered.some((v) => v.version === picks.a) ? picks.a : (current?.version ?? null);
+  const b = picks.key === versionKey && ordered.some((v) => v.version === picks.b) ? picks.b : (ordered.find((v) => v.version !== a)?.version ?? null);
   const setPick = (slot: "a" | "b", version: number) => setPicks({ key: versionKey, a, b, [slot]: version });
 
   const flip = (step: number) => {
@@ -62,7 +62,9 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.target instanceof HTMLElement && event.target.closest("[role=combobox], [role=listbox], input")) return;
+    // 历史版本面板挂在 portal 中，方向键只在查看器本身翻镜。
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+    if (event.target.closest("[role=combobox], [role=listbox], [aria-expanded=true], input, video")) return;
     if (event.key === "ArrowLeft") flip(-1);
     else if (event.key === "ArrowRight") flip(1);
     else if (event.key === "+" || event.key === "=") setZoom((z) => ({ ...z, scale: clamp(z.scale * 1.25) }));
@@ -183,7 +185,8 @@ function actualScale() {
 
 export function useVersions(project: string, resource: "storyboards" | "videos", id: string | null) {
   const [state, setState] = useState<{ key: string; list: VersionInfo[] } | null>(null);
-  const key = `${resource}:${id}`;
+  const key = `${project}:${resource}:${id}`;
+  const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
@@ -195,7 +198,7 @@ export function useVersions(project: string, resource: "storyboards" | "videos",
         if (!controller.signal.aborted) setState({ key, list: [] });
       });
     return () => controller.abort();
-  }, [id, key, project, resource]);
+  }, [id, key, project, resource, revision]);
   return state?.key === key ? state.list : null;
 }
 
