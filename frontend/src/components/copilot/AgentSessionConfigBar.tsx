@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { API } from "@/api";
+import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   DropdownMenu,
@@ -125,6 +126,8 @@ function currentKey(config: AgentSessionConfig | null): string | null {
 function useAgentModelOptions(pickerOpen: boolean) {
   const [options, setOptions] = useState<AgentModelOptionsResponse>({ direct_connections: [], provider_groups: [] });
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const [favoriteError, setFavoriteError] = useState<"limit" | "failed" | null>(null);
   const [savingFavorites, setSavingFavorites] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
@@ -137,8 +140,13 @@ function useAgentModelOptions(pickerOpen: boolean) {
         if (controller.signal.aborted) return;
         setOptions({ direct_connections: res.direct_connections ?? [], provider_groups: res.provider_groups ?? [] });
         setFavorites(res.favorites ?? []);
+        setLoadState("ready");
       })
-      .catch((err: unknown) => reportNonAbortError("agent-config-bar:list-options", err, controller.signal));
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        reportNonAbortError("agent-config-bar:list-options", err);
+        setLoadState("failed");
+      });
   }, []);
 
   useEffect(() => {
@@ -149,23 +157,31 @@ function useAgentModelOptions(pickerOpen: boolean) {
     if (pickerOpen) load();
   }, [pickerOpen, load]);
 
+  function retry() {
+    setLoadState("loading");
+    load();
+  }
+
   function toggleFavorite(key: string) {
     const next = favorites.includes(key) ? favorites.filter((item) => item !== key) : [...favorites, key];
+    setFavoriteError(null);
     setSavingFavorites(true);
     setFavorites(next);
     API.updateAgentModelFavorites(next)
       .then((res) => {
         controllerRef.current?.abort();
         setFavorites(res.favorites);
+        setLoadState("ready");
       })
       .catch((err: unknown) => {
         reportNonAbortError("agent-config-bar:favorites", err);
         setFavorites(favorites);
+        setFavoriteError(next.length > 100 ? "limit" : "failed");
       })
       .finally(() => setSavingFavorites(false));
   }
 
-  return { options, favorites, savingFavorites, toggleFavorite };
+  return { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry };
 }
 
 /** 右列的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
@@ -216,7 +232,7 @@ function ModelPicker({
   onSwitchConfig,
 }: AgentSessionConfigBarProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { options, favorites, savingFavorites, toggleFavorite } = useAgentModelOptions(pickerOpen);
+  const { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
   const selectedKey = currentKey(sessionConfig);
   const selected = candidates.find((c) => c.key === selectedKey) ?? null;
@@ -302,7 +318,14 @@ function ModelPicker({
         <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-[min(40rem,calc(100vw-2rem))]" data-testid="agent-model-picker">
-        {sources.length === 0 ? (
+        {loadState === "failed" ? (
+          <div role="alert" className="flex items-center gap-2 p-3 text-xs">
+            {t("common:load_failed")}
+            <Button variant="outline" size="sm" onClick={retry}>{t("common:retry")}</Button>
+          </div>
+        ) : loadState === "loading" ? (
+          <p role="status" className="p-3 text-xs text-muted-foreground">{t("common:loading")}</p>
+        ) : sources.length === 0 ? (
           <p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
         ) : (
           <div className="grid h-80 grid-cols-[9.5rem_minmax(0,1fr)_9rem] divide-x divide-border">
@@ -369,7 +392,10 @@ function ModelPicker({
                         aria-current={isSelected ? "true" : undefined}
                         data-testid={`agent-option-${candidate.key}`}
                         onFocus={() => setHighlightKey(candidate.key)}
-                        onClick={() => apply(lockedPatch(candidate))}
+                        onClick={() => {
+                          setHighlightKey(candidate.key);
+                          if (!isSelected) apply(lockedPatch(candidate));
+                        }}
                         className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -398,6 +424,11 @@ function ModelPicker({
                   );
                 })}
               </ul>
+              {favoriteError && (
+                <p role="alert" className="shrink-0 px-1 text-xs text-destructive">
+                  {t(favoriteError === "limit" ? "dashboard:agent_picker_favorites_limit" : "dashboard:agent_picker_favorites_failed")}
+                </p>
+              )}
               {hasExistingSession && (
                 <p role="note" data-testid="agent-switch-cache-warning" className="shrink-0 px-1 text-xs text-muted-foreground">
                   {t("dashboard:agent_switch_model_cache_warning")}
