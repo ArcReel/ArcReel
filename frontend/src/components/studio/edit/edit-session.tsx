@@ -74,7 +74,7 @@ export interface EditSession {
   episode: number;
   timelines: EditTimelineSummary[] | null;
   timeline: EditTimelineSummary | null;
-  status: "loading" | "empty" | "ready" | "error";
+  status: "loading" | "empty" | "ready" | "error" | "missing";
   error: string | null;
   view: EditView | null;
   selection: EditSelection | null;
@@ -201,9 +201,21 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     return () => controller.abort();
   }, [episode, project, scopeKey, refreshKey, recheck]);
 
+  const [drafts, setDrafts] = useState<Record<string, EditDraft | undefined>>({});
+  const [saving, setSaving] = useState(false);
+  // 检查器在窄窗抽屉关闭时会卸载。输入和开始修改时的修订由剪辑会话保留。
+  const [input, setInput] = useState<SubtitleInput | NumericInput | null>(null);
+
+  // 列表重读期间和确认删除后，本地改动仍归地址里的剪法。保留它的读回与离开保护，
+  // 但不把旧读回当成仍可写入的列表项。放弃修改后才按正常规则回落。
+  const routedKey = JSON.stringify([project, routedId]);
+  const draft = drafts[routedKey] ?? null;
+  const subtitleInput = input && "clip" in input && input.key === routedKey ? input : null;
+  const numericInput = input && "field" in input && input.readout.timeline.id === routedId ? input : null;
   const resolved = resolveTimeline(timelines, routedId, list?.checked ?? null);
-  const timeline = resolved ?? null;
-  const timelineId = timeline?.id ?? null;
+  const missing = !!routedId && resolved?.id !== routedId && !!(numericInput || subtitleInput || draft || saving);
+  const timeline = missing ? null : resolved ?? null;
+  const timelineId = missing ? routedId : timeline?.id ?? null;
 
   // 从空列表新建时，SSE 可能先于写后刷新返回。此时只更新列表，定位交给创建请求。
   const creatingFrom = useRef<typeof location | null>(null);
@@ -220,31 +232,24 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   // 后发起的读取作废先发起的，提交后的读回与外部改动触发的重读不会互相覆盖成旧版。
   const loadToken = useRef(0);
   useEffect(() => {
-    if (!timelineId) return;
     const token = ++loadToken.current;
+    if (!timelineId || missing) return;
     fetchView(project, timelineId).then(
       (next) => { if (token === loadToken.current) setView({ key: viewKey, refresh: refreshKey, value: next }); },
       (error: unknown) => {
         if (token === loadToken.current) setView((previous) => ({ key: viewKey, refresh: refreshKey, value: keep(previous, viewKey), error: errMsg(error) }));
       },
     );
-  }, [project, timelineId, viewKey, refreshKey, script]);
+  }, [project, timelineId, viewKey, refreshKey, script, missing]);
 
   const current = view?.key === viewKey ? view.value ?? null : null;
   const viewError = view?.key === viewKey ? view.error ?? null : null;
 
-  const [drafts, setDrafts] = useState<Record<string, EditDraft | undefined>>({});
-  const draft = drafts[viewKey] ?? null;
   const putDraft = useCallback((key: string, value: EditDraft | undefined) => setDrafts((all) => ({ ...all, [key]: value })), []);
-  const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [trial, setTrial] = useState(false);
-  // 检查器在窄窗抽屉关闭时会卸载。输入和开始修改时的修订由剪辑会话保留。
-  const [input, setInput] = useState<SubtitleInput | NumericInput | null>(null);
-  const subtitleInput = input && "clip" in input && input.key === viewKey ? input : null;
-  const numericInput = input && "field" in input && input.readout.timeline.id === timelineId ? input : null;
-  const readOnly = isDemoProject(project);
+  const readOnly = missing || isDemoProject(project);
   const playheadTime = useRef(0);
   const playhead = useCallback(() => playheadTime.current, []);
   const setPlayhead = useCallback((time: number) => {
@@ -309,7 +314,10 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     if (!current || !draft || !canRedo) return Promise.resolve(false);
     return submit(current.readout.revision, draft.summary, draft.operations);
   }, [canRedo, current, draft, submit]);
-  const discardDraft = useCallback(() => putDraft(viewKey, undefined), [putDraft, viewKey]);
+  const discardDraft = useCallback(() => {
+    setInput(null);
+    putDraft(viewKey, undefined);
+  }, [putDraft, viewKey]);
 
   const allowNavigation = useCallback(
     (to: string) => {
@@ -415,10 +423,11 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   );
 
   const status: EditSession["status"] =
-    listError || viewError ? "error"
-      : resolved === undefined ? "loading"
-        : !timelines?.length ? "empty"
-          : current ? "ready" : "loading";
+    missing ? "missing"
+      : listError || viewError ? "error"
+        : resolved === undefined ? "loading"
+          : !timelines?.length ? "empty"
+            : current ? "ready" : "loading";
   // 读到最新版、彼此修订一致，且没有在途提交与草稿，才把修订交给导出与补片。
   const exportRevision =
     status === "ready" && settled && current && timeline && !trial && !input && !saving && !draft &&

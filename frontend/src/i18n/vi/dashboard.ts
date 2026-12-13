@@ -4332,6 +4332,7 @@ export default {
   'edit_timeline_default_name': 'Bản cắt {{count}}',
   'edit_timeline_create': 'Tạo',
   'edit_timeline_from_script': 'Tạo dòng thời gian dựng từ kịch bản',
+  'edit_draft_missing': 'Không tìm thấy “{{name}}” trong danh sách. Các thay đổi vẫn còn trên trang này. Hãy khôi phục dòng thời gian rồi thử lại hoặc hủy các thay đổi.',
   'edit_draft_conflict': 'Bản sửa {{revision}} đã được thay đổi ở cửa sổ khác hoặc bởi Agent. Thay đổi này chưa được gửi.',
   'edit_draft_unknown': 'Không xác nhận được thay đổi đã lưu hay chưa ({{message}}). Đã tải lại bản sửa mới nhất.',
   'edit_draft_kept': 'Đã giữ bản nháp: {{summary}}.',

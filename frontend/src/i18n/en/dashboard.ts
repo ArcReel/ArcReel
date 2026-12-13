@@ -4328,6 +4328,7 @@ export default {
   'edit_timeline_default_name': 'Cut {{count}}',
   'edit_timeline_create': 'Create',
   'edit_timeline_from_script': 'Build edit timeline from script',
+  'edit_draft_missing': '“{{name}}” is missing from the list. Your changes are still on this page. Restore the timeline and retry, or discard your changes.',
   'edit_draft_conflict': 'Revision {{revision}} was changed in another window or by an Agent. This change was not submitted.',
   'edit_draft_unknown': 'Could not confirm whether this change was saved ({{message}}). The latest revision has been reloaded.',
   'edit_draft_kept': 'Draft kept: {{summary}}.',

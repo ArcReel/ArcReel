@@ -4328,6 +4328,7 @@ export default {
   'edit_timeline_default_name': '剪法 {{count}}',
   'edit_timeline_create': '新建',
   'edit_timeline_from_script': '按脚本建立剪辑时间线',
+  'edit_draft_missing': '列表中找不到「{{name}}」。修改仍保留在本页。恢复这条剪辑时间线后可重试，也可以放弃修改。',
   'edit_draft_conflict': '修订 {{revision}} 已被其他窗口或 Agent 改过，本次改动未提交。',
   'edit_draft_unknown': '无法确认本次改动是否保存（{{message}}），已重新读取最新修订。',
   'edit_draft_kept': '草稿已保留：{{summary}}。',

@@ -122,13 +122,21 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
 export function EditStageBody() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
-  if (session.status === "error") {
+  const missing = session.status === "missing";
+  if (missing || session.status === "error") {
     // 读失败时草稿仍在：照常显示，读到最新版之前不能重做
     return (
       <div className="flex flex-col gap-2 p-4">
-        <div className="flex items-center gap-2">
-          <p role="alert" className="text-sm text-destructive">{t("edit_view_load_failed", { message: session.error })}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {missing ? (
+            <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
+          ) : (
+            <p role="alert" className="text-sm text-destructive">{t("edit_view_load_failed", { message: session.error })}</p>
+          )}
           <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
+          {missing && !session.draft ? (
+            <Button variant="outline" size="sm" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
+          ) : null}
         </div>
         {session.draft ? <DraftBanner /> : null}
       </div>

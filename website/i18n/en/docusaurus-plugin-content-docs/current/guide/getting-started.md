@@ -216,6 +216,8 @@ After typing, click **Save**. Closing the inspector keeps your input. Until you 
 
 If another window or the Agent saves the same edit timeline first, your change is not submitted. The page keeps it as a draft and shows the latest revision number and change summary. Check it, then click **Redo on latest revision** or **Discard changes**. If loading the latest revision fails, the draft stays and leaving still asks first. Click **Retry**; you can redo only after the latest revision loads. While a draft exists or a save is in progress, **Export** is unavailable and an open export panel closes, so an earlier revision is never exported or used to fill gaps. Changes to other cuts only add a dot to the cut drop-down.
 
+If another window deletes the current cut, this page keeps your unsaved input and drafts without switching to another cut. Keep this page open and restore the original cut from the project trash in another window. If this page still shows the cut as missing, click **Retry**. To drop your edits, click **Discard changes**.
+
 In **Edit**, select a timeline, save your changes, and click **Export**. Check the timeline name and revision before choosing a format.
 
 - **Final cut** renders an MP4. Open a **Jianying draft** in Jianying Desktop to continue editing. Both need video covering each clip’s in and out points.
