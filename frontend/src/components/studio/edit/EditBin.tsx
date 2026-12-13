@@ -4,6 +4,7 @@ import { Loader2, Music, Plus, Upload } from "lucide-react";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectBgm } from "@/types/edit-timeline";
 import { errMsg } from "@/utils/async";
@@ -14,24 +15,21 @@ import { formatSeconds } from "./timeline-format";
 
 /**
  * 剪辑素材库：本集镜头与项目 BGM。新增镜头只出现在这里，由作者插入；插到选中片段之后，未选中时接在末尾。
- * 窄态只保留镜头缩略图，点击即插入。
+ * 窄态把音乐入口放在缩略图之前，长镜头列表也不用翻到底。
  */
 export function EditBin() {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
   const { view } = useEditSession();
   const narrow = layout.bin === "narrow";
-  return narrow ? (
-    <>
-      <h2 className="sr-only">{t("studio_bin")}</h2>
-      <ShotList narrow />
-    </>
-  ) : (
+  // 音乐库随栏宽换位置，保留同一次上传的进度和结果。没有时间线时不读取音乐库。
+  const music = view ? <BgmLibrary key="music" narrow={narrow} /> : null;
+  return (
     <div className="flex flex-col gap-3">
-      <h2 className="truncate text-sm font-semibold">{t("studio_bin")}</h2>
-      <ShotList narrow={false} />
-      {/* BGM 只能放进已有的剪辑时间线，没有时间线时不读取音乐库。 */}
-      {view ? <BgmLibrary /> : null}
+      <h2 className={narrow ? "sr-only" : "truncate text-sm font-semibold"}>{t("studio_bin")}</h2>
+      {narrow ? music : null}
+      <ShotList narrow={narrow} />
+      {narrow ? null : music}
     </div>
   );
 }
@@ -96,7 +94,7 @@ function ShotList({ narrow }: { narrow: boolean }) {
   );
 }
 
-function BgmLibrary() {
+function BgmLibrary({ narrow }: { narrow: boolean }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const [tracks, setTracks] = useState<ProjectBgm[] | null>(null);
@@ -134,7 +132,7 @@ function BgmLibrary() {
       setUploading(false);
     }
   };
-  return (
+  const library = (
     <section aria-label={t("edit_bin_music")}>
       <div className="mb-1 flex items-center gap-1">
         <h3 className="flex-1 text-xs font-medium text-muted-foreground">{t("edit_bin_music")}</h3>
@@ -155,7 +153,7 @@ function BgmLibrary() {
           }}
         />
       </div>
-      {message ? <p role="status" className="mb-1 text-xs text-muted-foreground">{message}</p> : null}
+      {message ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{message}</p> : null}
       {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_bin_no_music")}</p> : null}
       <ul className="flex flex-col gap-1">
         {tracks?.map((track) => (
@@ -177,5 +175,20 @@ function BgmLibrary() {
         ))}
       </ul>
     </section>
+  );
+  if (!narrow) return library;
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={<Button variant="ghost" size="icon" className="self-center" />}
+        aria-label={t("edit_bin_music")}
+        title={t("edit_bin_music")}
+      >
+        <Music aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent side="right" align="start" aria-label={t("edit_bin_music")} className="glass-surface">
+        {library}
+      </PopoverContent>
+    </Popover>
   );
 }

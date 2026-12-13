@@ -142,3 +142,16 @@ test("剪辑舞台：Tab 移动焦点不误删，激活片段后可直接删除"
   expect(latest.revision).toBe(created.revision + 2);
   expect(latest.clips).toEqual([expect.objectContaining({ id: "c1" })]);
 });
+
+test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", async ({ page, request }) => {
+  const name = "live-edit-bin";
+  const { created } = await seed(request, name);
+  await page.setViewportSize({ width: 1180, height: 720 });
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&session=new`);
+  const music = page.getByTestId("studio-bin").getByRole("button", { name: "音乐" });
+  await expect(music).toBeVisible();
+  await music.click();
+  await expect(page.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(music).toBeFocused();
+});
