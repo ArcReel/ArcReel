@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from lib.db.base import DEFAULT_USER_ID
+from lib.db.repositories.task_repo import TaskCommitGuard
+from lib.edit_timeline.errors import EditTimelineError
 from lib.generation.asset_admission import AssetResourceBusy
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
@@ -34,6 +36,10 @@ from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id_segments
 
 logger = logging.getLogger(__name__)
+
+
+class TargetNoLongerMissing(Exception):
+    """提交前缺口已消失，缩小本次批次范围。"""
 
 
 class WorkerOfflineError(RuntimeError):
@@ -211,6 +217,7 @@ async def enqueue_task_only(
     batch_unit_id: str | None = None,
     batch_unit_ids: tuple[str, ...] = (),
     advisory_provider_id: str | None = None,
+    commit_guard: TaskCommitGuard | None = None,
     require_worker: bool = True,
     queue: GenerationQueue | None = None,
 ) -> dict[str, Any]:
@@ -239,6 +246,7 @@ async def enqueue_task_only(
         batch_unit_id=batch_unit_id,
         batch_unit_ids=batch_unit_ids,
         provider_id=advisory_provider_id,
+        commit_guard=commit_guard,
     )
 
 
@@ -347,6 +355,7 @@ class TaskSpec:
     unit_id: str | None = None
     batch_unit_ids: tuple[str, ...] = ()
     advisory_provider_id: str | None = None
+    commit_guard: TaskCommitGuard | None = None
 
     @classmethod
     def from_request(
@@ -529,6 +538,7 @@ async def _enqueue_sequentially(
                 script_file=spec.script_file,
                 source=spec.source,
                 advisory_provider_id=spec.advisory_provider_id,
+                commit_guard=spec.commit_guard,
                 require_worker=require_worker,
                 dependency_task_id=dep_task_id,
                 dependency_group=spec.dependency_group,
@@ -542,6 +552,9 @@ async def _enqueue_sequentially(
                 ),
                 queue=queue,
             )
+        except TargetNoLongerMissing:
+            failures.append(BatchTaskResult(resource_id=spec.resource_id, task_id="", status="skipped"))
+            continue
         except ActiveTaskRequestConflict as exc:
             non_busy_error = True
             code = "generation_active_task_conflict"
@@ -583,6 +596,9 @@ async def _enqueue_sequentially(
             failed_resource_ids.add(spec.resource_id)
             continue
         except Exception as exc:
+            # 首项冲突可撤销空批次；已有回执时保留已提交项，余项按中断处理。
+            if isinstance(exc, EditTimelineError) and not enqueued:
+                raise
             non_busy_error = True
             failures.append(
                 BatchTaskResult(
@@ -667,11 +683,13 @@ async def save_generation_batch_enqueue_problems(
             problem = failure.enqueue_problem or enqueue_problem(None, interrupted=True)
             for unit_id in dict.fromkeys((failure.resource_id, *failure.batch_unit_ids)):
                 enqueue_problems[unit_id] = problem
-    if enqueue_problems:
+    removed = {failure.resource_id for failure in failures if failure.status == "skipped"}
+    if enqueue_problems or removed:
+        remaining = [item for item in requested.requested if item.unit_id not in removed]
         await queue.save_generation_batch_snapshot(
             project_name=project_name,
             batch_id=batch_id,
-            requested=requested.model_copy(update={"enqueue_problems": enqueue_problems}),
+            requested=requested.model_copy(update={"enqueue_problems": enqueue_problems, "requested": remaining}),
             user_id=user_id,
         )
 

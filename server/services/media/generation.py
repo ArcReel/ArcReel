@@ -2,14 +2,22 @@
 
 import asyncio
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
+from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline.errors import EditTimelineError, edit_timeline_message
 from lib.edit_timeline.service import EditTimelineService
+from lib.edit_timeline.sources import selected_snapshot
+from lib.edit_timeline.store import EditTimelineStore
+from lib.final_cut.basis import video_resource_type_for
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
+from lib.generation.generation_queue_client import TargetNoLongerMissing
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationBatchResult,
@@ -20,7 +28,8 @@ from lib.generation.generation_result import (
 )
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
-from lib.project.project_manager import find_episode
+from lib.project.project_manager import ProjectManager, find_episode, resolve_episode_script_binding
+from lib.script.script_editor import resolve_items
 from lib.script.shot_models import shot_project
 from server.services.admission.asset_sheet_batch import (
     DERIVATIVE_OWNER_SHEET_MISSING,
@@ -391,6 +400,39 @@ async def _empty_batch(
     return ToolOutcome(value=submitted.batch)
 
 
+@contextmanager
+def _missing_video_guard(
+    projects: ProjectManager,
+    project_name: str,
+    timeline_id: str,
+    revision: int,
+    script_file: str,
+    selected: frozenset[str],
+    unit_id: str,
+) -> Generator[None]:
+    # 此时已持镜头准入锁，数据库写入还未提交。按删除路径的时间线 → 项目顺序只尝试取锁。
+    store = EditTimelineStore(projects, project_name)
+    root = projects.get_project_path(project_name)
+    with (
+        store.locked_timeline(timeline_id, blocking=False) as document,
+        projects.file_lock(root / projects.PROJECT_FILE, blocking=False),
+    ):
+        if document.latest.number != revision:
+            raise EditTimelineError("revision_conflict", "剪辑已更新", latest_revision=document.latest.number)
+        # 同一修订保证已选缺口的片段与入出点不变。脚本归属、镜头和 current 视频仍可独立变化。
+        project = projects.load_project(project_name)
+        if not resolve_episode_script_binding(project, document.episode, script_file, require_indexed=True):
+            raise TargetNoLongerMissing
+        items, id_field, kind = resolve_items(projects.load_script_readonly(project_name, script_file))
+        if (
+            unit_id not in selected
+            or not any(isinstance(item, dict) and item.get(id_field) == unit_id for item in items)
+            or selected_snapshot(VersionManager(root), video_resource_type_for(kind), unit_id)
+        ):
+            raise TargetNoLongerMissing
+        yield
+
+
 async def _videos(
     args: GenerationRequest,
     scope: ProjectScope,
@@ -402,6 +444,7 @@ async def _videos(
     episode = args.episode_id
     ids = args.unit_ids
     gaps: list[dict[str, Any]] = []
+    view = None
     if args.timeline_id:
         view = await EditTimelineService(services.projects).read(scope.project_name, args.timeline_id)
         if args.revision is not None and args.revision != view.revision:
@@ -447,7 +490,21 @@ async def _videos(
         confirmed_request_durations=args.confirmed_request_durations,
     )
     if not preview:
-        outcome = await submit_video_generation(ToolRequest(request), scope, caller, services)
+        commit_guard = None
+        if view is not None:
+            assert ids
+            commit_guard = partial(
+                _missing_video_guard,
+                services.projects,
+                scope.project_name,
+                view.timeline.id,
+                view.revision,
+                request.script,
+                frozenset(ids),
+            )
+        outcome = await submit_video_generation(
+            ToolRequest(request), scope, caller, services, commit_guard=commit_guard
+        )
         if isinstance(outcome.value, dict) and "generation_result" in outcome.value:
             # 等待器已提交过这一批，即使整批复用也保留原批次和终态。
             if outcome.value.get("batch_id"):

@@ -294,3 +294,44 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
     assert submit.value["batch_admission"]["decision"] == "blocked"
     assert _admission_codes(submit) == {"E1S01": ["script_prompt_pending"]}
     enqueue.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phase", ["sources", "enqueue"])
+async def test_export_does_not_enqueue_a_clip_removed_during_submission(fake_ctx, monkeypatch, phase):
+    from dataclasses import replace
+
+    from lib.edit_timeline import EditTimelineService, RevisionAuthor, service
+    from lib.edit_timeline.operations import DeleteClip
+    from lib.project.project_manager import ProjectManager
+    from tests.integration.server.agent_tool_support import run_declared_tool
+
+    fake_ctx.pm.mirror_to_disk()
+    fake_ctx.pm = ProjectManager(fake_ctx.data_root)
+    fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
+    timelines = EditTimelineService(fake_ctx.pm)
+    author = RevisionAuthor(kind="creator", user_id="default")
+    view = await timelines.create_from_script("demo", episode=1, name="初剪", author=author)
+    owner, method = (service, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
+    original = getattr(owner, method)
+
+    async def remove_clip(*args, **kwargs):
+        monkeypatch.setattr(owner, method, original)
+        await timelines.edit(
+            "demo",
+            view.timeline.id,
+            base_revision=1,
+            summary="删片",
+            operations=[DeleteClip(op="delete", clip="c1")],
+            author=author,
+        )
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, method, remove_clip)
+    outcome = await run_declared_tool(
+        "submit_generation",
+        fake_ctx,
+        {"scope": "export", "action": "video", "timeline_id": view.timeline.id, "revision": 1, "unit_ids": ["E1S01"]},
+    )
+    assert (await fake_ctx.queue.list_tasks(project_name="demo"))["items"] == []
+    assert outcome.problem is not None
+    assert outcome.problem.code == "edit_timeline_revision_conflict"

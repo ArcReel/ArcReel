@@ -18,6 +18,8 @@ from lib.artifacts.artifact_activation import (
 )
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
+from lib.db.repositories.task_repo import TaskCommitGuard
+from lib.edit_timeline.errors import EditTimelineError
 from lib.episode.episode_ids import describe_episode_for_agent
 from lib.generation.batch_admission import (
     BatchAdmission,
@@ -206,6 +208,7 @@ class _VideoCall:
     caller: CallerContext
     services: Services
     preview: bool
+    commit_guard: TaskCommitGuard | None = None
 
     @property
     def project_name(self) -> str:
@@ -621,6 +624,7 @@ async def _generate_reference_units(
         spec.advisory_provider_id = admitted[spec.resource_id].advisory_provider_id
         spec.unit_id = spec.resource_id
         spec.source = call.caller.source
+        spec.commit_guard = call.commit_guard
 
     submitted = await submit_media_generation(
         scope=call.scope,
@@ -1083,6 +1087,7 @@ class _StoryboardBatch:
         for spec in specs:
             spec.unit_id = spec.resource_id
             spec.source = self.call.caller.source
+            spec.commit_guard = self.call.commit_guard
 
         submitted = await submit_media_generation(
             scope=self.call.scope,
@@ -1383,9 +1388,12 @@ async def submit_video_generation(
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
+    *,
+    commit_guard: TaskCommitGuard | None = None,
 ) -> ToolOutcome[GenerationToolValue]:
     return await _run_video_generation(
-        request.value, _VideoCall(scope=scope, caller=caller, services=services, preview=False)
+        request.value,
+        _VideoCall(scope=scope, caller=caller, services=services, preview=False, commit_guard=commit_guard),
     )
 
 
@@ -1403,6 +1411,8 @@ async def _run_video_generation(args: GenerateVideosRequest, call: _VideoCall) -
         return await _generate_selected(call, context, log, scene_ids=scene_ids, force=args.force)
     except SpeechAdmissionError as exc:
         return _speech_admission_error(_OPERATION, exc, log)
+    except EditTimelineError:
+        raise
     except Exception as exc:
         return tool_error(_OPERATION, exc, log)
 
