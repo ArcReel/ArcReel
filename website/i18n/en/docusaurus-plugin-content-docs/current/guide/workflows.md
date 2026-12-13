@@ -221,8 +221,8 @@ Multi-grid storyboards are not a separate generation mode but an image-generatio
 
 Image generation takes two steps:
 
-1. **Generate**: produces only the grid image itself and leaves each shot's existing storyboard image unchanged. Review it in the episode page's **Storyboard grids** view; if you are not satisfied, regenerate it or upload your own grid image to replace it.
-2. **Split into storyboard images**: once you are satisfied, click **Split into storyboard images** in the **Storyboard grids** view, or agree in the conversation to let the Agent split it. Splitting overwrites every storyboard image the multi-grid storyboard covers for shots still in the script (shots since removed from the script are skipped); the previous storyboard images stay in the version history and can be rolled back.
+1. **Generate**: in the episode grid under **Storyboard**, select the shots and choose **Grid composite** as the image method. This step produces only the composite and leaves each shot's existing storyboard image unchanged.
+2. **Grid split**: when the composite is ready, the inspector of each shot in the group shows **Composite awaiting split**. Click **Review and split composite**, check the composite and the shots it will write to, then confirm; you can also agree in the conversation to let the Agent split it. Splitting writes to every shot the composite covers that is still in the script (shots since removed from the script are skipped). A shot that already has a storyboard image gets a new version, and the previous version stays in the version history and can be rolled back.
 
 Multi-grid storyboards automatically use square 2×2 / 3×3 grids based on the number of shots. Each cell uses the same aspect ratio as the project video; when there are more shots, they are divided across multiple multi-grid storyboards according to the grid capacity. Denser 4×4 / 5×5 grids are available only when the image model's resolution tier is configured as 4K—the more cells a multi-grid storyboard contains, the lower the resolution of each cell, and dense grids at lower resolution tiers will degrade downstream video quality.
 
@@ -230,7 +230,7 @@ Groups are set by chapter breaks: turn on **Set as chapter break** in the shot d
 
 After the grouping or the order within a group changes, the old multi-grid storyboard no longer matches the new group, so the group shows as not generated and needs to be regenerated. Storyboard images already split from a multi-grid storyboard are not affected and remain usable.
 
-When a few shots in a group are missing storyboard images, you can generate them one by one from the shot details instead of regenerating the whole group.
+When a few shots in a group are missing storyboard images, you can generate them one by one from the inspector instead of regenerating the whole group.
 
 #### Advantages {#grid-storyboard-pros}
 
@@ -396,6 +396,16 @@ Before starting, confirm:
 - Provider quota;
 - Failure retry strategy;
 - Disk space.
+
+#### Browse and Batch-Generate in Storyboard {#browse-and-batch-shots}
+
+The filmstrip at the bottom of **Storyboard** lists the episode's shots in script order. It grows automatically on wide screens, and you can switch it to small, medium, or large. Click a shot to review its text, duration, and models in the inspector; when no filter is active, drag the handle to reorder shots. The generate buttons at the bottom of the inspector show both the action and the estimated price. When no video model is available, the button area shows **Video model needed** with a link to model settings. Each shot uses the project's image and video models by default, and you can pick different ones per shot. Save unsaved changes before generating; when you switch shots or leave, the workbench asks whether to save or discard them.
+
+Click **Open viewer** to open the viewer. It supports zooming and dragging, lets you browse the whole episode with the arrow keys, and compares two versions side by side or with a slider.
+
+Click **All shots** to open the episode grid. Click **Select** before checking multiple shots. A batch can **Fill missing** or **Regenerate**, and storyboard images can be generated one by one or as a **Grid composite**. The list shows how many shots are new, regenerated, and skipped, with reasons, and the price is calculated per actual call. **Hand off to Agent** writes only the executable shots into the Agent draft, lists skipped shots with their reasons, and never sends the draft automatically.
+
+When the current shot is outside the filter results, the inspector is read-only. Choose **Go to first result**, or **Keep editing** to clear the filter.
 
 #### Current, Stale, and Missing Artifacts {#artifact-currency}
 
