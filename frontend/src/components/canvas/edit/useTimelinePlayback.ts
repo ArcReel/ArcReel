@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { audioPreload, mediaWaiting, syncAudio, trackStall } from "./audio-sync";
+import { audioPreload, mediaWaiting, syncAudio, trackStall } from "@/components/studio/edit/audio-sync";
 import {
   advancePlayhead,
   locate,

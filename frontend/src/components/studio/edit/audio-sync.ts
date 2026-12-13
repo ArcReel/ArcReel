@@ -1,5 +1,19 @@
 
-import type { AudioPlacement } from "./preview-tracks";
+import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
+
+/** 预览里一段要出声的音频：旁白或 BGM，时间为秒，按服务端时间安排换算。 */
+export interface AudioPlacement {
+  id: string;
+  kind: "narration" | "bgm";
+  sourceId: string;
+  start: number;
+  end: number;
+  sourceIn: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  name?: string | null;
+}
 
 export const DRIFT_DEADBAND = 0.03;
 export const DRIFT_RESEEK = 0.25;
@@ -94,4 +108,22 @@ export function trackStall(since: number | null, waiting: boolean, now: number):
   if (!waiting) return { since: null, stalled: false };
   const start = since ?? now;
   return { since: start, stalled: now - start >= STALL_GRACE_MS };
+}
+
+/** 服务端时间安排里的旁白与 BGM，换算成按秒同步的出声段。 */
+export function audioPlacements(media: EditTimelinePreviewMedia | null): AudioPlacement[] {
+  if (!media) return [];
+  return [
+    ...media.schedule.narrations.map((item) => ({
+      id: `narration-${item.clip_id}`, kind: "narration" as const, sourceId: item.audio_path,
+      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
+      sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
+    })),
+    ...media.schedule.bgm.map((item) => ({
+      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path,
+      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
+      sourceIn: item.source_in_us / 1e6, volume: item.volume,
+      fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,
+    })),
+  ];
 }

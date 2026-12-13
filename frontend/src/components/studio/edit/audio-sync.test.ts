@@ -11,8 +11,9 @@ import {
   placementGain,
   syncAudio,
   trackStall,
+  type AudioPlacement,
 } from "./audio-sync";
-import type { AudioPlacement } from "./preview-tracks";
+
 
 const NARRATION: AudioPlacement = {
   id: "narration-c2",

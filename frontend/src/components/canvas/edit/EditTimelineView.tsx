@@ -19,9 +19,10 @@ import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type { PreviewAspect } from "@/utils/preview-aspect";
 
-import { ClipInspector, ISSUE_LIST_HEADING_ID, IssueList } from "./EditTimelineDetails";
+import { ClipInspector } from "./EditTimelineDetails";
+import { ISSUE_LIST_HEADING_ID, IssueList } from "@/components/studio/edit/EditIssues";
 import { ClipVolume } from "./ClipVolume";
-import { EditTimelineMenu } from "./EditTimelineMenu";
+import { EditTimelineMenu } from "@/components/studio/edit/EditTimelineMenu";
 import { EditTimelinePlayer } from "./EditTimelinePlayer";
 import { EditTimelineTracks } from "./EditTimelineTracks";
 import { buildPlaybackPlan, locate, type PlaybackPlan, type PlaybackSegment } from "./playback-schedule";
@@ -393,7 +394,7 @@ function TimelinePreview({
           <ClipVolume project={projectName} readout={readout} selected={selectedClip} />
         </section>
         <div className="shrink-0 border-t border-border pt-4">
-          <IssueList issues={readout.issues} clipIds={clipIds} positions={positions} onSelectClip={setSelectedClipId} />
+          <IssueList issues={readout.issues} clipIds={clipIds} unitLabel={(unit) => positions.get(unit) ?? null} onSelectClip={setSelectedClipId} />
         </div>
       </div>
       <div className="col-span-2 min-w-0">
