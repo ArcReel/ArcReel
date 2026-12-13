@@ -220,6 +220,7 @@ async def test_upgrade_retires_queued_legacy_text_before_claim_and_runs_normal_p
                     ("text_reference_script_plan", {}),
                     ("text_episode_script", {"episode": 1}),
                     ("text_episode_plan", {"replan": "candidate"}),
+                    ("text_episode_plan", {"gap": {"source_file": "source/book.txt", "end": 42}}),
                 ]
             )
         ]
