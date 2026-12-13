@@ -119,3 +119,26 @@ test("外部删除正在改字幕的剪法后仍拦截离开，放弃输入后�
   await expect(exportButton).toBeEnabled();
   expect(new URL(page.url()).searchParams.get("tl")).toBe(other.timeline.id);
 });
+
+test("剪辑舞台：Tab 移动焦点不误删，激活片段后可直接删除", async ({ page, request }) => {
+  const name = "live-edit-keys";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
+  const tracks = page.getByTestId("edit-tracks");
+  const first = tracks.getByRole("button", { name: /^片段 c1/ });
+  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  await expect(second).toBeVisible();
+  await first.click();
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Tab");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await expect(second).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Delete");
+  await expect(second).toHaveCount(0);
+  const latest = await (await request.get(timeline)).json() as { revision: number; clips: { id: string }[] };
+  expect(latest.revision).toBe(created.revision + 2);
+  expect(latest.clips).toEqual([expect.objectContaining({ id: "c1" })]);
+});
