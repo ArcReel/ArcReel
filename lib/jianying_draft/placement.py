@@ -7,20 +7,8 @@ from typing import Protocol
 from lib.bgm.library import BgmSource
 from lib.edit_timeline.bgm import place_bgm
 from lib.edit_timeline.model import EditTimelineContent, Transition
+from lib.edit_timeline.subtitles import PlacedSubtitle, UnitCue, clip_subtitles
 from lib.jianying_draft.basis import DraftNarration, DraftUnitBasis
-
-
-@dataclass(frozen=True, slots=True)
-class UnitCue:
-    """素材层里的一条字幕：时间相对旁白起点（跟随旁白时）或视频源起点。"""
-
-    start_us: int
-    duration_us: int
-    text: str
-
-    @property
-    def end_us(self) -> int:
-        return self.start_us + self.duration_us
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,25 +104,6 @@ class PlacedNarration:
 
 
 @dataclass(frozen=True, slots=True)
-class PlacedSubtitle:
-    """``text`` 是实际显示的文字；这条剪法改过字时 ``source_text`` 记下被替换的原句，未改为 None。
-
-    ``sentence`` 是这句在所属镜头字幕里的序号（从 0 起），与 ``clip_id`` 一起定位逐条改字。
-    """
-
-    start_us: int
-    duration_us: int
-    text: str
-    clip_id: str
-    source_text: str | None = None
-    sentence: int = 0
-
-    @property
-    def end_us(self) -> int:
-        return self.start_us + self.duration_us
-
-
-@dataclass(frozen=True, slots=True)
 class PlacedBgmAudio:
     """BGM 轨上实际出声的一段：``volume`` 已是响度增益乘以片段音量，淡入淡出以微秒计。"""
 
@@ -155,27 +124,6 @@ class DraftPlacement:
     narrations: tuple[PlacedNarration, ...]
     subtitles: tuple[PlacedSubtitle, ...]
     bgm: tuple[PlacedBgmAudio, ...] = ()
-
-
-def _clip_subtitles(
-    clip: PlacedClip, unit: UnitMaterial, content: EditTimelineContent, *, carries: bool
-) -> list[PlacedSubtitle]:
-    def cue_at(start_us: int, duration_us: int, cue: UnitCue, sentence: int) -> PlacedSubtitle:
-        text = content.subtitle_text(clip.clip_id, sentence, cue.text)
-        source = cue.text if text != cue.text else None
-        return PlacedSubtitle(start_us, duration_us, text, clip.clip_id, source, sentence)
-
-    if unit.subtitles_follow_narration:
-        if not carries:
-            return []
-        return [cue_at(clip.start_us + cue.start_us, cue.duration_us, cue, at) for at, cue in enumerate(unit.subtitles)]
-    placed: list[PlacedSubtitle] = []
-    for at, cue in enumerate(unit.subtitles):
-        start = max(cue.start_us, clip.source_in_us)
-        end = min(cue.end_us, clip.source_out_us)
-        if end > start:
-            placed.append(cue_at(clip.start_us + start - clip.source_in_us, end - start, cue, at))
-    return placed
 
 
 def _within_timeline[T: (PlacedNarration, PlacedSubtitle)](items: list[T], duration_us: int) -> tuple[T, ...]:
@@ -211,6 +159,7 @@ def place_timeline(
     clips: list[PlacedClip] = []
     narrations: list[PlacedNarration] = []
     subtitles: list[PlacedSubtitle] = []
+    overrides = content.subtitle_index()
     cursor = 0
     incoming = 0
     for slot in content.slots():
@@ -250,7 +199,9 @@ def place_timeline(
         clips.append(placed)
         if clip.carries_narration and unit.narration_path is not None and unit.narration_duration_us is not None:
             narrations.append(PlacedNarration(clip.id, unit.narration_path, slot.start_us, unit.narration_duration_us))
-        subtitles.extend(_clip_subtitles(placed, unit, content, carries=clip.carries_narration))
+        subtitles.extend(
+            clip_subtitles(slot, unit.subtitles, overrides, follows_narration=unit.subtitles_follow_narration)
+        )
     sources = bgm_sources or {}
     return DraftPlacement(
         duration_us=cursor,

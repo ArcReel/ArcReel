@@ -27,7 +27,7 @@ GET_TIMELINE = ToolDeclaration(
     name="get_timeline",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取指定或最新修订完整 clips（含每片段字幕 subtitles[].index / source / text）/ bgm / issues 与 revision、"
+        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取指定或最新修订完整 clips（subtitles[] 只列当前可见字幕的 index / source / text，裁切后 index 沿用镜头内从 0 起的原序号）/ bgm / issues 与 revision、"
         "view=revisions 查看修订历史、view=bgm 列出项目已上传 BGM。"
     ),
     request_model=GetTimelineRequest,

@@ -22,6 +22,7 @@ from lib.edit_timeline.model import (
     microseconds_to_seconds,
 )
 from lib.edit_timeline.sources import EpisodeSources
+from lib.edit_timeline.subtitles import clip_subtitles, subtitle_bounds, timed_subtitles
 from lib.speech.speech_composition import SpeechMode
 from lib.subtitle_style.font import missing_glyphs
 
@@ -133,7 +134,7 @@ class ClipView(_View):
 
     缺片、换短或已删镜头仍保留原区间，旧稿无法还原的区间标为 range_unknown。
     ``source_duration`` 是 current 视频的全长，没有可用视频或时长探测不出时为 None。
-    ``subtitles`` 列出该镜头的全部字幕原句及本片段的显示文字；跟随旁白时只在承载旁白的片段上显示。
+    ``subtitles`` 仅列出实际出现的字幕，保留镜头内的原句序号。
     """
 
     id: str
@@ -178,7 +179,7 @@ class TimelineIdentity(_View):
 
 
 class SubtitleOverrideView(_View):
-    """字幕逐条改字；``active`` 为 False 表示台词已改，该位置不再是这句原句，覆盖不再生效。"""
+    """字幕逐条改字；``active`` 为 False 表示原句已改或不在当前显示区间内，改字仍保留。"""
 
     clip: str
     index: int
@@ -199,7 +200,9 @@ class EditTimelineReadout(_View):
     issues: tuple[TimelineIssue, ...]
 
 
-def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int, content: EditTimelineContent) -> ClipView:
+def _clip_view(
+    clip: EditClip, sources: EpisodeSources, start_us: int, subtitles: tuple[SubtitleLineView, ...]
+) -> ClipView:
     unit = sources.unit(clip.unit_id)
     media = sources.media.get(clip.unit_id)
     status: ClipStatus = "ready"
@@ -259,10 +262,7 @@ def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int, content: 
             if clip.transition_to_next is not None
             else None
         ),
-        subtitles=tuple(
-            SubtitleLineView(index=at, source=sentence, text=content.subtitle_text(clip.id, at, sentence))
-            for at, sentence in enumerate(unit.subtitle_sentences if unit is not None else ())
-        ),
+        subtitles=subtitles,
     )
 
 
@@ -403,9 +403,38 @@ def project_readout(
     document: EditTimelineDocument, revision: TimelineRevision, sources: EpisodeSources
 ) -> EditTimelineReadout:
     placed = list(revision.content.slots())
-    clips = [_clip_view(item.clip, sources, item.start_us, revision.content) for item in placed]
-    units = {clip.id: clip.unit_id for clip in revision.content.clips}
     cursor_us = placed[-1].start_us + placed[-1].duration_us if placed else 0
+    bounds = subtitle_bounds(revision.content)
+    overrides = revision.content.subtitle_index()
+    tracks = {}
+    for key, media in sources.media.items():
+        unit = sources.unit(key)
+        if not unit or not unit.subtitle_sentences:
+            continue
+        voice = (
+            media.narration_duration_us
+            if sources.tts_narration and unit.speech_mode is SpeechMode.NARRATOR_VOICEOVER
+            else None
+        )
+        tracks[key] = (
+            timed_subtitles(unit.subtitle_sentences, voice or media.video_duration_us or bounds.get(key)),
+            bool(voice),
+        )
+    clips = []
+    active = set()
+    units = {}
+    for slot in placed:
+        clip = slot.clip
+        units[clip.id] = clip.unit_id
+        cues, follows = tracks.get(clip.unit_id, ((), False))
+        lines = []
+        for cue in clip_subtitles(slot, cues, overrides, follows_narration=follows):
+            if cue.start_us >= cursor_us:
+                continue
+            lines.append(SubtitleLineView(index=cue.sentence, source=cue.source_text or cue.text, text=cue.text))
+            if cue.source_text is not None:
+                active.add((clip.id, cue.sentence))
+        clips.append(_clip_view(clip, sources, slot.start_us, tuple(lines)))
     placements = {placed.clip_id: placed for placed in place_bgm(revision.content.bgm, cursor_us)}
     bgm = tuple(
         BgmView(
@@ -437,9 +466,7 @@ def project_readout(
                 unit_id=units.get(item.clip, ""),
                 source=item.source,
                 text=item.text,
-                active=(unit := sources.unit(units.get(item.clip, ""))) is not None
-                and item.index < len(unit.subtitle_sentences)
-                and unit.subtitle_sentences[item.index] == item.source,
+                active=(item.clip, item.index) in active,
             )
             for item in revision.content.subtitle_overrides
         ),
