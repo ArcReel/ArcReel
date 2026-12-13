@@ -64,8 +64,8 @@ export function ShotInspectorTitle() {
 
 let optionsCache: { revision: number; promise: Promise<SystemConfigOptions | null> } | null = null;
 
-/** 镜头模型沿用项目设置里的同一份可选模型。 */
-function useMediaModelOptions() {
+/** 镜头模型沿用项目设置里的同一份可选模型。成功结果按模型配置修订缓存；失败不缓存，换镜即重读。 */
+function useMediaModelOptions(shotId: string) {
   const revision = useAppStore((s) => s.capabilitiesRevision);
   const [options, setOptions] = useState<SystemConfigOptions | null>(null);
   useEffect(() => {
@@ -88,7 +88,7 @@ function useMediaModelOptions() {
     return () => {
       live = false;
     };
-  }, [revision]);
+  }, [revision, shotId]);
   return options;
 }
 
@@ -164,7 +164,7 @@ export function ShotInspector() {
       <footer data-testid="shot-inspector-footer" className="shrink-0 space-y-3 border-t border-border p-3 text-sm">
         <fieldset disabled={readOnly || pending} className="min-w-0 space-y-3">
           <ShotDuration kind={read.kind} value={value} patch={patch} split={split} firstPart />
-          <ShotModels kind={read.kind} value={value} patch={patch} />
+          <ShotModels shotId={shot.id} kind={read.kind} value={value} patch={patch} />
         </fieldset>
         {dirty && (
           <div className="flex flex-wrap items-center gap-2">
@@ -196,9 +196,9 @@ function ShotMedia({ shot, onView }: { shot: ShotFacts; onView: () => void }) {
   );
 }
 
-function ShotModels({ kind, value, patch }: { kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void }) {
+function ShotModels({ shotId, kind, value, patch }: { shotId: string; kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void }) {
   const { t } = useTranslation("dashboard");
-  const options = useMediaModelOptions();
+  const options = useMediaModelOptions(shotId);
   const project = useStudioProject();
   if (!options) return null;
   const storyboard = kind !== "video_units" && project?.generation_mode !== "reference_video";
