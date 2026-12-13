@@ -498,6 +498,17 @@ export async function enqueueScriptPlan(
   return { taskIds, deduped };
 }
 
+export async function enqueueScriptWriting(project: string, episode: number, redo?: number) {
+  const kind = "text_script_writing";
+  const { batch } = await submit(
+    [markResource(project, kind, `episode-${episode}`, kind)],
+    () => API.writeScript(project, episode, redo),
+    (response) => memberTaskIds(response.batch),
+  );
+  if (!memberTaskIds(batch).length) throw new Error(i18n.t("dashboard:reference_batch_enqueue_none_queued_title"));
+  notifyEnqueued(batch.members.some((member) => member.deduped === true), null);
+}
+
 export const EPISODE_PLANNING_SLOTS = ["episode-planning", "episode-planning-next"] as const;
 
 export async function enqueueEpisodePlanning(

@@ -187,6 +187,7 @@ export default {
   'task_type_tts': 'Âm thanh thuyết minh',
   'task_type_video': 'Video',
   'task_type_reference_video': 'Video',
+  task_type_text_script_writing: "Viết kịch bản",
   'task_type_text_episode_plan': 'Lập kế hoạch tập',
   'task_type_text_episode_script': 'Kịch bản chính thức',
   'task_type_text_drama_script_plan': 'Kế hoạch kịch bản',

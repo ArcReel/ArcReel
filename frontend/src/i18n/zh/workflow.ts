@@ -187,6 +187,7 @@ export default {
   'task_type_tts': '旁白配音',
   'task_type_video': '视频',
   'task_type_reference_video': '视频',
+  task_type_text_script_writing: "脚本写作",
   'task_type_text_episode_plan': '分集规划',
   'task_type_text_episode_script': '正式脚本',
   'task_type_text_drama_script_plan': '脚本规划',
