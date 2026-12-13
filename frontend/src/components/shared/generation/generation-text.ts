@@ -47,5 +47,9 @@ export function memberReceiptText(member: GenerationMember, reason: (code: strin
   if (member.receipt === "conflict") return i18n.t("workflow:problem_generation_active_task_conflict");
   if (member.receipt === "existing" && member.task_id) return i18n.t("assets:sheet_existing");
   if (member.receipt === "submitted" && member.task_id) return i18n.t("assets:sheet_queued");
+  const status = member.problem?.params?.clip_status;
+  if (status === "video_short" || status === "video_unreadable" || status === "range_unknown" || status === "unit_deleted") {
+    return i18n.t("assets:sheet_not_submitted") + " · " + i18n.t(`dashboard:edit_clip_status_${status}`);
+  }
   return member.problem ? reason(member.problem.code) : i18n.t("assets:sheet_not_submitted");
 }

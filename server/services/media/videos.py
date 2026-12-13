@@ -209,6 +209,12 @@ class _VideoCall:
     services: Services
     preview: bool
     commit_guard: TaskCommitGuard | None = None
+    preflight: GenerationBatchResult | None = None
+
+    def result_builder(self, operation: str, selection: GenerationSelectionMode) -> GenerationResultBuilder:
+        if self.preflight is not None:
+            return GenerationResultBuilder.from_preflight(self.preflight)
+        return GenerationResultBuilder(operation, selection)
 
     @property
     def project_name(self) -> str:
@@ -688,7 +694,7 @@ async def _run_reference_batch(
         return resolver, video_target_states(units, "unit_id", episode=episode, resolver=resolver)
 
     currency, states = await asyncio.to_thread(load_states)
-    builder = GenerationResultBuilder(operation, selection)
+    builder = call.result_builder(operation, selection)
     result = await _generate_reference_units(
         call=call,
         units=units,
@@ -1297,7 +1303,7 @@ async def _generate_selected(
         for alias in storyboard_item_aliases(item, id_field):
             items_by_id[alias] = item
 
-    builder = GenerationResultBuilder(_OPERATION, GenerationSelectionMode.EXPLICIT)
+    builder = call.result_builder(_OPERATION, GenerationSelectionMode.EXPLICIT)
     selected: list[dict[str, Any]] = []
     refused: list[UnitAdmissionTicket] = []
     seen_canonical: set[str] = set()
@@ -1390,10 +1396,13 @@ async def submit_video_generation(
     services: Services,
     *,
     commit_guard: TaskCommitGuard | None = None,
+    preflight: GenerationBatchResult | None = None,
 ) -> ToolOutcome[GenerationToolValue]:
     return await _run_video_generation(
         request.value,
-        _VideoCall(scope=scope, caller=caller, services=services, preview=False, commit_guard=commit_guard),
+        _VideoCall(
+            scope=scope, caller=caller, services=services, preview=False, commit_guard=commit_guard, preflight=preflight
+        ),
     )
 
 

@@ -225,7 +225,7 @@ In **Edit**, select a timeline, save your changes, and click **Export**. Check t
 
 Check missing clips under **Final cut**. Click a clip to locate the cut or a shot ID to edit the shot, then use the return button. A shot used three times can leave three gaps, but it is quoted and generated once. If the expected video ends before the out point, select a longer version or adjust the cut. Generating missing videos is a separate action.
 
-ArcReel creates tasks only for shots you confirmed that still lack video when each task is submitted. If a shot already has a video by the time it reaches the queue, the receipt explains why ArcReel skipped it. If the cut changes during submission, tasks already queued continue to run. Reopen **Export** and check the latest revision and remaining gaps before submitting again.
+ArcReel creates tasks only for shots you confirmed that still lack video when each task is submitted. If another window adds the video first, the receipt lists the skipped shot. If the submission check finds that the video is too short, the receipt flags it. Check the clip and select a longer version or adjust the out point. If the cut changes during submission, tasks already queued continue to run. Reopen **Export** and check the latest revision and remaining gaps before submitting again.
 
 Click **Download** when the task finishes. Reopen the timeline to see progress and results. If another revision is exporting the same output, wait for it to finish. Images ZIP, Storyboard PDF, and Animatic MP4 show the revision of the available file. Click **Download previous file** to retrieve the previous export. Exporting again replaces the previous file for that format and option set. Download it first if you need to keep it.
 
