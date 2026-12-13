@@ -9,9 +9,10 @@ import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio } from "../studio-context";
-import { useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { matchesShot, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 
 type Compare = "off" | "side" | "slide";
 interface View {
@@ -34,13 +35,17 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const index = read.shots.findIndex((shot) => shot.id === id);
   const shot = index >= 0 ? read.shots[index] : undefined;
   // 视频与新分镜并行生成后，片段可能只留在版本列表里、没有选为当前；仍要能找到、预览并经版本入口恢复。
-  const videoHistory = useVersions(location.project, "videos", shot && !shot.video ? shot.id : null);
+  const reference = read.kind === "video_units";
+  const resource = videoResource(read.kind);
+  const task = reference ? "reference_video" : "video";
+  const active = useActiveResourceIds(task, location.project);
+  const videoHistory = useVersions(location.project, resource, shot && !shot.video ? shot.id : null);
   const hasVideo = !!shot?.video || !!videoHistory?.length;
-  const media: "image" | "video" = view.preview === "video" && hasVideo ? "video" : shot?.image ? "image" : hasVideo ? "video" : "image";
+  const media = reference || (hasVideo && (!shot?.image || view.preview === "video")) ? "video" : "image";
   const unselected = media === "video" && !shot?.video;
   const [zoom, setZoom] = useState<View>(FIT);
   const [chosen, setCompare] = useState<Compare>("off");
-  const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : "videos", shot && !unselected ? shot.id : null);
+  const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : resource, shot && !unselected ? shot.id : null);
   const versions = unselected ? videoHistory : mediaVersions;
   const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
   const versionKey = `${location.project}:${shot?.id}:${media}`;
@@ -91,7 +96,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
             {shot?.excerpt && <span className="ml-2 min-w-0 truncate text-sm font-normal text-muted-foreground">{shot.excerpt}</span>}
           </DialogTitle>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <ButtonGroup aria-label={t("shots_preview_media")}>
+            {!reference && <ButtonGroup aria-label={t("shots_preview_media")}>
               {(["image", "video"] as const).map((kind) => (
                 <Button key={kind} size="sm" variant={media === kind ? "secondary" : "ghost"} aria-pressed={media === kind}
                   disabled={kind === "image" ? !shot?.image : !hasVideo}
@@ -99,7 +104,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
                   {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
                 </Button>
               ))}
-            </ButtonGroup>
+            </ButtonGroup>}
             {media === "image" && (
               <ButtonGroup aria-label={t("shots_viewer_zoom")}>
                 <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_out")} title={t("shots_viewer_zoom_out")}
@@ -117,7 +122,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
               {modes.map((mode) => (
                 <Button key={mode} size="sm" variant={compare === mode ? "secondary" : "ghost"} aria-pressed={compare === mode}
                   disabled={mode !== "off" && !canCompare} onClick={() => setCompare(mode)}>
-                  {t(`shots_viewer_compare_${mode}`)}
+                  {t(media === "video" && mode === "off" ? "shots_viewer_single_video" : `shots_viewer_compare_${mode}`)}
                 </Button>
               ))}
             </ButtonGroup>
@@ -126,10 +131,12 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
         </DialogHeader>
         <DialogBody className="flex flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col gap-2">
-          {unselected && shot && ordered[0] && (
-            <div data-testid="shot-viewer-unselected" className="flex flex-wrap items-center gap-2 text-xs">
-              <span>{t("shots_video_unselected", { version: ordered[0].version })}</span>
-              <VersionTimeMachine projectName={location.project} resourceType="videos" resourceId={shot.id}
+          {(unselected || reference) && shot && ordered[0] && (
+            <div data-testid={unselected ? "shot-viewer-unselected" : undefined} className="flex flex-wrap items-center gap-2 text-xs">
+              {unselected && <span>{t("shots_video_unselected", { version: ordered[0].version })}</span>}
+              <VersionTimeMachine projectName={location.project} key={shot.id} resourceType={resource} resourceId={shot.id}
+                readOnly={!matchesShot(shot, view) || read.revision === null}
+                busy={active.has(shot.id)} checkBusy={() => isResourceBusy(task, location.project, shot.id)}
                 onRestore={() => refreshAfterWrite(location.project, t, { scope: { episodes: location.episode === null ? [] : [location.episode] } })} />
             </div>
           )}
@@ -166,7 +173,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
             <Button size="icon" variant="secondary" className="glass-surface absolute top-1/2 right-2 -translate-y-1/2"
               aria-label={t("studio_glass_dock_next")} disabled={index < 0 || index >= read.shots.length - 1} onClick={() => flip(1)}><ChevronRight aria-hidden /></Button>
           </div>
-          <p className="shrink-0 text-xs text-muted-foreground">{t("shots_viewer_hint")}</p>
+          <p className="shrink-0 text-xs text-muted-foreground">{t(media === "video" ? "shots_viewer_video_hint" : "shots_viewer_hint")}</p>
           </div>
         </DialogBody>
       </DialogContent>
@@ -183,7 +190,7 @@ function actualScale() {
   return clamp(image.naturalWidth / shown);
 }
 
-export function useVersions(project: string, resource: "storyboards" | "videos", id: string | null) {
+export function useVersions(project: string, resource: "storyboards" | "videos" | "reference_videos", id: string | null) {
   const [state, setState] = useState<{ key: string; list: VersionInfo[] } | null>(null);
   const key = `${project}:${resource}:${id}`;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);

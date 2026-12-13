@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { API } from "@/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { reportNonAbortError } from "@/utils/async";
 import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
@@ -26,9 +27,10 @@ export function useGenerationEstimate(request: GenerationEstimateRequest | null 
   const project = useProjectsStore((s) => s.currentProjectName);
   // 工作区更新时立即撤下旧估算，连续写入合并后再按原审批范围重算。
   const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
+  const config = useAppStore((s) => s.capabilitiesRevision);
   const settledRevision = useDebouncedValue(revision);
   const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const key = `${project}::${revision}::${JSON.stringify(request)}`;
+  const key = `${project}::${revision}::${config}::${JSON.stringify(request)}`;
   useEffect(() => {
     if (!project || !request || revision !== settledRevision) return;
     const controller = new AbortController();

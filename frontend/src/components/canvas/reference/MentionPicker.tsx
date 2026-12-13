@@ -18,6 +18,7 @@ export const MENTION_PICKER_DEFAULT_ID = "reference-editor-picker";
 export interface MentionCandidate {
   name: string;
   imagePath: string | null;
+  originals?: string[];
 }
 
 type TabKey = "all" | AssetKind;
@@ -38,7 +39,7 @@ export interface MentionPickerProps {
 }
 
 function optionId(kind: AssetKind, name: string): string {
-  const safe = name.replace(/[^A-Za-z0-9_一-鿿-]/g, "_");
+  const safe = encodeURIComponent(name);
   return `reference-option-${kind}-${safe}`;
 }
 
@@ -252,7 +253,7 @@ export function MentionPicker({
   const lastPointerXY = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-    if (previewOpenRef.current) return;
+    if (previewOpenRef.current || e.isComposing || e.keyCode === 229 || !flat.length) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIndex(Math.min(flat.length - 1, clampedActive + 1));
@@ -274,8 +275,9 @@ export function MentionPicker({
   }, [open]);
 
   useEffect(() => {
-    if (!onActiveChange) return;
     const current = flat[clampedActive];
+    if (current) document.getElementById(optionId(current.type, current.name))?.scrollIntoView?.({ block: "nearest" });
+    if (!onActiveChange) return;
     // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- 候选列表是自持高亮状态的复合控件，焦点留在编辑器里，只把高亮项 id 通知给编辑器作 aria-activedescendant；高亮随查询、标签与候选变化复位，没有单一事件可承载
     onActiveChange(current ? optionId(current.type, current.name) : null);
   }, [flat, clampedActive, onActiveChange]);
@@ -306,7 +308,7 @@ export function MentionPicker({
           finalFocus={returnFocusRef}
           onFullscreenOpenChange={handlePreviewOpenChange}
         >
-          <div role="tablist" aria-label={t("reference_picker_title")} className="flex border-b border-border">
+          <div role="tablist" aria-label={t("reference_picker_title")} className="flex flex-wrap border-b border-border">
             {TAB_ORDER.map((tab) => {
               const count =
                 tab === "all"

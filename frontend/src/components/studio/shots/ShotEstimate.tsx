@@ -1,0 +1,65 @@
+import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
+import type { GenerationEstimateRequest } from "@/types";
+import { useStudio } from "../studio-context";
+
+type Durations = Record<string, number>;
+
+/** 只确认估算实际列出的镜头和档位。改稿、换模型、换选区后必须重新核对，确认本身不改稿、不提交。 */
+export function useShotEstimate(selection: GenerationEstimateRequest | null) {
+  const { location } = useStudio();
+  const revision = useProjectsStore((s) => s.projectSnapshotRevisions[location.project]);
+  const config = useAppStore((s) => s.capabilitiesRevision);
+  const key = JSON.stringify([location.project, revision, config, selection]);
+  const [confirmation, setConfirmation] = useState<{ key: string; seconds?: Durations }>({ key });
+  if (confirmation.key !== key) setConfirmation({ key });
+  const confirmed = confirmation.key === key ? confirmation.seconds : undefined;
+  const request = useMemo(() => confirmed && selection?.action === "video"
+    ? { ...selection, confirmed_request_durations: confirmed } : selection, [confirmed, selection]);
+  const state = useGenerationEstimate(request);
+  const pending: Durations = {};
+  if (state?.status === "ready") {
+    for (const row of state.estimate.skipped) {
+      if (row.request_duration_seconds) pending[row.unit_id] = row.request_duration_seconds;
+    }
+  }
+  const needsConfirmation = Object.keys(pending).length > 0;
+  const seconds = needsConfirmation ? pending : confirmed;
+  const tiers = seconds && {
+    seconds, checked: !needsConfirmation,
+    change: (checked: boolean) => setConfirmation({ key, seconds: checked ? seconds : undefined }),
+  };
+  return { request, state, tiers };
+}
+
+export function ShotDurationConfirmation({ tiers, snap }: {
+  tiers: NonNullable<ReturnType<typeof useShotEstimate>["tiers"]>;
+  snap?: (duration: number) => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  const rows = Object.entries(tiers.seconds);
+  return (
+    <div className="space-y-1 text-xs">
+      <label className="flex cursor-pointer items-start gap-2">
+        <Checkbox checked={tiers.checked} onCheckedChange={tiers.change} />
+        <span className="min-w-0 wrap-anywhere">{snap
+          ? t("shots_confirm_seconds", { seconds: rows[0][1] })
+          : t("shots_confirm_batch")}</span>
+      </label>
+      {snap ? (
+        <Button size="xs" variant="ghost" onClick={() => snap(rows[0][1])}>
+          {t("script_snap", { count: rows[0][1] })}
+        </Button>
+      ) : (
+        <ul className="relative max-h-20 overflow-y-auto">
+          {rows.map(([id, seconds]) => <li key={id}>{id} · {t("reference_duration_seconds", { value: seconds })}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}

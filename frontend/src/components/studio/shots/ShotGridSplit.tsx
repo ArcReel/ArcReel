@@ -16,13 +16,14 @@ import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 
 /** 本集联合图：随项目刷新重读，按服务端列表顺序返回。 */
-export function useEpisodeGrids() {
+export function useEpisodeGrids(enabled = true) {
   const { location } = useStudio();
   const project = location.project;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
   const [grids, setGrids] = useState<{ key: string; list: GridGeneration[] } | null>(null);
   const key = `${project}::${location.episode}::${revision}`;
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     API.listGrids(project, { signal: controller.signal })
       .then((list) => {
@@ -30,7 +31,7 @@ export function useEpisodeGrids() {
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [key, location.episode, project]);
+  }, [enabled, key, location.episode, project]);
   return grids?.key === key ? grids.list : [];
 }
 

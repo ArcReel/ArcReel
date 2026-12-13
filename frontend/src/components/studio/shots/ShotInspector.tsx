@@ -6,17 +6,18 @@ import { enqueueGeneration } from "@/actions/generation";
 import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { Button } from "@/components/ui/button";
-import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { ReferenceVideoCard } from "@/components/canvas/reference/ReferenceVideoCard";
+import { ShotDurationConfirmation, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest, SystemConfigOptions } from "@/types";
 import { errMsg } from "@/utils/async";
-import { estimateTotalText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
 import { ShotSummary } from "../script/ScriptHistory";
-import { ShotDuration, ShotForm } from "../script/ShotForm";
+import { ShotDuration, ShotExcerpt, ShotForm } from "../script/ShotForm";
 import type { Shot } from "../script/content";
 import { isFiltered, matchesShot, useEpisodeScript, useShotsView, type ShotFacts } from "./episode-shots";
 import {
@@ -36,6 +37,8 @@ import { ShotGridSplit } from "./ShotGridSplit";
 /** 估算返回这些原因时，视频操作改为「需要视频模型」并给出配置入口。 */
 const NEEDS_VIDEO_MODEL = new Set([
   "video_default_model_not_set",
+  "reference_capability_unavailable",
+  "reference_supported_durations_missing",
   "video_capability_unavailable",
   "video_capability_reference_unavailable",
   "video_supported_durations_missing",
@@ -110,7 +113,7 @@ export function ShotInspector() {
   const visible = read.shots.filter((item) => matchesShot(item, view));
   const outside = isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
-  // 保存或拆镜在途、或已写入待重读时，表单与生成都停用，避免重复提交或按旧稿计费。
+  const reference = read.kind === "video_units";
   const pending = !!draft?.saving || draft?.written !== undefined;
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot.row;
   const dirty = isDirty(draft);
@@ -138,8 +141,8 @@ export function ShotInspector() {
             </div>
           </div>
         )}
-        <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />
-        {read.kind !== "video_units" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
+        {!reference && <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />}
+        {!reference && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-lg border border-border bg-muted p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
@@ -150,6 +153,9 @@ export function ShotInspector() {
               <>
                 <p className="font-medium">{t("script_current", { number: draft.conflict.revision })}</p>
                 <ShotSummary kind={read.kind} shot={draft.conflict.current ?? undefined} />
+                {reference && draft.conflict.current && (
+                  <p>{t("shots_video_model")} · {String(draft.conflict.current.video_model || t("shots_model_inherit"))}</p>
+                )}
                 {draft.conflict.current && (
                   <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
                 )}
@@ -157,9 +163,31 @@ export function ShotInspector() {
             )}
           </div>
         )}
-        <fieldset disabled={readOnly || pending} className="min-w-0">
-          <ShotForm kind={read.kind} value={value} patch={patch} firstPart duration={false} />
-        </fieldset>
+        {reference ? (
+          <div className="space-y-4">
+            <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
+              <ReferenceVideoCard
+                key={shotDraftKey(target)}
+                unit={{ unit_id: shot.id }}
+                projectName={target.project}
+                episode={target.episode}
+                value={value.text ?? ""}
+                onChange={(text) => patch({ text })}
+                label={t("reference_editor_view_script")}
+                dirty={dirty}
+                saving={pending}
+                beforePreview={() => saveShotDraft(target)}
+              />
+            </fieldset>
+            <fieldset disabled={readOnly || pending} className="min-w-0">
+              <ShotExcerpt value={value} patch={patch} />
+            </fieldset>
+          </div>
+        ) : (
+          <fieldset disabled={readOnly || pending} className="min-w-0">
+            <ShotForm kind={read.kind} value={value} patch={patch} firstPart duration={false} />
+          </fieldset>
+        )}
       </div>
       <footer data-testid="shot-inspector-footer" className="shrink-0 space-y-3 border-t border-border p-3 text-sm">
         <fieldset disabled={readOnly || pending} className="min-w-0 space-y-3">
@@ -169,11 +197,18 @@ export function ShotInspector() {
         {dirty && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-auto text-xs text-muted-foreground">{t("common:unsaved_changes")}</span>
-            <Button size="sm" variant="ghost" disabled={draft?.saving} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>
-            <Button size="sm" disabled={readOnly || draft?.saving} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>
+            <Button size="sm" disabled={readOnly || pending} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
           </div>
         )}
-        <ShotActions shot={shot} kind={read.kind} disabled={readOnly || pending} dirty={dirty} selecting={view.selecting} />
+        <section aria-label={t(view.selecting ? "shots_only_this" : "shots_generate_group")} className="space-y-2">
+          {(!reference || view.selecting) && <h3 className="text-xs font-medium text-muted-foreground">
+            {t(view.selecting ? "shots_only_this" : "shots_generate_group")}
+          </h3>}
+          {!reference && <GenerateButton resource="storyboard" shot={shot} disabled={readOnly || pending} dirty={dirty} />}
+          <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={readOnly || pending} dirty={dirty}
+            snap={reference ? (duration_seconds) => patch({ duration_seconds }) : undefined} />
+        </section>
       </footer>
     </>
   );
@@ -230,42 +265,27 @@ function ShotModels({ shotId, kind, value, patch }: { shotId: string; kind: Shot
   );
 }
 
-function ShotActions({ shot, kind, disabled, dirty, selecting }: {
-  shot: ShotFacts; kind: ShotTarget["kind"]; disabled: boolean; dirty: boolean; selecting: boolean;
-}) {
-  const { t } = useTranslation("dashboard");
-  const project = useStudioProject();
-  // 参考生视频没有分镜图这一步；其文稿与视频生成由参考生视频检查器接入。
-  if (kind === "video_units" || project?.generation_mode === "reference_video") return null;
-  return (
-    <section aria-label={t(selecting ? "shots_only_this" : "shots_generate_group")} className="space-y-2">
-      <h3 className="text-xs font-medium text-muted-foreground">{t(selecting ? "shots_only_this" : "shots_generate_group")}</h3>
-      <GenerateButton action="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
-      <GenerateButton action="video" shot={shot} disabled={disabled} dirty={dirty} />
-    </section>
-  );
-}
-
-function GenerateButton({ action, shot, disabled, dirty }: {
-  action: "storyboard" | "video"; shot: ShotFacts; disabled: boolean; dirty: boolean;
+function GenerateButton({ resource, shot, disabled, dirty, snap }: {
+  resource: "storyboard" | "video" | "reference_video"; shot: ShotFacts; disabled: boolean; dirty: boolean; snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const project = location.project;
   const episode = location.episode;
+  const action = resource === "reference_video" ? "video" : resource;
   const existing = action === "storyboard" ? !!shot.image : !!shot.video;
-  const running = useActiveResourceIds(action, project).has(shot.id);
+  const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
-  const request = useMemo<GenerationEstimateRequest | null>(
-    () => (episode === null || disabled ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
-    [action, disabled, episode, existing, shot.id],
+  const selection = useMemo<GenerationEstimateRequest | null>(
+    () => (episode === null || disabled || dirty ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
+    [action, disabled, dirty, episode, existing, shot.id],
   );
-  const state = useGenerationEstimate(request);
+  const { request, state, tiers } = useShotEstimate(selection);
   const caps = useModelCapabilities({
     projectName: project,
     videoBackend: typeof shot.row.video_model === "string" ? shot.row.video_model : null,
-    enabled: action === "video",
+    enabled: resource === "video",
   });
   const estimate = state?.status === "ready" ? state.estimate : null;
   const skipped = estimate && estimate.targets.length === 0 ? estimate.skipped[0] : undefined;
@@ -290,7 +310,7 @@ function GenerateButton({ action, shot, disabled, dirty }: {
   }
 
   const submit = async () => {
-    if (!request || busy || isResourceBusy(action, project, shot.id)) return;
+    if (!request || busy || isResourceBusy(resource, project, shot.id)) return;
     setBusy(true);
     const { pushToast } = useAppStore.getState();
     try {
@@ -304,21 +324,24 @@ function GenerateButton({ action, shot, disabled, dirty }: {
       setBusy(false);
     }
   };
-  const blocked = disabled || dirty || running || busy || !estimate || !!skipped;
+  const blocked = disabled || dirty || running || busy || !estimate?.targets.length;
   return (
     <div className="space-y-1">
+      {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
       <Button
-        variant={action === "storyboard" ? "default" : "outline"}
+        variant={resource === "video" ? "outline" : "default"}
         className="h-auto min-h-8 w-full flex-wrap justify-between whitespace-normal"
         disabled={blocked}
         onClick={() => void submit()}
       >
         <span>{running ? t("shots_generating") : label}</span>
-        {!running && !skipped && <span className="tabular-nums">{estimateTotalText(state)}</span>}
+        {!running && (!skipped || skipped.request_duration_seconds) && (
+          <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
+        )}
       </Button>
       {dirty && !disabled ? (
         <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>
-      ) : skipped && !running ? (
+      ) : skipped && !running && !skipped.request_duration_seconds ? (
         <p className="text-xs text-muted-foreground wrap-anywhere">{skipReasonText(skipped.reason)}</p>
       ) : null}
     </div>

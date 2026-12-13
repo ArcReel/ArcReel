@@ -23,6 +23,7 @@ import {
   isFiltered,
   matchesShot,
   useEpisodeScript,
+  videoResource,
   useShotsView,
   type EpisodeScriptRead,
   type ShotFacts,
@@ -141,22 +142,24 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
-  const media = view.preview === "video" ? shot?.video : shot?.image;
+  const reference = read.kind === "video_units";
+  const video = reference || view.preview === "video";
+  const media = video ? shot?.video : shot?.image;
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
   // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
-  const history = useVersions(location.project, "videos", view.preview === "video" && shot && !shot.video ? shot.id : null);
+  const history = useVersions(location.project, videoResource(read.kind), video && shot && !shot.video ? shot.id : null);
   const unselected = history?.[0];
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex shrink-0 items-center gap-2">
-        <ButtonGroup aria-label={t("shots_preview_media")}>
+        {!reference && <ButtonGroup aria-label={t("shots_preview_media")}>
           {(["image", "video"] as const).map((kind) => (
             <Button key={kind} size="sm" variant={view.preview === kind ? "secondary" : "ghost"} aria-pressed={view.preview === kind}
               onClick={() => updateView({ preview: kind })}>
               {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
             </Button>
           ))}
-        </ButtonGroup>
+        </ButtonGroup>}
         {shot && (
           <span className="min-w-0 truncate text-sm">
             <span className="font-mono font-semibold">{shot.id}</span>
@@ -165,8 +168,8 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
       </div>
       <div className="surface-media relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
         {!shot ? (
-          <p className="p-4 text-sm text-muted-foreground">{t("studio_shot_pick")}</p>
-        ) : url && view.preview === "video" ? (
+          <p className="p-4 text-sm">{t("studio_shot_pick")}</p>
+        ) : url && video ? (
           // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段预览；对白字幕在成片读取器里叠加
           <video key={url} src={url} controls playsInline className="size-full object-contain" />
         ) : url ? (
@@ -177,8 +180,8 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
             <Button size="sm" variant="outline" onClick={() => updateView({ viewing: true })}>{t("shots_video_history")}</Button>
           </div>
         ) : (
-          <p className="line-clamp-6 max-w-prose p-4 text-sm text-muted-foreground wrap-anywhere">
-            {t(view.preview === "video" ? "shots_no_video" : "shots_no_image")}
+          <p className="line-clamp-6 max-w-prose p-4 text-sm wrap-anywhere">
+            {t(video ? "shots_no_video" : "shots_no_image")}
             {shot.excerpt ? ` · ${shot.excerpt}` : ""}
           </p>
         )}
@@ -300,7 +303,7 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface shrink-0 border-t border-border">
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
-        <ShotFilterControls total={read.shots.length} shown={visible.length} />
+        <ShotFilterControls reference={read.kind === "video_units"} total={read.shots.length} shown={visible.length} />
         <ButtonGroup aria-label={t("shots_strip_size")} className="ml-auto">
           {STRIP_SIZES.map((option) => (
             <Button key={option} size="xs" variant={size === option ? "secondary" : "ghost"} aria-pressed={size === option}

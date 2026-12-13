@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -23,11 +23,7 @@ import {
   ThumbnailPreviewGroup,
 } from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import {
-  SHEET_FIELD,
-  type AssetKind,
-  type ReferenceVideoUnit,
-} from "@/types/generation/reference-video";
+import type { AssetKind, ReferenceVideoUnit } from "@/types/generation/reference-video";
 
 const MENTION_SPAN_CLASS = "rounded-sm";
 
@@ -99,7 +95,8 @@ function renderHighlightedTokens(
 }
 
 export interface ReferenceVideoCardProps {
-  unit: ReferenceVideoUnit;
+  unit: Pick<ReferenceVideoUnit, "unit_id" | "source_text" | "pending_authoring"> & { duration_seconds?: number | null };
+  label?: string;
   projectName: string;
   episode: number;
   value: string;
@@ -306,7 +303,7 @@ function CurrentReferencesStrip({
         <ol className="relative flex items-center gap-2 overflow-x-auto scroll-fade-x pb-0.5">
           {items.map((item) => (
             <CurrentReferenceListItem
-              key={item.name}
+              key={JSON.stringify([item.name, item.index])}
               item={item}
               projectName={projectName}
               fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
@@ -320,6 +317,7 @@ function CurrentReferencesStrip({
 
 export function ReferenceVideoCard({
   unit,
+  label,
   projectName,
   episode,
   value,
@@ -367,53 +365,34 @@ export function ReferenceVideoCard({
   const mentionPreviewOpenRef = useRef(false);
 
   const candidates: Record<AssetKind, MentionCandidate[]> = useMemo(() => {
-    const buckets: Record<Exclude<AssetKind, "character">, Record<string, unknown> | undefined> = {
-      product: project?.products,
-      scene: project?.scenes,
-      prop: project?.props,
-    };
-    const out = {} as Record<AssetKind, MentionCandidate[]>;
-    for (const kind of ["product", "scene", "prop"] as const) {
-      const bucket = buckets[kind];
-      out[kind] = Object.entries(bucket ?? {}).map(([name, data]) => ({
-        name,
-        imagePath: (data as Partial<Record<(typeof SHEET_FIELD)[AssetKind], string>>)[SHEET_FIELD[kind]] ?? null,
-      }));
-    }
-    out.character = characterReferenceForms(project?.characters).map((form) => ({
+    const product = Object.entries(project?.products ?? {}).map(([name, product]) => ({
+      name,
+      imagePath: product.product_sheet || product.reference_images?.[0] || null,
+      originals: product.product_sheet ? undefined : product.reference_images,
+    }));
+    const scene = Object.entries(project?.scenes ?? {}).map(([name, scene]) => ({ name, imagePath: scene.scene_sheet || null }));
+    const prop = Object.entries(project?.props ?? {}).map(([name, prop]) => ({ name, imagePath: prop.prop_sheet || null }));
+    const character = characterReferenceForms(project?.characters).map((form) => ({
       name: form.name,
       imagePath: form.asset.character_sheet ?? null,
     }));
-    return out;
+    return { product, character, scene, prop };
   }, [project?.products, project?.characters, project?.scenes, project?.props]);
 
   const currentReferences: DerivedReferenceItem[] = useMemo(() => {
     const names = extractMentions(currentText);
     if (names.length === 0) return [];
-    const imageByKindAndKey: Record<AssetKind, Map<string, string | null>> = {
-      product: new Map(),
-      character: new Map(),
-      scene: new Map(),
-      prop: new Map(),
-    };
-    for (const kind of Object.keys(imageByKindAndKey) as AssetKind[]) {
-      for (const candidate of candidates[kind]) {
-        const key = normalizeAssetName(candidate.name);
-        if (!imageByKindAndKey[kind].has(key)) {
-          imageByKindAndKey[kind].set(key, candidate.imagePath);
-        }
+    const items: DerivedReferenceItem[] = [];
+    for (const name of names) {
+      const kind = Object.hasOwn(lookup, name) ? lookup[name] : "unknown";
+      const candidate = kind === "unknown" ? undefined : candidates[kind].find((item) => normalizeAssetName(item.name) === name);
+      // 商品没有设定图时，每张原图在请求中各占一个位置。
+      const paths = candidate?.originals?.length ? candidate.originals : [candidate?.imagePath ?? null];
+      for (const imagePath of paths) {
+        items.push({ index: items.length + 1, name, displayName: formatReferenceName(name), kind, imagePath });
       }
     }
-    return names.map((name, idx) => {
-      const kind = Object.hasOwn(lookup, name) ? lookup[name] : undefined;
-      return {
-        index: idx + 1,
-        name,
-        displayName: formatReferenceName(name),
-        kind: kind ?? "unknown",
-        imagePath: kind ? (imageByKindAndKey[kind].get(name) ?? null) : null,
-      };
-    });
+    return items;
   }, [currentText, candidates, lookup]);
 
   const updatePickerFromCursor = useCallback((nextValue: string, cursor: number) => {
@@ -425,7 +404,7 @@ export function ReferenceVideoCard({
         if (i === 0 || !/\w/.test(prev ?? "")) {
           const rawQuery = nextValue.slice(i + 1, cursor);
           const isWrapped = rawQuery.startsWith("[");
-          if (!isWrapped && !/^[\w一-鿿/]*$/.test(rawQuery)) break;
+          if (!isWrapped && !/^[\p{L}\p{M}\p{N}_/]*$/u.test(rawQuery)) break;
           setAtStart(i);
           setPickerQuery(isWrapped ? rawQuery.slice(1) : rawQuery);
           setPickerOpen(true);
@@ -441,13 +420,15 @@ export function ReferenceVideoCard({
     setPickerQuery("");
   }, []);
 
+  const composing = useRef(false);
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = e.target.value;
     onChange(next);
-    updatePickerFromCursor(next, e.target.selectionStart ?? next.length);
+    if (!composing.current) updatePickerFromCursor(next, e.target.selectionStart ?? next.length);
   };
 
   const handleCursorUpdate = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
+    if (composing.current || ("key" in e && e.key === "Escape")) return;
     const ta = e.currentTarget;
     updatePickerFromCursor(ta.value, ta.selectionStart ?? ta.value.length);
   };
@@ -473,6 +454,13 @@ export function ReferenceVideoCard({
   }, []);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || composing.current) return;
+    if (pickerOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleTextareaBlur();
+      return;
+    }
     if (e.key !== "Backspace") return;
     const ta = e.currentTarget;
     const start = ta.selectionStart ?? 0;
@@ -491,7 +479,17 @@ export function ReferenceVideoCard({
         return;
       }
     }
-  }, []);
+  }, [handleTextareaBlur, pickerOpen]);
+
+  // 受控文稿写回 DOM 后立即放好光标。等到下一帧会把作者紧接着输入的字移到光标后面。
+  const insertionEnd = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const pos = insertionEnd.current;
+    if (pos === null) return;
+    insertionEnd.current = null;
+    taRef.current?.focus();
+    taRef.current?.setSelectionRange(pos, pos);
+  }, [currentText, pickerOpen]);
 
   const handlePickerSelect = useCallback(
     (ref: { type: AssetKind; name: string }) => {
@@ -506,16 +504,12 @@ export function ReferenceVideoCard({
       const after = currentText.slice(cursor);
       const insert = `@[${ref.name}] `;
       const next = before + insert + after;
+      insertionEnd.current = before.length + insert.length;
       onChange(next);
       setPickerOpen(false);
       setPickerQuery("");
       setAtStart(null);
       setActiveOptionId(null);
-      requestAnimationFrame(() => {
-        ta.focus();
-        const pos = before.length + insert.length;
-        ta.setSelectionRange(pos, pos);
-      });
     },
     [currentText, atStart, onChange],
   );
@@ -529,7 +523,8 @@ export function ReferenceVideoCard({
 
   return (
     <div className="flex flex-1 flex-col">
-      <div className="mb-1 flex items-center justify-end text-xs text-muted-foreground">
+      <div className="mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
+        {label && <span className="mr-auto text-sm font-medium text-foreground">{label}</span>}
         <div className="flex items-center gap-2">
           <PromptPreviewButton
             title={t("reference_prompt_preview_title")}
@@ -543,9 +538,9 @@ export function ReferenceVideoCard({
               ) : null
             }
           />
-          <span className="tabular-nums">
+          {unit.duration_seconds !== undefined && <span className="tabular-nums">
             {unit.duration_seconds == null ? t("script_untimed") : t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
-          </span>
+          </span>}
         </div>
       </div>
 
@@ -557,7 +552,7 @@ export function ReferenceVideoCard({
 
       <CurrentReferencesStrip items={currentReferences} projectName={projectName} />
 
-      <div className="relative min-h-48 flex-1 rounded-md border border-input bg-background/60 transition-colors duration-fast focus-within:border-ring">
+      <div className="relative min-h-48 flex-1 rounded-md border border-input bg-background/60 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
         <pre
           ref={preRef}
           aria-hidden
@@ -575,6 +570,14 @@ export function ReferenceVideoCard({
           ref={taRef}
           value={currentText}
           onChange={handleChange}
+          onCompositionStart={() => {
+            composing.current = true;
+            setPickerOpen(false);
+          }}
+          onCompositionEnd={(e) => {
+            composing.current = false;
+            handleCursorUpdate(e);
+          }}
           onKeyUp={handleCursorUpdate}
           onKeyDown={handleKeyDown}
           onClick={handleCursorUpdate}
@@ -586,8 +589,8 @@ export function ReferenceVideoCard({
           aria-autocomplete="list"
           aria-activedescendant={pickerOpen && activeOptionId ? activeOptionId : undefined}
           aria-describedby={unknownMentions.length > 0 ? "reference-editor-unknown-desc" : undefined}
-          placeholder={t("reference_editor_placeholder")}
-          aria-label={t("reference_editor_aria_name")}
+          placeholder={t(label ? "shots_manuscript_hint" : "reference_editor_placeholder")}
+          aria-label={label ?? t("reference_editor_aria_name")}
           spellCheck={false}
           className={`absolute inset-0 h-full w-full resize-none bg-transparent ${EDITOR_LAYER_CLASS} text-transparent caret-foreground placeholder:text-muted-foreground focus:outline-none`}
         />
@@ -613,14 +616,14 @@ export function ReferenceVideoCard({
         )}
       </div>
 
-      <SourceTextReadonly text={unit.source_text} className="mt-3 shrink-0" />
+      {unit.source_text !== undefined && <SourceTextReadonly text={unit.source_text} className="mt-3 shrink-0" />}
 
       {unknownMentions.length > 0 && (
         <div
           id="reference-editor-unknown-desc"
           role="status"
           aria-live="polite"
-          className="mt-2 flex flex-wrap gap-1"
+          className="mt-2 flex flex-wrap gap-1 wrap-anywhere"
         >
           <span className="sr-only">{t("reference_editor_unknown_mentions_label")}: </span>
           {unknownMentions.map((name) => {

@@ -26,6 +26,14 @@ export function estimateTotalText(state: EstimateState | null): string {
     : i18n.t("dashboard:agent_approval_estimate_unknown");
 }
 
+/** 时长待确认时，单镜报价还未计入本次合计。 */
+export function quotedCostText(item: GenerationEstimate["skipped"][number]) {
+  if (item.billing_mode === "subscription") return i18n.t("workflow:tier_subscription");
+  return item.estimated_cost
+    ? i18n.t("workflow:tier_cost", { cost: formatCost(item.estimated_cost) })
+    : i18n.t("dashboard:agent_approval_estimate_unknown");
+}
+
 /** 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底。 */
 export function skipReasonText(reason: string): string {
   const key = SKIP_REASON_KEYS[reason];

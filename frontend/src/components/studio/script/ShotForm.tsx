@@ -28,9 +28,11 @@ export function ShotDuration({ kind, value, patch, split, firstPart }: DurationP
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { id } = shapes[kind];
+  const referenceInspector = kind === "video_units" && location.stage === "shots";
   const caps = useModelCapabilities({
     projectName: location.project,
     videoBackend: typeof value.video_model === "string" ? value.video_model : null,
+    enabled: !referenceInspector,
     usesReferenceImages: kind === "video_units",
     // 拆镜时只有沿用原镜号的第一段保留尾帧。
     usesEndFrame: firstPart && Boolean(value.end_frame_image),
@@ -186,12 +188,19 @@ export function ShotForm({ kind, value, patch, split, firstPart, duration = true
         </label>
       )}
       {kind !== "segments" && (
-        <label className="grid gap-1">
-          {t("script_excerpt")}
-          <Textarea value={value.source_text ?? ""} onChange={(e) => patch({ source_text: e.target.value })} />
-        </label>
+        <ShotExcerpt value={value} patch={patch} />
       )}
     </div>
+  );
+}
+
+export function ShotExcerpt({ value, patch }: Pick<Props, "value" | "patch">) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <label className="grid gap-1 text-sm">
+      {t("script_excerpt")}
+      <Textarea value={value.source_text ?? ""} onChange={(e) => patch({ source_text: e.target.value })} />
+    </label>
   );
 }
 
