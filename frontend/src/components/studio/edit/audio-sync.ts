@@ -60,6 +60,7 @@ export function syncAudio(
   t: number,
   running: boolean,
   element: AudioElementState,
+  explicitSeek = false,
 ): AudioDirective {
   const active = t >= placement.start && t < placement.end;
   if (!active) {
@@ -75,12 +76,14 @@ export function syncAudio(
   const expected = placement.sourceIn + (t - placement.start);
   const drift = element.currentTime - expected;
   const volume = running ? placementGain(placement, t) : 0;
-  const outOfSync = Math.abs(drift) > DRIFT_DEADBAND;
-  if (element.seeking) return { play: running, seekTo: null, playbackRate: 1, volume };
-  if (element.ended && expected >= element.currentTime - DRIFT_DEADBAND) {
+  // 拖动时以最新落点为准，允许覆盖尚未完成的寻址。普通帧只校正漂移。
+  const tolerance = explicitSeek ? 0 : DRIFT_DEADBAND;
+  const outOfSync = Math.abs(drift) > tolerance;
+  if (element.seeking && !explicitSeek) return { play: running, seekTo: null, playbackRate: 1, volume };
+  if (element.ended && expected >= element.currentTime - tolerance) {
     return { play: false, seekTo: null, playbackRate: 1, volume: 0 };
   }
-  if (!running || element.paused) {
+  if (explicitSeek || !running || element.paused) {
     return { play: running, seekTo: outOfSync ? expected : null, playbackRate: 1, volume };
   }
   if (Math.abs(drift) > DRIFT_RESEEK) return { play: true, seekTo: expected, playbackRate: 1, volume };

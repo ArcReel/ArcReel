@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Music, Plus, Upload } from "lucide-react";
+import { useLocation } from "wouter";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectBgm } from "@/types/edit-timeline";
 import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
+import { buildStudioPath } from "../studio-location";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { useEditSession } from "./edit-session";
 import { formatSeconds } from "./timeline-format";
@@ -97,10 +100,13 @@ function ShotList({ narrow }: { narrow: boolean }) {
 function BgmLibrary({ narrow }: { narrow: boolean }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
+  const { location } = useStudio();
+  const [, navigate] = useLocation();
   const [tracks, setTracks] = useState<ProjectBgm[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -119,15 +125,32 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
     void session.commit(t("edit_summary_bgm_insert", { name: track.name }), [{ op: "insert_bgm", bgm_id: track.id, start: Number(at.toFixed(3)) }]);
   };
   const upload = async (file: File) => {
+    const report = (text: string, tone: "success" | "error" | "warning") => {
+      if (input.current) {
+        setMessage(text);
+      } else {
+        // 上传不会随切换阶段或关闭窄栏浮层取消。仅由作者主动返回。
+        useAppStore.getState().pushNotification(text, tone, {
+          action: {
+            label: t("edit_bin_music"),
+            onClick: () => {
+              setOpen(true);
+              navigate(buildStudioPath({ ...location, session: null, approvalId: null }));
+            },
+          },
+        });
+      }
+    };
     setUploading(true);
     setMessage(null);
     try {
       const result = await API.uploadBgm(session.project, file);
       const refreshed = await refreshAfterWrite(session.project, t, { scope: { episodes: [session.episode] } });
       setReload((n) => n + 1);
-      if (refreshed === "success") setMessage(t("edit_bgm_uploaded", { name: result.bgm.name }));
+      if (refreshed === "success") report(t("edit_bgm_uploaded", { name: result.bgm.name }), "success");
+      else if (!input.current) report(t("common:write_refresh_failed"), "warning");
     } catch (error) {
-      setMessage(t("edit_view_bgm_upload_failed", { message: errMsg(error) }));
+      report(t("edit_view_bgm_upload_failed", { message: errMsg(error) }), "error");
     } finally {
       setUploading(false);
     }
@@ -178,7 +201,7 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
   );
   if (!narrow) return library;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={<Button variant="ghost" size="icon" className="self-center" />}
         aria-label={t("edit_bin_music")}

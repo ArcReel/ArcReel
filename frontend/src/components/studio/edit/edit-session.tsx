@@ -57,7 +57,7 @@ export interface EditDraft {
   base: number;
   summary: string;
   operations: TimelineOperation[];
-  /** conflict：基线已过期被拒；unknown：请求结果不明，已重读。 */
+  /** conflict：基线已过期被拒；unknown：请求结果不明，需核对最新修订。 */
   reason: "conflict" | "unknown";
   /** 冲突时服务端报告的最新修订；读到不早于它的版本才能重做。 */
   latest?: number;
@@ -66,7 +66,7 @@ export interface EditDraft {
 
 export interface EditView {
   readout: EditTimelineReadout;
-  media: EditTimelinePreviewMedia | null;
+  media: EditTimelinePreviewMedia;
 }
 
 export interface EditSession {
@@ -148,7 +148,7 @@ function revisionConflict(error: unknown): number | null {
 async function fetchView(project: string, id: string): Promise<EditView> {
   const readout = await API.getEditTimeline(project, id);
   // 预览安排固定取刚读到的修订，避免列表、读回与安排各自取到不同版本。
-  const media = await API.getEditTimelinePreviewMedia(project, id, { revision: readout.revision }).catch(() => null);
+  const media = await API.getEditTimelinePreviewMedia(project, id, { revision: readout.revision });
   return { readout, media };
 }
 
@@ -203,6 +203,8 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
 
   const [drafts, setDrafts] = useState<Record<string, EditDraft | undefined>>({});
   const [saving, setSaving] = useState(false);
+  const [pendingRead, setPendingRead] = useState<{ revision: number; resolve: (ok: boolean) => void } | null>(null);
+  const [failedRefreshKey, setFailedRefreshKey] = useState<string | null>(null);
   // 检查器在窄窗抽屉关闭时会卸载。输入和开始修改时的修订由剪辑会话保留。
   const [input, setInput] = useState<SubtitleInput | NumericInput | null>(null);
 
@@ -249,53 +251,83 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const savingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [trial, setTrial] = useState(false);
-  const readOnly = missing || isDemoProject(project);
+  const loadError = listError ?? viewError;
+  const error = failedRefreshKey === viewKey ? t("common:write_refresh_failed")
+    : loadError ? t("edit_view_load_failed", { message: loadError }) : null;
+  const readOnly = missing || !!error || isDemoProject(project);
   const playheadTime = useRef(0);
   const playhead = useCallback(() => playheadTime.current, []);
   const setPlayhead = useCallback((time: number) => {
     playheadTime.current = time;
   }, []);
 
+  // 保存、重做与导出共用同一轮列表和详情，不另发一个可能更早返回的读回请求。
+  const listLoaded = list?.refresh === refreshKey;
+  const viewLoaded = view?.key === viewKey && view.refresh === refreshKey;
+  const settled = listLoaded && viewLoaded && !error && !!current && !!timeline &&
+    timeline.revision === current.readout.revision && current.media.revision === current.readout.revision;
+  useEffect(() => {
+    if (!pendingRead || !listLoaded || (!missing && !listError && !viewLoaded)) return;
+    pendingRead.resolve(settled && current.readout.revision >= pendingRead.revision);
+  }, [current, listError, listLoaded, missing, pendingRead, settled, viewLoaded]);
+  useEffect(() => () => pendingRead?.resolve(false), [pendingRead]);
+
+  const refreshWorkspace = useCallback(async () => {
+    return (await refreshAfterWrite(project, t, { scope: { episodes: [episode] } })) === "success";
+  }, [episode, project, t]);
+  const reload = useCallback(async () => {
+    if (failedRefreshKey === viewKey) {
+      if (!(await refreshWorkspace())) return;
+      setFailedRefreshKey(null);
+    }
+    setManual((n) => n + 1);
+  }, [failedRefreshKey, refreshWorkspace, viewKey]);
+
+  const confirmLeave = useConfirmLeave();
   const submit = useCallback(
     async (base: number, summary: string, operations: TimelineOperation[]): Promise<boolean> => {
       if (!timelineId || savingRef.current) return false;
-      const key = JSON.stringify([project, timelineId]);
-      // 成功或失败都读回最新修订后才结束保存状态，期间导出与补片拿不到旧修订。
-      const reread = async () => {
-        const token = ++loadToken.current;
-        const next = await fetchView(project, timelineId).catch(() => null);
-        if (next && token === loadToken.current) setView({ key, refresh: refreshKey, value: next });
-        // 再按新通知键重读列表与读回；在它们回来前导出保持阻挡，不依赖改动推送是否送达。
-        setManual((n) => n + 1);
-      };
       savingRef.current = true;
       setSaving(true);
       setNotice(null);
       try {
-        await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
-        putDraft(key, undefined);
-        await reread();
-        setInput(null);
-        return true;
-      } catch (error) {
-        const latest = revisionConflict(error);
-        // 冲突或结果不明时，由整批草稿接管输入。明确拒绝时保留输入以便修正。
-        if (latest !== null || !rejected(error)) setInput(null);
-        if (latest !== null) {
-          putDraft(key, { base, summary, operations, reason: "conflict", latest, message: t("edit_draft_conflict", { revision: latest }) });
-        } else if (rejected(error)) {
-          setNotice(errMsg(error));
-        } else {
-          putDraft(key, { base, summary, operations, reason: "unknown", message: t("edit_draft_unknown", { message: errMsg(error) }) });
+        let written;
+        try {
+          written = await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
+        } catch (error) {
+          const latest = revisionConflict(error);
+          // 冲突或结果不明时，由整批草稿接管输入。明确拒绝时保留输入以便修正。
+          if (latest !== null || !rejected(error)) setInput(null);
+          if (latest !== null) {
+            putDraft(viewKey, { base, summary, operations, reason: "conflict", latest, message: t("edit_draft_conflict", { revision: latest }) });
+          } else if (rejected(error)) {
+            setNotice(errMsg(error));
+          } else {
+            putDraft(viewKey, { base, summary, operations, reason: "unknown", message: t("edit_draft_unknown", { message: errMsg(error) }) });
+          }
+          setManual((n) => n + 1);
+          return false;
         }
-        await reread();
-        return false;
+        // 写入已确认，后续失败只能重试读取，不能把已落盘的操作重新变为草稿。
+        putDraft(viewKey, undefined);
+        setInput(null);
+        const refreshed = await refreshWorkspace() && await new Promise<boolean>((resolve) => {
+          setPendingRead({ revision: written.revision, resolve });
+          setManual((n) => n + 1);
+        });
+        if (!refreshed) {
+          // 点击其他阶段时，数值框失焦会先开始保存。用原地重试视图替换排队的离开动作。
+          // 已写入的输入不再标脏，用户再次主动离开时也无须重复确认。
+          confirmLeave(() => setFailedRefreshKey(viewKey), { scope: INSPECTOR_SCOPE });
+        }
+        return refreshed;
       } finally {
         savingRef.current = false;
+        setPendingRead(null);
         setSaving(false);
       }
     },
-    [project, putDraft, refreshKey, t, timelineId],
+    [confirmLeave, project, putDraft, refreshWorkspace, t, timelineId, viewKey],
   );
 
   const commit = useCallback(
@@ -305,9 +337,6 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     },
     [current, draft, input, readOnly, submit, timelineId],
   );
-  // 列表与读回都按最近一次改动通知重读成功，彼此修订一致才算读到最新版。
-  const settled = list?.refresh === refreshKey && view?.refresh === refreshKey && !listError && !viewError &&
-    timeline?.revision === current?.readout.revision;
   const canRedo =
     !!current && !!draft && settled && (draft.latest === undefined || current.readout.revision >= draft.latest);
   const redoDraft = useCallback(() => {
@@ -319,14 +348,17 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     putDraft(viewKey, undefined);
   }, [putDraft, viewKey]);
 
+  const routedClip = routed?.kind === "clip" && routed.timeline_id === timelineId ? routed.clip_id : null;
   const allowNavigation = useCallback(
-    (to: string) => {
+    (to: string, sameClip = false) => {
       const url = new URL(to, window.location.origin);
       const next = parseStudioLocation(url.pathname, url.search);
       const nextTimeline = next?.selection?.kind === "timeline" || next?.selection?.kind === "clip" ? next.selection.timeline_id : null;
-      return !!next && next.project === project && next.episode === episode && next.stage === "edit" && nextTimeline === timelineId;
+      const nextClip = next?.selection?.kind === "clip" ? next.selection.clip_id : null;
+      return !!next && next.project === project && next.episode === episode && next.stage === "edit" &&
+        nextTimeline === timelineId && (!sameClip || nextClip === routedClip);
     },
-    [episode, project, timelineId],
+    [episode, project, routedClip, timelineId],
   );
   useLeaveGuard({
     dirty: !!draft,
@@ -338,14 +370,12 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     allowNavigation,
   });
 
-  const [localSelection, setLocalSelection] = useState<{ key: string; selection: EditSelection } | null>(null);
-  const routedClip = routed?.kind === "clip" && routed.timeline_id === timelineId ? routed.clip_id : null;
+  // 字幕是当前路由片段内的选择。深链或历史导航离开这个片段后，返回也不应复活旧选择。
+  const [subtitle, setSubtitle] = useState<{ key: string; selection: Extract<EditSelection, { kind: "subtitle" }> } | null>(null);
+  if (subtitle && (subtitle.key !== viewKey || subtitle.selection.clipId !== routedClip)) setSubtitle(null);
   const selection = useMemo<EditSelection | null>(
-    () =>
-      localSelection?.key === viewKey ? localSelection.selection
-        : routedClip ? { kind: routedClip.startsWith("b") ? "bgm" : "clip", id: routedClip }
-          : null,
-    [localSelection, routedClip, viewKey],
+    () => subtitle?.selection ?? (routedClip ? { kind: routedClip.startsWith("b") ? "bgm" : "clip", id: routedClip } : null),
+    [routedClip, subtitle],
   );
   const typeSubtitle = useCallback((source: string, text: string | null) => {
     if (selection?.kind !== "subtitle" || !current) return;
@@ -372,19 +402,19 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   }, [draft, numericInput, readOnly, submit]);
   useLeaveGuard({
     scope: INSPECTOR_SCOPE,
+    allowNavigation: (to) => allowNavigation(to, true),
     dirty: !!subtitleInput || !!numericInput,
     saving,
     save: numericInput ? saveNumeric : saveSubtitle,
     discard: () => setInput(null),
     title: t(numericInput ? "edit_draft_leave_title" : "edit_subtitle_leave_title"),
   });
-  const confirmLeave = useConfirmLeave();
   const select = useCallback(
     (next: EditSelection | null) => {
       if (!timelineId || JSON.stringify(next) === JSON.stringify(selection)) return;
       // 检查器有未保存输入时先询问保存或放弃，再换选中项
       confirmLeave(() => {
-        setLocalSelection(next?.kind === "subtitle" ? { key: viewKey, selection: next } : null);
+        setSubtitle(next?.kind === "subtitle" ? { key: viewKey, selection: next } : null);
         const clip = next && next.kind !== "subtitle" ? next.id : next?.kind === "subtitle" ? next.clipId : null;
         go(
           { ...location, selection: clip ? { kind: "clip", timeline_id: timelineId, clip_id: clip } : { kind: "timeline", timeline_id: timelineId } },
@@ -424,14 +454,13 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
 
   const status: EditSession["status"] =
     missing ? "missing"
-      : listError || viewError ? "error"
+      : error ? "error"
         : resolved === undefined ? "loading"
           : !timelines?.length ? "empty"
             : current ? "ready" : "loading";
   // 读到最新版、彼此修订一致，且没有在途提交与草稿，才把修订交给导出与补片。
   const exportRevision =
-    status === "ready" && settled && current && timeline && !trial && !input && !saving && !draft &&
-    current.media?.revision === current.readout.revision
+    status === "ready" && settled && !trial && !input && !saving && !draft
       ? current.readout.revision
       : null;
 
@@ -442,7 +471,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       timelines,
       timeline,
       status,
-      error: listError ?? viewError,
+      error,
       view: current,
       selection,
       select,
@@ -455,7 +484,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       canRedo,
       redoDraft,
       discardDraft,
-      reload: () => setManual((n) => n + 1),
+      reload: () => void reload(),
       switchTimeline,
       createTimeline,
       exportRevision,
@@ -469,7 +498,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       typeSubtitle,
       saveSubtitle,
     }),
-    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, viewError],
+    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }
