@@ -127,7 +127,6 @@ const RECORDINGS: Recording[] = [
   { file: "assets-character-by-name-lin-xi", method: "GET", path: `/api/v1/assets/by-name?type=character&name=${encodeURIComponent("林夕")}` },
   { file: "project-demo-agent-profile", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/agent-profile` },
   { file: "project-demo-agent-memory", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/agent-memory` },
-  { file: "project-demo-episodes-view", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/episodes-view` },
   { file: "project-demo-file-view", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/file-view?path=` },
   { file: "project-demo-file-view-scripts", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/file-view?path=scripts` },
   { file: "project-demo-trash", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/trash` },
@@ -318,10 +317,6 @@ async function record(perturb: boolean): Promise<Map<string, string>> {
     await postJson(baseUrl, token, "/__record/start-progress", {});
     await recordResponse({ file: "running-text-task", method: "GET", path: "/api/v1/projects/progress-demo/tasks/active" });
     await postJson(baseUrl, token, "/__record/finish-progress", {});
-    const planningProject = "/api/v1/projects/progress-demo";
-    await postJson(baseUrl, token, `${planningProject}/episodes`, { title: "长文本规划" });
-    const episode = `${planningProject}/episodes/1`;
-    await recordResponse({ file: "episode-source-save", method: "PUT", path: `${episode}/source`, json: { text: "山雨初歇。", confirm: false } });
     return files;
   } finally {
     if (!exited) backend.kill("SIGTERM");

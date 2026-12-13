@@ -1,0 +1,470 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { enqueueEpisodePlanning } from "@/actions/generation";
+import { episodesApi } from "@/api/episodes";
+import { ApiRequestError } from "@/api/errors";
+import { projectsApi } from "@/api/projects";
+import { SourceKindSelect } from "@/components/canvas/episodes/SourceKindSelect";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { EpisodeSource, SourceKind, WholeSource } from "@/types/projects/episodes-view";
+import { useActiveEpisodePlan } from "@/stores/tasks-store";
+import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
+import { useStudio, useStudioProject } from "../studio-context";
+import { identity, textFor, type Kind, type Shot } from "./content";
+
+interface SourceProps {
+  episode: number;
+  items: Shot[];
+  kind: Kind;
+  compare: boolean;
+  create?: (selection: string) => Promise<void>;
+  askAgent: (selection: string) => void;
+  allowNavigation: (to: string) => boolean;
+}
+
+interface Replacement {
+  old_text: string;
+  new_text: string;
+}
+
+export function EpisodeSourceView(props: SourceProps) {
+  const { episode, items, kind, compare, create, askAgent, allowNavigation } = props;
+  const { t } = useTranslation("dashboard");
+  const {
+    location: { project },
+  } = useStudio();
+  const metadata = useStudioProject();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const [base, setBase] = useState<EpisodeSource>();
+  const [latest, setLatest] = useState<EpisodeSource>();
+  const [text, setText] = useState("");
+  const [sourceKind, setKind] = useState<SourceKind>("novel");
+  const [selection, select] = useState("");
+  const [patch, setPatch] = useState<Replacement>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const dirty = !!base && (text !== base.text || sourceKind !== base.source_kind || !!patch);
+
+  function load(source: EpisodeSource) {
+    setBase(source);
+    setText(source.text);
+    setKind(source.source_kind);
+    setPatch(undefined);
+    select("");
+    setLatest(undefined);
+  }
+
+  // 原文和选段始终基于这次实际读取的内容。其他窗口的推送不能单独推进草稿的修订。
+  useEffect(() => {
+    let active = true;
+    void episodesApi.getEpisodeSource(project, episode).then(
+      (source) => {
+        if (active) load(source);
+      },
+      (error) => {
+        if (active) setMessage(String(error));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [project, episode]);
+
+  async function save() {
+    if (!base || busy) return false;
+    setBusy(true);
+    try {
+      const saved = await episodesApi.updateEpisodeSource(project, episode, {
+        revision: base.revision,
+        source_kind: sourceKind,
+        ...(patch ? { replacements: [patch] } : { text }),
+      });
+      load(saved);
+      setMessage([t("source_saved"), saved.overview_error].filter(Boolean).join(" · "));
+      return (await refreshAfterWrite(project, t)) === "success";
+    } catch (error) {
+      setMessage(String(error));
+      if (error instanceof ApiRequestError && error.status === 409) {
+        setLatest(await episodesApi.getEpisodeSource(project, episode).catch(() => undefined));
+      }
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useLeaveGuard({ dirty, saving: busy, save, allowNavigation, discard: () => base && load(base) });
+
+  async function preview(input?: File) {
+    if (!input || busy || dirty) return;
+    setBusy(true);
+    try {
+      setText((await episodesApi.previewSource(project, input)).text);
+      select("");
+      setMessage("");
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function locate(excerpt: string, start: number) {
+    const node = box.current;
+    if (!node) return;
+    node.focus();
+    node.setSelectionRange(start, start + excerpt.length);
+    select(excerpt);
+    node.scrollIntoView({ block: "nearest" });
+  }
+
+  return (
+    <fieldset disabled={busy} className="@container min-w-0 space-y-3">
+      {message && (
+        <p role="status" className="text-sm wrap-anywhere">
+          {message}
+        </p>
+      )}
+      {latest && (
+        <section className="space-y-2 rounded-lg border p-3">
+          <label className="grid gap-1 text-sm">
+            {t("source_review")} · {t(latest.source_kind === "novel" ? "source_kind_novel" : "source_kind_screenplay")}
+            <Textarea readOnly value={latest.text} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setBase(latest);
+                if (patch) setText(latest.text);
+                if (sourceKind === base?.source_kind) setKind(latest.source_kind);
+                setLatest(undefined);
+                setMessage("");
+              }}
+            >
+              {t("source_adopt")}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                load(latest);
+                setMessage("");
+              }}
+            >
+              {t("source_discard")}
+            </Button>
+          </div>
+        </section>
+      )}
+      {base && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <SourceKindSelect label={t("source_kind")} value={sourceKind} onChange={setKind} />
+            <input
+              type="file"
+              hidden
+              accept={SOURCE_FILE_ACCEPT}
+              ref={file}
+              onChange={(event) => {
+                void preview(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+            <Button variant="outline" disabled={dirty} onClick={() => file.current?.click()}>
+              {t("source_import_file")}
+            </Button>
+            <Button disabled={!dirty || !!latest || !text.trim()} onClick={() => void save()}>
+              {t("common:save")}
+            </Button>
+            {dirty && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  load(latest ?? base);
+                  setMessage("");
+                }}
+              >
+                {t("common:cancel")}
+              </Button>
+            )}
+          </div>
+          {!base.text && !metadata?.overview && !metadata?.whole_source_files?.length && (
+            <p className="text-sm text-muted-foreground">{t("source_story")}</p>
+          )}
+          <div className={compare ? "grid gap-4 @2xl:grid-cols-2" : ""}>
+            <div className="min-w-0 space-y-2">
+              <label className="grid gap-2 text-sm">
+                {t("script_select")}
+                <Textarea
+                  ref={box}
+                  readOnly={!!patch}
+                  className="min-h-64 leading-relaxed"
+                  value={text}
+                  placeholder={t("source_drop") + " · " + SOURCE_FILE_FORMATS_LABEL}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    select("");
+                    setMessage("");
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    void preview(event.dataTransfer.files[0]);
+                  }}
+                  onSelect={(event) => {
+                    const el = event.currentTarget;
+                    select(el.value.slice(el.selectionStart, el.selectionEnd));
+                  }}
+                />
+              </label>
+              {patch ? (
+                <label className="grid gap-2 text-sm">
+                  {t("source_replace")} · {patch.old_text}
+                  <Textarea
+                    value={patch.new_text}
+                    onChange={(event) => setPatch({ ...patch, new_text: event.target.value })}
+                  />
+                </label>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={dirty || !selection.trim() || !create}
+                    onClick={() => void create?.(selection)}
+                  >
+                    {t("script_from_source")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={dirty || !selection.trim()}
+                    onClick={() => askAgent(selection)}
+                  >
+                    {t("script_agent")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={dirty || !selection.trim()}
+                    onClick={() => setPatch({ old_text: selection, new_text: selection })}
+                  >
+                    {t("source_replace")}
+                  </Button>
+                </div>
+              )}
+            </div>
+            {compare && (
+              <div className="relative max-h-[52dvh] min-w-0 space-y-3 overflow-y-auto">
+                {items.map((item) => {
+                  const excerpt = (kind === "segments" ? item.novel_text : item.source_text) ?? "";
+                  const start = excerpt.trim() ? text.indexOf(excerpt) : -1;
+                  const id = identity(item, kind);
+                  return (
+                    <article key={id} className="space-y-1 border-b pb-3 text-sm wrap-anywhere">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong>{id}</strong>
+                        {start < 0 ? (
+                          <span className="text-muted-foreground">{t("source_unlinked")}</span>
+                        ) : (
+                          <Button size="sm" variant="ghost" onClick={() => locate(excerpt, start)}>
+                            {t("source_locate")}
+                          </Button>
+                        )}
+                      </div>
+                      <p className="whitespace-pre-wrap">{textFor(item, kind)}</p>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+export function WholeBook({ empty = false }: { empty?: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const {
+    location: { project },
+  } = useStudio();
+  const metadata = useStudioProject();
+  const planning = useActiveEpisodePlan(project);
+  const [book, setBook] = useState<WholeSource | null>();
+  const [end, setEnd] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [kind, setKind] = useState<SourceKind>("novel");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const [sequence, reload] = useState(0);
+  const files = metadata?.whole_source_files?.length;
+  const position = metadata?.split_position;
+  useEffect(() => {
+    let active = true;
+    void episodesApi.getWholeSource(project).then(
+      (result) => {
+        if (active) {
+          setBook(result);
+          setEnd(0);
+        }
+      },
+      (error) => {
+        if (active) setMessage(String(error));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [files, position?.source_file, position?.offset, project, sequence]);
+
+  async function run(operation: () => Promise<string>) {
+    if (busy) return false;
+    setBusy(true);
+    setMessage("");
+    try {
+      setMessage(await operation());
+      return (await refreshAfterWrite(project, t)) === "success";
+    } catch (error) {
+      setMessage(String(error));
+      return false;
+    } finally {
+      reload((value) => value + 1);
+      setBusy(false);
+    }
+  }
+
+  function upload(input?: File) {
+    if (!input && !draft.trim()) return Promise.resolve(false);
+    return run(async () => {
+      const result = await projectsApi.uploadFile(project, "source", input ?? new File([draft], "book.txt"), null, {
+        onConflict: "rename",
+        sourceKind: kind,
+      });
+      setDraft("");
+      return [t("source_saved"), result.overview_error].filter(Boolean).join(" · ");
+    });
+  }
+
+  useLeaveGuard({ dirty: !!draft, saving: busy, save: () => upload(), discard: () => setDraft("") });
+
+  return (
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      {message && (
+        <p role="status" className="text-sm wrap-anywhere">
+          {message}
+        </p>
+      )}
+      {empty && (
+        <Button
+          variant="outline"
+          disabled={!!draft}
+          onClick={() =>
+            void run(async () => {
+              await episodesApi.createEpisode(project, {});
+              return "";
+            })
+          }
+        >
+          {t("source_new")}
+        </Button>
+      )}
+      {book ? (
+        <>
+          <label className="grid gap-2 text-sm wrap-anywhere">
+            <strong>
+              {book.source_file} · {book.offset}
+            </strong>
+            {t("source_tail")}
+            <Textarea
+              readOnly
+              className="min-h-56 leading-relaxed"
+              value={book.text}
+              onSelect={(event) => setEnd(event.currentTarget.selectionEnd)}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={!end || !!draft || !!planning}
+              onClick={() =>
+                void run(async () => {
+                  await episodesApi.cutEpisode(project, book.revision, Array.from(book.text.slice(0, end)).length);
+                  return t("source_saved");
+                })
+              }
+            >
+              {t("source_cut")}
+            </Button>
+            {planning ? (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  void run(async () => {
+                    await episodesApi.stopEpisodePlanning(project);
+                    return "";
+                  })
+                }
+              >
+                {t("episode_planning_stop")}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                disabled={!!draft}
+                onClick={() =>
+                  void run(async () => {
+                    await enqueueEpisodePlanning(project, null);
+                    return t("source_queued");
+                  })
+                }
+              >
+                {t("source_assist")}
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        book === null && !!files && <p>{t("source_done")}</p>
+      )}
+      <details open={!files} className="space-y-3 border-t pt-3">
+        <summary className="cursor-pointer font-medium">{t("source_append")}</summary>
+        {!files && !metadata?.overview && <p className="text-sm text-muted-foreground">{t("source_story")}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <SourceKindSelect label={t("source_kind")} value={kind} onChange={setKind} />
+          <input
+            hidden
+            type="file"
+            ref={file}
+            accept={SOURCE_FILE_ACCEPT}
+            onChange={(event) => {
+              void upload(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <Button variant="outline" disabled={!!draft} onClick={() => file.current?.click()}>
+            {t("source_import_file")}
+          </Button>
+          <Button disabled={!draft.trim()} onClick={() => void upload()}>
+            {t("source_append")}
+          </Button>
+        </div>
+        <Textarea
+          aria-label={t("source_append")}
+          placeholder={t("source_drop") + " · " + SOURCE_FILE_FORMATS_LABEL}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (!draft && event.dataTransfer.files[0]) void upload(event.dataTransfer.files[0]);
+          }}
+        />
+      </details>
+    </fieldset>
+  );
+}

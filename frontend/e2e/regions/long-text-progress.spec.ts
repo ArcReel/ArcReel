@@ -9,7 +9,6 @@ import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
 const EPISODE_PATH = "/app/projects/demo/episodes/1";
-const EPISODES_PATH = "/app/projects/demo/episodes";
 const USAGE_PATH = "/app/settings?section=usage";
 
 const STARTED_16S_AGO = "2026-01-01T07:59:44.000Z";
@@ -210,125 +209,6 @@ const SCRIPT_PLAN_TIMEOUT: ApiOverrides = {
   },
 };
 
-const EXACT_15000_SOURCE = "夜".repeat(15_000);
-const LONG_SOURCE_EPISODE: ApiOverrides = {
-  ...BASE,
-  ...scriptlessProject({ source_origin: "own" }),
-  "POST /api/v1/projects/demo/workflow-plan": SCRIPTLESS_PLAN,
-  "GET /api/v1/projects/demo/source/episode_1.txt": { status: 200, body: EXACT_15000_SOURCE },
-  "PUT /api/v1/projects/demo/episodes/1/source": {
-    status: 200,
-    body: recorded("episode-source-save.json"),
-  },
-  "POST /api/v1/projects/demo/episodes/1/script-plan": {
-    status: 200,
-    body: recorded("episode-script-plan.json"),
-  },
-};
-
-const episodesView = recorded<{ episodes: Record<string, unknown>[] }>("project-demo-episodes-view.json");
-const EPISODES_VIEW_WITH_SOURCE = {
-  ...episodesView,
-  units: 1200,
-  cut_units: 400,
-  files: [
-    {
-      source_file: "source/book.txt",
-      name: "book.txt",
-      original_filename: "book.txt",
-      missing: false,
-      changed_outside: false,
-      length: 1200,
-      units: 1200,
-      cut_units: 400,
-      segments: [
-        {
-          kind: "episode",
-          start: 0,
-          end: 400,
-          text: "夜色压低了城墙的轮廓。",
-          episode: 1,
-          gap: false,
-          units: 400,
-          continued: false,
-          continues: false,
-        },
-        {
-          kind: "unsplit",
-          start: 400,
-          end: 1200,
-          text: "渡口茶棚的灯影在雨夜里微微晃动。",
-          episode: null,
-          gap: false,
-          units: 800,
-          continued: false,
-          continues: false,
-        },
-      ],
-      source_kind: null,
-    },
-  ],
-  episodes: [
-    {
-      ...episodesView.episodes[0],
-      origin: "whole_source",
-      placed: true,
-      source_file: "source/book.txt",
-      end_file: "source/book.txt",
-      units: 400,
-      spoken_seconds: 100,
-      first_sentence: "夜色压低了城墙的轮廓",
-      last_sentence: "夜色压低了城墙的轮廓",
-      source_kind: null,
-    },
-  ],
-};
-
-const EPISODE_PLAN_TASK = makeTextTask({
-  task_id: "task-ep-plan-1",
-  task_type: "text_episode_plan",
-  resource_id: "episode-planning",
-  progress: { task_id: "task-ep-plan-1", seq: 3, phase: "retrying", error: "429", attempt: 2, max_attempts: 3 },
-});
-
-const EPISODE_PLAN_RUNNING: ApiOverrides = {
-  ...BASE,
-  "GET /api/v1/projects/demo/episodes-view": { status: 200, body: EPISODES_VIEW_WITH_SOURCE },
-  "GET /api/v1/tasks/active?project_name=demo": {
-    status: 200,
-    body: { items: [EPISODE_PLAN_TASK], truncated: false },
-  },
-  "GET /api/v1/tasks?page_size=200&project_name=demo": {
-    status: 200,
-    body: { items: [EPISODE_PLAN_TASK], total: 1, page: 1, page_size: 200 },
-  },
-};
-
-const EPISODE_PLAN_TIMEOUT: ApiOverrides = {
-  ...BASE,
-  "GET /api/v1/projects/demo/episodes-view": { status: 200, body: EPISODES_VIEW_WITH_SOURCE },
-  "GET /api/v1/tasks/active?project_name=demo": { status: 200, body: { items: [], truncated: false } },
-  "GET /api/v1/tasks?page_size=200&project_name=demo": {
-    status: 200,
-    body: {
-      items: [
-        makeTextTask({
-          task_id: "task-ep-plan-timeout",
-          task_type: "text_episode_plan",
-          resource_id: "episode-planning",
-          status: "failed",
-          error_code: "text_wait_timeout",
-          error_message: null,
-          finished_at: FIXED_NOW,
-        }),
-      ],
-      total: 1,
-      page: 1,
-      page_size: 200,
-    },
-  },
-};
-
 const GLOBAL_ACTIVE_TEXT_TASKS: ApiOverrides = {
   "GET /api/v1/tasks/active": {
     status: 200,
@@ -454,72 +334,6 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
     act: async (page) => {
       await clearAgentOverlay(page);
       await expect(page.getByRole("alert")).toContainText(WAIT_TIMEOUT_COPY);
-    },
-  },
-  {
-    name: "单集超长原文引导在 15,000 字不提示，未保存编辑到 15,001 字非阻断提示且仍可提交",
-    path: EPISODE_PATH,
-    api: LONG_SOURCE_EPISODE,
-    ready: async (page) => {
-      await page.getByRole("heading", { name: "这一集还没有脚本" }).waitFor();
-      await page.getByRole("textbox", { name: "本集原文" }).waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      const planPanel = page.getByRole("tabpanel", { name: "脚本规划" });
-      await expect(planPanel.getByText(/超过 15,000 字/)).toHaveCount(0);
-
-      await planPanel.getByRole("textbox", { name: "附加指令（可选）" }).fill("指".repeat(500));
-      await expect(planPanel.getByText(/超过 15,000 字/)).toHaveCount(0);
-
-      const sourceBox = planPanel.getByRole("textbox", { name: "本集原文" });
-      await sourceBox.press("ControlOrMeta+End");
-      await sourceBox.pressSequentially("色");
-
-      await expect(planPanel.getByText(/本集原文约 15,001 字，超过 15,000 字/)).toBeVisible();
-      await expect(planPanel.getByRole("link", { name: "去分集" })).toBeVisible();
-
-      const planResponse = page.waitForResponse(
-        (res) => res.request().method() === "POST" && res.url().endsWith("/api/v1/projects/demo/episodes/1/script-plan"),
-      );
-      const aiButton = planPanel.getByRole("button", { name: "AI 规划" });
-      await expect(aiButton).toBeEnabled();
-      await aiButton.click();
-      const response = await planResponse;
-      expect(response.ok()).toBe(true);
-      expect(await response.finished()).toBeNull();
-      await expect(planPanel.getByText("AI 规划脚本正在排队。", { exact: true })).toBeVisible();
-    },
-  },
-  {
-    name: "分集规划单窗等待态展示重试阶段与超 15 秒提示",
-    path: EPISODES_PATH,
-    api: EPISODE_PLAN_RUNNING,
-    ready: async (page) => {
-      await page.getByRole("button", { name: /AI 规划中/ }).waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: /AI 规划中/ }).click();
-      const popover = page.getByRole("dialog");
-      await waitForEntrance(popover);
-      await expect(popover.getByText("正在重试（第 2/3 次尝试）")).toBeVisible();
-      await expect(popover.getByText(LONG_WAIT_HINT)).toBeVisible();
-    },
-  },
-  {
-    name: "分集规划触达等待上限失败时明确显示诚实超时文案",
-    path: EPISODES_PATH,
-    api: EPISODE_PLAN_TIMEOUT,
-    ready: async (page) => {
-      await page.getByRole("button", { name: "AI 规划剩余内容" }).waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "AI 规划剩余内容" }).click();
-      const popover = page.getByRole("dialog");
-      await waitForEntrance(popover);
-      await expect(popover.getByRole("alert")).toContainText(WAIT_TIMEOUT_COPY);
     },
   },
   {

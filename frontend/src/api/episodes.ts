@@ -24,21 +24,13 @@ import type {
   EpisodeEditOverview,
 } from "@/types/edit-timeline";
 import type {
-  AdoptSourceFileTarget,
   CreateEpisodeBody,
   EpisodeDeletionResponse,
   EpisodePlanningResponse,
-  PlanningGap,
-  EpisodeSourceWriteResult,
-  EpisodesView,
-  ManualSplitAction,
-  ManualSplitResponse,
-  ReplanAdoptionResponse,
-  ReplanPreview,
   StopEpisodePlanningResponse,
-  SourceFileChangeResponse,
   SourceKind,
-  SourceKindChangeResult,
+  EpisodeSource,
+  WholeSource,
 } from "@/types/projects/episodes-view";
 import i18n from "@/i18n";
 import {
@@ -47,6 +39,7 @@ import {
   throwIfNotOk,
   withAuth,
   apiTransport,
+  postFileUpload,
 } from "./transport";
 import type {
   ScriptEditResult,
@@ -164,20 +157,34 @@ export const episodesApi = {
     );
   },
 
-  async updateEpisodeSource(
-    projectName: string,
-    episode: number,
-    text: string,
-    sourceKind?: SourceKind,
-    confirm = false
-  ): Promise<EpisodeSourceWriteResult> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/episodes/${episode}/source`,
-      {
-        method: "PUT",
-        body: JSON.stringify(sourceKind ? { text, source_kind: sourceKind, confirm } : { text, confirm }),
-      }
-    );
+
+  getEpisodeSource(project: string, episode: number) {
+    return apiTransport.request<EpisodeSource>(`/projects/${encodeURIComponent(project)}/episodes/${episode}/source`);
+  },
+
+  updateEpisodeSource(project: string, episode: number, body: {
+    revision: string;
+    source_kind: SourceKind;
+    text?: string;
+    replacements?: {old_text:string;new_text:string}[];
+  }) {
+    return apiTransport.request<EpisodeSource>(`/projects/${encodeURIComponent(project)}/episodes/${episode}/source`, {
+      method: "PUT", body: JSON.stringify(body),
+    });
+  },
+
+  previewSource(project: string, file: File) {
+    return postFileUpload<{text:string}>(`/projects/${encodeURIComponent(project)}/source/preview`, file);
+  },
+
+  getWholeSource(project: string) {
+    return apiTransport.request<WholeSource|null>(`/projects/${encodeURIComponent(project)}/whole-source`);
+  },
+
+  cutEpisode(project: string, revision: string, end: number) {
+    return apiTransport.request<{episode:number}>(`/projects/${encodeURIComponent(project)}/whole-source/cut`, {
+      method: "POST", body: JSON.stringify({ revision, end }),
+    });
   },
 
   async getScriptReview(
@@ -412,103 +419,17 @@ export const episodesApi = {
     return response.text();
   },
 
-  async getEpisodesView(
-    projectName: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<EpisodesView> {
-    const view = await apiTransport.request<EpisodesView>(`/projects/${encodeURIComponent(projectName)}/episodes-view`, {
-      signal: options.signal,
-    });
-    // 旧工作台用 null 表示没有候选方案。服务端已停用重规划，不再返回此字段。
-    return { ...view, replan: view.replan ?? null };
-  },
-
-  async manualSplit(
-    projectName: string,
-    action: ManualSplitAction,
-    options: { confirmEpisodes?: number[]; confirmMergedUnits?: number; dryRun?: boolean } = {}
-  ): Promise<ManualSplitResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episodes-view/manual-split`, {
-      method: "POST",
-      body: JSON.stringify({
-        ...action,
-        confirm_episodes: options.confirmEpisodes ?? [],
-        ...(options.confirmMergedUnits ? { confirm_merged_units: options.confirmMergedUnits } : {}),
-        dry_run: options.dryRun ?? false,
-      }),
-    });
-  },
-
   /**
-   * AI 规划分集：从规划起点逐窗规划到整本源文结尾，每一窗是一个排队的文本任务；提交即返首窗的生成批次。
-   * 已有进行中的分集规划时 409，没有整本源文等准入不成立时 422。附加指令不写进项目。
+   * 从整本上次停下的位置逐窗续切。
    * @enqueue
    */
   async planEpisodes(
     projectName: string,
     instructions: string | null,
-    gap: PlanningGap | null = null
   ): Promise<EpisodePlanningResponse> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-planning`, {
       method: "POST",
-      body: JSON.stringify(gap === null ? { instructions } : { instructions, gap }),
-    });
-  },
-
-  async previewEpisodeReplan(projectName: string, episode: number): Promise<ReplanPreview> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-replan`, {
-      method: "POST",
-      body: JSON.stringify({ episode, dry_run: true }),
-    });
-  },
-
-  /**
-   * 从这一集开始重新规划：逐窗生成一份「新的分集方案」，分集账本在采纳前不变；提交即返首窗的生成批次。
-   * 已有方案或分集规划在进行时 409。附加指令随方案保存。
-   * @enqueue
-   */
-  async startEpisodeReplan(
-    projectName: string,
-    episode: number,
-    instructions: string | null
-  ): Promise<EpisodePlanningResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-replan`, {
-      method: "POST",
-      body: JSON.stringify({ episode, instructions }),
-    });
-  },
-
-  /**
-   * 接着生成中途停止的新的分集方案：从方案的结尾逐窗生成到整本源文结尾，沿用发起时的附加指令；提交即返首窗的
-   * 生成批次。方案已覆盖到结尾或已过时时 409，分集规划在进行时 409。
-   * @enqueue
-   */
-  async continueEpisodeReplan(projectName: string, candidateId: string): Promise<EpisodePlanningResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-replan/continue`, {
-      method: "POST",
-      body: JSON.stringify({ candidate_id: candidateId }),
-    });
-  },
-
-  async adoptEpisodeReplan(
-    projectName: string,
-    candidateId: string,
-    options: { revision?: string | null; deleteRetired?: boolean } = {}
-  ): Promise<ReplanAdoptionResponse> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-replan/adopt`, {
-      method: "POST",
-      body: JSON.stringify({
-        candidate_id: candidateId,
-        revision: options.revision ?? null,
-        delete_retired: options.deleteRetired ?? false,
-      }),
-    });
-  },
-
-  async discardEpisodeReplan(projectName: string, candidateId: string): Promise<void> {
-    await apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-replan/discard`, {
-      method: "POST",
-      body: JSON.stringify({ candidate_id: candidateId }),
+      body: JSON.stringify({ instructions }),
     });
   },
 
@@ -539,106 +460,6 @@ export const episodesApi = {
 
   async stopEpisodePlanning(projectName: string): Promise<StopEpisodePlanningResponse> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episode-planning/stop`, { method: "POST" });
-  },
-
-  async adoptSourceFile(
-    projectName: string,
-    filename: string,
-    target: AdoptSourceFileTarget
-  ): Promise<{ success: boolean; target: string; episode?: number }> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/adopt`,
-      { method: "POST", body: JSON.stringify(target) }
-    );
-  },
-
-  async setSourceFileKind(
-    projectName: string,
-    filename: string,
-    sourceKind: SourceKind,
-    confirm = false
-  ): Promise<SourceKindChangeResult> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/source-kind`,
-      { method: "PUT", body: JSON.stringify({ source_kind: sourceKind, confirm }) }
-    );
-  },
-
-  async editSourceFile(
-    projectName: string,
-    filename: string,
-    text: string,
-    revision: string | null = null
-  ): Promise<SourceFileChangeResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/text`,
-      { method: "PUT", body: JSON.stringify({ text, revision }) }
-    );
-  },
-
-  async replaceSourceFile(
-    projectName: string,
-    filename: string,
-    file: File,
-    options: { sourceKind?: SourceKind; revision?: string | null } = {}
-  ): Promise<SourceFileChangeResponse> {
-    const formData = new FormData();
-    formData.append("file", file);
-    if (options.sourceKind) formData.append("source_kind", options.sourceKind);
-    if (options.revision) formData.append("revision", options.revision);
-    const url = `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/replace`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url, { method: "POST", body: formData }));
-    await throwIfNotOk(response, i18n.t("errors:file_replace_failed"));
-    return (await response.json()) as SourceFileChangeResponse;
-  },
-
-  async moveSourceFile(
-    projectName: string,
-    filename: string,
-    direction: "up" | "down",
-    revision: string | null = null
-  ): Promise<SourceFileChangeResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/move`,
-      { method: "POST", body: JSON.stringify({ direction, revision }) }
-    );
-  },
-
-  async acceptExternalSourceChange(
-    projectName: string,
-    filename: string,
-    revision: string | null = null
-  ): Promise<SourceFileChangeResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/accept-external`,
-      { method: "POST", body: JSON.stringify({ revision }) }
-    );
-  },
-
-  async deleteWholeSourceFile(
-    projectName: string,
-    filename: string,
-    revision: string | null = null
-  ): Promise<SourceFileChangeResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/source-files/${encodeURIComponent(filename)}/delete`,
-      { method: "POST", body: JSON.stringify({ revision }) }
-    );
-  },
-
-  async deleteSourceFile(
-    projectName: string,
-    filename: string
-  ): Promise<SuccessResponse> {
-    const url = `/projects/${encodeURIComponent(projectName)}/source/${encodeURIComponent(filename)}`;
-    const response = await fetch(
-      `${API_BASE}${url}`,
-      withAuth(url, {
-        method: "DELETE",
-      })
-    );
-    await throwIfNotOk(response, i18n.t("errors:file_delete_failed"));
-    return response.json() as Promise<SuccessResponse>;
   },
 
   async generateOverview(

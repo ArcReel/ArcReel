@@ -134,10 +134,9 @@ export interface EpisodeMeta {
   title: string;
   script_file: string;
   hook?: string;
-  source_range?: { source_file?: string; start?: number; end?: number; end_file?: string };
-  source_origin?: "whole_source" | "own" | "none";
+  source_revision?: string;
+  source_origin?: "own" | "none";
   source_kind?: "novel" | "screenplay";
-  ledger_status?: "planned" | "consumed" | "stale";
   stale_script_plan_revision?: string | null;
   stale_script_plan_rebuilt_revision?: string | null;
   outline?: { story_beats?: string[]; next_episode_teaser?: string };
@@ -175,6 +174,7 @@ export interface ProjectData {
   target_duration?: number;
   brief?: string;
   schema_version?: number;
+  split_position?: { source_file: string; offset: number };
   whole_source_files?: { source_file: string; source_kind?: "novel" | "screenplay" }[];
   episodes: EpisodeMeta[];
   characters: Record<string, Character>;

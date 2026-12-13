@@ -11,6 +11,7 @@ import { buildStudioPath, STUDIO_ASSET_TYPES, type StudioStage } from "./studio-
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 import { StudioFailureCanvas } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
+import { WholeBook } from "./script/EpisodeSourceView";
 import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
 
 /**
@@ -152,10 +153,10 @@ function StageHeader({ title, children }: { title: string; children?: ReactNode 
 function NoEpisodeStage() {
   const { t } = useTranslation("dashboard");
   return (
-    <div className="grid flex-1 place-items-center p-6 text-center">
-      <div>
+    <div className="relative min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="mx-auto max-w-2xl space-y-4">
         <p className="font-medium">{t("studio_episode_empty_title")}</p>
-        <p className="text-sm text-muted-foreground">{t("studio_episode_empty_hint")}</p>
+        <WholeBook empty />
       </div>
     </div>
   );

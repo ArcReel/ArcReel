@@ -9,7 +9,7 @@ import { openUnitPreview } from "@/actions/open-unit-preview";
 import { EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
 import { EditTimelineEmptyState } from "@/components/canvas/edit-render/EditTimelineEmptyState";
 import { RenderButton } from "@/components/canvas/edit-render/RenderButton";
-import { EpisodeSourceReview } from "@/components/canvas/EpisodeSourceReview";
+import { studioProjectPath } from "@/components/studio/studio-location";
 import { AdScriptHost } from "@/components/canvas/shared/AdScriptDialog";
 import { PromptAuthoringHost } from "@/components/canvas/shared/PromptAuthoringDialog";
 import { ScriptPlanHost } from "@/components/canvas/shared/ScriptPlanDialog";
@@ -39,7 +39,6 @@ import {
 import { EpisodeHead } from "./EpisodeHead";
 import { EpisodeHeaderActions, EpisodeHeaderSlotProvider } from "./EpisodeHeaderActions";
 import { EpisodePageHeader } from "./EpisodePageHeader";
-import { EpisodeSourceViewer } from "./EpisodeSourceViewer";
 import { EpisodeViewFactsProvider } from "./EpisodeViewScope";
 import { StorySettingView } from "./StorySettingView";
 
@@ -197,7 +196,7 @@ function EpisodePageContent({
   } else if (demo && !script) {
     body = <DemoEpisodePlaceholder />;
   } else if (sourceReview) {
-    body = <EpisodeViewFactsProvider value={facts}><EpisodeSourceReview projectName={projectName} episode={episode} episodes={projectData?.episodes ?? []} /></EpisodeViewFactsProvider>;
+    body = <a href={`${studioProjectPath(projectName)}/episodes/${episode}/script`}>{t("studio_stage_script")}</a>;
   } else {
     body = <EpisodeViewFactsProvider value={facts}>{renderCanvas({ view, onViewChange: changeView })}</EpisodeViewFactsProvider>;
   }
@@ -216,16 +215,6 @@ function EpisodePageContent({
               canEditTitle={Boolean(meta) && !demo}
               onSaveTitle={onSaveTitle}
               canDelete={!isAd && !demo}
-            />
-          }
-          sourceEntry={
-            <EpisodeSourceViewer
-              key={`source::${projectName}::${episode}`}
-              projectName={projectName}
-              episode={episode}
-              projectData={projectData}
-              script={script}
-              demo={demo}
             />
           }
           progress={

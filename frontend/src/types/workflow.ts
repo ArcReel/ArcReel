@@ -17,7 +17,6 @@ export const WORKFLOW_ACTION_TYPES = [
   "create_episode",
   "draft_selling_points",
   "plan_episodes",
-  "reset_episode_planning",
   "prepare_script_plan",
   "start_blank_script",
   "provide_episode_source",
@@ -211,6 +210,8 @@ export type WorkflowMigrationAdjustmentCode =
   | "episode_source_canonicalized"
   | "episode_source_alias_preserved"
   | "history_conflict_preserved"
+  | "source_original_preserved"
+  | "source_unresolved"
   | "prompt_original_preserved"
   | "script_plan_discarded"
   | "retired_draft_trashed"

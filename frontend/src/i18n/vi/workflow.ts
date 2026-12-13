@@ -258,7 +258,6 @@ export default {
   'action_start_blank_script': 'viết kịch bản chính thức từ trang trống',
   'action_provide_episode_source': 'bổ sung văn bản gốc của tập này',
   'action_add_script_items': 'thêm phân cảnh',
-  'action_reset_episode_planning': 'lập lại kế hoạch phân tập từ đầu để bao gồm văn bản nguồn đã thay đổi',
   'action_plan_episodes': 'lập kế hoạch các tập',
   'action_draft_selling_points': 'soạn các điểm bán hàng',
   'action_prepare_script_plan': 'chuẩn bị kế hoạch kịch bản cho tập này',

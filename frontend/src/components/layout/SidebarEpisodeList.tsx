@@ -22,7 +22,6 @@ import { EpisodeCard } from "./EpisodeCard";
 interface SidebarEpisodeListProps {
   episodes: EpisodeMeta[];
   shown: { ep: EpisodeMeta; position: number }[];
-  wholeSourceFiles: readonly { source_file: string }[];
   activeEp: number | null;
   route: GenerationRoute;
   reorderable: boolean;
@@ -35,7 +34,6 @@ interface SidebarEpisodeListProps {
 export function SidebarEpisodeList({
   episodes,
   shown,
-  wholeSourceFiles,
   activeEp,
   route,
   reorderable,
@@ -60,7 +58,7 @@ export function SidebarEpisodeList({
     ep.title?.trim() || t("common:episode_position_name", { position });
 
   const check = (episode: number, after: number | null) =>
-    episodeMoveCheck(episodes, wholeSourceFiles, episode, after);
+    episodeMoveCheck(episodes, episode, after);
 
   const move = (episode: number, after: number | null) => {
     if (moving) return;

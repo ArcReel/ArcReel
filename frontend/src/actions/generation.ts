@@ -8,7 +8,6 @@ import type {
   AssetSheetBatchScope,
   AssetSheetBatchSubmitted,
   AuthorPromptsRequest,
-  PlanningGap,
   PlanScriptRequest,
   GenerateAdScriptRequest,
   ReferenceBatchAdmission,
@@ -521,39 +520,10 @@ export const EPISODE_PLANNING_SLOTS = ["episode-planning", "episode-planning-nex
 export async function enqueueEpisodePlanning(
   projectName: string,
   instructions: string | null,
-  gap: PlanningGap | null = null,
 ): Promise<EnqueueResult> {
   const res = await submit(
     [markResource(projectName, "text_episode_plan", EPISODE_PLANNING_SLOTS[0], "text_episode_plan")],
-    () => API.planEpisodes(projectName, instructions, gap),
-    (response) => memberTaskIds(response.batch),
-  );
-  const taskIds = memberTaskIds(res.batch);
-  const deduped = res.batch.members.some((member) => member.deduped === true);
-  notifyEnqueued(deduped, null);
-  return { taskIds, deduped };
-}
-
-export async function enqueueEpisodeReplan(
-  projectName: string,
-  episode: number,
-  instructions: string | null,
-): Promise<EnqueueResult> {
-  const res = await submit(
-    [markResource(projectName, "text_episode_plan", EPISODE_PLANNING_SLOTS[0], "text_episode_plan")],
-    () => API.startEpisodeReplan(projectName, episode, instructions),
-    (response) => memberTaskIds(response.batch),
-  );
-  const taskIds = memberTaskIds(res.batch);
-  const deduped = res.batch.members.some((member) => member.deduped === true);
-  notifyEnqueued(deduped, null);
-  return { taskIds, deduped };
-}
-
-export async function enqueueEpisodeReplanContinue(projectName: string, candidateId: string): Promise<EnqueueResult> {
-  const res = await submit(
-    [markResource(projectName, "text_episode_plan", EPISODE_PLANNING_SLOTS[0], "text_episode_plan")],
-    () => API.continueEpisodeReplan(projectName, candidateId),
+    () => API.planEpisodes(projectName, instructions),
     (response) => memberTaskIds(response.batch),
   );
   const taskIds = memberTaskIds(res.batch);
