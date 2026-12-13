@@ -10,7 +10,11 @@ from lib.artifacts.generation_input import (
     project_input_observation,
     storyboard_image_input,
 )
-from lib.artifacts.media_artifact_currency import VideoExecutionShape, project_video_basis_components
+from lib.artifacts.media_artifact_currency import (
+    VideoBasisComponents,
+    VideoExecutionShape,
+    project_video_basis_components,
+)
 from lib.artifacts.visual_artifact_provenance import (
     GridStoryboardVisual,
     build_grid_composite_visual_basis,
@@ -118,6 +122,12 @@ def request_input(
 
 
 def video_request_basis(path: Path, project: dict, item: dict, kind: str, resource_id: str) -> str:
+    return video_request_components(path, project, item, kind, resource_id).compose().digest
+
+
+def video_request_components(
+    path: Path, project: dict, item: dict, kind: str, resource_id: str
+) -> VideoBasisComponents:
     """按读取的原稿比较计划时长、音色和完整引用，供应商的档位和裁剪只影响实发请求。"""
     speakers = tuple(project.get("characters") or {})
     audio = character_voice_binding(project) == "reference_audio"
@@ -127,7 +137,7 @@ def video_request_basis(path: Path, project: dict, item: dict, kind: str, resour
         reference_image_limit=None,
         duration_tiers=(),
     )
-    components = project_video_basis_components(
+    return project_video_basis_components(
         project_path=path,
         project=project,
         item=item,
@@ -137,4 +147,3 @@ def video_request_basis(path: Path, project: dict, item: dict, kind: str, resour
         shape=shape,
         record_gaps=True,
     )
-    return components.compose().digest

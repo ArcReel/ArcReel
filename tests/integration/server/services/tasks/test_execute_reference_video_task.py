@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationResult
+from arcreel_market_core.video_backend_contract import ReferenceAudioMode, VideoCapabilities, VideoGenerationResult
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.asset_library.generation_inputs import ProviderAssetLinkUnavailableError, ReferenceAssetChoice
@@ -251,10 +251,19 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
 
         @property
         def video_capabilities(self):
-            return VideoCapabilities(max_reference_images=9)
+            return VideoCapabilities(
+                max_reference_images=9, reference_audio_mode=ReferenceAudioMode.DIRECT, max_reference_audio_count=3
+            )
 
         async def generate(self, request):
             captured_requests.append(request)
+            if queued:
+                (audio,) = request.reference_audio_files
+                assert await asyncio.to_thread(audio.read_bytes) == b"voice B"
+                # 已受理 B，恢复 A 不得复用。返回前换回 B，让产物仍能选中。
+                with pytest.raises(ActiveTaskRequestConflict):
+                    await submit()
+                await asyncio.to_thread(source.write_bytes, b"voice B")
             await write_backend_output(request.output_path, b"\x00\x00\x00 ftypmp42")
             return VideoGenerationResult(
                 video_path=request.output_path,
@@ -292,8 +301,35 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
     if queued:
         queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
         use_generation_queue(monkeypatch, queue)
-        mutate_project_json(proj_dir, lambda p: p.update(video_provider_r2v=f"ark/{_FakeVideoBackend.model}"))
-        _wire_context(monkeypatch, real_gen, stub_committer=False, supported_durations=(4, 8, 12))
+        _seed_voice_characters(proj_dir, include_lisi=False)
+        source = proj_dir / "characters/refs_audio/张三.wav"
+        mutate_project_json(
+            proj_dir,
+            lambda p: p.update(
+                video_provider_r2v=f"ark/{_FakeVideoBackend.model}", character_voice_binding="reference_audio"
+            ),
+        )
+        mutate_script_json(
+            proj_dir, lambda s: s["video_units"][0].update(text="@[张三] 走进 @[酒馆]。\n@[张三]：{我请。}")
+        )
+        _wire_context(
+            monkeypatch,
+            real_gen,
+            stub_committer=False,
+            supported_durations=(4, 8, 12),
+            voice_consistency="native",
+            max_reference_audio_count=3,
+        )
+
+        stage = rvt.stage_provider_media
+
+        def reupload_during_staging(*args, **kwargs):
+            source.write_bytes(b"voice B")
+            staged = stage(*args, **kwargs)
+            source.write_bytes(b"voice A")
+            return staged
+
+        monkeypatch.setattr(rvt, "stage_provider_media", reupload_during_staging)
 
         async def submit():
             return await queue.enqueue_task(
@@ -309,6 +345,7 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         task_id = (await submit())["task_id"]
         # 改稿后按 5 秒计划申请 8 秒。重提比较原稿，即便另一个计划也会落到 8 秒档。
         mutate_script_json(proj_dir, lambda s: s["video_units"][0].update(duration_seconds=5))
+        source.write_bytes(b"voice A")
         task = await queue.claim_next_task("video")
         result = await execute_generation_task(task, claimed_provider_id="ark")
         repeated = await submit()
