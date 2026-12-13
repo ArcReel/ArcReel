@@ -8,7 +8,9 @@ from lib.backends.text_backends.base import TextOutputTruncatedError
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.backends.text_generator import TextGenerator
 from lib.catalog.errors import ModelNotInCatalogError
+from lib.config.resolver import NoAvailableProviderError
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.i18n import MESSAGES, SUPPORTED_LOCALES
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from server.routers.projects import projects
@@ -136,29 +138,33 @@ class TestProjectDomainErrorMapping:
             assert "doubao-seed-1-8-251228" in detail
             assert "re-select a model" in detail
 
-    def test_unsupported_reasoning_guidance_on_overview_and_source_upload(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path)
-        _seed_project_with_source(pm, "ready")
-        create_real_project(pm, "first", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
-        _patch_text_generator(
-            monkeypatch,
-            gen_error=UnsupportedReasoningEffortError(
-                effort="high", endpoint="openai-chat", supported=("low", "medium")
+    @pytest.mark.parametrize(
+        ("error", "status", "guidance"),
+        [
+            (
+                UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low", "medium")),
+                422,
+                "Choose an available level: low, medium",
             ),
-        )
+            (NoAvailableProviderError("/secret/config", media_type="text"), 400, "Settings → Default models"),
+        ],
+    )
+    def test_model_guidance_on_overview_and_source_upload(self, tmp_path, monkeypatch, error, status, guidance):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "first", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
+        _patch_text_generator(monkeypatch, gen_error=error)
         with build_projects_client(monkeypatch, pm) as client:
-            response = client.post("/api/v1/projects/ready/generate-overview", headers={"Accept-Language": "en"})
+            url = "/api/v1/projects/first/episodes/1/source"
+            headers = {"Accept-Language": "en"}
             uploaded = client.put(
-                "/api/v1/projects/first/episodes/1/source",
-                json={
-                    "text": "正文",
-                    "revision": client.get("/api/v1/projects/first/episodes/1/source").json()["revision"],
-                },
-                headers={"Accept-Language": "en"},
+                url, json={"text": "正文", "revision": client.get(url).json()["revision"]}, headers=headers
             )
-        assert response.status_code == 422
+            assert client.get(url).json()["text"] == "正文"
+            response = client.post("/api/v1/projects/first/generate-overview", headers=headers)
+        assert response.status_code == status
         detail = response.json()["detail"]
-        assert "Choose an available level: low, medium" in detail
+        assert guidance in detail
+        assert "/secret/" not in uploaded.text
         assert uploaded.status_code == 200
         assert uploaded.json()["overview"] is None
         assert uploaded.json()["overview_error"] == detail
@@ -172,8 +178,9 @@ class TestProjectDomainErrorMapping:
             assert resp.status_code == 400
             assert resp.json()["detail"] == zh_errors.MESSAGES["overview_ai_response_invalid"]
 
+    @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
     async def test_generate_overview_truncated_maps_to_truncation_problem(
-        self, tmp_path, monkeypatch, db_factory, set_error_handler_sessions
+        self, tmp_path, monkeypatch, db_factory, set_error_handler_sessions, locale
     ):
         async with db_factory() as session:
             for provider_id, name in ((3, "My Text Model"), (4, "Other Text Model")):
@@ -195,7 +202,7 @@ class TestProjectDomainErrorMapping:
             await session.commit()
         set_error_handler_sessions(db_factory)
         pm = ProjectManager(tmp_path)
-        _seed_project_with_source(pm, "truncated")
+        create_real_project(pm, "truncated", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
         _patch_text_generator(
             monkeypatch,
             gen_error=TextOutputTruncatedError(
@@ -203,10 +210,18 @@ class TestProjectDomainErrorMapping:
             ),
         )
         with build_projects_client(monkeypatch, pm) as client:
-            resp = client.post("/api/v1/projects/truncated/generate-overview")
+            url = "/api/v1/projects/truncated/episodes/1/source"
+            headers = {"Accept-Language": locale}
+            uploaded = client.put(
+                url, json={"text": "正文", "revision": client.get(url).json()["revision"]}, headers=headers
+            )
+            resp = client.post("/api/v1/projects/truncated/generate-overview", headers=headers)
+            assert uploaded.status_code == 200
+            assert client.get(url).json()["text"] == "正文"
             assert resp.status_code == 422
             body = resp.json()
-            assert body["detail"] == zh_errors.MESSAGES["text_output_truncated"].format(model="My Text Model")
+            assert body["detail"] == MESSAGES[locale]["text_output_truncated"].format(model="My Text Model")
+            assert uploaded.json()["overview_error"] == body["detail"]
             assert body["diagnostic"]["code"] == "text_output_truncated"
             assert body["diagnostic"]["params"] == {"provider_id": "custom-3", "model": "my-llm", "custom_model": True}
 

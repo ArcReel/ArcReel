@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+from lib.backends.http_status_errors import TextWaitTimeout
+from lib.config.resolver import NoAvailableProviderError
+from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import record_migration_failure
 from server.services.project import entry as entry_module
@@ -19,6 +22,7 @@ from server.services.project.entry import (
     upload_source,
 )
 from server.services.runtime import CallerContext, NoArguments, ProjectScope, Services, ToolRequest
+from tests.fakes import use_text_generator
 
 
 class _Unused:
@@ -171,6 +175,32 @@ def _uploadable_project(tmp_path: Path) -> tuple[Services, ProjectScope]:
     services.projects.create_project("demo")
     services.projects.create_project_metadata("demo", "Demo")
     return services, ProjectScope(project_name="demo", data_root=services.projects.data_root)
+
+
+@pytest.mark.parametrize(
+    ("error", "key"),
+    [
+        (NoAvailableProviderError("/secret/config", media_type="text"), "text_default_model_not_set"),
+        (TextWaitTimeout(), "text_wait_timeout"),
+        (RuntimeError("/secret/config"), "overview_generation_failed"),
+    ],
+)
+async def test_upload_source_keeps_text_and_reports_overview_failure(tmp_path, monkeypatch, error, key):
+    services, scope = _uploadable_project(tmp_path)
+
+    async def fail(*args, **kwargs):
+        raise error
+
+    use_text_generator(monkeypatch, fail)
+    outcome = await upload_source(
+        ToolRequest(UploadSourceRequest(filename="novel.txt", content="正文")),
+        scope,
+        CallerContext(user_id="test", source="mcp"),
+        services,
+    )
+    assert outcome.value, outcome.problem
+    assert (services.projects.get_project_path("demo") / outcome.value["path"]).read_text(encoding="utf-8") == "正文"
+    assert outcome.value["overview_error"] == zh_errors.MESSAGES[key]
 
 
 async def test_upload_source_cleans_temporary_file_when_write_fails(tmp_path: Path, monkeypatch) -> None:
