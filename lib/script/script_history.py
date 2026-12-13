@@ -23,9 +23,31 @@ def shot_map(script: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 @dataclass(frozen=True)
+class WritingBasis:
+    """缺口依赖稿上顺序、镜号、摘录与断点。提示词和备注仍按实际操作的镜头检查冲突。"""
+
+    kind: str
+    excerpt_field: str
+    excerpts: tuple[tuple[str, str], ...]
+    checkpoint: dict
+
+    @classmethod
+    def capture(cls, script: dict) -> WritingBasis:
+        rows, key, kind = resolve_items(script)
+        field = "novel_text" if kind == "segments" else "source_text"
+        return cls(
+            kind,
+            field,
+            tuple((row[key], (row.get(field) or "").strip()) for row in rows),
+            script.get("metadata", {}).get("writing", {}),
+        )
+
+
+@dataclass(frozen=True)
 class WritingProgress:
     """与正式稿同一次提交。镜号由编辑器分配后补入，绝不单独推进。"""
 
+    basis: WritingBasis
     source_revision: str
     position: int
     written_ids: tuple[str, ...]
