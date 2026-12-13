@@ -158,6 +158,27 @@ async def test_failed_write_is_repaired_without_resending_accepted_input(convers
     assert len(first.handle.sent_messages) == 2
 
 
+@pytest.mark.parametrize("close", [False, True])
+async def test_reconciliation_keeps_receipt_order_before_any_output(conversation, close):
+    sid, first, service, _, factory = conversation
+    manager = service.session_manager
+    a, b = [
+        (await service.send_or_create("demo", key, session_id=sid, client_key=key))["queued_message"]
+        for key in ("A", "B")
+    ]
+    await reject_user_writes(factory)
+    for message in (b, a):
+        await service.send_queued_message_now("demo", sid, message["id"])
+    await change_db(factory, "DROP TRIGGER fail_user")
+    if close:
+        await manager.close_session(sid)
+    else:
+        async with manager.stream_messages(sid) as stream:
+            finish_turn(first)
+            await wait_message(stream, "runtime_status", status="completed")
+    assert [e["uuid"] for e in await service.event_log_store.list_after(sid, 0)] == [b["id"], a["id"]]
+
+
 async def test_repaired_user_entry_survives_queue_cleanup_failure_before_draft(conversation):
     sid, first, service, _, factory = conversation
     manager = service.session_manager
@@ -181,7 +202,9 @@ async def test_repaired_user_entry_survives_queue_cleanup_failure_before_draft(c
         reply = (await wait_message(stream, "log_entry"))["entry"]
         assert reply["type"] == "assistant"
         finish_turn(first)
+        assert (await wait_message(stream, "queued_message", op="reorder"))["messages"] == []
         assert (await wait_message(stream, "runtime_status"))["status"] == "completed"
+        assert await manager.get_queued_messages_snapshot(sid) == []
         assert await service.event_log_store.list_after(sid, 0) == [user, reply]
         assert (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["entry"] == user
 

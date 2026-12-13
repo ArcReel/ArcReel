@@ -185,7 +185,7 @@ class SessionEventLoop:
             try:
                 await self._append_accepted_input(managed, message)
             except SQLAlchemyError, OSError:
-                logger.warning("已接纳消息补写或清理失败 session_id=%s", managed.session_id, exc_info=True)
+                logger.warning("已接纳消息补写失败 session_id=%s", managed.session_id, exc_info=True)
             if not message.logged:
                 break
 
@@ -194,13 +194,13 @@ class SessionEventLoop:
         sid, command, key = managed.session_id, message.cli_uuid, message.client_key
         message.logged = await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
         if not message.logged:
-            message.logged = await self._host.event_log_store.find_by_client_key(sid, key) is not None
+            existing = await self._host.event_log_store.find_by_client_key(sid, key)
+            message.logged = existing is not None and existing.get("uuid") == message.id
         if message.logged:
             if message.wakeup:
                 self._host._unrecorded_wakeups[sid].pop(key, None)
             else:
-                await self._host.inputs.settle(sid, command, "recorded")
-                managed.accepted_pending_log.pop(command)
+                await self._host.clear_recorded(sid, command, message.id, managed)
         if message.wakeup:
             managed.awaiting_receipts.pop(command, None)
         elif not message.logged:

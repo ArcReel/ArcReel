@@ -3,10 +3,13 @@
 import asyncio
 import contextlib
 import logging
+import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -26,6 +29,7 @@ from server.agent_runtime.driver import (
     InputReceipt,
 )
 from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import (
     ContextUsageSnapshot,
     Heartbeat,
@@ -91,6 +95,8 @@ class SessionManager:
 
         self.sessions: dict[str, ManagedSession] = {}
         self.inputs = SessionInputs(self._db_session_factory())
+        self._reconcile_locks = KeyedLocks()
+        self._queue_reads: weakref.WeakValueDictionary[str, set[str]] = weakref.WeakValueDictionary()
         self._unrecorded_wakeups: dict[str, dict[str, InFlightInput]] = {}
         self._wakeup_reconcile: Callable[[str], None] | None = None
         self._pending_channels: dict[str, SseChannel] = {}
@@ -264,9 +270,31 @@ class SessionManager:
             managed is not None and row.command_id is not None and row.command_id in managed.accepted_pending_log
         )
 
+    async def clear_recorded(self, sid: str, command: str, message_id: str, managed: ManagedSession | None) -> None:
+        """Once the log owns the input, only physical cleanup remains retryable."""
+        if (recorded := self._queue_reads.get(sid)) is not None:
+            recorded.add(message_id)
+        pending = managed and managed.accepted_pending_log.get(command)
+        if pending:
+            pending.logged = True
+        try:
+            await self.inputs.settle(sid, command, "recorded")
+        except SQLAlchemyError, OSError:
+            if pending is None:
+                raise
+            logger.warning("已入日志的消息仍待清理 session_id=%s", sid, exc_info=True)
+            return
+        if managed:
+            managed.accepted_pending_log.pop(command, None)
+
     async def get_queued_messages_snapshot(self, session_id: str) -> list[dict[str, Any]]:
+        # An edit can read the queue before a concurrent log commit, then publish
+        # after it. Remember handoffs only while overlapping snapshots are in flight.
+        recorded = self._queue_reads.setdefault(session_id, set())
         messages = []
-        for row in await self.inputs.pending(session_id):
+        for row in await self.inputs.unrecorded(session_id):
+            if row.id in recorded:
+                continue
             message = payload(row)
             if self.input_accepted(row):
                 message["state"] = "accepted"
@@ -298,7 +326,10 @@ class SessionManager:
             )
 
     async def reconcile_inputs(self, session_id: str | None = None, *, owner: ManagedSession | None = None) -> None:
-        await self._queue_ops.reconcile_inputs(session_id, owner=owner)
+        # An EOF detaches the old handle before teardown. Reopen must let that
+        # owner assign log seqs first. Never acquire a send lock inside this lock.
+        async with self._reconcile_locks.lock_for(session_id) if session_id else contextlib.nullcontext():
+            await self._queue_ops.reconcile_inputs(session_id, owner=owner)
 
     async def get_pending_questions_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         managed = self.sessions.get(session_id)
@@ -329,13 +360,13 @@ class SessionManager:
 
     async def find_accepted_message(self, session_id: str, client_key: str) -> dict[str, Any] | None:
         row = await self.inputs.find(session_id, client_key)
-        if row is not None and not self.input_accepted(row):
-            return {"queued_message": payload(row)}
         entry = await self.event_log_store.find_by_client_key(session_id, client_key)
-        if entry is not None:
+        if entry is not None and (row is None or entry.get("uuid") == row.id):
             return {"entry": entry}
         if row is not None:
-            raise UnrecordedMessageError(client_key)
+            if self.input_accepted(row):
+                raise UnrecordedMessageError(client_key)
+            return {"queued_message": payload(row)}
         return None
 
     async def confirm_wakeup_received(self, delivery: WakeupDeliveryRecord) -> bool:

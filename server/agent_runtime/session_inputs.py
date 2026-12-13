@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import delete, func, select, update
 
 from lib.db.models.session import SessionInput
+from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.infra.async_thread import settle_transaction
 from server.agent_runtime.session_models import QueuedMessageNotFoundError
@@ -33,6 +34,22 @@ class SessionInputs:
                     select(SessionInput).filter_by(session_id=sid).order_by(SessionInput.position, SessionInput.id)
                 )
             )
+
+    @staticmethod
+    def _with_history():
+        # A failed DELETE can outlive the engine handle. Match the session and key in
+        # one read, then check the UUID before yielding ownership to the log.
+        log = AgentSessionEventLogEntry
+        return select(SessionInput, log.payload).outerjoin(
+            log, (log.session_id == SessionInput.session_id) & (log.client_key == SessionInput.client_key)
+        )
+
+    async def unrecorded(self, sid: str) -> list[SessionInput]:
+        query = (
+            self._with_history().where(SessionInput.session_id == sid).order_by(SessionInput.position, SessionInput.id)
+        )
+        async with self._factory() as db:
+            return [row for row, entry in await db.execute(query) if not entry or entry.get("uuid") != row.id]
 
     async def find(self, sid: str, key: str) -> SessionInput | None:
         async with self._factory() as db:
@@ -116,12 +133,12 @@ class SessionInputs:
                     .values(state=state, command_id=None if state == "queued" else command)
                 )
 
-    async def unsettled(self, sid: str | None) -> list[SessionInput]:
-        query = select(SessionInput).where(SessionInput.state != "queued")
+    async def unsettled(self, sid: str | None) -> list[tuple[SessionInput, dict[str, Any] | None]]:
+        query = self._with_history().where(SessionInput.state != "queued")
         if sid is not None:
-            query = query.filter_by(session_id=sid)
+            query = query.where(SessionInput.session_id == sid)
         async with self._factory() as db:
-            return list(await db.scalars(query))
+            return [(row, entry) for row, entry in await db.execute(query)]
 
     async def has_task_receipt(self, row: SessionInput) -> bool:
         if not row.command_id:
