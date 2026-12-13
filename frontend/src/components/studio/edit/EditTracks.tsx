@@ -203,6 +203,8 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
 
   const selectedClip = selected?.kind === "clip" ? readout.clips.find((clip) => clip.id === selected.id) : undefined;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Escape" && gestureRef.current) {
       cancel();
       event.preventDefault();
@@ -215,7 +217,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
       const id = selected.kind === "clip" ? event.target.dataset.clipId : event.target.dataset.bgmId;
       if (id !== selected.id) return;
     }
-    if (event.key === "Delete" || event.key === "Backspace") {
+    if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
       void session.commit(t("edit_summary_delete", { clip: selected.id }), [
         selected.kind === "clip" ? { op: "delete", clip: selected.id } : { op: "delete_bgm", clip: selected.id },
