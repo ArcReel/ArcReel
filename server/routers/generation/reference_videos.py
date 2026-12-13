@@ -292,6 +292,7 @@ async def add_unit(
     inserted = _find_unit(saved, result.affected_ids[0], _t)
     return {
         "unit": inserted,
+        "units": result.committed_items,
         "unit_capability": await _unit_capability(project_name, project, inserted, request_facts),
         "edit_result": result.model_dump(mode="json"),
     }
@@ -389,7 +390,7 @@ async def move_unit(
         req.base_revision,
         [{"op": "move_after", "id": unit_id, "after_id": req.after_unit_id}],
     )
-    require_script_edit_result(result)
+    require_script_edit_result(result, operation_not_found=req.after_unit_id != unit_id)
     moved = result.committed_items
     return {"units": moved, "edit_result": result.model_dump(mode="json")}
 
