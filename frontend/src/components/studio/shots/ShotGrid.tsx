@@ -9,7 +9,7 @@ import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSummary";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import { useShotEstimate, ShotDurationConfirmation } from "./ShotEstimate";
+import { useShotEstimate, ShotDurationConfirmation, ShotEstimateFailure } from "./ShotEstimate";
 import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -17,7 +17,7 @@ import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmissio
 import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
-import { useStudio } from "../studio-context";
+import { useStudio, useStudioProject } from "../studio-context";
 import { useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
@@ -163,10 +163,13 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
   const unsaved = useMemo(() => (unsavedKey ? unsavedKey.split("\n") : []), [unsavedKey]);
   const picked = useMemo(() => chosen.filter((id) => !unsaved.includes(id)), [chosen, unsaved]);
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
-  const grids = useEpisodeGrids(!reference);
+  const project = useStudioProject();
+  const supportsGrid = !reference && project?.content_mode !== "ad";
+  const grids = useEpisodeGrids(supportsGrid);
   const [action, setAction] = useState<BatchAction>(reference ? "video" : "storyboard");
   const [redo, setRedo] = useState(false);
-  const [grid, setGrid] = useState(false);
+  const [gridSelected, setGrid] = useState(false);
+  const grid = supportsGrid && gridSelected;
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ key: string; result: GenerationSubmission }>();
   const key = JSON.stringify([action, redo, grid, picked]);
@@ -187,7 +190,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
       }
     : priced;
   // 逐张会为这些镜头计费，而它们已有可先审阅切分的联合图（切分不另计费）。只提示，不改作者选的方式。
-  const splittable = action === "storyboard" && !grid && priced
+  const splittable = supportsGrid && action === "storyboard" && !grid && priced
     ? priced.targets.map((row) => row.unit_id).filter((id) => {
         const shot = shots.find((item) => item.id === id);
         return !!shot && reviewableGrids(grids, shot, fingerprint).length > 0;
@@ -242,7 +245,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
               onClick={() => setRedo(option)}>{t(option ? "shots_batch_redo" : "shots_batch_missing")}</Button>
           ))}
         </ButtonGroup>
-        {action === "storyboard" && (
+        {supportsGrid && action === "storyboard" && (
           <ButtonGroup aria-label={t("shots_batch_method")}>
             {([false, true] as const).map((option) => (
               <Button key={String(option)} size="sm" variant={grid === option ? "secondary" : "ghost"} aria-pressed={grid === option}
@@ -255,9 +258,12 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
         <>
           {tiers && <ShotDurationConfirmation tiers={tiers} />}
           <p data-testid="shot-batch-summary" className="tabular-nums" aria-live="polite">
-            {!chosen.length ? t("shots_batch_pick") : !counts || (picked.length && !priced) ? t("agent_approval_estimate_loading") : t("shots_batch_counts", {
-              picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
-            })}
+            {!chosen.length ? t("shots_batch_pick")
+              : state?.status === "failed" ? <ShotEstimateFailure failure={state} />
+              : state?.status === "loading" ? t("agent_approval_estimate_loading")
+              : counts && t("shots_batch_counts", {
+                  picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
+                })}
             {counts && counts.calls > 0 && action === "storyboard" && grid ? ` · ${t("shots_batch_calls", { count: counts.calls })}` : ""}
           </p>
           {splittable.length > 0 && (
@@ -291,7 +297,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
               onClick={() => void submit()}>
               <Sparkles aria-hidden />
               <span>{t(redo ? "shots_batch_submit_redo" : "shots_batch_submit", { count: estimate?.targets.length ?? 0 })}</span>
-              <span className="tabular-nums">{estimateTotalText(state)}</span>
+              {state && state.status !== "failed" && <span className="tabular-nums">{estimateTotalText(state)}</span>}
             </Button>
           </>
         )}

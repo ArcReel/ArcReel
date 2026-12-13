@@ -7,7 +7,7 @@ import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { Button } from "@/components/ui/button";
 import { ReferenceVideoCard } from "@/components/canvas/reference/ReferenceVideoCard";
-import { ShotDurationConfirmation, useShotEstimate } from "./ShotEstimate";
+import { ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -100,6 +100,7 @@ export function ShotInspector() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const { read, id, shot } = useCurrentShot();
+  const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
     id && read.file && location.episode !== null
@@ -143,7 +144,7 @@ export function ShotInspector() {
           </div>
         )}
         {!reference && <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />}
-        {!reference && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
+        {!reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-lg border border-border bg-muted p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
@@ -336,10 +337,11 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
         onClick={() => void submit()}
       >
         <span>{running ? t("shots_generating") : label}</span>
-        {!running && (!skipped || skipped.request_duration_seconds) && (
+        {!running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
           <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
         )}
       </Button>
+      {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
       {dirty && !disabled ? (
         <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>
       ) : skipped && !running && !skipped.request_duration_seconds ? (
