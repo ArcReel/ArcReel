@@ -517,12 +517,17 @@ export const projectsApi = {
   async getEditTimelinePreviewMedia(
     projectName: string,
     timelineId: string,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; revision?: number } = {},
   ): Promise<EditTimelinePreviewMedia> {
+    const suffix = options.revision === undefined ? "" : `?revision=${options.revision}`;
     return apiTransport.request(
-      `${editTimelinePath(projectName, timelineId)}/preview-media`,
+      `${editTimelinePath(projectName, timelineId)}/preview-media${suffix}`,
       { signal: options.signal },
     );
+  },
+
+  async listProjectBgm(projectName: string, options: { signal?: AbortSignal } = {}): Promise<{ bgm: ProjectBgm[] }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/bgm`, { signal: options.signal });
   },
 
   async uploadBgm(projectName: string, file: File): Promise<{ success: boolean; bgm: ProjectBgm }> {

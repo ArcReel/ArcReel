@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Loader2, Music, Plus, Upload } from "lucide-react";
+import { API } from "@/api";
+import { Button } from "@/components/ui/button";
+import { useProjectsStore } from "@/stores/projects-store";
+import type { ProjectBgm } from "@/types/edit-timeline";
+import { errMsg } from "@/utils/async";
+import { useStudio } from "../studio-context";
+import { useEpisodeScript } from "../shots/episode-shots";
+import { useEditSession } from "./edit-session";
+import { formatSeconds } from "./timeline-format";
+
+/**
+ * 剪辑素材库：本集镜头与项目 BGM。新增镜头只出现在这里，由作者插入；插到选中片段之后，未选中时接在末尾。
+ * 窄态只保留镜头缩略图，点击即插入。
+ */
+export function EditBin() {
+  const { t } = useTranslation("dashboard");
+  const { layout } = useStudio();
+  const { view } = useEditSession();
+  const narrow = layout.bin === "narrow";
+  return narrow ? (
+    <>
+      <h2 className="sr-only">{t("studio_bin")}</h2>
+      <ShotList narrow />
+    </>
+  ) : (
+    <div className="flex flex-col gap-3">
+      <h2 className="truncate text-sm font-semibold">{t("studio_bin")}</h2>
+      <ShotList narrow={false} />
+      {/* BGM 只能放进已有的剪辑时间线，没有时间线时不读取音乐库。 */}
+      {view ? <BgmLibrary /> : null}
+    </div>
+  );
+}
+
+function useInsertPoint(): string | null {
+  const { view, selection } = useEditSession();
+  if (!view) return null;
+  if (selection?.kind === "clip" && view.readout.clips.some((clip) => clip.id === selection.id)) return selection.id;
+  return view.readout.clips.at(-1)?.id ?? null;
+}
+
+function ShotList({ narrow }: { narrow: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const session = useEditSession();
+  const { shots } = useEpisodeScript();
+  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
+  const after = useInsertPoint();
+  const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft;
+  const insert = (unitId: string) =>
+    void session.commit(t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after }]);
+  if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
+  return (
+    <section aria-label={t("edit_bin_shots")}>
+      {narrow ? null : <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t("edit_bin_shots")}</h3>}
+      <ul className="flex flex-col gap-1">
+        {shots.map((shot) => {
+          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 160 }) : null;
+          const label = t("edit_bin_insert", { unit: shot.id });
+          return (
+            <li key={shot.id}>
+              <button
+                type="button"
+                disabled={disabled}
+                title={narrow ? `${shot.id} · ${shot.excerpt}` : label}
+                aria-label={label}
+                data-bin-shot={shot.id}
+                onClick={() => insert(shot.id)}
+                className="focus-ring group flex w-full items-center gap-2 rounded-md p-1 text-left hover:bg-muted disabled:opacity-60"
+              >
+                {thumb ? (
+                  <img src={thumb} alt="" className="aspect-video w-12 shrink-0 rounded-sm bg-muted object-cover" />
+                ) : (
+                  <span aria-hidden className="aspect-video w-12 shrink-0 rounded-sm bg-muted" />
+                )}
+                {narrow ? null : (
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1 text-xs font-medium">
+                      {shot.id}
+                      {used.has(shot.id) ? null : <span className="rounded-xs bg-primary/15 px-1 text-xs text-primary">{t("edit_view_unused")}</span>}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">{shot.excerpt}</span>
+                  </span>
+                )}
+                {narrow ? null : <Plus aria-hidden className="size-3.5 shrink-0 opacity-0 group-hover:opacity-100" />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function BgmLibrary() {
+  const { t } = useTranslation("dashboard");
+  const session = useEditSession();
+  const [tracks, setTracks] = useState<ProjectBgm[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    API.listProjectBgm(session.project, { signal: controller.signal }).then(
+      (result) => setTracks(result.bgm),
+      (error: unknown) => {
+        if (!controller.signal.aborted) setMessage(errMsg(error));
+      },
+    );
+    return () => controller.abort();
+  }, [session.project, reload]);
+  const duration = session.view?.readout.duration ?? 0;
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || duration <= 0;
+  const place = (track: ProjectBgm) => {
+    const at = Math.min(session.playhead(), Math.max(duration - 0.001, 0));
+    void session.commit(t("edit_summary_bgm_insert", { name: track.name }), [{ op: "insert_bgm", bgm_id: track.id, start: Number(at.toFixed(3)) }]);
+  };
+  const upload = async (file: File) => {
+    setUploading(true);
+    setMessage(null);
+    try {
+      const result = await API.uploadBgm(session.project, file);
+      setMessage(t("edit_bgm_uploaded", { name: result.bgm.name }));
+      setReload((n) => n + 1);
+    } catch (error) {
+      setMessage(t("edit_view_bgm_upload_failed", { message: errMsg(error) }));
+    } finally {
+      setUploading(false);
+    }
+  };
+  return (
+    <section aria-label={t("edit_bin_music")}>
+      <div className="mb-1 flex items-center gap-1">
+        <h3 className="flex-1 text-xs font-medium text-muted-foreground">{t("edit_bin_music")}</h3>
+        {session.readOnly ? null : (
+          <Button variant="ghost" size="icon-sm" disabled={uploading} aria-label={t("edit_view_bgm_upload")} title={t("edit_view_bgm_upload")} onClick={() => input.current?.click()}>
+            {uploading ? <Loader2 aria-hidden className="animate-spin" /> : <Upload aria-hidden />}
+          </Button>
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void upload(file);
+          }}
+        />
+      </div>
+      {message ? <p role="status" className="mb-1 text-xs text-muted-foreground">{message}</p> : null}
+      {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_bin_no_music")}</p> : null}
+      <ul className="flex flex-col gap-1">
+        {tracks?.map((track) => (
+          <li key={track.id}>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={t("edit_bin_place_music", { name: track.name })}
+              title={t("edit_bin_place_music", { name: track.name })}
+              data-bin-bgm={track.id}
+              onClick={() => place(track)}
+              className="focus-ring flex w-full items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-muted disabled:opacity-60"
+            >
+              <Music aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{track.name}</span>
+              <span className="num shrink-0 text-xs text-muted-foreground">{formatSeconds(track.duration)}s</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

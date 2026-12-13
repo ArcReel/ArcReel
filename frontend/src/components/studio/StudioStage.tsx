@@ -15,6 +15,10 @@ import { useEpisodeScript } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
 import { StudioExport } from "./StudioExport";
 import { ShotsStage } from "./shots/ShotsStage";
+import { EditBin } from "./edit/EditBin";
+import { EditInspector } from "./edit/EditInspector";
+import { EditSessionProvider, useEditSession } from "./edit/edit-session";
+import { EditStageBody, TimelinePicker } from "./edit/EditStage";
 
 /**
  * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
@@ -41,10 +45,30 @@ const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
     stage: () => <EditStage />,
-    inspector: () => <InspectorScroll><PendingNote name="studio_inspector" /></InspectorScroll>,
-    bin: () => <EditBin />,
+    inspector: () => <EpisodeOnly><InspectorScroll><EditInspector /></InspectorScroll></EpisodeOnly>,
+    bin: () => <EpisodeOnly><EditBin /></EpisodeOnly>,
   },
 };
+
+/** 剪辑素材库与检查器只在选中分集时读取剪辑状态。 */
+function EpisodeOnly({ children }: { children: ReactNode }) {
+  const { location } = useStudio();
+  return location.episode === null ? null : children;
+}
+
+/**
+ * 剪辑阶段的素材库、舞台与检查器共用一份编辑状态；换项目或分集时整份重建，
+ * 不把上一集的时间线、修订或草稿带过去。
+ */
+function StageScope({ children }: { children: ReactNode }) {
+  const { location } = useStudio();
+  if (location.stage !== "edit" || location.episode === null) return children;
+  return (
+    <EditSessionProvider key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
+      {children}
+    </EditSessionProvider>
+  );
+}
 
 function InspectorScroll({ children }: { children: ReactNode }) {
   return <div className="relative min-h-0 flex-1 overflow-y-auto p-3">{children}</div>;
@@ -69,6 +93,7 @@ export function StudioWorkArea() {
           <ProjectSettingsMount />
         </main>
       ) : (
+        <StageScope>
         <div style={innerVars} className="grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
           {layout.binPx > 0 && mount.bin ? (
             <aside
@@ -89,8 +114,9 @@ export function StudioWorkArea() {
             </>
           )}
         </div>
+        {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
+        </StageScope>
       )}
-      {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
     </div>
   );
 }
@@ -186,30 +212,24 @@ function ScriptStage() {
   );
 }
 
+/** 导出与补片只拿剪辑状态给出的正式修订；加载、切换、保存、草稿或冲突时禁用并关闭已开的面板。 */
+function EditExport() {
+  const edit = useEditSession();
+  return <StudioExport revision={edit.exportRevision ?? undefined} disabled={edit.exportBlocked} />;
+}
+
 function EditStage() {
   const { t } = useTranslation("dashboard");
   return (
     <>
       <StageHeader title={t("studio_stage_edit")}>
-        <StudioExport />
+        <TimelinePicker />
+        <EditExport />
       </StageHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
-        <div data-studio-mount="preview" className="surface-media aspect-video max-h-[60%] w-full rounded-lg" />
+      <EditStageBody />
+      <div className="flex max-h-44 shrink-0 flex-col px-3 pb-3 empty:hidden">
         <StudioFailureCanvas />
       </div>
-    </>
-  );
-}
-
-function EditBin() {
-  const { t } = useTranslation("dashboard");
-  const { layout } = useStudio();
-  return layout.bin === "narrow" ? (
-    <h2 className="sr-only">{t("studio_bin")}</h2>
-  ) : (
-    <>
-      <h2 className="mb-2 truncate text-sm font-semibold">{t("studio_bin")}</h2>
-      <PendingNote name="studio_bin" />
     </>
   );
 }
