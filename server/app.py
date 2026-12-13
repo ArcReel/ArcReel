@@ -555,6 +555,9 @@ app.include_router(
     tags=["Agent 会话"],
 )
 app.include_router(
+    assistant.global_router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 会话"]
+)
+app.include_router(
     project_events.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["项目变更流"]
 )
 app.include_router(tasks.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["任务队列"])

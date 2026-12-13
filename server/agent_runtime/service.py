@@ -409,6 +409,32 @@ class AssistantService:
             updated.append(meta)
         return await self._enrich_sessions(updated)
 
+    async def list_active_sessions(self) -> list[SessionMeta]:
+        """跨项目列出正在运行或等你确认（审批、提问）的驻留会话，最近活动在前。
+
+        状态只认驻留会话的实时值：落库的 running 可能是重启前的残留，休眠历史不算活跃。
+        已被分支替代、只读归档或所属项目已不存在的会话不列出，避免把人带到无法继续的位置。
+        """
+        candidates = [
+            (session_id, managed.status, managed.attention())
+            for session_id, managed in list(self.session_manager.sessions.items())
+        ]
+        active: list[SessionMeta] = []
+        for session_id, status, attention in candidates:
+            if status != "running" and attention is None:
+                continue
+            meta = await self.meta_store.get(session_id)
+            if meta is None or meta.superseded_by or meta.archived_readonly:
+                continue
+            active.append(meta.model_copy(update={"status": status, "attention": attention}))
+        names = {meta.project_name for meta in active}
+        existing = await asyncio.to_thread(lambda: {name for name in names if self.pm.project_exists(name)})
+        return sorted(
+            (meta for meta in active if meta.project_name in existing),
+            key=lambda meta: meta.updated_at,
+            reverse=True,
+        )
+
     async def get_session(self, session_id: str) -> SessionMeta | None:
         meta = await self.meta_store.get(session_id)
         if meta is None:

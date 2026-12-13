@@ -10,15 +10,13 @@ import { useAppStore } from "@/stores/app-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { type RefreshProjectResult, useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
-import type { ProjectSummary } from "@/types";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { LobbyHeader } from "./lobby/LobbyHeader";
 import { LobbyToolbar } from "./lobby/LobbyToolbar";
-import { ProjectCard, type ProjectCardActions, type ProjectOperation } from "./lobby/ProjectCard";
+import { ProjectCard } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
-import { DeleteProjectDialog, RenameProjectDialog } from "./lobby/ProjectDialogs";
 import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
-import { useProjectExport } from "@/components/layout/useProjectExport";
+import { useProjectCardActions } from "./lobby/useProjectCardActions";
 import { useProjectImport } from "./lobby/useProjectImport";
 
 function useLobbyProjects() {
@@ -69,29 +67,9 @@ export function ProjectsPage() {
   const tourActive = useOnboardingStore((s) => s.active);
   const [filter, setFilter] = useState<LobbyFilter>("all");
   const [query, setQuery] = useState("");
-  const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
-  const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const projectImport = useProjectImport({ onImported: reload });
-  const projectExport = useProjectExport();
-  const exportTarget = useRef<string | null>(null);
-  const [operations, setOperations] = useState(() => new Map<string, ProjectOperation>());
-  const activeOperations = useRef(operations);
-
-  function startOperation(name: string, operation: ProjectOperation) {
-    if (activeOperations.current.has(name)) return false;
-    const next = new Map(activeOperations.current).set(name, operation);
-    activeOperations.current = next;
-    setOperations(next);
-    return true;
-  }
-
-  function finishOperation(name: string) {
-    const next = new Map(activeOperations.current);
-    next.delete(name);
-    activeOperations.current = next;
-    setOperations(next);
-  }
+  const cardActions = useProjectCardActions({ reload, reloadSettled });
 
   const counts = useMemo(() => {
     const out: Record<LobbyFilter, number> = { all: 0, in_progress: 0, not_started: 0, completed: 0, repair: 0 };
@@ -112,26 +90,6 @@ export function ProjectsPage() {
   }, [projects, filter, query]);
 
   const openCreate = () => setShowCreateModal(true);
-  const actions: ProjectCardActions = {
-    onRename: (project) => {
-      if (!activeOperations.current.has(project.name)) setRenaming(project);
-    },
-    onExport: (project) => {
-      if (activeOperations.current.has(project.name)) return;
-      exportTarget.current = project.name;
-      projectExport.open(project.name);
-    },
-    onDelete: (project) => {
-      if (!activeOperations.current.has(project.name)) setDeleting(project);
-    },
-    onStartRetry: (name) => {
-      if (projectExport.isExporting(name) || !startOperation(name, "retry")) return false;
-      if (exportTarget.current === name) projectExport.close();
-      return true;
-    },
-    onFinish: finishOperation,
-    onRepaired: reloadSettled,
-  };
 
   let content;
   if (loading) {
@@ -195,9 +153,9 @@ export function ProjectsPage() {
               <li key={project.name} className="flex min-w-0 flex-col">
                 <ProjectCard
                   project={project}
-                  actions={actions}
-                  operation={operations.get(project.name)}
-                  exporting={projectExport.exportingProjects.has(project.name)}
+                  actions={cardActions.actions}
+                  operation={cardActions.operations.get(project.name)}
+                  exporting={cardActions.exportingProjects.has(project.name)}
                   refreshEpoch={refreshEpoch}
                 />
               </li>
@@ -227,23 +185,7 @@ export function ProjectsPage() {
       {content}
 
       {projectImport.element}
-      {projectExport.element}
-      <RenameProjectDialog
-        project={renaming}
-        operation={renaming ? operations.get(renaming.name) : undefined}
-        onStart={(name) => startOperation(name, "rename")}
-        onFinish={finishOperation}
-        onClose={() => setRenaming(null)}
-        onDone={reload}
-      />
-      <DeleteProjectDialog
-        project={deleting}
-        operation={deleting ? operations.get(deleting.name) : undefined}
-        onStart={(name) => startOperation(name, "delete")}
-        onFinish={finishOperation}
-        onClose={() => setDeleting(null)}
-        onDone={reload}
-      />
+      {cardActions.element}
       <DeletedProjectsDialog open={showDeleted} onClose={() => setShowDeleted(false)} onRestored={reloadSettled} />
       {showCreateModal && <CreateProjectModal />}
     </PageShell>
