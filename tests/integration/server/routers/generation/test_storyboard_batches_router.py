@@ -5,12 +5,16 @@
 
 import json
 import unicodedata
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx2
 import pytest
 from fastapi import FastAPI
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from lib.artifacts.artifact_currency import resolve_current_artifact_target
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
@@ -30,6 +34,10 @@ BASE = f"/api/v1/projects/{PROJECT}/generation"
 
 @pytest.fixture
 def board_projects(tmp_path: Path) -> ProjectManager:
+    return _create_projects(tmp_path)
+
+
+def _create_projects(tmp_path: Path) -> ProjectManager:
     manager = ProjectManager(tmp_path / "projects")
     manager.create_project(PROJECT)
     manager.create_project_metadata(PROJECT, "Demo", content_mode="narration")
@@ -38,6 +46,10 @@ def board_projects(tmp_path: Path) -> ProjectManager:
 
 @pytest.fixture
 async def board_queue(session_factory, board_projects: ProjectManager) -> GenerationQueue:
+    return await _create_queue(session_factory, board_projects)
+
+
+async def _create_queue(session_factory, board_projects: ProjectManager) -> GenerationQueue:
     generation_queue = GenerationQueue(session_factory=session_factory, project_manager=board_projects)
     await generation_queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
     return generation_queue
@@ -46,7 +58,15 @@ async def board_queue(session_factory, board_projects: ProjectManager) -> Genera
 @pytest.fixture
 async def board_client(
     session_factory, board_projects: ProjectManager, board_queue: GenerationQueue, monkeypatch
-) -> AsyncIterator[httpx2.AsyncClient]:
+) -> AsyncGenerator[httpx2.AsyncClient]:
+    async with _open_board_client(session_factory, board_projects, board_queue, monkeypatch) as client:
+        yield client
+
+
+@asynccontextmanager
+async def _open_board_client(
+    session_factory, board_projects, board_queue, monkeypatch
+) -> AsyncGenerator[httpx2.AsyncClient]:
     async with session_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(
             display_name="Images",
@@ -165,34 +185,94 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert all(m["task"]["batch_id"] == batch["batch_id"] for m in batch["members"][:2])
 
 
-@pytest.mark.parametrize("explicit_t2i", [False, True])
-async def test_rejected_predecessor_does_not_supply_a_storyboard_reference(
-    board_client, board_projects, board_queue, explicit_t2i
+@asynccontextmanager
+async def _storyboard_example(example_database):
+    with TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:
+        root = Path(directory)
+        projects = _create_projects(root)
+        async with example_database(root / "queue.sqlite3") as sessions:
+            queue = await _create_queue(sessions, projects)
+            async with _open_board_client(sessions, projects, queue, patch) as client:
+                yield client, projects, queue
+
+
+@pytest.mark.invariant
+@given(first_blocked=st.booleans(), explicit_t2i=st.booleans(), segment_break=st.booleans())
+@example(first_blocked=True, explicit_t2i=False, segment_break=False)
+@example(first_blocked=True, explicit_t2i=True, segment_break=False)
+async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_storyboard_reference(
+    example_database, first_blocked, explicit_t2i, segment_break
 ):
     from lib.config.resolver import ConfigResolver
     from server.agent_toolset.declaration import invoke_declaration
     from server.agent_toolset.media_generation import GENERATE_STORYBOARDS
     from server.services.runtime import CallerContext, ProjectScope, Services
 
-    project = board_projects.load_project(PROJECT)
-    first = _segment("E1S05", image_model=project["image_provider_i2i"])
-    second = _segment("E1S06", image_model=project["image_provider_t2i"] if explicit_t2i else None)
-    _write_episode(board_projects, [first, second])
-    args = {"scope": "batch", "action": "storyboard", "episode_id": 1}
-    quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
-    assert quote["skipped"] == [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
-    assert quote["targets"] == [{"unit_id": "E1S06", "kind": "new"}]
-    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
+    async with _storyboard_example(example_database) as (client, projects, queue):
+        project = projects.load_project(PROJECT)
+        first = _segment("E1S05", image_model=project["image_provider_i2i"] if first_blocked else None)
+        second = _segment(
+            "E1S06", image_model=project["image_provider_t2i"] if explicit_t2i else None, segment_break=segment_break
+        )
+        _write_episode(projects, [first, second])
+        args = {"scope": "batch", "action": "storyboard", "episode_id": 1}
+        quote = (await client.post(f"{BASE}/estimate", json=args)).json()
+        sessions = queue.session_factory
+        outcome = await invoke_declaration(
+            GENERATE_STORYBOARDS,
+            {"script": "episode_1.json"},
+            ProjectScope(PROJECT, projects.data_root),
+            CallerContext(DEFAULT_USER_ID, "mcp"),
+            Services(projects, ConfigResolver(sessions), queue, sessions),
+        )
+        assert outcome.problem is None
+        tasks = await queue.get_active_tasks_for_resources(
+            project_name=PROJECT, task_type="storyboard", resource_ids=["E1S05", "E1S06"], script_file="episode_1.json"
+        )
+    linked = not first_blocked and not segment_break
+    if first_blocked:
+        expected = {"E1S06": 0.2}
+        skipped = [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
+    elif linked and explicit_t2i:
+        expected = {"E1S05": 0.2}
+        skipped = [{"unit_id": "E1S06", "reason": "image_reference_images_exceeded"}]
+    else:
+        expected = {"E1S05": 0.2, "E1S06": 0.4 if linked else 0.2}
+        skipped = []
+    assert quote["skipped"] == skipped
+    assert quote["targets"] == [{"unit_id": key, "kind": "new"} for key in expected]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(sum(expected.values()))}
+    assert {m.unit_id: m.receipt for m in outcome.value.members} == {
+        key: "submitted" if key in expected else "blocked" for key in ("E1S05", "E1S06")
+    }
+    assert sorted(task["resource_id"] for task in tasks) == sorted(expected)
+    if "E1S06" in expected:
+        queued = {task["resource_id"]: task for task in tasks}
+        assert queued["E1S06"]["dependency_task_id"] == (queued["E1S05"]["task_id"] if linked else None)
 
-    outcome = await invoke_declaration(
-        GENERATE_STORYBOARDS,
-        {"script": "episode_1.json"},
-        ProjectScope(PROJECT, board_projects.data_root),
-        CallerContext(DEFAULT_USER_ID, "mcp"),
-        Services(board_projects, ConfigResolver(board_queue.session_factory), board_queue, board_queue.session_factory),
+
+async def test_grid_model_rejection_reports_previous_and_missing_storyboards(board_client, board_projects):
+    model = board_projects.load_project(PROJECT)["image_provider_i2i"]
+    old = _with_storyboard(board_projects, "E1S01")
+    _write_episode(board_projects, [dict(old, image_model=model), _segment("E1S02", image_model=model)])
+    _claim_storyboard(board_projects, "E1S01")
+    args = {
+        "scope": "batch",
+        "action": "storyboard",
+        "episode_id": 1,
+        "storyboard_method": "grid",
+        "unit_ids": ["E1S01", "E1S02"],
+        "force": True,
+    }
+    batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]
+    previous, missing = batch["generation_result"]["items"]
+    assert all(item["problem"]["code"] == "image_capability_missing_t2i" for item in (previous, missing))
+    assert (previous["artifact_key"], previous["artifact_path"], previous["artifact_status"]) == (
+        ArtifactKey.episode_storyboard(1, "E1S01").encode(),
+        "storyboards/scene_E1S01.png",
+        "current",
     )
-    assert outcome.problem is None
-    assert {m.unit_id: m.receipt for m in outcome.value.members} == {"E1S05": "blocked", "E1S06": "submitted"}
+    assert (missing["artifact_path"], missing["artifact_status"]) == (None, "missing")
 
 
 async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(

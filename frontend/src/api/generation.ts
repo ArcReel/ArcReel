@@ -617,9 +617,10 @@ export const generationApi = {
 
   async listGrids(
     projectName: string,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; reviewEpisode?: number } = {}
   ): Promise<GridGeneration[]> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/grids`, {
+    const query = options.reviewEpisode === undefined ? "" : `?review_episode=${options.reviewEpisode}`;
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/grids${query}`, {
       signal: options.signal,
     });
   },

@@ -40,16 +40,18 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const task = reference ? "reference_video" : "video";
   const active = useActiveResourceIds(task, location.project);
   const videoHistory = useVersions(location.project, resource, shot && !shot.video ? shot.id : null);
-  const hasVideo = !!shot?.video || !!videoHistory?.length;
+  const hasVideo = !!shot?.video || !!videoHistory.list?.length;
   const media = reference || (hasVideo && (!shot?.image || view.preview === "video")) ? "video" : "image";
   const unselected = media === "video" && !shot?.video;
   const [zoom, setZoom] = useState<View>(FIT);
   const [chosen, setCompare] = useState<Compare>("off");
   const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : resource, shot && !unselected ? shot.id : null);
   const versions = unselected ? videoHistory : mediaVersions;
+  const retry = versions.retry ?? videoHistory.retry;
   const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
+  const waitingForVideo = !!shot && !shot.video && !videoHistory.list;
   const versionKey = `${location.project}:${shot?.id}:${media}`;
-  const ordered = versions ?? [];
+  const ordered = versions.list ?? [];
   // 视频只提供单个与并排；从图片的「滑动」切到视频时按并排处理，切回图片恢复滑动。不足两版时只看单个。
   const modes: Compare[] = media === "video" ? ["off", "side"] : ["off", "side", "slide"];
   const canCompare = ordered.length > 1;
@@ -131,6 +133,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
         </DialogHeader>
         <DialogBody data-viewer-shot={shot?.id} className="flex flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {retry && <VersionReadFailure retry={retry} />}
           {(unselected || reference) && shot && ordered[0] && (
             <div data-testid={unselected ? "shot-viewer-unselected" : undefined} className="flex flex-wrap items-center gap-2 text-xs">
               {unselected && <span>{t("shots_video_unselected", { version: ordered[0].version })}</span>}
@@ -148,7 +151,10 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
           )}
           <div className="relative flex min-h-0 flex-1 gap-2">
             {!urlA ? (
-              <p className="m-auto text-sm text-muted-foreground">{t(media === "video" ? "shots_no_video" : "shots_no_image")}</p>
+              !retry && <p className="m-auto text-sm text-muted-foreground">
+                {shot && (!versions.list || waitingForVideo) ? t("common:loading")
+                  : t(media === "video" ? "shots_no_video" : "shots_no_image")}
+              </p>
             ) : media === "video" ? (
               compare === "side" && urlB ? (
                 <>
@@ -191,7 +197,8 @@ function actualScale() {
 }
 
 export function useVersions(project: string, resource: "storyboards" | "videos" | "reference_videos", id: string | null) {
-  const [state, setState] = useState<{ key: string; list: VersionInfo[] } | null>(null);
+  const [state, setState] = useState<{ key: string; list: VersionInfo[] | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const key = `${project}:${resource}:${id}`;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   useEffect(() => {
@@ -202,11 +209,26 @@ export function useVersions(project: string, resource: "storyboards" | "videos" 
         if (!controller.signal.aborted) setState({ key, list: [...res.versions].sort((x, y) => y.version - x.version) });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ key, list: [] });
+        if (!controller.signal.aborted) setState({ key, list: null });
       });
     return () => controller.abort();
-  }, [id, key, project, resource, revision]);
-  return state?.key === key ? state.list : null;
+  }, [id, key, project, resource, revision, attempt]);
+  const current = state?.key === key ? state : null;
+  const retry = current?.list === null ? () => {
+    setState(null);
+    setAttempt((n) => n + 1);
+  } : undefined;
+  return { list: current?.list, retry };
+}
+
+export function VersionReadFailure({ retry }: { retry: () => void }) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <div role="alert" className="flex items-center gap-2 text-sm">
+      {t("history_versions")} · {t("common:load_failed")}
+      <Button size="sm" variant="secondary" onClick={retry}>{t("common:retry")}</Button>
+    </div>
+  );
 }
 
 function VersionPick({ label, value, versions, onChange }: {
@@ -246,21 +268,24 @@ function Pane({ tag, children }: { tag?: string; children: ReactNode }) {
 }
 
 function usePan(view: View, onView: (view: View) => void) {
-  const drag = useRef<{ x: number; y: number; from: View } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; from: View } | null>(null);
+  const end = (event: ReactPointerEvent) => {
+    if (drag.current?.pointerId === event.pointerId) drag.current = null;
+  };
   return {
     onWheel: (event: WheelEvent) => onView({ ...view, scale: clamp(view.scale * Math.exp(-event.deltaY * 0.0015)) }),
     onPointerDown: (event: ReactPointerEvent) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || drag.current) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { x: event.clientX, y: event.clientY, from: view };
+      drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, from: view };
     },
     onPointerMove: (event: ReactPointerEvent) => {
       const start = drag.current;
-      if (start) onView({ ...start.from, x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y });
+      if (start?.pointerId === event.pointerId) onView({ ...start.from, x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y });
     },
-    onPointerUp: () => {
-      drag.current = null;
-    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onLostPointerCapture: end,
   };
 }
 

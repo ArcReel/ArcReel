@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -15,6 +15,7 @@ from lib.artifacts.formal_write import formal_write_transaction
 from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
 from lib.episode.episode_paths import episode_script_filename
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
+from lib.infra.data_root_layout import PROJECT_NAME_PATTERN, is_project_dir
 from lib.infra.json_io import atomic_write_json, load_json, load_json_or_none
 from lib.infra.project_write_journal import active_journal
 from lib.infra.validation_messages import default_translate
@@ -44,6 +45,12 @@ class _Unset:
 
 
 _UNSET = _Unset()
+
+
+class ModelReferenceUpdateError(Exception):
+    def __init__(self, project_name: str) -> None:
+        super().__init__(project_name)
+        self.project_name = project_name
 
 
 class ScriptWriteConflict(Exception):
@@ -881,11 +888,37 @@ class ProjectScriptStore(ProjectStore):
                     yield script_files
                     return
 
-    def rename_model_references(self, project_name: str, old_ref: str, new_ref: str) -> None:
-        """同一项目内同步改写模型设置和正式稿。每集只新增一次修订，历史快照保留原选择。"""
+    @contextmanager
+    def rename_model_references(self, old_ref: str, new_ref: str) -> Generator[None]:
+        """改写当前模型设置和正式稿，保留修改过的项目锁和回滚记录直到供应商模型提交。"""
+        try:
+            roots = sorted(self.projects_dir.iterdir())
+        except FileNotFoundError:
+            roots = []
+        with ExitStack() as projects:
+            for root in roots:
+                try:
+                    if is_project_dir(root):
+                        projects.enter_context(self._rename_project_model_references(root.name, old_ref, new_ref))
+                    elif PROJECT_NAME_PATTERN.fullmatch(root.name):
+                        # is_file 遇到权限错误也返回 False，不能把不可读的项目当作不存在。
+                        with suppress(FileNotFoundError, NotADirectoryError):
+                            (root / self.PROJECT_FILE).stat()
+                except Exception as exc:
+                    raise ModelReferenceUpdateError(root.name) from exc
+            yield
+
+    @contextmanager
+    def _rename_project_model_references(self, project_name: str, old_ref: str, new_ref: str) -> Generator[None]:
+        """每集只新增一次修订，历史快照保留原选择。"""
         root = self.get_project_path(project_name)
         changed: list[str] = []
-        with self._script_cascade_locks(project_name) as filenames, ExitStack() as rollback:
+        with ExitStack() as rollback:
+            filenames = rollback.enter_context(self._script_cascade_locks(project_name))
+            if not filenames:
+                # glob 会吞掉权限错误，改名前确认确实能枚举脚本目录。
+                with suppress(FileNotFoundError):
+                    next((root / "scripts").iterdir(), None)
             for filename in filenames:
                 script, _ = self._read_script_unlocked(project_name, filename)
                 items, _, _ = resolve_items(script)
@@ -921,8 +954,15 @@ class ProjectScriptStore(ProjectStore):
                 updates["model_settings"] = renamed
             if updates:
                 self._apply_project_mutation_unlocked(project_name, project, lambda data: data.update(updates))
-                atomic_write_json(self._get_project_file_path(project_name), project)
+                project_file = self._get_project_file_path(project_name)
+                if active_journal(root) is None:
+                    rollback.enter_context(formal_write_transaction(project_file))
+                atomic_write_json(project_file, project)
                 changed.append(self.PROJECT_FILE)
+
+            if not changed:
+                rollback.close()
+            yield
 
         if changed:
             emit_project_change_hint(project_name, changed_paths=changed)

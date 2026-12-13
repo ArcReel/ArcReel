@@ -6,9 +6,10 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { isTerminalStatus, type BatchProgress, type FocusTarget, type ProjectData } from "@/types";
 import { buildTaskTarget, episodeNumberFromTaskResource } from "@/utils/tasks/task-target";
+import type { NotificationTarget } from "./useOpenNotification";
 import type { useStudioChanges } from "./useStudioChanges";
 
-function memberTarget(member: BatchProgress["members"][number], project: ProjectData): FocusTarget | null {
+function memberTarget(member: BatchProgress["members"][number], project: ProjectData): NotificationTarget | null {
   if (member.target_deleted) return null;
   const { task, unit_id, failed_units } = member;
   const episode = episodeNumberFromTaskResource(task.resource_id);
@@ -16,7 +17,9 @@ function memberTarget(member: BatchProgress["members"][number], project: Project
     return failed_units.length ? { kind: "shot", episode_id: episode, shot_id: failed_units[0] }
       : { kind: "episode", episode_id: episode };
   }
-  return buildTaskTarget(task, project, task.task_type === "grid" ? unit_id : undefined);
+  const target = buildTaskTarget(task, project, task.task_type === "grid" ? unit_id : undefined);
+  // HTTP 重画只返回整张联合图，查看时打开所属集的分镜阶段。
+  return target?.kind === "episode" && task.task_type === "grid" ? { ...target, stage: "shots" } : target;
 }
 
 /** 终态事件负责及时唤醒，任务快照补上断线期间的变化。整个工作台会话按提交批次去重。 */
@@ -39,6 +42,7 @@ export function useBatchNotifications(
     // 同一任务可能同时出现在 SSE 和刷新快照中。读取失败或仍在提交时保留待查项。
     const observed = new Set<string>();
     const pending = new Set<string>();
+    const retry = new Set<string>();
     let running = false;
 
     function announce(batch: BatchProgress, data: ProjectData) {
@@ -46,15 +50,17 @@ export function useBatchNotifications(
       announced.add(batch.batch_id);
       const { counts, members } = batch;
       const { t } = latest.current;
-      const member = members.find((m) => m.status === "failed") ?? members.find((m) => m.status === "cancelled")
-        ?? members.find((m) => !m.target_deleted) ?? members[0];
+      const available = members.filter((m) => !m.target_deleted);
+      const member = available.find((m) => m.status === "failed") ?? available.find((m) => m.status === "cancelled")
+        ?? available[0] ?? members[0];
       const target = memberTarget(member, data);
       const kind = member.task.task_type;
       const type = members.every((m) => m.task.task_type === kind)
         ? t(`task_type_${kind}`, { defaultValue: t("studio_generation") }) : t("studio_generation");
       const episode = target && "episode_id" in target ? t("studio_episode_number", { episode: target.episode_id }) : "";
       const primary = target?.kind === "shot" ? target.shot_id : target?.kind === "asset" ? target.asset_id : "";
-      const ids = members.map((m) => m.task.task_type === "grid" ? m.unit_id : m.task.resource_id);
+      const ids = members.flatMap((m) => m.task.task_type !== "grid" ? [m.task.resource_id]
+        : m.unit_id === m.task.resource_id ? [] : [m.unit_id]);
       const scope = ids.length > 1 ? ids.slice(0, 4).join(t("shots_id_separator")) + (ids.length > 4 ? "…" : "") : primary;
       const partial = member.failed_units.length > 0;
       const deleted = members.some((m) => m.target_deleted);
@@ -74,9 +80,9 @@ export function useBatchNotifications(
     }
 
     async function flush() {
+      if (running || signal.aborted || document.hidden || !pending.size) return;
       const state = useProjectsStore.getState();
-      const data = state.currentProjectData;
-      if (running || signal.aborted || document.hidden || !data || state.currentProjectName !== project || !pending.size) return;
+      if (!state.currentProjectData || state.currentProjectName !== projectName) return;
       running = true;
       const ids = [...pending].slice(0, 200);
       ids.forEach((id) => pending.delete(id));
@@ -91,31 +97,33 @@ export function useBatchNotifications(
         running = false;
       }
       if (signal.aborted) return;
-      if (document.hidden) {
+      const current = useProjectsStore.getState();
+      if (document.hidden || current.currentProjectName !== projectName || !current.currentProjectData) {
         ids.forEach((id) => pending.add(id));
         return;
       }
       const grids: FocusTarget[] = [];
+      const queried = new Set(ids);
       for (const batch of batches) {
         for (const m of batch.members) {
-          if (m.task.task_type !== "grid" || m.status !== "succeeded" || !ids.includes(m.task.task_id)) continue;
-          const target = memberTarget(m, data);
+          if (!queried.has(m.task.task_id)) continue;
+          // Worker 先广播联合图就绪再落任务终态，内嵌 Agent 也可能稍后才封批。
+          if (!isTerminalStatus(m.status) || batch.submission_state === "submitting") {
+            retry.add(m.task.task_id);
+            continue;
+          }
+          if (m.task.task_type !== "grid" || m.status !== "succeeded") continue;
+          const target = memberTarget(m, current.currentProjectData);
           if (target) grids.push(target);
         }
-        announce(batch, data);
+        announce(batch, current.currentProjectData);
       }
       if (grids.length) mark(grids.map((target) => ({ target, entity_type: "grid", action: "grid_ready" })));
       if (pending.size) void flush();
-      // 内嵌 Agent 可能在最后一项执行结束之后才正式封批。
-      for (const batch of batches) {
-        if (batch.submission_state !== "submitting") continue;
-        const member = batch.members.find((m) => ids.includes(m.task.task_id));
-        if (member) pending.add(member.task.task_id);
-      }
     }
 
     const observe = (id: string) => {
-      if (observed.has(id)) return;
+      if (!retry.delete(id) && observed.has(id)) return;
       observed.add(id);
       pending.add(id);
     };
@@ -123,25 +131,45 @@ export function useBatchNotifications(
       ids.forEach(observe);
       void flush();
     };
-    let seeded = false;
+    const historical = new Set<string>();
+    for (const row of useTasksStore.getState().rowsById.values()) {
+      if (row.project_name === projectName && isTerminalStatus(row.status)) historical.add(row.task_id);
+    }
+    let hasSnapshot = false;
     const unsubscribe = useTasksStore.subscribe((next, prev) => {
-      if (!next.connected || next.recentTaskIds === prev.recentTaskIds || next.refreshScope?.projectName !== project) return;
-      if (seeded) {
-        for (const id of prev.activeTaskIds) if (!next.activeTaskIds.has(id)) observe(id);
-        for (const id of next.recentTaskIds) {
-          const task = next.rowsById.get(id);
-          if (task?.batch_id && isTerminalStatus(task.status) && prev.rowsById.get(id)?.status !== task.status) observe(id);
+      if (next.refreshScope?.projectName !== projectName || next.refreshScope !== prev.refreshScope) return;
+      const before = pending.size;
+      if (next.terminalSubmissions !== prev.terminalSubmissions) next.terminalSubmissions.forEach(observe);
+      // 取消响应、按 ID 补读也能结束任务，不能只等最近页更新。
+      if (next.rowsById !== prev.rowsById) {
+        for (const id of prev.activeTaskIds) {
+          if (!next.activeTaskIds.has(id) && prev.rowsById.get(id)?.project_name === projectName) observe(id);
         }
       }
-      seeded = true;
-      void flush();
+      const snapshot = next.connected && next.recentTaskIds !== prev.recentTaskIds;
+      if (snapshot) {
+        retry.forEach(observe);
+        // 首次读取只比较已有行；后续最近页还可补上两次轮询间开始并结束的短任务。
+        for (const id of next.recentTaskIds) {
+          const task = next.rowsById.get(id);
+          if (!task || task.project_name !== projectName || !isTerminalStatus(task.status)) continue;
+          const previous = prev.rowsById.get(id);
+          if (previous && !isTerminalStatus(previous.status)) observe(id);
+          else if (!hasSnapshot) historical.add(id);
+          else if (!previous && task.batch_id && !historical.has(id)) observe(id);
+        }
+        hasSnapshot = true;
+      }
+      if (snapshot || pending.size > before) void flush();
     });
     const ready = useProjectsStore.subscribe((next, prev) => {
-      if (!prev.currentProjectData && next.currentProjectData) void flush();
+      if (next.currentProjectName === projectName && next.currentProjectData &&
+          (prev.currentProjectName !== projectName || !prev.currentProjectData)) void flush();
     });
     const resume = () => void flush();
     document.addEventListener("visibilitychange", resume);
     return () => {
+      enqueue.current = null;
       controller.abort();
       unsubscribe();
       ready();

@@ -1,4 +1,4 @@
-import { useCallback, useState, type CSSProperties } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Library, Plus, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
@@ -52,13 +52,31 @@ function AssetGroup({ type, project, rows, selected, readOnly }: {
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } });
   const reveal = useCallback((node: HTMLButtonElement | null) => node?.scrollIntoView({ block: "nearest" }), []);
   const importAssets = async (ids: string[]) => {
+    if (submitting) return;
+    setSubmitting(true);
+    setModal(null);
     try {
-      await API.applyAssetsToProject({ asset_ids: ids, target_project: projectName, conflict_policy: "skip" });
-      await refreshAfterWrite(projectName, t);
+      const { succeeded, skipped, failed } = await API.applyAssetsToProject({
+        asset_ids: ids, target_project: projectName, conflict_policy: "skip",
+      });
+      const issues = [
+        ...skipped.map(({ name }) => t("apply_skipped", { name, project: project.title || projectName })),
+        ...failed.map(({ id, reason }) => t("import_item_failed", {
+          position: ids.indexOf(id) + 1, id, reason: t([`apply_failed_${reason}`, "apply_failed_generic"]),
+        })),
+      ];
+      if (issues.length) {
+        const app = useAppStore.getState();
+        const text = issues.join("\n");
+        const tone = failed.length ? "warning" : "info";
+        if (useProjectsStore.getState().currentProjectName === projectName) app.pushNotification(text, tone);
+        else app.pushToast(`${projectName} · ${text}`, tone);
+      }
+      if (succeeded.length || skipped.length) await refreshAfterWrite(projectName, t);
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
     } finally {
-      setModal(null);
+      setSubmitting(false);
     }
   };
   const title = t(`dashboard:studio_agent_ref_type_${type}`);
@@ -71,9 +89,9 @@ function AssetGroup({ type, project, rows, selected, readOnly }: {
         </h3>
         {!readOnly && <>
           {type !== "product" &&
-            <Button variant="ghost" size="icon-sm" aria-label={t("from_library")} title={t("from_library")}
+            <Button variant="ghost" size="icon-sm" disabled={submitting} aria-label={t("from_library")} title={t("from_library")}
               onClick={() => confirmLeave(() => setModal("library"))}><Library aria-hidden /></Button>}
-          <Button variant="outline" size="sm" onClick={() => confirmLeave(() => setModal("new"))}>
+          <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirmLeave(() => setModal("new"))}>
             <Plus aria-hidden />{t(`gallery_add.${type}`)}
           </Button>
         </>}
@@ -123,7 +141,14 @@ function AssetGroup({ type, project, rows, selected, readOnly }: {
 
 export function AssetStage() {
   const { t } = useTranslation(["assets", "dashboard"]);
-  const { location, layout, go } = useStudio();
+  const studio = useStudio();
+  const { location, layout, go } = studio;
+  // 刷新可能先卸载旧造型行。由仍在场的资产阶段核对选择，并保留最新的集和会话。
+  const live = useRef<typeof studio | null>(null);
+  useLayoutEffect(() => {
+    live.current = studio;
+    return () => { live.current = null; };
+  }, [studio]);
   const project = useStudioProject();
   const readOnly = isDemoProject(location.project);
   const rows = useAssetSheetStatus(location.project, !!project && !readOnly, "derivative_references");
@@ -142,6 +167,13 @@ export function AssetStage() {
   const overlay = layout.mode === "drawers";
   const close = () => go({ ...location, selection: null });
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } }, { replace: true });
+  const selectLook = (look: string | null, ifSelected?: string) => {
+    const current = live.current;
+    const asset = current?.location.selection;
+    if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== "character") return;
+    if (ifSelected && asset.asset_id !== `${owner}/${ifSelected}`) return;
+    current.go({ ...current.location, selection: { ...asset, asset_id: look ? `${owner}/${look}` : owner } }, { replace: true });
+  };
   const allowNavigation = (to: string) => {
     const url = new URL(to, window.location.href);
     const next = parseStudioLocation(url.pathname, url.search);
@@ -183,7 +215,7 @@ export function AssetStage() {
                 sheetStatus={byId.get(`${type}/${owner}`)}
                 generating={hasActiveAssetName(generating, owner)}
                 derivativeReferences={references.get(owner)}
-                studio={{ rows, derivative, allowNavigation, selectLook: (look) => select(look ? `${owner}/${look}` : owner) }} />
+                studio={{ rows, derivative, allowNavigation, selectLook }} />
             ) : <p className="p-5 pr-12 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
           </RetainedEditUnit>
         </aside>

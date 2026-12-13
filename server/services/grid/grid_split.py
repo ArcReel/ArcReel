@@ -65,6 +65,10 @@ class GridImageChangedError(Exception):
     """调用方确认的联合图内容与切分时冻结的快照不一致（审阅后被上传、还原或重新生成替换）。"""
 
 
+class GridReviewConflictError(Exception):
+    """审阅的联合图已切分，或已没有可写入的镜头。"""
+
+
 def read_grid_composite(path: Path) -> tuple[bytes, str]:
     """预览与切分都从同一份字节获取图片和摘要，避免两次打开文件之间被换图。"""
     with path.open("rb") as handle:
@@ -89,8 +93,7 @@ async def apply_grid_split(
 ) -> GridSplitResult:
     """按 ``grid`` 当前联合图切割并覆写各分镜格。
 
-    - 传 ``expected_sha256`` 时只切调用方确认过的那份字节：冻结快照的 SHA-256 不一致即抛
-      ``GridImageChangedError``，任何分镜格都不写；
+    - 传 ``expected_sha256`` 时只切调用方确认过的那份字节。已切分或全部成员已删除时拒绝写入；
 
     - 每格覆写前旧文件先补登版本、覆写后登记新版本（source="grid_split"）；
     - frame_chain 中已不在剧本内的 scene id 跳过并告警；
@@ -98,6 +101,9 @@ async def apply_grid_split(
     - 联合图与生成时的参考资产图是缓存已清理的远端内容版本时先取回，参考依据照常记进切出的分镜图；
       切出的分镜图按新内容版本的全局保存位置写入。
     """
+    # 同号重新生成、上传或还原都会重置 split_at，即使新旧图片的字节完全相同。
+    if expected_sha256 is not None and grid.split_at is not None:
+        raise GridReviewConflictError
     grid_image_path = grid.grid_image_path
     if not grid_image_path:
         raise GridImageNotReadyError(f"grid {grid.id} has no grid image to split")
@@ -252,6 +258,8 @@ async def _apply_grid_split(
                     script_file,
                     sorted(set(missing_ids)),
                 )
+            if expected_sha256 is not None and not updated_ids:
+                raise GridReviewConflictError
 
             manifest_entries: dict[ArtifactKey, ArtifactManifestEntry | None] = {}
             references: tuple[VisualReference, ...] | None = ()

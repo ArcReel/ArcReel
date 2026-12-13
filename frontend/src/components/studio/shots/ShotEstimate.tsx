@@ -11,11 +11,11 @@ import { useStudio } from "../studio-context";
 type Durations = Record<string, number>;
 
 /** 只确认估算实际列出的镜头和档位。改稿、换模型、换选区后必须重新核对，确认本身不改稿、不提交。 */
-export function useShotEstimate(selection: GenerationEstimateRequest | null) {
+export function useShotEstimate(selection: GenerationEstimateRequest | null, chosen?: string[]) {
   const { location } = useStudio();
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[location.project]);
   const config = useAppStore((s) => s.capabilitiesRevision);
-  const key = JSON.stringify([location.project, revision, config, selection]);
+  const key = JSON.stringify([location.project, revision, config, selection, chosen]);
   const [confirmation, setConfirmation] = useState<{ key: string; seconds?: Durations }>({ key });
   if (confirmation.key !== key) setConfirmation({ key });
   const confirmed = confirmation.key === key ? confirmation.seconds : undefined;
@@ -32,7 +32,7 @@ export function useShotEstimate(selection: GenerationEstimateRequest | null) {
   const seconds = needsConfirmation ? pending : confirmed;
   const tiers = seconds && {
     seconds, checked: !needsConfirmation,
-    change: (checked: boolean) => setConfirmation({ key, seconds: checked ? seconds : undefined }),
+    change: (checked: boolean) => setConfirmation({ key, seconds: checked ? { ...confirmed, ...pending } : undefined }),
   };
   return { request, state, tiers };
 }

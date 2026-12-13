@@ -117,13 +117,17 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 - 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。分镜图批量可传 `storyboard_method: "grid"` 生成联合图，审阅后再切分。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
 - 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
 
-在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。内容不一致时返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
+工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成、尚未切分且仍可用的图片。省略参数时返回全部记录。
 
-估算只读，返回可执行的 `targets`（分镜图与视频标明 `kind: "new" | "redo"`）、本次新增调用分组 `calls`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。镜头可单独设置 `image_model` 或 `video_model`（参考生视频仅 `video_model`），留空继承项目设置；估算、准入与执行共用同一字段，提交时重新读取当前输入和模型，无需提供报价。
+在工作台审阅联合图时，`GET /grids/{grid_id}/preview` 返回 PNG，并在 `X-ArcReel-SHA256` 响应头中提供该图片的 SHA-256 摘要。工作台确认切分时将摘要作为 `expected_sha256` 发送到 `POST /grids/{grid_id}/split`。服务端用实际切分的图片快照核对摘要。图片内容不一致、该版已经切分、清单登记失效或本集已删除全部成员时，服务端返回 HTTP 409，保留原有分镜图和版本。省略该字段时仍切分当前联合图。
+
+估算只读，返回可执行的 `targets`（分镜图与视频标明 `kind: "new" | "redo"`）、本次新增调用分组 `calls`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。工作台在批量提交时只发送已勾选且列入本次 `targets` 的镜号和对应的已确认时长。镜头可单独设置 `image_model` 或 `video_model`（参考生视频仅 `video_model`），留空继承项目设置；估算、准入与执行共用同一字段，提交时重新读取当前输入和模型，无需提供报价。
+
+修改供应商模型 ID 时，服务端先校验新 ID 能否用作镜头引用，再同步全局设置、项目设置和正式脚本。历史修订保留原 ID。若项目同步失败，改名会回滚。修复项目读写问题后，可用原 ID 重试。
 
 按集补设定图时传入 `episode_id`，只列本集脚本引用的资产。每行附引用镜号 `shots` 和依赖项 `depends_on`。可执行行附 `billing_mode`，有报价时附逐行的 `estimated_cost`。提交时保留集号，`unit_ids` 只传勾选项。服务端重新核对引用、现有图片和任务，缺少依赖时不会自动提交未勾选的任务。
 
-能确认生成图的描述有变化时，`GET asset-sheets/status`（`get_asset_sheet_status`）返回选中版本的快照、当前描述和 `keep_token`。核对后向 `POST asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`（EDIT）提交该令牌和 `unit_id`。操作只更新清单依据中的描述。若版本或描述又有变化，需重新读取并核对。
+能确认生成图的描述有变化时，`GET asset-sheets/status`（`get_asset_sheet_status`）返回选中版本的快照、当前描述和 `keep_token`。核对后向 `POST asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`（EDIT）提交该令牌和 `unit_id`。服务端只替换生成依据中的描述，将确认后的摘要写入清单和选中版本的元数据，保留原始生成记录。若版本或描述又有变化，需重新读取并核对。
 
 参考生视频需要调整到模型支持的时长档位时，未确认的镜头列在 `skipped` 中。`request_duration_seconds` 是建议的档位秒数，该镜头的估算金额单独列出，不计入本次合计。创作者确认后，按镜号传入 `confirmed_request_durations`。整批使用同一档位时也可以传 `confirmed_request_duration_seconds`，单镜设置优先。
 

@@ -39,7 +39,6 @@ from lib.generation.generation_result import (
     GenerationTargetState,
     artifact_is_reusable,
     artifact_state_problem,
-    observe_artifact_status,
     select_generation_targets,
 )
 from lib.infra.api_errors import BadRequestError
@@ -218,6 +217,10 @@ class BlockedScene:
     artifact_path: str | None = None
     artifact_status: ArtifactStatus | None = None
 
+    @classmethod
+    def from_state(cls, state: GenerationTargetState, problem: GenerationProblem) -> BlockedScene:
+        return cls(state.unit_id, problem, state.artifact_key, state.artifact_path, state.status)
+
 
 @dataclass(frozen=True, slots=True)
 class GridSubmissionPlan:
@@ -227,7 +230,7 @@ class GridSubmissionPlan:
     id_field: str
     selection: GenerationSelectionMode
     partial: bool
-    redo_ids: frozenset[str]
+    targets: Mapping[str, GenerationTargetState]
     chunks: tuple[GridChunkPlan, ...]
     skipped: tuple[GenerationTargetState, ...]
     """缺失即生成下，所在分组要重画、但自身分镜图仍可用而不在本次目标里的分镜。"""
@@ -243,6 +246,10 @@ class GridSubmissionPlan:
     """停在 pending / generating 却已没有活动任务的宫格记录；提交时按已结束的记录清理。"""
     section: GridSubmissionSection
     """规划所在的临界区；落地时它必须仍未结束，否则 ``abandoned_grid_ids`` 已不可信。"""
+
+    @property
+    def redo_ids(self) -> frozenset[str]:
+        return frozenset(state.unit_id for state in self.targets.values() if artifact_is_reusable(state))
 
     @property
     def refused(self) -> bool:
@@ -447,6 +454,14 @@ class _ImageSettings:
     large_i2i: bool
 
 
+def grid_ready_for_review(grid: GridGeneration, resolver: ArtifactCurrencyResolver) -> bool:
+    """正式删镜会撤销相关联合图的清单登记，不能只根据图片和完成状态判断。"""
+    if grid.status != "completed" or grid.split_at is not None or not grid.grid_image_path:
+        return False
+    key = grid_artifact_key(grid.episode, grid.id)
+    return resolver.compare(key, artifact_path=grid.grid_image_path).usable
+
+
 class _Planner:
     def __init__(
         self,
@@ -483,6 +498,7 @@ class _Planner:
         self._abandoned = abandoned
         self._section = section
         self._latest = {tuple(g.scene_ids): g for g in records}
+        self._targets: dict[str, GenerationTargetState] = {}
         self._chunks: list[GridChunkPlan] = []
         self._skipped: list[GenerationTargetState] = []
         self._blocked: list[BlockedScene] = []
@@ -517,24 +533,20 @@ class _Planner:
                     ),
                 )
             )
-        selected = set()
-        redo = set()
         for state in (*selection.unavailable, *selection.targets):
             if state.status is ArtifactStatus.BLOCKED:
-                self._blocked.append(self._blocked_state(state, artifact_state_problem(state)))
+                self._blocked.append(BlockedScene.from_state(state, artifact_state_problem(state)))
                 continue
-            if artifact_is_reusable(state):
-                if missing_only:
-                    self._skipped.append(state)
-                    continue
-                redo.add(state.unit_id)
-            selected.add(state.unit_id)
+            if missing_only and artifact_is_reusable(state):
+                self._skipped.append(state)
+                continue
+            self._targets[state.unit_id] = state
 
         in_flight_scenes = {sid for record in self._in_flight for sid in record.scene_ids}
         unsplit_by_scene: dict[str, GridGeneration] = {}
         if missing_only:
             for record in self._latest.values():
-                if record.status == "completed" and record.split_at is None and self._composite_splittable(record):
+                if grid_ready_for_review(record, self._resolver):
                     for sid in record.scene_ids:
                         if sid not in in_flight_scenes:
                             unsplit_by_scene[sid] = record
@@ -544,7 +556,7 @@ class _Planner:
             unsplit_groups: dict[str, tuple[GridGeneration, list[dict[str, Any]]]] = {}
             for item in group:
                 sid = self._id(item)
-                if sid not in selected:
+                if sid not in self._targets:
                     continue
                 if grid := unsplit_by_scene.get(sid):
                     unsplit_groups.setdefault(grid.id, (grid, []))[1].append(item)
@@ -564,7 +576,7 @@ class _Planner:
         if holding and not partial:
             problem = batch_admission_withheld_problem(list(dict.fromkeys(holding)))
             withheld = [
-                self._blocked_scene(scene_id, problem)
+                BlockedScene.from_state(self._targets[scene_id], problem)
                 for chunk in self._chunks
                 if chunk.action is GridChunkAction.GENERATE
                 for scene_id in chunk.report_ids
@@ -576,7 +588,7 @@ class _Planner:
             id_field=self._id_field,
             selection=selection.mode,
             partial=partial,
-            redo_ids=frozenset(redo),
+            targets=self._targets,
             chunks=tuple(self._chunks),
             skipped=tuple(self._skipped),
             blocked=tuple(self._blocked),
@@ -659,13 +671,7 @@ class _Planner:
             self._block_chunk(index, chunk, layout, report_ids, problem)
             return
         latest = self._latest.get(scene_ids)
-        if (
-            missing_only
-            and latest is not None
-            and latest.status == "completed"
-            and latest.split_at is None
-            and self._composite_splittable(latest)
-        ):
+        if missing_only and latest is not None and grid_ready_for_review(latest, self._resolver):
             self._append(index, chunk, layout, report_ids, GridChunkAction.UNSPLIT, latest)
             return
         self._admission_items.extend(chunk)
@@ -673,7 +679,7 @@ class _Planner:
         if not admission.admitted:
             for scene_id in report_ids:
                 problems = reference_admission_problems(admission, unit_id=scene_id)
-                self._blocked.append(self._blocked_scene(scene_id, problems[0]))
+                self._blocked.append(BlockedScene.from_state(self._targets[scene_id], problems[0]))
             self._append(index, chunk, layout, report_ids, GridChunkAction.BLOCKED)
             return
         pending_ids = pending_grid_prompt_ids(chunk, self._id_field)
@@ -703,14 +709,6 @@ class _Planner:
             return
         self._append(index, chunk, layout, report_ids, GridChunkAction.GENERATE, reference_count=count)
 
-    def _composite_splittable(self, grid: GridGeneration) -> bool:
-        """联合图能否切分落格；与切分同一口径：产物清单登记在案且可用，盘上有图不算。"""
-
-        if not grid.grid_image_path:
-            return False
-        key = grid_artifact_key(self._episode, grid.id)
-        return self._resolver.compare(key, artifact_path=grid.grid_image_path).usable
-
     def _block_chunk(
         self,
         index: int,
@@ -720,19 +718,8 @@ class _Planner:
         problem: GenerationProblem,
     ) -> None:
         for scene_id in report_ids:
-            self._blocked.append(self._blocked_scene(scene_id, problem))
+            self._blocked.append(BlockedScene.from_state(self._targets[scene_id], problem))
         self._append(index, chunk, layout, report_ids, GridChunkAction.BLOCKED)
-
-    def _blocked_scene(self, scene_id: str, problem: GenerationProblem) -> BlockedScene:
-        """带上该分镜已登记的旧图路径与状态：下游据此分清「旧图还在」与「原本就没有」。"""
-
-        key = ArtifactKey.episode_storyboard(self._episode, scene_id)
-        path = self._storyboard_paths.get(scene_id)
-        status, _blocker = observe_artifact_status(resolver=self._resolver, key=key, artifact_path=path)
-        return BlockedScene(scene_id, problem, key, path, status)
-
-    def _blocked_state(self, state: GenerationTargetState, problem: GenerationProblem) -> BlockedScene:
-        return BlockedScene(state.unit_id, problem, state.artifact_key, state.artifact_path, state.status)
 
 
 __all__ = [
@@ -749,6 +736,7 @@ __all__ = [
     "grid_artifact_key",
     "grid_artifact_path",
     "grid_is_in_flight",
+    "grid_ready_for_review",
     "grid_submission_section",
     "plan_grid_submission",
     "queue_active_grid_tasks",

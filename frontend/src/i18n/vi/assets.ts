@@ -8,6 +8,8 @@ export default {
   "sheet_receipt": "Kết quả gửi",
   "sheet_no_refs": "Tập này chưa tham chiếu đến tài sản nào.",
   "sheet_keep": "Giữ ảnh cũ",
+  "sheet_preview_failed": "Không tải được bản xem trước. Hãy tải lại để kiểm tra ảnh.",
+  "import_item_failed": "Không thể nhập mục đã chọn thứ {{position}} ({{id}}). {{reason}}",
   "gallery_marker.description": "Đã đổi mô tả",
   "sheet_existing": "Đã có tác vụ",
   "sheet_queued": "Đã gửi tác vụ",

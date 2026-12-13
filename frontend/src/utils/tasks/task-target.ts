@@ -112,7 +112,8 @@ export function buildTaskTarget(
         (ep) => stripScriptsPrefix(ep.script_file) === file,
       )?.episode);
       if (!episodeId) return null;
-      return resource === "grid" && !unitId
+      // HTTP 生成或重画以整张联合图为成员，按镜提交才有独立的镜头 ID。
+      return resource === "grid" && (!unitId || unitId === task.resource_id)
         ? { kind: "episode", episode_id: episodeId }
         : { kind: "shot", episode_id: episodeId, shot_id: unitId ?? task.item_id ?? task.resource_id };
     }

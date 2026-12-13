@@ -14,6 +14,9 @@ import type { StudioContextValue } from "./studio-context";
 import { buildStudioPath, resolveStudioFocus, type StudioLocation } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 
+/** 只有组级联合图通知需要在集目标上指定阶段，普通集通知沿用当前阶段。 */
+export type NotificationTarget = FocusTarget & { stage?: "shots" };
+
 /** 只在点击时校验目标。等待另一集的脚本时，后一次操作或离开原地址取消本次定位。 */
 export function useOpenNotification(location: StudioLocation, openFocus: StudioContextValue["openFocus"]) {
   const { t } = useTranslation("dashboard");
@@ -21,12 +24,12 @@ export function useOpenNotification(location: StudioLocation, openFocus: StudioC
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => request.current?.abort(), [location]);
 
-  const locate = useCallback(async (target: FocusTarget) => {
+  const locate = useCallback(async (target: NotificationTarget) => {
     request.current?.abort();
     request.current = new AbortController();
     const { signal } = request.current;
-    const { currentProjectData: project, currentScripts } = useProjectsStore.getState();
-    if (!project) return;
+    const { currentProjectName, currentProjectData: project, currentScripts } = useProjectsStore.getState();
+    if (!project || currentProjectName !== location.project) return;
     const gone = () => useAppStore.getState().pushToast(t("studio_target_gone"), "warning");
     if ("episode_id" in target) {
       const episode = project.episodes.find((e) => e.episode === target.episode_id);
@@ -57,7 +60,9 @@ export function useOpenNotification(location: StudioLocation, openFocus: StudioC
       if (!assets || !Object.hasOwn(assets, owner) || (look && !Object.hasOwn(project.characters[owner]?.derivatives ?? {}, look))) return gone();
     }
     const href = buildStudioPath(location);
-    const same = buildStudioPath(resolveStudioFocus(target, location)) === href;
+    const destination = resolveStudioFocus(target, location);
+    if (target.stage) destination.stage = target.stage;
+    const same = buildStudioPath(destination) === href;
     const show = () => {
       if (signal.aborted) return;
       const store = useStudioStore.getState();
@@ -65,7 +70,7 @@ export function useOpenNotification(location: StudioLocation, openFocus: StudioC
       const view = key ? store.viewState[key] as ShotsView | undefined : undefined;
       const reveal = view && (view.grid || isFiltered(view));
       if (same && reveal) store.pushReturnPoint(href);
-      openFocus(target);
+      openFocus(target, target.stage);
       if (key && reveal) store.setViewState(key, { ...view, grid: false, selecting: false, picked: [], filter: "all", query: "" });
     };
     if (same) show();

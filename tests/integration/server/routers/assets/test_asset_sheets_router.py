@@ -18,6 +18,7 @@ from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_sheets
 from server.routers.generation import storyboard_batches
+from server.routers.projects import versions as version_routes
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
@@ -79,6 +80,7 @@ async def sheet_client(
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)
+    app.include_router(version_routes.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
@@ -257,6 +259,8 @@ async def test_keep_acknowledges_only_seen_description_for_selected_version(shee
     async def status():
         return (await sheet_client.get(f"{url}/status")).json()["assets"][0]
 
+    original_basis = versions.get_version_metadata("characters", "Alice", 1, "artifact_image_basis")
+    assert original_basis["inputs"]["asset"]["description"] == "白裙"
     original_style = pm.load_project(PROJECT)["style"]
     pm.update_project(PROJECT, lambda p: p.update(style="watercolor"))
     assert "keep_token" not in await status()
@@ -273,3 +277,21 @@ async def test_keep_acknowledges_only_seen_description_for_selected_version(shee
     assert (await status())["status"] == "current"
     assert (root / path).read_bytes() == b"image one"
     assert versions.get_current_version("characters", "Alice") == 1
+
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="白裙"))
+    staged.write_bytes(b"image two")
+    commit(staged, root / path, {})
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="蓝裙"))
+    second = await status()
+    assert second["status"] == "stale"
+    assert second["keep_token"]
+    assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
+    restore = await sheet_client.post(f"/api/v1/projects/{PROJECT}/versions/characters/Alice/restore/1")
+    assert restore.status_code == 200, restore.text
+    assert (root / path).read_bytes() == b"image one"
+    assert versions.get_version_metadata("characters", "Alice", 1, "artifact_image_basis") == original_basis
+    restored = await status()
+    assert restored["status"] == "current"
+    assert "keep_token" not in restored
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="绿裙"))
+    assert (await status())["keep_token"]

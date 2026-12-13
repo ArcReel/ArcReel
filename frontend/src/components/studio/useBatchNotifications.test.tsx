@@ -1,0 +1,114 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { enqueueGeneration } from "@/actions/generation";
+import { API } from "@/api";
+import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
+import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
+import { useTasksStore } from "@/stores/tasks-store";
+import { makeTask, makeWorkspaceResponse } from "@/test/factories";
+import { FakeSseStream } from "@/test/fakeSseStream";
+import { seedTasks } from "@/test/task-state";
+import type { BatchProgress, TaskItem } from "@/types";
+import { parseStudioLocation } from "./studio-location";
+import { useOpenNotification } from "./useOpenNotification";
+import { useBatchNotifications } from "./useBatchNotifications";
+
+const grid = makeTask({ task_type: "grid", media_type: "image", batch_id: "first", resource_id: "grid_1", script_file: "ep.json" });
+const notifications = () => useAppStore.getState().workspaceNotifications;
+
+function batch(task: TaskItem, batch_id: string, ...units: string[]): BatchProgress {
+  const counts = { total: units.length, queued: 0, running: 0, succeeded: 0, cancelled: 0, failed: 0, blocked: 0 };
+  counts[task.status] = units.length;
+  return {
+    batch_id, submission_state: "submitted", done: true, counts,
+    members: units.map((unit_id) => ({
+      task, status: task.status, unit_id, failed_units: [], written_count: 0, target_deleted: false,
+    })),
+  };
+}
+
+beforeEach(() => {
+  useAppStore.getState().clearWorkspaceNotifications();
+  useProjectsStore.getState().setCurrentProject("proj", {
+    title: "Demo", content_mode: "drama", style: "", characters: {},
+    episodes: [{ episode: 2, title: "第二集", script_file: "scripts/ep.json" }],
+  });
+  useTasksStore.getState().setRefreshScope(null);
+  useTasksStore.getState().setRefreshScope({ projectName: "proj" });
+});
+
+it("首个快照只补发本次提交和挂载时已在运行的任务，复用同一任务的两批分别通知", async () => {
+  const active = makeTask({ task_id: "a", task_type: "scene", media_type: "image", resource_id: "车站", status: "running" });
+  const failed = { ...active, status: "failed" as const };
+  const cancelled = { ...grid, status: "cancelled" as const };
+  const history = makeTask({ task_id: "old", batch_id: "old", status: "succeeded" });
+  const unseen = { ...history, task_id: "older", batch_id: "older" };
+  seedTasks([active, history]);
+  const batches = [batch(failed, "station", "scene/车站"), batch(cancelled, "first", "E1S1"), batch(cancelled, "second", "E1S2")];
+  vi.spyOn(API, "batchesForTasks").mockImplementation(async (_, ids) =>
+    [...batches, batch(history, "old", "E1U1"), batch(unseen, "older", "E1U2")].filter((b) => ids.includes(b.members[0].task.task_id)));
+  vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    batch_id: "first", project: "proj", done: false, skipped: [],
+    members: [{ ...grid, unit_id: "E1S1", task: grid, receipt: "submitted", deduped: false }],
+  } });
+  vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+  const recent = { items: [failed, cancelled, unseen], page: 1, page_size: 200, total: 3 };
+  vi.spyOn(API, "listTasks").mockResolvedValueOnce(recent)
+    .mockResolvedValue({ ...recent, items: [...recent.items, history], total: 4 });
+  vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getState().stats });
+  const open = vi.fn();
+  const mark = vi.fn();
+  const { result } = renderHook(() => useBatchNotifications("proj", open, mark));
+  await act(async () => {
+    await enqueueGeneration("proj", { scope: "batch", action: "storyboard", storyboard_method: "grid", episode_id: 2, unit_ids: ["E1S1"] });
+  });
+  expect(notifications().map((n) => n.target)).toEqual(expect.arrayContaining([
+    { kind: "asset", asset_type: "scene", asset_id: "车站" },
+    { kind: "shot", episode_id: 2, shot_id: "E1S1" },
+    { kind: "shot", episode_id: 2, shot_id: "E1S2" },
+  ]));
+  await act(async () => {
+    result.current(["a", grid.task_id]);
+    await useTasksStore.getState().refreshTasks();
+  });
+  expect(notifications().map((n) => n.tone)).toEqual(["warning", "warning", "warning"]);
+  expect(open).not.toHaveBeenCalled();
+  expect(mark).not.toHaveBeenCalled();
+});
+
+it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成员", async () => {
+  const task = { ...grid, status: "succeeded" as const };
+  const second = { ...task, task_id: "redraw" };
+  vi.spyOn(API, "batchesForTasks")
+    .mockResolvedValueOnce([batch(task, "shots", "E1S1", "E1S2")])
+    .mockResolvedValueOnce([batch(second, "redraw", grid.resource_id)]);
+  const stream = vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
+  vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(useProjectsStore.getState().currentProjectData!));
+  const mark = vi.fn();
+  const open = vi.fn();
+  const location = parseStudioLocation("/app/studio/proj/episodes/2/assets", "")!;
+  renderHook(() => {
+    const terminal = useBatchNotifications("proj", useOpenNotification(location, open), mark);
+    useProjectEventsSSE("proj", mark, terminal);
+  });
+  // 只收到 grid_ready，随后的任务终态广播在断线中丢失。
+  for (const { task_id } of [task, second]) {
+    await act(async () => stream.mock.calls[0][0].onChanges?.({
+      project_name: "proj", batch_id: task_id, fingerprint: task_id, generated_at: task.updated_at,
+      source: "worker", origin: { kind: "worker", task_id },
+      changes: [{ entity_type: "grid", entity_id: grid.resource_id, episode: 2, action: "grid_ready",
+        target: { kind: "episode", episode_id: 2 }, label: "联合图", important: true }],
+    }));
+  }
+  expect(notifications().map((n) => n.target)).toMatchObject([
+    { kind: "episode", episode_id: 2 }, { kind: "shot", episode_id: 2, shot_id: "E1S1" },
+  ]);
+  expect(mark.mock.calls.flat(2).map((c) => c.target)).toMatchObject([
+    { kind: "shot", episode_id: 2, shot_id: "E1S1" }, { kind: "shot", episode_id: 2, shot_id: "E1S2" },
+    { kind: "episode", episode_id: 2 },
+  ]);
+  expect(open).not.toHaveBeenCalled();
+  useAppStore.getState().toast?.action?.onClick();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: "episode", episode_id: 2 }), "shots");
+});

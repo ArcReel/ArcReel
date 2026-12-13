@@ -68,8 +68,9 @@ from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import BadRequestError
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.project.project_manager import ProjectManager, get_project_manager
+from lib.project.script_store import ModelReferenceUpdateError
 from lib.speech.narration_config import TTS_BACKEND_FIELD, TTS_GROUP_FIELDS
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
@@ -590,11 +591,6 @@ def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids:
     _mutate_all_projects(lambda pm, name: pm.update_project(name, _mutate))
 
 
-def _rename_project_refs(prefix: str, old_id: str, new_id: str) -> None:
-    old_ref, new_ref = f"{prefix}{old_id}", f"{prefix}{new_id}"
-    _mutate_all_projects(lambda pm, name: pm.rename_model_references(name, old_ref, new_ref))
-
-
 async def cleanup_project_model_refs(provider_id: int, model_ids: set[str]) -> None:
     """已提交的模型删除之后，清理项目里指向这些模型的引用（同步文件 I/O，放到线程池）。"""
     if model_ids:
@@ -603,10 +599,28 @@ async def cleanup_project_model_refs(provider_id: int, model_ids: set[str]) -> N
         )
 
 
-async def rename_project_model_refs(provider_id: str, old_id: str, new_id: str) -> None:
-    """已提交的模型改 ID 之后，把项目里指向旧 ID 的引用改写成新 ID（同步文件 I/O，放到线程池）。"""
-    if old_id != new_id:
-        await run_sync_transaction(_rename_project_refs, f"{provider_id}/", old_id, new_id)
+async def commit_provider_model(
+    session: AsyncSession, provider_id: str, old_id: str, new_id: str, _t: Callable[..., str]
+) -> None:
+    """改名时先同步当前项目引用。后续项目写入或数据库提交失败时，在锁内回滚先前的项目。"""
+    if old_id == new_id:
+        await session.commit()
+        return
+
+    bridge = EventLoopBridge.capture()
+    old_ref, new_ref = f"{provider_id}/{old_id}", f"{provider_id}/{new_id}"
+
+    def commit() -> None:
+        with get_project_manager().rename_model_references(old_ref, new_ref):
+            bridge.run(session.commit())
+
+    try:
+        await run_sync_transaction(commit)
+    except ModelReferenceUpdateError as exc:
+        logger.warning("模型改名时无法更新项目 %s", exc.project_name, exc_info=True)
+        raise HTTPException(
+            status_code=409, detail=_t("model_rename_project_failed", project=exc.project_name)
+        ) from exc
 
 
 def _check_duplicate_model_ids(models: list[ModelInput], _t: Callable[..., str]) -> None:
@@ -1007,7 +1021,7 @@ async def update_custom_model(
 
     ``changes`` 只含要改的字段（见 :data:`CUSTOM_MODEL_SETTING_FIELDS`），校验规则与整表保存相同。停用时同时
     取消默认；设为默认时同时启用，并取消同一默认分组里其他模型的默认。改了模型 ID 时，全局设置里指向旧 ID 的
-    引用随之改写成新 ID；项目里的引用由调用方在提交后用 :func:`rename_project_model_refs` 改写。
+    引用随之改写成新 ID；调用方用 :func:`commit_provider_model` 同步项目引用并提交。
 
     条目绑定只校验形状；是否在目录里、是否与保存后的调用端点同媒体类型，由调用方在提交前核对（见
     ``server/routers/providers/provider_models.py`` 的 ``_apply_binding``），因为同一次保存新建的条目这时还不在目录里。

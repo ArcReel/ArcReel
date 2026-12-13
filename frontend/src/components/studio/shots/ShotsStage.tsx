@@ -31,7 +31,7 @@ import {
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotFilterControls } from "./ShotFilter";
 import { ShotGrid } from "./ShotGrid";
-import { ShotViewer, useVersions } from "./ShotViewer";
+import { ShotViewer, useVersions, VersionReadFailure } from "./ShotViewer";
 
 const STRIP_KEY = "arcreel_studio_strip_size";
 const STRIP_SIZES = ["auto", "s", "m", "l"] as const;
@@ -56,16 +56,16 @@ export function ShotsStage() {
   const [view, updateView] = useShotsView();
   useShotDraftGuard(read);
 
-  // G 打开全集网格；Esc 先退出选择再关网格。弹窗内的按键交给弹窗自己处理。
+  // Alt+G 打开全集网格；Esc 先退出选择再关网格。弹窗内的按键交给弹窗自己处理。
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.isComposing) return;
       // 弹窗、下拉与菜单里的 Esc 只关它们自己，不连带退出选择或关掉网格。
       if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=listbox], [role=menu], [aria-expanded=true]")) return;
-      if (event.key === "Escape" && (view.grid || view.selecting)) {
+      if (event.key === "Escape" && !event.altKey && (view.grid || view.selecting)) {
         event.preventDefault();
         updateView(view.selecting ? { selecting: false, picked: [] } : { grid: false });
-      } else if ((event.key === "g" || event.key === "G") && !typing(event.target) && read.shots.length) {
+      } else if (event.altKey && event.code === "KeyG" && !event.shiftKey && !event.repeat && !typing(event.target) && read.shots.length) {
         event.preventDefault();
         updateView(view.grid ? { grid: false, selecting: false, picked: [] } : { grid: true });
       }
@@ -80,7 +80,7 @@ export function ShotsStage() {
       <StageHeader title={t("studio_stage_shots")}>
         <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
         {read.shots.length > 0 && (
-          <Button size="sm" variant={view.grid ? "secondary" : "outline"} aria-pressed={view.grid} title={t("shots_grid_shortcut")}
+          <Button size="sm" variant={view.grid ? "secondary" : "outline"} aria-pressed={view.grid} aria-keyshortcuts="Alt+G" title={t("shots_grid_shortcut")}
             onClick={() => updateView(view.grid ? { grid: false, selecting: false, picked: [] } : { grid: true })}>
             <LayoutGrid aria-hidden />{t("shots_grid_open")}
           </Button>
@@ -149,7 +149,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
   // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
   const history = useVersions(location.project, videoResource(read.kind), video && shot && !shot.video ? shot.id : null);
-  const unselected = history?.[0];
+  const unselected = history.list?.[0];
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex shrink-0 items-center gap-2">
@@ -175,6 +175,10 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           <video key={url} src={url} controls playsInline className="size-full object-contain" />
         ) : url ? (
           <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />
+        ) : video && history.retry ? (
+          <VersionReadFailure retry={history.retry} />
+        ) : video && !history.list ? (
+          <p role="status">{t("common:loading")}</p>
         ) : unselected ? (
           <div className="space-y-2 p-4 text-center text-sm">
             <p>{t("shots_video_unselected", { version: unselected.version })}</p>
@@ -213,11 +217,10 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
   const container = useRef<HTMLDivElement | null>(null);
   // 选中镜头不在视野时滚进来：深链、刷新后格子就绪时一次，之后每次换镜一次。
   // 先于滚动记忆运行，返回原处与「查看镜头」定位由各自的滚动接管。
-  const followed = useRef<string | null>(null);
+  const selectedVisible = visible.some((shot) => shot.id === selected);
   useLayoutEffect(() => {
     const box = container.current;
-    if (!selected || !ready || !box || followed.current === selected) return;
-    followed.current = selected;
+    if (!selected || !selectedVisible || !box) return;
     const store = useStudioStore.getState();
     if (store.pendingShotHref || store.pendingScroll[scrollKey]) return;
     const tile = box.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(selected)}"]`);
@@ -226,7 +229,7 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
     const inner = tile.getBoundingClientRect();
     if (inner.left >= outer.left && inner.right <= outer.right) return;
     box.scrollTo({ left: box.scrollLeft + inner.left - outer.left - (outer.width - inner.width) / 2 });
-  }, [selected, ready, scrollKey]);
+  }, [selected, selectedVisible, scrollKey]);
   const remember = useStudioScrollMemory<HTMLDivElement>(ready ? scrollKey : null);
   const scrollRef = useCallback((element: HTMLDivElement | null) => {
     container.current = element;

@@ -74,16 +74,14 @@ function useMediaModelOptions(shotId: string) {
   const [options, setOptions] = useState<SystemConfigOptions | null>(null);
   useEffect(() => {
     if (optionsCache?.revision !== revision) {
-      optionsCache = {
-        revision,
-        promise: API.getSystemConfig()
-          .then((res) => res.options)
-          .catch(() => {
-            // 失败不缓存：下次打开检查器或模型配置变化时重读。
-            optionsCache = null;
-            return null;
-          }),
-      };
+      const promise = API.getSystemConfig()
+        .then((res) => res.options)
+        .catch(() => {
+          // 旧请求的失败不能使更新的配置失效。
+          if (optionsCache?.promise === promise) optionsCache = null;
+          return null;
+        });
+      optionsCache = { revision, promise };
     }
     let live = true;
     void optionsCache.promise.then((value) => {
@@ -155,11 +153,12 @@ export function ShotInspector() {
               <>
                 <p className="font-medium">{t("script_current", { number: draft.conflict.revision })}</p>
                 <ShotSummary kind={read.kind} shot={draft.conflict.current ?? undefined} />
-                {reference && draft.conflict.current && (
-                  <p>{t("shots_video_model")} · {draft.conflict.current.video_model || t("shots_model_inherit")}</p>
-                )}
                 {draft.conflict.current && (
-                  <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
+                  <>
+                    {!reference && <p>{t("shots_image_model")} · {draft.conflict.current.image_model || t("shots_model_inherit")}</p>}
+                    <p>{t("shots_video_model")} · {draft.conflict.current.video_model || t("shots_model_inherit")}</p>
+                    <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
+                  </>
                 )}
               </>
             )}

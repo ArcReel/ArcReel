@@ -18,9 +18,10 @@ from lib.artifacts.artifact_activation import (
     forget_unbound_storyboard_artifacts,
     register_current_resource_artifact,
 )
+from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.formal_write import project_metadata_lock
-from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
@@ -125,6 +126,12 @@ def _commit_non_typed_restore_claim(
             resource_id=resource_id,
         )
         return
+    # 认可摘要只替换了生成依据里的描述。还原时不能用当前画风、原图或本体重新推算。
+    kept = (record or {}).get(KEPT_SHEET_BASIS_DIGEST)
+    if kept is not None and (
+        resource_type in _RESOURCE_TO_ASSET_TYPE or resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
+    ):
+        basis = ArtifactBasisDescriptor(kind=basis.kind, kind_version=basis.kind_version, digest=kept)
     register_current_resource_artifact(
         project_path,
         resource_type=resource_type,

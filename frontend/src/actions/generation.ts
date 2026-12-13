@@ -18,6 +18,8 @@ import type {
   StoryboardBatchSubmitted,
 } from "@/types";
 import {
+  isActiveStatus,
+  isResourceKind,
   useTasksStore,
   type ImageEditResourceKind,
   type OptimisticHandle,
@@ -95,7 +97,7 @@ async function submit<T>(
     // 冲突只等旧任务解除占用，不能把它当作本次提交的结果。
     const activeId = e instanceof TaskSubmissionError && e.waitForTaskId;
     for (const m of marks) {
-      if (activeId) m.settle([activeId]);
+      if (activeId) m.settle([activeId], "conflict");
       else m.rollback();
     }
     throw e;
@@ -126,12 +128,19 @@ function markResourcesByTaskId(
 
 /** 按回执里的真实任务登记占用。跳过、冲突与待确认项不产生任务。 */
 export async function enqueueGeneration(projectName: string, request: GenerationEstimateRequest) {
+  const scope = useTasksStore.getState().refreshScope;
   const result = await API.submitGeneration(projectName, request);
+  if (useTasksStore.getState().refreshScope !== scope || (scope?.projectName && scope.projectName !== projectName)) return result;
+  const submitted = new Set<string>();
+  const terminalSubmissions: string[] = [];
   for (const { task, task_id, receipt } of result.generation_batch.members) {
     if (!task || !task_id || (receipt !== "submitted" && receipt !== "existing")) continue;
-    if (task.status !== "queued" && task.status !== "running") continue;
-    markResource(projectName, task.task_type as ResourceKind, task.resource_id, task.task_type).settle([task_id]);
+    if (task.project_name !== projectName || !isResourceKind(task.task_type) || submitted.has(task_id)) continue;
+    submitted.add(task_id);
+    if (isActiveStatus(task.status)) markResource(projectName, task.task_type, task.resource_id, task.task_type).settle([task_id]);
+    else terminalSubmissions.push(task_id);
   }
+  if (terminalSubmissions.length) useTasksStore.setState({ terminalSubmissions });
   void useTasksStore.getState().refreshTasks();
   return result;
 }

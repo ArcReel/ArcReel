@@ -872,3 +872,67 @@ def test_split_requires_the_reviewed_composite_when_a_digest_is_supplied(monkeyp
         assert result.json()["updated_scene_ids"] == grid.scene_ids
         with Image.open(existing) as image:
             assert image.getpixel((0, 0)) == (40, 50, 60)
+
+
+def test_reviewed_split_only_consumes_the_current_unsplit_grid_once(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    url = f"/api/v1/projects/demo/grids/{grid.id}"
+    image = {"file": ("grid.png", _png_bytes(), "image/png")}
+    versions = VersionManager(project)
+    with client:
+        assert client.post(f"{url}/upload", files=image).is_success
+        reviewed = {"expected_sha256": client.get(f"{url}/preview").headers["X-ArcReel-SHA256"]}
+        assert client.post(f"{url}/split", json=reviewed).is_success
+        before = versions.get_versions("storyboards", "E1S01")
+        assert client.post(f"{url}/split", json=reviewed).status_code == 409
+        assert versions.get_versions("storyboards", "E1S01") == before
+
+        # 同号、同字节重新上传也属于新的待切分版本。无条件切分仍允许主动重切。
+        assert client.post(f"{url}/upload", files=image).is_success
+        assert client.post(f"{url}/split", json=reviewed).is_success
+        assert client.post(f"{url}/split").is_success
+
+
+def test_reviewed_split_leaves_grid_unsplit_if_all_members_were_deleted(monkeypatch, tmp_path, bound_db_factory):
+    pm, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project, scene_ids=["E1S01", "E1S02"])
+    assert register_current_resource_artifact(project, resource_type="grids", resource_id=grid.id)
+    url = f"/api/v1/projects/demo/grids/{grid.id}"
+    with client:
+        reviewed = client.get(f"{url}/preview")
+        with pm.locked_script("demo", grid.script_file) as script:
+            script["segments"] = script["segments"][2:]
+        result = client.post(f"{url}/split", json={"expected_sha256": reviewed.headers["X-ArcReel-SHA256"]})
+        assert result.status_code == 409, result.text
+        assert client.get(url).json()["split_at"] is None
+
+
+def test_removed_member_invalidates_review_but_preserves_grid_history(monkeypatch, tmp_path, bound_db_factory):
+    from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor
+    from lib.script.script_history import script_revision
+
+    script = _narration_script(2)
+    script["title"] = "第一集"
+    for row in script["segments"]:
+        del row["episode"]
+    pm, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, script=script)
+    grid = _create_grid(project, scene_ids=["E1S01", "E1S02"])
+    assert register_current_resource_artifact(project, resource_type="grids", resource_id=grid.id)
+    url = "/api/v1/projects/demo/grids"
+    with client:
+        assert [item["id"] for item in client.get(f"{url}?review_episode=1").json()] == [grid.id]
+        preview = client.get(f"{url}/{grid.id}/preview")
+        command = ScriptBatchEditCommand.model_validate(
+            {
+                "episode": 1,
+                "expected_revision": script_revision(pm.load_script("demo", grid.script_file)),
+                "operations": [{"op": "remove", "id": "E1S02"}],
+            }
+        )
+        assert ScriptBatchEditor(pm).execute("demo", command).success
+        assert client.get(f"{url}?review_episode=1").json() == []
+        assert client.get(url).json()[0]["id"] == grid.id
+        review = {"expected_sha256": preview.headers["X-ArcReel-SHA256"]}
+        assert client.post(f"{url}/{grid.id}/split", json=review).status_code == 409
+        assert not VersionManager(project).get_versions("storyboards", "E1S01")["versions"]

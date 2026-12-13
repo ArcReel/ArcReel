@@ -62,6 +62,7 @@ _LOCKS_GUARD = threading.Lock()
 _LOCKS_BY_VERSIONS_FILE: dict[str, threading.RLock] = {}
 _PREVIOUS_CURRENT_VERSION = "_previous_current_version"
 MANUAL_UPLOAD_VERSION_SOURCE = "manual_upload"
+KEPT_SHEET_BASIS_DIGEST = "kept_sheet_basis_digest"
 VERSION_CONTENT_DIGEST = CONTENT_DIGEST
 logger = logging.getLogger(__name__)
 
@@ -1815,6 +1816,43 @@ class VersionManager:
                     self._resolve_snapshot(resource_type, record)
                     return _content_version_of(resource_type, resource_id, record)
         return None
+
+    def commit_sheet_keep(
+        self,
+        resource_type: str,
+        resource_id: str,
+        *,
+        snapshot: str,
+        basis_digest: str,
+        on_commit: Callable[[], bool],
+    ) -> bool:
+        """持项目锁调用。只给选中的快照记认可摘要，清单比较交换失败时一并撤回。"""
+
+        class ClaimChanged(Exception):
+            pass
+
+        with self._lock:
+            keys = self.sqlite.equivalent_keys(resource_type, resource_id) if self.sqlite.is_enabled() else ()
+            data = self._resources(keys)
+            bucket = data.get(resource_type, {})
+            identity = resolve_asset_key(bucket, resource_id)
+            if identity is None:
+                return False
+            history = bucket[identity]
+            current = history["current_version"]
+            record = next((v for v in history["versions"] if v["version"] == current), None)
+            if record is None or record.get("file") != snapshot:
+                return False
+            try:
+                with formal_write_transaction(self.versions_file):
+                    record[KEPT_SHEET_BASIS_DIGEST] = basis_digest
+                    self._save_versions(data)
+                    if not on_commit():
+                        raise ClaimChanged
+            except ClaimChanged:
+                return False
+            record_project_activity(self.project_path)
+            return True
 
     def update_version_metadata(self, resource_type: str, resource_id: str, version: int, **metadata) -> bool:
         """为既有版本记录补写元数据键（覆盖同名键）。

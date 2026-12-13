@@ -233,7 +233,7 @@ async def _grids(
                         shot_project(loaded.project, {"image_model": model}), lane, services.capabilities
                     )
                 if issue := problems[model, lane]:
-                    blocked.extend(BlockedScene(key, issue) for key in chunk.report_ids)
+                    blocked.extend(BlockedScene.from_state(plan.targets[key], issue) for key in chunk.report_ids)
                     continue
                 calls.append((model, lane, chunk.layout.grid_aspect_ratio, chunk.reference_count))
                 groups.append(list(chunk.report_ids))

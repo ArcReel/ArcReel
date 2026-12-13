@@ -158,17 +158,15 @@ describe("工作台定位", () => {
   it("返回时脚本尚未加载，新通知的镜头定位优先于原胶片条滚动位置", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     const router = renderWorkbench("episodes/1/shots");
-    const list = screen.getByTestId("shot-strip-scroll");
-    list.scrollLeft = 320;
+    screen.getByTestId("shot-strip-scroll").scrollLeft = 320;
     act(() => useStudioStore.getState().pushReturnPoint(router.history[0]));
     const { currentScripts } = useProjectsStore.getState();
     act(() => useProjectsStore.setState({ currentScripts: {} }));
-    list.scrollLeft = 0;
     fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
     fireEvent.click(await openShotNotification("E1S3"));
     act(() => useProjectsStore.setState({ currentScripts }));
     expect(scroll.mock.contexts).toEqual([screen.getByRole("button", { name: /^E1S3/, pressed: true })]);
-    expect(list.scrollLeft).toBe(0);
+    expect(screen.getByTestId("shot-strip-scroll").scrollLeft).toBe(0);
   });
 
   it("点击通知跨集定位，返回后等原集脚本就绪再恢复选中镜头和滚动", async () => {

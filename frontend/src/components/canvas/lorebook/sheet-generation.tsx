@@ -19,7 +19,7 @@ export interface SheetSelection {
   rows: AssetSheetStatusRow[];
   derivative?: string;
   allowNavigation: (to: string) => boolean;
-  selectLook: (name: string | null) => void;
+  selectLook: (name: string | null, ifSelected?: string) => void;
 }
 
 export function sheetPrice(rows: GenerationTarget[]) {
@@ -77,39 +77,57 @@ export function useSheetGeneration(project: string, id: string, force: boolean, 
   return { generate, loading, price: enabled ? price : "", skipped, needsDescription };
 }
 
-export function KeepSheet({ project, row, disabled }: {
-  project: string; row: AssetSheetStatusRow; disabled: boolean;
-}) {
+interface KeepSheetProps {
+  project: string;
+  row: AssetSheetStatusRow;
+  disabled: boolean;
+}
+
+export function KeepSheet(props: KeepSheetProps) {
+  const { project, row } = props;
+  if (!row.keep_token || !row.snapshot || row.description === undefined) return null;
+  return <KeepSheetReview key={JSON.stringify([project, row.unit_id, row.keep_token, row.snapshot])}
+    {...props} token={row.keep_token} snapshot={row.snapshot} />;
+}
+
+function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetProps & { token: string; snapshot: string }) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
-  const [loaded, setLoaded] = useState(false);
-  const [seen, setSeen] = useState<AssetSheetStatusRow>();
-  const keep = async (row: AssetSheetStatusRow) => {
-    if (!row.keep_token || disabled) return;
+  const [preview, setPreview] = useState<"loading" | "loaded" | "failed" | null>(null);
+  const keep = async () => {
+    if (preview !== "loaded" || disabled) return;
     const dimension = row.derivative ? "derivative_image" : "image";
     if (rejectIfAssetBusy(dimension, row.asset_type, project, row.unit_id.slice(row.asset_type.length + 1), t)) return;
     try {
-      await API.keepAssetSheet(project, row.unit_id, row.keep_token);
+      await API.keepAssetSheet(project, row.unit_id, token);
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
     }
-    setSeen(undefined);
+    setPreview(null);
     await refreshAfterWrite(project, t);
   };
   return (
     <>
-      <Button variant="outline" size="sm" disabled={disabled} onClick={() => { setLoaded(false); setSeen(row); }}>{t("sheet_keep")}</Button>
-      {seen?.snapshot && (
-        <Dialog open onOpenChange={(open) => { if (!open) setSeen(undefined); }}>
+      <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPreview("loading")}>{t("sheet_keep")}</Button>
+      {preview && (
+        <Dialog open onOpenChange={(open) => { if (!open) setPreview(null); }}>
           <DialogContent>
-            <DialogHeader><DialogTitle>{t("sheet_keep")} · {seen.derivative ?? seen.name}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{t("sheet_keep")} · {row.derivative ?? row.name}</DialogTitle></DialogHeader>
             <DialogBody>
-              <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, seen.snapshot, seen.keep_token ?? null)} alt={seen.name} onLoad={() => setLoaded(true)} />
-              <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{seen.description || t("no_description")}</p>
+              {preview === "failed" ? (
+                <div className="flex flex-col items-center gap-2">
+                  <p role="alert" className="text-sm text-destructive">{t("sheet_preview_failed")}</p>
+                  <Button variant="outline" onClick={() => setPreview("loading")}>{t("common:reload_page")}</Button>
+                </div>
+              ) : (
+                <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, snapshot, token)}
+                  alt={row.name} onLoad={() => setPreview("loaded")} onError={() => setPreview("failed")} />
+              )}
+              <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{row.description || t("no_description")}</p>
             </DialogBody>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setSeen(undefined)}>{t("common:cancel")}</Button>
-              <Button disabled={disabled || !loaded} onClick={() => void track(keep(seen))}>{t("sheet_keep")}</Button>
+              <Button variant="outline" onClick={() => setPreview(null)}>{t("common:cancel")}</Button>
+              <Button disabled={disabled || preview !== "loaded"} onClick={() => void track(keep())}>{t("sheet_keep")}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

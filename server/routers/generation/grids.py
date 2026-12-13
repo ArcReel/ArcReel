@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFil
 from pydantic import BaseModel, Field
 
 from lib.artifacts.artifact_activation import (
+    ArtifactCurrencyResolver,
     register_current_resource_artifact,
     resolve_artifact_episode,
     resolve_current_resource_artifact_basis,
@@ -60,6 +61,7 @@ from server.services.grid.grid_error import present_grid_for_rest
 from server.services.grid.grid_split import (
     GridImageChangedError,
     GridImageNotReadyError,
+    GridReviewConflictError,
     apply_grid_split,
     read_grid_composite,
 )
@@ -69,6 +71,7 @@ from server.services.grid.grid_submission import (
     commit_grid_submission,
     ensure_grid_submittable,
     grid_is_in_flight,
+    grid_ready_for_review,
     grid_submission_section,
     plan_grid_submission,
     queue_active_grid_tasks,
@@ -295,10 +298,20 @@ async def get_grid_capability(
 
 
 @router.get("/grids")
-async def list_grids(project_name: str, request: Request, _t: Translator, names: DisplayNamesCatalog):
-    """列出项目下所有宫格图记录。"""
+async def list_grids(
+    project_name: str, request: Request, _t: Translator, names: DisplayNamesCatalog, review_episode: int | None = None
+):
+    """默认列出全部记录。工作台只查询指定集可审阅的联合图。"""
 
-    records = await asyncio.to_thread(lambda: GridManager(_grid_project_path(project_name)).list_all())
+    def load():
+        path = _grid_project_path(project_name)
+        records = GridManager(path).list_all()
+        if review_episode is None:
+            return records
+        resolver = ArtifactCurrencyResolver(path)
+        return [g for g in records if g.episode == review_episode and grid_ready_for_review(g, resolver)]
+
+    records = await asyncio.to_thread(load)
     return await present_request_diagnostics([present_grid_for_rest(g, _t, names) for g in records], request, _t)
 
 
@@ -449,7 +462,7 @@ async def preview_grid(project_name: str, grid_id: str) -> Response:
 
 
 class GridSplitRequest(BaseModel):
-    """可选：调用方审阅时看到的联合图字节的 SHA-256；传入时只切这份内容。"""
+    """可选：审阅时看到的联合图的 SHA-256。传入时只切尚未切分且仍有成员的这份内容。"""
 
     expected_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
@@ -476,9 +489,13 @@ async def split_grid(project_name: str, grid_id: str, user: CurrentUser, body: G
                     project_name, grid, expected_sha256=body.expected_sha256 if body else None
                 )
         except GridImageNotReadyError as exc:
+            if body and body.expected_sha256:
+                raise ConflictError("grid_review_conflict") from exc
             raise BadRequestError("grid_image_not_ready", grid_id=grid_id) from exc
         except GridImageChangedError as exc:
             raise ConflictError("grid_image_changed") from exc
+        except GridReviewConflictError as exc:
+            raise ConflictError("grid_review_conflict") from exc
 
     return {
         "success": True,

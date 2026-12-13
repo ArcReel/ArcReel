@@ -270,9 +270,11 @@ test("batch settlement sends a notification after task results fall off the rece
   await page.getByRole("button", { name: /^1 第一集/ }).click();
   const studio = await page.context().newPage();
   const original = `/app/studio/${project}/episodes/1/shots`;
-  const subscribed = studio.waitForResponse((r) => r.url().endsWith("/events/stream"));
+  await expectRunningTogether(request, projectApi, ids);
   await studio.goto(original);
-  await subscribed;
+  await studio.getByRole("button", { name: "任务", exact: true }).click();
+  await expect(studio.getByTestId("studio-tasks-popover")).toContainText("进行中 2 · 排队 0");
+  await studio.keyboard.press("Escape");
   await release(request, ids, "failure");
   const recent = await recentIds(request, project);
   for (const id of ids) expect(recent).not.toContain(id);

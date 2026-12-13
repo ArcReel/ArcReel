@@ -15,6 +15,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+from lib.artifacts.version_manager import VersionManager
 from lib.generation.generation_result import (
     GenerationResultBuilder,
     normalize_requested_ids,
@@ -202,8 +203,14 @@ def keep_asset_sheet(projects: ProjectManager, project_name: str, request: KeepA
         change = description_change(resolver, key, unit.resource_type, unit.name)
         if change is None or change.token != request.keep_token:
             return False
-        if not ProjectArtifactManifestAdapter(directory).replace_entries_if_matches_atomically(
-            expected={key: entry}, replacements={key: replace(entry, basis_digest=change.basis_digest)}
+        if not VersionManager(directory).commit_sheet_keep(
+            unit.resource_type,
+            unit.name,
+            snapshot=change.snapshot,
+            basis_digest=change.basis_digest,
+            on_commit=lambda: ProjectArtifactManifestAdapter(directory).replace_entries_if_matches_atomically(
+                expected={key: entry}, replacements={key: replace(entry, basis_digest=change.basis_digest)}
+            ),
         ):
             return False
     label = "asset_image_character_derivative" if unit.is_derivative else f"asset_image_{unit.asset_type}"
