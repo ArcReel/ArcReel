@@ -7,6 +7,7 @@ from typing import Any, Literal
 import pytest
 from sqlalchemy import func, select
 
+from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.text_backends.base import TextGenerationResult as BackendTextGenerationResult
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver
@@ -496,8 +497,12 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
     )
 
 
+@pytest.mark.parametrize(
+    ("interruption", "code"),
+    [(ConnectionError("stream interrupted"), "writing_interrupted"), (TextWaitTimeout(), "text_wait_timeout")],
+)
 async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual_shot(
-    tmp_path, file_db_factory, monkeypatch
+    tmp_path, file_db_factory, monkeypatch, interruption, code
 ):
     from lib.backends.text_backends.streaming import TextDelta, execute_stream
     from lib.episode.episode_management import create_episode
@@ -528,7 +533,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
             yield TextDelta("nk>" + first + "</think>" + first[:5])
             yield TextDelta(first[5:])
             yield TextDelta("\n" + afternoon[:15])
-            raise ConnectionError("stream interrupted")
+            raise interruption
         yield TextDelta(afternoon + "\n" + last)
         yield BackendTextGenerationResult(afternoon + "\n" + last, "local", "stub")
 
@@ -567,7 +572,9 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
         )
         assert ScriptBatchEditor(pm).execute("book", command).success
 
-    assert (await run())["status"] == "failed"
+    failed = await run()
+    assert failed["status"] == "failed"
+    assert problem_from_task_failure(failed["error_message"]).code == code
     [morning] = read()["segments"]
     assert (morning["novel_text"], morning["image_prompt"]) == ("早晨。", "日出")
     edit(op="insert", item={**morning, "novel_text": "手改。"})

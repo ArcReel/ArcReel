@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest, TextOutputTruncatedError, TextTaskType
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
@@ -98,6 +99,8 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
         return ToolOutcome(value={"written_ids": writer.ids, "generation_id": writer.generation})
     except WritingStopped as exc:
         return _refused(str(exc))
+    except TextWaitTimeout as exc:
+        problem = ToolProblem(exc.code, _(exc.code))
     except NoAvailableProviderError as exc:
         problem = no_available_provider_problem(exc)
     except UnsupportedReasoningEffortError as exc:
