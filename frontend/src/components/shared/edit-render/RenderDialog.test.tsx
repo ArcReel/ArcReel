@@ -1,7 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
+import { StudioExport } from "@/components/studio/StudioExport";
+import { StudioContext, type StudioContextValue } from "@/components/studio/studio-context";
+import { useStudioStore } from "@/components/studio/studio-store";
+import { EditSessionProvider, useEditSession } from "@/components/studio/edit/edit-session";
+import type { EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
+import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
+import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EditTimelineIssueRef, EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
@@ -192,4 +199,161 @@ describe("RenderDialog", () => {
       expect.objectContaining({ narration: "without_narration" }),
     );
   });
+});
+
+describe("Studio 导出", () => {
+  const info = { id: "tl-1", name: "初剪", episode: 1 };
+  const readout: EditTimelineReadout = {
+    timeline: info, revision: 1, latest_revision: 1, duration: 0, clips: [], bgm: [], issues: [],
+  };
+  const location = { project: "demo", episode: 1, stage: "edit", selection: { kind: "timeline", timeline_id: info.id } };
+  const open = async () => {
+    const { result } = renderHook(useEditSession, {
+      wrapper: ({ children }) => (
+        <StudioContext.Provider value={{ location } as StudioContextValue}>
+          <EditSessionProvider episode={1}>{children}<StudioExport /></EditSessionProvider>
+        </StudioContext.Provider>
+      ),
+    });
+    const button = screen.getByRole("button", { name: "导出" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    return result;
+  };
+
+  beforeEach(() => {
+    useStudioStore.setState({ viewState: {} });
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: { title: "Demo", style: "", content_mode: "narration", characters: {}, episodes: [] },
+      projectSnapshotRevisions: { demo: 1 },
+    });
+    useAppStore.setState({ entityRevisions: {} });
+    vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [{ ...info, revision: 1 } as EditTimelineSummary] });
+    vi.spyOn(API, "getEditTimeline").mockResolvedValue(readout);
+    vi.spyOn(API, "getEditTimelinePreviewMedia").mockResolvedValue({ revision: 1 } as EditTimelinePreviewMedia);
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 1 });
+    vi.spyOn(API, "getStoryboardExportStatus").mockResolvedValue({
+      episode: 1, timeline_id: info.id, status: "missing", missing: [], artifact_path: "storyboard.pdf",
+      revision: null, version: null, rendered_at: null,
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useStudioStore.setState({ viewState: {} });
+    useProjectsStore.setState({ currentProjectName: null, currentProjectData: null, projectSnapshotRevisions: {} });
+    useAppStore.setState({ entityRevisions: {} });
+  });
+
+  it("弹窗读取失败后随项目刷新恢复，修订不符时停止提交", async () => {
+    vi.mocked(API.getEditTimeline).mockResolvedValueOnce(readout).mockRejectedValueOnce(new Error("网络断开"));
+    await open();
+    expect(await screen.findByText("网络断开")).toBeInTheDocument();
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
+    const button = await screen.findByRole("button", { name: "渲染成片" });
+    await waitFor(() => expect(button).toBeEnabled());
+    vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, revision: 2, latest_revision: 2 });
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 3 } }));
+    expect(button).toBeDisabled();
+    expect(await screen.findByText("剪辑已变更，请重新打开导出。")).toBeInTheDocument();
+    expect(button).toBeDisabled();
+  });
+
+  it("同集后台刷新期间保留所选格式，读回一致后才可导出", async () => {
+    await open();
+    await userEvent.click(await screen.findByRole("radio", { name: /分镜表 PDF/ }));
+    const button = await screen.findByRole("button", { name: "导出分镜表 PDF" });
+    await waitFor(() => expect(button).toBeEnabled());
+    const reload = createDeferred<{ timelines: EditTimelineSummary[] }>();
+    vi.mocked(API.listEditTimelines).mockReturnValueOnce(reload.promise);
+    act(() => useAppStore.setState({ entityRevisions: { [buildEntityRevisionKey("episode", "1")]: 1 } }));
+    expect(screen.getByRole("radio", { name: /分镜表 PDF/ })).toBeChecked();
+    expect(button).toBeDisabled();
+    reload.resolve({ timelines: [{ ...info, revision: 1 } as EditTimelineSummary] });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByRole("radio", { name: /分镜表 PDF/ })).toBeChecked();
+  });
+
+  it("其他修订在途时禁用同一产物，结束后重读，不报本次成功", async () => {
+    const running = task("running", { payload: { revision: 2 }, project_name: "demo", resource_id: "tl-1.without_narration.burned_subtitles" });
+    vi.mocked(API.listTasks).mockResolvedValueOnce({ items: [running], total: 1, page: 1, page_size: 1 });
+    const poll = createDeferred<TaskItem>();
+    vi.spyOn(API, "getTask").mockReturnValue(poll.promise);
+    await open();
+    const button = await screen.findByRole("button", { name: "渲染成片" });
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(await screen.findByText(/正在导出这条剪辑的其他修订/)).toBeInTheDocument();
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
+    expect(await screen.findByText("尚未生成")).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "stale", version: 2 }));
+    poll.resolve({ ...running, status: "succeeded" });
+    expect(await screen.findByText("已落后于剪辑时间线")).toBeInTheDocument();
+    expect(screen.queryByText("已完成，可以下载")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新渲染" })).toBeEnabled();
+  });
+
+  it("产物读取重试只清除自己的错误，任务查询失败时禁止提交", async () => {
+    vi.mocked(API.getFinalCutStatus).mockRejectedValueOnce(new Error("产物不可读"));
+    await open();
+    expect(await screen.findByText(/产物不可读/)).toBeInTheDocument();
+    vi.mocked(API.listTasks).mockRejectedValueOnce(new Error("任务不可读"));
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
+    expect(await screen.findByText(/任务不可读/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "渲染成片" })).toBeDisabled();
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 3 } }));
+    expect(await screen.findByText("尚未生成")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled();
+  });
+
+  it("文件属于其他修订时标明来源，明确下载旧文件才传文件自身的修订和版本", async () => {
+    vi.mocked(API.getStoryboardExportStatus).mockResolvedValue({
+      episode: 1, timeline_id: info.id, status: "stale", missing: [], artifact_path: "storyboard.pdf",
+      revision: 2, version: 7, rendered_at: null,
+    });
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
+    vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
+    const downloads: URL[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function(this: HTMLAnchorElement) {
+      downloads.push(new URL(this.href));
+    });
+    await open();
+    await userEvent.click(await screen.findByRole("radio", { name: /分镜表 PDF/ }));
+    expect(await screen.findByText(/此文件来自剪辑 v2/)).toBeInTheDocument();
+    expect(screen.queryByText("已是最新")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "下载旧文件" }));
+    expect(screen.getByRole("button", { name: "导出分镜表 PDF" })).toBeDisabled();
+    token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].searchParams.get("revision")).toBe("2");
+    expect(downloads[0].searchParams.get("version")).toBe("7");
+  });
+
+  it("点击后重读到另一修订时不提交旧导出", async () => {
+    const submit = vi.spyOn(API, "exportStoryboards");
+    await open();
+    await userEvent.click(await screen.findByRole("radio", { name: /分镜表 PDF/ }));
+    const button = await screen.findByRole("button", { name: "导出分镜表 PDF" });
+    await waitFor(() => expect(button).toBeEnabled());
+    vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, revision: 2, latest_revision: 2 });
+    await userEvent.click(button);
+    expect(await screen.findByText("剪辑已变更，请重新打开导出。")).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("提交复核期间出现未保存输入，即使复核仍返回原修订也不能提交", async () => {
+    const submit = vi.spyOn(API, "renderFinalCut");
+    const session = await open();
+    const button = await screen.findByRole("button", { name: "渲染成片" });
+    await waitFor(() => expect(button).toBeEnabled());
+    const pending = createDeferred<EditTimelineReadout>();
+    vi.mocked(API.getEditTimeline).mockReturnValueOnce(pending.promise);
+    await userEvent.click(button);
+    expect(button).toBeDisabled();
+    act(() => session.current.setNumericInput({ field: "volume", text: "0.5", readout, change: null }));
+    await act(async () => pending.resolve(readout));
+    expect(button).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
 });

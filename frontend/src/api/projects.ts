@@ -408,9 +408,9 @@ export const projectsApi = {
   },
 
   async getStoryboardExportStatus(
-    project: string, timeline: string, kind: StoryboardFormat, signal: AbortSignal,
+    project: string, timeline: string, kind: StoryboardFormat, revision: number, signal: AbortSignal,
   ): Promise<StoryboardExportStatus> {
-    return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}`, { signal });
+    return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}?revision=${revision}`, { signal });
   },
 
   /** @enqueue */
@@ -420,8 +420,11 @@ export const projectsApi = {
     return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}?revision=${revision}`, { method: "POST" });
   },
 
-  getStoryboardDownloadUrl(project: string, timeline: string, kind: StoryboardFormat, version: number, token: string): string {
+  getStoryboardDownloadUrl(
+    project: string, timeline: string, kind: StoryboardFormat, version: number, revision: number | null, token: string,
+  ): string {
     const query = new URLSearchParams({ version: String(version), download_token: token });
+    if (revision !== null) query.set("revision", String(revision));
     return `${API_BASE}${editTimelinePath(project, timeline)}/storyboards/${kind}/download?${query}`;
   },
 

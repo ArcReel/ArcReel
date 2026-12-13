@@ -39,6 +39,8 @@ export interface JianyingDraftStatus extends RenderArtifactStatusBase {
 }
 
 export interface StoryboardExportStatus extends RenderArtifactStatusBase {
+  /** 实际文件所属修订。未生成或旧登记未记录时为空。 */
+  revision: number | null;
   missing: string[];
 }
 

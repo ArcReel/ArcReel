@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API } from "@/api";
+import i18n from "@/i18n";
 import { TaskSubmissionError } from "@/actions/single-task";
 import { submitRender } from "@/actions/render";
-import { errMsg, reportNonAbortError } from "@/utils/async";
+import { selectActiveTasks, useTasksStore } from "@/stores/tasks-store";
+import { errMsg } from "@/utils/async";
 import { isTerminalStatus } from "@/types";
 import type { FinalCutStatus, JianyingDraftStatus, RenderKind, RenderOptions, StoryboardExportStatus, SubtitleMode, TaskItem } from "@/types";
 import type { TimelineNarration } from "@/types/edit-timeline";
@@ -19,36 +21,29 @@ export interface RenderArtifactState {
   submitting: boolean;
   requesting: boolean;
   submitError: string | null;
-  submit: () => Promise<void>;
+  submit: (checkSelection?: () => Promise<boolean>) => Promise<void>;
 }
 
-function fetchArtifact(
+async function fetchArtifact(
   projectName: string,
   timelineId: string,
   kind: RenderKind,
   options: RenderOptions,
   signal: AbortSignal,
 ): Promise<RenderArtifactView> {
-  return kind === "final_cut"
-    ? API.getFinalCutStatus(projectName, timelineId, { ...options, signal })
-    : kind === "jianying_draft"
-      ? API.getJianyingDraftStatus(projectName, timelineId, { narration: options.narration, signal })
-      : API.getStoryboardExportStatus(projectName, timelineId, kind, signal);
-}
-
-async function latestRenderTask(
-  projectName: string, kind: RenderKind, artifact: RenderArtifactView, signal: AbortSignal,
-) {
-  const id = artifact.timeline_id;
-  const resourceId = "subtitles" in artifact ? `${id}.${artifact.narration}.${artifact.subtitles}`
-    : "narration" in artifact ? `${id}.jianying_draft.${artifact.narration}` : `${id}.${kind}`;
-  const taskType = "missing" in artifact ? "render_storyboard_export" : `render_${kind}`;
-  try {
-    const page = await API.listTasks({ projectName, taskType, resourceId, pageSize: 1 }, { signal });
-    return page.items[0];
-  } catch (err) {
-    reportNonAbortError("render-artifact:list-tasks", err, signal);
+  if (kind !== "final_cut" && kind !== "jianying_draft") {
+    const next = await API.getStoryboardExportStatus(projectName, timelineId, kind, options.revision!, signal);
+    return next.revision !== options.revision && next.status === "current" ? { ...next, status: "stale" } : next;
   }
+  const next = kind === "final_cut"
+    ? await API.getFinalCutStatus(projectName, timelineId, { ...options, signal })
+    : await API.getJianyingDraftStatus(projectName, timelineId, { narration: options.narration, signal });
+  // 旧接口只对最新剪法判定时效。显示“最新”前核对弹窗仍是该修订。
+  if (options.revision && next.status === "current") {
+    const latest = await API.getEditTimeline(projectName, timelineId, { signal });
+    if (latest.latest_revision !== options.revision) throw new Error(i18n.t("dashboard:export_changed"));
+  }
+  return next;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -72,106 +67,124 @@ export function useRenderArtifact(
   narration: TimelineNarration,
   subtitles: SubtitleMode,
   revision?: number,
+  refresh?: number,
 ): RenderArtifactState {
-  const [artifact, setArtifact] = useState<RenderArtifactView | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<{ refresh?: number; error?: string; latest?: TaskItem }>();
+  const [read, setRead] = useState<{ key: string; artifact?: RenderArtifactView; error?: string }>();
   const [task, setTask] = useState<TaskItem | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [watchId, setWatchId] = useState<string>();
+  // 轮询终态比 store 的下一次活跃任务快照更早到达时，不能重新接回已经结束的任务。
+  const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set());
+  const [pollError, setPollError] = useState<{ id: string; refresh?: number; message: string }>();
   const scopeRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(
-    async (signal: AbortSignal): Promise<RenderArtifactView | null> => {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const next = await fetchArtifact(projectName, timelineId, kind, { narration, subtitles }, signal);
-        if (signal.aborted) return null;
-        setArtifact(next);
-        return next;
-      } catch (err) {
-        if (signal.aborted) return null;
-        setLoadError(errMsg(err));
-        return null;
-      } finally {
-        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 已在 finally 中复位；被 abort 时由接管的新一轮加载负责复位
-        if (!signal.aborted) setLoading(false);
-      }
-    },
-    [projectName, timelineId, kind, narration, subtitles],
+  // 队列按产物占用，不按修订占用。渲染任务不在普通素材的 ResourceKind 列表中。
+  const resourceId = kind === "final_cut" ? `${timelineId}.${narration}.${subtitles}`
+    : kind === "jianying_draft" ? `${timelineId}.jianying_draft.${narration}` : `${timelineId}.${kind}`;
+  const taskType = kind === "final_cut" || kind === "jianying_draft" ? `render_${kind}` : "render_storyboard_export";
+  const matches = useCallback(
+    (row: TaskItem) => row.project_name === projectName && row.task_type === taskType &&
+      row.resource_id === resourceId && !finished.has(row.task_id),
+    [projectName, taskType, resourceId, finished],
   );
+  const active = useTasksStore((s) => selectActiveTasks(s).find(matches));
+  const checking = !lookup || lookup.refresh !== refresh;
+  const latest = lookup?.latest;
+  const queuedId = latest && !isTerminalStatus(latest.status) ? latest.task_id : undefined;
+  const taskId = [watchId, active?.task_id, queuedId].find((id) => id && !finished.has(id));
+  const terminal = task && isTerminalStatus(task.status) ? task : null;
+  // 刷新、任务切换或结束时，旧文件与错误立即退出当前操作，直到新一轮查询完成。
+  const key = JSON.stringify([refresh, taskId, terminal?.task_id]);
+  const artifact = read?.key === key ? read.artifact ?? null : null;
+  const loading = checking || read?.key !== key;
+  const pollingFailed = pollError && pollError.id === taskId && pollError.refresh === refresh;
+  const loadError = (pollingFailed ? pollError.message : null) ?? lookup?.error ?? (loading ? null : read?.error) ?? null;
 
-  const poll = useCallback(
-    async (taskId: string, signal: AbortSignal) => {
+  useEffect(() => {
+    const controller = new AbortController();
+    scopeRef.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void API.listTasks({ projectName, taskType, resourceId, pageSize: 1 }, { signal }).then(({ items }) => {
+      if (signal.aborted) return;
+      const row = items[0];
+      setLookup({ refresh, latest: row });
+      // 即使下一轮列表暂时为空，也要等本次接回的任务返回终态。
+      if (row && !isTerminalStatus(row.status)) {
+        setWatchId((id) => id ?? row.task_id);
+        setTask((current) => current ?? row);
+      }
+    }).catch((err: unknown) => {
+      if (!signal.aborted) setLookup({ refresh, error: errMsg(err) });
+    });
+    return () => controller.abort();
+  }, [projectName, taskType, resourceId, refresh]);
+
+  useEffect(() => {
+    if (checking) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchArtifact(projectName, timelineId, kind, { narration, subtitles, revision }, signal)
+      .then((next) => { if (!signal.aborted) setRead({ key, artifact: next }); })
+      .catch((err: unknown) => { if (!signal.aborted) setRead({ key, error: errMsg(err) }); });
+    return () => controller.abort();
+  }, [projectName, timelineId, kind, narration, subtitles, revision, checking, key]);
+
+  useEffect(() => {
+    if (!taskId || requesting || pollingFailed) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const poll = async () => {
       for (;;) {
         const current = await API.getTask(taskId);
         if (signal.aborted) return;
         setTask(current);
         if (isTerminalStatus(current.status)) {
-          if (current.status === "succeeded") await load(signal);
+          setFinished((ids) => new Set(ids).add(taskId));
+          setWatchId(undefined);
           return;
         }
+        setWatchId(taskId);
         await sleep(RENDER_TASK_POLL_MS, signal);
       }
-    },
-    [load],
-  );
-
-  const follow = useCallback(
-    async (start: () => Promise<string>, signal: AbortSignal) => {
-      setSubmitting(true);
-      setSubmitError(null);
-      setTask(null);
-      try {
-        const taskId = await start();
-        if (signal.aborted) return;
-        await poll(taskId, signal);
-      } catch (err) {
-        if (signal.aborted) return;
-        setSubmitError(errMsg(err));
-      } finally {
-        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 已在 finally 中复位；被 abort 时取消域已作废，由接管方负责复位
-        if (!signal.aborted) setSubmitting(false);
-      }
-    },
-    [poll],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    scopeRef.current = controller;
-    void (async () => {
-      const loaded = await load(controller.signal);
-      if (loaded === null || controller.signal.aborted) return;
-      const active = await latestRenderTask(projectName, kind, loaded, controller.signal);
-      if (!active || controller.signal.aborted || (revision && revision !== active.payload.revision)) return;
-      if (isTerminalStatus(active.status)) {
-        if (active.status !== "succeeded") setTask(active);
-        return;
-      }
-      await follow(() => Promise.resolve(active.task_id), controller.signal);
-    })();
+    };
+    void poll().catch((err: unknown) => {
+      if (!signal.aborted) setPollError({ id: taskId, refresh, message: errMsg(err) });
+    });
     return () => controller.abort();
-  }, [load, follow, projectName, kind, revision]);
+  }, [taskId, refresh, requesting, pollingFailed]);
 
-  const submit = useCallback(async () => {
+  const submit = async (checkSelection?: () => Promise<boolean>) => {
     const signal = scopeRef.current?.signal;
-    if (!signal || signal.aborted) return;
-    await follow(async () => {
-      setRequesting(true);
-      try {
-        return (await submitRender(projectName, timelineId, kind, { narration, subtitles, revision })).task_id;
-      } catch (err) {
-        if (signal.aborted || !(err instanceof TaskSubmissionError) || !err.waitForTaskId) throw err;
-        setSubmitError(err.message);
-        return err.waitForTaskId;
-      } finally {
-        if (!signal.aborted) setRequesting(false);
-      }
-    }, signal);
-  }, [projectName, timelineId, kind, narration, subtitles, revision, follow]);
+    if (!signal || signal.aborted || checking || loading || loadError || taskId || requesting) return;
+    setRequesting(true);
+    setSubmitError(null);
+    try {
+      if (checkSelection && !await checkSelection()) return;
+      if (signal.aborted || selectActiveTasks(useTasksStore.getState()).some(matches)) return;
+      const result = await submitRender(projectName, timelineId, kind, { narration, subtitles, revision });
+      if (!signal.aborted) setWatchId(result.task_id);
+    } catch (err) {
+      if (signal.aborted) return;
+      setSubmitError(errMsg(err));
+      if (err instanceof TaskSubmissionError && err.waitForTaskId) setWatchId(err.waitForTaskId);
+    } finally {
+      if (!signal.aborted) setRequesting(false);
+    }
+  };
 
-  return { artifact, loading, loadError, task, submitting, requesting, submitError, submit };
+  const running = [task, active, latest].find((row) => row && row.task_id === taskId);
+  const result = latest && terminal && latest.updated_at > terminal.updated_at ? latest : terminal ?? latest;
+  const showResult = result && isTerminalStatus(result.status) && (!revision || result.payload.revision === revision)
+    && !checking && (result.status !== "succeeded" || (result === terminal && artifact?.status === "current" && !loadError));
+  return {
+    artifact, loading, loadError, task: taskId ? running ?? null : !requesting && showResult ? result : null,
+    submitting: requesting || !!taskId, requesting, submitError, submit,
+  };
 }

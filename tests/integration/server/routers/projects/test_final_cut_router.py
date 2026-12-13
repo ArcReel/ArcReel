@@ -1,5 +1,6 @@
 """成片路由：提交入队到 render 车道、读取现状与下载地址，以及成片错误到 HTTP 状态码的映射。"""
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.project.project_manager import ProjectManager
+from server.http.auth import create_download_token
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import edit_timelines
 from tests.auth_deps import override_auth
@@ -40,6 +42,7 @@ def _app(service: Any, queue: Any) -> FastAPI:
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)
+    app.include_router(edit_timelines.self_auth_router, prefix="/api/v1")
     app.include_router(edit_timelines.router, prefix="/api/v1")
     app.dependency_overrides[edit_timelines.get_final_cut_service] = lambda: service
     app.dependency_overrides[get_generation_queue] = lambda: queue
@@ -53,6 +56,7 @@ async def final_cut_client(
     from tests.fakes import bind_session_factory
 
     bind_session_factory(monkeypatch, file_db_factory)
+    monkeypatch.setattr(edit_timelines, "get_project_manager", lambda: timeline_project)
     app = _app(
         FinalCutService(timeline_project),
         GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project),
@@ -216,3 +220,64 @@ async def test_a_corrupted_version_answers_409_naming_the_unit_and_version() -> 
     assert response.json()["detail"] == (
         "视频单元 未命名集 · U2 当前使用的第 3 版视频文件已损坏，无法出成片。你可以为此单元选择其他版本，或重新生成。"
     )
+
+
+async def _commit_boards(projects: ProjectManager, timeline: str, revision: int, content: bytes) -> None:
+    from lib.artifacts.manifest_types import StoryboardFormat
+    from lib.artifacts.rendered_artifact import commit_rendered_artifact
+    from server.services.presentation.storyboard_export import prepare_export
+
+    export = await prepare_export(projects, "demo", timeline, revision, StoryboardFormat.IMAGES)
+
+    async def write(output: Path, workspace: Path) -> None:
+        await asyncio.to_thread(output.write_bytes, content)
+
+    async def accept(output: Path) -> None:
+        assert await asyncio.to_thread(output.read_bytes) == content
+
+    await commit_rendered_artifact(
+        export.root, key=export.key, artifact_path=export.path, basis=export.basis, render=write, accept=accept
+    )
+
+
+async def test_storyboard_status_and_download_pin_the_actual_revision(
+    timeline_project: ProjectManager, final_cut_client: AsyncClient
+) -> None:
+    timeline = await _timeline(timeline_project)
+    url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images"
+    await EditTimelineService(timeline_project).edit(
+        "demo",
+        timeline,
+        base_revision=1,
+        summary="调整音量",
+        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
+        author=RevisionAuthor(kind="arcreel_agent"),
+    )
+    await _commit_boards(timeline_project, timeline, 2, b"second")
+    older = (await final_cut_client.get(url, params={"revision": 1})).json()
+    assert older["status"] == "stale"
+    assert (older["revision"], older["version"]) == (2, 1)
+    assert (await final_cut_client.get(url, params={"revision": 2})).json()["status"] == "current"
+    params = {"download_token": create_download_token("testuser", "demo"), "version": 1}
+    assert (await final_cut_client.get(f"{url}/download", params={**params, "revision": 1})).status_code == 404
+    assert (await final_cut_client.get(f"{url}/download", params={**params, "revision": 2})).content == b"second"
+
+
+async def test_storyboard_download_survives_replacement_before_response_opens_file(
+    timeline_project: ProjectManager, final_cut_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.responses import FileResponse
+
+    timeline = await _timeline(timeline_project)
+    url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images/download"
+    await _commit_boards(timeline_project, timeline, 1, b"first")
+    send_file = FileResponse.__call__
+
+    async def replace_then_send(response, scope, receive, send):
+        await _commit_boards(timeline_project, timeline, 1, b"replacement")
+        await send_file(response, scope, receive, send)
+
+    monkeypatch.setattr(FileResponse, "__call__", replace_then_send)
+    params = {"download_token": create_download_token("testuser", "demo"), "version": 1, "revision": 1}
+    assert (await final_cut_client.get(url, params=params)).content == b"first"
+    assert (await final_cut_client.get(url, params=params)).status_code == 404
