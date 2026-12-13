@@ -159,7 +159,11 @@ export function ScriptHistory({ file, kind, commit }: Props) {
           <Button
             variant={confirm ? "destructive" : "outline"}
             disabled={!changes}
-            onClick={() => (confirm ? void apply("restore") : setConfirm(true))}
+            onClick={() => {
+              if (confirm) return void apply("restore");
+              setLeft(latest.revision);
+              setConfirm(true);
+            }}
           >
             {t(confirm ? "script_replace" : "script_restore", { number: right })}
           </Button>

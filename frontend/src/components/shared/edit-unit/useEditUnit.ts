@@ -78,7 +78,8 @@ export function useEditUnit<T>({
   }));
 
   let current = state;
-  if (!isEqual(source, state.seenSource)) {
+  // 保存期间回改到原值也是一次输入，不能被先到的已提交快照覆盖。
+  if (state.status !== "saving" && !isEqual(source, state.seenSource)) {
     if (isEqual(source, state.saved)) {
       current = { ...state, seenSource: source };
     } else if (isEqual(state.value, state.saved)) {

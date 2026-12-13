@@ -13,7 +13,7 @@ export interface UnitListProps {
   units: ReferenceVideoUnit[];
   selectedId: string | null;
   onSelect: (unitId: string) => void;
-  onAdd: () => void;
+  onAdd?: () => void;
   statusMap?: Record<string, UnitStatus>;
   onMove?: (unitId: string, afterId: string | null) => Promise<void>;
   className?: string;
@@ -56,7 +56,7 @@ export function UnitList({ units, selectedId, onSelect, onAdd, statusMap, onMove
         <h2 className="text-xs font-medium text-muted-foreground">{t("reference_unit_list_title")}</h2>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{units.length}</span>
         <span className="flex-1" />
-        <Button variant="ghost" size="xs" onClick={onAdd}>
+        <Button variant="ghost" size="xs" disabled={!onAdd} onClick={onAdd}>
           <Plus aria-hidden data-icon="inline-start" />
           {t("reference_unit_new")}
         </Button>
@@ -132,7 +132,7 @@ export function UnitList({ units, selectedId, onSelect, onAdd, statusMap, onMove
                     <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <UnitStatusBadge status={resolveUnitStatus(u, statusMap)} />
                       <span className="num">
-                        {t("reference_editor_unit_meta", { duration: u.duration_seconds })}
+                        {u.duration_seconds == null ? t("script_untimed") : t("reference_editor_unit_meta", { duration: u.duration_seconds })}
                       </span>
                       {u.pending_authoring === true && (
                         <span className="rounded-sm bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">

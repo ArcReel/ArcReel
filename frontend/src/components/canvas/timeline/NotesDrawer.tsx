@@ -9,10 +9,11 @@ import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisod
 interface NotesDrawerProps {
   shotId: string;
   value: string;
+  readOnly?: boolean;
   onChange: (value: string) => void;
 }
 
-export function NotesDrawer({ shotId, value, onChange }: NotesDrawerProps) {
+export function NotesDrawer({ shotId, value, readOnly, onChange }: NotesDrawerProps) {
   const { t } = useTranslation("dashboard");
   const itemLabel = useItemPositionLabel(shotId);
   const titleId = useId();
@@ -37,6 +38,7 @@ export function NotesDrawer({ shotId, value, onChange }: NotesDrawerProps) {
           ref={textareaRef}
           aria-labelledby={titleId}
           value={value}
+          readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}
           placeholder={t("shot_notes_placeholder", { id: itemLabel })}
           className="min-h-36"

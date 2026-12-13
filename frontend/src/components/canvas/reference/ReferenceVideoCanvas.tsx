@@ -32,6 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { useStaysInEpisodeView } from "@/components/canvas/episode-page/EpisodeViewScope";
 import { UnitList } from "./UnitList";
 import { UnitRail } from "./UnitRail";
@@ -122,7 +123,8 @@ function useUnitFlagSet() {
     ref.current = next;
     setIds(next);
   }, []);
-  return useMemo(() => ({ ids, ref, set }), [ids, set]);
+  const has = useCallback((unitId: string) => ref.current.has(unitId), []);
+  return useMemo(() => ({ ids, has, set }), [ids, has, set]);
 }
 
 function toastError(e: unknown, format?: (msg: string) => string): void {
@@ -176,8 +178,8 @@ function UnitPromptEdit({
     leaveTitle: t("reference_unit_leave_title", { id: unitLabel }),
   });
   useLayoutEffect(() => {
-    if (!edit.dirty) submit.current = onSave;
-  }, [edit.dirty, onSave]);
+    if (!edit.dirty && edit.status !== "saving") submit.current = onSave;
+  }, [edit.dirty, edit.status, onSave]);
   useLayoutEffect(() => {
     if (!editRef) return;
     editRef.current = edit;
@@ -285,7 +287,8 @@ export function ReferenceVideoCanvas({
 }: ReferenceVideoCanvasProps) {
   const { t } = useTranslation("dashboard");
 
-  const revision = useReferenceVideoStore((s) => s.revisions[referenceVideoCacheKey(projectName, episode)]);
+  const cacheKey = referenceVideoCacheKey(projectName, episode);
+  const revision = useReferenceVideoStore((s) => s.revisions[cacheKey]);
   const loadUnits = useReferenceVideoStore((s) => s.loadUnits);
   const addUnit = useReferenceVideoStore((s) => s.addUnit);
   const patchUnit = useReferenceVideoStore((s) => s.patchUnit);
@@ -293,13 +296,8 @@ export function ReferenceVideoCanvas({
   const moveUnit = useReferenceVideoStore((s) => s.moveUnit);
   const select = useReferenceVideoStore((s) => s.select);
 
-  const units =
-    useReferenceVideoStore((s) => s.unitsByEpisode[referenceVideoCacheKey(projectName, episode)]) ??
-    (EMPTY_UNITS as ReferenceVideoUnit[]);
-  const unitCapabilities =
-    useReferenceVideoStore(
-      (s) => s.unitCapabilitiesByEpisode[referenceVideoCacheKey(projectName, episode)],
-    ) ?? EMPTY_CAPABILITIES;
+  const units = useReferenceVideoStore((s) => s.unitsByEpisode[cacheKey]) ?? (EMPTY_UNITS as ReferenceVideoUnit[]);
+  const unitCapabilities = useReferenceVideoStore((s) => s.unitCapabilitiesByEpisode[cacheKey]) ?? EMPTY_CAPABILITIES;
   const selectedUnitId = useReferenceVideoStore((s) => s.selectedUnitId);
   const error = useReferenceVideoStore((s) => s.error);
   const loading = useReferenceVideoStore((s) => s.loading);
@@ -374,17 +372,17 @@ export function ReferenceVideoCanvas({
   const restoring = useUnitFlagSet();
   const durationSaving = useUnitFlagSet();
 
-  const setUploading = uploading.set;
-  const handleRestoringChange = restoring.set;
-  const setDurationSaving = durationSaving.set;
+  const { set: setUploading, has: isUploading } = uploading;
+  const { set: handleRestoringChange, has: isRestoring } = restoring;
+  const { set: setDurationSaving, has: isDurationSaving } = durationSaving;
 
+  const hasLocalWrite = useCallback(
+    (unitId: string) => isUploading(unitId) || isRestoring(unitId) || isDurationSaving(unitId),
+    [isUploading, isRestoring, isDurationSaving],
+  );
   const isUnitLocked = useCallback(
-    (unitId: string) =>
-      isUnitBusy(projectName, unitId) ||
-      uploading.ref.current.has(unitId) ||
-      restoring.ref.current.has(unitId) ||
-      durationSaving.ref.current.has(unitId),
-    [projectName, uploading.ref, restoring.ref, durationSaving.ref],
+    (unitId: string) => isUnitBusy(projectName, unitId) || hasLocalWrite(unitId),
+    [projectName, hasLocalWrite],
   );
 
   const statusMap = useMemo<Record<string, UnitStatus>>(() => {
@@ -417,12 +415,28 @@ export function ReferenceVideoCanvas({
     [confirmLeave, select, t],
   );
 
-  const [addTarget, setAddTarget] = useState<{ afterUnitId?: string; revision?: number } | null>(null);
+  // 草稿和确认框各自捕获实读版本。只有本窗口对同一单元成功写入的回执能推进它们。
+  const lastPatch = useRef<{ key: string; id: string; base: number; revision: number } | null>(null);
+  const afterSave = useCallback((id: string, base: number) => {
+    const saved = lastPatch.current;
+    return saved && saved.key === cacheKey && saved.id === id && saved.base <= base && base < saved.revision
+      ? saved.revision
+      : base;
+  }, [cacheKey]);
+  const saveFields = useCallback(async (id: string, fields: { prompt: string } | { duration_seconds: number }) => {
+    if (!revision) throw new Error(t("script_reload"));
+    const saved = await patchUnit(projectName, episode, id, { ...fields, base_revision: afterSave(id, revision) });
+    if (saved.revision) lastPatch.current = { key: cacheKey, id, base: revision, revision: saved.revision };
+    return saved.unit;
+  }, [afterSave, cacheKey, episode, patchUnit, projectName, revision, t]);
+
+  const [addTarget, setAddTarget] = useState<{ afterUnitId?: string; revision: number } | null>(null);
   const [addPrompt, setAddPrompt] = useState("");
   const [addingUnit, setAddingUnit] = useState(false);
   const finishCreation = useCallback(() => Promise.resolve(true), []);
   useLeaveGuard({ dirty: false, saving: addingUnit, save: finishCreation });
   const handleAdd = useCallback((afterUnitId?: string) => {
+    if (!revision) return;
     setAddPrompt("");
     setAddTarget({ afterUnitId, revision });
   }, [revision]);
@@ -435,7 +449,7 @@ export function ReferenceVideoCanvas({
           setAddingUnit(true);
           try {
             await addUnit(projectName, episode, {
-              base_revision: addTarget.revision,
+              base_revision: afterUnitId ? afterSave(afterUnitId, addTarget.revision) : addTarget.revision,
               prompt,
               ...(afterUnitId !== undefined ? { after_unit_id: afterUnitId } : {}),
             });
@@ -451,27 +465,36 @@ export function ReferenceVideoCanvas({
         { saveLabel: t("common:save_and_switch") },
       );
     },
-    [addTarget, addingUnit, confirmLeave, addUnit, projectName, episode, t],
+    [addTarget, addingUnit, confirmLeave, addUnit, afterSave, projectName, episode, t],
   );
 
+  const activeEditRef = useRef<EditUnit<string> | null>(null);
   const [movingUnit, setMovingUnit] = useState(false);
   const handleMove = useCallback(async (unitId: string, afterUnitId: string | null) => {
-    if (movingUnit) return;
+    if (movingUnit || !revision) return;
+    const edit = activeEditRef.current;
+    if (
+      edit?.dirty || edit?.status === "saving" ||
+      isDurationSaving(unitId) || (afterUnitId && isDurationSaving(afterUnitId))
+    ) {
+      useAppStore.getState().pushToast(t("shot_detail_save_first"), "info");
+      return;
+    }
     setMovingUnit(true);
     try {
-      await moveUnit(projectName, episode, unitId, afterUnitId);
+      await moveUnit(projectName, episode, unitId, afterUnitId, revision);
     } catch (e) {
       toastError(e);
     } finally {
       setMovingUnit(false);
     }
-  }, [moveUnit, projectName, episode, movingUnit]);
+  }, [moveUnit, projectName, episode, movingUnit, revision, isDurationSaving, t]);
 
   const isUnitRemovalBlocked = useCallback(
     (unitId: string) => isUnitLocked(unitId) || ttsBusyUnitIds.has(unitId),
     [isUnitLocked, ttsBusyUnitIds],
   );
-  const [removal, setRemoval] = useState<{ id: string; revision?: number } | null>(null);
+  const [removal, setRemoval] = useState<{ id: string; revision: number } | null>(null);
   const removeUnitId = removal?.id ?? null;
   const unitPositionOf = useCallback(
     (unitId: string | null) => {
@@ -483,6 +506,7 @@ export function ReferenceVideoCanvas({
   const [removingUnit, setRemovingUnit] = useState(false);
   const openRemoveDialog = useCallback(
     (unitId: string) => {
+      if (!revision) return;
       if (isUnitRemovalBlocked(unitId)) {
         useAppStore.getState().pushToast(t("reference_generate_busy"), "error");
         return;
@@ -492,23 +516,26 @@ export function ReferenceVideoCanvas({
     [isUnitRemovalBlocked, revision, t],
   );
   const handleRemoveUnit = useCallback(async () => {
-    if (!removeUnitId || removingUnit) return false;
-    if (isUnitRemovalBlocked(removeUnitId)) {
+    if (!removal || removingUnit) return false;
+    const { id, revision: base } = removal;
+    if (isUnitRemovalBlocked(id)) {
       useAppStore.getState().pushToast(t("reference_generate_busy"), "error");
       return false;
     }
     setRemovingUnit(true);
     try {
-      await deleteUnit(projectName, episode, removeUnitId, removal?.revision);
+      const result = await deleteUnit(projectName, episode, id, afterSave(id, base));
       setRemoval(null);
-      return true;
+      if (result === "failed") useAppStore.getState().pushToast(t("common:write_refresh_failed"), "warning");
+      if (result !== "success") return false;
+      return (await refreshAfterWrite(projectName, t, { scope: { episodes: [episode] } })) === "success";
     } catch (e) {
       toastError(e);
       return false;
     } finally {
       setRemovingUnit(false);
     }
-  }, [deleteUnit, removal, projectName, episode, removeUnitId, removingUnit, isUnitRemovalBlocked, t]);
+  }, [afterSave, deleteUnit, removal, projectName, episode, removingUnit, isUnitRemovalBlocked, t]);
 
   const [stackTab, setStackTab] = useState<"editor" | "preview">("editor");
 
@@ -529,17 +556,13 @@ export function ReferenceVideoCanvas({
 
   const batchSkipReason = useCallback(
     (unitId: string): ReferenceBatchSkipReason | null => {
-      const hasLocalWrite =
-        uploading.ref.current.has(unitId) ||
-        restoring.ref.current.has(unitId) ||
-        durationSaving.ref.current.has(unitId);
-      if (hasLocalWrite) return "local_write";
+      if (hasLocalWrite(unitId)) return "local_write";
       const fresh = useReferenceVideoStore
         .getState()
         .unitsByEpisode[referenceVideoCacheKey(projectName, episode)]?.find((u) => u.unit_id === unitId);
       return fresh?.generated_assets?.video_clip ? "has_video" : null;
     },
-    [projectName, episode, uploading.ref, restoring.ref, durationSaving.ref],
+    [projectName, episode, hasLocalWrite],
   );
 
   const [editorView, setEditorView] = useState<"script" | "parse">("script");
@@ -656,7 +679,7 @@ export function ReferenceVideoCanvas({
   );
 
   const handleUnitsRefresh = useCallback(
-    () => loadUnits(projectName, episode),
+    async () => { await loadUnits(projectName, episode); },
     [loadUnits, projectName, episode],
   );
 
@@ -769,7 +792,7 @@ export function ReferenceVideoCanvas({
       }
       setDurationSaving(unitId, true);
       try {
-        await patchUnit(projectName, episode, unitId, { duration_seconds: seconds, base_revision: revision });
+        await saveFields(unitId, { duration_seconds: seconds });
         useCostStore.getState().debouncedFetch(projectName);
         return true;
       } catch (e) {
@@ -779,7 +802,7 @@ export function ReferenceVideoCanvas({
         setDurationSaving(unitId, false);
       }
     },
-    [patchUnit, projectName, episode, revision, isUnitLocked, setDurationSaving, t],
+    [saveFields, projectName, isUnitLocked, setDurationSaving, t],
   );
 
   const onGenerateVoid = useCallback((id: string) => void handleGenerate(id), [handleGenerate]);
@@ -787,17 +810,17 @@ export function ReferenceVideoCanvas({
   const [unitPromptSaving, setUnitPromptSaving] = useState(false);
   const handlePromptSave = useCallback(
     async (unitId: string, prompt: string) => {
+      if (isDurationSaving(unitId)) throw new Error(t("reference_generate_busy"));
       setUnitPromptSaving(true);
       try {
-        const saved = await patchUnit(projectName, episode, unitId, { prompt, base_revision: revision });
+        const saved = await saveFields(unitId, { prompt });
         return saved.text;
       } finally {
         setUnitPromptSaving(false);
       }
     },
-    [patchUnit, projectName, episode, revision],
+    [saveFields, isDurationSaving, t],
   );
-  const activeEditRef = useRef<EditUnit<string> | null>(null);
   const runWithUnitSave = useCallback(async (action: () => Promise<boolean>): Promise<boolean> => {
     const edit = activeEditRef.current;
     if (!edit) return action();
@@ -891,12 +914,13 @@ export function ReferenceVideoCanvas({
       Boolean(error));
 
   const renderDurationControl = (unit: ReferenceVideoUnit, edit: EditUnit<string>) => {
+    const disabled = unitHeaderLocked || movingUnit || edit.dirty || edit.status === "saving";
     if (freeDuration && !selectedDurationEndpointFixed) {
       return (
         <FreeDurationInput
           key={unit.unit_id}
           unit={unit}
-          disabled={unitHeaderLocked}
+          disabled={disabled}
           externalChangeShown={edit.dirty}
           onCommit={(seconds) => handleDurationChange(unit.unit_id, seconds)}
         />
@@ -912,7 +936,7 @@ export function ReferenceVideoCanvas({
       return (
         <Select
           value={unit.duration_seconds}
-          disabled={unitHeaderLocked}
+          disabled={disabled}
           onValueChange={(seconds: number | null) => {
             if (seconds !== null) void handleDurationChange(unit.unit_id, seconds);
           }}
@@ -955,7 +979,7 @@ export function ReferenceVideoCanvas({
       onGenerateNarration={onGenerateNarration && edit ? (id) => void edit.saveAndGenerate(() => onGenerateNarration(id)) : onGenerateNarration}
       onGenerate={edit ? (id) => void edit.saveAndGenerate(() => handleGenerate(id)) : onGenerateVoid}
       saveFirst={edit?.dirty}
-      saving={edit?.status === "saving"}
+      saving={edit?.status === "saving" || Boolean(selected && durationSaving.ids.has(selected.unit_id))}
       generationBlocked={Boolean(selected?.needs_replan)}
       onUploadVideo={handleUploadVideo}
       uploadingVideo={selected ? uploading.ids.has(selected.unit_id) : false}
@@ -968,6 +992,8 @@ export function ReferenceVideoCanvas({
 
   const renderSelectedUnit = (unit: ReferenceVideoUnit, edit: EditUnit<string>) => {
     const status = statusMap[unit.unit_id];
+    const durationPending = durationSaving.ids.has(unit.unit_id);
+    const moveDisabled = movingUnit || !revision || edit.dirty || edit.status === "saving" || durationPending;
     return (
       <>
         <div className="col-start-2 row-start-1 flex min-w-0 flex-col border-b border-border">
@@ -986,14 +1012,14 @@ export function ReferenceVideoCanvas({
             <div className="flex items-center">
               <HeaderIconButton
                 label={t("reference_unit_move_earlier")}
-                disabled={movingUnit || selectedIndex <= 0}
+                disabled={moveDisabled || selectedIndex <= 0}
                 onClick={() => moveStep("earlier")}
               >
                 <ChevronUp aria-hidden />
               </HeaderIconButton>
               <HeaderIconButton
                 label={t("reference_unit_move_later")}
-                disabled={movingUnit || selectedIndex < 0 || selectedIndex >= units.length - 1}
+                disabled={moveDisabled || selectedIndex < 0 || selectedIndex >= units.length - 1}
                 onClick={() => moveStep("later")}
               >
                 <ChevronDown aria-hidden />
@@ -1008,12 +1034,12 @@ export function ReferenceVideoCanvas({
               >
                 <ChevronRight aria-hidden />
               </HeaderIconButton>
-              <HeaderIconButton label={t("reference_unit_insert_after")} onClick={() => handleAdd(unit.unit_id)}>
+              <HeaderIconButton label={t("reference_unit_insert_after")} disabled={!revision} onClick={() => handleAdd(unit.unit_id)}>
                 <Plus aria-hidden />
               </HeaderIconButton>
               <HeaderIconButton
                 label={t("reference_unit_remove")}
-                disabled={isUnitRemovalBlocked(unit.unit_id)}
+                disabled={!revision || isUnitRemovalBlocked(unit.unit_id)}
                 onClick={() => openRemoveDialog(unit.unit_id)}
               >
                 <Trash2 aria-hidden />
@@ -1086,7 +1112,7 @@ export function ReferenceVideoCanvas({
                 onChange={edit.setValue}
                 beforePreview={edit.save}
                 dirty={edit.dirty}
-                saving={edit.status === "saving"}
+                saving={edit.status === "saving" || durationPending}
               />
             </TabsContent>
             <TabsContent value="parse">
@@ -1099,7 +1125,7 @@ export function ReferenceVideoCanvas({
             </TabsContent>
           </Tabs>
           </div>
-          <UnsavedChangesBar unit={edit} className="mx-3 mb-3 shrink-0" />
+          <UnsavedChangesBar busy={durationPending} unit={edit} className="mx-3 mb-3 shrink-0" />
         </div>
 
         <div
@@ -1210,7 +1236,7 @@ export function ReferenceVideoCanvas({
               units={units}
               selectedId={selectedUnitId}
               onSelect={selectUnit}
-              onAdd={onAdd}
+              onAdd={revision ? onAdd : undefined}
               onMove={handleMove}
               statusMap={statusMap}
               className="min-w-0 flex-1"
@@ -1236,7 +1262,7 @@ export function ReferenceVideoCanvas({
                 ) : hasScript && units.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
                     <p>{t("reference_canvas_empty")}</p>
-                    <Button onClick={onAdd}>
+                    <Button disabled={!revision} onClick={onAdd}>
                       <Plus aria-hidden data-icon="inline-start" />
                       {t("reference_unit_add_first")}
                     </Button>
@@ -1271,7 +1297,7 @@ export function ReferenceVideoCanvas({
               setListSheetOpen(false);
               selectUnit(id);
             }}
-            onAdd={() => {
+            onAdd={!revision ? undefined : () => {
               setListSheetOpen(false);
               onAdd();
             }}

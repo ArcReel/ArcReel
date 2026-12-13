@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { API } from "@/api";
+import type { RefreshProjectResult } from "./projects-store";
 import { errMsg } from "@/utils/async";
 import type { ReferenceUnitCapabilityMap, ReferenceVideoUnit } from "@/types";
 
 interface AddUnitPayload {
-  base_revision?: number;
+  base_revision: number;
   prompt: string;
   duration_seconds?: number;
   note?: string | null;
@@ -12,7 +13,7 @@ interface AddUnitPayload {
 }
 
 interface PatchUnitPayload {
-  base_revision?: number;
+  base_revision: number;
   prompt?: string;
   duration_seconds?: number;
   note?: string | null;
@@ -30,16 +31,16 @@ interface ReferenceVideoStore {
   loading: boolean;
   error: string | null;
 
-  loadUnits: (projectName: string, episode: number) => Promise<void>;
+  loadUnits: (projectName: string, episode: number) => Promise<RefreshProjectResult>;
   addUnit: (projectName: string, episode: number, payload: AddUnitPayload) => Promise<ReferenceVideoUnit>;
   patchUnit: (
     projectName: string,
     episode: number,
     unitId: string,
     patch: PatchUnitPayload,
-  ) => Promise<ReferenceVideoUnit>;
-  deleteUnit: (projectName: string, episode: number, unitId: string, revision?: number) => Promise<void>;
-  moveUnit: (projectName: string, episode: number, unitId: string, afterUnitId: string | null) => Promise<void>;
+  ) => Promise<{ unit: ReferenceVideoUnit; revision?: number }>;
+  deleteUnit: (projectName: string, episode: number, unitId: string, revision: number) => Promise<RefreshProjectResult>;
+  moveUnit: (projectName: string, episode: number, unitId: string, afterUnitId: string | null, revision: number) => Promise<void>;
   select: (unitId: string | null) => void;
 }
 
@@ -66,30 +67,33 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
     set({ loading: true, error: null });
     try {
       const { units, unit_capabilities, revision } = await API.listReferenceVideoUnits(projectName, episode);
-      if (_loadSeqByKey.get(cacheKey) !== seq) return;
+      if (_loadSeqByKey.get(cacheKey) !== seq) return "cancelled";
       set((s) => ({
         unitsByEpisode: { ...s.unitsByEpisode, [cacheKey]: units },
         revisions: { ...s.revisions, [cacheKey]: revision },
         unitCapabilitiesByEpisode: { ...s.unitCapabilitiesByEpisode, [cacheKey]: unit_capabilities },
         loading: false,
       }));
+      return "success";
     } catch (e) {
-      if (_loadSeqByKey.get(cacheKey) !== seq) return;
+      if (_loadSeqByKey.get(cacheKey) !== seq) return "cancelled";
       set({ loading: false, error: errMsg(e) });
+      return "failed";
     }
   },
 
   addUnit: async (projectName, episode, payload) => {
     const { unit, unit_capability, units, edit_result } = await API.addReferenceVideoUnit(projectName, episode, payload);
-    invalidateInFlightLoads(referenceVideoCacheKey(projectName, episode), set);
+    const key = referenceVideoCacheKey(projectName, episode);
+    if (edit_result && (get().revisions[key] ?? 0) > edit_result.revision) return unit;
+    invalidateInFlightLoads(key, set);
     set((s) => {
-      const key = referenceVideoCacheKey(projectName, episode);
       const list = s.unitsByEpisode[key] ?? [];
       const anchor =
         payload.after_unit_id === undefined ? -1 : list.findIndex((u) => u.unit_id === payload.after_unit_id);
       const next = anchor === -1 ? [unit, ...list] : [...list.slice(0, anchor + 1), unit, ...list.slice(anchor + 1)];
       return {
-        revisions: { ...s.revisions, [key]: edit_result?.revision },
+        revisions: { ...s.revisions, [key]: units ? edit_result?.revision : undefined },
         unitsByEpisode: { ...s.unitsByEpisode, [key]: units ?? next },
         unitCapabilitiesByEpisode: {
           ...s.unitCapabilitiesByEpisode,
@@ -108,12 +112,15 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
       unitId,
       patch,
     );
-    invalidateInFlightLoads(referenceVideoCacheKey(projectName, episode), set);
+    const key = referenceVideoCacheKey(projectName, episode);
+    // 迟到的写回执仍是后续输入的基准，但不能把已读到的较新列表退回旧稿。
+    const receipt = { unit, revision: edit_result?.revision };
+    if (edit_result && (get().revisions[key] ?? 0) > edit_result.revision) return receipt;
+    invalidateInFlightLoads(key, set);
     set((s) => {
-      const key = referenceVideoCacheKey(projectName, episode);
       const list = s.unitsByEpisode[key] ?? [];
       return {
-        revisions: { ...s.revisions, [key]: edit_result?.revision },
+        revisions: { ...s.revisions, [key]: units ? edit_result?.revision : undefined },
         unitsByEpisode: {
           ...s.unitsByEpisode,
           [key]: units ?? list.map((u) => (u.unit_id === unitId ? unit : u)),
@@ -124,27 +131,39 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
         },
       };
     });
-    return unit;
+    return receipt;
   },
 
   deleteUnit: async (projectName, episode, unitId, revision) => {
     await API.deleteReferenceVideoUnit(projectName, episode, unitId, revision);
-    set((s) => ({ selectedUnitId: s.selectedUnitId === unitId ? null : s.selectedUnitId }));
-    await get().loadUnits(projectName, episode);
+    // DELETE 只返回 204。先移除已删除项，其余项保留实读修订，等列表刷新后再一起换版。
+    const key = referenceVideoCacheKey(projectName, episode);
+    set((s) => {
+      const capabilities = { ...s.unitCapabilitiesByEpisode[key] };
+      delete capabilities[unitId];
+      return {
+        selectedUnitId: s.selectedUnitId === unitId ? null : s.selectedUnitId,
+        unitsByEpisode: { ...s.unitsByEpisode, [key]: (s.unitsByEpisode[key] ?? []).filter((u) => u.unit_id !== unitId) },
+        unitCapabilitiesByEpisode: { ...s.unitCapabilitiesByEpisode, [key]: capabilities },
+      };
+    });
+    return get().loadUnits(projectName, episode);
   },
 
-  moveUnit: async (projectName, episode, unitId, afterUnitId) => {
+  moveUnit: async (projectName, episode, unitId, afterUnitId, revision) => {
     const { units, edit_result } = await API.moveReferenceVideoUnit(
       projectName,
       episode,
       unitId,
       afterUnitId,
-      get().revisions[referenceVideoCacheKey(projectName, episode)],
+      revision,
     );
-    invalidateInFlightLoads(referenceVideoCacheKey(projectName, episode), set);
+    const key = referenceVideoCacheKey(projectName, episode);
+    if (edit_result && (get().revisions[key] ?? 0) > edit_result.revision) return;
+    invalidateInFlightLoads(key, set);
     set((s) => ({
-      unitsByEpisode: { ...s.unitsByEpisode, [referenceVideoCacheKey(projectName, episode)]: units },
-      revisions: { ...s.revisions, [referenceVideoCacheKey(projectName, episode)]: edit_result?.revision },
+      unitsByEpisode: { ...s.unitsByEpisode, [key]: units },
+      revisions: { ...s.revisions, [key]: edit_result?.revision },
     }));
   },
 

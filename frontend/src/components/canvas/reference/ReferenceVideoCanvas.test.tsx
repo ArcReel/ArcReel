@@ -151,7 +151,7 @@ describe("ReferenceVideoCanvas", () => {
   beforeEach(() => {
     vi.mocked(useActiveResourceIds).mockImplementation(mockHolder.realActiveResourceIds);
     vi.mocked(useLatestTasksByResource).mockImplementation(mockHolder.realLatestTasksByResource);
-    useReferenceVideoStore.setState({ unitsByEpisode: {}, selectedUnitId: null, loading: false, error: null });
+    useReferenceVideoStore.setState({ revisions: {}, unitsByEpisode: {}, selectedUnitId: null, loading: false, error: null });
     useProjectsStore.setState({ currentProjectName: "proj", currentProjectData: STUB_PROJECT, currentScripts: {} });
     seedTaskState({
       tasks: [],
@@ -159,6 +159,7 @@ describe("ReferenceVideoCanvas", () => {
       optimisticMarks: new Map(),
     });
     useAppStore.setState({ toast: null });
+    vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
     vi.spyOn(API, "precheckReferenceVideoDuration").mockResolvedValue({
       needs_confirmation: false,
       script_duration: 3,
@@ -240,11 +241,11 @@ describe("ReferenceVideoCanvas", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "有未保存的修改" })).getByRole("button", { name: "放弃修改" }));
 
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("proj", 1, "E1U1", 3));
-    expect(discard).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
   });
 
   it("does not remove a unit that became busy after the confirmation opened", async () => {
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} });
     const deleteSpy = vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValue(undefined);
     render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
     fireEvent.click(await screen.findByRole("button", { name: /^(Remove unit|移除单元)$/ }));
@@ -273,7 +274,7 @@ describe("ReferenceVideoCanvas", () => {
     }
 
     it("移除请求失败时正文修改原样保留", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: UNITS, unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: UNITS, unit_capabilities: {} });
       const deleteSpy = vi.spyOn(API, "deleteReferenceVideoUnit").mockRejectedValue(new Error("网络中断"));
 
       fireEvent.click(within(await editThenConfirmRemoval()).getByRole("button", { name: "放弃修改" }));
@@ -284,7 +285,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("询问未保存修改期间单元变为占用：提示占用，不移除，修改保留", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: UNITS, unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: UNITS, unit_capabilities: {} });
       const deleteSpy = vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValue(undefined);
       const leaveDialog = await editThenConfirmRemoval();
 
@@ -321,7 +322,7 @@ describe("ReferenceVideoCanvas", () => {
 
   it("外部删除当前视频单元时保留可见修改，放弃后采用真实状态", async () => {
     const units = [mkUnit("E1U1", "server text"), mkUnit("E1U2", "next unit")];
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units, unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units, unit_capabilities: {} });
     vi.spyOn(API, "patchReferenceVideoUnit").mockRejectedValue(new Error("单元已不存在"));
     render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
     fireEvent.change(await screen.findByRole("combobox"), { target: { value: "unsaved edit" } });
@@ -465,7 +466,7 @@ describe("ReferenceVideoCanvas", () => {
 
   it("saves an edited body as the unit's text, with nothing else in the request", async () => {
     const unit = mkUnit("E1U1", "推门。");
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
     const patchSpy = vi
       .spyOn(API, "patchReferenceVideoUnit")
       .mockResolvedValue({ unit: { ...unit, text: "@[张三] 推门而入。" }, unit_capability: makeReferenceUnitCapability("E1U1") });
@@ -476,8 +477,39 @@ describe("ReferenceVideoCanvas", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /^(Save|保存)$/ }));
     await waitFor(() =>
-      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { prompt: "@[张三] 推门而入。" }),
+      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, prompt: "@[张三] 推门而入。" }),
     );
+  });
+
+  it("保存中改回原文，先到的快照不覆盖回改，再保存只用本次回执的修订", async () => {
+    const unit = mkUnit("E1U1", "原文");
+    const submitted = { ...unit, text: "改稿" };
+    vi.spyOn(API, "listReferenceVideoUnits")
+      .mockResolvedValueOnce({ revision: 3, units: [unit], unit_capabilities: {} })
+      .mockResolvedValueOnce({ revision: 6, units: [submitted], unit_capabilities: {} })
+      .mockResolvedValueOnce({ revision: 7, units: [{ ...unit, text: "外部稿" }], unit_capabilities: {} });
+    const pending = createDeferred<Awaited<ReturnType<typeof API.patchReferenceVideoUnit>>>();
+    const patch = vi.spyOn(API, "patchReferenceVideoUnit")
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error("版本冲突"));
+    render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} freeDuration />);
+    const editor = await screen.findByRole("combobox");
+    fireEvent.change(editor, { target: { value: "改稿" } });
+    expect(screen.getByRole("spinbutton")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.change(editor, { target: { value: "原文" } });
+    const reload = () => useReferenceVideoStore.getState().loadUnits("proj", 1);
+    await act(async () => { await reload(); });
+    await act(async () => { await reload(); });
+    await act(async () => pending.resolve({
+      unit: submitted, units: [submitted], edit_result: { revision: 6 }, unit_capability: makeReferenceUnitCapability("E1U1"),
+    }));
+    expect(editor).toHaveValue("原文");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("版本冲突");
+    expect(patch).toHaveBeenLastCalledWith("proj", 1, "E1U1", { prompt: "原文", base_revision: 6 });
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(editor).toHaveValue("外部稿");
   });
 
   it("图标栏展开的完整列表里也能用键盘排序", async () => {
@@ -538,7 +570,7 @@ describe("ReferenceVideoCanvas", () => {
 
     it("「保存并生成」先保存正文，再为该单元入队", async () => {
       const unit = mkUnit("E1U1", "推门。");
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
       const patchSpy = vi
         .spyOn(API, "patchReferenceVideoUnit")
         .mockResolvedValue({ unit: { ...unit, text: "推门而入。" }, unit_capability: makeReferenceUnitCapability("E1U1") });
@@ -551,13 +583,13 @@ describe("ReferenceVideoCanvas", () => {
       fireEvent.click(screen.getByRole("button", { name: /^(Save and generate|保存并生成)$/ }));
 
       await waitFor(() => expect(genSpy).toHaveBeenCalled());
-      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { prompt: "推门而入。" });
+      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, prompt: "推门而入。" });
       expect(patchSpy.mock.invocationCallOrder[0]).toBeLessThan(genSpy.mock.invocationCallOrder[0]);
     });
 
     it("旁白同样先保存正文再生成", async () => {
       const unit = mkUnit("E1U1", "镜头推进。\n{夜色深沉。}");
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
       useProjectsStore.setState({ currentProjectData: { ...STUB_PROJECT, narration_delivery: "use_tts", episodes: [{ episode: 1, title: "", script_file: "episode_1.json" }] } });
       const save = vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({ unit: { ...unit, text: "镜头推进。\n{天亮了。}" }, unit_capability: makeReferenceUnitCapability("E1U1", { allowed_durations: null }) });
       const generate = vi.spyOn(API, "generateNarrationAudio").mockResolvedValue({ success: true, task_id: "tts-1", deduped: false, message: "queued" });
@@ -566,12 +598,12 @@ describe("ReferenceVideoCanvas", () => {
       fireEvent.click(screen.getAllByRole("button", { name: "保存并生成" }).at(-1)!);
       await waitFor(() => expect(generate).toHaveBeenCalled());
       expect(save.mock.invocationCallOrder[0]).toBeLessThan(generate.mock.invocationCallOrder[0]);
-      expect(save).toHaveBeenCalledWith("proj", 1, "E1U1", { prompt: "镜头推进。\n{天亮了。}" });
+      expect(save).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, prompt: "镜头推进。\n{天亮了。}" });
     });
 
     it("有修改时预览先保存正文", async () => {
       const unit = mkUnit("E1U1", "推门。");
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
       const patch = vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({ unit: { ...unit, text: "推门而入。" }, unit_capability: makeReferenceUnitCapability("E1U1") });
       const preview = vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({ text: "最终提示词", unavailable: null, references: [], warnings: [] });
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
@@ -579,11 +611,11 @@ describe("ReferenceVideoCanvas", () => {
       fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
       expect(await screen.findByText("最终提示词")).toBeInTheDocument();
       expect(patch.mock.invocationCallOrder[0]).toBeLessThan(preview.mock.invocationCallOrder[0]);
-      expect(patch).toHaveBeenCalledWith("proj", 1, "E1U1", { prompt: "推门而入。" });
+      expect(patch).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, prompt: "推门而入。" });
     });
 
     it("正文保存失败时不请求预览", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1", "推门。")], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [mkUnit("E1U1", "推门。")], unit_capabilities: {} });
       vi.spyOn(API, "patchReferenceVideoUnit").mockRejectedValue(new Error("正文写入失败"));
       const preview = vi.spyOn(API, "previewReferenceUnitPrompt");
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
@@ -596,7 +628,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("正文保存失败时不入队，错误留在提示条上", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1", "推门。")], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [mkUnit("E1U1", "推门。")], unit_capabilities: {} });
       vi.spyOn(API, "patchReferenceVideoUnit").mockRejectedValue(new Error("磁盘已满"));
       const genSpy = vi.spyOn(API, "generateReferenceVideoUnit");
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
@@ -670,7 +702,7 @@ describe("ReferenceVideoCanvas", () => {
 
   it("renders the unit duration dropdown from the server's per-unit tiers and patches on change", async () => {
     vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({
-      units: [mkUnit("E1U1")],
+      revision: 3, units: [mkUnit("E1U1")],
       unit_capabilities: { E1U1: makeReferenceUnitCapability("E1U1", { allowed_durations: [3, 8] }) },
     });
     const patchSpy = vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({
@@ -681,13 +713,13 @@ describe("ReferenceVideoCanvas", () => {
     expect(await openDurationOptions()).toEqual([3, 8]);
     await userEvent.click(screen.getByRole("option", { name: /^8/ }));
     await waitFor(() =>
-      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { duration_seconds: 8 }),
+      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, duration_seconds: 8 }),
     );
   });
 
   it("commits a free-form duration once after editing instead of patching intermediate digits", async () => {
     const unit = mkUnit("E1U1");
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
     const patchSpy = vi
       .spyOn(API, "patchReferenceVideoUnit")
       .mockResolvedValue({ unit: { ...unit, duration_seconds: 120 }, unit_capability: makeReferenceUnitCapability("E1U1") });
@@ -703,7 +735,7 @@ describe("ReferenceVideoCanvas", () => {
     fireEvent.blur(input);
 
     await waitFor(() =>
-      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { duration_seconds: 120 }),
+      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, duration_seconds: 120 }),
     );
     expect(patchSpy).toHaveBeenCalledTimes(1);
   });
@@ -728,7 +760,7 @@ describe("ReferenceVideoCanvas", () => {
 
   it("时长失焦提交在途时切换单元，等提交落定后直接切换，不询问也不重复提交", async () => {
     const units = [mkUnit("E1U1"), mkUnit("E1U2")];
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units, unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units, unit_capabilities: {} });
     let accept: () => void = () => {};
     const patchSpy = vi.spyOn(API, "patchReferenceVideoUnit").mockImplementation(
       () =>
@@ -769,7 +801,7 @@ describe("ReferenceVideoCanvas", () => {
 
   it("lets an explicit same-value duration confirm a duration-only replan marker", async () => {
     const unit = { ...mkUnit("E1U1"), needs_replan: true };
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [unit], unit_capabilities: {} });
     const patchSpy = vi
       .spyOn(API, "patchReferenceVideoUnit")
       .mockResolvedValue({ unit: { ...unit, needs_replan: false }, unit_capability: makeReferenceUnitCapability("E1U1") });
@@ -781,13 +813,13 @@ describe("ReferenceVideoCanvas", () => {
     fireEvent.blur(input);
 
     await waitFor(() =>
-      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { duration_seconds: 3 }),
+      expect(patchSpy).toHaveBeenCalledWith("proj", 1, "E1U1", { base_revision: 3, duration_seconds: 3 }),
     );
   });
 
   it("refreshes cost estimates after a duration patch succeeds", async () => {
     vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({
-      units: [mkUnit("E1U1")],
+      revision: 3, units: [mkUnit("E1U1")],
       unit_capabilities: { E1U1: makeReferenceUnitCapability("E1U1") },
     });
     vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({
@@ -987,7 +1019,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("有未保存修改时只在提交新增时询问，取消新增保留修改", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1")], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [mkUnit("E1U1")], unit_capabilities: {} });
       const addSpy = vi.spyOn(API, "addReferenceVideoUnit").mockResolvedValue({
         unit: mkUnit("E1U2", addUnitContract.insert_after.prompt),
         unit_capability: makeReferenceUnitCapability("E1U2"),
@@ -1019,7 +1051,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("waits for an in-flight creation before leaving the canvas", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [], unit_capabilities: {} });
       const created = {
         unit: mkUnit("E1U1", addUnitContract.append.prompt),
         unit_capability: makeReferenceUnitCapability("E1U1"),
@@ -1050,7 +1082,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("新增失败时保留对话框与已填写的正文，并提示原因", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [], unit_capabilities: {} });
       vi.spyOn(API, "addReferenceVideoUnit").mockRejectedValue(new Error("混用了台词写法"));
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} hasScript />);
 
@@ -1065,7 +1097,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("取消对话框不发新增请求，再次打开时正文清空", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [], unit_capabilities: {} });
       const addSpy = vi.spyOn(API, "addReferenceVideoUnit");
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} hasScript />);
 
@@ -2553,7 +2585,7 @@ describe("ReferenceVideoCanvas", () => {
     it("编辑单元有未保存修改时，部分完成重试先保存再入队，保存失败不发起付费重试", async () => {
       const pendingUnit: ReferenceVideoUnit = { ...mkUnit("E1U2", "旧失败正文"), pending_authoring: true };
       vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({
-        units: [mkUnit("E1U1", "已完成单元"), pendingUnit],
+        revision: 3, units: [mkUnit("E1U1", "已完成单元"), pendingUnit],
         unit_capabilities: {},
       });
       const partialTask = makeTask({

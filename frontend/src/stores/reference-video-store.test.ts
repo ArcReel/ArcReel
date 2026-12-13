@@ -31,6 +31,7 @@ function mkUnit(
 describe("reference-video-store", () => {
   beforeEach(() => {
     useReferenceVideoStore.setState({
+      revisions: {},
       unitsByEpisode: {},
       unitCapabilitiesByEpisode: {},
       selectedUnitId: null,
@@ -66,16 +67,19 @@ describe("reference-video-store", () => {
     );
     vi.spyOn(API, "addReferenceVideoUnit").mockResolvedValueOnce({
       unit: mkUnit("E1U9"),
+      units: [mkUnit("E1U9"), mkUnit("E1U1", { text: "并发改稿" })],
+      edit_result: { revision: 5 },
       unit_capability: makeReferenceUnitCapability("E1U9"),
     });
 
     const load = useReferenceVideoStore.getState().loadUnits("proj", 1);
-    await useReferenceVideoStore.getState().addUnit("proj", 1, { prompt: "p" });
+    await useReferenceVideoStore.getState().addUnit("proj", 1, { base_revision: 3, prompt: "p" });
     releases[0]([mkUnit("E1U1")]);
     await load;
 
     const state = useReferenceVideoStore.getState();
-    expect(state.unitsByEpisode["proj::1"].map((u) => u.unit_id)).toEqual(["E1U9"]);
+    expect(state.unitsByEpisode["proj::1"]).toMatchObject([{ unit_id: "E1U9" }, { unit_id: "E1U1", text: "并发改稿" }]);
+    expect(state.revisions["proj::1"]).toBe(5);
     expect(state.loading).toBe(false);
   });
 
