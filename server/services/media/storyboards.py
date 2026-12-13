@@ -10,10 +10,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from lib.artifacts.artifact_activation import (
-    active_artifact_currency_resolver,
-    resolve_artifact_episode,
-)
+from lib.artifacts.artifact_activation import resolve_artifact_episode
 from lib.generation.generation_result import (
     GenerationResultBuilder,
     normalize_requested_ids,
@@ -23,15 +20,10 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_models import resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from server.services.admission.image_references import (
-    active_storyboard_ids,
-    planned_previous_storyboard_ids,
-    reference_image_limit,
-)
 from server.services.admission.storyboard_batch import (
     STORYBOARD_BATCH_OPERATION,
-    plan_storyboard_image_batch,
-    shot_image_limits,
+    EpisodeStoryboardScript,
+    load_storyboard_image_batch_plan,
 )
 from server.services.media.batch_submission import (
     GenerationToolValue,
@@ -131,42 +123,19 @@ async def generate_storyboards(
                 )
                 or 1
             )
-            return project_dir, project_data, script, episode
+            return EpisodeStoryboardScript(project_data, project_dir, script, script_filename, episode)
 
-        project_dir, project_data, script, episode = await run_sync_transaction(load_inputs)
-        image_limit = await reference_image_limit(scope.project_name, project_data, project_dir)
-        model_limits = await shot_image_limits(scope.project_name, project_data, project_dir, script, segment_ids)
-        previous_ids = (
-            planned_previous_storyboard_ids(script, segment_ids) if image_limit[0] is not None or model_limits else []
-        )
-        active_ids = await active_storyboard_ids(
+        loaded = await run_sync_transaction(load_inputs)
+        plan, resolver = await load_storyboard_image_batch_plan(
+            services.projects,
             services.queue,
             project_name=scope.project_name,
-            script_file=script_filename,
-            resource_ids=previous_ids,
+            loaded=loaded,
+            capabilities=services.capabilities,
             user_id=caller.user_id,
+            unit_ids=segment_ids,
+            force=segment_ids is not None,
         )
-
-        def plan_batch():
-            current_script = (
-                services.projects.load_script(scope.project_name, script_filename) if previous_ids else script
-            )
-            resolver = active_artifact_currency_resolver(project_dir, project_data)
-            plan = plan_storyboard_image_batch(
-                project=project_data,
-                script=current_script,
-                script_file=script_filename,
-                episode=episode,
-                resolver=resolver,
-                requested_ids=segment_ids,
-                project_path=project_dir,
-                image_limit=image_limit,
-                model_limits=model_limits,
-                active_ids=active_ids,
-            )
-            return plan, resolver
-
-        plan, resolver = await run_sync_transaction(plan_batch)
         by_id = plan.states
         specs = plan.task_specs(source=caller.source)
 
@@ -183,7 +152,7 @@ async def generate_storyboards(
         if submitted.successes is None or submitted.failures is None:
             return generation_batch_submission_outcome(submitted.batch)
         if specs:
-            recorder = _FailureRecorder(project_dir / "storyboards")
+            recorder = _FailureRecorder(loaded.project_path / "storyboards")
             resource_type = "segment" if plan.id_field == "segment_id" else "scene"
             for br in submitted.failures:
                 recorder.record(br.resource_id, resource_type, br.error or "unknown")

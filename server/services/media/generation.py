@@ -7,8 +7,6 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
-from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ImageBucketCapabilityError
 from lib.edit_timeline.errors import EditTimelineError, edit_timeline_message
 from lib.edit_timeline.service import EditTimelineService
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
@@ -21,9 +19,9 @@ from lib.generation.generation_result import (
     artifact_is_reusable,
 )
 from lib.infra.api_errors import ApiError
+from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import find_episode
 from lib.script.shot_models import shot_project
-from lib.video_runtime.image_resolution import ImageRuntime
 from server.services.admission.asset_sheet_batch import (
     DERIVATIVE_OWNER_SHEET_MISSING,
     AssetBatchEpisodeNotFound,
@@ -32,7 +30,7 @@ from server.services.admission.asset_sheet_batch import (
     load_asset_sheet_batch_plan,
 )
 from server.services.admission.cost_estimation import ImageLane, estimate_image_batch_cost
-from server.services.admission.image_references import i2i_external_image_supply_problem
+from server.services.admission.image_references import image_lane_problem
 from server.services.admission.storyboard_batch import (
     StoryboardBatchEpisodeNotFound,
     StoryboardBatchRouteMismatch,
@@ -173,25 +171,6 @@ def _selection(groups: list[list[str]], redo: set[str] | frozenset[str]) -> dict
     return {"targets": targets, "calls": [{"unit_ids": group} for group in groups]}
 
 
-async def _image_problem(
-    project: dict, model: str | None, lane: ImageLane, services: Services
-) -> GenerationProblem | None:
-    effective = shot_project(project, {"image_model": model})
-    try:
-        await ImageRuntime(services.capabilities).read_bucket(effective, lane)
-    except (ImageBucketCapabilityError, ModelNotInCatalogError) as exc:
-        return GenerationProblem(
-            code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
-        )
-    except ValueError:
-        return GenerationProblem(
-            code="image_default_model_not_set",
-            detail="请选择可用的图片模型",
-            action=GenerationAction.CONFIGURE_PROVIDER,
-        )
-    return await i2i_external_image_supply_problem(effective) if lane == "i2i" else None
-
-
 type ImageCall = tuple[str | None, ImageLane, str, int | None]
 
 
@@ -250,7 +229,9 @@ async def _grids(
                 model = chunk.scenes[0].get("image_model")
                 lane: ImageLane = "i2i" if chunk.reference_count else "t2i"
                 if (model, lane) not in problems:
-                    problems[model, lane] = await _image_problem(loaded.project, model, lane, services)
+                    problems[model, lane] = await image_lane_problem(
+                        shot_project(loaded.project, {"image_model": model}), lane, services.capabilities
+                    )
                 if issue := problems[model, lane]:
                     blocked.extend(BlockedScene(key, issue) for key in chunk.report_ids)
                     continue
@@ -299,13 +280,41 @@ async def _images(
         )
         lanes = {key: "i2i" if plan.units[key].image_to_image else "t2i" for key in plan.target_ids}
         dependencies = plan.dependencies
+        problems = {
+            lane: await image_lane_problem(project, lane, services.capabilities) for lane in set(lanes.values())
+        }
+        # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
+        pending = plan.generating if preview else frozenset()
+        if any(problems.values()) or (dependencies and pending):
+            builder = GenerationResultBuilder.from_preflight(plan.preflight)
+            accepted = []
+            for target in plan.targets:
+                key = target.unit_id
+                issue = problems[lanes[key]]
+                owner = dependencies.get(key)
+                if not issue and owner and (owner in builder.recorded_ids or (owner in pending and key not in pending)):
+                    issue = GenerationProblem(
+                        code=DERIVATIVE_OWNER_SHEET_MISSING,
+                        params={"name": owner.split("/", 1)[-1]},
+                        detail="请先生成基础造型",
+                        action=GenerationAction.GENERATE_DEPENDENCY,
+                    )
+                if issue:
+                    builder.block(key, problem=issue)
+                else:
+                    accepted.append(target)
+            plan = replace(plan, targets=tuple(accepted), preflight=builder.build())
     else:
         assert args.episode_id is not None
-        loaded, plan = await load_storyboard_image_batch_plan(
+        loaded = await run_sync_transaction(
+            load_episode_storyboard_script, services.projects, scope.project_name, args.episode_id
+        )
+        plan, _ = await load_storyboard_image_batch_plan(
             services.projects,
             services.queue,
             project_name=scope.project_name,
-            episode_id=args.episode_id,
+            loaded=loaded,
+            capabilities=services.capabilities,
             user_id=caller.user_id,
             unit_ids=args.unit_ids,
             force=args.force,
@@ -313,33 +322,6 @@ async def _images(
         project = loaded.project
         lanes = dict(plan.lanes)
         dependencies = None
-    models = plan.models if isinstance(plan, StoryboardImageBatchPlan) else {}
-    problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
-    for key in plan.target_ids:
-        group = models.get(key), lanes[key]
-        if group not in problems:
-            problems[group] = await _image_problem(project, *group, services)
-    # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
-    pending = plan.generating if preview else frozenset()
-    if any(problems.values()) or (dependencies and pending):
-        builder = GenerationResultBuilder.from_preflight(plan.preflight)
-        accepted = []
-        for target in plan.targets:
-            key = target.unit_id
-            issue = problems[models.get(key), lanes[key]]
-            owner = dependencies.get(key) if dependencies else None
-            if not issue and owner and (owner in builder.recorded_ids or (owner in pending and key not in pending)):
-                issue = GenerationProblem(
-                    code=DERIVATIVE_OWNER_SHEET_MISSING,
-                    params={"name": owner.split("/", 1)[-1]},
-                    detail="请先生成基础造型",
-                    action=GenerationAction.GENERATE_DEPENDENCY,
-                )
-            if issue:
-                builder.block(key, problem=issue)
-            else:
-                accepted.append(target)
-        plan = replace(plan, targets=tuple(accepted), preflight=builder.build())
     if not preview:
         submitted = await submit_media_generation(
             scope=scope,
@@ -378,7 +360,7 @@ async def _images(
 
     if isinstance(plan, StoryboardImageBatchPlan):
         states = plan.states
-        calls: list[ImageCall] = [(models.get(key), lanes[key], ratio, None) for key in plan.new_task_ids]
+        calls: list[ImageCall] = [(plan.models.get(key), lanes[key], ratio, None) for key in plan.new_task_ids]
         body: dict[str, Any] = {
             **_selection(
                 [[key] for key in plan.new_task_ids],

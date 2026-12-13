@@ -124,14 +124,15 @@ async def test_split_t2i_and_i2i_models_read_their_own_resolutions_in_estimation
     resolver = ConfigResolver(db_factory)
 
     with generation_context.bind_backend_cache():
-        plan = plan_storyboard_image_batch(
+        plan = await plan_storyboard_image_batch(
+            project_name="demo",
             project=project,
             script=script,
             script_file="episode_1.json",
             episode=1,
             resolver=active_artifact_currency_resolver(project_path, project),
             project_path=project_path,
-            image_limit=(None, ""),
+            capabilities=resolver,
         )
         assert plan.lanes == {"E1S01": "t2i", "E1S02": "i2i"}
 
