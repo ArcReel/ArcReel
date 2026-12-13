@@ -11,6 +11,7 @@ from lib.episode.episode_ids import allocate_episode_ids
 from lib.episode.episode_paths import episode_script_relpath, episode_source_path
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
+    WHOLE_SOURCE_FILES_KEY,
     SourceOrigin,
     archive_episode_file_path,
     discover_sources,
@@ -20,6 +21,7 @@ from lib.episode.episode_sources import (
     whole_source_files,
 )
 from lib.episode.source_kinds import (
+    DEFAULT_SOURCE_KIND,
     SourceKind,
     entry_source_kind,
     record_episode_kind,
@@ -44,8 +46,13 @@ class EpisodeSourceError(ValueError):
 def register_whole_source_file(project: dict, rel: str, *, source_kind: SourceKind | None = None) -> None:
     if not is_whole_source_file_path(rel):
         raise EpisodeSourceError("source_name_reserved", "文件名无效")
-    if rel not in whole_source_files(project):
-        project.setdefault("whole_source_files", []).append({"source_file": rel, "source_kind": source_kind or "novel"})
+    files = project.setdefault(WHOLE_SOURCE_FILES_KEY, [])
+    for item in files:
+        if isinstance(item, dict) and item.get("source_file") == rel:
+            if source_kind is not None:
+                item["source_kind"] = source_kind
+            return
+    files.append({"source_file": rel, "source_kind": source_kind or DEFAULT_SOURCE_KIND})
 
 
 def _restore_file(path: Path, content: bytes | None) -> None:
