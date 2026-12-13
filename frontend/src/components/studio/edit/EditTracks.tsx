@@ -283,6 +283,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                   selected={selected?.kind === "clip" && selected.id === clip.id}
                   moving={moving}
                   editable={editable}
+                  onActivate={() => session.select({ kind: "clip", id: clip.id })}
                   onBody={begin("move", clip.id)}
                   onTrimIn={begin("trim-in", clip.id)}
                   onTrimOut={begin("trim-out", clip.id)}
@@ -340,6 +341,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                   width={Math.max((end - start) * pps, MIN_BLOCK)}
                   selected={selected?.kind === "bgm" && selected.id === item.id}
                   editable={editable}
+                  onActivate={() => session.select({ kind: "bgm", id: item.id })}
                   onBody={begin("bgm-move", item.id)}
                   onTrimIn={begin("bgm-in", item.id)}
                   onTrimOut={begin("bgm-out", item.id)}
@@ -375,6 +377,7 @@ function Lane({ label, className, children }: { label?: string; className: strin
 
 type Handlers = Pick<HTMLAttributes<HTMLElement>, "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture">;
 
+// 指针在按下时选中，避免拖动结束的 click 再选一次。键盘和辅助技术通过 detail 为 0 的 click 选中。
 function ClipBlock({
   clip,
   left,
@@ -384,6 +387,7 @@ function ClipBlock({
   selected,
   moving,
   editable,
+  onActivate,
   onBody,
   onTrimIn,
   onTrimOut,
@@ -397,6 +401,7 @@ function ClipBlock({
   selected: boolean;
   moving: boolean;
   editable: boolean;
+  onActivate: () => void;
   onBody: (event: PointerEvent<HTMLElement>) => void;
   onTrimIn: (event: PointerEvent<HTMLElement>) => void;
   onTrimOut: (event: PointerEvent<HTMLElement>) => void;
@@ -407,9 +412,9 @@ function ClipBlock({
   const trimmable = editable && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
   const badge = width >= BADGE_MIN_WIDTH ? clip.transition_to_next?.type : undefined;
   return (
-    <div
-      role="button"
-      tabIndex={-1}
+    <button
+      type="button"
+      onClick={(event) => { if (event.detail === 0) onActivate(); }}
       aria-pressed={selected}
       aria-label={t("edit_clip_item", { clip: clip.id, unit: clip.unit_id, duration: formatSeconds(clip.duration), status: t(`edit_clip_status_${clip.status}`) })}
       data-clip-id={clip.id}
@@ -417,7 +422,7 @@ function ClipBlock({
       onPointerDown={onBody}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-xs text-white",
+        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
         problem ? "border-dashed border-warn bg-muted text-foreground" : "border-black/30 bg-unit-clip",
         selected && "ring-2 ring-foreground",
         moving && "z-sticky opacity-80 shadow-overlay",
@@ -464,7 +469,7 @@ function ClipBlock({
           />
         </>
       ) : null}
-    </div>
+    </button>
   );
 }
 
@@ -474,6 +479,7 @@ function BgmBlock({
   width,
   selected,
   editable,
+  onActivate,
   onBody,
   onTrimIn,
   onTrimOut,
@@ -484,6 +490,7 @@ function BgmBlock({
   width: number;
   selected: boolean;
   editable: boolean;
+  onActivate: () => void;
   onBody: (event: PointerEvent<HTMLElement>) => void;
   onTrimIn: (event: PointerEvent<HTMLElement>) => void;
   onTrimOut: (event: PointerEvent<HTMLElement>) => void;
@@ -491,9 +498,9 @@ function BgmBlock({
 }) {
   const { t } = useTranslation("dashboard");
   return (
-    <div
-      role="button"
-      tabIndex={-1}
+    <button
+      type="button"
+      onClick={(event) => { if (event.detail === 0) onActivate(); }}
       aria-pressed={selected}
       aria-label={t("edit_bgm_item", { clip: item.id, name: item.name ?? item.bgm_id })}
       data-bgm-id={item.id}
@@ -513,7 +520,7 @@ function BgmBlock({
           <span aria-hidden onPointerDown={onTrimOut} {...handlers} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
         </>
       ) : null}
-    </div>
+    </button>
   );
 }
 
@@ -537,7 +544,6 @@ function TrackItem({
   return (
     <button
       type="button"
-      tabIndex={-1}
       title={label}
       aria-label={label}
       aria-pressed={selected}
