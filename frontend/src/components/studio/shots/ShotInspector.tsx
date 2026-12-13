@@ -25,6 +25,7 @@ import {
   discardShotDraft,
   editShotDraft,
   isDirty,
+  isShotDraftPending,
   reloadShotDraft,
   saveShotDraft,
   shotDraftKey,
@@ -114,7 +115,7 @@ export function ShotInspector() {
   const outside = isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
   const reference = read.kind === "video_units";
-  const pending = !!draft?.saving || draft?.written !== undefined;
+  const pending = isShotDraftPending(draft);
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot.row;
   const dirty = isDirty(draft);
   const patch = (fields: Shot) => {
@@ -224,7 +225,7 @@ function ShotMedia({ shot, onView }: { shot: ShotFacts; onView: () => void }) {
     <button type="button" onClick={onView} aria-label={t("shots_view", { id: shot.id })}
       className="group relative mb-3 flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       <CrossfadeImage src={API.getFileUrl(location.project, path, fingerprint(path), { width: 640 })} alt="" className="object-contain" fallback={null} />
-      <span className="glass-surface absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs">
+      <span className="glass-media absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs">
         <Expand aria-hidden className="size-3.5" />{t("shots_view_short")}
       </span>
     </button>

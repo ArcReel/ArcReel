@@ -26,7 +26,7 @@ export interface ShotDraft {
   original: Shot;
   patch: Shot;
   saving?: "update" | "split";
-  /** 写入已生效但写后刷新失败：记下写入后的修订，读到该修订后草稿自动撤掉。 */
+  /** 已写入、等待读回的修订。刷新失败时保留，读到后只留下在途新增的修改。 */
   written?: number;
   notice?: string;
   /** 保存被拒后读到的最新修订与该镜现状；镜头已删除时为 null。 */
@@ -57,11 +57,16 @@ export function isDirty(draft: ShotDraft | undefined) {
   return !!draft && Object.keys(draft.patch).length > 0;
 }
 
+/** 写入和读回都完成后，才能继续提交或放行挂起的导航。 */
+export function isShotDraftPending(draft: ShotDraft | undefined) {
+  return !!draft?.saving || draft?.written !== undefined;
+}
+
 /** 首次修改时冻结基准修订与原稿；之后只保留与原稿不同的字段，全部改回时撤掉草稿。 */
 export function editShotDraft(target: ShotTarget, original: Shot, revision: number, patch: Shot) {
   const key = shotDraftKey(target);
   const draft = useShotDrafts.getState().drafts[key] ?? { base: revision, original, patch: {} };
-  const pending = draft.saving || draft.written !== undefined;
+  const pending = isShotDraftPending(draft);
   if (pending && (target.kind !== "video_units" || draft.saving === "split" || patch.text === undefined)) return;
   const next = changedFields(draft.original, { ...draft.patch, ...patch });
   useShotDrafts.getState().put(key, pending || Object.keys(next).length
@@ -91,8 +96,7 @@ export function adoptLatest(target: ShotTarget) {
 async function commit(target: ShotTarget, draft: ShotDraft, operation: ScriptEditOperation): Promise<boolean> {
   const key = shotDraftKey(target);
   const store = useShotDrafts.getState();
-  const existing = store.drafts[key];
-  if (existing?.saving || existing?.written !== undefined) return false;
+  if (isShotDraftPending(store.drafts[key])) return false;
   store.put(key, { ...draft, saving: operation.op === "split" ? "split" : "update", notice: undefined, conflict: undefined });
   try {
     const result = await episodesApi.editScriptBatch(target.project, {

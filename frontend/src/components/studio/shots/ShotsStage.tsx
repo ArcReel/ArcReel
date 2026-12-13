@@ -28,7 +28,7 @@ import {
   type EpisodeScriptRead,
   type ShotFacts,
 } from "./episode-shots";
-import { discardShotDraft, isDirty, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
+import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotFilterControls } from "./ShotFilter";
 import { ShotGrid } from "./ShotGrid";
 import { ShotViewer, useVersions } from "./ShotViewer";
@@ -127,7 +127,8 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
     },
     [location],
   );
-  useLeaveGuard({ dirty: isDirty(draft), saving: !!draft?.saving, save, discard, allowNavigation });
+  // 回执只确认写入。刷新失败时保留挂起的导航，手动重读或后台读到新修订后再检查有无后续输入。
+  useLeaveGuard({ dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
   // 写入后刷新失败的草稿：别处刷新读到写入后的修订时撤掉。
   const revision = read.revision;
   useEffect(() => {
@@ -186,7 +187,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           </p>
         )}
         {shot && (shot.image || shot.video || unselected) && (
-          <Button size="sm" variant="secondary" className="glass-surface absolute top-2 right-2"
+          <Button size="sm" variant="secondary" className="glass-media absolute top-2 right-2"
             aria-label={t("shots_view_short")} title={t("shots_view_short")} onClick={() => updateView({ viewing: true })}>
             <Expand aria-hidden />
           </Button>
@@ -377,7 +378,7 @@ function StripTile({ shot, selected, sortable, thumb, buttonRef, onSelect, onKey
         <span className="truncate px-1.5 py-0.5 font-mono text-xs font-semibold">{shot.id}</span>
       </button>
       {sortable && (
-        <span className="glass-surface absolute top-0.5 right-0.5 rounded-md">
+        <span className="glass-media absolute top-0.5 right-0.5 rounded-md">
           <SortableHandle label={t("shots_reorder", { id: shot.id })} />
         </span>
       )}

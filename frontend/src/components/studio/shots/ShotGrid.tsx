@@ -20,7 +20,7 @@ import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio } from "../studio-context";
 import { useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
-import { isDirty, shotDraftKey, useShotDrafts } from "./shot-draft";
+import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
 import { ShotFilterControls } from "./ShotFilter";
 
@@ -158,7 +158,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
   const unsavedKey = useShotDrafts((s) =>
     chosen.filter((id) => {
       const draft = s.drafts[shotDraftKey({ project: location.project, episode, id })];
-      return isDirty(draft) || draft?.saving || draft?.written !== undefined;
+      return isDirty(draft) || isShotDraftPending(draft);
     }).join("\n"));
   const unsaved = useMemo(() => (unsavedKey ? unsavedKey.split("\n") : []), [unsavedKey]);
   const picked = useMemo(() => chosen.filter((id) => !unsaved.includes(id)), [chosen, unsaved]);

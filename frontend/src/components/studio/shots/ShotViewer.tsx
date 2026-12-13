@@ -168,9 +168,9 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
             ) : (
               <Pane><Zoomable src={urlA} view={zoom} onView={setZoom} /></Pane>
             )}
-            <Button size="icon" variant="secondary" className="glass-surface absolute top-1/2 left-2 -translate-y-1/2"
+            <Button size="icon" variant="secondary" className="glass-media absolute top-1/2 left-2 -translate-y-1/2"
               aria-label={t("studio_glass_dock_prev")} disabled={index <= 0} onClick={() => flip(-1)}><ChevronLeft aria-hidden /></Button>
-            <Button size="icon" variant="secondary" className="glass-surface absolute top-1/2 right-2 -translate-y-1/2"
+            <Button size="icon" variant="secondary" className="glass-media absolute top-1/2 right-2 -translate-y-1/2"
               aria-label={t("studio_glass_dock_next")} disabled={index < 0 || index >= read.shots.length - 1} onClick={() => flip(1)}><ChevronRight aria-hidden /></Button>
           </div>
           <p className="shrink-0 text-xs text-muted-foreground">{t(media === "video" ? "shots_viewer_video_hint" : "shots_viewer_hint")}</p>
@@ -240,7 +240,7 @@ function Pane({ tag, children }: { tag?: string; children: ReactNode }) {
   return (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
       {children}
-      {tag && <span className="glass-surface absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">{tag}</span>}
+      {tag && <span className="glass-media absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">{tag}</span>}
     </div>
   );
 }
@@ -296,8 +296,8 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
           <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
         </div>
         <span aria-hidden className="pointer-events-none absolute inset-y-0 left-(--split) w-0.5 bg-primary" />
-        <span className="glass-surface absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">A</span>
-        <span className="glass-surface absolute top-2 right-2 rounded px-1.5 text-xs font-semibold">B</span>
+        <span className="glass-media absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">A</span>
+        <span className="glass-media absolute top-2 right-2 rounded px-1.5 text-xs font-semibold">B</span>
       </div>
       <input type="range" min={0} max={100} value={split} aria-label={t("shots_viewer_split")}
         onChange={(event) => setSplit(Number(event.target.value))} className="m-2 shrink-0" />
