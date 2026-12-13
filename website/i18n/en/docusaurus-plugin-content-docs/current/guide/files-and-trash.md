@@ -60,7 +60,7 @@ A restored episode keeps its ID and source text and appears at the end of the pl
 
 ### Assets and derivatives {#assets}
 
-Open the menu in the asset details and choose **Delete**. The sheet, reference image, reference audio, version history, and the derivatives under the asset become one deletion record. Deleting a single derivative of a character records only that derivative.
+Open the menu in the asset details and choose **Delete**. The sheet, reference image, reference audio, version history, and all of the character’s looks form one deletion record. Deleting a single look records only that look.
 
 When you restore an asset:
 

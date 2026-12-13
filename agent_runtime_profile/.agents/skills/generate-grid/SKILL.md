@@ -5,7 +5,7 @@ description: 查询多宫格能力与联合图清单、生成或重绘宫格联�
 
 # 生成与管理宫格分镜图
 
-为 `generation_mode="storyboard"` 的旁白/解说或剧情演绎项目生成链式过渡帧多宫格联合图，按 `segment_break` 自动分组并切分落格为各分镜的起始分镜图（广告/短片项目不开放宫格装配）。
+为使用分镜图生视频的旁白或剧情项目批量生成宫格联合图。广告项目不支持宫格。
 
 ## 两段式流程（禁止自动切分）
 
@@ -14,7 +14,7 @@ description: 查询多宫格能力与联合图清单、生成或重绘宫格联�
 
 ## 前置条件与能力查询
 
-- 项目须为 `storyboard` 的旁白/解说或剧情演绎项目（多宫格是批量出图方式，无需开启项目开关）。
+- 按章节切分点（`segment_break`）和镜头的图像模型安排分组。沿用项目设置的镜头与单独指定模型的镜头分开生成。
 - 提交前调用 `mcp__arcreel__get_model_capabilities({"media_type": "grid", "episode": 1, "script": "episode_1.json"})` 与 `{"media_type": "image"}`，核对 `large_grid_allowed`、`max_cell_count`、`image.i2i.max_reference_images` 与各分组 `reference_inputs`；超限时减少该组出场资产、拆分组或换用上限更高的模型。
 
 ## 工具调用

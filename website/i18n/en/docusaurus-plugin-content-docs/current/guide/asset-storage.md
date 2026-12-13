@@ -45,7 +45,7 @@ When an image is already [saved to object storage](#remote-image-storage), no re
 
 ## Select an Existing Image from an Asset Library {#select-from-asset-library}
 
-Choose **Select from provider asset library** from the more-actions menu in the project asset details or on a derivative in the character details to view the name, type, and availability of the assets in each account, and select an image that is already in the library to use as this asset image or derivative image. Selecting does not require object storage.
+Choose **Select from provider asset library** from the more-actions menu in the project asset details or on a derivative in the character details to view the name, type, and availability of the assets in each account, and select an image that is already in the library to use as the sheet for this asset or character look. Selecting does not require object storage.
 
 - Only image assets whose status is **Available** can be selected. ArcReel queries the asset from the provider, retrieves the original image from the access URL the provider returns, and saves it as a new version in the same way as an uploaded image: the new version appears in the version history, can be previewed and edited, and you can switch back to earlier versions.
 - The new version is automatically linked to the selected asset with an **Available** link that records the asset library account's site, region, and project. Earlier versions do not inherit this link.
