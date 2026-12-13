@@ -40,10 +40,9 @@ def _admission_codes(out: ToolOutcome[Any]) -> dict[str, list[str]]:
 
 
 async def test_video_batch_submits_free_targets_while_reporting_occupied_targets(
-    idle_fake_ctx: ToolHarness, concurrent_session_factory
+    fake_ctx: ToolHarness, concurrent_session_factory
 ) -> None:
     """只在当前用户内去重，输入冲突不阻止其他目标。"""
-    fake_ctx = idle_fake_ctx
     fake_ctx.pm.script_payload["segments"] = [
         {"segment_id": "E1S01", "novel_text": "第一段旁白。", "video_prompt": "第一镜"},
         {"segment_id": "E1S02", "novel_text": "第二段旁白。", "video_prompt": "第二镜"},
@@ -113,17 +112,16 @@ def _enqueue_reference_video_as_web(fake_ctx: ToolHarness) -> Any:
     )
 
 
-async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_error(idle_fake_ctx, monkeypatch):
-    ctx = idle_fake_ctx
-    use_reference_route(ctx)
-    ctx.pm.script_payload = reference_video_script()
+async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_error(fake_ctx, monkeypatch):
+    use_reference_route(fake_ctx)
+    fake_ctx.pm.script_payload = reference_video_script()
     use_reference_projection(monkeypatch, fake_reference_projection(slot_for=lambda *_: SimpleNamespace(seconds=8)))
     async with session_mcp_client(
-        project_name=ctx.project_name, data_root=ctx.data_root, services_factory=lambda _: ctx.services
+        project_name=fake_ctx.project_name, data_root=fake_ctx.data_root, services_factory=lambda _: fake_ctx.services
     ) as session:
         request = {"scope": "single", "action": "video", "episode_id": 1, "unit_ids": ["E1U1"]}
         quote = await session.call_tool("estimate_generation", request)
-        assert not (ctx.project_path / "reference_videos").exists()
+        assert not (fake_ctx.project_path / "reference_videos").exists()
         assert quote.structured_content["targets"] == []
         assert quote.structured_content["skipped"][0]["request_duration_seconds"] == 8
         confirmed = await session.call_tool(
@@ -137,10 +135,9 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
 
 
 async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queued(
-    idle_fake_ctx: ToolHarness, monkeypatch: pytest.MonkeyPatch
+    fake_ctx: ToolHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Agent 先入队同一单元：Web 路由随后的入队落在同一个任务上，只产生一个任务。"""
-    fake_ctx = idle_fake_ctx
     use_reference_projection(monkeypatch, fake_reference_projection())
     use_reference_route(fake_ctx)
     fake_ctx.pm.script_payload = reference_video_script()
