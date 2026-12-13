@@ -176,6 +176,10 @@ Backends and Agent engines report usage for individual requests. The 1.0 usage v
 
 Each episode can have multiple named timelines. In 1.0, edits require the latest revision of the target timeline. After initial assembly, the timeline owns clip order and duration. Each clip follows the video version currently selected for its shot. Preview and export share the same schedule. See [ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-independent-timeline-revisions.md) and [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md).
 
+Within a project, `GET /edit-timelines/{id}` and `get_timeline(view="detail")` accept `revision` to read a historical snapshot. Both `POST /edit-timelines/{id}/edit` and `edit_timeline` accept `base_revision`, `summary`, and `operations`. To restore a snapshot, send the current cut’s `base_revision` and the target `revision` to `POST /edit-timelines/{id}/restore` or `restore_timeline_revision`.
+
+The service checks the base revision under a lock for that timeline. A stale base rejects the entire batch even if the edits affect different clips. HTTP returns 409 with `revision_conflict`, `latest_revision`, and the latest `summary` in `diagnostic`. The web app keeps the draft for review. The Agent reads the latest cut and plans the edits again. Each timeline keeps its latest 200 revisions, plus imported history, revisions used as restore sources, and revisions referenced by queued or running renders.
+
 `lib/final_cut/` renders final videos with the bundled FFmpeg. `lib/jianying_draft/` builds editable Jianying drafts. Both run in the local rendering lane, and artifact currency depends on the timeline revision and material versions used. See [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) and [Jianying Draft Export](../guide/jianying-export.md).
 
 The Agent can use `inspect_images` and `inspect_video_units` to review selected material versions. Video contact sheets and machine-detected signals support review.

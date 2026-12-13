@@ -201,6 +201,8 @@ If generation fails, expand the error and task details. When a finished video ca
 
 After the videos are generated, switch to the **Edit** view at the top of the episode page. An episode's final form is defined by its edit timeline: let the Agent make a cut, or create an edit timeline from the script and then ask the Agent to adjust it in the chat. Every script layout uses the same entry points.
 
+Select a video clip, adjust the **original audio** slider on the right, and click **Save**. If the Agent saves the same timeline first, the page keeps your draft and shows the latest revision number and volume. Check the changes, click **Reviewed, keep draft**, then click **Save**. To use the latest volume instead, click **Discard changes**.
+
 Click **Render** at the top of the edit view and select **Final cut** in the "Render · <edit timeline name>" dialog. An up-to-date final cut can be downloaded directly. When there is no final cut yet, or it is behind the edit timeline, start a render; the dialog shows its progress, and you can download the result when it finishes.
 
 The dialog also selects the final cut version; each combination is a separate final cut:

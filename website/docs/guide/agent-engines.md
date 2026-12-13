@@ -68,7 +68,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
-升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。新建、改名、恢复修订和删除时间线分别用 `create_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
 在「设置 → MCP 服务」中可以统一登记、启停第三方 MCP 服务，一次配置即可被所有内嵌智能体引擎共享：
 
