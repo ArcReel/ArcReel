@@ -233,6 +233,23 @@ def build_video_speech_basis(
     )
 
 
+def with_staged_reference_audio(request: ArtifactBasis, staged: ArtifactBasis) -> ArtifactBasis:
+    """只用实发音频更新原稿。逐图绑定等约束排除的角色沿用原稿冻结的摘要。"""
+    inputs = request.to_evidence_dict()["inputs"]
+    sent = staged.to_evidence_dict()["inputs"]
+    if not isinstance(inputs, Mapping) or not isinstance(sent, Mapping):
+        raise TypeError("speech basis inputs must be objects")
+    digests = {
+        voice["speaker"]: voice["reference_audio_digest"]
+        for voice in sent.get("voices", ())
+        if voice["reference_audio_digest"] is not None
+    }
+    for voice in inputs.get("voices", ()):
+        if voice["speaker"] in digests:
+            voice["reference_audio_digest"] = digests[voice["speaker"]]
+    return ArtifactBasis.build(request.kind, kind_version=request.kind_version, inputs=inputs)
+
+
 def speech_preparation_gaps(preparation: SpeechPreparation) -> tuple[InputGap, ...]:
     """发声准入的问题按缺口记：问题码指向单位，逐项去重。"""
 
@@ -477,4 +494,5 @@ __all__ = [
     "project_character_voice_evidence",
     "project_subtitle_utterances",
     "speech_preparation_gaps",
+    "with_staged_reference_audio",
 ]

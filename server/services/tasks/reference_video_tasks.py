@@ -81,7 +81,7 @@ from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
 from lib.script.script_models import ReferenceResource, is_pending_authoring
 from lib.speech.character_voice import character_voice_binding
-from lib.speech.speech_artifact_provenance import build_video_duration_basis
+from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
@@ -579,16 +579,6 @@ async def execute_reference_video_task(
                 )
             )
             staged_audio = dict(zip(audio_names, staged_audio_paths, strict=True))
-            if staged_audio and character_voice_binding(project) == "reference_audio":
-                # 原稿保留计划时长和完整引用，实发角色的音频只认暂存字节。
-                request_speech = await asyncio.to_thread(
-                    freeze_video_speech_facts,
-                    artifact_speech_preparation,
-                    characters=project.get("characters"),
-                    include_voice_styles=False,
-                    reference_audio_paths=audio_paths | staged_audio,
-                )
-                request_components = replace(request_components, speech=request_speech.basis)
             artifact_speech = await asyncio.to_thread(
                 freeze_video_speech_facts,
                 artifact_speech_preparation,
@@ -596,6 +586,11 @@ async def execute_reference_video_task(
                 include_voice_styles=not voice_settings.is_silent,
                 reference_audio_paths=staged_audio,
             )
+            if staged_audio and character_voice_binding(project) == "reference_audio":
+                request_components = replace(
+                    request_components,
+                    speech=with_staged_reference_audio(request_components.speech, artifact_speech.basis),
+                )
             artifact_video_basis = compose_video_artifact_basis(
                 visual=artifact_visual_basis,
                 speech=artifact_speech.basis,

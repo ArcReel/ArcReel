@@ -213,26 +213,23 @@ def _setup_real_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, regi
     return pm, proj_dir
 
 
-def _seed_voice_characters(proj_dir: Path, *, include_lisi: bool = True) -> None:
+def _seed_voice_characters(proj_dir: Path) -> None:
     def _add_voices(project: dict) -> None:
         project["characters"]["张三"]["voice_style"] = "低沉沙哑的男声"
         project["characters"]["张三"]["reference_audio"] = "characters/refs_audio/张三.wav"
-        if include_lisi:
-            project["characters"]["李四"] = {
-                "description": "x",
-                "character_sheet": "characters/李四.png",
-                "voice_style": "清亮少女音",
-                "reference_audio": "characters/refs_audio/李四.mp3",
-            }
+        project["characters"]["李四"] = {
+            "description": "x",
+            "character_sheet": "characters/李四.png",
+            "voice_style": "清亮少女音",
+            "reference_audio": "characters/refs_audio/李四.mp3",
+        }
 
     mutate_project_json(proj_dir, _add_voices)
-    if include_lisi:
-        register_asset_sheet(proj_dir, "character", "李四", "characters/李四.png")
+    register_asset_sheet(proj_dir, "character", "李四", "characters/李四.png")
     refs_audio = proj_dir / "characters" / "refs_audio"
     refs_audio.mkdir(parents=True, exist_ok=True)
     (refs_audio / "张三.wav").write_bytes(b"RIFF")
-    if include_lisi:
-        (refs_audio / "李四.mp3").write_bytes(b"ID3")
+    (refs_audio / "李四.mp3").write_bytes(b"ID3")
 
 
 @pytest.mark.parametrize("queued", [True, False], ids=["queued", "direct"])
@@ -252,7 +249,10 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         @property
         def video_capabilities(self):
             return VideoCapabilities(
-                max_reference_images=9, reference_audio_mode=ReferenceAudioMode.DIRECT, max_reference_audio_count=3
+                max_reference_images=9,
+                reference_audio_mode=ReferenceAudioMode.DIRECT,
+                max_reference_audio_count=3,
+                reference_audio_per_image=True,
             )
 
         async def generate(self, request):
@@ -260,6 +260,8 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
             if queued:
                 (audio,) = request.reference_audio_files
                 assert await asyncio.to_thread(audio.read_bytes) == b"voice B"
+                assert request.reference_audio_targets == [0]
+                await asyncio.to_thread(pm.install_character_reference_audio, "demo", "李四", offscreen, b"ID3")
                 # 已受理 B，恢复 A 不得复用。返回前换回 B，让产物仍能选中。
                 with pytest.raises(ActiveTaskRequestConflict):
                     await submit()
@@ -301,7 +303,8 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
     if queued:
         queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
         use_generation_queue(monkeypatch, queue)
-        _seed_voice_characters(proj_dir, include_lisi=False)
+        _seed_voice_characters(proj_dir)
+        offscreen = "characters/refs_audio/李四.mp3"
         source = proj_dir / "characters/refs_audio/张三.wav"
         mutate_project_json(
             proj_dir,
@@ -310,7 +313,8 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
             ),
         )
         mutate_script_json(
-            proj_dir, lambda s: s["video_units"][0].update(text="@[张三] 走进 @[酒馆]。\n@[张三]：{我请。}")
+            proj_dir,
+            lambda s: s["video_units"][0].update(text="@[张三] 走进 @[酒馆]。\n@[李四]：{谁请？}\n@[张三]：{我请。}"),
         )
         _wire_context(
             monkeypatch,
@@ -319,12 +323,15 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
             supported_durations=(4, 8, 12),
             voice_consistency="native",
             max_reference_audio_count=3,
+            reference_audio_per_image=True,
         )
 
         stage = rvt.stage_provider_media
 
         def reupload_during_staging(*args, **kwargs):
             source.write_bytes(b"voice B")
+            # 李四只说话，逐图模式不发其音频，暂存期间删除不应阻止提交。
+            pm.clear_character_reference_audio("demo", "李四")
             staged = stage(*args, **kwargs)
             source.write_bytes(b"voice A")
             return staged
