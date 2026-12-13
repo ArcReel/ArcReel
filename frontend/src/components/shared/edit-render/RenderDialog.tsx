@@ -126,6 +126,13 @@ export function RenderDialog({
   );
 }
 
+function sameDownload(selected: RenderArtifactView, current: RenderArtifactView, revision?: number) {
+  if (!revision) return selected === current; // 旧工作台的下载地址不校验文件版号。
+  return selected.artifact_path === current.artifact_path && selected.version === current.version &&
+    selected.status === current.status &&
+    (!("revision" in selected) || ("revision" in current && selected.revision === current.revision));
+}
+
 // 附件由浏览器原生接收，错误响应只在隐藏框架中加载，不会替换工作台或另存为附件。
 function downloadExport(url: string, expiresIn: number, onFailure: () => void) {
   const frame = document.createElement("iframe");
@@ -205,34 +212,35 @@ function RenderPanel({
     : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
-  const disabled = !!verificationError || busy || submitting || state.loading || !!state.loadError;
+  const available = !verificationError && !submitting && !state.loading && !state.loadError;
+  const disabled = !available || busy;
   const canDownload = hasFile && !disabled && (!isDraft || draftReady);
 
-  // 取令牌期间切换产物、出现占用或撤回许可时，丢弃过期的下载动作。
-  const downloadTarget = useRef<RenderArtifactView | null>(null);
+  // 面板 key 隔离项目、剪法、修订、格式和渲染配置。刷新后用新快照复核，仍只下载点击时的文件。
+  const downloadTarget = useRef<{ artifact: RenderArtifactView; checkSelection: ExportOptions["checkSelection"] } | null>(null);
   useLayoutEffect(() => {
-    downloadTarget.current = verificationError || submitting || state.loadError ? null : artifact;
+    downloadTarget.current = available && artifact ? { artifact, checkSelection } : null;
     return () => { downloadTarget.current = null; };
-  }, [artifact, verificationError, submitting, state.loadError]);
+  }, [available, artifact, checkSelection]);
 
   const handleDownload = async () => {
-    if (!artifact || !canDownload) return;
+    if (!artifact || artifact.version === null || !canDownload) return;
     setDownloadError(null);
     setDownloading(true);
     try {
       const legacyCut = !revision && kind === "final_cut";
       const token = legacyCut ? null : await API.requestExportToken(projectName, "current");
-      if (checkSelection && !await checkSelection()) return;
-      if (downloadTarget.current !== artifact || artifact.version === null) return;
+      const failed = () => setDownloadError(t("export_file_unavailable"));
+      const current = downloadTarget.current;
+      if (!current || !sameDownload(artifact, current.artifact, revision) ||
+          (current.checkSelection && !await current.checkSelection()) ||
+          downloadTarget.current?.artifact !== current.artifact) return failed();
       if (legacyCut && "download_url" in artifact && artifact.download_url) {
         triggerBrowserDownload(artifact.download_url, `${timelineName}.mp4`);
         return;
       }
       if (!token) return;
       const target = { projectName, timelineId, downloadToken: token.download_token };
-      const failed = () => {
-        if (downloadTarget.current === artifact) setDownloadError(t("export_file_unavailable"));
-      };
       if (kind === "final_cut" && "subtitles" in artifact) {
         const url = API.getFinalCutDownloadUrl({
           ...target, narration: artifact.narration, subtitles: artifact.subtitles, version: artifact.version,

@@ -307,11 +307,11 @@ describe("Studio 导出", () => {
     expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled();
   });
 
-  it("下载旧分镜文件使用文件自身的修订和版本，换版后在导出弹窗提示失败", async () => {
-    vi.mocked(API.getStoryboardExportStatus).mockResolvedValue({
+  it("取令牌时项目刷新仍下载所选旧分镜的修订和版本，换版后在弹窗提示失败", async () => {
+    vi.mocked(API.getStoryboardExportStatus).mockImplementation(async () => ({
       episode: 1, timeline_id: info.id, status: "stale", missing: [], artifact_path: "storyboard.pdf",
       revision: 2, version: 7, rendered_at: null,
-    });
+    }));
     const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
     vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
     await open();
@@ -320,6 +320,9 @@ describe("Studio 导出", () => {
     expect(screen.queryByText("已是最新")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "下载旧文件" }));
     expect(screen.getByRole("button", { name: "导出分镜表 PDF" })).toBeDisabled();
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
+    expect(await screen.findByText(/此文件来自剪辑 v2/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载旧文件" })).toBeDisabled();
     token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
     const frame = await waitFor(() => {
       const frames = document.querySelectorAll("iframe");
@@ -335,6 +338,26 @@ describe("Studio 导出", () => {
     fireEvent.load(frame);
     expect(within(screen.getByRole("dialog")).getByText(/请重新打开导出并核对文件版本/)).toBeInTheDocument();
     expect(frame).not.toBeInTheDocument();
+  });
+
+  it.each(["换版", "被占用"])("取令牌时成片%s，停止下载并提示重新核对版本", async (change) => {
+    vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "current", version: 1 }));
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
+    vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
+    await open();
+    await userEvent.click(await screen.findByRole("button", { name: "下载" }));
+    if (change === "换版") {
+      vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "current", version: 2 }));
+    } else {
+      const running = task("running", { payload: { revision: 1 } });
+      vi.mocked(API.listTasks).mockResolvedValue({ items: [running], total: 1, page: 1, page_size: 1 });
+      vi.spyOn(API, "getTask").mockResolvedValue(running);
+    }
+    act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
+    expect(await screen.findByText(change === "换版" ? "第 2 版" : "正在渲染成片…")).toBeInTheDocument();
+    token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
+    expect(await screen.findByText(/请重新打开导出并核对文件版本/)).toBeInTheDocument();
+    expect(document.querySelector("iframe")).toBeNull();
   });
 
   it("点击后重读到另一修订时不提交旧导出", async () => {
