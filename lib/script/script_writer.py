@@ -93,12 +93,7 @@ class ScriptWriter:
         self.committed_all = False
 
     def _plan(self, rows: list[dict], position: int) -> list[_Gap]:
-        # 末镜被删时退到仍在稿上的最近一镜，原文位置不回退。
-        indices = {row[self.key]: i for i, row in enumerate(rows)}
-        index = next((indices[key] for key in reversed(self.ids) if key in indices), -1)
-        written = set(self.ids)
-        # 没有锚点时从头逐字对齐手稿，只有 position 以后的原文能成为缺口。
-        cursor = position if index >= 0 else 0
+        cursor = 0
         text = self.source.text
         covered: list[tuple[int, int, int]] = []
         fills: list[_Gap] = []
@@ -112,18 +107,16 @@ class ScriptWriter:
                     fills.append(_Gap(start, start + len(excerpt), None, row))
             if position == len(text):
                 continue
-            if row[self.key] in written:
-                # 已写镜头也能手改到断点之后。只认唯一匹配，不能把重复的摘录算到后文。
-                start = text.find(excerpt)
-                if start < 0 or start + len(excerpt) <= position or text.find(excerpt, start + 1) >= 0:
-                    continue
-            elif i > index:
-                start = text.find(excerpt, cursor)
-                if start < 0:
-                    continue
-                cursor = start + len(excerpt)
-            else:
+            start = text.find(excerpt, cursor)
+            if start < 0:
                 continue
+            if position:
+                # 拆镜会分配新镜号。断点前后的所有摘录都从全文定位，只用唯一匹配扣除覆盖。
+                if start + len(excerpt) <= position or text.find(excerpt, start + 1) >= 0:
+                    continue
+            else:
+                # 首次写稿或前文已改时，按稿上顺序逐字对齐。
+                cursor = start + len(excerpt)
             covered.append((start, start + len(excerpt), i))
 
         # 手改后的摘录可能交叠或调序，按原文合并覆盖范围，插入仍以稿上的前一镜为锚点。
