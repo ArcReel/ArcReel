@@ -174,10 +174,7 @@ const TIMELINE: ApiOverrides = {
     status: 200,
     body: { ...finalCut("missing"), download_url: undefined, subtitles: undefined },
   },
-  "GET /api/v1/tasks?project_name=demo&status=running&task_type=render_final_cut": NO_TASKS,
-  "GET /api/v1/tasks?project_name=demo&status=queued&task_type=render_final_cut": NO_TASKS,
-  "GET /api/v1/tasks?project_name=demo&status=running&task_type=render_jianying_draft": NO_TASKS,
-  "GET /api/v1/tasks?project_name=demo&status=queued&task_type=render_jianying_draft": NO_TASKS,
+  [`GET /api/v1/tasks?page_size=1&project_name=demo&resource_id=${TIMELINE_ID}.without_narration.burned_subtitles&task_type=render_final_cut`]: NO_TASKS,
 };
 
 const TTS_TIMELINE: ApiOverrides = {
@@ -191,6 +188,8 @@ const TTS_TIMELINE: ApiOverrides = {
     status: 200,
     body: { ...finalCut("stale", "with_narration"), download_url: undefined, subtitles: undefined },
   },
+  [`GET /api/v1/tasks?page_size=1&project_name=demo&resource_id=${TIMELINE_ID}.with_narration.burned_subtitles&task_type=render_final_cut`]: NO_TASKS,
+  [`GET /api/v1/tasks?page_size=1&project_name=demo&resource_id=${TIMELINE_ID}.jianying_draft.with_narration&task_type=render_jianying_draft`]: NO_TASKS,
 };
 
 
