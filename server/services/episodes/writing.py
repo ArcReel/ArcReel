@@ -123,7 +123,7 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
                     raise
             if writer.buffer.strip() or writer.gaps:
                 return _refused("writing_invalid")
-        return ToolOutcome(value={"written_ids": writer.ids, "generation_id": writer.generation})
+        return ToolOutcome(value={"written_ids": list(dict.fromkeys(writer.ids)), "generation_id": writer.generation})
     except EpisodeSourceError as exc:
         return _source_problem(exc)
     except WritingStopped as exc:
