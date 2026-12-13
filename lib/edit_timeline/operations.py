@@ -383,7 +383,7 @@ class _Batch:
     def _set_subtitle(self, index: int, operation: SetSubtitle) -> None:
         clip = self.clips[self._position(index, operation.clip)]
         unit = self.sources.unit(clip.unit_id)
-        sentences = unit.subtitle_sentences if unit is not None else ()
+        sentences = tuple(line.text for line in unit.subtitle_sentences) if unit is not None else ()
         listing = " / ".join(f"{at}: {sentence}" for at, sentence in enumerate(sentences)) or "（该镜头没有字幕）"
         if operation.index is None:
             matches = [at for at, sentence in enumerate(sentences) if sentence == operation.source]

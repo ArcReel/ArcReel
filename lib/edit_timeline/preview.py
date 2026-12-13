@@ -16,15 +16,15 @@ from lib.bgm.library import resolve_bgm_sources
 from lib.edit_timeline.bgm import bgm_ids
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
 from lib.edit_timeline.sources import selected_snapshot
+from lib.edit_timeline.subtitles import subtitle_bounds, timed_subtitles
 from lib.final_cut.basis import output_profile_for_project, provider_audio_recorded, video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile
 from lib.infra.content_digest import sha256_file
 from lib.jianying_draft.basis import DraftNarration, default_draft_narration, draft_unit_ids, effective_unit_variant
-from lib.jianying_draft.placement import DraftPlacement, UnitCue, UnitMaterial, place_timeline
+from lib.jianying_draft.placement import DraftPlacement, UnitMaterial, place_timeline
 from lib.speech.narration_delivery import USE_TTS
 from lib.speech.speech_artifact_provenance import project_subtitle_utterances
 from lib.speech.speech_composition import admit_script_unit
-from lib.speech.speech_presentation import MechanicalSubtitleTiming
 
 
 class TimelinePreviewMedia(BaseModel):
@@ -80,11 +80,7 @@ def preview_media(
     narration = default_draft_narration(project)
     versions = VersionManager(root)
     content = target.content
-    # 同一镜头的多段分割共用源时间，静图没有天然的源时长。
-    bounds: dict[str, int] = {}
-    for clip in content.clips:
-        if clip.trim:
-            bounds[clip.unit_id] = max(bounds.get(clip.unit_id, 0), clip.trim.out_us)
+    bounds = subtitle_bounds(content)
     units = {}
     for key in draft_unit_ids(content, items):
         video = selected_snapshot(versions, video_resource_type_for(kind), key)
@@ -99,9 +95,7 @@ def preview_media(
         boundary = voice or duration or bounds.get(key)
         cues = ()
         if boundary and admission.mode is not None and not admission.preparation.problems:
-            cues = MechanicalSubtitleTiming().distribute(
-                project_subtitle_utterances(admission.preparation), boundary_microseconds=boundary
-            )
+            cues = timed_subtitles(project_subtitle_utterances(admission.preparation), boundary)
         units[key] = UnitMaterial(
             unit_id=key,
             video_path=picture.get("file", ""),
@@ -112,7 +106,7 @@ def preview_media(
             source_gain=float(bool(info and info.has_audio and provider_audio_recorded(video))),
             narration_path=audio.get("file") if voice else None,
             narration_duration_us=voice,
-            subtitles=tuple(UnitCue(c.start_microseconds, c.duration_microseconds, c.text) for c in cues),
+            subtitles=cues,
         )
     bgm = resolve_bgm_sources(root, project, bgm_ids(content.bgm), lambda path: sha256_file(root / path))
     schedule = place_timeline(content, units, bgm, allow_gaps=True)

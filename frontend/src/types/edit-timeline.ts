@@ -57,7 +57,7 @@ export interface EditClip {
   narration: EditClipNarration | null;
   reason: string | null;
   transition_to_next: EditClipTransition | null;
-  /** 该镜头的全部字幕原句：index 是镜头内第几句，text 是这个片段实际显示的文字。旧替身省略时按无字幕处理。 */
+  /** 当前剪法实际出现的字幕：index 沿用镜头内原序号，text 是这个片段实际显示的文字。旧替身省略时按无字幕处理。 */
   subtitles?: EditSubtitleLine[];
 }
 
@@ -109,7 +109,7 @@ export interface EditSubtitleOverride {
   unit_id: string;
   source: string;
   text: string;
-  /** 台词已改、该位置不再是这句原句时为 false，覆盖不再生效。 */
+  /** 原句已改或被裁掉时为 false，改字仍保留。 */
   active: boolean;
 }
 

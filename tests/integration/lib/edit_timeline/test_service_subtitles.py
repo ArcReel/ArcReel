@@ -112,9 +112,20 @@ async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
     )
     media = await preview.media("demo", timeline_id)
     assert [line[:3] for line in _lines(media) if line[0] == "c5"][-1] == ("c5", 2, "等一下。")
-    await _edit(service, timeline_id, split.revision, {"op": "delete", "clip": "c5"})
     readout = await service.read("demo", timeline_id)
-    assert [(item.clip, item.index) for item in readout.subtitle_overrides] == [("c2", 2)]
+    assert [(line.index, line.text) for line in readout.clips[2].subtitles] == [(1, "船来了。"), (2, "等一下。")]
+    assert [(item.clip, item.active) for item in readout.subtitle_overrides] == [("c2", False), ("c5", True)]
+    # 拉回原切点后，前段重新显示先前裁掉的那句改字。
+    await _edit(
+        service,
+        timeline_id,
+        split.revision,
+        {"op": "delete", "clip": "c5"},
+        {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0, "source_out": 1.5}},
+    )
+    readout = await service.read("demo", timeline_id)
+    assert [(item.clip, item.index, item.active) for item in readout.subtitle_overrides] == [("c2", 2, True)]
+    assert readout.clips[1].subtitles[-1].text == "等一下。"
 
     # 台词变了：第 2 句不再是原句时改字失效，不会套到别的句子上；台词改回后恢复
     _voiceover(pm, "{船来了。等等。}")

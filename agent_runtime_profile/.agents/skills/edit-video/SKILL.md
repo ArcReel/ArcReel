@@ -80,11 +80,11 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 
 字幕只是显示错字、断句或用词要调整时，用 `set_subtitle` 改这条时间线上一句字幕的显示文字，不改台词、不重新配音。台词本身要改时走 `patch_episode_script`，配音随之按需重合成。
 
-1. 用 `mcp__arcreel__get_timeline({"view": "detail", ...})` 读当前修订，在 `clips[]` 里找到要改的片段；它的 `subtitles[]` 逐句列出 `index`（镜头内第几句，从 0 起）、`source`（原句）和 `text`（当前显示文字）。不要按时间、切点或字幕出现次序推算。
+1. 用 `mcp__arcreel__get_timeline({"view": "detail", ...})` 读当前修订，在 `clips[]` 里找到要改的片段；它的 `subtitles[]` 只列当前剪法中实际出现的字幕。直接取每句的 `index`（镜头内第几句，从 0 起）、`source`（原句）和 `text`（当前显示文字）。裁切后仍沿用镜头内的序号，例如只剩第三句时也用 `index: 2`。
 2. 在 `edit_timeline` 里提交 `{"op": "set_subtitle", "clip": "<片段 ID>", "index": <index>, "source": "<原句>", "text": "<新文字>"}`；`text: null` 恢复原句。只改这一个片段上的这一句：同一镜头里重复的句子、同一镜头在其他片段里的复用都不受影响。
-3. 原句在镜头里只出现一次时可省略 `index`；重复时省略会返回 `operation_invalid`（`field: "index"`，`allowed` 列出各句序号），按它补上 `index` 重提。原句对不上（台词已改）同样被拒，重读 detail 后再定位。
+3. 原句在镜头里只出现一次时可省略 `index`；重复时省略会返回 `operation_invalid`（`field: "index"`，`allowed` 列出各句序号），对照当前片段的 `subtitles[]` 补上 `index` 重提。原句对不上（台词已改）同样被拒，重读 detail 后再定位。
 
-分割出的后半段沿用前段的改字；删除片段时它的改字一并移除。台词改动使该句不再是原句时，读回 `subtitle_overrides[].active` 为 false，该改字不再生效。
+分割出的后半段沿用前段的改字；删除片段时它的改字一并移除。原句变动或被裁掉时，`subtitle_overrides[].active` 为 false。恢复原句和显示区间后，改字重新生效。
 
 ## 配 BGM
 

@@ -208,16 +208,9 @@ class EditTimelineContent(_Frozen):
             raise ValueError("subtitle overrides must be unique per clip and sentence index")
         return self
 
-    def subtitle_text(self, clip_id: str, index: int, source: str) -> str:
-        """片段上第 index 句字幕实际显示的文字；该位置已不是改字时的原句时显示原句。"""
-        return next(
-            (
-                item.text
-                for item in self.subtitle_overrides
-                if item.clip == clip_id and item.index == index and item.source == source
-            ),
-            source,
-        )
+    def subtitle_index(self) -> dict[tuple[str, int, str], str]:
+        """按本次投影建立索引，原句变更时不命中。索引不随修订存储或复制。"""
+        return {(item.clip, item.index, item.source): item.text for item in self.subtitle_overrides}
 
     @model_validator(mode="after")
     def _one_narration_carrier_per_unit(self) -> EditTimelineContent:
