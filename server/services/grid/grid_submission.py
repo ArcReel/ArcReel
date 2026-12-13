@@ -20,7 +20,7 @@
 import asyncio
 import weakref
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,7 @@ from typing import Any
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.backends.image_errors import ImageCapabilityError
+from lib.config.resolver import ConfigResolver
 from lib.generation.batch_admission import batch_admission_withheld_problem
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import (
@@ -58,6 +59,7 @@ from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by
 from server.services.admission.image_references import (
     check_grid_image_limit,
     i2i_external_image_supply_problem,
+    image_lane_problem,
     limit_problem,
     reference_image_limit,
 )
@@ -285,6 +287,7 @@ async def plan_grid_submission(
     section: GridSubmissionSection,
     missing_only: bool = False,
     partial: bool = False,
+    capabilities: ConfigResolver | None = None,
     active_grid_tasks: ActiveGridTaskProbe,
     large_grid_gate: Callable[[dict[str, Any]], Awaitable[bool]] = resolve_large_grid_allowed,
 ) -> GridSubmissionPlan:
@@ -317,10 +320,13 @@ async def plan_grid_submission(
         if model not in settings:
             effective = shot_project(project, item)
             settings[model] = _ImageSettings(
-                await reference_image_limit(project_path.name, effective, project_path),
-                await i2i_external_image_supply_problem(effective),
-                await large_grid_gate(effective),
-                await resolve_large_grid_allowed(effective, bucket="i2i"),
+                limit=await reference_image_limit(project_path.name, effective, project_path),
+                large_t2i=await large_grid_gate(effective),
+                large_i2i=await resolve_large_grid_allowed(effective, bucket="i2i"),
+                t2i_problem=await image_lane_problem(effective, "t2i", capabilities) if capabilities else None,
+                i2i_problem=await image_lane_problem(effective, "i2i", capabilities)
+                if capabilities
+                else await i2i_external_image_supply_problem(effective),
             )
 
     def episode_records() -> list[GridGeneration]:
@@ -449,9 +455,10 @@ def grid_artifact_path(grid_id: str) -> str:
 @dataclass(frozen=True, slots=True)
 class _ImageSettings:
     limit: tuple[int | None, str]
-    external_problem: GenerationProblem | None
     large_t2i: bool
     large_i2i: bool
+    t2i_problem: GenerationProblem | None
+    i2i_problem: GenerationProblem | None
 
 
 def grid_ready_for_review(grid: GridGeneration, resolver: ArtifactCurrencyResolver) -> bool:
@@ -502,7 +509,7 @@ class _Planner:
         self._chunks: list[GridChunkPlan] = []
         self._skipped: list[GenerationTargetState] = []
         self._blocked: list[BlockedScene] = []
-        self._admission_items: list[dict[str, Any]] = []
+        self._admission_items: dict[str, dict[str, Any]] = {}
 
     def _id(self, item: Mapping[str, Any]) -> str:
         return str(item.get(self._id_field))
@@ -567,10 +574,7 @@ class _Planner:
                     ids = tuple(self._id(item) for item in chunk)
                     self._append(index, chunk, layout, ids, GridChunkAction.UNSPLIT, grid)
             for model, members in by_model.items():
-                settings = self._settings[model]
-                for chunk, layout in self._chunks_of(members, settings):
-                    ids = tuple(self._id(item) for item in chunk)
-                    self._add_chunk(index, chunk, layout, ids, missing_only=missing_only)
+                self._plan_members(index, members, self._settings[model], missing_only=missing_only)
         withheld: list[BlockedScene] = []
         holding = [b.scene_id for b in self._blocked if b.problem.code != "image_reference_images_exceeded"]
         if holding and not partial:
@@ -593,11 +597,56 @@ class _Planner:
             skipped=tuple(self._skipped),
             blocked=tuple(self._blocked),
             withheld=tuple(withheld),
-            admission_items=tuple(self._admission_items),
+            admission_items=tuple(self._admission_items.values()),
             storyboard_paths=self._storyboard_paths,
             abandoned_grid_ids=self._abandoned,
             section=self._section,
         )
+
+    def _plan_members(
+        self, index: int, members: list[dict[str, Any]], settings: _ImageSettings, *, missing_only: bool
+    ) -> None:
+        # 客户端只提交估算放行的镜头。去掉整块也会移动后续 25 镜的边界，改变通道和参考图上限。
+        # 保留跳过和受阻的结论，只重排仍需生成的镜头。每轮要么结束，要么严格缩小选区。
+        while members:
+            start = len(self._chunks)
+            for chunk, layout in self._chunks_of(members, settings):
+                ids = tuple(self._id(item) for item in chunk)
+                self._add_chunk(index, chunk, layout, ids, missing_only=missing_only)
+            planned = self._chunks[start:]
+            # 初排的大块可能覆盖上次拆出的多个在途任务。此时先剔除输入受阻的块，再用新边界判断
+            # 是否同组；没有部分重叠时直接保留已匹配的在途任务，避免把它们也重新拆散。
+            overlap = {
+                c.scene_ids: active
+                for c in planned
+                if c.action is GridChunkAction.GENERATE and (active := self._overlapping_grids(c))
+            }
+            settled = [c for c in planned if not c.submits]
+            if not (overlap and settled):
+                for i, current in enumerate(planned):
+                    if grid_ids := overlap.get(current.scene_ids):
+                        planned[i] = self._conflict(current, grid_ids)
+                self._chunks[start:] = planned
+                settled = [c for c in planned if c.action is not GridChunkAction.GENERATE]
+            if not settled or len(settled) == len(planned):
+                break
+            self._chunks[start:] = settled
+            excluded = {key for c in settled for key in c.scene_ids}
+            members = [item for item in members if self._id(item) not in excluded]
+
+    def _overlapping_grids(self, chunk: GridChunkPlan) -> list[str]:
+        members = set(chunk.scene_ids)
+        return [record.id for record in self._in_flight if not members.isdisjoint(record.scene_ids)]
+
+    def _conflict(self, chunk: GridChunkPlan, grid_ids: list[str]) -> GridChunkPlan:
+        problem = GenerationProblem(
+            code=GenerationProblemCode.ACTIVE_TASK_CONFLICT,
+            detail=f"宫格 {grid_ids} 正在生成，与本张宫格覆盖的分镜部分重叠；等它完成后再提交",
+            action=GenerationAction.WAIT_FOR_TASK,
+            params={"grid_ids": grid_ids},
+        )
+        self._blocked.extend(BlockedScene.from_state(self._targets[key], problem) for key in chunk.report_ids)
+        return replace(chunk, action=GridChunkAction.BLOCKED)
 
     def _chunks_of(self, members: list[dict[str, Any]], settings: _ImageSettings):
         # 先试排大图。只有实际携带参考图的联合图才使用图生图分辨率。
@@ -654,27 +703,15 @@ class _Planner:
             self._append(index, chunk, layout, report_ids, GridChunkAction.SKIPPED)
             return
         scene_ids = tuple(self._id(item) for item in chunk)
-        members = set(scene_ids)
         for record in self._in_flight:
             if tuple(record.scene_ids) == scene_ids:
                 self._append(index, chunk, layout, report_ids, GridChunkAction.IN_FLIGHT, record)
                 return
-        conflicting = [record for record in self._in_flight if members & set(record.scene_ids)]
-        if conflicting:
-            grid_ids = [record.id for record in conflicting]
-            problem = GenerationProblem(
-                code=GenerationProblemCode.ACTIVE_TASK_CONFLICT,
-                detail=f"宫格 {grid_ids} 正在生成，与本张宫格覆盖的分镜部分重叠；等它完成后再提交",
-                action=GenerationAction.WAIT_FOR_TASK,
-                params={"grid_ids": grid_ids},
-            )
-            self._block_chunk(index, chunk, layout, report_ids, problem)
-            return
         latest = self._latest.get(scene_ids)
         if missing_only and latest is not None and grid_ready_for_review(latest, self._resolver):
             self._append(index, chunk, layout, report_ids, GridChunkAction.UNSPLIT, latest)
             return
-        self._admission_items.extend(chunk)
+        self._admission_items.update(zip(report_ids, chunk, strict=True))
         admission = admit_storyboard_items(self._catalog, chunk)
         if not admission.admitted:
             for scene_id in report_ids:
@@ -704,8 +741,9 @@ class _Planner:
         except ImageCapabilityError as exc:
             self._block_chunk(index, chunk, layout, report_ids, limit_problem(exc))
             return
-        if count > 0 and settings.external_problem is not None:
-            self._block_chunk(index, chunk, layout, report_ids, settings.external_problem)
+        problem = settings.i2i_problem if count else settings.t2i_problem
+        if problem is not None:
+            self._block_chunk(index, chunk, layout, report_ids, problem)
             return
         self._append(index, chunk, layout, report_ids, GridChunkAction.GENERATE, reference_count=count)
 

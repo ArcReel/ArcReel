@@ -62,7 +62,7 @@ export interface BatchProgress {
   members: {
     unit_id: string;
     status: TaskStatus;
-    task: Pick<TaskItem, "task_id" | "task_type" | "resource_id" | "resource_type" | "script_file">;
+    task: Pick<TaskItem, "task_id" | "task_type" | "resource_id" | "resource_type" | "script_file"> & { origin_window_id?: string };
     target_deleted: boolean;
     failed_units: string[];
     written_count: number;

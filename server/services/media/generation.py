@@ -42,7 +42,6 @@ from server.services.admission.video_quote import VideoQuoteOutcome, VideoQuoteS
 from server.services.assets.asset_sheets import AssetType
 from server.services.grid.grid_operations import submit_grid_plan
 from server.services.grid.grid_submission import (
-    BlockedScene,
     GridChunkAction,
     grid_submission_section,
     plan_grid_submission,
@@ -214,38 +213,26 @@ async def _grids(
             missing_only=not args.force,
             section=section,
             partial=True,
+            capabilities=services.capabilities,
             active_grid_tasks=queue_active_grid_tasks(
                 services.queue, project_name=scope.project_name, script_file=loaded.script_file, user_id=caller.user_id
             ),
         )
+        if not preview:
+            return await submit_grid_plan(plan, scope, caller, services)
         calls: list[ImageCall] = []
         groups = []
-        chunks = []
-        blocked = list(plan.blocked)
         skipped = [{"unit_id": row.unit_id, "reason": "reuse"} for row in plan.skipped]
-        problems = {}
         for chunk in plan.chunks:
             if chunk.action is GridChunkAction.GENERATE:
                 model = chunk.scenes[0].get("image_model")
                 lane: ImageLane = "i2i" if chunk.reference_count else "t2i"
-                if (model, lane) not in problems:
-                    problems[model, lane] = await image_lane_problem(
-                        shot_project(loaded.project, {"image_model": model}), lane, services.capabilities
-                    )
-                if issue := problems[model, lane]:
-                    blocked.extend(BlockedScene.from_state(plan.targets[key], issue) for key in chunk.report_ids)
-                    continue
                 calls.append((model, lane, chunk.layout.grid_aspect_ratio, chunk.reference_count))
                 groups.append(list(chunk.report_ids))
             elif chunk.action in (GridChunkAction.IN_FLIGHT, GridChunkAction.UNSPLIT) and chunk.grid:
                 reason = "generating" if chunk.action is GridChunkAction.IN_FLIGHT else "unsplit"
                 skipped.extend({"unit_id": key, "reason": reason, "grid_id": chunk.grid.id} for key in chunk.report_ids)
-            chunks.append(chunk)
-        if not preview:
-            return await submit_grid_plan(
-                replace(plan, chunks=tuple(chunks), blocked=tuple(blocked)), scope, caller, services
-            )
-        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in blocked)
+        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in plan.blocked)
         return ToolOutcome(
             value={
                 **_selection(groups, plan.redo_ids),

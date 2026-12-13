@@ -27,6 +27,8 @@ from lib.generation.generation_result import (
     GenerationProblem,
     GenerationSelectionMode,
 )
+from lib.project.focus import WindowSource
+from lib.project.project_change_hints import change_origin
 
 
 @pytest.fixture
@@ -113,6 +115,33 @@ async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
     assert terminal.generation_result.requested == ["E1S01", "E1S02"]
     assert terminal.generation_result.succeeded == ["E1S01"]
     assert terminal.generation_result.blocked == ["E1S02"]
+
+
+async def test_reused_grid_keeps_the_window_that_started_the_task(batch_queue: GenerationQueue) -> None:
+    batches = []
+    for window in ("first", "second"):
+        batch_id = await batch_queue.create_generation_batch(
+            project_name="demo", operation="generate_grid", requested=_snapshot("E1S01"), blocked=[], source="webui"
+        )
+        with change_origin(WindowSource(window_id=window)):
+            task = await batch_queue.enqueue_task(
+                project_name="demo",
+                task_type="grid",
+                media_type="image",
+                resource_id="grid-1",
+                batch_id=batch_id,
+                batch_unit_id="E1S01",
+                payload={"scene_ids": ["E1S01"]},
+            )
+        await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+        batches.append(batch_id)
+    assert task["deduped"]
+    await batch_queue.claim_next_task("image")
+    await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "grids/grid-1.png"})
+    for batch_id in batches:
+        batch = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+        assert batch.members[0].task is not None
+        assert batch.members[0].task["origin_window_id"] == "first"
 
 
 async def test_fresh_batch_cleanup_waits_for_a_committing_membership(concurrent_session_factory) -> None:

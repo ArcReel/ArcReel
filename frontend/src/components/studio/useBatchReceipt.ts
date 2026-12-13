@@ -1,8 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useLocation } from "wouter";
 import { enqueueGeneration } from "@/actions/generation";
 import { useAppStore } from "@/stores/app-store";
 import type { FocusTarget, GenerationEstimateRequest, GenerationSubmission } from "@/types";
 import { errMsg } from "@/utils/async";
+import { buildStudioPath, type StudioLocation } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 
 interface ReceiptNotice {
@@ -10,8 +13,19 @@ interface ReceiptNotice {
   target: FocusTarget;
 }
 
+/** 返回地址只取提交时的项目与目标。按钮点击经 wouter 进入当前的离开拦截。 */
+export function useReceiptAction() {
+  const [, navigate] = useLocation();
+  const { t } = useTranslation("dashboard");
+  return (origin: Pick<StudioLocation, "project" | "episode" | "stage" | "selection">) => {
+    const href = buildStudioPath({ ...origin, view: "workbench", session: null, approvalId: null, settingsTab: null });
+    return { label: t("view_location"), onClick: () => navigate(href) };
+  };
+}
+
 /** 回执在原选区提交到 DOM 后才算送达。在此之前换选区或离开，逐项结果转交铃铛，写请求照常完成。 */
 export function useBatchReceipt<T>(project: string, key: string) {
+  const receiptAction = useReceiptAction();
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ key: string; value: T }>();
   if (receipt && receipt.key !== key) setReceipt(undefined);
@@ -31,6 +45,9 @@ export function useBatchReceipt<T>(project: string, key: string) {
   ) => {
     if (busy || receipt || !request.unit_ids?.length) return;
     setBusy(true);
+    const origin = {
+      project, episode: request.episode_id ?? null, stage: request.action === "asset" ? "assets" : "shots",
+    } as const;
     const delivery: { notify?: () => void } = {};
     pending.current = delivery;
     try {
@@ -38,16 +55,19 @@ export function useBatchReceipt<T>(project: string, key: string) {
       const notify = () => {
         const { text, target } = notice(value);
         const app = useAppStore.getState();
-        // 工作区通知只属于当前项目。离开项目后也给出结果，不在另一个项目定位同名对象。
-        if (useStudioStore.getState().project !== project) app.pushToast(`${project} · ${text}`, "info");
-        else app.pushNotification(text, "info", { target, silent: !!document.getElementById("shot-grid-title") });
+        if (useStudioStore.getState().project !== project) {
+          const selection = target.kind === "asset" || target.kind === "shot" ? target : null;
+          app.pushNotification(`${project} · ${text}`, "info", { action: receiptAction({ ...origin, selection }) });
+        } else app.pushNotification(text, "info", { target, silent: !!document.getElementById("shot-grid-title") });
       };
       if (pending.current === delivery) {
         delivery.notify = notify;
         setReceipt({ key, value });
       } else notify();
     } catch (error) {
-      useAppStore.getState().pushToast(errMsg(error), "error");
+      const app = useAppStore.getState();
+      if (pending.current === delivery) app.pushToast(errMsg(error), "error");
+      else app.pushNotification(`${project} · ${errMsg(error)}`, "error", { action: receiptAction({ ...origin, selection: null }) });
     } finally {
       setBusy(false);
     }

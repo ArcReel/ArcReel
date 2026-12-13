@@ -1,5 +1,6 @@
 """Before-images for a project operation, published before each participating write."""
 
+import logging
 import os
 import shutil
 import sqlite3
@@ -17,7 +18,10 @@ HISTORY_DB_FILENAME = "history.sqlite3"
 HISTORY_DB_RELATIVE_PATH = f"versions/{HISTORY_DB_FILENAME}"
 HISTORY_UNDO_RELATIVE_PATH = "versions/.history-undo"
 
+logger = logging.getLogger(__name__)
+
 _OWNER_FILE = "writer.lock"
+_COMMITTED_FILE = "committed"
 _local = threading.local()
 
 
@@ -73,6 +77,7 @@ class ProjectJournal:
         self.db = self.root / HISTORY_DB_RELATIVE_PATH
         self.stage = self.root / HISTORY_UNDO_RELATIVE_PATH
         self.started = False
+        self.externally_committed = False
         self._owner = portalocker.Lock(self.stage / _OWNER_FILE, mode="xb", flags=portalocker.LOCK_EX)
 
     @contextmanager
@@ -153,6 +158,13 @@ class ProjectJournal:
 
     def settle(self, rollback: bool) -> None:
         self._owner.release()
+        if self.externally_committed:
+            # 仍持有项目锁。复用已有文件标记运行库已提交，磁盘满时无需再分配文件。
+            # 先标记再清理，后续恢复只需继续清理，不能把已提交的引用改回去。
+            try:
+                os.replace(self.stage / _OWNER_FILE, self.stage / _COMMITTED_FILE)
+            except OSError:
+                logger.exception("无法标记已提交的项目日志，继续清空撤销记录: %s", self.root.name)
         with self.connection() as db:
             if rollback:
                 for rel, backup in db.execute("SELECT path,backup FROM undo_file ORDER BY rowid DESC"):
@@ -226,7 +238,7 @@ def project_operation(root: Path) -> Generator[None]:
                 + (" OR EXISTS(SELECT 1 FROM undo_media_locator)" if has_media_undo else "")
             )
             pending = db.execute(pending_sql).fetchone()[0]
-        journal.settle(bool(pending))
+        journal.settle(bool(pending) and not (journal.stage / _COMMITTED_FILE).is_file())
     projects[journal.root] = journal
     try:
         yield
@@ -236,6 +248,11 @@ def project_operation(root: Path) -> Generator[None]:
         raise
     else:
         if journal.started:
-            journal.settle(False)
+            try:
+                journal.settle(False)
+            except Exception:
+                if not journal.externally_committed:
+                    raise
+                logger.exception("已提交的项目日志待下次清理: %s", journal.root.name)
     finally:
         del projects[journal.root]

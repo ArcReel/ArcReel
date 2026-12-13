@@ -35,6 +35,8 @@ from lib.generation.request_identity import request_input
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
+from lib.project.focus import WindowSource
+from lib.project.project_change_hints import current_origin
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.script.shot_models import image_project, shot_project
@@ -75,7 +77,11 @@ def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
 
 def _media_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     # 剧本别名由队列键归一。未指定的可选参数与显式 null 等价。
-    return {k: v for k, v in (payload or {}).items() if k != "script_file" and v is not None and v != {}}
+    return {
+        k: v
+        for k, v in (payload or {}).items()
+        if k not in {"script_file", "_origin_window_id"} and v is not None and v != {}
+    }
 
 
 class TaskType(StrEnum):
@@ -379,7 +385,10 @@ def _updated_request_payload(
     identity = [model.provider_id, model.model_id, settings, basis]
     if identity == task["_request_identity"]:
         return None
-    return {**task["payload"], "_request_identity": identity}
+    payload = {**task["payload"], "_request_identity": identity}
+    if "_origin_window_id" in task:
+        payload["_origin_window_id"] = task["_origin_window_id"]
+    return payload
 
 
 def load_queued_task_project(
@@ -676,6 +685,12 @@ class GenerationQueue:
                 if task_type in ("video", "storyboard", "tts"):
                     facts.pop("prompt", None)
             return facts
+
+        # 来源只属于最初入队的任务，其他窗口复用时不参与请求比较，也不能改写它。
+        if task_type == "grid" and source == "webui":
+            origin = current_origin("webui")
+            if isinstance(origin, WindowSource) and origin.window_id:
+                payload = {**(payload or {}), "_origin_window_id": origin.window_id}
 
         requested_facts = _request_facts(payload)
 
