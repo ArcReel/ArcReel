@@ -466,10 +466,12 @@ def test_generate_grid_refuses_a_batch_overlapping_another_in_flight_grid(monkey
     assert _list_tasks(queue) == before_tasks
 
 
-def _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory, **extra_patches):
+def _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory, *, image_model=None, **extra_patches):
     script = _narration_script()
     for item in script["segments"]:
         item["characters_in_segment"] = ["小林"]
+        if image_model:
+            item["image_model"] = image_model
     pm, project_path, queue, client = _setup_grid_env(
         monkeypatch,
         tmp_path,
@@ -535,26 +537,35 @@ def test_list_and_get_grid_success_and_sanitize_traceback(monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize(
-    ("episodes", "script_mutator", "expected_status", "expected_detail"),
+    ("episodes", "script_mutator", "expected_status", "expected_error"),
     [
-        ([], None, 400, i18n_message("invalid_script_file", name="「未命名集」的剧本")),
+        ([], None, 400, {"detail": i18n_message("invalid_script_file", name="「未命名集」的剧本")}),
         (
             None,
             lambda s: s["segments"][0].__setitem__("image_prompt", None),
             409,
-            i18n_message("script_prompt_pending", segment_id="第 1 集 · S01"),
+            {"detail": i18n_message("script_prompt_pending", segment_id="第 1 集 · S01")},
         ),
         (
             None,
             lambda s: s["segments"][0].__setitem__("props", ["未登记的道具"]),
             400,
-            i18n_message("reference_asset_unregistered", missing_text="未登记的道具"),
+            {"detail": i18n_message("reference_asset_unregistered", missing_text="未登记的道具")},
+        ),
+        (
+            None,
+            lambda s: s["segments"][1].__setitem__("image_model", "openai/gpt-image-2"),
+            400,
+            {
+                "detail": i18n_message("grid_image_model_mismatch"),
+                "diagnostic": {"code": "grid_image_model_mismatch", "params": {}},
+            },
         ),
     ],
-    ids=["unbound-script", "pending-prompt", "unregistered-prop"],
+    ids=["unbound-script", "pending-prompt", "unregistered-prop", "mixed-models"],
 )
 def test_regenerate_grid_rejections_leave_record_and_queue_unchanged(
-    monkeypatch, tmp_path, bound_db_factory, episodes, script_mutator, expected_status, expected_detail
+    monkeypatch, tmp_path, bound_db_factory, episodes, script_mutator, expected_status, expected_error
 ):
     script = _narration_script()
     if script_mutator is not None:
@@ -575,9 +586,37 @@ def test_regenerate_grid_rejections_leave_record_and_queue_unchanged(
         resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
 
     assert resp.status_code == expected_status, resp.text
-    assert resp.json()["detail"] == expected_detail
+    assert resp.json() == expected_error
     assert _list_tasks(queue) == []
     assert GridManager(project_path).get(grid.id) == grid
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+def test_regenerate_grid_checks_selected_model_references_before_reset(monkeypatch, tmp_path, bound_db_factory, limit):
+    from server.services.admission import image_references
+
+    async def image_limit(_name, project, _path):
+        return (limit, "selected") if project.get("image_provider_i2i") == "openai/gpt-image-2" else (5, "default")
+
+    async def uses_external_url(project):
+        return project.get("image_provider_i2i") == "openai/gpt-image-2"
+
+    monkeypatch.setattr(image_references, "i2i_uses_external_image_url", uses_external_url)
+    _, path, queue, client = _setup_grid_with_character(
+        monkeypatch, tmp_path, bound_db_factory, image_model="openai/gpt-image-2", reference_image_limit=image_limit
+    )
+    grid = _create_grid(path)
+    with client:
+        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+
+    if limit == 0:
+        assert resp.status_code == 400
+        assert "selected" in resp.json()["detail"]
+    else:
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == i18n_message("external_image_supply_unavailable")
+    assert _list_tasks(queue) == []
+    assert GridManager(path).get(grid.id) == grid
 
 
 def test_regenerate_grid_success_and_orphan_replacement(monkeypatch, tmp_path, bound_db_factory):

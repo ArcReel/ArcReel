@@ -48,6 +48,7 @@ from lib.generation.generation_queue import (
     DispatchProviderChanged,
     GenerationQueue,
     get_generation_queue,
+    load_queued_task_project,
     resolve_video_execution_for_queued_task,
 )
 from lib.generation.generation_result import QueuedGenerationError
@@ -386,11 +387,8 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     图片、音频、视频任务只在排队记录缺失（或记录的 provider 已不支持该媒体类型）时调用一次，
     结果写回记录；本地渲染使用固定槽位。
 
-    这是解析链的薄投影：按 media lane（``media_type``）派发到 ``resolve_video_backend`` /
-    ``resolve_image_backend``，取 ``.provider_id``。image 任务按 ``generation_type="t2i"`` 取一个
-    **代表性** provider——worker 认领时拿不到真实任务类型（见 ADR 0015），这点近似不影响
-    生成正确性（执行层会独立精确再解析一次）；``I2I_ONLY_TASK_TYPES``（图片编辑与衍生资产图）是
-    唯一例外（必然 i2i、入队即知），按 i2i 槽精确解析。两种视频生成模式都忽略 enqueue payload 中的旧身份，分镜视频定桶经
+    与入队共用镜头模型投影。认领时尚未装配参考图，图片任务暂按 t2i 槽估算，
+    必然带图的 ``I2I_ONLY_TASK_TYPES`` 按 i2i 槽解析。两种视频生成模式都忽略 enqueue payload 中的旧身份，分镜视频定桶经
     ``video_bucket_for_queued_task`` 与入队派生共用；reference_video 则重读最新
     project/script/unit，以实际可用资产调用公共 request projection。
     这份 provider 投影只服务槽位归属与限流路由，不是执行身份；executor 在开始时按最新状态
@@ -410,7 +408,15 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     try:
         project: dict | None = None
         if project_name:
-            project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+            project = await asyncio.to_thread(
+                load_queued_task_project,
+                get_project_manager(),
+                project_name,
+                task_type=task.get("task_type", ""),
+                script_file=task.get("script_file") or payload.get("script_file"),
+                resource_id=task.get("resource_id"),
+                payload=payload,
+            )
 
         resolver = ConfigResolver(async_session_factory)
         if is_video:

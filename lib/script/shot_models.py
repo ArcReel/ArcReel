@@ -3,7 +3,14 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from lib.infra.api_errors import BadRequestError
 from lib.script.script_editor import resolve_items
+
+
+class GridImageModelMismatch(BadRequestError):
+    def __init__(self) -> None:
+        super().__init__("grid_image_model_mismatch")
+        self.with_diagnostic({"code": self.key, "params": self.params})
 
 
 def shot_project(project: dict[str, Any], item: Mapping[str, Any]) -> dict[str, Any]:
@@ -21,5 +28,5 @@ def image_project(project: dict, script: dict, ids: Sequence[str]) -> dict:
     by_id = {item[key]: item for item in items}
     models = {by_id[unit].get("image_model") for unit in ids}
     if len(models) != 1:
-        raise ValueError("联合图中的镜头使用了不同的图像模型，请重新分组")
+        raise GridImageModelMismatch()
     return shot_project(project, {"image_model": models.pop()})

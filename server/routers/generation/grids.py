@@ -39,6 +39,7 @@ from lib.script.grid.grid_resolution import resolve_large_grid_allowed
 from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, plan_grid_chunks, video_aspect_ratio_of
 from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
+from lib.script.shot_models import image_project
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
@@ -385,6 +386,7 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
             raise BadRequestError("script_item_not_found", id=", ".join(sorted(missing)))
         require_admitted_storyboard_references(project, members)
         _require_grid_prompts_written(members, id_field)
+        project = image_project(project, script, grid.scene_ids)
         image_limit = await reference_image_limit(project_name, project, project_path)
         try:
             ref_count = await asyncio.to_thread(

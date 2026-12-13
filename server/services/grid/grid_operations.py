@@ -816,6 +816,7 @@ async def regenerate_grid(
     from lib.script.grid.layout import grid_aspect_ratio_for, video_aspect_ratio_of
     from lib.script.grid.models import build_grid_task_payload
     from lib.script.grid.prompt_builder import pending_grid_prompt_ids
+    from lib.script.shot_models import image_project
     from lib.script.storyboard_sequence import get_storyboard_items
     from server.services.admission.image_references import (
         check_grid_image_limit,
@@ -884,6 +885,7 @@ async def regenerate_grid(
                 pending_ids = pending_grid_prompt_ids(members, id_field)
                 if pending_ids:
                     raise ApiError("script_prompt_pending", status_code=409, segment_id=", ".join(pending_ids))
+                project = image_project(project, script, grid.scene_ids)
                 image_limit = await reference_image_limit(scope.project_name, project, project_path)
                 try:
                     ref_count = await asyncio.to_thread(
