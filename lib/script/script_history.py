@@ -31,6 +31,7 @@ class WritingProgress:
     written_ids: tuple[str, ...]
     count: int
     redo: bool = False
+    create: bool = False
 
 
 @dataclass
@@ -161,7 +162,8 @@ def apply_history(
             raise HistoryConflict
     for n in reversed(selected):
         row = store.read(n)
-        prior: dict[str, Any] = dict(store.read(n - 1).content)
+        # 从无稿开始的首批只有新增镜头，没有第 0 版快照。
+        prior: dict[str, Any] = {kind: []} if n == 1 and row.writing_base == 0 else dict(store.read(n - 1).content)
         previous = shot_map(prior)
         checkpoint = candidate.get("metadata", {}).get("writing")
         # 仅撤销较早的一批时，后续镜头仍然有效，不应让续写从头开始。

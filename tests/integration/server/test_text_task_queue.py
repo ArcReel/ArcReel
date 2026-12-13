@@ -585,7 +585,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
     script = read()
     assert [row["novel_text"] for row in script["segments"]] == ["手改。", "早晨。", "午后。", "入夜。"]
     assert script["segments"][1]["segment_id"] == morning["segment_id"]
-    assert script_revision(script) == 4  # 空稿、首批、手改、同片的两镜
+    assert script_revision(script) == 3  # 首批、手改、同片的两镜
     edit(op="undo_generation", revision=script_revision(script))
     [manual] = read()["segments"]
     assert manual["novel_text"] == "手改。"

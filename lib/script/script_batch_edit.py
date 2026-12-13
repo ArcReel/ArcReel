@@ -52,6 +52,7 @@ from lib.project.revision_store import RevisionStore, RevisionSummary
 from lib.project.script_entry_cleanup import trash_entries
 from lib.project.script_revision_media import RevisionMedia, prepare_revision_media
 from lib.project.script_store import find_episode, resolve_episode_script_binding
+from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename
 from lib.script.item_ids import item_id_number, raise_item_id_high_water
 from lib.script.patch_operations import HistoryOperation, PatchSplitOperation
 from lib.script.patch_operations import PatchInsertOperation as InsertAfterOperation
@@ -258,12 +259,15 @@ class ScriptBatchEditor:
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
         change = ScriptChange(generation_id=generation_id)
+        # 公开编辑命令只接受正修订号。仅内部写稿可要求从无稿开始，锁内核对文件仍不存在。
+        create_episode = command.episode if writing and writing.create else None
+        base_revision = 0 if create_episode is not None else command.expected_revision
         verdict = load_migration_verdict(self._pm.get_project_path(project_name))
         if verdict is not None:
             return self._failure(
                 script=self._pm.normalize_script_filename(command.script) if command.script is not None else "",
                 episode=command.episode,
-                revision=command.expected_revision,
+                revision=base_revision,
                 code=MIGRATION_FAILURE_CODE,
                 reason=verdict.reason,
                 action=RETRY_MIGRATION_ACTION,
@@ -279,7 +283,7 @@ class ScriptBatchEditor:
             else expected_script_file or episode_script_filename(command.episode or 0)
         )
         episode_number: int | None = command.episode
-        before_revision = command.expected_revision
+        before_revision = base_revision
         affected_ids: list[str] = []
         commit_manifest: Callable[[], None] | None = None
         resolved_project: dict[str, Any] = {}
@@ -290,16 +294,15 @@ class ScriptBatchEditor:
             if command.script is not None:
                 resolved_script = self._pm.normalize_script_filename(command.script)
                 return resolved_script
-            episodes = project.get("episodes")
-            if not isinstance(episodes, list):
-                raise FileNotFoundError(f"episode {command.episode} has no script binding")
-            entry = next(
-                (item for item in episodes if isinstance(item, Mapping) and item.get("episode") == command.episode),
-                None,
-            )
-            if entry is None or not isinstance(entry.get("script_file"), str):
-                raise FileNotFoundError(f"episode {command.episode} has no script binding")
-            bound_script = self._pm.normalize_script_filename(entry["script_file"])
+            entry = find_episode(project, command.episode)
+            if create_episode is not None:
+                if entry is None:
+                    raise EpisodeScriptReboundError(f"episode {create_episode} no longer exists")
+                bound_script = formal_script_filename(self._pm.get_project_path(project_name), project, create_episode)
+            else:
+                if entry is None or not isinstance(entry.get("script_file"), str):
+                    raise FileNotFoundError(f"episode {command.episode} has no script binding")
+                bound_script = self._pm.normalize_script_filename(entry["script_file"])
             if expected_script_file is not None and bound_script != expected_script_file:
                 raise EpisodeScriptReboundError(
                     f"episode script binding changed: {expected_script_file} -> {bound_script}"
@@ -330,9 +333,11 @@ class ScriptBatchEditor:
                 resolve_script_file,
                 on_commit=finalize_manifest,
                 change=change,
+                create_episode=create_episode,
                 emit_change=False,  # 提交后按实际受影响的镜头发布，避免多窗口写入被轮询合并。
             ) as candidate:
-                before_revision = script_revision(candidate)
+                if create_episode is None:
+                    before_revision = script_revision(candidate)
                 episode_value = candidate.get("episode")
                 if command.episode is None and isinstance(episode_value, int) and not isinstance(episode_value, bool):
                     episode_number = episode_value
@@ -376,11 +381,14 @@ class ScriptBatchEditor:
                 id_floor = self._pm.item_id_floor(project, candidate, episode_value)
                 operations: list[ScriptBatchOperation] = []
                 try:
-                    if resolve_episode_script_binding(project, episode_value, resolved_script) is None:
+                    if (
+                        create_episode is None
+                        and resolve_episode_script_binding(project, episode_value, resolved_script) is None
+                    ):
                         raise HistoryConflict
                     if history and history[-1].number != before_revision:
                         raise HistoryConflict
-                    later = changes_since(history, command.expected_revision, before_revision)
+                    later = changes_since(history, base_revision, before_revision)
                     if writing:
                         source = episode_source_snapshot(
                             self._pm.get_project_path(project_name), project, episode_value
@@ -423,7 +431,7 @@ class ScriptBatchEditor:
                                 change,
                                 action=requested.op,
                                 number=requested.revision,
-                                base=command.expected_revision,
+                                base=base_revision,
                             )
                             if requested.op != "restore" and not change.changed_ids:
                                 raise _AbortEdit(
@@ -509,7 +517,7 @@ class ScriptBatchEditor:
                         reason="revision_mismatch",
                         action="refresh_script",
                     )
-                    since = command.expected_revision
+                    since = base_revision
                     if isinstance(command.operations[0], HistoryOperation):
                         since = min(since, command.operations[0].revision)
                     changes = tuple(row for row in history if row.number > since)
@@ -577,8 +585,9 @@ class ScriptBatchEditor:
                     ]
                     removed_ids.update(item_id for item_id in original_ids if item_id not in final_ids)
                     departed.update(dict.fromkeys(removed_ids, original_kind))
-                    for rel in (f"scripts/{resolved_script}", ProjectManager.PROJECT_FILE):
-                        before_files[rel] = (project_dir / rel).read_bytes()
+                    if removed_ids:
+                        for rel in (f"scripts/{resolved_script}", ProjectManager.PROJECT_FILE):
+                            before_files[rel] = (project_dir / rel).read_bytes()
                 except ProjectMigrationError:
                     raise
                 except (ArtifactManifestError, OSError, UnicodeError, ValueError) as exc:
@@ -596,7 +605,7 @@ class ScriptBatchEditor:
             return exc.result
         except FileNotFoundError:
             raise
-        except EpisodeScriptReboundError:
+        except EpisodeScriptReboundError, ForeignFormalScriptError:
             return self._failure(
                 script=resolved_script,
                 episode=episode_number,

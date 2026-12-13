@@ -30,6 +30,7 @@ from lib.script.item_ids import (
     raise_item_id_high_water,
 )
 from lib.script.reference_video.duration_migration import migrate_script_unit_durations
+from lib.script.script_document import build_blank_script
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_history import ScriptChange, record_script_change, script_revision
 from lib.script.script_models import get_generated_assets
@@ -178,7 +179,7 @@ class ProjectScriptStore(ProjectStore):
             new_script_version: 按整份新剧本发号。已有正式文件时保存本次覆盖移除的文件。
             artifact_basis: 生成调用开始前冻结的剧本来源 basis；普通编辑不传，按提交时现值解析。
             expected_revision: 可选的正式剧本内容基线；在剧本锁内不匹配时拒绝写入。
-            project_update: 在项目锁内、写入修订与剧本之前校验或修改项目；仅带集号的剧本可用。
+            project_update: 与剧本、集索引同一写事务内对 project.json 的额外修改；仅带集号的剧本可用。
 
         Returns:
             保存的文件路径
@@ -315,9 +316,6 @@ class ProjectScriptStore(ProjectStore):
         if lock_project:
             with self._project_lock(project_name):
                 prepared_on_commit = prepare_on_commit() if prepare_on_commit is not None else on_commit
-                project = self._read_project_raw_unlocked(project_name) if sync_project else None
-                if project is not None and project_update is not None:
-                    project_update(project)
                 transaction_paths = (output_path, project_file) if sync_project else (output_path,)
                 with formal_write_transaction(*transaction_paths):
                     output = self._write_script_unlocked(
@@ -329,10 +327,13 @@ class ProjectScriptStore(ProjectStore):
                         before=before,
                         emit_change=False,
                     )
-                    if project is not None:
+                    if sync_project:
+                        project = self._read_project_raw_unlocked(project_name)
                         if self._requires_unique_asset_namespace(project):
                             ensure_project_asset_namespace(project)
                         self._apply_episode_sync(project, script, filename)
+                        if project_update is not None:
+                            project_update(project)
                         self._migrate_legacy_resolution_on_save(project)
                         self._touch_metadata(project)
                         if self._requires_unique_asset_namespace(project):
@@ -511,6 +512,7 @@ class ProjectScriptStore(ProjectStore):
         emit_change: bool = True,
         change: ScriptChange | None = None,
         on_commit: Callable[[Path], None] | None = None,
+        create_episode: int | None = None,
     ):
         """统一「脚本锁 → 项目锁」顺序下，解析 episode→script_file 并对剧本做读-改-写。
 
@@ -526,6 +528,7 @@ class ProjectScriptStore(ProjectStore):
         与旧 `locked_script` → sync 路径行为一致（刷新 episodes 元数据与 `updated_at`）。
 
         若加锁前后绑定指向了不同脚本（并发改绑），抛 `EpisodeScriptReboundError` 让调用方重试。
+        指定 `create_episode` 时只允许新建，空稿仅在内存中供首批编辑，提交时没有改前版本。
 
         ``on_commit`` 在脚本与 project 索引写入后、锁释放前执行，供同一领域提交追加 Artifact
         Manifest 等最后一步。提交前逐字快照两份 JSON；脚本、project 或 hook 任一步失败都在同一
@@ -544,13 +547,19 @@ class ProjectScriptStore(ProjectStore):
                 raise EpisodeScriptReboundError(f"episode script binding changed: {norm} -> {cur_norm}")
             script_path = Path(self._safe_subpath(self.get_project_path(project_name) / "scripts", norm))
             project_path = self._get_project_file_path(project_name)
-            script, _migrated = self._read_script_unlocked(project_name, norm)
-            before = copy.deepcopy(script)
+            if create_episode is not None:
+                if script_path.exists():
+                    raise EpisodeScriptReboundError(f"episode script already exists: {norm}")
+                script = build_blank_script(project, create_episode)
+                before = None
+            else:
+                script, _migrated = self._read_script_unlocked(project_name, norm)
+                before = copy.deepcopy(script)
             yield script
             revision_paths = ()
             if change is not None and active_journal(project_path.parent) is None:
-                store = RevisionStore(project_path.parent, "script", str(before["episode"]))
-                revision_paths = store.append_rollback_paths(script_revision(before))
+                store = RevisionStore(project_path.parent, "script", str(script["episode"]))
+                revision_paths = store.append_rollback_paths(script_revision(before) if before is not None else 0)
             with formal_write_transaction(script_path, project_path, *revision_paths):
                 self._write_script_unlocked(
                     project_name,
