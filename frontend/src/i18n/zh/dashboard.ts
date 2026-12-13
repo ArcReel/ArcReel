@@ -91,7 +91,7 @@ export default {
   script_arcreel_agent: "内嵌 Agent",
   script_external_agent: "外部 Agent",
   script_undo: "撤销第 {{number}} 版的改动",
-  script_undo_generation: "撤销整次生成",
+  script_undo_generation: "撤销本次生成",
   script_replace: "用第 {{number}} 版替换整稿",
   script_restore: "恢复第 {{number}} 版",
   script_identical: "两版镜头相同",

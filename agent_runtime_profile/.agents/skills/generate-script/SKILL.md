@@ -6,7 +6,7 @@ user-invocable: false
 
 # 编写正式脚本
 
-用 `mcp__arcreel__get_project_content` 核对集 ID、创作类型与生成模式。写稿无需视频模型。广告的简报就是第 1 集原文。
+用 `mcp__arcreel__get_project_content` 核对集 ID、创作类型与生成方式。写稿无需视频模型。广告的简报就是第 1 集原文。
 
 ## 按本集原文写稿
 
@@ -16,7 +16,7 @@ user-invocable: false
 
 ## 建空稿或局部返工
 
-按[内容与生成模式参考](../video-workflow/references/generation-modes.md) 选择条目结构。
+按[内容与生成方式参考](../video-workflow/references/generation-modes.md) 选择条目结构。
 
 - 本集尚无正式脚本时，用 `mcp__arcreel__manage_episode({"action": "start_blank_script", "episode_id": N})` 创建空稿。已有正式脚本时直接读取。
 - 用 `mcp__arcreel__get_episode_script` 传入 `script` 纯文件名（如 `episode_1.json`），取得当前内容、条目 ID 与 `revision`。

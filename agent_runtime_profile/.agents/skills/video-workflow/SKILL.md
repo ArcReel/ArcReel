@@ -1,6 +1,6 @@
 ---
 name: video-workflow
-description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情演绎、旁白/解说、广告）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。
+description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情、旁白、广告）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。
 ---
 
 # ArcReel 视频工作流
@@ -22,7 +22,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 ## 按需读取参考
 
-- 创作类型 × 生成模式、剧本结构、时长约束与提示词写法：[内容与生成模式参考](references/generation-modes.md)
+- 创作类型 × 生成方式、剧本结构、时长约束与提示词写法：[内容与生成方式参考](references/generation-modes.md)
 - 目标选择语义、逐 ID 分账与四条独立状态轴：[生成结果契约](references/generation-results.md)
 - 编辑项目/分集/源文、全媒体版本回滚、任务排障、回收站、全局库与供应商素材库：[项目数据与运营操作](references/project-operations.md)
 - 商品原图核对与生成引用：[商品保真](references/ad-mode.md)
