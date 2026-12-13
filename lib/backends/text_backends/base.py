@@ -283,6 +283,7 @@ class TextGenerationRequest:
     on_usage: Callable[[RequestTokens], None] | None = field(default=None, repr=False)
     on_progress: Callable[[TextProgress], None] | None = field(default=None, repr=False)
     task_type: str | None = None
+    on_body: Callable[[str], Awaitable[None]] | None = field(default=None, repr=False)
 
 
 @dataclass

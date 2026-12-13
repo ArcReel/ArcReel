@@ -1,6 +1,6 @@
-"""持久化文本任务提交、异常问题映射与批服务上下文表。"""
+"""持久化文本任务提交与异常问题映射。"""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
@@ -9,13 +9,12 @@ from lib.generation.generation_queue import (
     cleanup_fresh_generation_batch,
     text_task_request_facts,
 )
-from lib.generation.generation_queue_client import WorkerOfflineError, enqueue_task_only, wait_for_task
+from lib.generation.generation_queue_client import WorkerOfflineError, enqueue_task_only
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationProblem,
     GenerationSelectionMode,
     enqueue_problem,
-    problem_from_task_failure,
 )
 from server.services.runtime import (
     CallerContext,
@@ -26,7 +25,6 @@ from server.services.runtime import (
 )
 
 TEXT_EPISODE_PLAN = "text_episode_plan"
-TEXT_BATCH_SERVICES: dict[str, tuple[ProjectScope, Services]] = {}
 
 
 def queued_generation_problem(problem: ToolProblem) -> GenerationProblem:
@@ -49,7 +47,6 @@ async def submit_text_task(
     caller: CallerContext,
     services: Services,
     conflict_resource_ids: Sequence[str] = (),
-    result_adapter: Callable[[dict[str, Any]], Any] | None = None,
 ) -> ToolOutcome[Any]:
     """提交一个文本任务。``conflict_resource_ids`` 是与 ``unit_id`` 互斥的其他占用槽：其中有在途任务时一律冲突；
     ``unit_id`` 上的在途任务只在请求事实不同时冲突，相同时并入它。"""
@@ -92,47 +89,28 @@ async def submit_text_task(
         origin_tool_call_id=caller.tool_call_id,
         origin_input_command=caller.input_command,
     )
-    registered_batch = caller.blocks_for_completion
-    if registered_batch:
-        TEXT_BATCH_SERVICES[batch_id] = (scope, services)
     try:
-        try:
-            enqueue = await enqueue_task_only(
-                project_name=scope.project_name,
-                task_type=task_type,
-                media_type="text",
-                resource_id=unit_id,
-                payload=payload,
-                source=caller.source,
-                user_id=caller.user_id,
-                batch_id=batch_id,
-                batch_unit_id=unit_id,
-                queue=services.queue,
-            )
-            await services.queue.mark_generation_batch_submitted(
-                project_name=scope.project_name,
-                batch_id=batch_id,
-                user_id=caller.user_id,
-            )
-            batch = await services.queue.get_generation_batch(
-                project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
-            )
-            if not caller.blocks_for_completion:
-                return ToolOutcome(value=batch)
-            task = await wait_for_task(enqueue["task_id"], queue=services.queue)
-        finally:
-            if registered_batch:
-                TEXT_BATCH_SERVICES.pop(batch_id, None)
-        if task["status"] == "cancelled":
-            problem = problem_from_task_failure(task.get("error_message"), cancelled=True)
-            return ToolOutcome(problem=ToolProblem(**problem.model_dump(mode="json")))
-        if task["status"] == "failed":
-            problem = problem_from_task_failure(task.get("error_message"))
-            return ToolOutcome(problem=ToolProblem(**problem.model_dump(mode="json")))
-        result = task.get("result") or {}
-        if result_adapter is not None:
-            return ToolOutcome(value=result_adapter(result))
-        return ToolOutcome(value=result)
+        await enqueue_task_only(
+            project_name=scope.project_name,
+            task_type=task_type,
+            media_type="text",
+            resource_id=unit_id,
+            payload=payload,
+            source=caller.source,
+            user_id=caller.user_id,
+            batch_id=batch_id,
+            batch_unit_id=unit_id,
+            queue=services.queue,
+        )
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
+            user_id=caller.user_id,
+        )
+        batch = await services.queue.get_generation_batch(
+            project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
+        )
+        return ToolOutcome(value=batch)
     except BaseException as exc:
         await cleanup_fresh_generation_batch(
             services.queue,

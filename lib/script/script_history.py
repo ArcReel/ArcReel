@@ -22,6 +22,17 @@ def shot_map(script: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row[key]: row for row in items if isinstance(row, dict) and isinstance(row.get(key), str)}
 
 
+@dataclass(frozen=True)
+class WritingProgress:
+    """与正式稿同一次提交。镜号由编辑器分配后补入，绝不单独推进。"""
+
+    source_revision: str
+    position: int
+    written_ids: tuple[str, ...]
+    count: int
+    redo: bool = False
+
+
 @dataclass
 class ScriptChange:
     summary: str = "edit"
@@ -30,6 +41,7 @@ class ScriptChange:
     moved_ids: set[str] = field(default_factory=set)
     restored_from: int | None = None
     generation_id: str | None = None
+    writing_base: int | None = None
 
     def conflicts(self, later: list[RevisionInfo]) -> bool:
         touched = set(self.changed_ids) | self.anchors
@@ -84,6 +96,7 @@ def record_script_change(project_dir: Path, before: dict | None, script: dict, c
         moved_ids=sorted(change.moved_ids),
         restored_from=change.restored_from,
         generation_id=change.generation_id,
+        writing_base=change.writing_base,
     )
 
 
@@ -148,7 +161,14 @@ def apply_history(
             raise HistoryConflict
     for n in reversed(selected):
         row = store.read(n)
-        previous = shot_map(dict(store.read(n - 1).content))
+        prior: dict[str, Any] = dict(store.read(n - 1).content)
+        previous = shot_map(prior)
+        checkpoint = candidate.get("metadata", {}).get("writing")
+        if checkpoint and checkpoint["generation_id"] == row.generation_id:
+            if old := prior.get("metadata", {}).get("writing"):
+                candidate["metadata"]["writing"] = old
+            else:
+                candidate["metadata"].pop("writing")
         touched = {str(i) for i in row.changed_ids}
         inverse = ScriptChange(changed_ids=list(touched))
         after = shot_map(dict(row.content))

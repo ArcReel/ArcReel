@@ -27,6 +27,7 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.episode.episode_paths import episode_script_filename, episode_source_relpath
+from lib.episode.episode_source_commands import episode_source_snapshot
 from lib.episode.episode_sources import SourceOrigin, episode_entry, episode_source_origin
 from lib.episode.source_text import normalize_source_text
 from lib.infra.path_safety import try_safe_join
@@ -64,6 +65,7 @@ from lib.script.script_editor import ScriptEditError, new_item_id, patch_field, 
 from lib.script.script_history import (
     HistoryConflict,
     ScriptChange,
+    WritingProgress,
     apply_history,
     changes_since,
     public_history,
@@ -252,6 +254,7 @@ class ScriptBatchEditor:
         command: ScriptBatchEditCommand,
         *,
         generation_id: str | None = None,
+        writing: WritingProgress | None = None,
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
         change = ScriptChange(generation_id=generation_id)
@@ -378,6 +381,39 @@ class ScriptBatchEditor:
                     if history and history[-1].number != before_revision:
                         raise HistoryConflict
                     later = changes_since(history, command.expected_revision, before_revision)
+                    if writing:
+                        source = episode_source_snapshot(
+                            self._pm.get_project_path(project_name), project, episode_value
+                        )
+                        if source.revision != writing.source_revision:
+                            raise _AbortEdit(
+                                self._failure(
+                                    script=resolved_script,
+                                    episode=episode_value,
+                                    revision=before_revision,
+                                    code="episode_source_conflict",
+                                    reason="episode_source_conflict",
+                                    action="refresh_script",
+                                )
+                            )
+                        change.writing_base = before_revision
+                        if writing.written_ids:
+                            checkpoint = candidate.get("metadata", {}).get("writing")
+                            if (
+                                not checkpoint
+                                or checkpoint["generation_id"] != generation_id
+                                or checkpoint["written_ids"] != list(writing.written_ids)
+                            ):
+                                raise HistoryConflict
+                            group_base: int = checkpoint["base"]
+                            change.writing_base = group_base
+                            if not any(
+                                e.number == group_base + 1 and e.generation_id == generation_id for e in history
+                            ):
+                                raise HistoryConflict
+                        later = [entry for entry in later if entry.generation_id != generation_id]
+                        if writing.redo and later:
+                            raise HistoryConflict
                     for index, requested in enumerate(command.operations):
                         if isinstance(requested, HistoryOperation):
                             apply_history(
@@ -452,6 +488,16 @@ class ScriptBatchEditor:
                                 change.changed_ids.append(item_id)
                     if operations:
                         change.summary = operations[0].op if len(operations) == 1 else "batch"
+                    if writing:
+                        # 重做的首批可能同时移除旧稿，断点只记录新增或补写。
+                        candidate.setdefault("metadata", {})["writing"] = {
+                            "generation_id": generation_id,
+                            "base": change.writing_base,
+                            "revision": before_revision + 1,
+                            "source_revision": writing.source_revision,
+                            "position": writing.position,
+                            "written_ids": [*writing.written_ids, *change.changed_ids[-writing.count :]],
+                        }
                     if entry := find_episode(project, episode_number):
                         raise_item_id_high_water(entry, id_floor)
                 except (HistoryConflict, KeyError) as exc:

@@ -142,12 +142,48 @@ async def test_text_mcp_migration_rejection_cleans_only_the_fresh_batch(
     assert batch_count == 1
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
+async def test_concurrent_different_requests_leave_one_batch_and_point_to_the_same_task(
+    tmp_path: Path, concurrent_session_factory
+):
+    ready = asyncio.Barrier(2)
+
+    class RacingQueue(GenerationQueue):
+        async def enqueue_task(self, **kwargs):
+            await asyncio.wait_for(ready.wait(), timeout=5)
+            return await super().enqueue_task(**kwargs)
+
+    projects = ProjectManager(tmp_path / "projects")
+    projects.create_project("book", content_mode="narration")
+    projects.create_project_metadata("book", "Book", "", "narration")
+    _seed_source(projects, "book")
+    queue = RacingQueue(session_factory=concurrent_session_factory, project_manager=projects)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    services = Services(projects, ConfigResolver(concurrent_session_factory), queue)
+    results = await asyncio.gather(
+        *(
+            plan_episodes(
+                ToolRequest(PlanEpisodesRequest(instructions=instruction)),
+                ProjectScope("book", projects.data_root),
+                CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
+                services,
+            )
+            for instruction in ("按章节", "按场景")
+        )
+    )
+    [batch] = [r.value for r in results if r.value]
+    [conflict] = [r.problem for r in results if r.problem]
+    assert conflict.code == "generation_active_task_conflict"
+    assert conflict.params["task_id"] == batch.members[0].task_id
+    async with concurrent_session_factory() as session:
+        assert (await session.scalars(select(GenerationBatch.batch_id))).all() == [batch.batch_id]
+
+
+@pytest.mark.parametrize("source", ["mcp", "session_mcp"])
 @pytest.mark.parametrize("cancel_state", ["fresh", "task", "membership"])
 async def test_text_submission_cancellation_only_cleans_a_fresh_batch(
     tmp_path: Path,
     concurrent_session_factory,
-    source: Literal["mcp", "embedded"],
+    source: Literal["mcp", "session_mcp"],
     cancel_state: str,
 ) -> None:
     reached_cancel_seam = asyncio.Event()
@@ -458,3 +494,93 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
         "configure_default_model",
         {"media_type": "text"},
     )
+
+
+async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual_shot(
+    tmp_path, file_db_factory, monkeypatch
+):
+    from lib.backends.text_backends.streaming import TextDelta, execute_stream
+    from lib.episode.episode_management import create_episode
+    from lib.project import revision_store
+    from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor
+    from lib.script.script_history import script_revision
+    from server.services.episodes.writing import WriteScriptRequest, write_script
+
+    bind_session_factory(monkeypatch, file_db_factory)
+    monkeypatch.setattr(revision_store, "RECENT_LIMIT", 2)
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("book", content_mode="narration")
+    pm.create_project_metadata("book", "Book", "", "narration")
+    create_episode(pm, "book", source_text="早晨。午后。入夜。")
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=pm)
+    services = Services(pm, ConfigResolver(file_db_factory), queue)
+    scope = ProjectScope("book", pm.data_root)
+    first = '{"novel_text":"早晨。","characters_in_segment":[],"image_prompt":"日出","video_prompt":"太阳升起"}'
+    afternoon = first.replace("早晨", "午后")
+    last = first.replace("早晨", "入夜")
+    prompts = []
+
+    async def stream(request):
+        prompts.append(request.prompt)
+        if len(prompts) == 1:
+            yield TextDelta(first, thinking=True)
+            yield TextDelta("<thi")
+            yield TextDelta("nk>" + first + "</think>" + first[:5])
+            yield TextDelta(first[5:])
+            yield TextDelta("\n" + afternoon[:15])
+            raise ConnectionError("stream interrupted")
+        yield TextDelta(afternoon + "\n" + last)
+        yield BackendTextGenerationResult(afternoon + "\n" + last, "local", "stub")
+
+    class Generator:
+        async def generate(self, request, **kwargs):
+            return await execute_stream(request, stream, provider="local", protocol="stub", model="stub")
+
+    async def create(*args, **kwargs):
+        return Generator()
+
+    use_text_generator(monkeypatch, create)
+
+    async def execute(task, **kwargs):
+        return await execute_queued_text_task(task, services=services)
+
+    async def run():
+        worker = await _start_text_worker(queue, execute)
+        try:
+            submitted = await write_script(
+                ToolRequest(WriteScriptRequest(episode_id=1)),
+                scope,
+                CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
+                services,
+            )
+            assert submitted.value, submitted.problem
+            return await wait_for_task(submitted.value.members[0].task_id, 0.01, queue=queue)
+        finally:
+            await worker.stop()
+
+    def read():
+        return pm.load_script("book", "episode_1.json")
+
+    def edit(**op):
+        command = ScriptBatchEditCommand.model_validate(
+            {"episode": 1, "expected_revision": script_revision(read()), "operations": [op]}
+        )
+        assert ScriptBatchEditor(pm).execute("book", command).success
+
+    assert (await run())["status"] == "failed"
+    [morning] = read()["segments"]
+    assert (morning["novel_text"], morning["image_prompt"]) == ("早晨。", "日出")
+    edit(op="insert", item={**morning, "novel_text": "手改。"})
+    assert (await run())["status"] == "succeeded"
+    assert len(prompts) == 2
+    assert "早晨。" not in prompts[1]
+    assert "午后。入夜。" in prompts[1]
+    script = read()
+    assert [row["novel_text"] for row in script["segments"]] == ["手改。", "早晨。", "午后。", "入夜。"]
+    assert script["segments"][1]["segment_id"] == morning["segment_id"]
+    assert script_revision(script) == 4  # 空稿、首批、手改、同片的两镜
+    edit(op="undo_generation", revision=script_revision(script))
+    [manual] = read()["segments"]
+    assert manual["novel_text"] == "手改。"
+    edit(op="update", id=manual["segment_id"], fields={"novel_text": "终稿。"})
+    assert len(revision_store.RevisionStore(pm.get_project_path("book"), "script", "1").history()) == 2

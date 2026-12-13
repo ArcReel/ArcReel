@@ -12,6 +12,29 @@ from server.services.episodes.planning import (
     manage_episode,
     plan_episodes,
 )
+from server.services.episodes.writing import RedoScriptRequest, WriteScriptRequest, write_script
+
+WRITE_SCRIPT = ToolDeclaration(
+    name="write_script",
+    risk=ToolRisk.GENERATE,
+    description="直连文本模型按本集原文逐镜写入正式脚本和视觉提示词。已有稿只补缺，中断后用同一工具续写。返回批次，可查询进度。",
+    request_model=WriteScriptRequest,
+    migration=BLOCKED,
+    domain_key="generation_batch",
+    handler=write_script,
+    long_task=True,
+)
+
+REDO_SCRIPT = ToolDeclaration(
+    name="redo_script",
+    risk=ToolRisk.DESTRUCTIVE,
+    description="重做整集脚本，调用付费文本模型，首镜写成时替换已有镜头。base_revision 取自 get_episode_script。只想续写时使用 write_script。",
+    request_model=RedoScriptRequest,
+    migration=BLOCKED,
+    domain_key="generation_batch",
+    handler=write_script,
+    long_task=True,
+)
 
 
 def _plan_structured(value: PlanEpisodesResult | GenerationBatchReadModel) -> dict[str, Any]:
@@ -52,6 +75,6 @@ MANAGE_EPISODE = ToolDeclaration(
     handler=manage_episode,
 )
 
-EPISODE_PLANNING_TOOLS = (PLAN_EPISODES, MANAGE_EPISODE)
+EPISODE_PLANNING_TOOLS = (PLAN_EPISODES, MANAGE_EPISODE, WRITE_SCRIPT, REDO_SCRIPT)
 
 __all__ = ["EPISODE_PLANNING_TOOLS", "MANAGE_EPISODE", "PLAN_EPISODES"]

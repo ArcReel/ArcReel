@@ -46,6 +46,7 @@ class RevisionSummary(BaseModel, frozen=True):
 class RevisionInfo(RevisionSummary, frozen=True):
     task_ids: frozenset[str] = frozenset()
     generation_start: int | None = None
+    writing_base: int | None = None
 
 
 class Revision(RevisionInfo, frozen=True):
@@ -114,10 +115,14 @@ class RevisionStore:
 
     @staticmethod
     def _expired(entries: Sequence[RevisionInfo], *, reserve: int = 0) -> list[RevisionInfo]:
+        cutoff = max(0, len(entries) + reserve - RECENT_LIMIT)
+        # 窗口内的增量写稿还需要组首的前一版和其后的冲突证据。最后一批离开窗口时一起释放。
+        keep_from = min((e.writing_base for e in entries[cutoff:] if e.writing_base is not None), default=None)
         return [
             item
-            for item in entries[: max(0, len(entries) + reserve - RECENT_LIMIT)]
+            for item in entries[:cutoff]
             if not (item.was_restored or item.migrated or item.task_ids)
+            and (keep_from is None or item.number < keep_from)
         ]
 
     def _publish(self, entries: list[RevisionInfo]) -> None:
@@ -155,6 +160,7 @@ class RevisionStore:
         anchors: Sequence[str | None] = (),
         moved_ids: Sequence[str] = (),
         generation_id: str | None = None,
+        writing_base: int | None = None,
         restored_from: int | None = None,
     ) -> RevisionInfo:
         with self._locked(create=True) as entries:
@@ -169,6 +175,7 @@ class RevisionStore:
             info = RevisionInfo(
                 number=number,
                 generation_start=start,
+                writing_base=writing_base,
                 author=author,
                 summary=summary,
                 changed_ids=tuple(changed_ids),

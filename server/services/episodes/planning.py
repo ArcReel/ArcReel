@@ -284,7 +284,6 @@ async def plan_episodes(
         caller=caller,
         services=services,
         conflict_resource_ids=EPISODE_PLANNING_SLOTS,
-        result_adapter=PlanEpisodesResult.model_validate,
     )
 
 
@@ -307,7 +306,6 @@ async def start_episode_planning(
         caller=caller,
         services=services,
         conflict_resource_ids=EPISODE_PLANNING_SLOTS,
-        result_adapter=PlanEpisodesResult.model_validate,
     )
 
 
