@@ -623,6 +623,9 @@ class TaskRepository(BaseRepository):
         result = await self.session.execute(select(Task).where(Task.task_id == target_task_id))
         running_task = result.scalar_one()
         task_data = _task_to_dict(running_task)
+        # 仅认领者需要比较入队与执行模型，公开载荷和事件仍不包含请求摘要。
+        if isinstance(running_task.payload_json, dict) and "_request_identity" in running_task.payload_json:
+            task_data["_request_identity"] = running_task.payload_json["_request_identity"]
         await self.session.commit()
         return task_data
 
@@ -948,7 +951,26 @@ class TaskRepository(BaseRepository):
         await self.session.execute(update(Task).where(Task.task_id == task_id).values(**values))
         await self.session.commit()
 
-    async def persist_execution_checkpoint(self, task_id: str, checkpoint: dict[str, Any], provider_id: str) -> None:
+    async def update_running_request_identity(self, task_id: str, payload: dict[str, Any]) -> None:
+        """图像与音频在提交前更新去重身份，视频随检查点写入。"""
+        result = await self.session.execute(
+            update(Task)
+            .where(
+                Task.task_id == task_id,
+                Task.media_type.in_(("image", "audio")),
+                Task.status == "running",
+                Task.execution_checkpoint_json.is_(None),
+                Task.provider_job_id.is_(None),
+            )
+            .values(payload_json=payload, updated_at=utc_now())
+        )
+        if rowcount(result) != 1:
+            raise ValueError(f"request identity update rejected for task: {task_id}")
+        await self.session.commit()
+
+    async def persist_execution_checkpoint(
+        self, task_id: str, checkpoint: dict[str, Any], provider_id: str, *, payload: dict[str, Any] | None = None
+    ) -> None:
         """Persist the once-only pre-submit checkpoint and actual provider atomically.
 
         The guarded transition is deliberately narrower than ordinary task metadata updates: only a running
@@ -965,6 +987,7 @@ class TaskRepository(BaseRepository):
                 Task.provider_job_id.is_(None),
             )
             .values(
+                **({"payload_json": payload} if payload is not None else {}),
                 execution_checkpoint_json=checkpoint,
                 provider_id=provider_id,
                 updated_at=utc_now(),

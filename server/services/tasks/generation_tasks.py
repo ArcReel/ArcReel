@@ -54,6 +54,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.generation.generation_queue import (
     DispatchProviderChanged,
+    claimed_media_task,
     ensure_dispatch_provider,
     get_generation_queue,
     without_video_execution_identity,
@@ -1270,6 +1271,7 @@ async def execute_video_task(
                     task_id,
                     checkpoint.to_dict(),
                     checkpoint.provider_id,
+                    project=project,
                 )
                 return checkpoint_version_metadata(checkpoint)
 
@@ -1892,7 +1894,7 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     if executor is None:
         raise ValueError(f"unsupported task_type: {task_type}")
 
-    with project_change_source("worker"):
+    with project_change_source("worker"), claimed_media_task.set(task):
         try:
             if task_type in ("video", "reference_video"):
                 result = await executor(

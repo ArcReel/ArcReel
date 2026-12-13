@@ -26,6 +26,7 @@ from lib.config.resolver import (
     video_bucket_for_generation_mode,
 )
 from lib.db.base import DEFAULT_USER_ID
+from lib.generation.generation_queue import claimed_media_task, get_generation_queue
 from lib.generation.media_generator import MediaGenerator
 from lib.generation.video_request_facts import (
     VideoRequestFacts,
@@ -452,6 +453,14 @@ async def resolve_generation_context(
         video_provider_id=video_result.provider_model.provider_id if video_result else None,
         audio_provider_id=audio_result.provider_model.provider_id if audio_result else None,
     )
+    task = claimed_media_task.get()
+    if task and "_request_identity" in task:
+        # 只消费本次认领的通道。视频等到写入提交检查点再确认模型。
+        lane = {"image": image_result, "audio": audio_result}.get(task["media_type"])
+        if lane is not None:
+            claimed_media_task.set(None)
+            await get_generation_queue().refresh_request_model(task, project, lane.provider_model)
+
     return GenerationContext(
         generator=generator,
         image_lane=image_result,
