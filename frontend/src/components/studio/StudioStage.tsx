@@ -152,6 +152,9 @@ function StageHeader({ title, children }: { title: string; children?: ReactNode 
 
 function NoEpisodeStage() {
   const { t } = useTranslation("dashboard");
+  const project = useStudioProject();
+  // 加载中和即将跳到首集的项目都不应读取整本余段。
+  if (!project || project.episodes.length || project.content_mode === "ad") return null;
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-2xl space-y-4">
