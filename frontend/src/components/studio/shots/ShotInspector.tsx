@@ -154,7 +154,7 @@ export function ShotInspector() {
                 <p className="font-medium">{t("script_current", { number: draft.conflict.revision })}</p>
                 <ShotSummary kind={read.kind} shot={draft.conflict.current ?? undefined} />
                 {reference && draft.conflict.current && (
-                  <p>{t("shots_video_model")} · {String(draft.conflict.current.video_model || t("shots_model_inherit"))}</p>
+                  <p>{t("shots_video_model")} · {draft.conflict.current.video_model || t("shots_model_inherit")}</p>
                 )}
                 {draft.conflict.current && (
                   <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
@@ -284,7 +284,7 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
   const { request, state, tiers } = useShotEstimate(selection);
   const caps = useModelCapabilities({
     projectName: project,
-    videoBackend: typeof shot.row.video_model === "string" ? shot.row.video_model : null,
+    videoBackend: shot.row.video_model ?? null,
     enabled: resource === "video",
   });
   const estimate = state?.status === "ready" ? state.estimate : null;
