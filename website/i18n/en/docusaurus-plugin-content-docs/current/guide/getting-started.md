@@ -139,9 +139,9 @@ In **Script**, open **Episode source**. Choose a file, drop it onto the text are
 
 If the original includes characters, scenes and dialogue, select **Screenplay**. You can change the source type for any episode independently of the project’s creative mode.
 
-#### Ad or Short Video {#source-ad}
+#### Ad {#source-ad}
 
-In an Ad / Short Video project, enter the creative direction and target duration in the project overview. If the video features a product, add it and upload its source images.
+An ad has one episode. Enter the brief and target duration in the wizard. You can leave the brief blank and add it later in **Script → Episode source**. To show a product, add it in **Assets** and upload its original photos.
 
 ### 4.2 Choose a Content Mode {#choose-content-mode}
 
@@ -157,7 +157,7 @@ Work through the process in stages instead of asking it to "generate the entire 
 
 ### 5.1 Content Analysis {#content-analysis}
 
-Tell the Agent the aspect ratio, audience, and target duration. In Narration or Drama projects, confirm the source text and production scope in Script. An ad or short video can start from the creative direction and products in the overview.
+Tell the Agent the aspect ratio, audience, and target duration. In Narration or Drama projects, confirm the source text and production scope in Script. For an ad, check the audience and selling points in the episode source.
 
 ### 5.2 Episodes and Script {#episodes-and-script}
 
@@ -167,7 +167,7 @@ In **Compare**, choose **Locate passage** to select a shot’s excerpt. If the e
 
 If another window or the Agent changed this episode’s source, your input stays in the editor. Review the latest text before saving again. Only the current source is kept.
 
-Choose an episode. Start with a blank script or ask the Agent to edit the existing script. Check shot durations, dialogue and asset references. For an ad or short video, also check product references.
+Choose an episode. Start with a blank script or ask the Agent to edit the existing script. Check shot durations, dialogue and asset references. For an ad, also check product references.
 
 ### 5.3 Character, Scene, and Prop Assets {#character-scene-prop-assets}
 

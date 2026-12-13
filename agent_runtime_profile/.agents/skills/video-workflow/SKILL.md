@@ -1,6 +1,6 @@
 ---
 name: video-workflow
-description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情演绎、旁白/解说、广告/短片）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。
+description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情演绎、旁白/解说、广告）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。
 ---
 
 # ArcReel 视频工作流
@@ -25,18 +25,17 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - 创作类型 × 生成模式、剧本结构、时长约束与提示词写法：[内容与生成模式参考](references/generation-modes.md)
 - 目标选择语义、逐 ID 分账与四条独立状态轴：[生成结果契约](references/generation-results.md)
 - 编辑项目/分集/源文、全媒体版本回滚、任务排障、回收站、全局库与供应商素材库：[项目数据与运营操作](references/project-operations.md)
-- 广告/短片（`content_mode="ad"`）专属输入、脚本编写与商品保真：[广告/短片模式差异](references/ad-mode.md)
+- 商品原图核对与生成引用：[商品保真](references/ad-mode.md)
 
 ## 核对项目
 
 调用 `mcp__arcreel__get_project_content`。按 `episodes[]` 中的播出顺序或标题定位用户指定的集，操作使用该条目的 `episode` 集 ID。读写脚本时由 `script_file` 取纯文件名。迁移失败时先排查失败文件，修复后用 `mcp__arcreel__retry_project_migration` 重试。
 
-## 项目输入与分集（旁白 / 剧情）
+## 项目输入与分集
 
-广告/短片项目跳过本节，直接读[广告/短片模式差异](references/ad-mode.md)。
-
-- **导入或编辑原文**时先读[项目操作](references/project-operations.md)，按本集原文的独立基线写入。新建集、调播出顺序、建空白脚本或删除集用 `mcp__arcreel__manage_episode`。
-- **续切整本**时由文本模型分批处理余段，主 Agent 只读各集结果。
+- **核对或修改本集原文**时先读[项目操作](references/project-operations.md)，按本集原文的独立基线写入。
+- **广告**只有第 1 集。简报就是本集原文，空白时按用户要求补写，勿从口播反推。按 `target_duration` 安排镜头，照常进入下方脚本、资产、分镜和剪辑步骤。
+- **旁白与剧情**可导入原文。新建集、调播出顺序、建空白脚本或删除集用 `mcp__arcreel__manage_episode`。续切整本时由文本模型分批处理余段，主 Agent 只读各集结果。
   1. 分集规划使用项目的 `source_language`，未设置时使用原文语言。用户要求更改项目语言时，通过 `mcp__arcreel__patch_project` 更新后再规划。`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才用 `episode_target_duration` 折算（两者皆缺省也可直接规划）。
   2. 调用 `mcp__arcreel__plan_episodes`。把用户的分集要求传入 `instructions`，逐批核对标题、钩子和首尾原文。达到约定范围或 `source_exhausted` 为真时停止。
   3. 已切出的各集独立保存。用户要调整其中一集时，只修改该集原文。
