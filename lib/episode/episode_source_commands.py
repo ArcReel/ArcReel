@@ -192,7 +192,7 @@ def set_episode_source_text(
             old = normalize_source_text(replacement.old_text)
             if text.find(old) < 0 or text.find(old) != text.rfind(old):
                 raise EpisodeSourceError("episode_source_match", "替换片段须在原文中恰好出现一次。")
-            text = text.replace(old, replacement.new_text, 1)
+            text = text.replace(old, normalize_source_text(replacement.new_text), 1)
         text = _require_text(text)
         kind = edit.source_kind or current.source_kind
         if (text, kind) == (current.text, current.source_kind):
@@ -240,12 +240,12 @@ def cut_episodes(
         docs = discover_sources(folder.parent, project)
         current = remainder(project, docs)
         if not current or revision != current.revision:
-            raise EpisodeSourceError("episode_source_conflict", "切分进度已更新，请重新读取余段。")
+            raise EpisodeSourceError("source_cut_conflict", "切分进度已更新，请重新读取余段。")
         start = 0
         ids = []
         for end, metadata in cuts:
             if not start < end <= len(current.text):
-                raise EpisodeSourceError("episode_source_match", "请选择待切原文中的终点。")
+                raise EpisodeSourceError("source_end_invalid", "请选择待切原文中的终点。")
             number = add_own_source_episode(
                 folder.parent, project, current.text[start:end], undo=undo, source_kind=current.source_kind
             )

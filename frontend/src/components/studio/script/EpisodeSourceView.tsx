@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { EpisodeSource, SourceKind, WholeSource } from "@/types/projects/episodes-view";
 import { useActiveEpisodePlan } from "@/stores/tasks-store";
+import { errMsg } from "@/utils/async";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 import { useStudio, useStudioProject } from "../studio-context";
 import { identity, textFor, type Kind, type Shot } from "./content";
@@ -66,7 +67,7 @@ export function EpisodeSourceView(props: SourceProps) {
         if (active) load(source);
       },
       (error) => {
-        if (active) setMessage(String(error));
+        if (active) setMessage(errMsg(error));
       },
     );
     return () => {
@@ -75,7 +76,7 @@ export function EpisodeSourceView(props: SourceProps) {
   }, [project, episode]);
 
   async function save() {
-    if (!base || busy) return false;
+    if (!base || busy || latest) return false;
     setBusy(true);
     try {
       const saved = await episodesApi.updateEpisodeSource(project, episode, {
@@ -87,7 +88,7 @@ export function EpisodeSourceView(props: SourceProps) {
       setMessage([t("source_saved"), saved.overview_error].filter(Boolean).join(" · "));
       return (await refreshAfterWrite(project, t)) === "success";
     } catch (error) {
-      setMessage(String(error));
+      setMessage(errMsg(error));
       if (error instanceof ApiRequestError && error.status === 409) {
         setLatest(await episodesApi.getEpisodeSource(project, episode).catch(() => undefined));
       }
@@ -107,7 +108,7 @@ export function EpisodeSourceView(props: SourceProps) {
       select("");
       setMessage("");
     } catch (error) {
-      setMessage(String(error));
+      setMessage(errMsg(error));
     } finally {
       setBusy(false);
     }
@@ -116,6 +117,8 @@ export function EpisodeSourceView(props: SourceProps) {
   function locate(excerpt: string, start: number) {
     const node = box.current;
     if (!node) return;
+    // 先把光标移到目标再聚焦，让浏览器在长原文中滚动到选段。
+    node.setSelectionRange(start, start);
     node.focus();
     node.setSelectionRange(start, start + excerpt.length);
     select(excerpt);
@@ -192,7 +195,7 @@ export function EpisodeSourceView(props: SourceProps) {
               </Button>
             )}
           </div>
-          {!base.text && !metadata?.overview && !metadata?.whole_source_files?.length && (
+          {!base.text && !metadata?.story_initialized && !metadata?.overview && !metadata?.whole_source_files?.length && (
             <p className="text-sm text-muted-foreground">{t("source_story")}</p>
           )}
           <div className={compare ? "grid gap-4 @2xl:grid-cols-2" : ""}>
@@ -315,7 +318,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
         }
       },
       (error) => {
-        if (active) setMessage(String(error));
+        if (active) setMessage(errMsg(error));
       },
     );
     return () => {
@@ -331,7 +334,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
       setMessage(await operation());
       return (await refreshAfterWrite(project, t)) === "success";
     } catch (error) {
-      setMessage(String(error));
+      setMessage(errMsg(error));
       return false;
     } finally {
       reload((value) => value + 1);
@@ -433,7 +436,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
       )}
       <details open={!files} className="space-y-3 border-t pt-3">
         <summary className="cursor-pointer font-medium">{t("source_append")}</summary>
-        {!files && !metadata?.overview && <p className="text-sm text-muted-foreground">{t("source_story")}</p>}
+        {!files && !metadata?.story_initialized && !metadata?.overview && <p className="text-sm text-muted-foreground">{t("source_story")}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <SourceKindSelect label={t("source_kind")} value={kind} onChange={setKind} />
           <input

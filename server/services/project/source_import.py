@@ -10,7 +10,7 @@ from lib.episode.episode_source_commands import (
     claim_story,
     register_whole_source_file,
 )
-from lib.episode.episode_sources import whole_source_files
+from lib.episode.episode_sources import SOURCE_REMAINING_KEY, whole_source_files
 from lib.episode.source_kinds import SourceKind
 from lib.episode.source_text import is_episode_filename
 from lib.episode.source_trash import trash_source_file
@@ -48,8 +48,9 @@ def import_source(
             files = whole_source_files(project)
             cursor = project.get("split_position")
             if cursor and rel in files and files.index(rel) <= files.index(cursor["source_file"]):
-                raise EpisodeSourceError("episode_source_conflict", "已切分的整本原文只供参考。")
+                raise EpisodeSourceError("source_cut_conflict", "已切分的整本原文只供参考。")
             trash_source_file(folder.parent, rel, undo)
+            project.pop(SOURCE_REMAINING_KEY, None)
         result = SourceLoader.load(path, folder, original_filename=filename, on_conflict=on_conflict)
         # hard-delete: rollback -- 撤销本次写入，旧文件由回收站放回
         undo.callback(result.normalized_path.unlink, missing_ok=True)

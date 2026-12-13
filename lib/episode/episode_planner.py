@@ -20,10 +20,9 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_generator import TextGenerator
 from lib.episode.episode_excerpts import edge_sentences
-from lib.episode.episode_source_commands import EpisodeSourceError, cut_episodes, remainder
+from lib.episode.episode_source_commands import EpisodeSourceError, Remainder, cut_episodes, remainder
 from lib.episode.episode_sources import discover_sources, remaining_sources
 from lib.episode.episode_target_volume import resolve_episode_target_volume
-from lib.episode.source_kinds import DEFAULT_SOURCE_KIND, whole_source_file_kind
 from lib.episode.source_text import normalize_source_text
 from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
@@ -118,24 +117,6 @@ class _PlanningProgress:
     planned_count: int
     remaining_units: int
     window_units: int
-
-
-@dataclass(frozen=True)
-class _Window:
-    """本批要读的源文：一个文件里从 ``start`` 到 ``limit`` 的原文，窗口从 ``start`` 起取。"""
-
-    source_rel: str
-    text: str
-    start: int
-    limit: int
-    reaches_end: bool
-    followed_by_episode: bool = False
-
-    def end(self, window_chars: int) -> int:
-        return self.limit if self.limit - self.start <= window_chars * 1.2 else self.start + window_chars
-
-    def is_final(self, window_chars: int) -> bool:
-        return self.end(window_chars) >= self.limit
 
 
 _DRAFT_CONFIG = ConfigDict(extra="forbid")
@@ -356,10 +337,10 @@ class EpisodePlanner:
         if not current:
             return PlanResult([], project.get("split_position"), True, len(entries))
         language = project_source_language(project)
-        window = _Window(current.source_file, current.text, 0, len(current.text), len(remaining) == 1)
         drafts, ends = await self._draft_window(
             project,
-            window,
+            current,
+            last_file=len(remaining) == 1,
             context_entries=entries[-_CONTEXT_EPISODES_LIMIT:],
             instructions=(instructions or "").strip() or None,
             planned_count=len(entries),
@@ -396,8 +377,9 @@ class EpisodePlanner:
     async def _draft_window(
         self,
         project: Mapping[str, Any],
-        window: _Window,
+        current: Remainder,
         *,
+        last_file: bool,
         context_entries: list[dict[str, Any]],
         instructions: str | None,
         planned_count: int,
@@ -412,10 +394,9 @@ class EpisodePlanner:
             raise RuntimeError("TextGenerator 未初始化，请使用 EpisodePlanner.create() 工厂方法")
         content_mode = "drama" if project.get("content_mode") == "drama" else "narration"
         max_episodes = episodes_per_batch(self.generator.planning_output_budget, content_mode)
-        window_end = window.end(self.window_chars)
-        window_text = window.text[window.start : window_end]
-        window_is_final = window_end >= window.limit
-        window_reaches_end = window_is_final and window.reaches_end
+        window_is_final = len(current.text) <= self.window_chars * 1.2
+        window_text = current.text if window_is_final else current.text[: self.window_chars]
+        window_reaches_end = window_is_final and last_file
         if on_more_to_plan is not None and not window_reaches_end:
             await on_more_to_plan()
         draft_model: type[NarrationPlanDraft | DramaPlanDraft] = (
@@ -426,19 +407,16 @@ class EpisodePlanner:
         if instructions:
             progress = _PlanningProgress(
                 planned_count=planned_count,
-                remaining_units=count_reading_units(window.text[window.start : window.limit], language) + later_units,
+                remaining_units=count_reading_units(current.text, language) + later_units,
                 window_units=count_reading_units(window_text, language),
             )
-
-        source_kind = whole_source_file_kind(project, window.source_rel) or DEFAULT_SOURCE_KIND
 
         def _prompt(max_episodes: int, failure: list[str] | None) -> str:
             return _build_planning_prompt(
                 project=project,
-                source_kind=source_kind,
+                source_kind=current.source_kind,
                 window=window_text,
                 window_is_final=window_is_final,
-                followed_by_episode=window.followed_by_episode and window_is_final,
                 max_episodes=max_episodes,
                 content_mode=content_mode,
                 context_entries=context_entries,
@@ -455,7 +433,7 @@ class EpisodePlanner:
             max_episodes=max_episodes,
         )
         if not drafts:
-            raise NoCutPointError(source_file=window.source_rel, offset=window.start)
+            raise NoCutPointError(source_file=current.source_file, offset=current.offset)
         if on_more_to_plan is not None and window_reaches_end and window_text[ends[-1] :].strip():
             await on_more_to_plan()
         return drafts, ends
@@ -546,7 +524,6 @@ def _build_planning_prompt(
     window: str,
     window_is_final: bool,
     max_episodes: int | None,
-    followed_by_episode: bool = False,
     content_mode: str,
     context_entries: list[dict[str, Any]],
     instructions: str | None,
@@ -588,7 +565,6 @@ def _build_planning_prompt(
         instructions=instructions or None,
         progress=None if progress is None else asdict(progress),
         window_is_final=window_is_final,
-        followed_by_episode=followed_by_episode,
         failure=failure or None,
         window=window,
     )

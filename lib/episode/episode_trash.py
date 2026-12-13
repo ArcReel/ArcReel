@@ -47,7 +47,7 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         if key.episode_number == number
     }
     source = episode_source_path(staged, number)
-    own = source.is_file() and not source.is_symlink()
+    own = entry.get(SOURCE_ORIGIN_FIELD) == "own" and source.is_file() and not source.is_symlink()
     restored = dict(entry)
     restored[SOURCE_ORIGIN_FIELD] = (SourceOrigin.OWN if own else SourceOrigin.NONE).value
     kind = entry_source_kind(staged_project, entry)
@@ -63,7 +63,7 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         project["episodes"] = [*(project.get("episodes") or []), restored]
 
     def land(landing: Landing) -> Mapping[str, Any]:
-        # 快照可能含其他集。报告只能带回本集正式稿旁的 v22 冲突副本，不能指定任意落点。
+        # 快照可能含其他集。报告只能带回本集正式稿或原文旁的 v22 冲突副本，不能指定任意落点。
         adjusted = [item for item in report.adjusted if item.episode == number] if report else []
         originals = []
         for item in adjusted:

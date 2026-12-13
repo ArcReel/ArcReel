@@ -27,6 +27,7 @@ from lib.episode.episode_ids import raise_episode_id_high_water
 from lib.episode.episode_paths import episode_script_relpath, episode_source_relpath
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
+    SOURCE_REMAINING_KEY,
     WHOLE_SOURCE_FILES_KEY,
     SourceOrigin,
     episode_source_origin,
@@ -502,10 +503,12 @@ class ProjectStore(AgentProfileSync):
         with self.locked_source_mutation(project_name) as source_dir:
             project = self._read_project_raw_unlocked(project_name)
             before = json.dumps(project, sort_keys=True, ensure_ascii=False)
+            planning_before = source_planning_inputs(project)
             undo = ExitStack()
             try:
                 yield source_dir, project, undo
-                record_source_remaining(source_dir.parent, project)
+                if planning_before != source_planning_inputs(project) or SOURCE_REMAINING_KEY not in project:
+                    record_source_remaining(source_dir.parent, project)
                 if json.dumps(project, sort_keys=True, ensure_ascii=False) != before:
                     self._apply_project_mutation_unlocked(project_name, project, lambda _project: None)
                     atomic_write_json(project_file, project)

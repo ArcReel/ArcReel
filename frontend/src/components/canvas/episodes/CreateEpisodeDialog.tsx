@@ -17,14 +17,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { useProjectsStore } from "@/stores/projects-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import type { SourceKind } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName } from "@/utils/episode-display";
 
-import { SourceKindSelect } from "./SourceKindSelect";
 
 interface CreateEpisodeDialogProps {
   projectName: string;
@@ -73,19 +70,15 @@ function CreateEpisodeForm({
   const fieldId = useId();
   const project = useProjectsStore((s) => s.currentProjectData);
   const episodes = project?.episodes ?? [];
-  const withSourceKind = project?.content_mode === "drama";
 
   const [after, setAfter] = useState<number | null>(
     initialAfter !== null && episodes.some((ep) => ep.episode === initialAfter) ? initialAfter : null,
   );
   const [title, setTitle] = useState("");
   const [hook, setHook] = useState("");
-  const [sourceText, setSourceText] = useState("");
-  const [sourceKind, setSourceKind] = useState<SourceKind>("novel");
   const [error, setError] = useState<string | null>(null);
 
   const position = after === null ? episodes.length + 1 : episodes.findIndex((ep) => ep.episode === after) + 2;
-  const hasSource = sourceText.trim().length > 0;
   const positions = [
     { value: null, label: t("dashboard:episode_create_position_end") },
     ...episodes.map((ep) => ({
@@ -103,8 +96,6 @@ function CreateEpisodeForm({
         after,
         title: title.trim(),
         hook: hook.trim(),
-        source_text: hasSource ? sourceText : null,
-        source_kind: hasSource && withSourceKind ? sourceKind : null,
       });
       onCreated((await refreshAfterWrite(projectName, t)) === "success" ? episode : null);
     } catch (err) {
@@ -174,34 +165,6 @@ function CreateEpisodeForm({
             />
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${fieldId}-source`}>
-              {t("dashboard:episode_create_source_label")}{" "}
-              <span className="font-normal text-muted-foreground">{t("dashboard:episode_create_optional")}</span>
-            </Label>
-            <Textarea
-              id={`${fieldId}-source`}
-              value={sourceText}
-              onChange={(event) => setSourceText(event.target.value)}
-              disabled={busy}
-              className="min-h-32"
-              aria-describedby={`${fieldId}-source-hint`}
-            />
-            <p id={`${fieldId}-source-hint`} className="text-xs text-muted-foreground">
-              {t("dashboard:episode_create_source_hint")}
-            </p>
-            {withSourceKind && hasSource ? (
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <span>{t("dashboard:source_kind")}</span>
-                <SourceKindSelect
-                  value={sourceKind}
-                  onChange={setSourceKind}
-                  disabled={busy}
-                  label={t("dashboard:source_kind")}
-                />
-              </div>
-            ) : null}
-          </div>
           {error ? (
             <p role="alert" className="text-sm text-destructive">
               {error}
