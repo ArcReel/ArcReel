@@ -19,7 +19,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
-import { blank, identity, kindOf, rows, shapes, splitDuration, splitShot, textFor, type Kind, type Shot } from "./content";
+import { blank, changedFields, identity, kindOf, rows, shapes, splitDuration, splitShot, textFor, type Kind, type Shot } from "./content";
 import { ScriptHistory, ShotSummary } from "./ScriptHistory";
 import { ShotForm } from "./ShotForm";
 
@@ -70,14 +70,6 @@ interface Draft {
   parts: Shot[];
   // 仅拆镜时记录。手改即使碰巧与某次平分相同，后续冲突也要保留。
   autoDuration?: boolean[];
-}
-
-function changedFields(original: Shot, part: Shot) {
-  return Object.fromEntries(
-    Object.entries(part).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key]),
-    ),
-  );
 }
 
 export function ScriptEditor({

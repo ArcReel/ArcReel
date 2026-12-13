@@ -2,7 +2,8 @@ import { useState, type Ref } from "react";
 import { Crosshair, FileEdit, FileSearch, Loader2, ShieldAlert, Sparkles, Terminal, Trash2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { useGenerationEstimate, SKIP_REASON_KEYS, type EstimateState } from "@/hooks/useGenerationEstimate";
+import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
+import { estimateTotalText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GENERATION_ASSET_TYPES } from "@/types";
@@ -74,25 +75,7 @@ function GenerationScope({
 }) {
   const { t } = useTranslation(["dashboard", "workflow", "assets"]);
   const estimate = state?.status === "ready" ? state.estimate : null;
-  const known = estimate?.estimated_cost && Object.keys(estimate.estimated_cost).length > 0;
-  const pendingTier = estimate?.skipped.some((item) => item.request_duration_seconds);
-  const price =
-    state?.status === "loading"
-      ? t("agent_approval_estimate_loading")
-      : !estimate
-        ? t("agent_approval_estimate_unknown")
-        : known
-          ? estimate.unpriced_count > 0
-            ? t("agent_approval_estimate_partial", {
-                cost: formatCost(estimate.estimated_cost ?? undefined),
-                count: estimate.unpriced_count,
-              })
-            : formatCost(estimate.estimated_cost ?? undefined)
-          : estimate.targets.length === 0
-            ? t(pendingTier ? "review_status_pending" : "agent_approval_estimate_nothing")
-            : estimate.targets.every((item) => item.billing_mode === "subscription")
-              ? t("workflow:tier_subscription")
-              : t("agent_approval_estimate_unknown");
+  const price = estimateTotalText(state);
   const units = estimate
     ? [
         ...estimate.targets.map((item) => ({ id: item.unit_id, reason: null as string | null })),
@@ -119,9 +102,7 @@ function GenerationScope({
       const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost });
       return [{ id: label(id), text }];
     }
-    const key = SKIP_REASON_KEYS[reason];
-    const text = key ? t(key) : t(`workflow:problem_${reason}`, { defaultValue: t("workflow:problem_fallback_unknown") });
-    return [{ id: label(id), text }];
+    return [{ id: label(id), text: skipReasonText(reason) }];
   });
 
   return (
