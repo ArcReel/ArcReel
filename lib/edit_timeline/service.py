@@ -1,10 +1,12 @@
 """剪辑时间线命令：HTTP 与 Agent 工具共用的新建、列出与读取入口。"""
 
 import asyncio
+import logging
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
@@ -41,8 +43,15 @@ from lib.edit_timeline.sources import (
     load_episode_sources,
 )
 from lib.edit_timeline.store import EditTimelineStore
+from lib.generation.render_lane import is_render_task_type
+from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
+
+if TYPE_CHECKING:
+    from lib.generation.generation_queue import GenerationQueue
+
+logger = logging.getLogger(__name__)
 
 MECHANICAL_CREATION_SUMMARY = "按当前脚本机械新建：每个视频单元整段使用、全部硬切"
 
@@ -217,8 +226,38 @@ def _summarize(document: EditTimelineDocument) -> TimelineSummary:
 
 
 class EditTimelineService:
-    def __init__(self, projects: ProjectManager) -> None:
+    def __init__(self, projects: ProjectManager, *, queue: GenerationQueue | None = None) -> None:
         self._projects = projects
+        self._queue = queue
+
+    async def reconcile_render_pins(self, project_name: str, timeline_id: str) -> None:
+        """终态提交后若索引写入失败，在下次编辑成功或删除前补偿。运行库查询不持文件锁。"""
+        from lib.generation.generation_queue import get_generation_queue
+
+        def snapshot() -> tuple[EditTimelineStore, dict[str, int]]:
+            store = self._store(project_name)
+            with store.locked_render_pins(timeline_id) as pins:
+                return store, pins
+
+        try:
+            store, pins = await asyncio.to_thread(snapshot)
+            if not pins:
+                return
+            tasks = await (self._queue or get_generation_queue()).get_tasks_by_id(list(pins), project_name=project_name)
+            # 新任务在提交前已经固定修订。查不到任务不能作为释放依据。
+            finished = {
+                task_id: pins[task_id]
+                for task_id, task in tasks.items()
+                if task["status"] in TERMINAL_TASK_STATUSES
+                and is_render_task_type(task["task_type"])
+                and task["payload"].get("timeline_id") == timeline_id
+                and task["payload"].get("revision") == pins[task_id]
+            }
+            if finished:
+                await run_sync_transaction(store.release_finished, timeline_id, finished)
+        except Exception:
+            # 保留引用，删除仍由锁内检查拒绝，已提交的编辑不能因此重复执行。
+            logger.warning("未能核对剪辑渲染引用 timeline_id=%s", timeline_id, exc_info=True)
 
     def _store(self, project_name: str) -> EditTimelineStore:
         if not self._projects.project_exists(project_name):
@@ -392,7 +431,9 @@ class EditTimelineService:
                 store.write(updated)
                 return _Written(updated, base_revision, affected, deleted)
 
-        return self._write_result(sources, await run_sync_transaction(commit))
+        written = await run_sync_transaction(commit)
+        await self.reconcile_render_pins(project_name, timeline_id)
+        return self._write_result(sources, written)
 
     def _delete_sync(self, project_name: str, timeline_id: str) -> None:
         from lib.edit_timeline.trash import delete_edit_timeline
@@ -418,6 +459,7 @@ class EditTimelineService:
 
         调用方负责确认没有以它为对象的渲染任务仍在排队或执行。
         """
+        await self.reconcile_render_pins(project_name, timeline_id)
         await run_sync_transaction(self._delete_sync, project_name, timeline_id)
 
     async def edit(
@@ -453,6 +495,7 @@ class EditTimelineService:
             sources,
             author,
         )
+        await self.reconcile_render_pins(project_name, timeline_id)
         return self._write_result(sources, written)
 
     @staticmethod

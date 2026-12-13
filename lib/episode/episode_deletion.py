@@ -256,7 +256,8 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     )
     for name in _EPISODE_DIRS:
         dirs.append(project_dir / name / f"episode_{episode}")
-        leftovers.append(project_dir / name / f".episode_{episode}.lock")
+        if name != "edit_timelines":  # 删除期间仍持有该集的时间线目录锁
+            leftovers.append(project_dir / name / f".episode_{episode}.lock")
     for directory in dirs:
         for dirpath, _dirnames, filenames in os.walk(directory):
             for filename in sorted(filenames):
@@ -374,8 +375,16 @@ def delete_episode(
     formal_paths = [
         VersionManager(project_dir).versions_file,
     ]
+    from lib.edit_timeline.store import EditTimelineStore
+
+    # 与单条删除保持集 → 时间线 → 项目顺序。入队先固定引用再提交任务，不能只靠队列预检。
+    timelines = EditTimelineStore(pm, project_name)
     try:
-        pm.update_project(project_name, _mutate, on_commit=_on_commit, formal_paths=formal_paths)
+        with timelines.locked_episode(episode), contextlib.ExitStack() as locks:
+            for timeline_id in timelines.timeline_ids(episode):
+                if locks.enter_context(timelines.locked_render_pins(timeline_id)):
+                    raise EpisodeManagementError("tasks_active", "本集仍有渲染任务")
+            pm.update_project(project_name, _mutate, on_commit=_on_commit, formal_paths=formal_paths)
     except _StaleConfirmation as exc:
         return EpisodeDeletionConfirmationRequired(impact=exc.impact)
     result_impact: EpisodeDeletionImpact = committed["impact"]

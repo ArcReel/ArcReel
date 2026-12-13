@@ -4,6 +4,7 @@ import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI
@@ -40,7 +41,6 @@ async def timeline_client(
     override_auth(app)
     app.include_router(edit_timelines.router, prefix="/api/v1")
     app.include_router(trash_router.router, prefix="/api/v1")
-    app.dependency_overrides[edit_timelines.get_edit_timeline_service] = lambda: EditTimelineService(timeline_project)
     app.dependency_overrides[edit_timelines.get_final_cut_service] = lambda: FinalCutService(timeline_project)
     app.dependency_overrides[get_generation_queue] = lambda: GenerationQueue(
         session_factory=file_db_factory, project_manager=timeline_project
@@ -190,8 +190,8 @@ async def test_delete_clears_the_rendered_final_cut_and_its_claim(
     assert not (project_dir / "renders" / "episode_1" / timeline_id).exists()
 
 
-async def test_delete_is_refused_while_a_render_is_queued(
-    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager
+async def test_delete_protects_queued_render_and_recovers_after_cancel_write_failure(
+    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager, file_db_factory
 ) -> None:
     for unit_id in ("E1U1", "E1U2"):
         _install(timeline_project, tmp_path, unit_id)
@@ -204,6 +204,11 @@ async def test_delete_is_refused_while_a_render_is_queued(
     assert refused.status_code == 409
     assert submitted.json()["task_id"] in refused.json()["detail"]
     assert (await timeline_client.get(_url(timeline_id))).status_code == 200
+
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project)
+    with patch("lib.project.revision_store.atomic_write_bytes", side_effect=OSError("disk full")):
+        await queue.cancel_task(submitted.json()["task_id"])
+    assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
 
 
 async def _only_trash_record(timeline_client: AsyncClient) -> dict[str, Any]:

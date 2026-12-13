@@ -75,7 +75,7 @@ def _episodes(timeline_project: ProjectManager) -> list[int]:
 
 
 async def test_a_deleted_episode_comes_back_with_its_timelines_media_versions_and_claims(
-    episode_client: AsyncClient, timeline_project: ProjectManager
+    episode_client: AsyncClient, timeline_project: ProjectManager, active_episode_tasks: dict[str, Any]
 ) -> None:
     _install_videos(timeline_project)
     timeline_id = await _create_timeline(episode_client)
@@ -90,6 +90,18 @@ async def test_a_deleted_episode_comes_back_with_its_timelines_media_versions_an
     assert claim is not None
     assert versions["versions"]
 
+    url = "/api/v1/projects/demo/episodes/1/delete"
+    revision = (await episode_client.post(url, json={})).json()["impact"]["revision"]
+    active_episode_tasks["queued"] = [
+        {
+            "task_type": "render_final_cut",
+            "media_type": "render",
+            "resource_id": f"{timeline_id}.without_narration.no_subtitles",
+            "payload": {"timeline_id": timeline_id, "revision": 1},
+        }
+    ]
+    assert (await episode_client.post(url, json={"revision": revision})).status_code == 409
+    active_episode_tasks["queued"] = []
     await _delete_episode_1(episode_client)
 
     assert _episodes(timeline_project) == []

@@ -261,7 +261,7 @@ async def restore_timeline_revision(
     services: Services,
 ) -> ToolOutcome[EditTimelineWriteResult]:
     value = request.value
-    service = EditTimelineService(services.projects)
+    service = EditTimelineService(services.projects, queue=services.queue)
     return ToolOutcome(
         value=await service.restore(
             scope.project_name,
@@ -281,7 +281,7 @@ async def delete_timeline(
     services: Services,
 ) -> ToolOutcome[TimelineDeleteResult]:
     value = request.value
-    service = EditTimelineService(services.projects)
+    service = EditTimelineService(services.projects, queue=services.queue)
     from lib.i18n import DEFAULT_LOCALE
     from lib.i18n import _ as translate
     from server.services.tasks.render_tasks import timeline_render_resource_ids
@@ -313,7 +313,10 @@ async def edit_timeline(
 ) -> ToolOutcome[EditTimelineWriteResult]:
     value = request.value
     result = await value.apply(
-        EditTimelineService(services.projects), scope.project_name, value.timeline, _author(caller)
+        EditTimelineService(services.projects, queue=services.queue),
+        scope.project_name,
+        value.timeline,
+        _author(caller),
     )
     return ToolOutcome(value=result)
 

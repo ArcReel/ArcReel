@@ -115,6 +115,9 @@ class EditTimelineStore:
         documents.sort(key=lambda document: (document.episode, document.created_at, document.id))
         return documents
 
+    def timeline_ids(self, episode: int) -> list[str]:
+        return sorted(path.stem for path in self._episode_dir(episode).glob("*.json") if is_timeline_id(path.stem))
+
     def has_documents(self, episode: int) -> bool:
         """该集目录下有没有剪辑时间线文件；只看文件名，不解析内容，供只要计数口径的广度视图使用。"""
         directory = self._episode_dir(episode)
@@ -142,11 +145,31 @@ class EditTimelineStore:
             yield
 
     @contextmanager
-    def locked_timeline(self, timeline_id: str) -> Generator[EditTimelineDocument]:
+    def _timeline_lock(self, timeline_id: str) -> Generator[None]:
         if not is_timeline_id(timeline_id):
             raise EditTimelineError("timeline_not_found", "剪辑时间线不存在", timeline_id=timeline_id)
         with self._projects.file_lock(self._root / timeline_id):
+            yield
+
+    @contextmanager
+    def locked_timeline(self, timeline_id: str) -> Generator[EditTimelineDocument]:
+        with self._timeline_lock(timeline_id):
             yield self.find(timeline_id)
+
+    @contextmanager
+    def locked_render_pins(self, timeline_id: str) -> Generator[dict[str, int]]:
+        """在时间线锁内读取该剪法的任务与修订对应关系。"""
+        with self._timeline_lock(timeline_id):
+            history = RevisionStore(self._project_dir, "timeline", timeline_id)
+            yield {task: item.number for item in history.history() for task in item.task_ids}
+
+    def release_finished(self, timeline_id: str, finished: dict[str, int]) -> None:
+        # 查询队列时已放开文件锁。保留其间新增的引用，跳过已由正常终态处理释放的任务。
+        with self.locked_render_pins(timeline_id) as pins:
+            history = RevisionStore(self._project_dir, "timeline", timeline_id)
+            for task, number in finished.items():
+                if pins.get(task) == number:
+                    history.release(number, task)
 
     def revisions(self, document: EditTimelineDocument) -> RevisionStore:
         return RevisionStore(self._project_dir, "timeline", document.id)

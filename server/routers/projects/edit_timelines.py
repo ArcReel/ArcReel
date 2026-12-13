@@ -61,8 +61,11 @@ router = APIRouter(dependencies=[Depends(require_project_migration_ok)])
 self_auth_router = APIRouter()
 
 
-def get_edit_timeline_service() -> EditTimelineService:
-    return EditTimelineService(get_project_manager())
+GenerationQueueDep = Annotated[GenerationQueue, Depends(get_generation_queue)]
+
+
+def get_edit_timeline_service(queue: GenerationQueueDep) -> EditTimelineService:
+    return EditTimelineService(get_project_manager(), queue=queue)
 
 
 EditTimelineServiceDep = Annotated[EditTimelineService, Depends(get_edit_timeline_service)]
@@ -88,9 +91,6 @@ def get_episode_edit_overview() -> EpisodeEditOverviewReader:
 
 
 EpisodeEditOverviewDep = Annotated[EpisodeEditOverviewReader, Depends(get_episode_edit_overview)]
-
-
-GenerationQueueDep = Annotated[GenerationQueue, Depends(get_generation_queue)]
 
 
 def get_jianying_draft_service() -> TimelineJianyingDraftService:

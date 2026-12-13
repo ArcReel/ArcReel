@@ -1,15 +1,18 @@
 """Persistent episode and item identity across edits and trash restoration."""
 
+import asyncio
 from tempfile import TemporaryDirectory
 
 import pytest
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
+from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.episode.episode_deletion import delete_episode, episode_deletion_impact, episode_trash_record
-from lib.episode.episode_management import create_episode, move_episode
+from lib.episode.episode_management import EpisodeManagementError, create_episode, move_episode
 from lib.project.project_manager import ProjectManager
 from lib.project.project_trash import restore
+from lib.project.revision_store import RevisionStore
 from lib.script.script_editor import move_segment, remove_segment
 from tests.invariant_profiles import is_nightly_profile, state_machine_settings
 
@@ -26,6 +29,7 @@ class EpisodeHistory(RuleBasedStateMachine):
         self.project_dir = self.pm.get_project_path("demo")
         self.order: list[int] = []
         self.deleted: list[int] = []
+        self.timelines: dict[int, str] = {}
         self.items: dict[int, list[str]] = {}
         self.last_item: dict[int, int] = {}
         self.last_episode = 0
@@ -50,11 +54,27 @@ class EpisodeHistory(RuleBasedStateMachine):
         )
 
     @precondition(lambda self: bool(self.order))
-    @rule(index=st.integers(0, 15))
-    def delete(self, index):
+    @rule(index=st.integers(0, 15), pending=st.integers(0, 2))
+    def delete(self, index, pending):
         episode = self.order.pop(index % len(self.order))
+        if pending and episode not in self.timelines:
+            cut = asyncio.run(
+                EditTimelineService(self.pm).create_from_script(
+                    "demo", episode=episode, name="初剪", author=RevisionAuthor(kind="creator")
+                )
+            )
+            self.timelines[episode] = cut.timeline.id
         project = self.pm.load_project("demo")
         impact = episode_deletion_impact(self.project_dir, project, episode)
+        if pending:
+            history = RevisionStore(self.project_dir, "timeline", self.timelines[episode])
+            for task in range(pending):
+                history.pin(1, str(task))
+            for task in range(pending):
+                with pytest.raises(EpisodeManagementError) as blocked:
+                    delete_episode(self.pm, "demo", episode, revision=impact.revision)
+                assert blocked.value.code == "tasks_active"
+                history.release(1, str(task))
         delete_episode(self.pm, "demo", episode, revision=impact.revision)
         self.deleted.append(episode)
 
