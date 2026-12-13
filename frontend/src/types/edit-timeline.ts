@@ -95,6 +95,14 @@ export interface EditTimelineIssue {
   params: Record<string, unknown>;
 }
 
+export interface EditSubtitleOverride {
+  unit_id: string;
+  source: string;
+  text: string;
+  /** 台词已改、原句不再出现时为 false，覆盖不再生效。 */
+  active: boolean;
+}
+
 export interface EditTimelineReadout {
   timeline: EditTimelineRef & { episode: number };
   revision: number;
@@ -102,6 +110,8 @@ export interface EditTimelineReadout {
   duration: number;
   clips: EditClip[];
   bgm: EditBgmClip[];
+  /** 服务端总会返回；旧替身省略时按无改字处理。 */
+  subtitle_overrides?: EditSubtitleOverride[];
   issues: EditTimelineIssue[];
 }
 
@@ -109,7 +119,7 @@ type Trim = Pick<EditClipTrim, "source_in" | "source_out">;
 type Music = Partial<Pick<EditBgmClip, "start" | "source_in" | "source_out" | "volume" | "fade_in" | "fade_out">>;
 
 export type TimelineOperation =
-  | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: PanelTransition | null }
+  | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: EditClipTransition | null }
   | { op: "delete" | "delete_bgm" | "place_narration"; clip: string }
   | { op: "move"; clip: string; after: string | null }
   | { op: "set_trim"; clip: string; trim: Trim | null }
@@ -117,7 +127,8 @@ export type TimelineOperation =
   | { op: "set_volume"; clip: string; volume: number }
   | { op: "set_transition"; clip: string; transition: PanelTransition | null }
   | ({ op: "insert_bgm"; bgm_id: string; start: number } & Music)
-  | ({ op: "set_bgm"; clip: string } & Music);
+  | ({ op: "set_bgm"; clip: string } & Music)
+  | { op: "set_subtitle"; unit_id: string; source: string; text: string | null };
 
 export interface EditTimelineRequest {
   base_revision: number;
@@ -125,7 +136,7 @@ export interface EditTimelineRequest {
   operations: TimelineOperation[];
 }
 
-export interface EditTimelineResult extends Omit<EditTimelineReadout, "latest_revision"> {
+export interface EditTimelineResult extends Omit<EditTimelineReadout, "latest_revision" | "subtitle_overrides"> {
   base_revision: number;
   message: string;
   deleted_clip_ids: string[];
@@ -139,7 +150,7 @@ export interface EpisodeEditOverview {
 }
 
 export const EDIT_TRANSITIONS = ["dissolve", "fade_black", "fade_white"] as const;
-type PanelTransition = { type: (typeof EDIT_TRANSITIONS)[number]; duration: number };
+export type PanelTransition = { type: (typeof EDIT_TRANSITIONS)[number]; duration: number };
 
 interface PlacedAudio {
   clip_id: string;
@@ -173,7 +184,8 @@ export interface EditTimelinePreviewMedia {
       fade_out_us: number;
     }[];
     narrations: PlacedAudio[];
-    subtitles: { clip_id: string; start_us: number; duration_us: number; text: string }[];
+    /** text 是实际显示的文字；这条剪法改过字时 source_text 是原句。 */
+    subtitles: { clip_id: string; start_us: number; duration_us: number; text: string; source_text?: string | null }[];
     bgm: (PlacedAudio & {
       source_in_us: number;
       volume: number;

@@ -1,0 +1,358 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { API } from "@/api";
+import { ApiRequestError } from "@/api/errors";
+import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { isDemoProject } from "@/onboarding/demo-project";
+import { useAppStore } from "@/stores/app-store";
+import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
+import type {
+  EditTimelinePreviewMedia,
+  EditTimelineReadout,
+  EditTimelineSummary,
+  TimelineOperation,
+} from "@/types/edit-timeline";
+import { errMsg } from "@/utils/async";
+import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
+import { useStudio, useStudioProject } from "../studio-context";
+import { parseStudioLocation } from "../studio-location";
+
+/**
+ * 剪辑阶段唯一的编辑状态：本集时间线列表、地址选中的时间线、它的正式修订与按同一修订排好的预览安排，
+ * 以及在途提交与提交失败后保留的草稿。素材库、舞台、检查器与导出入口都从这里取同一份状态。
+ *
+ * - 手势在组件内本地试排，结束时调用 commit() 一次性提交整批操作，基线是当前读到的修订。
+ * - 提交被拒（基线过期）或结果不明时，整批操作留作草稿并重读最新版；不自动重提，由作者选择在最新版上重做或放弃。
+ * - 其他窗口、Agent 或换版引起的变化按本集的实体修订重读，不改变选中项，也不覆盖草稿。
+ */
+export type EditSelection =
+  | { kind: "clip"; id: string }
+  | { kind: "bgm"; id: string }
+  | { kind: "subtitle"; clipId: string; unitId: string; source: string };
+
+export interface EditDraft {
+  base: number;
+  summary: string;
+  operations: TimelineOperation[];
+  /** conflict：基线已过期被拒；unknown：请求结果不明，已重读。 */
+  reason: "conflict" | "unknown";
+  message: string;
+}
+
+export interface EditView {
+  readout: EditTimelineReadout;
+  media: EditTimelinePreviewMedia | null;
+}
+
+export interface EditSession {
+  project: string;
+  episode: number;
+  timelines: EditTimelineSummary[] | null;
+  timeline: EditTimelineSummary | null;
+  status: "loading" | "empty" | "ready" | "error";
+  error: string | null;
+  view: EditView | null;
+  selection: EditSelection | null;
+  select: (selection: EditSelection | null) => void;
+  saving: boolean;
+  draft: EditDraft | null;
+  /** 最近一次被拒的非冲突提交（入参不合法等），仅作提示。 */
+  notice: string | null;
+  dismissNotice: () => void;
+  readOnly: boolean;
+  commit: (summary: string, operations: TimelineOperation[]) => Promise<boolean>;
+  redoDraft: () => Promise<boolean>;
+  discardDraft: () => void;
+  reload: () => void;
+  switchTimeline: (id: string) => void;
+  createTimeline: (name: string) => Promise<string | null>;
+  /** 轨道上有拖动中的本地试排；松手提交或取消后复位。 */
+  setTrial: (active: boolean) => void;
+  /** 可交给导出与补片的正式修订：已读回、预览安排同修订、无试排、在途提交与草稿时才有值。 */
+  exportRevision: number | null;
+  exportBlocked: boolean;
+  /** 舞台播放器的当前时刻（秒）；素材库按它摆放 BGM，检查器按它分割。只在事件处理中读取。 */
+  playhead: () => number;
+  /** 舞台播放器回报当前时刻，卸载时回报 0。 */
+  setPlayhead: (time: number) => void;
+}
+
+const EditSessionContext = createContext<EditSession | null>(null);
+
+export function useEditSession(): EditSession {
+  const value = useContext(EditSessionContext);
+  if (!value) throw new Error("useEditSession 只能在剪辑阶段内使用");
+  return value;
+}
+
+/**
+ * 地址里的 ?tl= 在列表中就选它。不在时（刚新建、别处刚建或链接失效）先等一次带着它重读的列表，
+ * 重读后仍不存在才回落到最近修改的一条。返回 undefined 表示列表未到或还在确认。
+ */
+export function resolveTimeline(
+  timelines: readonly EditTimelineSummary[] | null,
+  routedId: string | null,
+  checkedFor: string | null,
+): EditTimelineSummary | null | undefined {
+  if (!timelines) return undefined;
+  const routed = routedId ? timelines.find((item) => item.id === routedId) : undefined;
+  if (routed) return routed;
+  if (routedId && checkedFor !== routedId) return undefined;
+  return byRecentUpdate(timelines);
+}
+
+function byRecentUpdate(timelines: readonly EditTimelineSummary[]): EditTimelineSummary | null {
+  return [...timelines].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null;
+}
+
+function revisionConflict(error: unknown): number | null {
+  if (!(error instanceof ApiRequestError) || error.status !== 409) return null;
+  const diagnostic = error.diagnostic as { code?: string; latest_revision?: unknown } | undefined;
+  if (diagnostic?.code !== "revision_conflict") return null;
+  return typeof diagnostic.latest_revision === "number" ? diagnostic.latest_revision : null;
+}
+
+async function fetchView(project: string, id: string): Promise<EditView> {
+  const readout = await API.getEditTimeline(project, id);
+  // 预览安排固定取刚读到的修订，避免列表、读回与安排各自取到不同版本。
+  const media = await API.getEditTimelinePreviewMedia(project, id, { revision: readout.revision }).catch(() => null);
+  return { readout, media };
+}
+
+/** 服务端明确拒绝、未写入的请求；其余失败（断网、超时、5xx）结果不明。 */
+function rejected(error: unknown): boolean {
+  return error instanceof ApiRequestError && typeof error.status === "number" && error.status >= 400 && error.status < 500;
+}
+
+export function EditSessionProvider({ episode, children }: { episode: number; children: ReactNode }) {
+  const { t } = useTranslation("dashboard");
+  const { location, go } = useStudio();
+  const project = location.project;
+  const projectData = useStudioProject();
+  const scriptFile = normalizeScriptFile(projectData?.episodes.find((entry) => entry.episode === episode)?.script_file);
+  // 正式稿、换版与其他来源的剪辑写入都会改动这两处；本窗口写入同样触发，重读是幂等的。
+  const script = useProjectsStore((s) => (scriptFile ? s.currentScripts[scriptFile] : undefined));
+  const episodeRevision = useAppStore((s) => s.entityRevisions[buildEntityRevisionKey("episode", String(episode))] ?? 0);
+  const [manual, setManual] = useState(0);
+  const refreshKey = `${episodeRevision}:${manual}`;
+
+  const scopeKey = JSON.stringify([project, episode]);
+  type Loaded<T> = { key: string; refresh: string } & ({ value: T } | { error: string });
+  const [list, setList] = useState<(Loaded<EditTimelineSummary[]> & { checked: string | null }) | null>(null);
+  const timelines = list?.key === scopeKey && "value" in list ? list.value : null;
+  const listError = list?.key === scopeKey && "error" in list ? list.error : null;
+
+  const routed = location.selection?.kind === "timeline" || location.selection?.kind === "clip" ? location.selection : null;
+  const routedId = routed?.timeline_id ?? null;
+  // 地址指向列表里没有的剪法时，按这个 id 再读一次列表；只在出现新的未知 id 时变化。
+  const [recheck, setRecheck] = useState<string | null>(null);
+  if (timelines && routedId && recheck !== routedId && list?.checked !== routedId && !timelines.some((item) => item.id === routedId)) {
+    setRecheck(routedId);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    API.listEditTimelines(project, episode, { signal: controller.signal }).then(
+      (result) => setList({ key: scopeKey, refresh: refreshKey, checked: recheck, value: result.timelines }),
+      (error: unknown) => {
+        if (!controller.signal.aborted) setList({ key: scopeKey, refresh: refreshKey, checked: recheck, error: errMsg(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [episode, project, scopeKey, refreshKey, recheck]);
+
+  const resolved = resolveTimeline(timelines, routedId, list?.checked ?? null);
+  const timeline = resolved ?? null;
+  const timelineId = timeline?.id ?? null;
+
+  // 默认选中与失效的 ?tl= 都以替换历史的方式写回地址，导出与补片读取的就是地址里的这条。
+  useEffect(() => {
+    if (!timelineId || routed?.timeline_id === timelineId) return;
+    go({ ...location, selection: { kind: "timeline", timeline_id: timelineId } }, { replace: true });
+  }, [go, location, routed?.timeline_id, timelineId]);
+
+  const [view, setView] = useState<Loaded<EditView> | null>(null);
+  const viewKey = JSON.stringify([project, timelineId]);
+  // 后发起的读取作废先发起的，提交后的读回与外部改动触发的重读不会互相覆盖成旧版。
+  const loadToken = useRef(0);
+  useEffect(() => {
+    if (!timelineId) return;
+    const token = ++loadToken.current;
+    fetchView(project, timelineId).then(
+      (next) => { if (token === loadToken.current) setView({ key: viewKey, refresh: refreshKey, value: next }); },
+      (error: unknown) => { if (token === loadToken.current) setView({ key: viewKey, refresh: refreshKey, error: errMsg(error) }); },
+    );
+  }, [project, timelineId, viewKey, refreshKey, script]);
+
+  const current = view?.key === viewKey && "value" in view ? view.value : null;
+  const viewError = view?.key === viewKey && "error" in view ? view.error : null;
+
+  const [drafts, setDrafts] = useState<Record<string, EditDraft | undefined>>({});
+  const draft = drafts[viewKey] ?? null;
+  const putDraft = useCallback((key: string, value: EditDraft | undefined) => setDrafts((all) => ({ ...all, [key]: value })), []);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [trial, setTrial] = useState(false);
+  const readOnly = isDemoProject(project);
+  const playheadTime = useRef(0);
+  const playhead = useCallback(() => playheadTime.current, []);
+  const setPlayhead = useCallback((time: number) => {
+    playheadTime.current = time;
+  }, []);
+
+  const submit = useCallback(
+    async (base: number, summary: string, operations: TimelineOperation[]): Promise<boolean> => {
+      if (!timelineId || savingRef.current) return false;
+      const key = JSON.stringify([project, timelineId]);
+      // 成功或失败都读回最新修订后才结束保存状态，期间导出与补片拿不到旧修订。
+      const reread = async () => {
+        const token = ++loadToken.current;
+        const next = await fetchView(project, timelineId).catch(() => null);
+        if (next && token === loadToken.current) setView({ key, refresh: refreshKey, value: next });
+        // 再按新通知键重读列表与读回；在它们回来前导出保持阻挡，不依赖改动推送是否送达。
+        setManual((n) => n + 1);
+      };
+      savingRef.current = true;
+      setSaving(true);
+      setNotice(null);
+      try {
+        await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
+        putDraft(key, undefined);
+        await reread();
+        return true;
+      } catch (error) {
+        const latest = revisionConflict(error);
+        if (latest !== null) {
+          putDraft(key, { base, summary, operations, reason: "conflict", message: t("edit_draft_conflict", { revision: latest }) });
+        } else if (rejected(error)) {
+          setNotice(errMsg(error));
+        } else {
+          putDraft(key, { base, summary, operations, reason: "unknown", message: t("edit_draft_unknown", { message: errMsg(error) }) });
+        }
+        await reread();
+        return false;
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
+      }
+    },
+    [project, putDraft, refreshKey, t, timelineId],
+  );
+
+  const commit = useCallback(
+    (summary: string, operations: TimelineOperation[]) => {
+      if (!current || draft || readOnly || !operations.length) return Promise.resolve(false);
+      return submit(current.readout.revision, summary, operations);
+    },
+    [current, draft, readOnly, submit],
+  );
+  const redoDraft = useCallback(() => {
+    if (!current || !draft) return Promise.resolve(false);
+    return submit(current.readout.revision, draft.summary, draft.operations);
+  }, [current, draft, submit]);
+  const discardDraft = useCallback(() => putDraft(viewKey, undefined), [putDraft, viewKey]);
+
+  const allowNavigation = useCallback(
+    (to: string) => {
+      const url = new URL(to, window.location.origin);
+      const next = parseStudioLocation(url.pathname, url.search);
+      const nextTimeline = next?.selection?.kind === "timeline" || next?.selection?.kind === "clip" ? next.selection.timeline_id : null;
+      return !!next && next.project === project && next.episode === episode && next.stage === "edit" && nextTimeline === timelineId;
+    },
+    [episode, project, timelineId],
+  );
+  useLeaveGuard({
+    dirty: !!draft,
+    saving,
+    save: redoDraft,
+    discard: discardDraft,
+    title: t("edit_draft_leave_title"),
+    allowNavigation,
+  });
+
+  const [localSelection, setLocalSelection] = useState<{ key: string; selection: EditSelection } | null>(null);
+  const routedClip = routed?.kind === "clip" && routed.timeline_id === timelineId ? routed.clip_id : null;
+  const selection = useMemo<EditSelection | null>(
+    () =>
+      localSelection?.key === viewKey ? localSelection.selection
+        : routedClip ? { kind: routedClip.startsWith("b") ? "bgm" : "clip", id: routedClip }
+          : null,
+    [localSelection, routedClip, viewKey],
+  );
+  const select = useCallback(
+    (next: EditSelection | null) => {
+      if (!timelineId) return;
+      setLocalSelection(next?.kind === "subtitle" ? { key: viewKey, selection: next } : null);
+      const clip = next && next.kind !== "subtitle" ? next.id : next?.kind === "subtitle" ? next.clipId : null;
+      go(
+        { ...location, selection: clip ? { kind: "clip", timeline_id: timelineId, clip_id: clip } : { kind: "timeline", timeline_id: timelineId } },
+        { replace: true },
+      );
+    },
+    [go, location, timelineId, viewKey],
+  );
+
+  const switchTimeline = useCallback(
+    (id: string) => go({ ...location, selection: { kind: "timeline", timeline_id: id } }),
+    [go, location],
+  );
+  const createTimeline = useCallback(
+    async (name: string) => {
+      try {
+        const created = await API.createEditTimeline(project, episode, name);
+        setManual((n) => n + 1);
+        go({ ...location, selection: { kind: "timeline", timeline_id: created.timeline.id } });
+        return null;
+      } catch (error) {
+        return errMsg(error);
+      }
+    },
+    [episode, go, location, project],
+  );
+
+  const status: EditSession["status"] =
+    listError || viewError ? "error"
+      : resolved === undefined ? "loading"
+        : !timelines?.length ? "empty"
+          : current ? "ready" : "loading";
+  // 列表与读回都按最近一次改动通知重读过、彼此修订一致，且没有在途提交与草稿，才把修订交给导出与补片。
+  const settled = list?.refresh === refreshKey && view?.refresh === refreshKey;
+  const exportRevision =
+    status === "ready" && settled && current && timeline && !trial && !saving && !draft &&
+    current.readout.revision === timeline.revision && current.media?.revision === current.readout.revision
+      ? current.readout.revision
+      : null;
+
+  const value = useMemo<EditSession>(
+    () => ({
+      project,
+      episode,
+      timelines,
+      timeline,
+      status,
+      error: listError ?? viewError,
+      view: current,
+      selection,
+      select,
+      saving,
+      draft,
+      notice,
+      dismissNotice: () => setNotice(null),
+      readOnly,
+      commit,
+      redoDraft,
+      discardDraft,
+      reload: () => setManual((n) => n + 1),
+      switchTimeline,
+      createTimeline,
+      exportRevision,
+      exportBlocked: exportRevision === null,
+      playhead,
+      setPlayhead,
+      setTrial,
+    }),
+    [commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, playhead, project, readOnly, redoDraft, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, viewError],
+  );
+  return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
+}
