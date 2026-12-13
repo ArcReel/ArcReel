@@ -82,7 +82,22 @@ const APPROVAL = {
   estimate_request: { scope: "batch", action: "storyboard", episode_id: 1, unit_ids: ["E1S03", "E1S09"], force: true },
 };
 
+/** 选中镜头后检查器的付费按钮与批量清单共用的估算：E1S01 可新生成，E1S02 正在生成而跳过。 */
+const SHOT_ESTIMATE = {
+  targets: [{ unit_id: "E1S01", kind: "new" }],
+  calls: [{ unit_ids: ["E1S01"] }],
+  skipped: [{ unit_id: "E1S02", reason: "generating" }],
+  estimated_cost: { CNY: 0.2 },
+  unpriced_count: 0,
+};
+
 const API: ApiOverrides = {
+  "POST /api/v1/projects/demo/generation/estimate": { status: 200, body: SHOT_ESTIMATE },
+  "POST /api/v1/projects/demo/script-timing": { status: 200, body: {} },
+  "GET /api/v1/projects/demo/video-capabilities?uses_reference_images=false": {
+    status: 422,
+    body: { detail: "无法解析项目 'demo' 的视频模型能力，请检查供应商配置" },
+  },
   "GET /api/v1/projects/demo/pending-items": { status: 200, body: { pending_items: [
     { stage: "script", shot_number: null, reason: "missing_script", action: "write_script", target: { kind: "episode", episode_id: 2 } },
     { stage: "shots", shot_number: "05", reason: "missing_video", action: "add_video", target: { kind: "shot", episode_id: 1, shot_id: "E1S05" } },
@@ -216,11 +231,17 @@ test.describe("新工作台布局矩阵", () => {
         test.use({ viewport: { width, height: 900 } });
 
         test("分镜 + Agent：让位顺序、舞台下限、无竖排断字、关键按钮可点中", { tag: TAGS }, async ({ page, api }) => {
-          await open(page, api, "/app/studio/demo/episodes/1/shots?session=s-run", scheme);
+          await open(page, api, "/app/studio/demo/episodes/1/shots?shot=E1S02&session=s-run", scheme);
           await expectYield(page, SHOTS_YIELD[width]);
           await expect(page.getByTestId("studio-agent")).toBeVisible();
           await expectShellInvariants(page);
           await expectHittable(page, page.getByRole("button", { name: "关闭 Agent 面板" }));
+          // 检查器标题完整显示镜号，时长、模型与生成按钮固定在底部可点中
+          const id = page.getByTestId("shot-inspector-id");
+          await expect(id).toHaveText("E1S02");
+          expect(await id.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          await expect(page.getByTestId("shot-inspector-footer")).toBeInViewport({ ratio: 1 });
+          await expectHittable(page, page.getByTestId("shot-inspector-footer").getByRole("button", { name: /生成分镜图/ }));
 
           // 真实鼠标切到资产阶段：资产未选中时没有检查器，舞台变宽
           const assetsTab = page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" });
@@ -307,7 +328,7 @@ test.describe("新工作台切集", () => {
       if (url.pathname.startsWith("/api/v1/projects/demo")) requests.push(`${url.pathname}${url.search}`);
     });
     await open(page, api, "/app/studio/demo/episodes/3/shots", "light");
-    await expect(page.getByRole("button", { name: "E3S01" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "E3S01", exact: true })).toBeVisible();
     const scripts = (list: string[]) => list.filter((path) => path.includes("/scripts/"));
     expect(scripts(requests).every((path) => path.endsWith("/scripts/episode_3.json"))).toBe(true);
     expect(requests).not.toContain("/api/v1/projects/demo");
@@ -319,7 +340,7 @@ test.describe("新工作台切集", () => {
     requests.length = 0;
     await page.getByRole("button", { name: /^第 12 集/ }).click();
     await expect(page).toHaveURL(/\/episodes\/12\/shots$/);
-    await expect(page.getByRole("button", { name: "E12S01" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "E12S01", exact: true })).toBeVisible();
     expect(scripts(requests)).toEqual(["/api/v1/projects/demo/scripts/episode_12.json"]);
     expect(requests.filter((path) => !path.startsWith("/api/v1/projects/demo/scripts/"))).toEqual(
       requests.filter((path) => path === "/api/v1/projects/demo/workspace?episodes=12"),
@@ -349,12 +370,66 @@ test("下一步和剪辑缺口按稳定对象定位，返回恢复分集、选�
     } else {
       await stage(page).getByRole("button", { name: /补充视频/ }).click();
       await expect(page).toHaveURL(/episodes\/1\/shots\?shot=E1S05&session=s-run$/);
-      await expect(stage(page).getByRole("button", { name: /E1S05/ })).toHaveAttribute("aria-pressed", "true");
+      await expect(stage(page).getByRole("button", { name: "E1S05", exact: true })).toHaveAttribute("aria-pressed", "true");
     }
     await page.getByRole("button", { name: "返回原处" }).click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === origin);
     await expect(filter).toHaveValue("05");
   }
+});
+
+test.describe("分镜浏览与批量交接", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("全集网格点「选择」才多选，批量按估算列出跳过原因，交给 Agent 只写草稿；筛选掉当前镜头时检查器只读", { tag: TAGS }, async ({ page, api }) => {
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      // 估算与时长测算是只读查询；其余非 GET 都算写入或发送。
+      if (request.method() !== "GET" && !/\/(generation\/estimate|script-timing)$/.test(request.url())) writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    });
+    await open(page, api, "/app/studio/demo/episodes/1/shots?shot=E1S05", "light");
+    const footer = page.getByTestId("shot-inspector-footer");
+    await expect(footer.getByRole("button", { name: /生成分镜图/ })).toContainText("0.20");
+
+    await page.getByRole("button", { name: "全集", exact: true }).click();
+    const grid = page.getByTestId("shot-grid");
+    await expect(grid.getByRole("heading", { name: /全集/ })).toBeFocused();
+    // 未进入选择时点格子只是选中并收起网格
+    await expect(grid.getByRole("checkbox")).toHaveCount(0);
+    await grid.getByRole("button", { name: "选择", exact: true }).click();
+    for (const id of ["E1S01", "E1S02"]) {
+      const box = grid.getByRole("checkbox", { name: id, exact: true });
+      const point = await expectHittable(page, box);
+      await page.mouse.click(point.x, point.y);
+      await expect(box).toHaveAttribute("aria-checked", "true");
+    }
+    await expect(footer.getByRole("heading", { name: "仅操作此镜" })).toBeVisible();
+    const batch = page.getByTestId("shot-batch");
+    await expect(page.getByTestId("shot-batch-summary")).toHaveText("已选 2 · 新生成 1 · 重新生成 0 · 跳过 1");
+    await expect(batch.getByRole("button", { name: /生成 1 镜/ })).toContainText("0.20");
+
+    await batch.getByRole("button", { name: "交给 Agent" }).click();
+    await expect(page).toHaveURL(/session=new/);
+    const input = page.getByTestId("studio-agent").getByRole("combobox", { name: "Agent 输入" });
+    await expect(input).toHaveValue(/可执行：E1S01\n以下镜头已跳过：\n- E1S02：生成中\n跳过项仅诊断，未经确认不生成。$/);
+    expect(writes).toEqual([]);
+
+    // Esc 先退出选择，再关网格
+    await page.keyboard.press("Escape");
+    await expect(grid.getByRole("checkbox")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(grid).toHaveCount(0);
+
+    const strip = page.getByRole("region", { name: "胶片条" });
+    await expect(strip.getByRole("button", { name: /调整 E1S01 的顺序/ })).toBeVisible();
+    await page.getByTestId("shot-filter-query").fill("第 1 镜");
+    await expect(page.getByTestId("shot-filtered-out")).toBeVisible();
+    await expect(page.getByTestId("studio-inspector").getByRole("textbox").first()).toBeDisabled();
+    await expect(strip.getByRole("button", { name: /的顺序/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "定位首个结果" }).click();
+    await expect(page).toHaveURL(/shot=E1S01/);
+    await expect(page.getByTestId("shot-filtered-out")).toHaveCount(0);
+  });
 });
 
 test.describe("Agent 面板", () => {
@@ -403,7 +478,7 @@ test.describe("Agent 面板", () => {
 
     await card.getByRole("button", { name: "在画布中定位 E1S03" }).click();
     await expect(page).toHaveURL(/\/episodes\/1\/shots\?shot=E1S03&session=s-run/);
-    await expect(stage(page).getByRole("button", { name: /E1S03/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(stage(page).getByRole("button", { name: "E1S03", exact: true })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("草稿首次输入冻结引用，换选中镜头后提示并可改绑；子会话只读进出不丢草稿", { tag: TAGS }, async ({ page, api }) => {
@@ -415,7 +490,7 @@ test.describe("Agent 面板", () => {
     await input.click();
     await page.keyboard.type("这一镜改成黄昏");
 
-    await stage(page).getByRole("button", { name: "E1S02" }).click();
+    await stage(page).getByRole("button", { name: "E1S02", exact: true }).click();
     await expect(page).toHaveURL(/shot=E1S02/);
     await expect(ref).toContainText("仍发给 第 1 集 · 镜头 E1S01");
     await ref.getByRole("button", { name: "改为当前 第 1 集 · 镜头 E1S02" }).click();
