@@ -31,7 +31,7 @@ export function ShotDuration({ kind, value, patch, split, firstPart }: DurationP
   const referenceInspector = kind === "video_units" && location.stage === "shots";
   const caps = useModelCapabilities({
     projectName: location.project,
-    videoBackend: typeof value.video_model === "string" ? value.video_model : null,
+    videoBackend: value.video_model ?? null,
     enabled: !referenceInspector,
     usesReferenceImages: kind === "video_units",
     // 拆镜时只有沿用原镜号的第一段保留尾帧。

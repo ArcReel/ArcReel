@@ -298,7 +298,7 @@ export function MentionPicker({
         sideOffset={4}
         initialFocus={false}
         finalFocus={false}
-        className="w-64"
+        className="w-80"
       >
         <ThumbnailPreviewGroup
           side="right"
