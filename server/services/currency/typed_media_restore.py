@@ -13,8 +13,9 @@ from typing import Any
 from lib.artifacts.version_manager import VersionManager
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.api_errors import BadRequestError, ConflictError
-from lib.infra.async_thread import run_noninterruptible_sync
+from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
@@ -103,6 +104,7 @@ async def restore_typed_media_resource(
                 current_file=current_file,
                 artifact_path=file_path,
                 target=target,
+                prepared=prepared,
             )
 
             asset_fingerprints: dict[str, int] = {}
@@ -135,20 +137,25 @@ async def restore_typed_media_resource(
                 "asset_fingerprints": asset_fingerprints,
             }
 
-        async with generation_admission_lock(
-            project_name=project_name,
-            script_file=target.script_file,
-            resource_id=resource_id,
-        ):
-            if resource_type == "audio":
-                active_tts = await active_tts_resource_ids(
-                    project_name=project_name,
-                    resource_ids=(resource_id,),
-                    script_file=target.script_file,
-                )
-                if resource_id in active_tts:
-                    raise ConflictError("audio_restore_conflicts_with_active_task", resource_id=resource_id)
-            return await run_noninterruptible_sync(_sync)
+        content = await run_sync_transaction(versions.ensure_content_version, resource_type, resource_id, version)
+        with hold_work_file(versions.project_path / content.locator.path):
+            if content.stored is not None:
+                await ensure_work_file(versions.project_path, content.locator.path)
+            prepared = await run_sync_transaction(versions.prepare_media, content, retry=True)
+            async with generation_admission_lock(
+                project_name=project_name,
+                script_file=target.script_file,
+                resource_id=resource_id,
+            ):
+                if resource_type == "audio":
+                    active_tts = await active_tts_resource_ids(
+                        project_name=project_name,
+                        resource_ids=(resource_id,),
+                        script_file=target.script_file,
+                    )
+                    if resource_id in active_tts:
+                        raise ConflictError("audio_restore_conflicts_with_active_task", resource_id=resource_id)
+                return await run_noninterruptible_sync(_sync)
 
     except ValueError as e:
         logger.warning("版本还原请求非法: %s", e)

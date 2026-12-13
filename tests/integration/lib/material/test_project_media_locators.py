@@ -992,3 +992,60 @@ async def test_external_image_url_direct_sign_hits_evicted_unversioned_media_zer
     assert relocated.stored == loc.stored
     assert get_unversioned_media_locator(project_dir, loc.path) is None
     assert find_remote_work_file(project_dir / "products/refs/Soda_1.jpeg") is not None
+
+
+async def test_upgrade_evicted_video_preserves_uncertain_range(tmp_path, session_factory, monkeypatch, s3):
+    from zipfile import ZipFile
+
+    from lib.edit_timeline import EditTimelineService, RevisionAuthor
+    from lib.project.project_migrations.runner import migrate_project_dir
+    from tests.factories import make_test_video
+
+    manager = ProjectManager(tmp_path)
+    bind_session_factory(monkeypatch, session_factory)
+    await _enable_object_storage(session_factory)
+    with ZipFile(Path(__file__).parents[3] / "fixtures/released_archives/v0.40.0/planning-v22.zip") as archive:
+        archive.extractall(manager.projects_dir)
+    root = manager.projects_dir / "planning"
+    path = root / "edit_timelines/episode_1/tl-3d7be782.json"
+    old = json.loads(path.read_bytes())
+    clips = old["revisions"][0]["content"]["clips"]
+    clips.append({**clips[0], "id": "c2", "carries_narration": False, "trim": {"in_us": 100_000, "out_us": 900_000}})
+    old["next_clip_number"] = 3
+    path.write_text(json.dumps(old))
+
+    # 已有远端定位的 v22 交换记录，两份工作文件都已清理。新视频仍按本地策略保存。
+    source = root / "reference_videos/E1U4.mp4"
+    make_test_video(source, duration_sec=1.5)
+    versions = VersionManager(root)
+    versions.add_version("reference_videos", "E1U4", "old", source_file=source)
+    history = json.loads(versions.versions_file.read_bytes())
+    record = history["reference_videos"]["E1U4"]["versions"][0]
+    record.pop("media_info")
+    async with formal_commit("planning", session_factory=session_factory) as storage:
+        assert storage
+        stored = await run_sync_transaction(storage.store, source, record["content_digest"])
+        record["storage"] = stored.to_record()
+        versions.versions_file.write_text(json.dumps(history))
+        storage.track(root)
+    cleanup = await cleanup_work_cache(manager.projects_dir, min_idle=timedelta(0), session_factory=session_factory)
+    assert cleanup.removed == 2
+    assert migrate_project_dir(root)
+    s3.unreachable_buckets.add(BUCKET)
+    service = EditTimelineService(manager)
+    first = await service.read("planning", old["id"])
+    assert [clip.status for clip in first.clips] == ["range_unknown", "video_unreadable"]
+    s3.unreachable_buckets.clear()
+    fresh = await service.create_from_script(
+        "planning", episode=1, name="新剪法", author=RevisionAuthor(kind="creator", user_id="default")
+    )
+    assert fresh.duration == 1.5
+    assert fresh.clips[0].trim
+    assert fresh.clips[0].trim.basis_version == 1
+    assert not migrate_project_dir(root)
+    again = await EditTimelineService(ProjectManager(tmp_path)).read("planning", old["id"])
+    assert [clip.status for clip in again.clips] == ["range_unknown", "ready"]
+    assert again.clips[1].duration == 0.8
+    current = VersionManager(root).get_current_record("reference_videos", "E1U4")
+    assert current
+    assert current["media_info"]["video_us"] == 1_500_000

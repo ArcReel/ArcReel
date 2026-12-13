@@ -7,11 +7,20 @@ from math import ceil
 from pathlib import Path
 from typing import Any
 
-from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
-from lib.artifacts.version_media import version_media
+from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager, content_version_of
+from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, version_media
 from lib.bgm.library import read_bgm_library
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.model import ClipTrim, seconds_to_microseconds
+from lib.infra.api_errors import NotFoundError
+from lib.infra.content_digest import CONTENT_DIGEST_RE
+from lib.material.storage import ContentVersion, VersionSnapshotCorruptedError
+from lib.material.work_files import (
+    MaterialConnectionUnavailableError,
+    MaterialFetchFailedError,
+    ensure_content_version_file,
+    ensure_work_file,
+)
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from lib.project.source_language import project_source_language
@@ -26,13 +35,12 @@ from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_
 class ScriptUnit:
     """脚本里的一个视频单元及其发声归属；归属判不出（混合发声、待重新规划）时为 None。
 
-    ``subtitle_text`` 是该单元台词与画外音的原文，``subtitle_sentences`` 是由它切分出的字幕原句（逐条改字按原句匹配）。
+    ``subtitle_sentences`` 保留从台词与画外音切分出的字幕原句，逐条改字时按原句匹配。
     """
 
     unit_id: str
     speech_mode: SpeechMode | None
     scripted_duration_us: int
-    subtitle_text: str = ""
     subtitle_sentences: tuple[SubtitleUtteranceEvidence, ...] = ()
 
 
@@ -141,7 +149,6 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
                 unit_id=unit_id,
                 speech_mode=admission.mode,
                 scripted_duration_us=seconds_to_microseconds(duration),
-                subtitle_text="\n".join(utterance.text for utterance in admission.preparation.utterances),
                 subtitle_sentences=(
                     project_subtitle_utterances(admission.preparation)
                     if admission.mode is not None
@@ -154,20 +161,40 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
     return EpisodeScriptUnits(episode=episode, kind=kind, units=tuple(units))
 
 
-def selected_snapshot(versions: VersionManager, kind: str, key: str) -> dict[str, Any]:
+# 值为 True 表示除本地缓存外，还需要补测该内容版本。
+type PendingMedia = dict[ContentVersion, bool]
+
+
+def selected_snapshot(
+    versions: VersionManager, kind: str, key: str, *, pending: PendingMedia | None = None
+) -> dict[str, Any]:
+    """提交补片时也会在事务内调用。只看登记和本地状态，回取与补测由异步入口完成。"""
     record = versions.get_current_record(kind, key)
+    if not record:
+        return {}
     root = versions.project_path
-    if record and (root / resource_relative_path(kind, key)).is_file():
-        try:
-            if versions.resolve_snapshot_path(root, kind, record.get("file")).is_file():
-                return record
-        except UnmanagedSnapshotPathError:
-            pass
-    return {}
+    try:
+        snapshot = versions.resolve_snapshot_path(root, kind, record.get("file"))
+    except UnmanagedSnapshotPathError:
+        return {}
+    formal = root / resource_relative_path(kind, key)
+    local = formal.is_file() and snapshot.is_file()
+    if kind in MEDIA_KINDS and "storage" in record:
+        content = content_version_of(kind, key, record)
+        if content.stored and content.id and content.digest and CONTENT_DIGEST_RE.fullmatch(content.digest):
+            if pending is not None and (not local or MEDIA_INFO not in record):
+                pending[content] = MEDIA_INFO not in record
+            return record
+    return record if local else {}
 
 
 def episode_sources(
-    projects: ProjectManager, project_name: str, script: EpisodeScriptUnits, unit_ids: set[str]
+    projects: ProjectManager,
+    project_name: str,
+    script: EpisodeScriptUnits,
+    unit_ids: set[str],
+    *,
+    pending: PendingMedia | None = None,
 ) -> EpisodeSources:
     project_path = projects.get_project_path(project_name)
     project = projects.load_project(project_name)
@@ -177,9 +204,9 @@ def episode_sources(
         key = unit.unit_id
         if key not in unit_ids:
             continue
-        video = selected_snapshot(versions, script.video_resource_type, key)
+        video = selected_snapshot(versions, script.video_resource_type, key, pending=pending)
         picture = version_media(video)
-        sound = version_media(selected_snapshot(versions, "audio", key))
+        sound = version_media(selected_snapshot(versions, "audio", key, pending=pending))
         media[key] = UnitMedia(
             video["version"] if video else None,
             picture.video_us if picture else None,
@@ -196,7 +223,34 @@ def episode_sources(
 async def load_episode_sources(
     projects: ProjectManager, project_name: str, script: EpisodeScriptUnits, unit_ids: set[str]
 ) -> EpisodeSources:
+    pending: PendingMedia = {}
+    sources = await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, pending=pending)
+    if not pending:
+        return sources
+    await prepare_remote_media(projects, project_name, pending)
     return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids)
+
+
+async def prepare_remote_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:
+    """在写锁外取回，调用方随后重读选用版本。"""
+    root = await asyncio.to_thread(projects.get_project_path, project_name)
+    for content, missing_media in pending.items():
+        try:
+            if missing_media:
+                await ensure_content_version_file(root, content, missing_media=True)
+            else:
+                await ensure_work_file(root, content.locator.path)
+            material = content.material
+            await ensure_work_file(root, resource_relative_path(material.resource_type, material.resource_id))
+        except (
+            MaterialConnectionUnavailableError,
+            MaterialFetchFailedError,
+            VersionSnapshotCorruptedError,
+            FileNotFoundError,
+            NotFoundError,
+        ):
+            # 离线或换版都不能把已登记的视频变成可付费补片的缺口。
+            continue
 
 
 def _present_bgm(project_path: Path, project: Mapping[str, Any]) -> dict[str, BgmMedia]:
@@ -211,10 +265,12 @@ __all__ = [
     "BgmMedia",
     "EpisodeScriptUnits",
     "EpisodeSources",
+    "PendingMedia",
     "ScriptUnit",
     "UnitMedia",
     "episode_sources",
     "load_episode_script_units",
     "load_episode_sources",
+    "prepare_remote_media",
     "selected_snapshot",
 ]

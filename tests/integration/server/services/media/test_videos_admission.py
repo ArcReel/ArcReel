@@ -296,8 +296,8 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
     enqueue.assert_not_awaited()
 
 
-@pytest.mark.parametrize("phase", ["sources", "enqueue"])
-async def test_export_does_not_enqueue_a_clip_removed_during_submission(fake_ctx, monkeypatch, phase):
+@pytest.mark.parametrize("phase", ["sources", "enqueue", "remote"])
+async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, phase):
     from dataclasses import replace
 
     from lib.edit_timeline import EditTimelineService, RevisionAuthor, service
@@ -314,8 +314,31 @@ async def test_export_does_not_enqueue_a_clip_removed_during_submission(fake_ctx
     owner, method = (service, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
     original = getattr(owner, method)
 
-    async def remove_clip(*args, **kwargs):
+    def select_remote():
+        from lib.artifacts.sqlite_history import SQLiteHistory
+        from lib.material.storage import ObjectLocator
+        from lib.project.resource_paths import resource_relative_path
+        from tests.factories import add_typed_video_version
+
+        root = fake_ctx.pm.get_project_path("demo")
+        history = SQLiteHistory(root)
+        if not history.is_enabled():
+            history.create({})
+        add_typed_video_version(root, "videos", "E1S01")
+        records = history.resources([("videos", "E1S01")])
+        record = records["videos"]["E1S01"]["versions"][-1]
+        record["storage"] = ObjectLocator(1, "bucket", "video.mp4").to_record()
+        history.save(records)
+        (root / record["file"]).unlink()
+        (root / resource_relative_path("videos", "E1S01")).unlink()
+
+    async def resolve_gap(*args, **kwargs):
         monkeypatch.setattr(owner, method, original)
+        if phase == "remote":
+            from lib.infra.async_thread import run_sync_transaction
+
+            await run_sync_transaction(select_remote)
+            return await original(*args, **kwargs)
         await timelines.edit(
             "demo",
             view.timeline.id,
@@ -326,12 +349,16 @@ async def test_export_does_not_enqueue_a_clip_removed_during_submission(fake_ctx
         )
         return await original(*args, **kwargs)
 
-    monkeypatch.setattr(owner, method, remove_clip)
+    monkeypatch.setattr(owner, method, resolve_gap)
     outcome = await run_declared_tool(
         "submit_generation",
         fake_ctx,
         {"scope": "export", "action": "video", "timeline_id": view.timeline.id, "revision": 1, "unit_ids": ["E1S01"]},
     )
     assert (await fake_ctx.queue.list_tasks(project_name="demo"))["items"] == []
-    assert outcome.problem is not None
-    assert outcome.problem.code == "edit_timeline_revision_conflict"
+    if phase == "remote":
+        assert outcome.problem is None
+        assert outcome.value.counts.failed == 0
+    else:
+        assert outcome.problem is not None
+        assert outcome.problem.code == "edit_timeline_revision_conflict"

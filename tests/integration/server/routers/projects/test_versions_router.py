@@ -396,3 +396,31 @@ def test_typed_video_and_reference_video_restore_clears_stale_uri_and_preserves_
     assert "video_uri" not in r_ga
     assert "video_thumbnail" not in r_ga
     assert r_ga["source_signature"] == "signature-of-current-product"
+
+
+def test_reselect_video_retries_missing_measurement(tmp_path, monkeypatch, db_factory):
+    from unittest.mock import patch
+
+    from lib.infra.media_probe import MediaProbeError
+    from tests.factories import make_test_video
+
+    pm, root = _create_project(
+        tmp_path,
+        scripts={"episode_1.json": {"episode": 1, "content_mode": "narration", "segments": [{"segment_id": "E1S01"}]}},
+    )
+    video = tmp_path / "paid.mp4"
+    make_test_video(video, duration_sec=1.5)
+    with patch("lib.artifacts.version_media.probe_media_sync", side_effect=MediaProbeError("timeout")):
+        add_typed_video_version(root, "videos", "E1S01", content=video.read_bytes())
+    before = VersionManager(root).get_current_record("videos", "E1S01")
+    assert before
+    assert "media_info" not in before
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        url = "/api/v1/projects/demo/versions/videos/E1S01/restore/1"
+        assert client.post(url).status_code == 200
+        with patch("lib.artifacts.version_media.probe_media_sync", side_effect=AssertionError("already measured")):
+            assert client.post(url).status_code == 200
+    record = VersionManager(root).get_current_record("videos", "E1S01")
+    assert record
+    assert record["content_version_id"] == before["content_version_id"]
+    assert record["media_info"]["video_us"] == 1_500_000
