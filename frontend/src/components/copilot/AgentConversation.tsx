@@ -80,9 +80,9 @@ export function AgentConversation({
   const handleSend = useCallback(
     (text: string, images?: AttachedImage[]) => {
       followReply();
-      return api.sendMessage(prepareMessage ? prepareMessage(text) : text, images);
+      return api.sendMessage(prepareMessage ? prepareMessage(text) : text, images, draftKey);
     },
-    [api, followReply, prepareMessage],
+    [api, draftKey, followReply, prepareMessage],
   );
   const handleSubmitEdit = useCallback(
     (turnUuid: string, text: string, images: ImagePayload[]) => voidCall(api.rewriteMessage(turnUuid, text, images)),

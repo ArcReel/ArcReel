@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { useAssistantStore } from "@/stores/assistant-store";
-import { createDeferred } from "@/test/deferred";
 import { AgentComposer } from "./AgentComposer";
 
-
-function renderComposer(draftKey?: string, onSend = async () => true) {
+function renderComposer(draftKey?: string) {
   return render(
     <AgentComposer
       draftKey={draftKey}
@@ -15,7 +13,7 @@ function renderComposer(draftKey?: string, onSend = async () => true) {
       running={false}
       sending={false}
       placeholder=""
-      onSend={onSend}
+      onSend={async () => true}
       onInterrupt={() => {}}
       onQueueAction={async () => true}
       onSwitchConfig={async () => true}
@@ -62,23 +60,5 @@ describe("AgentComposer 草稿", () => {
     renderComposer("demo:s-2").unmount();
     renderComposer("demo:draft");
     expect(input()).toHaveValue("先看第 3 镜");
-  });
-
-  it.each([
-    [true, "", ""],
-    [true, "后来追加", "后来追加"],
-    [false, "后来追加", "原稿\n后来追加"],
-  ] as const)("发送期间重开，接纳=%s，追加=%s", async (accepted, extra, expected) => {
-    const pending = createDeferred<boolean>();
-    const key = "demo:pending";
-    const first = renderComposer(key, () => pending.promise);
-    const input = () => screen.getByRole("combobox", { name: "Agent 输入" });
-    fireEvent.change(input(), { target: { value: "原稿" } });
-    fireEvent.keyDown(input(), { key: "Enter" });
-    first.unmount();
-    renderComposer(key);
-    if (extra) act(() => useAssistantStore.getState().setInput(extra));
-    await act(async () => pending.resolve(accepted));
-    expect(input()).toHaveValue(expected);
   });
 });

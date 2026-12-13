@@ -71,14 +71,6 @@ function findSlashToken(value: string, cursor: number, skills: readonly SkillInf
   return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
 }
 
-function withoutSubmittedText(current: string, submitted: string): string {
-  const sent = submitted.trimEnd();
-  if (!current.startsWith(sent)) return current;
-  const rest = current.slice(sent.length);
-  return rest.trim() ? rest.trimStart() : "";
-}
-
-
 export function AgentComposer({
   ref,
   disabled,
@@ -167,18 +159,12 @@ export function AgentComposer({
     if (!canSend) return;
     invalidatePendingTranscodes();
     closeSlash();
-    const submittedText = text;
-    const submittedImages = images;
     voidCall(
-      onSend(submittedText.trim(), submittedImages.length > 0 ? submittedImages : undefined).then((accepted) => {
-        if (!accepted) return;
-        // 新会话发出首条后 key 会换成会话 ID，原 key 下的草稿要在这里一并清掉。
-        const current = useAssistantStore.getState().composerDrafts[draftKey]?.text ?? "";
-        setText(withoutSubmittedText(current, submittedText));
-        removeImages(submittedImages.map((image) => image.id));
+      onSend(text.trim(), images.length > 0 ? images : undefined).then((accepted) => {
+        if (accepted) removeImages(images.map((image) => image.id));
       }),
     );
-  }, [canSend, closeSlash, draftKey, images, invalidatePendingTranscodes, onSend, removeImages, setText, text]);
+  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 

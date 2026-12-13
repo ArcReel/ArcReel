@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AgentFailureError, API } from "@/api";
+import { AgentConversation } from "@/components/copilot/AgentConversation";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AcceptedMessageResponse,
@@ -248,6 +249,48 @@ describe("useAssistantSession", () => {
   });
 
   describe("sending messages and status ordering", () => {
+    it.each([
+      ["demo:session-1", true, "", ""],
+      ["demo:session-1", true, "后来追加", "后来追加"],
+      ["demo:session-1", false, "后来追加", "原稿\n后来追加"],
+      ["demo:draft", true, "后来追加", "后来追加"],
+    ] as const)("发送期间重开 %s，接纳=%s，追加=%s", async (key, accepted, extra, expected) => {
+      mockIdleSession();
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [], favorites: [] });
+      const pending = createDeferred<AcceptedMessageResponse>();
+      vi.spyOn(API, "sendAssistantMessage").mockReturnValue(pending.promise);
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
+      if (key === "demo:draft") act(() => result.current.createNewSession());
+      const conversation = (draftKey: string) => (
+        <AgentConversation
+          api={result.current}
+          draftKey={draftKey}
+          onNewSession={result.current.createNewSession}
+          prepareMessage={(text) => text + "\n\n第 1 集"}
+        />
+      );
+      const first = render(conversation(key));
+      const input = () => screen.getByRole("combobox", { name: "Agent 输入" });
+      fireEvent.change(input(), { target: { value: "原稿" } });
+      const reference = { kind: "episode", episode_id: 1 } as const;
+      act(() => useAssistantStore.getState().setComposerReference(key, reference));
+      fireEvent.keyDown(input(), { key: "Enter" });
+      first.unmount();
+      const panel = render(conversation(key));
+      if (extra) act(() => useAssistantStore.getState().setInput(extra));
+      const id = key === "demo:draft" ? "session-2" : "session-1";
+      await act(async () => {
+        if (accepted) pending.resolve({ session_id: id, status: "accepted", entry: null, queued_message: null });
+        else pending.reject(new Error("offline"));
+      });
+      expect(useAssistantStore.getState().currentSessionId).toBe(id);
+      panel.rerender(conversation(`demo:${id}`));
+      expect(input()).toHaveValue(expected);
+      expect(useAssistantStore.getState().composerDrafts[`demo:${id}`]?.reference).toEqual(expected ? reference : undefined);
+      expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toBeUndefined();
+    });
+
     it("reuses idempotency key on retry after failure, mints fresh key for different content, and separates startup failures", async () => {
       mockIdleSession();
       const sendSpy = vi
