@@ -96,29 +96,44 @@ class ScriptWriter:
         # 末镜被删时退到仍在稿上的最近一镜，原文位置不回退。
         indices = {row[self.key]: i for i, row in enumerate(rows)}
         index = next((indices[key] for key in reversed(self.ids) if key in indices), -1)
-        anchor = rows[index][self.key] if index >= 0 else None
+        written = set(self.ids)
         # 没有锚点时从头逐字对齐手稿，只有 position 以后的原文能成为缺口。
-        cursor = position if anchor else 0
+        cursor = position if index >= 0 else 0
         text = self.source.text
-        gaps: list[_Gap] = []
+        covered: list[tuple[int, int, int]] = []
         fills: list[_Gap] = []
         for i, row in enumerate(rows):
             excerpt = (row.get(self.excerpt) or "").strip()
-            if excerpt and not visual_layer_complete(self.kind, row):
+            if not excerpt:
+                continue
+            if not visual_layer_complete(self.kind, row):
                 start = text.find(excerpt)
                 if start >= 0:
                     fills.append(_Gap(start, start + len(excerpt), None, row))
-            if i <= index or position == len(text):
+            if position == len(text):
                 continue
-            start = text.find(excerpt, cursor) if excerpt else -1
-            if start >= 0:
-                if text[position:start].strip():
-                    gaps.append(_Gap(position, start, anchor))
+            if row[self.key] in written:
+                # 已写镜头也能手改到断点之后。只认唯一匹配，不能把重复的摘录算到后文。
+                start = text.find(excerpt)
+                if start < 0 or start + len(excerpt) <= position or text.find(excerpt, start + 1) >= 0:
+                    continue
+            elif i > index:
+                start = text.find(excerpt, cursor)
+                if start < 0:
+                    continue
                 cursor = start + len(excerpt)
-                position = max(position, cursor)
-            anchor = row[self.key]
+            else:
+                continue
+            covered.append((start, start + len(excerpt), i))
+
+        # 手改后的摘录可能交叠或调序，按原文合并覆盖范围，插入仍以稿上的前一镜为锚点。
+        gaps: list[_Gap] = []
+        for start, end, i in sorted(covered):
+            if text[position:start].strip():
+                gaps.append(_Gap(position, start, rows[i - 1][self.key] if i else None))
+            position = max(position, end)
         if text[position:].strip():
-            gaps.append(_Gap(position, len(text), anchor))
+            gaps.append(_Gap(position, len(text), rows[-1][self.key] if rows else None))
         # 正文处理完再补提示词，避免补写早期镜头倒退原文断点。
         return gaps + fills
 
