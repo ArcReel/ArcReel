@@ -329,6 +329,7 @@ export function CharacterDerivativeRow({
 
   return (
     <li className="flex flex-col gap-2 p-3 aria-current:bg-primary/5"
+      data-asset={studio ? sheetStatus.unit_id : undefined}
       aria-current={studio?.derivative === name || undefined}
       ref={useCallback((node: HTMLLIElement | null) => {
         if (studio?.derivative === name) node?.scrollIntoView({ block: "nearest" });
