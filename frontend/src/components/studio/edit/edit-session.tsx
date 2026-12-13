@@ -27,13 +27,22 @@ import { parseStudioLocation } from "../studio-location";
  * - 检查器里尚未保存的输入（字幕改字）登记在 {@link INSPECTOR_SCOPE} 的离开拦截里：换选中项先询问，
  *   路由离开（换剪法、换阶段）经全局拦截询问；未保存期间导出与补片拿不到修订。
  */
-export const INSPECTOR_SCOPE = "edit-inspector";
+const INSPECTOR_SCOPE = "edit-inspector";
 
 export type EditSelection =
   | { kind: "clip"; id: string }
   | { kind: "bgm"; id: string }
   /** 一句字幕：片段 ID 加镜头内第几句，与时间和切点无关。 */
   | { kind: "subtitle"; clipId: string; index: number; source: string };
+
+interface SubtitleInput {
+  key: string;
+  base: number;
+  clip: string;
+  index: number;
+  source: string;
+  text: string;
+}
 
 export interface EditDraft {
   base: number;
@@ -78,8 +87,9 @@ export interface EditSession {
   /** 轨道上有拖动中的本地试排；松手提交或取消后复位。 */
   setTrial: (active: boolean) => void;
   /** 检查器里有尚未保存的输入；期间不开始拖动，也不交出导出修订。 */
-  unsavedInput: boolean;
-  setUnsavedInput: (active: boolean) => void;
+  subtitleInput: SubtitleInput | null;
+  typeSubtitle: (source: string, text: string | null) => void;
+  saveSubtitle: () => Promise<boolean>;
   /** 可交给导出与补片的正式修订：已读回、预览安排同修订、无试排、未保存输入、在途提交与草稿时才有值。 */
   exportRevision: number | null;
   exportBlocked: boolean;
@@ -215,7 +225,9 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const savingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [trial, setTrial] = useState(false);
-  const [unsavedInput, setUnsavedInput] = useState(false);
+  // 检查器在窄窗抽屉关闭时会卸载。输入和开始改字时的修订由剪辑会话保留。
+  const [input, setInput] = useState<SubtitleInput | null>(null);
+  const subtitleInput = input?.key === viewKey ? input : null;
   const readOnly = isDemoProject(project);
   const playheadTime = useRef(0);
   const playhead = useCallback(() => playheadTime.current, []);
@@ -242,9 +254,12 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
         await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
         putDraft(key, undefined);
         await reread();
+        setInput(null);
         return true;
       } catch (error) {
         const latest = revisionConflict(error);
+        // 冲突或结果不明时，由整批草稿接管输入。明确拒绝时保留输入以便修正。
+        if (latest !== null || !rejected(error)) setInput(null);
         if (latest !== null) {
           putDraft(key, { base, summary, operations, reason: "conflict", latest, message: t("edit_draft_conflict", { revision: latest }) });
         } else if (rejected(error)) {
@@ -264,13 +279,14 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
 
   const commit = useCallback(
     (summary: string, operations: TimelineOperation[]) => {
-      if (!current || draft || readOnly || !operations.length) return Promise.resolve(false);
+      if (!current || draft || subtitleInput || readOnly || !operations.length) return Promise.resolve(false);
       return submit(current.readout.revision, summary, operations);
     },
-    [current, draft, readOnly, submit],
+    [current, draft, readOnly, submit, subtitleInput],
   );
   // 列表与读回都按最近一次改动通知重读成功，彼此修订一致才算读到最新版。
-  const settled = list?.refresh === refreshKey && view?.refresh === refreshKey && !listError && !viewError;
+  const settled = list?.refresh === refreshKey && view?.refresh === refreshKey && !listError && !viewError &&
+    timeline?.revision === current?.readout.revision;
   const canRedo =
     !!current && !!draft && settled && (draft.latest === undefined || current.readout.revision >= draft.latest);
   const redoDraft = useCallback(() => {
@@ -306,6 +322,28 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
           : null,
     [localSelection, routedClip, viewKey],
   );
+  const typeSubtitle = useCallback((source: string, text: string | null) => {
+    if (selection?.kind !== "subtitle" || !current) return;
+    const { clipId, index } = selection;
+    setInput(text === null ? null : {
+      key: viewKey, base: subtitleInput?.base ?? current.readout.revision, clip: clipId, index, source, text,
+    });
+  }, [current, selection, subtitleInput, viewKey]);
+  const saveSubtitle = useCallback(() => {
+    if (!subtitleInput || !subtitleInput.text.trim() || draft || readOnly) return Promise.resolve(false);
+    const { base, clip, index, source, text } = subtitleInput;
+    return submit(base, t("edit_summary_subtitle", { clip, n: index + 1 }), [
+      { op: "set_subtitle", clip, index, source, text: text.trim() },
+    ]);
+  }, [draft, readOnly, submit, subtitleInput, t]);
+  useLeaveGuard({
+    scope: INSPECTOR_SCOPE,
+    dirty: !!subtitleInput,
+    saving,
+    save: saveSubtitle,
+    discard: () => setInput(null),
+    title: t("edit_subtitle_leave_title"),
+  });
   const confirmLeave = useConfirmLeave();
   const select = useCallback(
     (next: EditSelection | null) => {
@@ -348,8 +386,8 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
           : current ? "ready" : "loading";
   // 读到最新版、彼此修订一致，且没有在途提交与草稿，才把修订交给导出与补片。
   const exportRevision =
-    status === "ready" && settled && current && timeline && !trial && !unsavedInput && !saving && !draft &&
-    current.readout.revision === timeline.revision && current.media?.revision === current.readout.revision
+    status === "ready" && settled && current && timeline && !trial && !subtitleInput && !saving && !draft &&
+    current.media?.revision === current.readout.revision
       ? current.readout.revision
       : null;
 
@@ -381,10 +419,11 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       playhead,
       setPlayhead,
       setTrial,
-      unsavedInput,
-      setUnsavedInput,
+      subtitleInput,
+      typeSubtitle,
+      saveSubtitle,
     }),
-    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, playhead, project, readOnly, redoDraft, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, unsavedInput, viewError],
+    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, playhead, project, readOnly, redoDraft, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, viewError],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }

@@ -79,7 +79,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   // 检查器有未保存输入时只换选中项（先询问保存或放弃），不开始拖动或快捷键编辑。
-  const editable = !session.readOnly && !session.saving && !session.draft && !session.unsavedInput;
+  const editable = !session.readOnly && !session.saving && !session.draft && !session.subtitleInput;
   const duration = readout.duration;
   const zoom = manualZoom ?? fitZoom(trackWidth, duration);
   const pps = ZOOMS[zoom];
