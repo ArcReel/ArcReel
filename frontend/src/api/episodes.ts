@@ -12,7 +12,6 @@ import type {
   AuthorPromptsResponse,
   PlanScriptRequest,
   PlanScriptResponse,
-  GenerateAdScriptRequest,
   DramaNormalizedScript,
   NarrationScriptPlanDraft,
   ReferenceScriptPlanDraft,
@@ -256,22 +255,6 @@ export const episodesApi = {
   ): Promise<PlanScriptResponse> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/episodes/${episode}/script-plan`,
-      { method: "POST", body: JSON.stringify(body) }
-    );
-  },
-
-  /**
-   * 广告/短片「AI 生成脚本」，提交即返生成批次，结果直接写成正式脚本。
-   * 整份重做（`regenerate`）会替换已有正式脚本而未带有效 `overwrite_revision` 时 409，`diagnostic.script_overwrite` 带丢失清单。
-   * @enqueue
-   */
-  async generateAdScript(
-    projectName: string,
-    episode: number,
-    body: GenerateAdScriptRequest
-  ): Promise<PlanScriptResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/episodes/${episode}/ad-script`,
       { method: "POST", body: JSON.stringify(body) }
     );
   },

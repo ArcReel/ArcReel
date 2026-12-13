@@ -83,11 +83,7 @@ export const REGION_TRIAGE_MANIFEST = {
     reason: "新工作台（Studio Glass）壳层布局矩阵、让位顺序与断点、切集只加载本集投影契约",
   },
 
-  // Frozen legacy workbench layout/DOM specs for B-line retirement (26 specs)
-  "ad-project.spec.ts": {
-    tier: "frozen-workbench",
-    reason: "绑定旧工作台广告项目概览、故事设定与商品画布 DOM（待 B 线重写同步退场）",
-  },
+  // Frozen legacy workbench layout/DOM specs for B-line retirement
   "agent-composer.spec.ts": {
     tier: "frozen-workbench",
     reason: "绑定旧工作台 Agent 副手抽屉输入区布局（待 B 线重写同步退场）",

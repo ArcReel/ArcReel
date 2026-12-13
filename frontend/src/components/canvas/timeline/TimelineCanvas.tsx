@@ -7,8 +7,6 @@ import { ShotSplitView } from "./ShotSplitView";
 import { StoryboardBatchDialog } from "./StoryboardBatchDialog";
 import { EmptyScriptState } from "./EmptyScriptState";
 import type { InsertShotHandler } from "./ShotStructureActions";
-import { AdScriptButton, AdScriptProgress } from "@/components/canvas/shared/AdScriptDialog";
-import { NoScriptBlankState } from "@/components/canvas/shared/StartBlankScriptButton";
 import { BatchFillButton, useBatchGap } from "@/components/canvas/episode-page/BatchFillButton";
 import { EpisodeHeaderActions } from "@/components/canvas/episode-page/EpisodeHeaderActions";
 import type { EpisodeCanvasContext } from "@/components/canvas/episode-page/EpisodePage";
@@ -148,10 +146,6 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
     [ttsBusyIds, currentSegmentIds],
   );
 
-  if (projectData && !episodeScript && !hasDraft && editorContentMode === "ad" && !demoReadOnly) {
-    return <NoScriptBlankState projectName={projectName} episode={episode} className="h-full text-sm" />;
-  }
-
   if (!projectData || (!episodeScript && !hasDraft)) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
@@ -186,9 +180,6 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
     <div className="flex h-full min-h-0 flex-col">
       {view === "board" && hasScript && (
         <EpisodeHeaderActions>
-          {editorContentMode === "ad" && !demoReadOnly && (
-            <AdScriptButton projectName={projectName} episode={episode} regenerate />
-          )}
           <PromptAuthoringButton projectName={projectName} episode={episode} scope="pending" collapseNarrow />
           <BatchFillButton
             kind="storyboards"
@@ -222,9 +213,6 @@ export function TimelineCanvas(props: TimelineCanvasProps) {
         />
       )}
 
-      {editorContentMode === "ad" && hasScript && (
-        <AdScriptProgress projectName={projectName} episode={episode} noScript={false} className="mx-4 mt-3" />
-      )}
 
       <div className="flex min-h-0 flex-1 flex-col" data-onboarding={ONBOARDING_ANCHORS.workbenchTimeline}>
         <RetainedEditUnit identity={episodeScript && segments.length > 0 ? "shots" : "empty"} message={t("shot_externally_removed")} value={view === "plan" && hasDraft && editorContentMode !== "ad" ? (

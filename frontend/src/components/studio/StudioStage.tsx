@@ -1,7 +1,14 @@
-import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
+import { enqueueProduct } from "@/actions/generation";
+import { AssetEditorSheet, type AssetEditorTarget } from "@/components/canvas/lorebook/AssetEditorSheet";
+import { useAssetSheetStatus, useSheetStatusByName } from "@/components/canvas/lorebook/useAssetSheetStatus";
+import { isDemoProject } from "@/onboarding/demo-project";
+import { useAppStore } from "@/stores/app-store";
+import { useActiveResourceIds } from "@/stores/tasks-store";
+import { errMsg } from "@/utils/async";
 import { Button } from "@/components/ui/button";
 import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
 import { listEpisodeItems } from "@/utils/episode-item";
@@ -299,6 +306,11 @@ function AssetsStage() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const project = useStudioProject();
+  const [target, setTarget] = useState<AssetEditorTarget | null>(null);
+  const canAddProduct = project?.content_mode === "ad" && !isDemoProject(location.project);
+  const status = useAssetSheetStatus(location.project, !!target);
+  const products = useSheetStatusByName(status, "product");
+  const generating = useActiveResourceIds("product", location.project);
   const selected = location.selection?.kind === "asset" ? location.selection : null;
   const owner = selected && splitDerivativeReference(selected.asset_id)[0];
   const assets = STUDIO_ASSET_TYPES.flatMap((type) => {
@@ -307,9 +319,34 @@ function AssetsStage() {
   });
   return (
     <>
-      <StageHeader title={t("studio_stage_assets")} />
+      <StageHeader title={t("studio_stage_assets")}>
+        {canAddProduct && (
+          <Button size="sm" onClick={() => setTarget({ mode: "create" })}>{t("assets:gallery_add.product")}</Button>
+        )}
+      </StageHeader>
+      {target && (
+        <AssetEditorSheet
+          projectName={location.project}
+          assetType="product"
+          assets={project?.products ?? {}}
+          target={target}
+          onTargetChange={setTarget}
+          statusByName={products}
+          generatingNames={generating}
+          readOnly={isDemoProject(location.project)}
+          onGenerate={async (name) => {
+            try {
+              await enqueueProduct(location.project, name);
+            } catch (error) {
+              useAppStore.getState().pushToast(t("submit_failed", { message: errMsg(error) }), "error");
+            }
+          }}
+        />
+      )}
       <div className="min-h-0 flex-1 relative overflow-y-auto p-3">
-        {assets.length === 0 ? <PendingNote name="studio_stage_assets" /> : null}
+        {assets.length === 0 ? (canAddProduct
+          ? <p className="text-sm text-muted-foreground">{t("assets:gallery_empty_title.product")}</p>
+          : <PendingNote name="studio_stage_assets" />) : null}
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
           {assets.map((asset) => {
             const active = selected?.asset_type === asset.type && owner === asset.id;
@@ -318,7 +355,10 @@ function AssetsStage() {
                 <button
                   type="button"
                   aria-pressed={active}
-                  onClick={() => go({ ...location, selection: { kind: "asset", asset_type: asset.type, asset_id: asset.id } })}
+                  onClick={() => {
+                    if (asset.type === "product") setTarget({ mode: "edit", name: asset.id });
+                    go({ ...location, selection: { kind: "asset", asset_type: asset.type, asset_id: asset.id } });
+                  }}
                   className={cn(
                     "surface-raised w-full truncate p-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                     active && "ring-2 ring-primary",
@@ -336,13 +376,16 @@ function AssetsStage() {
 }
 
 function AssetInspector() {
+  const project = useStudioProject();
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   if (location.selection?.kind !== "asset") return <p className="text-sm text-muted-foreground">{t("studio_asset_pick")}</p>;
   return (
     <>
       <p className="mb-2 truncate text-sm font-semibold">{location.selection.asset_id}</p>
-      <PendingNote name="studio_inspector" />
+      {location.selection.asset_type === "product"
+        ? <p className="whitespace-pre-wrap text-sm">{project?.products?.[location.selection.asset_id]?.description}</p>
+        : <PendingNote name="studio_inspector" />}
     </>
   );
 }

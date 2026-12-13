@@ -172,7 +172,6 @@ export interface ProjectData {
   default_duration?: number | null;
   episode_target_duration?: number | null;
   target_duration?: number;
-  brief?: string;
   schema_version?: number;
   story_initialized?: boolean;
   split_position?: { source_file: string; offset: number };

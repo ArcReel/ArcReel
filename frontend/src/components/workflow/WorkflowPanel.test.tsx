@@ -2,7 +2,6 @@ import { seedTasks } from "@/test/task-state";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { API } from "@/api";
-import { useAdScriptStore } from "@/stores/ad-script-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useEpisodeSurfaceStore } from "@/stores/episode-surface-store";
@@ -12,7 +11,7 @@ import { defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
 import { useWorkflowStore } from "@/stores/workflow-store";
 import { WorkflowPanel } from "./WorkflowPanel";
 import { makeContent, makePlan, makeStatus, makeStep, makeTask } from "@/test/factories";
-import type { EpisodeScript, ProjectData } from "@/types";
+import type { EpisodeScript } from "@/types";
 import type { EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import type {
   WorkflowActionType,
@@ -163,51 +162,9 @@ describe("WorkflowPanel 逐行现状", () => {
     expect(screen.getAllByTestId("workflow-next-step")).toHaveLength(1);
   });
 
-  it("广告的第一行是创作灵感与商品，标题行给出总时长 / 目标时长，超出 10% 以上时标出", async () => {
-    useProjectsStore.setState({
-      currentProjectData: {
-        content_mode: "ad",
-        target_duration: 30,
-        episodes: [{ episode: 1, title: "夏日冰饮", script_file: "scripts/episode_1.json", duration_seconds: 38 }],
-      } as unknown as ProjectData,
-    });
-    await renderPanel(
-      scenario({
-        next: nextAction("generate_videos"),
-        content: { ad_inputs: "present", episode_source: "not_applicable" },
-        status: { project: { content_mode: "ad", generation_mode: "reference_video", grid_storyboard: false } },
-      }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /制作进度/ }));
-    const badge = await screen.findByText("总时长 38 秒 / 目标 30 秒");
-    expect(badge).toHaveAttribute("data-over", "true");
-    expect(screen.getAllByRole("listitem")[0]).toHaveAttribute("data-testid", "workflow-row-brief");
-  });
 });
 
 describe("WorkflowPanel 准入与置灰", () => {
-  it("广告没有灵感和商品时入口照常显示但不可点，悬停说明原因，并给出跳转提示", async () => {
-    await renderExpanded(
-      scenario({
-        next: nextAction("collect_project_input", { args: {} }),
-        content: { ad_inputs: "absent", episode_source: "not_applicable", formal_script: "absent", script_item_count: null },
-        status: {
-          project: { content_mode: "ad", generation_mode: "storyboard", grid_storyboard: false },
-          operations: { generate_script: { state: "refused", reason: "ad_brief_and_products_missing" } },
-        },
-      }),
-    );
-    const next = screen.getByTestId("workflow-next-step");
-    const agent = within(next).getByRole("button", { name: "让 Agent 协助" });
-    expect(agent).toHaveAttribute("aria-disabled", "true");
-    expect(agent).toHaveAttribute("title", "需要先填写创作灵感或添加商品");
-    expect(agent).toHaveAccessibleDescription("需要先填写创作灵感或添加商品");
-
-    fireEvent.click(agent);
-    expect(useAssistantStore.getState().input).toBe("");
-    expect(within(next).getByRole("button", { name: "去填写" })).toBeInTheDocument();
-  });
-
   it("没有集原文时脚本规划行的规划入口置灰，悬停说明需要先补充集原文", async () => {
     await renderExpanded(
       scenario({
@@ -486,7 +443,7 @@ describe("WorkflowPanel AI 规划脚本", () => {
   it("没有正式脚本也没有规划、下一步另有其事时，脚本规划行同样跳到集页的脚本规划", async () => {
     await renderExpanded(
       scenario({
-        next: nextAction("generate_script"),
+        next: nextAction("add_script_items"),
         content: { formal_script: "absent", script_item_count: null },
         status: {
           artifacts: { script_plan: { state: "missing" } },
@@ -516,83 +473,6 @@ describe("WorkflowPanel 补充集原文", () => {
   it("没有原文但已有规划时，原文行不给补充集原文", async () => {
     await renderExpanded(sourceless({}, "current"));
     expect(within(screen.getByTestId("workflow-row-source")).queryByRole("button", { name: "补充集原文" })).not.toBeInTheDocument();
-  });
-});
-
-describe("WorkflowPanel 广告/短片 AI 生成脚本", () => {
-  const adStatus = (operations: WorkflowStatus["operations"]) => ({
-    project: { content_mode: "ad", generation_mode: "storyboard", grid_storyboard: false },
-    operations,
-  });
-
-  it("下一步的 AI 生成脚本直接提交整份生成，附加指令只随本次提交", async () => {
-    seedTasks([]);
-    const submit = vi
-      .spyOn(API, "generateAdScript")
-      .mockResolvedValue({ batch: { members: [] } } as unknown as Awaited<ReturnType<typeof API.generateAdScript>>);
-    await renderExpanded(
-      scenario({
-        next: nextAction("generate_script"),
-        content: { ad_inputs: "present", episode_source: "not_applicable", formal_script: "absent", script_item_count: null },
-        status: adStatus({ generate_script: { state: "admitted", reason: null } }),
-      }),
-    );
-    const next = screen.getByTestId("workflow-next-step");
-    fireEvent.change(within(next).getByRole("textbox"), { target: { value: "结尾加一句行动号召" } });
-    fireEvent.click(within(next).getByRole("button", { name: "AI 生成脚本" }));
-    await waitFor(() =>
-      expect(submit).toHaveBeenCalledWith("proj", 1, {
-        instructions: "结尾加一句行动号召",
-        regenerate: false,
-        overwrite_revision: null,
-      }),
-    );
-  });
-
-  it("没有灵感和商品时 AI 生成脚本与交给 Agent 一并置灰", async () => {
-    const submit = vi.spyOn(API, "generateAdScript");
-    await renderExpanded(
-      scenario({
-        next: nextAction("collect_project_input", { args: {} }),
-        content: { ad_inputs: "absent", episode_source: "not_applicable", formal_script: "absent", script_item_count: null },
-        status: adStatus({ generate_script: { state: "refused", reason: "ad_brief_and_products_missing" } }),
-      }),
-    );
-    const ai = within(screen.getByTestId("workflow-next-step")).getByRole("button", { name: "AI 生成脚本" });
-    expect(ai).toHaveAttribute("aria-disabled", "true");
-    expect(ai).toHaveAttribute("title", "需要先填写创作灵感或添加商品");
-    fireEvent.click(ai);
-    expect(submit).not.toHaveBeenCalled();
-  });
-
-  it("已有正式脚本时脚本行给出重新生成脚本，打开整份重做的弹窗", async () => {
-    useAdScriptStore.getState().close();
-    await renderExpanded(
-      scenario({
-        next: nextAction("author_prompts"),
-        content: { ad_inputs: "present", episode_source: "not_applicable", pending_authoring_ids: ["E1S02"] },
-        status: adStatus({ generate_script: { state: "refused", reason: "formal_script_exists" } }),
-      }),
-      { onAuthorPrompts: vi.fn() },
-    );
-    const entry = within(screen.getByTestId("workflow-row-script")).getByRole("button", { name: "重新生成脚本" });
-    expect(entry).not.toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(entry);
-    expect(useAdScriptStore.getState().request).toEqual({ projectName: "proj", episode: 1, regenerate: true });
-  });
-
-  it("重新生成脚本在缺灵感和商品时置灰并说明原因", async () => {
-    await renderExpanded(
-      scenario({
-        next: nextAction("author_prompts"),
-        content: { ad_inputs: "absent", episode_source: "not_applicable", pending_authoring_ids: ["E1S02"] },
-        status: adStatus({ generate_script: { state: "refused", reason: "ad_brief_and_products_missing" } }),
-      }),
-      { onAuthorPrompts: vi.fn() },
-    );
-    const entry = within(screen.getByTestId("workflow-row-script")).getByRole("button", { name: "重新生成脚本" });
-    expect(entry).toHaveAttribute("aria-disabled", "true");
-    expect(entry).toHaveAttribute("title", "需要先填写创作灵感或添加商品");
   });
 });
 

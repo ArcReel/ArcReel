@@ -4,7 +4,6 @@ import { FilePlus2, Loader2 } from "lucide-react";
 import { cn } from "cn";
 import { EPISODE_PLANNING_SLOTS, promptAuthoringResourceId, scriptPlanResourceId } from "@/actions/generation";
 import { API } from "@/api";
-import { AdScriptButton, AdScriptInputsLink, AdScriptProgress } from "@/components/canvas/shared/AdScriptDialog";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import {
   AlertDialog,
@@ -19,13 +18,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useAdScriptEntry } from "@/hooks/useAdScriptEntry";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import { refreshAfterWrite } from "./refreshAfterWrite";
 import { errMsg } from "@/utils/async";
 
-type BusyReasonKey = "script_plan_busy" | "episode_planning_busy" | "ad_script_busy";
+type BusyReasonKey = "script_plan_busy" | "episode_planning_busy" | "prompt_authoring_busy";
 type BlankScriptBlockingKind = "text_script_plan" | "text_episode_plan" | "text_episode_script";
 
 function busyReasonFor(
@@ -36,7 +34,7 @@ function busyReasonFor(
   if (EPISODE_PLANNING_SLOTS.some((slot) => isBusy("text_episode_plan", slot))) {
     return "episode_planning_busy";
   }
-  if (isBusy("text_episode_script", promptAuthoringResourceId(episode))) return "ad_script_busy";
+  if (isBusy("text_episode_script", promptAuthoringResourceId(episode))) return "prompt_authoring_busy";
   return null;
 }
 
@@ -201,37 +199,5 @@ function StartBlankScriptButtonInner({
         </AlertDialog>
       )}
     </>
-  );
-}
-
-export function NoScriptBlankState({ projectName, episode, className }: { projectName: string; episode: number; className?: string }) {
-  const { t } = useTranslation("dashboard");
-  const { refusedReason } = useAdScriptEntry(projectName, episode);
-  const [blankSubmitting, setBlankSubmitting] = useState(false);
-  return (
-    <div className={cn("flex flex-col items-center justify-center gap-3 text-muted-foreground", className)}>
-      <p>{t("timeline_no_script_blank_hint")}</p>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <AdScriptButton
-          projectName={projectName}
-          episode={episode}
-          regenerate={false}
-          prominent
-          disabled={blankSubmitting}
-        />
-        <StartBlankScriptButton
-          projectName={projectName}
-          episode={episode}
-          discardsPlan={false}
-          onSubmittingChange={setBlankSubmitting}
-        />
-      </div>
-      {refusedReason && (
-        <p className="text-sm">
-          {refusedReason} <AdScriptInputsLink className="text-primary" />
-        </p>
-      )}
-      <AdScriptProgress projectName={projectName} episode={episode} noScript className="w-full max-w-md" />
-    </div>
   );
 }

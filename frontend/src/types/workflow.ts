@@ -15,13 +15,11 @@ export const WORKFLOW_ACTION_TYPES = [
   "none",
   "collect_project_input",
   "create_episode",
-  "draft_selling_points",
   "plan_episodes",
   "prepare_script_plan",
   "start_blank_script",
   "provide_episode_source",
   "confirm_script_plan",
-  "generate_script",
   "add_script_items",
   "author_prompts",
   "generate_asset_sheets",
@@ -180,8 +178,6 @@ export interface WorkflowContent {
   episode_count: number;
   whole_source: "present" | "absent" | "not_applicable";
   source_remaining: boolean;
-  ad_inputs: "present" | "absent" | "not_applicable";
-  products_without_selling_points: string[];
   episode_source?: "present" | "absent" | "not_applicable" | null;
   episode_plan_stale: boolean;
   expected_stale_script_plan_revision?: string | null;

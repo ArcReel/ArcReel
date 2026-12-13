@@ -101,7 +101,7 @@ defineRegionScenarios("新建项目向导", [
     ready: lobbyReady,
     act: async (page) => {
       await openWizard(page);
-      await fillBasics(page, { mode: "广告/短片" });
+      await fillBasics(page, { mode: "广告" });
       await goNext(page);
       const dialog = wizard(page);
       await dialog.getByRole("radio", { name: "自定义" }).check({ force: true });

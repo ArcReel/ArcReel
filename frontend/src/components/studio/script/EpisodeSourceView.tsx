@@ -231,7 +231,7 @@ export function EpisodeSourceView(props: SourceProps) {
               </Button>
             )}
           </div>
-          {!base.text && !metadata?.story_initialized && !metadata?.overview && !metadata?.whole_source_files?.length && (
+          {!base.text && metadata?.content_mode !== "ad" && !metadata?.story_initialized && !metadata?.overview && !metadata?.whole_source_files?.length && (
             <p className="text-sm text-muted-foreground">{t("source_story")}</p>
           )}
           <div className={compare ? "grid gap-4 @2xl:grid-cols-2" : ""}>

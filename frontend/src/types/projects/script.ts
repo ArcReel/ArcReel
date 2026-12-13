@@ -253,17 +253,6 @@ export interface PlanScriptRequest {
 
 export type PlanScriptResponse = AuthorPromptsResponse;
 
-export interface GenerateAdScriptRequest {
-  instructions?: string | null;
-  regenerate?: boolean;
-  overwrite_revision?: string | null;
-}
-
-export interface AdScriptTaskResult {
-  message?: string;
-  new_assets?: { type: "character" | "scene" | "prop"; name: string }[];
-}
-
 export interface ItemPromptPreview {
   item_id: string;
   content_mode: "narration" | "drama" | "ad";

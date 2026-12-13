@@ -338,7 +338,8 @@ describe("CreateProjectModal ad mode", () => {
 
   it("holds creation until a custom total length is a positive whole number", async () => {
     render(<CreateProjectModal />);
-    fillBasics({ mode: "广告\\/短片" });
+    fillBasics({ mode: "广告" });
+    fireEvent.change(screen.getByRole("textbox", { name: /广告简报/ }), { target: { value: "卖点" } });
     clickNext();
     fireEvent.click(await screen.findByRole("radio", { name: "自定义" }));
     const create = await createButton();
@@ -351,7 +352,7 @@ describe("CreateProjectModal ad mode", () => {
     await waitFor(() => expect(create).not.toHaveAccessibleDescription());
     fireEvent.click(create);
     await waitFor(() =>
-      expect(API.createProject).toHaveBeenCalledWith(expect.objectContaining({ target_duration: 45 })),
+      expect(API.createProject).toHaveBeenCalledWith(expect.objectContaining({ target_duration: 45, brief: "卖点" })),
     );
   });
 });

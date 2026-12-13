@@ -69,31 +69,6 @@ export function projectNextGuide(
     prefill,
   });
 
-  if (status.project.content_mode === "ad") {
-    const adEpisodeId = episodeIdArg(action) ?? episodes[0]?.episode ?? null;
-    if (action.type === "collect_project_input") {
-      return {
-        title: t("workflow:next_title_generate_script"),
-        detail: t("workflow:hint_fill_brief"),
-        instruction: false,
-        primary: [{ kind: "nav", label: t("workflow:act_fill_brief"), to: "/" }],
-        alternatives: [],
-        episodeId: adEpisodeId,
-      };
-    }
-    return {
-      title: actionPhrase(t, action.type),
-      detail: t("dashboard:guide_ad_detail"),
-      instruction: false,
-      primary:
-        adEpisodeId === null
-          ? []
-          : [{ kind: "nav", label: t("dashboard:guide_go_ad"), to: `/episodes/${adEpisodeId}` }],
-      alternatives: [],
-      episodeId: adEpisodeId,
-    };
-  }
-
   const episodeId = episodeIdArg(action);
   if (episodeId !== null) {
     const position = episodePosition(episodes, episodeId);

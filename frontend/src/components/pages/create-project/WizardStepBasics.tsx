@@ -1,6 +1,7 @@
 import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
+import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { GenerationRouteCards } from "@/components/shared/model-config/GenerationRouteCards";
 import { GridStoryboardBar } from "@/components/shared/model-config/GridStoryboardBar";
@@ -11,6 +12,7 @@ export type ContentMode = "drama" | "narration" | "ad";
 
 export interface WizardBasicsValue {
   title: string;
+  brief?: string;
   contentMode: ContentMode | null;
   aspectRatio: "9:16" | "16:9";
   generationRoute: GenerationRoute | null;
@@ -87,6 +89,18 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
           ))}
         </div>
       </WizardSection>
+
+      {value.contentMode === "ad" && (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${reactId}-brief`} className="text-sm font-medium">{t("ad_brief_title")}</label>
+          <Textarea
+            id={`${reactId}-brief`}
+            value={value.brief ?? ""}
+            onChange={(e) => onChange({ ...value, brief: e.target.value })}
+            placeholder={t("ad_brief_placeholder")}
+          />
+        </div>
+      )}
 
       <WizardSection title={<span id={aspectId}>{t("aspect_ratio")}</span>}>
         <div role="radiogroup" aria-labelledby={aspectId} className="flex gap-2.5">

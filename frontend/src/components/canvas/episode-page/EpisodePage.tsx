@@ -10,7 +10,6 @@ import { EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
 import { EditTimelineEmptyState } from "@/components/canvas/edit-render/EditTimelineEmptyState";
 import { RenderButton } from "@/components/canvas/edit-render/RenderButton";
 import { studioProjectPath } from "@/components/studio/studio-location";
-import { AdScriptHost } from "@/components/canvas/shared/AdScriptDialog";
 import { PromptAuthoringHost } from "@/components/canvas/shared/PromptAuthoringDialog";
 import { ScriptPlanHost } from "@/components/canvas/shared/ScriptPlanDialog";
 import { TextTaskFailureNote } from "@/components/canvas/shared/TextTaskFailureNote";
@@ -40,7 +39,6 @@ import { EpisodeHead } from "./EpisodeHead";
 import { EpisodeHeaderActions, EpisodeHeaderSlotProvider } from "./EpisodeHeaderActions";
 import { EpisodePageHeader } from "./EpisodePageHeader";
 import { EpisodeViewFactsProvider } from "./EpisodeViewScope";
-import { StorySettingView } from "./StorySettingView";
 
 const EditTimelineView = lazyNamed(() => import("@/components/canvas/edit/EditTimelineView"), "EditTimelineView");
 
@@ -187,12 +185,6 @@ function EpisodePageContent({
         />
       </LazyBoundary>
     );
-  } else if (view === "setting") {
-    body = (
-      <EpisodeViewFactsProvider value={facts}>
-        <StorySettingView projectName={projectName} overview={projectData?.overview} readOnly={demo} />
-      </EpisodeViewFactsProvider>
-    );
   } else if (demo && !script) {
     body = <DemoEpisodePlaceholder />;
   } else if (sourceReview) {
@@ -236,13 +228,12 @@ function EpisodePageContent({
         />
         {!demo && (
           <>
-            <TextTaskFailureNote projectName={projectName} episode={episode} isAd={isAd} hasScript={hasScript} />
+            <TextTaskFailureNote projectName={projectName} episode={episode} />
             <ScriptPlanHost
               projectName={projectName}
               episode={episode}
               savedInstructions={meta?.script_plan_instructions}
             />
-            {isAd && <AdScriptHost projectName={projectName} episode={episode} />}
             <PromptAuthoringHost
               projectName={projectName}
               episode={episode}
