@@ -322,7 +322,7 @@ class DataValidator:
     ) -> None:
         """广告/短片项目的专属字段与恒单集约束。
 
-        target_duration / brief 仅 ad 项目持有；ad 项目不持有 default_duration
+        target_duration 仅 ad 项目持有；ad 项目不持有 default_duration
         （分镜按目标总时长预算逐个规划，单个分镜偏好无意义）与 episode_target_duration
         （整集体量已由 target_duration 预算表达，两套总量口径并存会互相竞争），
         episodes 恒为第 1 集单条。
@@ -330,8 +330,6 @@ class DataValidator:
         if content_mode != "ad":
             if project.get("target_duration") is not None:
                 errors.append(_m("val_ad_only_field", field="target_duration"))
-            if project.get("brief") is not None:
-                errors.append(_m("val_ad_only_field", field="brief"))
             return
 
         target_duration = project.get("target_duration")
@@ -339,10 +337,6 @@ class DataValidator:
             errors.append(_m("val_ad_missing_target_duration"))
         elif not isinstance(target_duration, int) or isinstance(target_duration, bool) or target_duration <= 0:
             errors.append(_m("val_ad_target_duration_invalid", value=repr(target_duration)))
-
-        brief = project.get("brief")
-        if brief is not None and not isinstance(brief, str):
-            errors.append(_m("val_field_must_be_string", field="brief"))
 
         if project.get("default_duration") is not None:
             errors.append(_m("val_ad_no_default_duration"))

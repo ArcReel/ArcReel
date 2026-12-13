@@ -71,7 +71,9 @@ class CreateProjectToolRequest(BaseModel):
         default=None, gt=0, description="默认单镜时长（秒）；缺省不写入，由视频模型能力决定；广告/短片项目不可用"
     )
     target_duration: int | None = Field(default=None, gt=0, description="成片目标时长（秒）；仅广告/短片项目可用")
-    brief: str | None = Field(default=None, description="创作简报（卖点、受众等）；仅广告/短片项目可用")
+    brief: str | None = Field(
+        default=None, description="广告/短片首集原文（简报），创建后用 edit_source_text 按 revision 修改"
+    )
     narration_delivery: NarrationDelivery = Field(
         default=POST_PRODUCTION,
         description=(

@@ -288,7 +288,6 @@ def _ad_project_payload(**overrides) -> dict:
         "generation_mode": "storyboard",
         "style": "Realistic",
         "target_duration": 60,
-        "brief": "突出 3 秒速干卖点",
         "episodes": [{"episode": 1, "title": "", "script_file": "scripts/episode_1.json"}],
         "characters": {"主播": {"description": "出镜模特"}},
         "scenes": {"客厅": {"description": "现代客厅"}},
@@ -299,7 +298,7 @@ def _ad_project_payload(**overrides) -> dict:
 
 
 class TestAdProjectValidation:
-    """广告/短片项目的 project.json 校验：target_duration/brief 字段与恒单集约束。"""
+    """广告/短片项目的 project.json 校验：target_duration 字段与恒单集约束。"""
 
     def _validate(self, tmp_path, payload: dict):
         _write_json(tmp_path / "projects" / "demo" / "project.json", payload)
@@ -324,18 +323,12 @@ class TestAdProjectValidation:
         result = self._validate(tmp_path, empty)
         assert not result.valid
 
-    def test_target_duration_and_brief_rejected_outside_ad(self, tmp_path):
+    def test_target_duration_rejected_outside_ad(self, tmp_path):
         payload = _project_payload("narration")
         payload["target_duration"] = 60
         result = self._validate(tmp_path, payload)
         assert not result.valid
         assert any("target_duration" in e for e in result.errors)
-
-        payload = _project_payload("drama")
-        payload["brief"] = "x"
-        result = self._validate(tmp_path, payload)
-        assert not result.valid
-        assert any("brief" in e for e in result.errors)
 
 
 class TestGenerationModeValidation:

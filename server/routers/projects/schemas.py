@@ -4,7 +4,7 @@ import logging
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -135,13 +135,19 @@ PatchDuration = Annotated[int | None, BeforeValidator(_reject_invalid_duration_t
 
 
 class UpdateProjectRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_brief(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "brief" in value:
+            raise ValueError("Use the episode source endpoint with its revision")
+        return value
+
     title: str | None = None
     style: str | None = None
     aspect_ratio: str | None = None
     default_duration: PatchDuration = Field(default=None, gt=0)
     episode_target_duration: PatchDuration = None
     target_duration: PatchDuration = Field(default=None, gt=0)
-    brief: str | None = None
     grid_storyboard: bool | None = None
     video_backend: str | None = None
     video_provider_i2v: str | None = None

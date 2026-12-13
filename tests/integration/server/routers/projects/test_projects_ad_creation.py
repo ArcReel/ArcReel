@@ -30,7 +30,7 @@ class TestProjectsRouter:
             project = created.json()["project"]
             assert project["content_mode"] == "ad"
             assert project["target_duration"] == 60
-            assert project["brief"] == ""
+            assert "brief" not in project
             assert project["episodes"] == [
                 {"episode": 1, "title": "", "script_file": "scripts/episode_1.json", "source_origin": "none"}
             ]
@@ -50,7 +50,15 @@ class TestProjectsRouter:
             assert custom.status_code == 200
             stored = pm.load_project("ad-custom")
             assert stored["target_duration"] == 47
-            assert stored["brief"] == "卖点"
+            assert "brief" not in stored
+            url = "/api/v1/projects/ad-custom/episodes/1/source"
+            source = client.get(url).json()
+            assert source["text"] == "卖点"
+            edit = {"revision": source["revision"], "text": "新卖点"}
+            assert client.put(url, json=edit).status_code == 200
+            assert client.put(url, json=edit).status_code == 409
+            assert client.patch("/api/v1/projects/ad-custom", json={"brief": None}).status_code == 422
+            assert client.get(url).json()["text"] == "新卖点"
 
     @pytest.mark.parametrize(
         ("payload", "expected_status"),
@@ -85,14 +93,6 @@ class TestProjectsRouter:
             assert updated.status_code == 200
             assert pm.load_project("ad-ready")["target_duration"] == 23
 
-            brief_set = client.patch("/api/v1/projects/ad-ready", json={"brief": "新卖点"})
-            assert brief_set.status_code == 200
-            assert pm.load_project("ad-ready")["brief"] == "新卖点"
-
-            brief_clear = client.patch("/api/v1/projects/ad-ready", json={"brief": None})
-            assert brief_clear.status_code == 200
-            assert pm.load_project("ad-ready")["brief"] == ""
-
             ad_before = pm.load_project("ad-ready")
             for bad_patch in (
                 {"default_duration": 8},
@@ -106,6 +106,5 @@ class TestProjectsRouter:
             assert pm.load_project("ad-ready") == ad_before
 
             ready_before = pm.load_project("ready")
-            for bad_patch in ({"target_duration": 60}, {"brief": "x"}):
-                assert client.patch("/api/v1/projects/ready", json=bad_patch).status_code == 400
+            assert client.patch("/api/v1/projects/ready", json={"target_duration": 60}).status_code == 400
             assert pm.load_project("ready") == ready_before

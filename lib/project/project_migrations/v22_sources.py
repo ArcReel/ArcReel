@@ -82,6 +82,9 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
         number = entry["episode"]
         path = episode_source_path(upgrade.root, number)
         active.add(path)
+        # 非空广告简报由 prepare_ads 独占该路径，避免两步分别写入或重复留底。
+        if original.get("content_mode") == "ad" and (original.get("brief") or "").strip():
+            continue
         local = _read(path)
         span = entry.get("source_range")
         cut = entry.get("source_origin") == "whole_source" or isinstance(span, dict)

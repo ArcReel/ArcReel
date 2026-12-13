@@ -31,7 +31,7 @@ PATCH_PROJECT = ToolDeclaration(
     description=(
         "修改 project.json（三选一）：(1) 资产 upsert（table + entries）；"
         "(2) settings 创作与模型配置（字段白名单见请求模型，与 Web 共享校验；可继承字段传 null 恢复全局，"
-        "brief 传 null 清空，target_duration 与 narration_delivery 不可为 null）；"
+        "target_duration 与 narration_delivery 不可为 null）；"
         f"(3) overview 白名单 {list(PROJECT_OVERVIEW_FIELDS)}。"
         "资产改名请用 rename_asset；数据升级失败时仍可用。"
     ),

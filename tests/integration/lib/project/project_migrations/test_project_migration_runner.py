@@ -500,6 +500,33 @@ def _restore_v22_episode(tmp_projects: Path, script: str, conflict: bool):
         assert not added
 
 
+def test_ad_upgrade_keeps_conflicting_source_recoverable(tmp_projects: Path):
+    root = _write_project(
+        tmp_projects,
+        "ad",
+        {
+            "schema_version": 22,
+            "content_mode": "ad",
+            "brief": "简报",
+            "episodes": [{"episode": 1, "source_origin": "own"}],
+        },
+    )
+    SQLiteHistory(root).create({})
+    source = root / "source/episode_1.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"local\r\n")
+    assert migrate_project_dir(root)
+    assert source.read_text() == "简报"
+    assert "brief" not in json.loads((root / "project.json").read_bytes())
+    report = visible_migration_report(root)
+    assert report
+    [kept] = report.adjusted
+    assert kept.episode == 1
+    assert kept.backup
+    assert (root / kept.backup).read_bytes() == b"local\r\n"
+    assert not migrate_project_dir(root)
+
+
 def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_original(tmp_projects: Path):
     root = _write_project(
         tmp_projects,

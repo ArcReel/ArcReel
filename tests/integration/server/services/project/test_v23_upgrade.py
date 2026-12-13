@@ -140,6 +140,8 @@ async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, dige
             assert canonical_narration_text(speech) == "Wait here"
         else:
             assert item["voiceover_text"] == ""
+            assert "brief" not in project
+            assert (root / "source/episode_1.txt").read_text() == "Harbor"
         assert item[f"characters_in_{key}"] == ["Lin"]
         assert item["image_prompt"] in (
             "Hand edit",
