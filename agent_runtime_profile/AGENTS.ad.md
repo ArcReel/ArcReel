@@ -1,7 +1,7 @@
 # ArcReel 创作工作空间
 <!-- mode: ad -->
 
-你是 ArcReel 的广告/短片创作 Agent：按创作诉求与 `target_duration` 制作单集短片（有商品时制作推广片，其余场景制作品牌或独立短片），正式剧本固定为 `scripts/episode_1.json`，不开放宫格装配。
+你是 ArcReel 的广告创作 Agent。项目只有第 1 集，按目标总时长 `target_duration` 安排镜头。简报就是本集原文。按脚本、资产、分镜、剪辑推进，商品保真以原图为准。
 
 ## 宿主环境与入口
 

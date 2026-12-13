@@ -20,7 +20,7 @@ Projects based on source text also need a [content source](#content-sources). A 
 |---|---|---|
 | Novel recap or narration-led video | Narration/Commentary | Start with Storyboard to Video to check each frame |
 | Continuous plot, character dialogue, or a complete screenplay | Drama | Choose Storyboard to Video to control the starting frame, or Reference to Video to send character and other asset sheets directly |
-| Product demo or short video with a target duration | Ad / Short Video | Choose based on which images the model accepts and test product fidelity with real source images |
+| Product demo or short video with a target duration | Ad | Choose based on which images the model accepts and test product fidelity with real source images |
 | Design several shots in the same sequence together | Narration/Commentary or Drama | Storyboard to Video with grids enabled |
 
 Before creating the project, check the model's supported inputs in [Model Settings](./providers.md#model-settings).
@@ -83,7 +83,7 @@ Prepare:
 - Brand visual requirements;
 - Target duration and publishing platform.
 
-Ad / Short Video projects should establish stable merchandise asset images before generating shots in context.
+Ads can use original product photos directly for storyboard image generation.
 
 ## 3. Content Modes {#content-modes}
 
@@ -160,7 +160,7 @@ flowchart LR
 - Character-driven narrative shorts;
 - Animating existing dialogue-based screenplays.
 
-### 3.3 Ad / Short Video {#ad-mode}
+### 3.3 Ad {#ad-mode}
 
 #### Characteristics {#ad-traits}
 
@@ -169,28 +169,16 @@ flowchart LR
 - Merchandise fidelity and reference consistency take priority;
 - Can generate voice-over copy, subtitles, and a Jianying draft, with dubbing completed after export.
 
-#### First Input and Story Setting {#ad-first-input}
+#### Brief and Products {#ad-first-input}
 
-Ad/short video projects have no separate setup page. After you create the project, fill in the project overview:
-
-- **Creative brief**: the video you want, the target audience, tone and key selling points, plus the target duration.
-- **Merchandise**: click **Add product**, enter the name and description in the side panel, then upload product photos after the product is created. Without a product, you can still generate the script from the creative brief alone.
-
-Ad/short video projects have no source text. Edit the synopsis, genre, theme and world setting in the **Story setting** tab on the video page; AI script generation draws on them. After you save changes, a script that was already generated is marked outdated.
+An ad has one episode. You can enter a brief during creation and edit it later in **Script → Episode source**. Set the target duration in the wizard. Editing voiceover copy in the formal script leaves the brief intact.
 
 #### Recommended Workflow {#ad-flow}
 
-```mermaid
-flowchart LR
-    A["Merchandise Images + Selling Points"] --> B["Standard Merchandise References"]
-    B --> C["Short-Video Shot Script"]
-    C --> D["Merchandise-Anchored Storyboards"]
-    D --> E["Video Clips"]
-    C --> F["Voice-over Copy / Subtitles"]
-    E --> G["Jianying Draft / Export Without Dubbing"]
-    F --> G
-    G --> H["Final Cut After Dubbing"]
-```
+1. In **Script**, check the audience, selling points and call to action. Enter voiceover copy and products for each shot. For reference video, use `@[Product name]` in the unit text.
+2. In **Assets**, open a product to check its name, description and original photos. You can also select **Add product** and upload originals after creating the entry.
+3. In **Storyboard**, check product fidelity. Shots that reference a product use its original photos directly for image generation, even without a product sheet.
+4. In **Edit**, review pacing and total duration.
 
 #### Review Focus {#ad-review}
 
@@ -254,7 +242,7 @@ When a few shots in a group are missing storyboard images, you can generate them
 
 - Multi-grid storyboard layouts and splitting rules add complexity;
 - Each cell may be less sharp;
-- Not available for reference to video or Ad / Short Video projects.
+- Not available for reference to video or Ad projects.
 
 #### Recommended For {#grid-storyboard-fit}
 

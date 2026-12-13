@@ -15,7 +15,8 @@ user-invocable: false
 - **资产 upsert（`table` + `entries`）**：`table` 取 `characters` / `scenes` / `props` / `products`，按名称合并字段（修订已有描述须由用户明确意图驱动；`aliases` 只供规划认人，不进引用）。角色 `derivatives` 按衍生名合并，只写相对本体的 `description`。
 - **项目概述（`overview`）**：支持 `synopsis` / `genre` / `theme` / `world_setting`（merge 语义，修订须用户明确意图驱动）。
 - **创作与模型设置（`settings`）**：与 Web `PATCH /api/v1/projects/{name}` 共享同一参数校验，支持：
-  - 基础创作：`title`、`style`、`style_template_id`、`clear_style_image`、`aspect_ratio`、`default_duration`、`target_duration`（仅广告）、`brief`（仅广告）、`grid_storyboard`（仅非广告 storyboard 项目，切换不影响旧分镜图）、`video_generate_audio`、`speech_rate_units_per_second`、`source_language`（`zh` / `en` / `vi`）。
+  - 广告简报按[本集原文](../video-workflow/references/project-operations.md)读写。
+  - 基础创作：`title`、`style`、`style_template_id`、`clear_style_image`、`aspect_ratio`、`default_duration`、`target_duration`（仅广告）、`grid_storyboard`（仅非广告 storyboard 项目，切换不影响旧分镜图）、`video_generate_audio`、`speech_rate_units_per_second`、`source_language`（`zh` / `en` / `vi`）。
   - 分集体量与时长（仅非广告）：`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才按 `episode_target_duration`（10–600 秒软目标）经口播语速折算。
   - 配音与声线：`narration_delivery`（`use_tts` / `post_production`）、`audio_backend`（`null` 恢复跟随全局）、`narration_voice`、`narration_speed`、`character_voice_binding`（`prompt` / `reference_audio`）。
   - 模型与推理覆盖：9 个媒体 `*_backend` / `*_provider_*`、`text_reasoning_effort_simple`、`text_reasoning_effort_complex`、`model_settings`。
