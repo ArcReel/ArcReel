@@ -2,14 +2,15 @@
 
 import json
 from dataclasses import dataclass
+from math import ceil
 
 from pydantic import ValidationError
 
-from lib.episode.episode_source_commands import EpisodeSource
+from lib.episode.episode_source_commands import EpisodeSource, read_episode_source
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
 from lib.project.source_language import project_source_language
-from lib.script.blank_script import start_blank_script
+from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.formal_script import formal_script_filename
 from lib.script.patch_operations import PatchInsertOperation, PatchRemoveOperation, PatchUpdateOperation
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_field_filled, visual_layer_complete
@@ -19,6 +20,8 @@ from lib.script.script_editor import resolve_items
 from lib.script.script_history import WritingProgress, script_revision
 from lib.script.script_models import AdShot, DramaScene, NarrationSegment, ReferenceVideoUnit
 from lib.script.script_skeleton import ensure_route_skeleton
+from lib.speech.speech_composition import admit_script_unit
+from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_override
 
 
 class WritingStopped(Exception):
@@ -89,7 +92,6 @@ class ScriptWriter:
         if source.text[position:].strip():
             self.gaps.append(_Gap(position, len(source.text), anchor))
         self.buffer = ""
-        self.received = False
 
     def prompt(self) -> str:
         parts = [{"原文": self.source.text[gap.start : gap.end], "只补一镜": gap.fill is not None} for gap in self.gaps]
@@ -112,7 +114,6 @@ class ScriptWriter:
         )
 
     async def feed(self, delta: str) -> None:
-        self.received = True
         self.buffer += delta
         # 不等下一行或流结束才交付一镜。字符串内的转义、括号由 JSON 解码器处理。
         if "}" not in delta:
@@ -157,6 +158,13 @@ class ScriptWriter:
                 _SHOTS[self.kind].model_validate(item)
             except ValidationError as exc:
                 raise WritingStopped("writing_invalid") from exc
+            if item.get("duration_seconds") is None:
+                speech = admit_script_unit(self.kind, item).preparation
+                language = project_source_language(self.project)
+                rate = project_speech_rate_override(self.project)
+                seconds = sum(estimate_spoken_seconds(line.text, language, rate) for line in speech.utterances)
+                if seconds:
+                    item["duration_seconds"] = ceil(seconds)
             operation = PatchInsertOperation(op="insert", after_id=gap.after, item=item)
         if done:
             self.gaps.pop(0)
@@ -166,7 +174,13 @@ class ScriptWriter:
 
     def _commit(self, batch: list[ScriptBatchOperation], position: int) -> None:
         if self.base is None:
-            self.file = start_blank_script(self.pm, self.name, self.episode)
+            # 避免在等首镜期间原文已改时建空稿。正式落镜仍在项目锁内复核原文。
+            if read_episode_source(self.pm, self.name, self.episode).revision != self.source.revision:
+                raise WritingStopped("writing_source_changed")
+            try:
+                self.file = start_blank_script(self.pm, self.name, self.episode)
+            except BlankScriptError as exc:
+                raise WritingStopped("writing_conflict") from exc
             self.base = 1
         result = ScriptBatchEditor(self.pm).execute(
             self.name,
