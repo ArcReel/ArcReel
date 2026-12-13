@@ -42,7 +42,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 ## 按待处理事项选择工具
 
-- 按 [generate-script](../generate-script/SKILL.md) 新建空稿或修改已有正式脚本。无需配置视频模型即可写作。
+- 按 [generate-script](../generate-script/SKILL.md) 按本集原文生成或续写，也可建空稿、局部返工或确认后重做。无需配置视频模型即可写作。
 - 资产图可用 `mcp__arcreel__get_asset_sheet_status` 查看，按 [generate-assets](../generate-assets/SKILL.md) 补图与审图。空资产分类是合法状态。
 - 分镜图生视频项目按 [generate-storyboard](../generate-storyboard/SKILL.md) 生成与检查分镜图或宫格。参考生视频项目直接核对引用素材。
 - 生成视频前按 [generate-video](../generate-video/SKILL.md) 用 `mcp__arcreel__preview_video_generation` 核对目标、时长和费用，再用 `mcp__arcreel__submit_video_generation` 提交。按[生成结果契约](references/generation-results.md) 分别报告成功、失败、阻断与跳过的条目。
