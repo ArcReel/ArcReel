@@ -11,7 +11,6 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
 )
 from lib.artifacts.artifact_provenance import (
-    build_ad_episode_script_basis,
     build_episode_script_basis,
 )
 from lib.artifacts.generation_input import (
@@ -288,22 +287,6 @@ class AssetAndGridPlannerMixin(PlannerBase):
 
     def _plan_structured_content(self) -> None:
         if "structured-content" in self._planned:
-            return
-        if self.project.get("content_mode") == "ad":
-            for episode in self.episodes:
-                try:
-                    script_basis = build_ad_episode_script_basis(episode.episode, project=self.project)
-                except TypeError, ValueError:
-                    continue
-                self._add_if_present(
-                    ArtifactKey.episode_script(episode.episode),
-                    episode.script_file,
-                    script_basis,
-                )
-            self._planned.add("structured-content")
-            return
-        if self.project.get("content_mode") not in {"narration", "drama"}:
-            self._planned.add("structured-content")
             return
         try:
             script_basis = build_episode_script_basis(project=self.project)

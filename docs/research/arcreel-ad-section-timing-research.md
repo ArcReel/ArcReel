@@ -1,6 +1,6 @@
 # 带货短视频的时长配比依据
 
-2026-06-11 审定的四档配比用于广告／短片模式的剧本生成。实际采用的秒数与分镜数量定义在[各档提示词模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/tier/)中，通用规则见[时长分配模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md)。
+2026-06-11 审定的四档配比曾用于 v0.40.0 的广告脚本生成。实际采用的秒数与分镜数量定义在[各档提示词模板](https://github.com/ArcReel/ArcReel/tree/v0.40.0/lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/tier/)中，通用规则见[v0.40.0 时长分配模板](https://github.com/ArcReel/ArcReel/blob/v0.40.0/lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md)。
 
 ## 证据如何影响分配
 

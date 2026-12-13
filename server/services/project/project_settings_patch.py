@@ -92,7 +92,6 @@ AGENT_PROJECT_SETTINGS = (
     EPISODE_TARGET_UNITS_FIELD,
     EPISODE_TARGET_DURATION_FIELD,
     "source_language",
-    "brief",
     "audio_backend",
     "narration_delivery",
     "narration_voice",
@@ -109,7 +108,6 @@ _NULLABLE_STRING_FIELDS = frozenset(
         *PROJECT_BACKEND_FIELDS,
         *PROJECT_TEXT_REASONING_FIELDS,
         "style_template_id",
-        "brief",
         "audio_backend",
         "narration_voice",
     }
@@ -282,7 +280,6 @@ def apply_project_settings_patch_sync(
     capabilities: ConfigResolver | None = None,
     episodes_patch: Sequence[Any] | None = None,
     change_source: ProjectChangeSource | None = None,
-    brief_null_as_empty: bool = False,
 ) -> ProjectSettingsPatchResult:
     """在项目写锁内校验并应用一组项目设置变更，同时处理风格参考图清理与分集绑定同步。"""
     project_dir = manager.get_project_path(project_name)
@@ -412,14 +409,6 @@ def apply_project_settings_patch_sync(
                 raise BadRequestError("ad_target_duration_required")
             project["target_duration"] = _require_positive_int("target_duration", patch["target_duration"])
 
-        if "brief" in fields:
-            if not is_ad:
-                raise BadRequestError("ad_only_field", field="brief")
-            if patch["brief"] is None and not brief_null_as_empty:
-                project.pop("brief", None)
-            else:
-                project["brief"] = patch["brief"] if patch["brief"] is not None else ""
-
         if EPISODE_TARGET_UNITS_FIELD in fields:
             if patch[EPISODE_TARGET_UNITS_FIELD] is None:
                 project.pop(EPISODE_TARGET_UNITS_FIELD, None)
@@ -520,7 +509,6 @@ async def patch_project_settings(
     capabilities: ConfigResolver | None = None,
     episodes_patch: Sequence[Any] | None = None,
     change_source: ProjectChangeSource | None = None,
-    brief_null_as_empty: bool = False,
 ) -> ProjectSettingsPatchResult:
     """异步执行共享项目设置事务写入，并在移除旧远端风格参考图后回收零引用对象。"""
     bridge = EventLoopBridge.capture()
@@ -533,7 +521,6 @@ async def patch_project_settings(
             capabilities=capabilities,
             episodes_patch=episodes_patch,
             change_source=change_source,
-            brief_null_as_empty=brief_null_as_empty,
         )
     )
     if result.removed_remote_style:

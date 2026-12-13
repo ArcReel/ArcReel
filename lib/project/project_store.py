@@ -940,7 +940,6 @@ class ProjectStore(AgentProfileSync):
             project["target_duration"] = (
                 target_duration if target_duration is not None else self.AD_DEFAULT_TARGET_DURATION
             )
-            project["brief"] = brief if brief is not None else ""
             project["episodes"] = [dict(self.AD_SINGLE_EPISODE)]
         if default_duration is not None:
             project["default_duration"] = default_duration
@@ -982,7 +981,22 @@ class ProjectStore(AgentProfileSync):
         versions = VersionManager(self.get_project_path(project_name))
         if not versions.sqlite.is_enabled():
             versions.enable_sqlite_history()
-        self.save_project(project_name, project)
+        with ExitStack() as undo:
+            if brief and brief.strip():
+                from lib.episode.episode_source_commands import write_episode_source_file
+                from lib.episode.source_kinds import DEFAULT_SOURCE_KIND
+                from lib.episode.source_text import normalize_source_text
+
+                write_episode_source_file(
+                    self.get_project_path(project_name),
+                    1,
+                    normalize_source_text(brief),
+                    archive_existing=True,
+                    undo=undo,
+                )
+                project["episodes"][0].update(source_origin="own", source_kind=DEFAULT_SOURCE_KIND)
+            self.save_project(project_name, project)
+            undo.pop_all()
         return project
 
     def sync_project_status(self, project_name: str) -> dict:

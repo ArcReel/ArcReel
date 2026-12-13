@@ -922,6 +922,7 @@ def _register_assets(project: dict, script: dict, changed: list[str]) -> list[di
         for asset_type, names in (
             ("character", [*item.get(chars or "", []), *speakers]),
             ("scene", item.get("scenes", [])),
+            ("product", item.get("products_in_shot", [])),
         ):
             for raw in names:
                 try:
@@ -936,7 +937,7 @@ def _register_assets(project: dict, script: dict, changed: list[str]) -> list[di
                     warnings.append({"unit_id": item[key], "code": "unknown_reference", "name": raw})
         warnings.extend(
             {"unit_id": item[key], "code": "unknown_reference", "name": name}
-            for name in [*mention_names(text), *item.get("props", []), *item.get("products_in_shot", [])]
+            for name in [*mention_names(text), *item.get("props", [])]
             if not find_project_asset_name(project, name.split("/", 1)[0])
         )
     return warnings

@@ -29,7 +29,7 @@ class TemplateError(ValueError):
     """模版加载或渲染失败。"""
 
 
-TemplateAxis = Literal["content_mode", "generation_mode", "source_kind", "asset_type", "ad_duration_tier"]
+TemplateAxis = Literal["content_mode", "generation_mode", "source_kind", "asset_type"]
 
 
 TemplateStage = Literal[

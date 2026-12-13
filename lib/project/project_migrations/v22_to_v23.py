@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKind, ProjectArtifactManifestAdapter
-from lib.episode.episode_paths import EPISODE_DRAFT_DIR_PATTERN
+from lib.episode.episode_paths import EPISODE_DRAFT_DIR_PATTERN, episode_source_path
+from lib.episode.source_kinds import DEFAULT_SOURCE_KIND
+from lib.episode.source_text import normalize_source_text
 from lib.infra.content_digest import canonical_json_digest
-from lib.infra.json_io import atomic_write_json, load_json
+from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json
 from lib.infra.project_write_journal import track_write
 from lib.project.project_migration_report import MigrationAdjustment, MigrationSkippedArtifact
 from lib.project.project_migrations.backups import ensure_versioned_backup, set_aside_as_kept_copy
@@ -98,8 +100,43 @@ def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
 
 
 def prepare_ads(upgrade: Upgrade) -> Apply | None:
-    """C4：广告简报和商品。"""
-    return None
+    """商品已经是命名资产。简报成为唯一一集的原文，口播和媒体留在正式稿。"""
+    original = upgrade.original
+    if original.get("content_mode") != "ad":
+        return None
+    if [e["episode"] for e in original.get("episodes", [])] != [1]:
+        raise ValueError("广告项目应只有第 1 集")
+    brief = normalize_source_text(original.get("brief") or "")
+    path = episode_source_path(upgrade.root, 1)
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("unexpected ad source link")
+    contents = brief.encode()
+    previous = path.read_bytes() if contents and path.is_file() else None
+
+    def apply() -> None:
+        project = upgrade.project
+        project.pop("brief", None)
+        if not brief.strip():
+            return
+        if previous is not None and previous != contents:
+            backup = set_aside_as_kept_copy(path, 22, copy=True)
+            upgrade.adjusted.append(
+                MigrationAdjustment(
+                    code="source_original_preserved",
+                    episode=1,
+                    file=path.relative_to(upgrade.root).as_posix(),
+                    backup=backup.relative_to(upgrade.root).as_posix(),
+                )
+            )
+        if previous != contents:
+            path.parent.mkdir(exist_ok=True)
+            atomic_write_bytes(path, contents)
+        entry = project["episodes"][0]
+        entry.update(source_origin="own", source_kind=DEFAULT_SOURCE_KIND)
+        entry.pop("source_revision", None)
+        project["story_initialized"] = True
+
+    return apply
 
 
 def prepare_grids(upgrade: Upgrade) -> Apply | None:

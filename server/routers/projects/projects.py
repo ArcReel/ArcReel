@@ -398,7 +398,6 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
             patch=patch,
             episodes_patch=episodes_patch,
             change_source="webui",
-            brief_null_as_empty=True,
         )
         return {"success": True, "project": result.project}
     except FileNotFoundError as exc:
