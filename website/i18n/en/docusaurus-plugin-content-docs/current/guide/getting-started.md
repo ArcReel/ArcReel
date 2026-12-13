@@ -199,7 +199,9 @@ If generation fails, expand the error and task details. When a finished video ca
 
 ### 7.1 Edit and render the final cut {#compose-final-video}
 
-After the videos are generated, switch to the **Edit** view at the top of the episode page. An episode's final form is defined by its edit timeline: let the Agent make a cut, or create an edit timeline from the script and then ask the Agent to adjust it in the chat. Every script layout uses the same entry points.
+Switch to **Edit** at the top of the episode page. Ask the Agent for a cut or create a timeline from the script. Initial assembly uses the measured duration of each selected video. For shots without video, the storyboard image takes the duration in the script. If no duration is set, ArcReel estimates it from speech and reading speed. If there is too little information, enter a positive whole number of seconds for the indicated shot in the script.
+
+The timeline keeps clip order, durations, and source in and out points. Reordering the storyboard leaves the cut intact. New shots appear only in the media library. A deleted shot leaves a gap in place. If a replacement video is too short, the issue list shows how many seconds each affected clip lacks. Select a longer version or ask the Agent to adjust the in and out points.
 
 Select a video clip, adjust the **original audio** slider on the right, and click **Save**. If the Agent saves the same timeline first, the page keeps your draft and shows the latest revision number and volume. Check the changes, click **Reviewed, keep draft**, then click **Save**. To use the latest volume instead, click **Discard changes**.
 
