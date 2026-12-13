@@ -49,7 +49,7 @@ function ShotList({ narrow }: { narrow: boolean }) {
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const after = useInsertPoint();
   const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft;
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput;
   const insert = (unitId: string) =>
     void session.commit(t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after }]);
   if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
@@ -114,7 +114,7 @@ function BgmLibrary() {
     return () => controller.abort();
   }, [session.project, reload]);
   const duration = session.view?.readout.duration ?? 0;
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || duration <= 0;
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || duration <= 0;
   const place = (track: ProjectBgm) => {
     const at = Math.min(session.playhead(), Math.max(duration - 0.001, 0));
     void session.commit(t("edit_summary_bgm_insert", { name: track.name }), [{ op: "insert_bgm", bgm_id: track.id, start: Number(at.toFixed(3)) }]);

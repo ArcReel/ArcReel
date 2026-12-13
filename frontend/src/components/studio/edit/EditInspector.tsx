@@ -1,14 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Textarea } from "@/components/ui/textarea";
 import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
 import { canSplit, roundMs, splitOperations } from "./edit-operations";
-import { INSPECTOR_SCOPE, useEditSession, type EditSession } from "./edit-session";
+import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList } from "./EditIssues";
 import { formatSeconds } from "./timeline-format";
 
@@ -318,35 +317,21 @@ function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession 
   );
 }
 
-function SubtitleFields({ clipId, index, source, session }: { clipId: string; index: number; source: string; session: EditSession }) {
+function SubtitleFields({ clipId, index, source: original, session }: { clipId: string; index: number; source: string; session: EditSession }) {
   const { t } = useTranslation("dashboard");
-  const { commit, draft, saving, setUnsavedInput } = session;
-  const canEdit = editable(session);
+  const { draft, subtitleInput, typeSubtitle, saveSubtitle } = session;
   const clip = session.view?.readout.clips.find((item) => item.id === clipId);
-  const saved = clip?.subtitles?.find((line) => line.index === index)?.text ?? source;
-  // 保存冲突后整批进了草稿：输入交给草稿，显示草稿里的文字，在草稿横幅里重做或放弃
+  const line = clip?.subtitles?.find((item) => item.index === index);
   const drafted = draft?.operations.find(
     (operation): operation is Extract<TimelineOperation, { op: "set_subtitle" }> =>
       operation.op === "set_subtitle" && operation.clip === clipId && operation.index === index,
   );
-  const [typed, setTyped] = useState<string | null>(null);
-  if (drafted && typed !== null) setTyped(null);
-  const text = drafted ? drafted.text ?? source : typed ?? saved;
-  const trimmed = text.trim();
-  const dirty = typed !== null && typed.trim() !== saved;
-
-  const save = async (next: string | null) => {
-    const ok = await commit(t("edit_summary_subtitle", { clip: clipId, n: index + 1 }), [
-      { op: "set_subtitle", clip: clipId, index, source, text: next },
-    ]);
-    if (ok) setTyped(null);
-    return ok;
-  };
-  const saveTyped = () => (typed?.trim() ? save(typed.trim()) : Promise.resolve(false));
-  const discard = () => setTyped(null);
-  useLeaveGuard({ scope: INSPECTOR_SCOPE, dirty, saving, save: saveTyped, discard, title: t("edit_subtitle_leave_title") });
-  useEffect(() => setUnsavedInput(dirty), [dirty, setUnsavedInput]);
-  useEffect(() => () => setUnsavedInput(false), [setUnsavedInput]);
+  const source = drafted?.source ?? subtitleInput?.source ?? line?.source ?? original;
+  const text = drafted ? drafted.text ?? source : subtitleInput?.text ?? line?.text ?? source;
+  const canEdit = editable(session) && (!!line || !!subtitleInput);
+  const revert = () => session.commit(t("edit_summary_subtitle", { clip: clipId, n: index + 1 }), [
+    { op: "set_subtitle", clip: clipId, index, source, text: null },
+  ]);
 
   return (
     <div className="flex flex-col gap-3" data-testid="edit-subtitle-inspector">
@@ -357,15 +342,18 @@ function SubtitleFields({ clipId, index, source, session }: { clipId: string; in
       </div>
       <label className="grid gap-1 text-sm">
         <span className="text-muted-foreground">{t("edit_subtitle_text")}</span>
-        <Textarea value={text} disabled={!canEdit} maxLength={200} rows={2} onChange={(event) => setTyped(event.target.value)} />
+        <Textarea value={text} disabled={!canEdit} maxLength={200} rows={2} onChange={(event) => {
+          const next = event.target.value;
+          typeSubtitle(source, next === line?.text ? null : next);
+        }} />
       </label>
       <p className="text-xs text-muted-foreground">{t("edit_subtitle_hint")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={!canEdit || !dirty || !trimmed} onClick={() => void saveTyped()}>
+        <Button size="sm" disabled={!canEdit || !subtitleInput?.text.trim()} onClick={() => void saveSubtitle()}>
           {t("common:save")}
         </Button>
-        {saved !== source ? (
-          <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void save(null)}>
+        {line && line.text !== source ? (
+          <Button size="sm" variant="outline" disabled={!canEdit || !!subtitleInput} onClick={() => void revert()}>
             {t("edit_subtitle_revert")}
           </Button>
         ) : null}
