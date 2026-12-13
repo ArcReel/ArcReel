@@ -88,13 +88,11 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
             generator = await TextGenerator.create(
                 TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
             )
-            result = await generator.generate(
+            await generator.generate(
                 TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),
                 project_name=scope.project_name,
                 require_complete=True,
             )
-            if not writer.received:
-                await writer.feed(result.text)
             if writer.buffer.strip() or writer.gaps:
                 return _refused("writing_invalid")
         return ToolOutcome(value={"written_ids": writer.ids, "generation_id": writer.generation})

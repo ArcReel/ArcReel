@@ -164,7 +164,8 @@ def apply_history(
         prior: dict[str, Any] = dict(store.read(n - 1).content)
         previous = shot_map(prior)
         checkpoint = candidate.get("metadata", {}).get("writing")
-        if checkpoint and checkpoint["generation_id"] == row.generation_id:
+        # 仅撤销较早的一批时，后续镜头仍然有效，不应让续写从头开始。
+        if checkpoint and checkpoint["revision"] == n and checkpoint["generation_id"] == row.generation_id:
             if old := prior.get("metadata", {}).get("writing"):
                 candidate["metadata"]["writing"] = old
             else:
