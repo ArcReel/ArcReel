@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Maximize, Minus, Plus, Scan } from "lucide-react";
 import { cn } from "cn";
 import { API, type VersionInfo } from "@/api";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -31,10 +33,15 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const index = read.shots.findIndex((shot) => shot.id === id);
   const shot = index >= 0 ? read.shots[index] : undefined;
-  const media: "image" | "video" = view.preview === "video" && shot?.video ? "video" : shot?.image ? "image" : shot?.video ? "video" : "image";
+  // 视频与新分镜并行生成后，片段可能只留在版本列表里、没有选为当前；仍要能找到、预览并经版本入口恢复。
+  const videoHistory = useVersions(location.project, "videos", shot && !shot.video ? shot.id : null);
+  const hasVideo = !!shot?.video || !!videoHistory?.length;
+  const media: "image" | "video" = view.preview === "video" && hasVideo ? "video" : shot?.image ? "image" : hasVideo ? "video" : "image";
+  const unselected = media === "video" && !shot?.video;
   const [zoom, setZoom] = useState<View>(FIT);
   const [compare, setCompare] = useState<Compare>("off");
-  const versions = useVersions(location.project, media === "image" ? "storyboards" : "videos", shot?.id ?? null);
+  const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : "videos", shot && !unselected ? shot.id : null);
+  const versions = unselected ? videoHistory : mediaVersions;
   const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
   const versionKey = `${shot?.id}:${media}`;
   const ordered = versions ?? [];
@@ -65,7 +72,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
     info?.file_url ?? (info?.file ? API.getFileUrl(location.project, info.file, info.version) : null);
   const livePath = media === "image" ? shot?.image : shot?.video;
   const liveUrl = livePath ? API.getFileUrl(location.project, livePath, fingerprint(livePath)) : null;
-  const urlA = compare === "off" ? liveUrl : fileUrl(ordered.find((v) => v.version === a));
+  const urlA = compare === "off" ? (liveUrl ?? (unselected ? fileUrl(ordered[0]) : null)) : fileUrl(ordered.find((v) => v.version === a));
   const urlB = fileUrl(ordered.find((v) => v.version === b));
   const canCompare = ordered.length > 1;
 
@@ -82,7 +89,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
             <ButtonGroup aria-label={t("shots_preview_media")}>
               {(["image", "video"] as const).map((kind) => (
                 <Button key={kind} size="sm" variant={media === kind ? "secondary" : "ghost"} aria-pressed={media === kind}
-                  disabled={kind === "image" ? !shot?.image : !shot?.video}
+                  disabled={kind === "image" ? !shot?.image : !hasVideo}
                   onClick={() => { setZoom(FIT); updateView({ preview: kind }); }}>
                   {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
                 </Button>
@@ -114,6 +121,13 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
         </DialogHeader>
         <DialogBody className="flex flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {unselected && shot && ordered[0] && (
+            <div data-testid="shot-viewer-unselected" className="flex flex-wrap items-center gap-2 text-xs">
+              <span>{t("shots_video_unselected", { version: ordered[0].version })}</span>
+              <VersionTimeMachine projectName={location.project} resourceType="videos" resourceId={shot.id}
+                onRestore={() => refreshAfterWrite(location.project, t, { scope: { episodes: location.episode === null ? [] : [location.episode] } })} />
+            </div>
+          )}
           {compare !== "off" && canCompare && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <VersionPick label="A" value={a} versions={ordered} onChange={(v) => setPick("a", v)} />
@@ -164,7 +178,7 @@ function actualScale() {
   return clamp(image.naturalWidth / shown);
 }
 
-function useVersions(project: string, resource: "storyboards" | "videos", id: string | null) {
+export function useVersions(project: string, resource: "storyboards" | "videos", id: string | null) {
   const [state, setState] = useState<{ key: string; list: VersionInfo[] } | null>(null);
   const key = `${resource}:${id}`;
   useEffect(() => {

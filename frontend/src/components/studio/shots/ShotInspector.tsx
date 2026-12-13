@@ -24,6 +24,7 @@ import {
   discardShotDraft,
   editShotDraft,
   isDirty,
+  reloadShotDraft,
   saveShotDraft,
   shotDraftKey,
   splitShotDraft,
@@ -61,23 +62,23 @@ export function ShotInspectorTitle() {
   );
 }
 
-type MediaModelOptions = SystemConfigOptions & { global: { image: string; video: string } };
-let optionsCache: { revision: number; promise: Promise<MediaModelOptions | null> } | null = null;
+let optionsCache: { revision: number; promise: Promise<SystemConfigOptions | null> } | null = null;
 
 /** 镜头模型沿用项目设置里的同一份可选模型。 */
 function useMediaModelOptions() {
   const revision = useAppStore((s) => s.capabilitiesRevision);
-  const [options, setOptions] = useState<MediaModelOptions | null>(null);
+  const [options, setOptions] = useState<SystemConfigOptions | null>(null);
   useEffect(() => {
     if (optionsCache?.revision !== revision) {
       optionsCache = {
         revision,
         promise: API.getSystemConfig()
-          .then((res) => ({
-            ...res.options,
-            global: { image: res.settings.default_image_backend ?? "", video: res.settings.default_video_backend ?? "" },
-          }))
-          .catch(() => null),
+          .then((res) => res.options)
+          .catch(() => {
+            // 失败不缓存：下次打开检查器或模型配置变化时重读。
+            optionsCache = null;
+            return null;
+          }),
       };
     }
     let live = true;
@@ -109,12 +110,14 @@ export function ShotInspector() {
   const visible = read.shots.filter((item) => matchesShot(item, view));
   const outside = isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
+  // 保存或拆镜在途、或已写入待重读时，表单与生成都停用，避免重复提交或按旧稿计费。
+  const pending = !!draft?.saving || draft?.written !== undefined;
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot.row;
   const dirty = isDirty(draft);
   const patch = (fields: Shot) => {
     if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
   };
-  const split = readOnly || read.revision === null ? undefined : () => void splitShotDraft(target, value, read.revision!);
+  const split = readOnly || pending || read.revision === null ? undefined : () => void splitShotDraft(target, value, read.revision!);
 
   return (
     <>
@@ -136,27 +139,30 @@ export function ShotInspector() {
           </div>
         )}
         <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />
-        {!shot.image && read.kind !== "video_units" && <ShotGridSplit shot={shot} shots={read.shots} disabled={readOnly} />}
+        {read.kind !== "video_units" && <ShotGridSplit shot={shot} shots={read.shots} disabled={readOnly} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-lg border border-border bg-muted p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
+            {draft.written !== undefined && (
+              <Button size="sm" variant="outline" onClick={() => void reloadShotDraft(target)}>{t("common:refresh")}</Button>
+            )}
             {draft.conflict && (
               <>
                 <p className="font-medium">{t("script_current", { number: draft.conflict.revision })}</p>
                 <ShotSummary kind={read.kind} shot={draft.conflict.current ?? undefined} />
                 {draft.conflict.current && (
-                  <Button size="sm" variant="outline" onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
+                  <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
                 )}
               </>
             )}
           </div>
         )}
-        <fieldset disabled={readOnly || draft?.saving} className="min-w-0">
+        <fieldset disabled={readOnly || pending} className="min-w-0">
           <ShotForm kind={read.kind} value={value} patch={patch} firstPart duration={false} />
         </fieldset>
       </div>
       <footer data-testid="shot-inspector-footer" className="shrink-0 space-y-3 border-t border-border p-3 text-sm">
-        <fieldset disabled={readOnly || draft?.saving} className="min-w-0 space-y-3">
+        <fieldset disabled={readOnly || pending} className="min-w-0 space-y-3">
           <ShotDuration kind={read.kind} value={value} patch={patch} split={split} firstPart />
           <ShotModels kind={read.kind} value={value} patch={patch} />
         </fieldset>
@@ -164,10 +170,10 @@ export function ShotInspector() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-auto text-xs text-muted-foreground">{t("common:unsaved_changes")}</span>
             <Button size="sm" variant="ghost" disabled={draft?.saving} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>
-            <Button size="sm" disabled={draft?.saving} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
+            <Button size="sm" disabled={readOnly || draft?.saving} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
           </div>
         )}
-        <ShotActions shot={shot} kind={read.kind} disabled={readOnly} dirty={dirty} selecting={view.selecting} />
+        <ShotActions shot={shot} kind={read.kind} disabled={readOnly || pending} dirty={dirty} selecting={view.selecting} />
       </footer>
     </>
   );
@@ -196,17 +202,14 @@ function ShotModels({ kind, value, patch }: { kind: ShotTarget["kind"]; value: S
   const project = useStudioProject();
   if (!options) return null;
   const storyboard = kind !== "video_units" && project?.generation_mode !== "reference_video";
+  // 未指定时只写「沿用项目设置」：实际模型取决于有无参考图、前镜等，由服务端按项目槽位解析，前端不推断。
   const chips = [
-    ...(storyboard
-      ? [{ field: "image_model", label: t("shots_image_model"), list: options.image_backends, Icon: ImageIcon,
-          inherited: project?.image_provider_t2i || project?.image_backend || options.global.image }]
-      : []),
-    { field: "video_model", label: t("shots_video_model"), list: options.video_backends, Icon: Film,
-      inherited: project?.video_backend || options.global.video },
+    ...(storyboard ? [{ field: "image_model", label: t("shots_image_model"), list: options.image_backends, Icon: ImageIcon }] : []),
+    { field: "video_model", label: t("shots_video_model"), list: options.video_backends, Icon: Film },
   ] as const;
   return (
     <div className="grid gap-2">
-      {chips.map(({ field, label, list, Icon, inherited }) => (
+      {chips.map(({ field, label, list, Icon }) => (
         <div key={field} className="flex min-w-0 items-center gap-2" title={label}>
           <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <ProviderModelSelect
@@ -219,8 +222,6 @@ function ShotModels({ kind, value, patch }: { kind: ShotTarget["kind"]; value: S
             allowDefault
             defaultLabel={t("shots_model_inherit")}
             placeholder={t("shots_model_inherit")}
-            fallbackValue={inherited || undefined}
-            fallbackLabel={t("shots_model_inherit")}
             onChange={(next) => patch({ [field]: next || null })}
           />
         </div>

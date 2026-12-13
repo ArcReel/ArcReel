@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
-import { editShotDraft, saveShotDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
+import { adoptLatest, editShotDraft, saveShotDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 
-vi.mock("@/components/canvas/shared/refreshAfterWrite", () => ({ refreshAfterWrite: vi.fn(() => Promise.resolve()) }));
+vi.mock("@/components/canvas/shared/refreshAfterWrite", () => ({ refreshAfterWrite: vi.fn(() => Promise.resolve("success")) }));
 
 const target: ShotTarget = { project: "demo", episode: 1, file: "episode_1.json", kind: "segments", id: "E1S02" };
-const original = { segment_id: "E1S02", novel_text: "旧文", duration_seconds: 4 };
+const original = { segment_id: "E1S02", novel_text: "旧文", note: "旧备注", duration_seconds: 4 };
 
 function conflict(revision: number) {
   return new ScriptEditCommandError({
@@ -31,15 +31,20 @@ describe("单镜草稿保存", () => {
     vi.restoreAllMocks();
   });
 
-  it("别处的写入没碰到本次改的字段时，按最新修订重放同一组字段", async () => {
+  it("修订冲突时不换修订重提；采用最新版只提交自己与现状不同的字段，改回的字段不覆盖别人", async () => {
+    editShotDraft(target, original, 3, { note: "临时" });
+    editShotDraft(target, original, 3, { note: "旧备注" });
+    expect(useShotDrafts.getState().drafts[shotDraftKey(target)]).toBeUndefined();
     editShotDraft(target, original, 3, { novel_text: "新文" });
     const edit = vi
       .spyOn(episodesApi, "editScriptBatch")
       .mockRejectedValueOnce(conflict(5))
-      .mockResolvedValueOnce({ success: true } as Awaited<ReturnType<typeof episodesApi.editScriptBatch>>);
-    // 胶片条排序或生成落盘改了修订，但这一镜的文案没变。
-    vi.spyOn(episodesApi, "getScript").mockResolvedValue(latest({ ...original, video_model: "veo" }));
+      .mockResolvedValueOnce({ success: true, revision: 6 } as Awaited<ReturnType<typeof episodesApi.editScriptBatch>>);
+    const current = { ...original, note: "别人补的备注", video_model: "veo" };
+    vi.spyOn(episodesApi, "getScript").mockResolvedValue(latest(current));
 
+    await expect(saveShotDraft(target)).resolves.toBe(false);
+    adoptLatest(target);
     await expect(saveShotDraft(target)).resolves.toBe(true);
     expect(edit.mock.calls.map(([, body]) => [body.expected_revision, body.operations])).toEqual([
       [3, [{ op: "update", id: "E1S02", fields: { novel_text: "新文" } }]],
