@@ -11,6 +11,7 @@ from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.db.models.session import SessionInput
 from lib.i18n import DEFAULT_LOCALE
+from lib.infra.async_thread import settle_transaction
 from server.agent_runtime.driver import (
     ApprovalResolution,
     CapabilityUnsupportedError,
@@ -305,11 +306,14 @@ class SessionQueueOps:
         )
         return "accepted"
 
-    async def reconcile_inputs(self, session_id: str | None) -> None:
+    async def reconcile_inputs(self, session_id: str | None, *, owner: ManagedSession | None = None) -> None:
         """Only a confirmed input enters the log. A transport write alone is ambiguous."""
         for row in await self._host.inputs.unsettled(session_id):
             sid = row.session_id
             assert row.command_id
+            # Another handle can already be delivering under the same session ID during teardown.
+            if owner is not None and row.command_id not in owner.sent_message_entries:
+                continue
             recorded = await self._host.event_log_store.find_by_client_key(sid, row.client_key)
             if not recorded and (row.state == "accepted" or await self._host.inputs.has_task_receipt(row)):
                 recorded, _ = await self._host.event_log_store.append_user_entry(
@@ -345,32 +349,39 @@ class SessionQueueOps:
     async def pump(self, managed: ManagedSession) -> None:
         """Called with send_lock held, after a turn or the last outstanding interaction."""
         sid = managed.session_id
-        if managed.status == "running" or managed.attention() or self._host.streams_stopped.is_set():
-            return
-        rows = await self._host.active_inputs(sid)
-        if not rows or any(row.state != "queued" for row in rows):
-            return
-        try:
-            await self.deliver(managed, rows[0], steer=False)
-        except QueuedMessageNotFoundError:
-            # An edit or deletion won the claim. Never send our stale snapshot.
+        while self._host.sessions.get(sid) is managed and not self._host.streams_stopped.is_set():
+            if managed.status == "running" or managed.attention():
+                return
+            rows = await self._host.active_inputs(sid)
+            if not rows or any(row.state != "queued" for row in rows):
+                return
+            try:
+                await self.deliver(managed, rows[0], steer=False)
+            except QueuedMessageNotFoundError:
+                # An edit or deletion won the claim. Read the new head under the same send lock.
+                continue
             return
 
     async def deliver(self, managed: ManagedSession, row: SessionInput, *, steer: bool) -> DeliveryOutcome:
         sid = managed.session_id
         if self._host.sessions.get(sid) is not managed:
             raise QueuedMessageNotFoundError(row.id)
+        blocks = row.entry["content"]
+        content = blocks[0]["text"] if len(blocks) == 1 and blocks[0]["type"] == "text" else blocks
         command = await self._host.inputs.claim(row)
         if not command:
             raise QueuedMessageNotFoundError(row.id)
-        await self._host.publish_queue(sid)
+        try:
+            await self._host.publish_queue(sid)
+        except BaseException:
+            # No call to the engine yet, including when the caller cancelled the snapshot read.
+            await settle_transaction(self._host.inputs.settle(sid, command, "queued"))
+            raise
         if managed.attention() or self._host.streams_stopped.is_set():
-            await self._host.inputs.settle(sid, command, "queued")
+            await settle_transaction(self._host.inputs.settle(sid, command, "queued"))
             await self._host.publish_queue(sid)
             return "queued"
 
-        blocks = row.entry["content"]
-        content = blocks[0]["text"] if len(blocks) == 1 and blocks[0]["type"] == "text" else blocks
         msg = InFlightInput(row.entry, command, row.client_key)
         managed.awaiting_receipts[command] = msg
         managed.sent_message_entries[command] = row.id

@@ -103,21 +103,26 @@ async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversat
     assert (await service.meta_store.get(sid)).context_usage is None
 
 
-async def test_accepted_queue_item_with_failed_log_rejects_retry_after_eviction(conversation):
+@pytest.mark.parametrize("close", [False, True])
+async def test_failed_log_is_repaired_without_resending_accepted_input(conversation, close):
     sid, first, service, _, factory = conversation
     key = "original-key"
     queued = (await service.send_or_create("demo", "queued", session_id=sid, client_key=key))["queued_message"]
     await reject_user_writes(factory)
     manager = service.session_manager
-    async with manager.stream_messages(sid) as stream:
-        finish_turn(first)
-        await wait_message(stream, "queued_message", op="remove", id=queued["id"])
+    await service.send_queued_message_now("demo", sid, queued["id"])
+    with pytest.raises(UnrecordedMessageError):
+        await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
     await change_db(factory, "DROP TRIGGER fail_user")
-    assert await service.event_log_store.find_by_client_key(sid, key) is None
-    for _ in range(2):
-        with pytest.raises(UnrecordedMessageError):
-            await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
+    if close:
         await manager.close_session(sid)
+    else:
+        async with manager.stream_messages(sid) as stream:
+            finish_turn(first)
+            await wait_message(stream, "runtime_status", status="completed")
+    assert await manager.get_queued_messages_snapshot(sid) == []
+    replay = await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
+    assert replay["entry"]["uuid"] == queued["id"]
     assert len(first.handle.sent_messages) == 2
 
 
@@ -171,6 +176,7 @@ async def test_claim_and_mutation_have_one_winner(conversation, change):
         return_exceptions=True,
     )
     assert sum(isinstance(result, QueuedMessageNotFoundError) for result in results) == 1
+    assert sum(isinstance(result, dict) for result in results) == 1
     if isinstance(results[0], dict):
         assert first.handle.sent_messages[-1]["content"] == "original"
         assert first.handle.sent_messages[-1]["priority"] == "now"

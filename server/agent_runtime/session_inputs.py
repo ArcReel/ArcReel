@@ -1,5 +1,6 @@
 """Pending user inputs. The event log takes ownership after confirmed acceptance."""
 
+import asyncio
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from sqlalchemy import delete, func, select, update
 
 from lib.db.models.session import SessionInput
 from lib.db.models.task import BatchTask, GenerationBatch
+from lib.infra.async_thread import settle_transaction
 from server.agent_runtime.session_models import QueuedMessageNotFoundError
 
 
@@ -87,6 +89,14 @@ class SessionInputs:
 
     async def claim(self, row: SessionInput) -> str | None:
         command = str(uuid4())
+        try:
+            return await settle_transaction(self._claim_revision(row, command))
+        except asyncio.CancelledError:
+            # Cancellation can arrive after COMMIT but before the caller receives the command ID.
+            await settle_transaction(self.settle(row.session_id, command, "queued"))
+            raise
+
+    async def _claim_revision(self, row: SessionInput, command: str) -> str | None:
         async with self._factory() as db, db.begin():
             return await db.scalar(
                 update(SessionInput)
