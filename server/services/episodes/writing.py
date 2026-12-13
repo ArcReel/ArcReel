@@ -101,6 +101,12 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
             generator = await TextGenerator.create(
                 TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
             )
+            # 能力查询和模型初始化期间仍可改原文。发起付费请求前复核，流式写入时仍在锁内校验。
+            current = await asyncio.to_thread(
+                read_episode_source, services.projects, scope.project_name, source.episode_id
+            )
+            if current.revision != source.revision:
+                return _refused("writing_source_changed")
             await generator.generate(
                 TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),
                 project_name=scope.project_name,

@@ -497,6 +497,34 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
     )
 
 
+@pytest.mark.parametrize("change", [{"text": "新原文。"}, {"source_kind": "screenplay"}])
+async def test_writing_rechecks_source_before_model_call(tmp_path, file_db_factory, monkeypatch, change):
+    from lib.episode.episode_source_commands import SourceEdit, read_episode_source, set_episode_source_text
+    from server.services.episodes.writing import execute_writing
+    from tests.fakes import FakeTextGenerator
+
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("book")
+    pm.create_project_metadata("book")
+    _seed_source(pm, "book")
+    source = read_episode_source(pm, "book", 1)
+    generator = FakeTextGenerator("")
+
+    async def create(*args, **kwargs):
+        edit = SourceEdit(revision=source.revision, **change)
+        await asyncio.to_thread(set_episode_source_text, pm, "book", 1, edit)
+        return generator
+
+    use_text_generator(monkeypatch, create)
+    payload = {"episode_id": 1, "source_revision": source.revision}
+    task = {"task_id": "writing", "user_id": DEFAULT_USER_ID, "payload": payload}
+    services = Services(pm, ConfigResolver(file_db_factory))
+    outcome = await execute_writing(task, ProjectScope("book", pm.data_root), services)
+    assert not generator.requests
+    assert outcome.problem is not None
+    assert outcome.problem.code == "writing_source_changed"
+
+
 @pytest.mark.parametrize(
     ("interruption", "code"),
     [(ConnectionError("stream interrupted"), "writing_interrupted"), (TextWaitTimeout(), "text_wait_timeout")],
