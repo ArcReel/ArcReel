@@ -90,23 +90,42 @@ async function startImport() {
   open();
   for (const { name } of items) fireEvent.click(await screen.findByRole("button", { name }));
   fireEvent.click(screen.getByRole("button", { name: "导入 3 个" }));
-  return { group, open, response };
+  const succeeded = items.map(({ name, id }) => ({ name, id }));
+  return { group, open, response, succeeded };
 }
 
 it("离开资产页后，全成功的导入也能从通知返回提交项目", async () => {
   const project = openStage();
-  const { response } = await startImport();
+  const { response, succeeded } = await startImport();
   cleanup();
   useProjectsStore.getState().setCurrentProject("other", project);
   const refresh = vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
-  await act(async () => response.resolve({
-    succeeded: ["小雨", "小风", "小雪"].map((name, i) => ({ name, id: `asset-${i}` })), skipped: [], failed: [],
-  }));
+  await act(async () => response.resolve({ succeeded, skipped: [], failed: [] }));
   const { toast, workspaceNotifications } = useAppStore.getState();
   expect(workspaceNotifications[0]?.text).toContain("小雨");
   expect(toast?.action).toBeDefined();
   expect(refresh).not.toHaveBeenCalled();
   expect(useProjectsStore.getState().currentProjectName).toBe("other");
+});
+
+it("导入刷新已更新资产后切集，通知仍列出成功项并可返回", async () => {
+  const project = openStage();
+  const { response, succeeded } = await startImport();
+  cleanup();
+  const store = useProjectsStore.getState();
+  const reread = createDeferred<null>();
+  vi.spyOn(API, "getScript").mockResolvedValueOnce(null).mockReturnValueOnce(reread.promise).mockResolvedValue(null);
+  await store.loadEpisodeScript("demo", 1, "episode_1.json");
+  project.episodes = [{ episode: 1, title: "EP1", script_file: "episode_1.json", script_status: "generated" }];
+  for (const { name } of succeeded) project.characters[name] = { description: "" };
+  vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
+  await act(async () => response.resolve({ succeeded, skipped: [], failed: [] }));
+  expect(useProjectsStore.getState().currentProjectData?.characters.小雨).toBeDefined();
+  await store.loadEpisodeScript("demo", 2, "episode_2.json");
+  await act(async () => reread.resolve(null));
+  const { toast, workspaceNotifications } = useAppStore.getState();
+  expect(workspaceNotifications[0]?.text).toContain("小雨");
+  expect(toast?.action).toBeDefined();
 });
 
 it("部分导入时显示跳过项与失败原因，重新选择时已导入项不可再选", async () => {

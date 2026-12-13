@@ -13,7 +13,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import AbstractAsyncContextManager, ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal, Self
@@ -526,6 +526,10 @@ class ProjectStore(AgentProfileSync):
             undo.pop_all()
         if changed:
             emit_project_change_hint(project_name, changed_paths=[self.PROJECT_FILE])
+
+    def model_rename_lock(self) -> AbstractAsyncContextManager[None]:
+        """串行化模型改名和现有项目移出，保证下次改名前能恢复所有待清理的项目日志。"""
+        return self.async_file_lock(self.layout.runtime_dir / "model-rename")
 
     @asynccontextmanager
     async def async_file_lock(

@@ -65,8 +65,11 @@ function AssetGroup({ type, project, rows, selected, readOnly, isCurrent }: {
         asset_ids: ids, target_project: projectName, conflict_policy: "skip",
       });
       const inProject = () => useProjectsStore.getState().currentProjectName === projectName;
+      let scriptCancelledAfterCommit = false;
       const refresh = (succeeded.length || skipped.length) && inProject()
-        ? await refreshAfterWrite(projectName, t) : null;
+        ? await refreshAfterWrite(projectName, t, {
+          onScriptCancelledAfterCommit: () => { scriptCancelledAfterCommit = true; },
+        }) : null;
       const issues = [
         ...skipped.map(({ name }) => t("apply_skipped", { name, project: title })),
         ...failed.map(({ id, reason }) => t("import_item_failed", {
@@ -78,7 +81,7 @@ function AssetGroup({ type, project, rows, selected, readOnly, isCurrent }: {
         if (issues.length) app.pushNotification(issues.join("\n"), failed.length ? "warning" : "info");
         return;
       }
-      const stale = refresh === "failed" || (refresh === "cancelled" && inProject());
+      const stale = refresh === "failed" || (refresh === "cancelled" && !scriptCancelledAfterCommit && inProject());
       const results = stale ? [t("common:write_refresh_failed")] : succeeded.map(({ name }) => t("apply_success", { name, project: title }));
       // 刷新失败时 refreshAfterWrite 已提示，铃铛仍保留明细及返回入口。
       app.pushNotification([`${projectName} · ${t("sheet_project")}`, ...results, ...issues].join("\n"),

@@ -8,6 +8,7 @@ from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.project_records import restore_project_records, retire_project_records
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async
 from lib.material.formal_objects import retiring_project_references
+from lib.project.project_manager import get_project_manager
 from lib.project.task_project_claim import restore_task_project_claims, revoke_task_project_claims
 
 
@@ -15,7 +16,12 @@ from lib.project.task_project_claim import restore_task_project_claims, revoke_t
 async def retiring_project(session_factory: AsyncSessionFactory, project_dir: Path) -> AsyncGenerator[str]:
     """收尾目录 ``project_dir`` 里的现有项目，``async with`` 块拿到墓碑名，在块里把项目目录移成同名的已删除项目。"""
     project_name = project_dir.name
-    async with session_factory() as session, retiring_project_references(session, project_name, project_dir):
+    # 收尾读取会先恢复项目日志。直到目录移走前，不能让新的改名日志随目录进入回收站。
+    async with (
+        get_project_manager().model_rename_lock(),
+        session_factory() as session,
+        retiring_project_references(session, project_name, project_dir),
+    ):
         tombstone, running_task_ids = await retire_project_records(session, project_name)
         revoke_task_project_claims(running_task_ids)
         try:

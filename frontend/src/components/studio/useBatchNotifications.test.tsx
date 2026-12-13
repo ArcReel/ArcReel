@@ -8,7 +8,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
-import { seedTasks } from "@/test/task-state";
+import { seedTasks, seedTaskState } from "@/test/task-state";
 import type { BatchProgress, TaskItem } from "@/types";
 import { clientWindowId } from "@/utils/projects/change-source";
 import { parseStudioLocation } from "./studio-location";
@@ -90,12 +90,43 @@ it("快照补到本窗和另一窗的联合图成功时，两批均通知，只�
   expect(mark.mock.calls.flat(2).map((c) => c.target.shot_id)).toEqual(["E1S2"]);
 });
 
+it.each([
+  { mode: "按镜", units: ["E1S1", "E1S2"], initial: ["E1S1", "E1S2"], final: ["E1S1", "E1S2"] },
+  { mode: "整图", units: [grid.resource_id], initial: ["episode"], final: ["episode", "E1S1", "E1S2"] },
+])("另一批按镜复用联合图时，只补标新增目标，两批各自通知（首批 $mode ）", async ({ units, initial, final }) => {
+  const task = { ...grid, status: "succeeded" as const };
+  const first = batch(task, "first", ...units);
+  const second = batch(task, "second", "E1S1", "E1S2");
+  const submitting: BatchProgress = { ...second, submission_state: "submitting", done: false };
+  vi.spyOn(API, "batchesForTasks")
+    .mockResolvedValueOnce([first, submitting])
+    .mockResolvedValueOnce([first, submitting])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue([first, second]);
+  const mark = vi.fn();
+  const marked = () => mark.mock.calls.flat(2).map((c) => c.target.shot_id ?? c.target.kind);
+  seedTaskState({ connected: true, tasks: [grid] });
+  renderHook(() => useBatchNotifications("proj", vi.fn(), mark));
+  const snapshot = () => act(async () => seedTasks([task]));
+  await snapshot();
+  expect(marked()).toEqual(initial);
+  await snapshot(); // 仍未封批
+  expect(marked()).toEqual(initial);
+  await snapshot(); // 查询失败
+  expect(notifications()).toHaveLength(1);
+  await snapshot(); // 重试时已封批
+  expect(notifications()).toHaveLength(2);
+  expect(marked()).toEqual(final);
+});
+
 it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成员", async () => {
   const task = { ...grid, status: "succeeded" as const };
-  const second = { ...task, task_id: "redraw" };
+  const second = { ...task, task_id: "redraw", batch_id: "redraw" };
+  const again = { ...task, task_id: "again", batch_id: "again" };
   vi.spyOn(API, "batchesForTasks")
     .mockResolvedValueOnce([batch(task, "shots", "E1S1", "E1S2")])
     .mockResolvedValueOnce([batch(second, "redraw", grid.resource_id)])
+    .mockResolvedValueOnce([batch(again, "again", grid.resource_id)])
     .mockResolvedValue([]);
   const stream = vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(useProjectsStore.getState().currentProjectData!));
@@ -107,8 +138,8 @@ it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成�
     useProjectEventsSSE("proj", mark, terminal);
     return terminal;
   });
-  // 前两张图只有 grid_ready。旧版直接入队的任务先完成查询，随后才收到项目变更。
-  for (const { task_id } of [task, second, { task_id: "legacy" }]) {
+  // 前三张图只有 grid_ready。旧版直接入队的任务先完成查询，随后才收到项目变更。
+  for (const { task_id } of [task, second, again, { task_id: "legacy" }]) {
     if (task_id === "legacy") await act(async () => result.current([task_id]));
     await act(async () => stream.mock.calls[0][0].onChanges?.({
       project_name: "proj", batch_id: task_id, fingerprint: task_id, generated_at: task.updated_at,
@@ -118,11 +149,12 @@ it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成�
     }));
   }
   expect(notifications().map((n) => n.target)).toMatchObject([
-    { kind: "episode", episode_id: 2 }, { kind: "shot", episode_id: 2, shot_id: "E1S1" },
+    { kind: "episode", episode_id: 2 }, { kind: "episode", episode_id: 2 },
+    { kind: "shot", episode_id: 2, shot_id: "E1S1" },
   ]);
   expect(mark.mock.calls.flat(2).map((c) => c.target)).toMatchObject([
     { kind: "shot", episode_id: 2, shot_id: "E1S1" }, { kind: "shot", episode_id: 2, shot_id: "E1S2" },
-    { kind: "episode", episode_id: 2 },
+    { kind: "episode", episode_id: 2 }, { kind: "episode", episode_id: 2 },
     // 旧版直接入队，没有批次可供细化，保留原事件的集级提示。
     { kind: "episode", episode_id: 2 },
   ]);

@@ -415,7 +415,7 @@ When the current shot is outside the filter results, the inspector is read-only.
 
 When an Agent, a background task, an external MCP client, or another window changes a shot or asset on screen, its border pulses twice over about three seconds. With reduced motion enabled, the border stays highlighted briefly. Dots on the filmstrip, episode list, or stage tabs indicate off-screen changes. Saving in the current window refreshes the content without a highlight. You still receive a batch notification when a grid composite requested in this window is ready.
 
-If you switch projects while importing from the asset library or submitting a batch, choose **View** in the result notification to return to the original project. The workbench asks what to do with any unsaved edits before you leave.
+If you leave the Assets stage and switch episodes during an import from the asset library, the notification still lists the assets you imported. If the asset list fails to refresh, reload the page to see the changes. If you switch projects while importing assets or submitting a batch, choose **View** in the result notification to return to the original project. The workbench asks what to do with any unsaved edits before you leave.
 
 Workspace Notifications shows one result when a generation batch ends. Two submissions each get a result even if they share a task. Choose **View** to open the affected item, then **Back to where I was** to restore your position, filters, and checked items. A completed video may be available only in version history. Grid images still need review and splitting.
 
