@@ -9,6 +9,12 @@ export type RenderKind = "final_cut" | "jianying_draft" | StoryboardFormat;
 
 export type SubtitleMode = "burned_subtitles" | "no_subtitles";
 
+export type RenderDownload = { version: number } & (
+  | { kind: "final_cut"; narration: TimelineNarration; subtitles: SubtitleMode }
+  | { kind: "jianying_draft"; narration: TimelineNarration; draft_path: string; jianying_version: JianyingVersion }
+  | { kind: StoryboardFormat; revision: number | null }
+);
+
 export interface RenderOptions {
   revision?: number;
   narration: TimelineNarration;

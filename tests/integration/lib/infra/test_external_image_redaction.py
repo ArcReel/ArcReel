@@ -67,6 +67,7 @@ def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens(monkeyp
         sdk_logger.addHandler(handler)
         try:
             sdk_logger.debug("HTTP Request: GET %s", httpx2.URL(_PRESIGNED))
+            sdk_logger.debug("GET /download?version=1&download_token=%s", "download-fixture")
             sdk_logger.debug("raw url=%s relay=%s", _PRESIGNED, _RELAY_URL)
             sdk_logger.debug(
                 "send_request_headers target=%r headers=%s",
@@ -81,6 +82,7 @@ def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens(monkeyp
             sdk_logger.propagate = prev_propagate
 
         joined = "\n".join(records)
+        assert "download-fixture" not in joined
         assert _SAMPLE_SIG not in joined, f"{logger_name} leaked S3 presigned signature"
         assert _SAMPLE_RELAY_VAL not in joined, f"{logger_name} leaked public relay token"
         assert "SESSION-FIXTURE" not in joined, f"{logger_name} leaked security token"

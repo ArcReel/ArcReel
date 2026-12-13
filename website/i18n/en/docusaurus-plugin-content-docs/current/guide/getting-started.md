@@ -229,7 +229,7 @@ ArcReel creates tasks only for shots you confirmed that still lack video when ea
 
 Click **Download** when the task finishes. Reopen the timeline to see progress and results. If another revision is exporting the same output, wait for it to finish. Images ZIP, Storyboard PDF, and Animatic MP4 show the revision of the available file. Click **Download previous file** to retrieve the previous export. Exporting again replaces the previous file for that format and option set. Download it first if you need to keep it.
 
-If another export has replaced the selected file, the download stops. Reopen **Export** and check the file version before downloading again.
+With authentication enabled, each click on **Download** or **Download previous file** requests a single-use link. If the download is interrupted, click the button again. If another export has replaced the selected file, the download stops. Reopen **Export** and check the file version before downloading again.
 
 Each combination of **Final cut** options is saved separately.
 

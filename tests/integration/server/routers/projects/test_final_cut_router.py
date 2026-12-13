@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import time_machine
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
@@ -18,7 +19,6 @@ from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.project.project_manager import ProjectManager
-from server.http.auth import create_download_token
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import edit_timelines
 from tests.auth_deps import override_auth
@@ -65,6 +65,15 @@ async def final_cut_client(
         yield http
 
 
+async def _authorized(client: AsyncClient, timeline: str, kind: str, **options: Any) -> dict[str, Any]:
+    grant = await client.post(
+        f"/api/v1/projects/demo/edit-timelines/{timeline}/download/token",
+        json={"kind": kind, **options},
+    )
+    assert grant.status_code == 200
+    return {**options, "download_token": grant.json()["download_token"]}
+
+
 async def test_submit_queues_a_render_task_and_status_reads_missing_until_rendered(
     tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:
@@ -108,20 +117,21 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
     assert after.json()["download_url"] == f"/api/v1/files/demo/{rendered.artifact_path}?v=1"
 
     download = f"{url}/download"
-    params = {
-        **clean,
-        "narration": "without_narration",
-        "version": 1,
-        "download_token": create_download_token("testuser", "demo"),
-    }
+
+    async def fetch(version: int):
+        params = await _authorized(
+            final_cut_client, timeline_id, "final_cut", version=version, narration="without_narration", **clean
+        )
+        return await final_cut_client.get(download, params=params)
+
     original = (timeline_project.get_project_path("demo") / rendered.artifact_path).read_bytes()
-    assert (await final_cut_client.get(download, params=params)).content == original
+    assert (await fetch(1)).content == original
     await FinalCutService(timeline_project).render(
         "demo", timeline_id, revision=1, narration="without_narration", subtitles="no_subtitles"
     )
-    assert (await final_cut_client.get(download, params=params)).status_code == 404
+    assert (await fetch(1)).status_code == 404
     assert (await final_cut_client.get(url, params=clean)).json()["status"] == "stale"
-    older = await final_cut_client.get(download, params={**params, "version": 2})
+    older = await fetch(2)
     assert older.status_code == 200
     assert older.content != original
 
@@ -276,9 +286,28 @@ async def test_storyboard_status_and_download_pin_the_actual_revision(
     assert older["status"] == "stale"
     assert (older["revision"], older["version"]) == (2, 1)
     assert (await final_cut_client.get(url, params={"revision": 2})).json()["status"] == "current"
-    params = {"download_token": create_download_token("testuser", "demo"), "version": 1}
-    assert (await final_cut_client.get(f"{url}/download", params={**params, "revision": 1})).status_code == 404
-    assert (await final_cut_client.get(f"{url}/download", params={**params, "revision": 2})).content == b"second"
+    wrong = await _authorized(final_cut_client, timeline, "images", version=1, revision=1)
+    assert (await final_cut_client.get(f"{url}/download", params=wrong)).status_code == 404
+    params = await _authorized(final_cut_client, timeline, "images", version=1, revision=2)
+    assert (await final_cut_client.get(f"{url}/download", params={**params, "revision": 1})).status_code == 403
+    first, second = await asyncio.gather(*(final_cut_client.get(f"{url}/download", params=params) for _ in range(2)))
+    success, replay = sorted((first, second), key=lambda response: response.status_code)
+    assert success.status_code == 200
+    assert success.content == b"second"
+    assert replay.status_code == 401
+    assert "content-disposition" not in replay.headers
+
+
+async def test_storyboard_download_expires_before_first_use(
+    timeline_project: ProjectManager, final_cut_client: AsyncClient
+) -> None:
+    timeline = await _timeline(timeline_project)
+    await _commit_boards(timeline_project, timeline, 1, b"first")
+    url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images/download"
+    with time_machine.travel(datetime.now(UTC), tick=False) as clock:
+        params = await _authorized(final_cut_client, timeline, "images", version=1, revision=1)
+        clock.shift(301)
+        assert (await final_cut_client.get(url, params=params)).status_code == 401
 
 
 async def test_storyboard_download_survives_replacement_before_response_opens_file(
@@ -296,6 +325,7 @@ async def test_storyboard_download_survives_replacement_before_response_opens_fi
         await send_file(response, scope, receive, send)
 
     monkeypatch.setattr(FileResponse, "__call__", replace_then_send)
-    params = {"download_token": create_download_token("testuser", "demo"), "version": 1, "revision": 1}
+    params = await _authorized(final_cut_client, timeline, "images", version=1, revision=1)
     assert (await final_cut_client.get(url, params=params)).content == b"first"
-    assert (await final_cut_client.get(url, params=params)).status_code == 404
+    retry = await _authorized(final_cut_client, timeline, "images", version=1, revision=1)
+    assert (await final_cut_client.get(url, params=retry)).status_code == 404
