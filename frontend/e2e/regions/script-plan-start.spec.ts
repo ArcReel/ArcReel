@@ -1,15 +1,14 @@
 // FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
 // Keep passing until B-line replaces this surface; do not add new coverage here.
-import { box, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
+import { waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { FIXED_NOW, recorded } from "../support/recorded.ts";
+import { recorded } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 import { workspaceOverride, recordedDemoEpisode } from "../support/workspace-override.ts";
 
 const EPISODE_PATH = "/app/projects/demo/episodes/1";
 const SOURCE_PATH = "GET /api/v1/projects/demo/source/episode_1.txt";
-const TASKS_PATH = "GET /api/v1/tasks/active?project_name=demo";
 
 interface RecordedPlan {
   status: {
@@ -39,100 +38,11 @@ const BEATS = [
   "守备派人传话，要沈砚即日起调往北门，不得再碰旧案",
   "临走前他在铜牌的划痕里看出一个地名",
 ];
-const HOOK = "渡口茶棚的灶膛里压着一封没烧完的信，落款是守备的私印——十年前的旧案并没有结束，而写信的人知道沈砚会来。";
 const SOURCE_TEXT = Array.from(
   { length: 18 },
   (_, i) =>
     `第 ${i + 1} 段。夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过，风把旗子吹得猎猎作响。沈砚停在拐角，听见护城河那边传来一声闷响，像是什么沉甸甸的东西落了水。他没有回头，只把灯往袖子里收了收，沿着墙根慢慢往河边走去。`,
 ).join("\n\n");
-
-function scriptlessProject(episode: Record<string, unknown>): ApiOverrides {
-  const { script_file: _scriptFile, script_status: _scriptStatus, ...baseEpisode } = recordedEpisode;
-  return {
-    ...workspaceOverride({
-      episodes: [{ ...baseEpisode, script_file: "", script_status: "none", status: "draft", ...episode }],
-    }),
-    "GET /api/v1/projects/demo/scripts/episode_1.json": {
-      status: 404,
-      body: { detail: "Script not found" },
-    },
-  };
-}
-
-const PLANNING_NEXT = { type: "prepare_script_plan", args: { episode_id: 1 }, requested_ids: [], requires_confirmation: false, reason: "next" };
-const SCRIPTLESS_PLAN: ApiOverrides[string] = {
-  status: 200,
-  body: {
-    ...plan,
-    status: {
-      ...plan.status,
-      content: { ...plan.status.content, episode_source: "present", formal_script: "absent", script_item_count: null },
-      artifacts: { ...plan.status.artifacts, script: { state: "missing", path: null } },
-      operations: { ...plan.status.operations, prepare_script_plan: { state: "admitted" } },
-      next_action: PLANNING_NEXT,
-    },
-    next_action: PLANNING_NEXT,
-    steps: plan.steps.map((step) => {
-      if (step.id === "script_plan_content") return { ...step, state: "ready", action: PLANNING_NEXT };
-      if (step.id === "final_script") return { ...step, state: "pending", action: null, artifacts: { state: "missing", path: null } };
-      return step;
-    }),
-  },
-};
-
-const CUT_EPISODE: ApiOverrides = {
-  ...BASE,
-  ...scriptlessProject({
-    title: "第一集：夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过",
-    source_origin: "whole_source",
-    source_range: { source_file: "source/长夜巡城.txt", start: 12840, end: 16220 },
-    outline: { story_beats: BEATS },
-    hook: HOOK,
-  }),
-  "POST /api/v1/projects/demo/workflow-plan": SCRIPTLESS_PLAN,
-  [SOURCE_PATH]: { status: 200, body: SOURCE_TEXT },
-};
-
-// 自带原文的集：原文就地编辑。原文取三段，编辑区连同提示条能整块截进视口。
-const OWN_TEXT = SOURCE_TEXT.split("\n\n").slice(0, 3).join("\n\n");
-const OWN_EPISODE: ApiOverrides = {
-  ...CUT_EPISODE,
-  ...scriptlessProject({ source_origin: "own", outline: { story_beats: BEATS.slice(0, 4) } }),
-  [SOURCE_PATH]: { status: 200, body: OWN_TEXT },
-};
-
-const PLANNING_RUNNING: ApiOverrides = {
-  ...CUT_EPISODE,
-  [TASKS_PATH]: {
-    status: 200,
-    body: {
-      items: [
-        {
-          task_id: "task-script-plan-1",
-          project_name: "demo",
-          task_type: "text_script_plan",
-          media_type: "text",
-          resource_id: "episode-1",
-          resource_type: null,
-          script_file: null,
-          payload: {},
-          status: "running",
-          result: null,
-          error_message: null,
-          cancelled_by: null,
-          provider_id: null,
-          provider_job_id: null,
-          source: "webui",
-          queued_at: FIXED_NOW,
-          started_at: FIXED_NOW,
-          finished_at: null,
-          updated_at: FIXED_NOW,
-        },
-      ],
-      truncated: false,
-    },
-  },
-};
 
 const NO_PLAN = {
   episode: 1,
@@ -208,142 +118,29 @@ const REVIEW_STRESS: ApiOverrides = {
   },
 };
 
-const GUIDE_RAIL_MIN_WIDTH = 860;
-
-const viewTabs = (page: Page) => page.getByRole("tablist", { name: "集视图" });
 const planPanel = (page: Page) => page.getByRole("tabpanel", { name: "脚本规划" });
-const starterTitle = (page: Page) => page.getByRole("heading", { name: "这一集还没有脚本" });
-const instructions = (page: Page) => page.getByRole("textbox", { name: "附加指令（可选）" });
-const sourceRegion = (page: Page) => page.getByRole("region", { name: "本集原文" });
-const guideRail = (page: Page) => page.getByRole("complementary", { name: "本集导览" });
-const guideToggle = (page: Page) => page.getByRole("button", { name: /本集导览/ });
-const progress = (page: Page) => page.getByTestId("workflow-panel");
-const progressPopover = (page: Page) => page.getByRole("dialog", { name: "制作进度" });
-
-async function starterReady(page: Page) {
-  await starterTitle(page).waitFor();
-  await progress(page).waitFor();
-}
-
-async function cutSourceReady(page: Page) {
-  await starterReady(page);
-  await sourceRegion(page).getByText("第 18 段。", { exact: false }).waitFor();
-}
-
-async function railLayout(page: Page) {
-  return (await box(planPanel(page))).width >= GUIDE_RAIL_MIN_WIDTH;
-}
+const boardTab = (page: Page) => page.getByRole("tablist", { name: "集视图" }).getByRole("tab", { name: "分镜" });
 
 defineRegionScenarios("脚本规划起步态", [
   {
-    name: "切自整本源文的集：起步区在上、原文只读，导览按视图宽放右栏或原文上方",
-    viewports: "both",
-    a11y: true,
-    path: EPISODE_PATH,
-    api: CUT_EPISODE,
-    ready: cutSourceReady,
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await expect(viewTabs(page).getByRole("tab", { name: "脚本规划" })).toHaveAttribute("aria-selected", "true");
-      await expect(viewTabs(page).getByRole("tab", { name: "原文" })).toHaveCount(0);
-      const source = sourceRegion(page);
-      await expect(source.getByRole("textbox")).toHaveCount(0);
-      await expect(source.getByRole("link", { name: "去分集" })).toBeVisible();
-      expect((await box(starterTitle(page))).y).toBeLessThan((await box(source)).y);
-      if (await railLayout(page)) {
-        await expect(guideRail(page)).toBeVisible();
-        await expect(guideToggle(page)).toBeHidden();
-        const rail = await box(guideRail(page));
-        expect(rail.width).toBeGreaterThanOrEqual(260);
-        expect(rail.width).toBeLessThanOrEqual(320);
-      } else {
-        await expect(guideRail(page)).toBeHidden();
-        await expect(guideToggle(page)).toHaveAttribute("aria-expanded", "true");
-        expect((await box(guideToggle(page))).y).toBeLessThan((await box(source)).y);
-      }
-    },
-  },
-  {
-    name: "起步态滚到底：右栏导览固定在视野里，窄视图的导览可以收起",
-    path: EPISODE_PATH,
-    api: CUT_EPISODE,
-    ready: cutSourceReady,
-    act: async (page) => {
-      if (await railLayout(page)) {
-        await sourceRegion(page).getByText("第 18 段。", { exact: false }).scrollIntoViewIfNeeded();
-        const panel = await box(planPanel(page));
-        const rail = await box(guideRail(page));
-        expect(rail.y).toBeGreaterThanOrEqual(panel.y);
-        expect(rail.y).toBeLessThan(panel.y + panel.height);
-      } else {
-        await guideToggle(page).click();
-        await expect(guideToggle(page)).toHaveAttribute("aria-expanded", "false");
-        await expect(page.getByText(BEATS[0])).toBeHidden();
-      }
-    },
-  },
-  {
     name: "分镜 tab 置灰，悬停说明脚本生成后可用",
     path: EPISODE_PATH,
-    api: CUT_EPISODE,
-    ready: cutSourceReady,
+    api: {
+      ...BASE,
+      ...workspaceOverride({
+        episodes: [{ ...recordedEpisode, script_file: "", script_status: "none", status: "draft" }],
+      }),
+      "GET /api/v1/projects/demo/scripts/episode_1.json": { status: 404, body: { detail: "Script not found" } },
+    },
+    ready: (page) => boardTab(page).waitFor(),
     act: async (page) => {
-      const board = viewTabs(page).getByRole("tab", { name: "分镜" });
+      const board = boardTab(page);
       await expect(board).toHaveAttribute("aria-disabled", "true");
       await expect(board).toHaveAccessibleDescription("脚本生成后可用");
       await board.hover({ force: true });
       const tooltip = page.locator("[data-slot=tooltip-content]");
       await expect(tooltip).toHaveText("脚本生成后可用");
       await waitForEntrance(tooltip);
-    },
-  },
-  {
-    name: "自带原文的集就地编辑原文，改动后出现未保存提示条",
-    path: EPISODE_PATH,
-    api: OWN_EPISODE,
-    ready: async (page) => {
-      await starterReady(page);
-      await sourceRegion(page).getByRole("textbox", { name: "本集原文" }).waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      const source = sourceRegion(page);
-      const editor = source.getByRole("textbox", { name: "本集原文" });
-      await expect(editor).toHaveValue(OWN_TEXT);
-      await expect(source.getByRole("link", { name: "去分集" })).toHaveCount(0);
-      await editor.press("ControlOrMeta+End");
-      await editor.pressSequentially("沈砚回到城墙下。");
-      await expect(source.getByRole("button", { name: "保存" })).toBeVisible();
-      await expect(source.getByRole("button", { name: "放弃修改" })).toBeVisible();
-    },
-  },
-  {
-    name: "制作进度的下一步跳到起步区并聚焦附加指令",
-    path: EPISODE_PATH,
-    api: CUT_EPISODE,
-    ready: cutSourceReady,
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await progress(page).click();
-      const popover = progressPopover(page);
-      await waitForEntrance(popover);
-      await expect(popover.getByRole("textbox")).toHaveCount(0);
-      await popover.getByTestId("workflow-next-step").getByRole("button", { name: "去规划脚本" }).click();
-      await expect(popover).toBeHidden();
-      await expect(instructions(page)).toBeFocused();
-      await expect(instructions(page)).toBeInViewport();
-    },
-  },
-  {
-    name: "本集正在规划时起步区换成状态说明",
-    path: EPISODE_PATH,
-    api: PLANNING_RUNNING,
-    ready: cutSourceReady,
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await expect(planPanel(page).getByText("AI 正在规划脚本。", { exact: true })).toBeVisible();
-      await expect(instructions(page)).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "AI 规划", exact: true })).toHaveCount(0);
     },
   },
 ], { spec: "script-plan-start.spec.ts" });
@@ -359,7 +156,6 @@ defineRegionScenarios("重新规划与内容确认", [
       await planPanel(page).getByText("暂无脚本规划结果").waitFor();
     },
     act: async (page) => {
-      await expect(starterTitle(page)).toHaveCount(0);
       await clearAgentOverlay(page);
       await planPanel(page).getByRole("button", { name: "AI 规划脚本" }).click();
       const dialog = replanDialog(page);

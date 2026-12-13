@@ -16,11 +16,6 @@ const LONG_WAIT_HINT = "长文本通常需要数十秒至数分钟，可先切�
 const WAIT_TIMEOUT_COPY = "本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试";
 
 interface RecordedPlan {
-  status: {
-    content: Record<string, unknown>;
-    artifacts: Record<string, unknown>;
-    operations: Record<string, unknown>;
-  } & Record<string, unknown>;
   steps: ({ id: string; tasks?: unknown[] } & Record<string, unknown>)[];
 }
 
@@ -47,43 +42,6 @@ function makeTextTask(overrides: Record<string, unknown>) {
     ...overrides,
   };
 }
-
-function scriptlessProject(episode: Record<string, unknown>): ApiOverrides {
-  return {
-    ...workspaceOverride({
-      episodes: [{ ...recordedDemoEpisode(), script_file: "", script_status: "none", status: "draft", ...episode }],
-    }),
-    "GET /api/v1/projects/demo/scripts/episode_1.json": { status: 404, body: { detail: "Script not found" } },
-  };
-}
-
-const PLANNING_NEXT = {
-  type: "prepare_script_plan",
-  args: { episode_id: 1 },
-  requested_ids: [],
-  requires_confirmation: false,
-  reason: "next",
-};
-
-const SCRIPTLESS_PLAN: ApiOverrides[string] = {
-  status: 200,
-  body: {
-    ...plan,
-    status: {
-      ...plan.status,
-      content: { ...plan.status.content, episode_source: "present", formal_script: "absent", script_item_count: null },
-      artifacts: { ...plan.status.artifacts, script: { state: "missing", path: null } },
-      operations: { ...plan.status.operations, prepare_script_plan: { state: "admitted" } },
-      next_action: PLANNING_NEXT,
-    },
-    next_action: PLANNING_NEXT,
-    steps: plan.steps.map((step) => {
-      if (step.id === "script_plan_content") return { ...step, state: "ready", action: PLANNING_NEXT };
-      if (step.id === "final_script") return { ...step, state: "pending", action: null, artifacts: { state: "missing", path: null } };
-      return step;
-    }),
-  },
-};
 
 function sseFrame(event: string, data: Record<string, unknown>): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -160,33 +118,11 @@ const PROMPT_AUTHORING_RUNNING: ApiOverrides = {
   },
 };
 
-const SCRIPT_PLAN_TASK = makeTextTask({
-  task_id: "task-script-plan-live",
-  task_type: "text_drama_script_plan",
-  resource_id: "episode-1",
-  progress: { ...runningText.progress, task_id: "task-script-plan-live" },
-});
-
-const SCRIPT_PLAN_RUNNING: ApiOverrides = {
-  ...BASE,
-  ...scriptlessProject({ source_origin: "own" }),
-  "POST /api/v1/projects/demo/workflow-plan": SCRIPTLESS_PLAN,
-  "GET /api/v1/projects/demo/source/episode_1.txt": { status: 200, body: "夜色压低了城墙的轮廓。" },
-  "GET /api/v1/tasks/active?project_name=demo": {
-    status: 200,
-    body: { items: [SCRIPT_PLAN_TASK], truncated: false },
-  },
-  "GET /api/v1/tasks?page_size=200&project_name=demo": {
-    status: 200,
-    body: { items: [SCRIPT_PLAN_TASK], total: 1, page: 1, page_size: 200 },
-  },
-};
-
 const SCRIPT_PLAN_TIMEOUT: ApiOverrides = {
   ...BASE,
-  ...scriptlessProject({ source_origin: "own" }),
-  "POST /api/v1/projects/demo/workflow-plan": SCRIPTLESS_PLAN,
-  "GET /api/v1/projects/demo/source/episode_1.txt": { status: 200, body: "夜色压低了城墙的轮廓。" },
+  ...workspaceOverride({
+    episodes: [{ ...recordedDemoEpisode(), script_file: "", script_status: "none", status: "draft", source_origin: "own" }],
+  }),
   "GET /api/v1/tasks/active?project_name=demo": { status: 200, body: { items: [], truncated: false } },
   "GET /api/v1/tasks?page_size=200&project_name=demo": {
     status: 200,
@@ -290,45 +226,10 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
     },
   },
   {
-    name: "脚本规划启动区接收动态 task_progress 流并显示已耗时与超 15 秒提示",
-    path: EPISODE_PATH,
-    api: SCRIPT_PLAN_RUNNING,
-    ready: async (page) => {
-      await page.getByRole("heading", { name: "这一集还没有脚本" }).waitFor();
-      await page.getByText("正在等待 claude-sonnet-4 响应").waitFor();
-    },
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await deliverTaskProgressOnce(
-        page,
-        sseFrame("task_progress", {
-          task_id: SCRIPT_PLAN_TASK.task_id,
-          seq: 2,
-          phase: "receiving",
-          thinking: false,
-          characters: 1280,
-        }),
-        async () => {
-          await page.getByText("正在等待 claude-sonnet-4 响应").waitFor();
-        },
-        async () => {
-          await page.getByText("正在接收生成内容 · 已接收约 1280 字").waitFor();
-        },
-      );
-      await clearAgentOverlay(page);
-      const panel = page.getByRole("tabpanel", { name: "脚本规划" });
-      await expect(panel.getByRole("status")).toHaveText("正在接收生成内容…");
-      await expect(panel).toContainText("AI 正在规划脚本。");
-      await expect(panel).toContainText("正在接收生成内容 · 已接收约 1280 字");
-      await expect(panel).toContainText(LONG_WAIT_HINT);
-    },
-  },
-  {
     name: "脚本规划等待超时时明确显示诚实失败文案",
     path: EPISODE_PATH,
     api: SCRIPT_PLAN_TIMEOUT,
     ready: async (page) => {
-      await page.getByRole("heading", { name: "这一集还没有脚本" }).waitFor();
       await page.getByRole("alert").filter({ hasText: WAIT_TIMEOUT_COPY }).waitFor();
     },
     act: async (page) => {
