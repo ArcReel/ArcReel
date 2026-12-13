@@ -258,8 +258,20 @@ class SessionManager:
         """Unknown deliveries remain visible for reconciliation but no longer hold the queue."""
         return [row for row in await self.inputs.pending(session_id) if row.state != "unknown"]
 
+    def input_accepted(self, row: SessionInput, *, owner: ManagedSession | None = None) -> bool:
+        managed = owner or self.sessions.get(row.session_id)
+        return row.state == "accepted" or (
+            managed is not None and row.command_id is not None and row.command_id in managed.accepted_pending_log
+        )
+
     async def get_queued_messages_snapshot(self, session_id: str) -> list[dict[str, Any]]:
-        return [payload(row) for row in await self.inputs.pending(session_id)]
+        messages = []
+        for row in await self.inputs.pending(session_id):
+            message = payload(row)
+            if self.input_accepted(row):
+                message["state"] = "accepted"
+            messages.append(message)
+        return messages
 
     async def publish_queue(self, session_id: str) -> None:
         managed = self.sessions.get(session_id)
@@ -317,7 +329,7 @@ class SessionManager:
 
     async def find_accepted_message(self, session_id: str, client_key: str) -> dict[str, Any] | None:
         row = await self.inputs.find(session_id, client_key)
-        if row is not None and row.state != "accepted":
+        if row is not None and not self.input_accepted(row):
             return {"queued_message": payload(row)}
         entry = await self.event_log_store.find_by_client_key(session_id, client_key)
         if entry is not None:
