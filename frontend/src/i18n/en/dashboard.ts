@@ -3055,7 +3055,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved_unassigned': 'The unassigned legacy-named source file {{file}} is no longer active and was kept as a backup.',
   'migration_adjustment_history_conflict_preserved': 'A copy of the conflicting version history was preserved.',
   'migration_adjustment_source_original_preserved': 'A copy of {{file}} was kept because its contents or ownership were unclear.',
-  'migration_adjustment_split_unresolved': 'Could not verify the split position in {{file}}. Check the backup and import only the remaining text.',
+  'migration_adjustment_split_unresolved': 'Could not verify the split position in {{file}}. If the file is missing, follow the upgrade guide to restore it under the same name. If it exists, check the backup and save the remaining text as episodes before splitting later files.',
   'migration_adjustment_source_unresolved': 'The source for {{episode}} could not be verified. Check your backup and import the text.',
   'migration_adjustment_prompt_original_preserved': 'Some prompts in {{file}} could not be converted in full. The original was saved.',
   'migration_adjustment_script_plan_discarded': 'The unconfirmed script plan draft {{file}} for {{episode}} was discarded.',

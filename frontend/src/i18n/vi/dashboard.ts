@@ -3267,7 +3267,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved_unassigned': 'Tệp văn bản gốc mang tên cũ chưa gắn với tập nào {{file}} không còn hoạt động và đã được giữ làm bản sao lưu.',
   'migration_adjustment_history_conflict_preserved': 'Đã giữ lại bản sao lịch sử phiên bản bị xung đột.',
   'migration_adjustment_source_original_preserved': 'Đã lưu bản sao {{file}} vì nội dung hoặc nguồn gốc chưa rõ.',
-  'migration_adjustment_split_unresolved': 'Không thể xác minh vị trí chia trong {{file}}. Hãy kiểm tra bản sao lưu và chỉ nhập phần chưa chia.',
+  'migration_adjustment_split_unresolved': 'Không thể xác minh vị trí chia trong {{file}}. Nếu thiếu tệp, hãy khôi phục tệp với đúng tên theo hướng dẫn nâng cấp. Nếu tệp vẫn còn, hãy đối chiếu bản sao lưu và lưu phần còn lại theo từng tập trước khi chia các tệp tiếp theo.',
   'migration_adjustment_source_unresolved': 'Không thể xác minh bản gốc của {{episode}}. Hãy kiểm tra bản sao lưu và nhập văn bản.',
   'migration_adjustment_prompt_original_preserved': 'Một số lời nhắc trong {{file}} không thể chuyển đổi đầy đủ. Tệp gốc đã được giữ lại.',
   'migration_adjustment_script_plan_discarded': 'Bản nháp kế hoạch kịch bản chưa xác nhận {{file}} của {{episode}} đã bị loại bỏ.',

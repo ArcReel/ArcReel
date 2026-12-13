@@ -3055,7 +3055,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved_unassigned': '未归属任何集的旧命名原文 {{file}} 不再作为活动集文件，已另存为保留副本。',
   'migration_adjustment_history_conflict_preserved': '已保留冲突的版本历史副本。',
   'migration_adjustment_source_original_preserved': '原文 {{file}} 的归属或内容有分歧，已另存副本。',
-  'migration_adjustment_split_unresolved': '无法核实 {{file}} 的切分位置。请核对备份，只导入尚未切分的部分。',
+  'migration_adjustment_split_unresolved': '无法核实 {{file}} 的切分位置。若文件缺失，请先按升级指南恢复同名文件。若文件仍在，请核对备份，将余段按集保存后再续切后面的文件。',
   'migration_adjustment_source_unresolved': '无法核实{{episode}}的原文，未自动补建。请核对备份后导入。',
   'migration_adjustment_prompt_original_preserved': '{{file}} 中的部分提示词无法完整转换，已保留原文件。',
   'migration_adjustment_script_plan_discarded': '{{episode}}未确认的脚本规划草稿 {{file}} 已丢弃。',

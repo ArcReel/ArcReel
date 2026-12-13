@@ -3152,7 +3152,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved_unassigned': 'Непривязанный исходный файл со старым именем {{file}} больше не активен и сохранён как резервная копия.',
   'migration_adjustment_history_conflict_preserved': 'Сохранена копия конфликтующей истории версий.',
   'migration_adjustment_source_original_preserved': 'Сохранена копия {{file}} из-за расхождений в тексте или неясного происхождения.',
-  'migration_adjustment_split_unresolved': 'Не удалось проверить границу разделения в {{file}}. Сверьтесь с резервной копией и импортируйте только оставшийся текст.',
+  'migration_adjustment_split_unresolved': 'Не удалось проверить границу разделения в {{file}}. Если файла нет, восстановите его под тем же именем по инструкции по обновлению. Если файл на месте, сверьтесь с резервной копией и сохраните остаток текста по эпизодам, прежде чем разбивать следующие файлы.',
   'migration_adjustment_source_unresolved': 'Не удалось проверить исходный текст для {{episode}}. Сверьтесь с резервной копией и импортируйте текст.',
   'migration_adjustment_prompt_original_preserved': 'Некоторые подсказки в {{file}} преобразованы не полностью. Исходный файл сохранён.',
   'migration_adjustment_script_plan_discarded': 'Неподтверждённый черновик плана сценария {{file}} ({{episode}}) удалён.',
