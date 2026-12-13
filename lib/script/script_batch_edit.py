@@ -66,6 +66,7 @@ from lib.script.script_editor import ScriptEditError, new_item_id, patch_field, 
 from lib.script.script_history import (
     HistoryConflict,
     ScriptChange,
+    WritingBasis,
     WritingProgress,
     apply_history,
     changes_since,
@@ -163,6 +164,7 @@ class ScriptBatchEditResult(BaseModel):
     episode: int | None
     before_revision: int
     revision: int
+    writing_basis: WritingBasis | None = Field(default=None, exclude=True)
     committed_items: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     regeneration_required_ids: tuple[str, ...] = Field(default=(), exclude=True)
     affected_ids: tuple[str, ...] = ()
@@ -404,6 +406,8 @@ class ScriptBatchEditor:
                                     action="refresh_script",
                                 )
                             )
+                        if WritingBasis.capture(candidate) != writing.basis:
+                            raise HistoryConflict
                         change.writing_base = before_revision
                         if writing.written_ids:
                             checkpoint = candidate.get("metadata", {}).get("writing")
@@ -650,6 +654,7 @@ class ScriptBatchEditor:
             revision=revision,
             affected_ids=tuple(affected_ids),
             committed_items=final_items,
+            writing_basis=WritingBasis.capture(candidate) if writing else None,
             regeneration_required_ids=regeneration,
             warnings=(*storyboard_mention_warnings(project, candidate, unit_ids=affected_ids), *warnings),
         )

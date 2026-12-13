@@ -64,7 +64,7 @@ async def test_completed_script_fills_only_gaps_as_a_separate_undo_group(tmp_pat
 
 @pytest.mark.parametrize(
     ("text", "index", "excerpt", "remaining"),
-    [("甲乙丙丁", 1, "乙丙丁", ""), ("甲乙丙丁", 0, "甲乙丙", "丁"), ("甲乙丙丙丙", 1, "丙丙", "丙丙丙")],
+    [("甲乙丙丁", 0, "甲乙丙", "丁"), ("甲乙丙丙丙", 1, "丙丙", "丙丙丙")],
 )
 async def test_resume_skips_only_unambiguous_coverage_of_edited_shots(tmp_path, text, index, excerpt, remaining):
     pm, read, edit = _book(tmp_path)
@@ -74,12 +74,85 @@ async def test_resume_skips_only_unambiguous_coverage_of_edited_shots(tmp_path, 
     row = read()["segments"][index]
     edit(op="update", id=row["segment_id"], fields={"novel_text": excerpt, "video_prompt": "手改"})
     writer = ScriptWriter(pm, "book", source, "next", None)
-    if remaining:
-        await writer.feed(_shot(remaining))
+    await writer.feed(_shot(remaining))
     assert not writer.gaps
     rows = read()["segments"]
     assert rows[index] == {**row, "novel_text": excerpt, "video_prompt": "手改"}
-    assert [r["novel_text"] for r in rows[2:]] == ([remaining] if remaining else [])
+    assert [r["novel_text"] for r in rows[2:]] == [remaining]
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    stage=st.sampled_from(["stream", "resume", "between", "append"]),
+    field=st.sampled_from(["novel_text", "video_prompt", "note"]),
+)
+@example(stage="resume", field="novel_text")
+@example(stage="between", field="novel_text")
+async def test_writing_rechecks_non_anchor_excerpts_before_each_batch(stage, field):
+    with TemporaryDirectory() as directory:
+        pm, read, edit = _book(Path(directory))
+        create_episode(pm, "book", source_text="甲乙" if stage == "append" else "甲乙丙丁")
+        source = read_episode_source(pm, "book", 1)
+        writer = ScriptWriter(pm, "book", source, "first", None)
+        await writer.feed(_shot("甲") + _shot("乙"))
+        if stage == "append":
+            source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲乙丙丁"))
+        if stage != "stream":
+            writer = ScriptWriter(pm, "book", source, "next", None)
+        if stage == "between":
+            await writer.feed(_shot("丙"))
+        value = "甲乙丙丁" if field == "novel_text" else "手改"
+        edit(op="update", id=read()["segments"][0]["segment_id"], fields={field: value})
+        before = read()
+        tail = "丁" if stage == "between" else "丙丁"
+        if field == "novel_text":
+            with pytest.raises(WritingStopped, match="writing_conflict"):
+                await writer.feed(_shot(tail))
+            assert read() == before
+        else:
+            await writer.feed(_shot(tail))
+            assert read()["segments"][:-1] == before["segments"]
+            assert read()["segments"][-1]["novel_text"] == tail
+
+
+@pytest.mark.parametrize("remove_first", [False, True])
+async def test_manual_completion_survives_append_and_undo(tmp_path, remove_first, monkeypatch):
+    from server.services.episodes.writing import execute_writing
+    from server.services.runtime import ProjectScope, Services
+    from tests.fakes import FakeTextGenerator, use_text_generator
+
+    generator = FakeTextGenerator()
+    use_text_generator(monkeypatch, generator.create)
+    pm, read, edit = _book(tmp_path)
+    create_episode(pm, "book", source_text="甲乙丙丁")
+    source = read_episode_source(pm, "book", 1)
+    await ScriptWriter(pm, "book", source, "first", None).feed(_shot("甲") + _shot("乙"))
+    first, last = read()["segments"]
+    edit(op="update", id=last["segment_id"], fields={"novel_text": "乙丙丁", "video_prompt": "手改"})
+    if remove_first:
+        edit(op="remove", id=first["segment_id"])
+    before = read()
+    for task_id in ("finish", "again"):
+        task = {
+            "task_id": task_id,
+            "user_id": "local",
+            "payload": {"episode_id": 1, "source_revision": source.revision},
+        }
+        result = await execute_writing(task, ProjectScope("book", pm.data_root), Services.defaults(pm))
+        assert result.problem is None
+        assert not generator.requests
+        assert script_revision(read()) == script_revision(before)
+        assert read()["segments"] == before["segments"]
+
+    source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲乙丙丁戊"))
+    for task_id in ("append", "after-undo"):
+        writer = ScriptWriter(ProjectManager(tmp_path), "book", source, task_id, None)
+        await writer.feed(_shot("戊"))
+        assert not writer.gaps
+        assert read()["segments"][:-1] == before["segments"]
+        edit(op="undo_generation", revision=script_revision(read()))
+        assert read()["segments"] == before["segments"]
 
 
 @pytest.mark.invariant

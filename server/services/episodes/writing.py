@@ -18,6 +18,7 @@ from lib.generation.generation_queue import TaskType
 from lib.generation.generation_result import GenerationAction
 from lib.generation.video_request_facts import VideoRequestFacts
 from lib.i18n import _
+from lib.infra.async_thread import run_sync_transaction
 from lib.script.script_writer import ScriptWriter, WritingStopped
 from server.services.episodes.text_task_queue import submit_text_task
 from server.services.runtime import (
@@ -91,8 +92,9 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
         writer = await asyncio.to_thread(
             ScriptWriter, services.projects, scope.project_name, source, task["task_id"], payload.get("base_revision")
         )
-        generator = None
-        if writer.gaps:
+        if not writer.gaps:
+            await run_sync_transaction(writer.finish_covered)
+        else:
             if writer.kind == "video_units":
                 lookup = reference_request_facts_lookup(writer.project, services.capabilities)
                 references = await lookup("r2v")
@@ -106,11 +108,12 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
             generator = await TextGenerator.create(
                 TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
             )
-        # 读稿、查能力和初始化模型期间都能改原文。即使没有缺口，也要复核本次检查的版本。
-        current = await asyncio.to_thread(read_episode_source, services.projects, scope.project_name, source.episode_id)
-        if current.revision != source.revision:
-            return _refused("writing_source_changed")
-        if generator is not None:
+            # 查能力和初始化模型期间也能改原文，发起请求前再复核一次。
+            current = await asyncio.to_thread(
+                read_episode_source, services.projects, scope.project_name, source.episode_id
+            )
+            if current.revision != source.revision:
+                return _refused("writing_source_changed")
             try:
                 await generator.generate(
                     TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),

@@ -7,10 +7,10 @@ from math import ceil
 from pydantic import ValidationError
 
 from lib.artifacts.artifact_provenance import project_episode_script_prompt_inputs
-from lib.episode.episode_source_commands import EpisodeSource
+from lib.episode.episode_source_commands import EpisodeSource, episode_source_snapshot
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import canonical_json_digest
-from lib.project.project_manager import ProjectManager
+from lib.project.project_manager import ProjectManager, resolve_episode_script_binding
 from lib.project.source_language import project_source_language
 from lib.script.formal_script import formal_script_filename
 from lib.script.patch_operations import PatchInsertOperation, PatchRemoveOperation, PatchUpdateOperation
@@ -20,7 +20,7 @@ from lib.script.reference_video.text_parser import extract_mentions
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, ScriptBatchOperation
 from lib.script.script_document import build_blank_script
 from lib.script.script_editor import resolve_items
-from lib.script.script_history import WritingProgress, script_revision
+from lib.script.script_history import HistoryConflict, WritingBasis, WritingProgress, script_revision
 from lib.script.script_models import AdShot, DramaScene, NarrationSegment, ReferenceVideoUnit, script_duration_total
 from lib.script.script_skeleton import ensure_route_skeleton
 from lib.speech.speech_composition import admit_script_unit
@@ -65,7 +65,8 @@ class ScriptWriter:
             raise WritingStopped("writing_conflict")
         ensure_route_skeleton(script, self.project.get("content_mode"), self.project.get("generation_mode"))
         rows, self.key, self.kind = resolve_items(script)
-        self.excerpt = "novel_text" if self.kind == "segments" else "source_text"
+        self.basis = WritingBasis.capture(script)
+        self.excerpt = self.basis.excerpt_field
         self.redo = redo is not None
         self.durations: tuple[int, ...] = ()
         self.reference_durations: tuple[int, ...] = ()
@@ -74,7 +75,7 @@ class ScriptWriter:
             retained = 0 if self.redo else script_duration_total(self.kind, rows)
             self.pacing = f"广告目标总时长 {target} 秒，保留镜头已填时长共 {retained} 秒。按剩余时间安排新镜头。"
         self.remove = [PatchRemoveOperation(op="remove", id=row[self.key]) for row in rows] if redo else []
-        checkpoint = {} if redo else script.get("metadata", {}).get("writing", {})
+        checkpoint = {} if redo else self.basis.checkpoint
         position = checkpoint.get("position", 0)
         if completed_digest := checkpoint.get("completed_source_digest"):
             # 上一次已收尾。本次独立撤销；原文只追加时，手动删掉的镜头也算已处理。
@@ -87,7 +88,8 @@ class ScriptWriter:
         elif checkpoint and checkpoint["source_revision"] != source.revision:
             raise WritingStopped("writing_source_changed")
         self.generation = checkpoint.get("generation_id", task_id)
-        self.ids = checkpoint.get("written_ids", [])
+        self.ids = list(checkpoint.get("written_ids", []))
+        self.position = position
         self.gaps = self._plan([] if self.redo else rows, position)
         self.buffer = ""
         self.committed_all = False
@@ -129,6 +131,32 @@ class ScriptWriter:
             gaps.append(_Gap(position, len(text), rows[-1][self.key] if rows else None))
         # 正文处理完再补提示词，避免补写早期镜头倒退原文断点。
         return gaps + fills
+
+    def finish_covered(self) -> None:
+        """手改可能已填满剩余原文。只结算原断点，保留生成组和最后一次落镜的修订号。"""
+        try:
+            with self.pm.locked_project_script_snapshot(self.name, self.file) as (project, script):
+                source = episode_source_snapshot(self.pm.get_project_path(self.name), project, self.episode)
+                if source.revision != self.source.revision:
+                    raise WritingStopped("writing_source_changed")
+                if (
+                    resolve_episode_script_binding(project, self.episode, self.file) is None
+                    or script.get("episode") != self.episode
+                    or WritingBasis.capture(script) != self.basis
+                    or (script_revision(script) != self.base and self._plan(script[self.kind], self.position))
+                ):
+                    raise WritingStopped("writing_conflict")
+                checkpoint = self.basis.checkpoint
+                if checkpoint and not checkpoint.get("completed_source_digest"):
+                    self.pm.complete_writing_locked(
+                        self.name,
+                        self.file,
+                        script,
+                        position=len(source.text),
+                        digest=canonical_json_digest(source.text),
+                    )
+        except (FileNotFoundError, HistoryConflict, KeyError) as exc:
+            raise WritingStopped("writing_conflict") from exc
 
     def prompt(self) -> str:
         parts = [{"原文": self.source.text[gap.start : gap.end], "只补一镜": gap.fill is not None} for gap in self.gaps]
@@ -235,6 +263,7 @@ class ScriptWriter:
             ),
             generation_id=self.generation,
             writing=WritingProgress(
+                self.basis,
                 self.source.revision,
                 position,
                 tuple(self.ids),
@@ -250,6 +279,8 @@ class ScriptWriter:
                 raise WritingStopped("writing_source_changed")
             raise WritingStopped("writing_conflict" if code == "revision_conflict" else "writing_invalid")
         # 解析会先消费缺口。等待写盘时即使被取消，也只以实际提交结果为准。
+        assert result.writing_basis is not None
+        self.basis = result.writing_basis
         self.committed_all = not self.gaps
         if self.base is None:
             self.base = result.revision
