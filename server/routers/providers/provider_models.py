@@ -73,6 +73,7 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction, settle_transaction
+from lib.infra.project_write_journal import MODEL_RENAME_SETTING
 from lib.project.project_manager import get_project_manager
 from lib.project.script_store import ModelReferenceUpdateError
 from lib.script.script_models import ShotModel
@@ -1319,7 +1320,7 @@ async def update_provider_model(
 
         # 在读取模型行之前串行化改名，否则两个请求可同时读到旧 ID，后提交的请求会漏改引用。
         pm = get_project_manager()
-        async with pm.async_file_lock(pm.layout.runtime_dir / "model-rename"):
+        async with pm.model_rename_lock():
             return await settle_transaction(
                 _save_provider_model(provider_id, model_id, body, request, _t, session, target)
             )
@@ -1350,8 +1351,8 @@ async def _save_provider_model(
 
         def rename() -> _SavedModel:
             # 图片版本保存先锁项目再登记远端对象。改名同序，连条目写入和自动 flush 都在取锁之后。
-            with pm.rename_model_references(f"{provider_id}/{model_id}", f"{provider_id}/{target}"):
-                return bridge.run(_commit_provider_model(provider_id, model_id, body, _t, session))
+            with pm.rename_model_references(f"{provider_id}/{model_id}", f"{provider_id}/{target}") as token:
+                return bridge.run(_commit_provider_model(provider_id, model_id, body, _t, session, token))
 
         try:
             saved = await run_sync_transaction(rename)
@@ -1372,7 +1373,12 @@ async def _save_provider_model(
 
 
 async def _commit_provider_model(
-    provider_id: str, model_id: str, body: ProviderModelSettingsUpdate, _t: Translator, session: AsyncSession
+    provider_id: str,
+    model_id: str,
+    body: ProviderModelSettingsUpdate,
+    _t: Translator,
+    session: AsyncSession,
+    rename_token: str | None = None,
 ) -> _SavedModel:
     if not is_custom_provider(provider_id):
         _require_builtin(provider_id, _t)
@@ -1401,6 +1407,9 @@ async def _commit_provider_model(
         saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
         if saved_model_id != model_id:
             await rename_global_model_refs(session, provider_id, model_id, saved_model_id)
+    if rename_token is not None:
+        # 改名全局串行，写入下一次决定前已逐项目持锁恢复上次日志。只需保留最近一次提交。
+        await ConfigService(session).set_setting(MODEL_RENAME_SETTING, rename_token)
     try:
         await session.commit()
     except BaseException:

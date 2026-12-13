@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager, suppre
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
+from uuid import uuid4
 
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.formal_write import formal_write_transaction
@@ -895,24 +896,28 @@ class ProjectScriptStore(ProjectStore):
                     return
 
     @contextmanager
-    def rename_model_references(self, old_ref: str, new_ref: str) -> Generator[None]:
+    def rename_model_references(self, old_ref: str, new_ref: str) -> Generator[str]:
         """同步模型设置和正式稿。所有已扫描项目保持写锁，改动可回滚，直到供应商模型提交。"""
         try:
             roots = sorted(self.projects_dir.iterdir())
         except FileNotFoundError:
             roots = []
+        token = uuid4().hex
         with ExitStack() as projects:
             for root in roots:
                 try:
                     if is_project_dir(root):
                         projects.enter_context(self._rename_project_model_references(root.name, old_ref, new_ref))
+                        journal = active_journal(root)
+                        if journal and journal.started:
+                            journal.prepare_model_rename(token)
                     elif PROJECT_NAME_PATTERN.fullmatch(root.name):
                         # is_file 遇到权限错误也返回 False，不能把不可读的项目当作不存在。
                         with suppress(FileNotFoundError, NotADirectoryError):
                             (root / self.PROJECT_FILE).stat()
                 except Exception as exc:
                     raise ModelReferenceUpdateError(root.name) from exc
-            yield
+            yield token
 
     @contextmanager
     def _rename_project_model_references(self, project_name: str, old_ref: str, new_ref: str) -> Generator[None]:

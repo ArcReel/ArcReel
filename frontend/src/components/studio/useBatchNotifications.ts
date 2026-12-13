@@ -23,7 +23,7 @@ function memberTarget(member: BatchProgress["members"][number], project: Project
   return target?.kind === "episode" && task.task_type === "grid" ? { ...target, stage: "shots" } : target;
 }
 
-/** 终态事件负责及时唤醒，任务快照补上断线期间的变化。整个工作台会话按提交批次去重。 */
+/** 终态事件负责及时唤醒，任务快照补上断线期间的变化。完成通知按批次去重，高亮按任务和目标去重。 */
 export function useBatchNotifications(
   project: string | null,
   open: (target: FocusTarget) => void,
@@ -40,6 +40,7 @@ export function useBatchNotifications(
     const controller = new AbortController();
     const { signal } = controller;
     const announced = new Set<string>();
+    const markedGridTargets = new Set<string>();
     // 同一任务可能同时出现在 SSE 和刷新快照中。读取失败或仍在提交时保留待查项。
     const observed = new Map<string, "handled" | "unmatched">();
     // 终态或快照可能早于刷新后的 grid_ready，读批次期间仍可补入原始事件。
@@ -114,7 +115,7 @@ export function useBatchNotifications(
         for (const m of batch.members) {
           if (!queried.has(m.task.task_id)) continue;
           observed.set(m.task.task_id, "handled");
-          // Worker 先广播联合图就绪再落任务终态，内嵌 Agent 也可能稍后才封批。
+          // Worker 先广播联合图就绪再落任务终态，复用它的批次也可能尚未封批。
           if (!isTerminalStatus(m.status) || batch.submission_state === "submitting") {
             retry.add(m.task.task_id);
             continue;
@@ -122,7 +123,12 @@ export function useBatchNotifications(
           if (m.task.task_type !== "grid" || m.status !== "succeeded") continue;
           if (m.task.origin_window_id === clientWindowId) continue;
           const target = memberTarget(m, current.currentProjectData);
-          if (target) grids.push(target);
+          if (!target) continue;
+          // 同一任务可被多个批次复用，整图和按镜提交指向的目标可能不同。
+          const key = JSON.stringify([m.task.task_id, target]);
+          if (markedGridTargets.has(key)) continue;
+          markedGridTargets.add(key);
+          grids.push(target);
         }
         announce(batch, current.currentProjectData);
       }
