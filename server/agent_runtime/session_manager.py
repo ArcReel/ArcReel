@@ -285,8 +285,8 @@ class SessionManager:
                 }
             )
 
-    async def reconcile_inputs(self, session_id: str | None = None) -> None:
-        await self._queue_ops.reconcile_inputs(session_id)
+    async def reconcile_inputs(self, session_id: str | None = None, *, owner: ManagedSession | None = None) -> None:
+        await self._queue_ops.reconcile_inputs(session_id, owner=owner)
 
     async def get_pending_questions_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         managed = self.sessions.get(session_id)

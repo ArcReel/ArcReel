@@ -475,6 +475,8 @@ class SessionLifecycle:
             self._host._event_loop.consume_handle_events(managed),
             name=f"agent-events-{managed.session_id[:8]}",
         )
+        if managed.status == "running":
+            self._host.notify_activity(managed.session_id)
 
     def revoke_mcp_token(self, managed: ManagedSession) -> None:
         if self._host._mcp_token_registry is not None and managed.mcp_token:
@@ -545,6 +547,9 @@ class SessionLifecycle:
                     and await self._host.event_log_store.has_entries(session_id)
                 ):
                     return current
+            else:
+                # A database outage may have outlasted both the idle and teardown reconciliation.
+                await self._host.reconcile_inputs(session_id)
             managed = await self.resume_resident(
                 session_id,
                 meta,
@@ -646,10 +651,24 @@ class SessionLifecycle:
             raise
         return managed
 
+    @staticmethod
+    def _cancel_interactions(managed: ManagedSession) -> None:
+        for pq in list(managed.pending_questions.values()):
+            if not pq.answer_future.done():
+                pq.answer_future.cancel()
+        managed.pending_questions.clear()
+        for pa in list(managed.pending_approvals.values()):
+            if not pa.decision_future.done():
+                pa.decision_future.cancel()
+        managed.pending_approvals.clear()
+
     def detach_resident(self, managed: ManagedSession) -> None:
         sid = managed.session_id
         if self._host.sessions.get(sid) is not managed:
             return
+        if managed.attention():
+            self._cancel_interactions(managed)
+            self._host.notify_activity(sid)
         self._host.sessions.pop(sid)
         if managed.channel.has_subscribers:
             self._host._pending_channels[sid] = managed.channel
@@ -684,17 +703,17 @@ class SessionLifecycle:
         self, managed: ManagedSession, *, close_channel: bool = False, interrupt_first: bool = False
     ) -> None:
         self.revoke_mcp_token(managed)
-        if any(not msg.wakeup for msg in managed.awaiting_receipts.values()):
-            await self._host.reconcile_inputs(managed.session_id)
-        for pq in list(managed.pending_questions.values()):
-            if not pq.answer_future.done():
-                pq.answer_future.cancel()
-        managed.pending_questions.clear()
-        for pa in list(managed.pending_approvals.values()):
-            if not pa.decision_future.done():
-                pa.decision_future.cancel()
-        managed.pending_approvals.clear()
+        self._cancel_interactions(managed)
+        try:
+            if managed.needs_input_log_repair or any(not msg.wakeup for msg in managed.awaiting_receipts.values()):
+                await self._host.reconcile_inputs(managed.session_id, owner=managed)
+        except Exception:
+            # Persisted inputs can still be reconciled on startup. Do not abort shutdown of other sessions.
+            logger.exception("拆卸会话时输入对账失败 session_id=%s", managed.session_id)
+        finally:
+            await self._close_handle(managed, close_channel=close_channel, interrupt_first=interrupt_first)
 
+    async def _close_handle(self, managed: ManagedSession, *, close_channel: bool, interrupt_first: bool) -> None:
         try:
             await managed.handle.close(interrupt_first=interrupt_first or managed.status == "running")
         except EngineError, OSError, TimeoutError, RuntimeError:

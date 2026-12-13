@@ -171,6 +171,11 @@ class SessionEventLoop:
             else:
                 await self._host.inputs.settle(sid, command, "recorded")
         managed.awaiting_receipts.pop(command, None)
+        if not recorded and not message.wakeup:
+            # The receipt is final. A late "dropped" must not undo acceptance while the log needs repair.
+            managed.needs_input_log_repair = True
+            await self._host.publish_queue(sid)
+            return
         managed.channel.broadcast({"type": "queued_message", "op": "remove", "id": message.id})
         self._host._notify_wakeup_release(sid, message)
 
@@ -198,8 +203,9 @@ class SessionEventLoop:
             managed.deferred_idle = False
             managed.engine_turn_open = False
             managed.permissions.active_input_command = None
-            if managed.awaiting_receipts:
+            if managed.awaiting_receipts or managed.needs_input_log_repair:
                 await self._host.reconcile_inputs(managed.session_id)
+                managed.needs_input_log_repair = False
                 for message in managed.awaiting_receipts.values():
                     self._host._notify_wakeup_release(managed.session_id, message)
                 managed.awaiting_receipts.clear()
