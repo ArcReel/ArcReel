@@ -6,6 +6,7 @@ import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
+import { createDeferred } from "@/test/deferred";
 import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { seedTasks, seedTaskState } from "@/test/task-state";
@@ -117,6 +118,33 @@ it.each([
   await snapshot(); // 重试时已封批
   expect(notifications()).toHaveLength(2);
   expect(marked()).toEqual(final);
+});
+
+it.each(["查询中", "查询后", "查询后仍在运行"])("首批%s收到复用回执，补报新批次和新增镜头", async (order) => {
+  const task = { ...grid, status: "succeeded" as const };
+  const first = batch(task, "first", grid.resource_id);
+  const reused = order === "查询后仍在运行" ? { ...task, status: "running" as const } : task;
+  const read = createDeferred<BatchProgress[]>();
+  vi.spyOn(API, "batchesForTasks").mockReturnValueOnce(read.promise)
+    .mockResolvedValue([first, batch(task, "second", "E1S1")]);
+  vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    batch_id: "second", project: "proj", done: reused.status === "succeeded", skipped: [],
+    members: [{ ...reused, unit_id: "E1S1", task: reused, receipt: "existing", deduped: true }],
+  } });
+  vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+  vi.spyOn(API, "listTasks").mockResolvedValue({ items: [task], page: 1, page_size: 200, total: 1 });
+  vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getState().stats });
+  const mark = vi.fn();
+  seedTaskState({ connected: true, tasks: [reused] });
+  const { result } = renderHook(() => useBatchNotifications("proj", vi.fn(), mark));
+  await act(async () => result.current([task.task_id]));
+  if (order !== "查询中") await act(async () => read.resolve([first]));
+  await act(async () => {
+    await enqueueGeneration("proj", { scope: "batch", action: "storyboard", storyboard_method: "grid", episode_id: 2, unit_ids: ["E1S1"] });
+  });
+  if (order === "查询中") await act(async () => read.resolve([first]));
+  expect(notifications()).toHaveLength(2);
+  expect(mark.mock.calls.flat(2).map((c) => c.target.kind)).toEqual(["episode", "shot"]);
 });
 
 it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成员", async () => {
