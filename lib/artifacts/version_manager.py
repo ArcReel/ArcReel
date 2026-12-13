@@ -23,6 +23,7 @@ import portalocker
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
+from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, record_media, version_media
 from lib.generation.generation_admission import generation_admission_lock_sync
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.content_digest import sha256_file
@@ -105,11 +106,14 @@ def _new_version_record(
     *,
     version: int,
     rel_path: str,
+    resource_type: str,
+    source: Path | None,
     digest: str | None,
     prompt: str,
     created_at: str,
     metadata: Mapping[str, Any],
     previous_current_version: int,
+    measured_audio: float | None = None,
     content_version_id: str | None = None,
     stored: ObjectLocator | None = None,
 ) -> dict[str, Any]:
@@ -129,6 +133,8 @@ def _new_version_record(
         record[CONTENT_DIGEST] = digest
     if stored is not None:
         record[STORAGE] = stored.to_record()
+    if resource_type in MEDIA_KINDS and source is not None and digest is not None and version_media(record) is None:
+        record_media(record, source, measured_audio=measured_audio)
     record[_PREVIOUS_CURRENT_VERSION] = previous_current_version
     return record
 
@@ -578,6 +584,8 @@ class VersionManager:
                 persisted = self._persist_snapshot(resource_type, Path(source_file), version_rel_path, [])
 
             version_record = _new_version_record(
+                resource_type=resource_type,
+                source=source_file,
                 version=new_version,
                 rel_path=version_rel_path,
                 digest=persisted.digest if persisted else None,
@@ -721,6 +729,8 @@ class VersionManager:
         )
         records.append(
             _new_version_record(
+                resource_type=resource_type,
+                source=source,
                 version=new_version,
                 rel_path=rel_path,
                 digest=persisted.digest,
@@ -888,6 +898,8 @@ class VersionManager:
                 persisted = self._persist_snapshot(commit.resource_type, source, rel_path, created_snapshots)
                 records.append(
                     _new_version_record(
+                        resource_type=commit.resource_type,
+                        source=source,
                         version=version,
                         rel_path=rel_path,
                         digest=persisted.digest,
@@ -984,6 +996,7 @@ class VersionManager:
         select_current: bool | Callable[[], bool],
         expected_current_version: int | None = None,
         on_select: Callable[[], None] | None = None,
+        measured_audio: float | None = None,
         **metadata,
     ) -> PaidVersionCommit:
         """Record paid output and decide current selection inside one version lock.
@@ -1030,6 +1043,8 @@ class VersionManager:
                 persisted = self._persist_snapshot(resource_type, source, rel_path, created_snapshots)
                 records.append(
                     _new_version_record(
+                        resource_type=resource_type,
+                        source=source,
                         version=version,
                         rel_path=rel_path,
                         digest=persisted.digest,
@@ -1037,6 +1052,7 @@ class VersionManager:
                         prompt=version_prompt,
                         created_at=self._generate_iso_timestamp(),
                         metadata=version_metadata,
+                        measured_audio=measured_audio if source == staged_file else None,
                         previous_current_version=previous,
                     )
                 )
@@ -1872,7 +1888,7 @@ class VersionManager:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise ValueError(f"不支持的资源类型: {resource_type}")
-        protected = {CONTENT_VERSION_ID, CONTENT_DIGEST, STORAGE} & metadata.keys()
+        protected = {CONTENT_VERSION_ID, CONTENT_DIGEST, STORAGE, MEDIA_INFO} & metadata.keys()
         if protected:
             raise ValueError(f"version metadata cannot overwrite {sorted(protected)}")
 

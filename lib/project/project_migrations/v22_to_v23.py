@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -151,11 +152,64 @@ def prepare_grids(upgrade: Upgrade) -> Apply | None:
     return apply
 
 
+def _measure_versions(root: Path):
+    """只认不可变快照，忽略生成请求、旧时长标签和可能已被替换的正式文件。"""
+    from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
+    from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
+    from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, record_media
+    from lib.infra.content_digest import sha256_file
+    from lib.material.storage import new_content_version_id
+
+    history = SQLiteHistory(root)
+    if not history.is_enabled():
+        return ResourceBatch({})
+    records = history.resources(key for kind in MEDIA_KINDS for key in history.resource_keys(kind))
+    for kind, resources in records.items():
+        for versions in resources.values():
+            for record in versions["versions"]:
+                record.pop(MEDIA_INFO, None)
+                try:
+                    path = VersionManager.resolve_snapshot_path(root, kind, record.get("file"))
+                    digest = sha256_file(path)
+                except UnmanagedSnapshotPathError, FileNotFoundError:
+                    continue
+                if record.get("content_digest", digest) != digest:
+                    continue
+                record["content_digest"] = digest
+                record.setdefault("content_version_id", new_content_version_id())
+                record_media(record, path)
+    return records
+
+
 def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
     """在 v22 原件上读取全部修订。区间转换也须在这里取证。"""
-    from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision, is_timeline_id
+    from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.artifacts.version_media import version_media
+    from lib.edit_timeline.model import ClipTrim, EditClip, EditTimelineDocument, TimelineRevision, is_timeline_id
     from lib.edit_timeline.store import episode_timeline_dirs
     from lib.project.revision_store import Revision, RevisionStore
+
+    records = _measure_versions(upgrade.root)
+    kind = "reference_videos" if upgrade.original.get("generation_mode") == "reference_video" else "videos"
+
+    def freeze(clip: EditClip, created: str) -> EditClip:
+        # v22 显式截取已经记录了两端。整段使用没有版本号，只有装配前唯一的首版可以取证。
+        if clip.trim:
+            return clip
+        history = records.get(kind, {}).get(clip.unit_id, {})
+        versions = history.get("versions", [])
+        if len(versions) != 1 or history.get("current_version") != 1 or versions[0]["version"] != 1:
+            return clip
+        record = versions[0]
+        metadata = version_media(record)
+        if not metadata or not metadata.video_us or record.get("_previous_current_version", 0) != 0:
+            return clip
+        try:
+            if datetime.fromisoformat(record["created_at"]) > datetime.fromisoformat(created):
+                return clip
+        except KeyError, TypeError, ValueError:
+            return clip
+        return clip.model_copy(update={"trim": ClipTrim(in_us=0, out_us=metadata.video_us, basis_version=1)})
 
     pending: list[tuple[Path, EditTimelineDocument, list[TimelineRevision]]] = []
     if (upgrade.root / "edit_timelines").is_symlink():
@@ -174,15 +228,39 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
             revisions = [TimelineRevision.model_validate(item) for item in raw.pop("revisions")]
             if not revisions or any(item.number != n for n, item in enumerate(revisions, 1)):
                 raise ValueError(f"invalid revision chain: {path.name}")
+            first_seen: dict[str, str] = {}
+            for index, revision in enumerate(revisions):
+                clips = tuple(
+                    freeze(c, first_seen.setdefault(c.id, revision.created_at)) for c in revision.content.clips
+                )
+                content = revision.content.model_copy(update={"clips": clips})
+                revisions[index] = revision.model_copy(update={"content": content})
             document = EditTimelineDocument.model_validate({**raw, "latest": revisions[-1]})
             if document.id != path.stem or document.episode != episode:
                 raise ValueError(f"unexpected timeline identity: {path.name}")
             pending.append((path, document, revisions))
 
     def apply() -> None:
+        if records != records.original:
+            SQLiteHistory(upgrade.root).save(records)
         for path, document, revisions in pending:
             ensure_versioned_backup(path, 22)
             store = RevisionStore(upgrade.root, "timeline", document.id)
+            for revision in revisions:
+                unknown = [c.id for c in revision.content.clips if not c.trim]
+                if unknown:
+                    upgrade.adjusted.append(
+                        MigrationAdjustment(
+                            code="timeline_range_unknown",
+                            episode=document.episode,
+                            file=path.relative_to(upgrade.root).as_posix(),
+                            params={
+                                "name": document.name,
+                                "revision": str(revision.number),
+                                "clips": ", ".join(unknown),
+                            },
+                        )
+                    )
             restored = {item.restored_from for item in revisions}
             store.import_history(
                 [
@@ -210,7 +288,7 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
                 )
             )
 
-    return apply if pending else None
+    return apply if pending or records else None
 
 
 # v22 文件格式独立于即将退役的运行时规划器。只处理产品写入的确切文件名。

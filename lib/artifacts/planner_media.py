@@ -573,19 +573,12 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             )
             for unit_id in draft_unit_ids(document.latest.content, items)
         ]
-        bucket = versions.get(resource_type)
-        video_versions = {}
-        for unit in units:
-            history = bucket.get(unit.unit_id) if isinstance(bucket, Mapping) else None
-            if isinstance(history, Mapping) and type(version := history.get("current_version")) is int:
-                video_versions[unit.unit_id] = version
         basis = build_jianying_draft_basis(
             timeline_id=timeline_id,
             revision=document.latest,
             narration=narration,
             aspect_ratio=resolve_video_aspect_ratio(self.project, resource_type),
             units=units,
-            video_versions=video_versions,
             bgm_sources=self._bgm_sources(document.latest.content.bgm),
         )
         self._add_if_present(key, jianying_draft_artifact_path(episode_number, timeline_id, narration), basis)

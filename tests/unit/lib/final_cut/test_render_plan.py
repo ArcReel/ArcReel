@@ -1,18 +1,15 @@
 """成片渲染规划：剪辑片段如何落到输出帧网格上、如何展开转场、如何按硬切分段。"""
 
-from pathlib import Path
-
-from lib.edit_timeline.model import ClipTrim, EditClip, TransitionType
+from lib.edit_timeline.model import ClipTrim, EditClip, EditTimelineContent, TransitionType
 from lib.final_cut.render_plan import (
     Crossfade,
     Extension,
     Fade,
     OutputProfile,
-    RenderMedia,
     borrow_frames,
     plan_render,
-    render_clips,
 )
+from lib.jianying_draft.placement import UnitMaterial, place_timeline
 
 PROFILE = OutputProfile(width=1080, height=1920, fps=30)
 
@@ -21,14 +18,22 @@ def _clip(clip_id: str, unit_id: str, **fields: object) -> EditClip:
     return EditClip.model_validate({"id": clip_id, "unit_id": unit_id, "source_volume": 1.0, **fields})
 
 
-def _media(duration_us: int, *, version: int = 1, has_audio: bool = True) -> RenderMedia:
-    return RenderMedia(
-        path=Path("/p/videos/x.mp4"), video_version=version, duration_us=duration_us, has_audio=has_audio
+def _media(duration_us: int) -> UnitMaterial:
+    return UnitMaterial("unit", "video.mp4", 1, duration_us, 1, ())
+
+
+def _place(clips: list[EditClip], media: dict[str, UnitMaterial]):
+    content = EditTimelineContent(
+        clips=tuple(
+            c if c.trim else c.model_copy(update={"trim": ClipTrim(in_us=0, out_us=media[c.unit_id].video_duration_us)})
+            for c in clips
+        )
     )
+    return place_timeline(content, media).clips
 
 
 def test_clip_boundaries_round_on_the_cumulative_frame_grid() -> None:
-    clips = render_clips(
+    clips = _place(
         [_clip(f"c{i}", f"U{i}") for i in range(1, 6)],
         {f"U{i}": _media(1_020_000) for i in range(1, 6)},
     )
@@ -41,7 +46,7 @@ def test_clip_boundaries_round_on_the_cumulative_frame_grid() -> None:
 
 
 def test_hold_extends_a_clip_with_frames_after_its_out_point() -> None:
-    clips = render_clips([_clip("c1", "U1", hold_us=500_000)], {"U1": _media(1_000_000)})
+    clips = _place([_clip("c1", "U1", hold_us=500_000)], {"U1": _media(1_000_000)})
 
     (planned,) = plan_render(clips, PROFILE).clips
 
@@ -49,7 +54,7 @@ def test_hold_extends_a_clip_with_frames_after_its_out_point() -> None:
 
 
 def test_hard_cuts_and_fades_split_segments_while_overlapping_transitions_keep_neighbours_together() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip("c1", "U1"),
             _clip("c2", "U2", transition_to_next={"type": TransitionType.DISSOLVE, "duration_us": 500_000}),
@@ -66,12 +71,12 @@ def test_hard_cuts_and_fades_split_segments_while_overlapping_transitions_keep_n
         ["c2", "c3"],
         ["c4"],
     ]
-    assert [segment.crossfades for segment in plan.segments] == [(), (Crossfade("fade", 60 - 7 - 30, 15),), ()]
+    assert [segment.crossfades for segment in plan.segments] == [(), (Crossfade("fade", 22, 16),), ()]
     assert plan.total_frames == 120
 
 
 def test_overlapping_transition_borrows_half_a_window_of_source_on_each_side() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip(
                 "c1",
@@ -92,7 +97,7 @@ def test_overlapping_transition_borrows_half_a_window_of_source_on_each_side() -
 
 
 def test_borrowing_beyond_the_source_is_made_up_with_freeze_frames() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip(
                 "c1",
@@ -112,7 +117,7 @@ def test_borrowing_beyond_the_source_is_made_up_with_freeze_frames() -> None:
 
 
 def test_a_clip_ending_in_a_hold_continues_the_still_into_the_transition() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip(
                 "c1",
@@ -141,7 +146,7 @@ def test_borrow_frames_counts_only_whole_frames_of_remaining_source() -> None:
 
 
 def test_fade_transitions_fade_out_and_in_around_the_cut_without_borrowing() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip("c1", "U1", transition_to_next={"type": "fade_white", "duration_us": 1_000_000}),
             _clip("c2", "U2"),
@@ -157,7 +162,7 @@ def test_fade_transitions_fade_out_and_in_around_the_cut_without_borrowing() -> 
 
 
 def test_a_fade_longer_than_its_clip_is_capped_at_the_clip() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip("c1", "U1", transition_to_next={"type": "fade_black", "duration_us": 2_000_000}),
             _clip("c2", "U2"),
@@ -171,7 +176,7 @@ def test_a_fade_longer_than_its_clip_is_capped_at_the_clip() -> None:
 
 
 def test_a_transition_on_the_last_clip_has_no_neighbour_to_join() -> None:
-    clips = render_clips(
+    clips = _place(
         [_clip("c1", "U1"), _clip("c2", "U2", transition_to_next={"type": "dissolve", "duration_us": 500_000})],
         {"U1": _media(1_000_000), "U2": _media(1_000_000)},
     )
@@ -182,23 +187,8 @@ def test_a_transition_on_the_last_clip_has_no_neighbour_to_join() -> None:
     assert plan.clips[-1].trail == Extension()
 
 
-def test_a_transition_before_a_skipped_clip_joins_the_next_rendered_clip() -> None:
-    clips = render_clips(
-        [
-            _clip("c1", "U1", transition_to_next={"type": "dissolve", "duration_us": 200_000}),
-            _clip("c2", "GONE"),
-            _clip("c3", "U3"),
-        ],
-        {"U1": _media(1_000_000), "U3": _media(1_000_000)},
-    )
-
-    plan = plan_render(clips, PROFILE)
-
-    assert [[planned.clip.clip_id for planned in segment.clips] for segment in plan.segments] == [["c1", "c3"]]
-
-
 def test_clips_shorter_than_half_a_frame_do_not_reach_the_output() -> None:
-    clips = render_clips(
+    clips = _place(
         [
             _clip("c1", "U1"),
             _clip("c2", "U2", trim={"in_us": 0, "out_us": 10_000, "basis_version": 1}),
@@ -211,28 +201,3 @@ def test_clips_shorter_than_half_a_frame_do_not_reach_the_output() -> None:
 
     assert [planned.clip.clip_id for planned in plan.clips] == ["c1", "c3"]
     assert plan.total_frames == 60
-
-
-def test_trim_applies_only_to_the_video_version_it_was_cut_against() -> None:
-    trim = ClipTrim(in_us=500_000, out_us=1_500_000, basis_version=2)
-    clips = render_clips(
-        [_clip("c1", "U1", trim=trim), _clip("c2", "U2", trim=trim)],
-        {"U1": _media(4_000_000, version=2), "U2": _media(4_000_000, version=3)},
-    )
-
-    assert [(clip.source_in_us, clip.source_duration_us) for clip in clips] == [(500_000, 1_000_000), (0, 4_000_000)]
-
-
-def test_trim_out_point_is_clamped_to_the_current_video_length() -> None:
-    clips = render_clips(
-        [_clip("c1", "U1", trim={"in_us": 1_000_000, "out_us": 9_000_000, "basis_version": 1})],
-        {"U1": _media(3_000_000)},
-    )
-
-    assert [(clip.source_in_us, clip.source_duration_us) for clip in clips] == [(1_000_000, 2_000_000)]
-
-
-def test_clips_of_units_without_render_media_are_skipped() -> None:
-    clips = render_clips([_clip("c1", "U1"), _clip("c2", "GONE")], {"U1": _media(1_000_000)})
-
-    assert [clip.clip_id for clip in clips] == ["c1"]

@@ -669,6 +669,7 @@ async def execute_tts_task(
                 tts_speed=settings.speed,
                 tts_basis_digest=None,
                 tts_actual_duration_seconds=duration_seconds,
+                measured_audio=duration_seconds,
             )
 
         committed_preparation = preparation
@@ -699,6 +700,7 @@ async def execute_tts_task(
                 staged_file=staged_path,
                 current_file=output_path,
                 select_current=False,
+                measured_audio=duration_seconds,
                 **version_metadata,
             )
 
@@ -725,6 +727,7 @@ async def execute_tts_task(
                     select_current=lambda: should_select,
                     expected_current_version=parent_version,
                     on_select=_register_basis,
+                    measured_audio=duration_seconds,
                     **version_metadata,
                 )
             )

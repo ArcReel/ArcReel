@@ -681,6 +681,7 @@ MESSAGES = {
     "edit_timeline_name_conflict": "集（id={episode}）已有名为「{name}」的剪辑时间线",
     "edit_timeline_refused": "剪辑时间线未能新建：{reason}",
     "edit_timeline_name_invalid": "剪辑时间线显示名须为 1～40 个字符",
+    "edit_timeline_duration_missing": "请在脚本中为镜头 {unit_id} 填写大于零的时长，再创建时间线。",
     "edit_timeline_script_invalid": "集（id={episode}）的脚本无法解析，无法按脚本新建剪辑时间线",
     "edit_timeline_invalid": "剪辑时间线文件已损坏，无法读取：{file}",
     "edit_timeline_revision_conflict": "剪辑已更新到修订 {latest_revision}。请查看最新内容，核对后再保存。",

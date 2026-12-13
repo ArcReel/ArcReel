@@ -153,9 +153,8 @@ def segment_args(
     for index, planned in enumerate(segment.clips):
         lead_us = planned.lead.source_frames * 1_000_000 // fps
         inputs += [
-            "-ss",
-            _seconds(max(planned.clip.source_in_us - lead_us, 0)),
-            *local_file_input(planned.clip.video_path),
+            *([] if planned.clip.is_image else ["-ss", _seconds(max(planned.clip.source_in_us - lead_us, 0))]),
+            *local_file_input(Path(planned.clip.video_path)),
         ]
         chains.append(_clip_chain(index, planned, plan))
     label = "[v0]"
@@ -207,7 +206,7 @@ def _samples(frames: int, fps: int) -> int:
 
 
 def _audible(planned: PlannedClip) -> bool:
-    return planned.clip.has_audio and planned.clip.source_volume > 0 and planned.source_frames > 0
+    return planned.clip.volume > 0 and planned.source_frames > 0
 
 
 def audio_mix_args(
@@ -227,11 +226,11 @@ def audio_mix_args(
     labels = ["[base]"]
     for planned in (item for item in plan.clips if _audible(item)):
         index = len(labels)
-        inputs += ["-ss", _seconds(planned.clip.source_in_us), *local_file_input(planned.clip.video_path)]
+        inputs += ["-ss", _seconds(planned.clip.source_in_us), *local_file_input(Path(planned.clip.video_path))]
         chains.append(
             f"[{index}:a:0]aresample={AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
             f"atrim=end_sample={_samples(planned.source_frames, fps)},asetpts=PTS-STARTPTS,"
-            f"volume={planned.clip.source_volume:.4f},"
+            f"volume={planned.clip.volume:.4f},"
             f"adelay=delays={_samples(planned.start_frame, fps)}S:all=1[a{index}]"
         )
         labels.append(f"[a{index}]")

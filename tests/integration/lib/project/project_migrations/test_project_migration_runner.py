@@ -440,6 +440,9 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
             timeline.relative_to(root).as_posix(),
             orphan.relative_to(root).as_posix(),
         }
+        assert [
+            (a.params["revision"], a.params["clips"]) for a in report.adjusted if a.code == "timeline_range_unknown"
+        ] == [(str(n), "c1") for n in range(1, len(lines) + 2)]
         [backup] = [item.backup for item in report.adjusted if item.file == "source/snapshots/note.txt"]
         assert backup
         assert (root / backup).read_bytes() == original[-1]

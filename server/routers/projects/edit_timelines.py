@@ -114,6 +114,7 @@ _ERROR_STATUS: dict[str, int] = {
     "timeline_name_conflict": 409,
     "timeline_name_invalid": 422,
     "script_invalid": 422,
+    "duration_missing": 422,
     "timeline_invalid": 422,
 }
 
@@ -381,9 +382,10 @@ async def read_edit_timeline_preview_media(
     project_name: str,
     timeline_id: str,
     service: TimelinePreviewServiceDep,
+    revision: int | None = None,
 ) -> TimelinePreviewMedia:
     try:
-        return await service.media(project_name, timeline_id)
+        return await service.media(project_name, timeline_id, revision=revision)
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
 

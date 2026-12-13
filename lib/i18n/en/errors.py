@@ -730,6 +730,7 @@ MESSAGES = {
     "edit_timeline_name_conflict": "Episode (id={episode}) already has an edit timeline named '{name}'",
     "edit_timeline_refused": "Edit timeline could not be created: {reason}",
     "edit_timeline_name_invalid": "Edit timeline display names must be 1–40 characters long",
+    "edit_timeline_duration_missing": "Enter a positive duration for shot {unit_id} in the script before adding it to the timeline.",
     "edit_timeline_script_invalid": "The script of episode (id={episode}) cannot be parsed, so no edit timeline can be created from it",
     "edit_timeline_invalid": "The edit timeline file is corrupted and cannot be read: {file}",
     "edit_timeline_revision_conflict": "The timeline is now at revision {latest_revision}. Review the latest changes before saving.",

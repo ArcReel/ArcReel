@@ -35,7 +35,6 @@ from lib.edit_timeline.model import (
     microseconds_to_seconds,
     seconds_to_microseconds,
 )
-from lib.edit_timeline.readout import clip_source_duration_us
 from lib.edit_timeline.sources import EpisodeSources
 from lib.speech.speech_composition import SpeechMode
 
@@ -257,9 +256,11 @@ class _Batch:
             )
         return media.video_version, media.video_duration_us
 
-    def _trim(self, index: int, clip_id: str | None, unit_id: str, spec: TrimSpec | None) -> ClipTrim | None:
+    def _trim(self, index: int, clip_id: str | None, unit_id: str, spec: TrimSpec | None) -> ClipTrim:
+        if spec is None and unit_id in self.sources.media:
+            return self.sources.whole_range(unit_id)
         if spec is None:
-            return None
+            raise _invalid(index, "镜头已删除", clip_id=clip_id, field="trim", allowed="脚本中的镜头")
         version, whole_us = self._current_video(index, clip_id, unit_id)
         whole = microseconds_to_seconds(whole_us)
         in_range = 0 <= spec.source_in < spec.source_out <= whole + 0.001
@@ -545,13 +546,6 @@ class _Batch:
         if updated != current:
             self.bgm[position] = self._touch_bgm(index, updated)
 
-    def _duration_us(self, clip: EditClip) -> int | None:
-        unit = self.sources.unit(clip.unit_id)
-        media = self.sources.media.get(clip.unit_id)
-        if unit is None or media is None:
-            return None
-        return clip_source_duration_us(clip, media, unit.scripted_duration_us) + clip.hold_us
-
     def check_transition_windows(self) -> None:
         """被本批改动过的片段须容得下两侧转场各占的一半；已删除单元与素材未知的片段不查。"""
         for position, clip in enumerate(self.clips):
@@ -563,7 +557,7 @@ class _Batch:
             incoming = previous.transition_to_next if previous is not None else None
             outgoing = clip.transition_to_next
             total_us = sum(t.duration_us for t in (incoming, outgoing) if t is not None)
-            duration_us = self._duration_us(clip)
+            duration_us = clip.duration_us if clip.trim else None
             if total_us == 0 or duration_us is None or total_us <= 2 * duration_us:
                 continue
             limit = microseconds_to_seconds(2 * duration_us)
@@ -577,7 +571,7 @@ class _Batch:
             )
 
     def _timeline_duration_us(self) -> int:
-        return sum(duration for clip in self.clips if (duration := self._duration_us(clip)) is not None)
+        return sum(clip.duration_us for clip in self.clips)
 
     def check_bgm(self) -> None:
         """被本批改动过的 BGM 片段：起点在时间线内，且不与其他 BGM 片段重叠。"""

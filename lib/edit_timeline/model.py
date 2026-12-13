@@ -5,6 +5,8 @@
 """
 
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -95,11 +97,11 @@ class Transition(_Frozen):
 
 
 class ClipTrim(_Frozen):
-    """剪辑片段的截取：入出点只对 ``basis_version`` 这一视频版本有效。"""
+    """剪辑片段的截取：入出点随修订保存。basis_version 只记录剪入时的版本，静图或缺片时为空。"""
 
     in_us: Microseconds
     out_us: Microseconds
-    basis_version: int = Field(ge=1, strict=True)
+    basis_version: int | None = Field(default=None, ge=1, strict=True)
 
     @model_validator(mode="after")
     def _out_after_in(self) -> ClipTrim:
@@ -111,7 +113,7 @@ class ClipTrim(_Frozen):
 class EditClip(_Frozen):
     """主轨上的一格：引用视频单元，画面一律取该单元的 current 视频版本。
 
-    ``trim`` 为 None 时整段使用；``transition_to_next`` 为 None 时与下一片段硬切。
+    ``trim`` 为空仅表示旧记录的区间无法确定；``transition_to_next`` 为 None 时与下一片段硬切。
     """
 
     id: str = Field(pattern=CLIP_ID_PATTERN)
@@ -122,6 +124,10 @@ class EditClip(_Frozen):
     carries_narration: bool = False
     reason: str | None = None
     transition_to_next: Transition | None = None
+
+    @property
+    def duration_us(self) -> int:
+        return self.trim.out_us - self.trim.in_us + self.hold_us if self.trim else 0
 
 
 class BgmClip(_Frozen):
@@ -143,11 +149,28 @@ class BgmClip(_Frozen):
         return self
 
 
+@dataclass(frozen=True, slots=True)
+class ClipSlot:
+    clip: EditClip
+    start_us: int
+
+    @property
+    def duration_us(self) -> int:
+        return self.clip.duration_us
+
+
 class EditTimelineContent(_Frozen):
     """一个修订的剪辑内容：主轨按相对顺序排列，绝对时间由读取时计算。"""
 
     clips: tuple[EditClip, ...] = ()
     bgm: tuple[BgmClip, ...] = ()
+
+    def slots(self) -> Iterator[ClipSlot]:
+        """按修订累计切点，素材换版、缺失和转场均不移动切点。"""
+        cursor = 0
+        for clip in self.clips:
+            yield ClipSlot(clip, cursor)
+            cursor += clip.duration_us
 
     @model_validator(mode="after")
     def _unique_ids(self) -> EditTimelineContent:
@@ -225,6 +248,7 @@ __all__ = [
     "VOICEOVER_SOURCE_VOLUME",
     "AuthorKind",
     "BgmClip",
+    "ClipSlot",
     "ClipTrim",
     "EditClip",
     "EditTimelineContent",

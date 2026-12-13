@@ -1,163 +1,94 @@
-"""剪辑视图预览用的素材层：剪辑时间线最新修订引用的每个视频单元的旁白配音与字幕条目，以及 BGM 轨引用的 BGM 文件。
-
-旁白版本取项目默认值（TTS 配音项目带旁白），字幕取自各单元当前的呈现模型，与剪映草稿同一份切分结果。
-条目时间相对单元：跟随旁白的字幕从旁白起点算起，其余按视频源素材时间。按剪辑片段摆到全局时间由前端完成。
-"""
+"""把指定修订排到当前素材上。预览容许空位，也可仅使用分镜图供预演。"""
 
 import asyncio
-from collections.abc import Mapping
-from pathlib import Path
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
 from lib.artifacts.version_manager import VersionManager
-from lib.bgm.library import read_bgm_library
+from lib.artifacts.version_media import version_media
+from lib.bgm.library import resolve_bgm_sources
 from lib.edit_timeline.bgm import bgm_ids
-from lib.edit_timeline.model import microseconds_to_seconds
+from lib.edit_timeline.sources import selected_snapshot
 from lib.edit_timeline.store import EditTimelineStore
-from lib.final_cut.basis import current_provider_audio
-from lib.jianying_draft.basis import DraftNarration, default_draft_narration, draft_unit_ids
+from lib.final_cut.basis import provider_audio_recorded, video_resource_type_for
+from lib.infra.content_digest import sha256_file
+from lib.jianying_draft.basis import DraftNarration, default_draft_narration, draft_unit_ids, effective_unit_variant
+from lib.jianying_draft.placement import DraftPlacement, UnitCue, UnitMaterial, place_timeline
 from lib.project.project_manager import ProjectManager
-from server.services.presentation.presentation_read_model import (
-    PresentationReadModelService,
-    PresentationUnavailableError,
-)
-from server.services.presentation.timeline_units import load_episode_items, unit_rendition
+from lib.speech.narration_delivery import USE_TTS
+from lib.speech.speech_artifact_provenance import project_subtitle_utterances
+from lib.speech.speech_composition import admit_script_unit
+from lib.speech.speech_presentation import MechanicalSubtitleTiming
+from server.services.presentation.timeline_units import load_episode_items
 
 
-class _View(BaseModel):
+class TimelinePreviewMedia(BaseModel):
     model_config = ConfigDict(frozen=True)
-
-
-class PreviewCue(_View):
-    start: float
-    duration: float
-    text: str
-
-
-class PreviewNarrationAudio(_View):
-    """选中旁白配音快照的项目内路径与版本号。"""
-
-    path: str
-    version: int
-
-
-class PreviewUnitMedia(_View):
-    """``narration_audio`` 只在该单元按带旁白版本呈现时给出；呈现模型物化不出时 ``subtitles`` 为空。
-
-    ``provider_audio`` 是 current 视频生成时的供应商原声开关，与成片同口径：为 False 时视频文件里即使带音轨，
-    预览也按静音播放；预览音量是片段原声音量乘以这个开关。
-    """
-
-    unit_id: str
-    provider_audio: bool
-    narration_audio: PreviewNarrationAudio | None
-    subtitles_follow_narration: bool
-    subtitles: tuple[PreviewCue, ...]
-
-
-class PreviewBgm(_View):
-    """BGM 文件的项目内路径与响度静态增益（线性倍数）；预览音量是片段音量乘以这个增益。"""
-
-    bgm_id: str
-    path: str
-    gain: float
-
-
-class TimelinePreviewMedia(_View):
-    """``bgm`` 只含 BGM 轨引用且文件在项目里的 BGM。"""
-
     timeline_id: str
     revision: int
     narration: DraftNarration
-    units: tuple[PreviewUnitMedia, ...]
-    bgm: tuple[PreviewBgm, ...] = ()
-
-
-def _preview_bgm(project_dir: Path, project: Mapping[str, Any], referenced: tuple[str, ...]) -> tuple[PreviewBgm, ...]:
-    library = read_bgm_library(project)
-    return tuple(
-        PreviewBgm(bgm_id=bgm_id, path=track.file, gain=track.gain)
-        for bgm_id in referenced
-        if (track := library.get(bgm_id)) is not None and (project_dir / track.file).is_file()
-    )
+    schedule: DraftPlacement
 
 
 class TimelinePreviewService:
-    def __init__(
-        self,
-        projects: ProjectManager,
-        *,
-        presentation_reader: PresentationReadModelService | None = None,
-    ) -> None:
+    def __init__(self, projects: ProjectManager) -> None:
         self._projects = projects
-        self._presentations = presentation_reader or PresentationReadModelService(projects)
 
-    async def media(self, project_name: str, timeline_id: str) -> TimelinePreviewMedia:
-        """按最新修订取素材层；已从脚本删除的视频单元不在结果里。"""
-        document = await asyncio.to_thread(lambda: EditTimelineStore(self._projects, project_name).find(timeline_id))
-        project = await asyncio.to_thread(self._projects.load_project, project_name)
-        project_dir = await asyncio.to_thread(self._projects.get_project_path, project_name)
-        kind, items = await asyncio.to_thread(
-            load_episode_items, self._projects, project_name, project, document.episode
-        )
-        resource_type = "reference_videos" if kind == "video_units" else "videos"
+    async def media(
+        self, project_name: str, timeline_id: str, *, revision: int | None = None, images_only: bool = False
+    ) -> TimelinePreviewMedia:
+        return await asyncio.to_thread(self._schedule, project_name, timeline_id, revision, images_only)
+
+    def _schedule(
+        self, project_name: str, timeline_id: str, revision: int | None, images_only: bool
+    ) -> TimelinePreviewMedia:
+        document, target = EditTimelineStore(self._projects, project_name).load(timeline_id, revision)
+        project = self._projects.load_project(project_name)
+        root = self._projects.get_project_path(project_name)
+        kind, items = load_episode_items(self._projects, project_name, project, document.episode)
         narration = default_draft_narration(project)
-        versions = await asyncio.to_thread(VersionManager, project_dir)
-        units: list[PreviewUnitMedia] = []
-        for unit_id in draft_unit_ids(document.latest.content, items):
-            variant = await asyncio.to_thread(
-                unit_rendition, versions, kind=kind, item=items[unit_id], unit_id=unit_id, narration=narration
+        versions = VersionManager(root)
+        content = target.content
+        # 同一镜头的多段分割共用源时间，静图没有天然的源时长。
+        bounds: dict[str, int] = {}
+        for clip in content.clips:
+            if clip.trim:
+                bounds[clip.unit_id] = max(bounds.get(clip.unit_id, 0), clip.trim.out_us)
+        units = {}
+        for key in draft_unit_ids(content, items):
+            video = selected_snapshot(versions, video_resource_type_for(kind), key)
+            picture = ({} if images_only else video) or selected_snapshot(versions, "storyboards", key)
+            info = version_media(video)
+            duration = info.video_us if info else None
+            admission = admit_script_unit(kind, items[key])
+            audio = selected_snapshot(versions, "audio", key)
+            sound = version_media(audio)
+            variant = effective_unit_variant(
+                narration, admission.mode, has_narration_audio=bool(sound and sound.audio_us)
             )
-            try:
-                presented = await self._presentations.materialize_unit(
-                    project_name=project_name, resource_type=resource_type, resource_id=unit_id, variant=variant
+            voice = sound.audio_us if sound and variant == USE_TTS else None
+            boundary = voice or duration or bounds.get(key)
+            cues = ()
+            if boundary and admission.mode is not None and not admission.preparation.problems:
+                cues = MechanicalSubtitleTiming().distribute(
+                    project_subtitle_utterances(admission.preparation), boundary_microseconds=boundary
                 )
-            except PresentationUnavailableError:
-                audio = None
-                provider_audio = await asyncio.to_thread(current_provider_audio, versions, resource_type, unit_id)
-                cues: tuple[PreviewCue, ...] = ()
-            else:
-                track = presented.presentation.narration_audio
-                audio = (
-                    PreviewNarrationAudio(path=track.media.artifact_path, version=track.media.version)
-                    if track
-                    else None
-                )
-                provider_audio = presented.presentation.video.audio_enabled
-                cues = tuple(
-                    PreviewCue(
-                        start=microseconds_to_seconds(cue.start_microseconds),
-                        duration=microseconds_to_seconds(cue.duration_microseconds),
-                        text=cue.text,
-                    )
-                    for cue in presented.presentation.subtitles
-                )
-            units.append(
-                PreviewUnitMedia(
-                    unit_id=unit_id,
-                    provider_audio=provider_audio,
-                    narration_audio=audio,
-                    subtitles_follow_narration=audio is not None,
-                    subtitles=cues,
-                )
+            units[key] = UnitMaterial(
+                unit_id=key,
+                video_path=picture.get("file", ""),
+                video_version=picture.get("version"),
+                content_version_id=picture.get("content_version_id"),
+                video_duration_us=0 if images_only else duration or 0,
+                is_image=bool(picture and (images_only or not video)),
+                source_gain=float(bool(info and info.has_audio and provider_audio_recorded(video))),
+                narration_path=audio.get("file") if voice else None,
+                narration_duration_us=voice,
+                subtitles=tuple(UnitCue(c.start_microseconds, c.duration_microseconds, c.text) for c in cues),
             )
-        bgm = await asyncio.to_thread(_preview_bgm, project_dir, project, bgm_ids(document.latest.content.bgm))
+        bgm = resolve_bgm_sources(root, project, bgm_ids(content.bgm), lambda path: sha256_file(root / path))
         return TimelinePreviewMedia(
             timeline_id=document.id,
-            revision=document.latest.number,
+            revision=target.number,
             narration=narration,
-            units=tuple(units),
-            bgm=bgm,
+            schedule=place_timeline(content, units, bgm, allow_gaps=True),
         )
-
-
-__all__ = [
-    "PreviewBgm",
-    "PreviewCue",
-    "PreviewNarrationAudio",
-    "PreviewUnitMedia",
-    "TimelinePreviewMedia",
-    "TimelinePreviewService",
-]
