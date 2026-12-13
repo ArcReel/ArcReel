@@ -50,37 +50,20 @@ def _target(project: str, timeline: str, file: RenderDownload) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _marker(token: str, expires: int) -> Path:
-    return DataRootLayout.current().render_downloads_dir / f"{expires}-{hashlib.sha256(token.encode()).hexdigest()}"
-
-
 def issue_render_token(project: str, timeline: str, file: RenderDownload, locale: str) -> str:
     if not is_auth_enabled():
         return ""
-    now = int(time.time())
-    expires = now + DOWNLOAD_TOKEN_EXPIRY_SECONDS
-    token = jwt.encode(
+    return jwt.encode(
         {
             "purpose": "render",
             "target": _target(project, timeline, file),
             "locale": locale,
-            "exp": expires,
+            "exp": int(time.time()) + DOWNLOAD_TOKEN_EXPIRY_SECONDS,
             "jti": secrets.token_hex(16),
         },
         get_token_secret(),
         algorithm="HS256",
     )
-    marker = _marker(token, expires)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    # 只有签发会新增文件。下次签发回收未兑换且已过期的标记。
-    with os.scandir(marker.parent) as entries:
-        for entry in entries:
-            deadline, _, digest = entry.name.partition("-")
-            if deadline.isdecimal() and len(digest) == 64 and int(deadline) <= now:
-                # hard-delete: infra -- 回收过期的空授权标记
-                Path(entry.path).unlink(missing_ok=True)
-    marker.touch(exist_ok=False)
-    return token
 
 
 def consume_render_token(token: str, project: str, timeline: str, file: RenderDownload) -> str | None:
@@ -89,10 +72,30 @@ def consume_render_token(token: str, project: str, timeline: str, file: RenderDo
     payload = jwt.decode(token, get_token_secret(), algorithms=["HS256"])
     if payload.get("purpose") != "render" or payload.get("target") != _target(project, timeline, file):
         raise ValueError("render target mismatch")
-    # 同一数据根的所有进程都要先原子删除同一标记，只有一个请求能进入快照或打包。
+    expires = payload.get("exp")
+    identifier = payload.get("jti")
+    if not isinstance(expires, int) or not isinstance(identifier, str) or not identifier:
+        raise jwt.InvalidTokenError
+    # 同一数据根的进程以签名内的唯一标识排他创建消费记录。只存摘要，不依赖凭证的编码形式。
+    directory = DataRootLayout.current().render_downloads_dir
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(identifier.encode()).hexdigest()
     try:
-        # hard-delete: infra -- 原子兑换一次性授权标记
-        _marker(token, int(payload["exp"])).unlink()
-    except FileNotFoundError as exc:
+        (directory / f"{expires}-{digest}").touch(exist_ok=False)
+    except FileExistsError as exc:
         raise jwt.InvalidTokenError from exc
+    # 校验后若跨过有效期，旧记录可能已被并发回收。新建成功也不能放行。
+    now = time.time()
+    if expires <= now:
+        raise jwt.ExpiredSignatureError
+    _remove_expired(directory, now)
     return payload["locale"]
+
+
+def _remove_expired(directory: Path, now: float) -> None:
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            deadline, _, digest = entry.name.partition("-")
+            if deadline.isdecimal() and len(digest) == 64 and int(deadline) <= now:
+                # hard-delete: infra -- 过期凭证不再能兑换，回收其空标记
+                Path(entry.path).unlink(missing_ok=True)
