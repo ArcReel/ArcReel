@@ -71,12 +71,12 @@ const INITIAL_CUT: EditTimelineReadout = {
   issues: [
     { code: "unit_deleted", severity: "info", applies_to: "all", clip_ids: ["c2"], unit_id: "E1U2", params: {} },
     {
-      code: "trim_ignored",
+      code: "video_short",
       severity: "info",
       applies_to: "all",
       clip_ids: ["c3"],
       unit_id: "E1U3",
-      params: { basis_version: 1, current_version: 2 },
+      params: { missing: 0.5 },
     },
     { code: "unit_unused", severity: "info", applies_to: "all", clip_ids: [], unit_id: "E1U4", params: {} },
   ],
@@ -110,7 +110,6 @@ describe("ClipInspector", () => {
       <ClipInspector
         projectName="demo"
         clip={clip({ id: "c1", unit_id: "E1U1", start: 0, duration: 5, transition_to_next: transition })}
-        trimIgnored={false}
         thumbnail={undefined}
         positions={new Map()}
       />,
@@ -143,8 +142,7 @@ describe("EditTimelineView", () => {
       timeline_id: "tl-00000002",
       revision: 3,
       narration: "without_narration",
-      units: [],
-      bgm: [],
+      schedule: { duration_us: 7800000, clips: [], bgm: [], narrations: [], subtitles: [] },
     });
   });
 
@@ -205,68 +203,33 @@ describe("EditTimelineView", () => {
     expect(vi.mocked(HTMLMediaElement.prototype.load).mock.contexts).toEqual(expect.arrayContaining(videos));
   });
 
-  it("plays the source at the clip volume times the provider audio switch of its unit", async () => {
-    const quiet: EditTimelineReadout = {
-      ...INITIAL_CUT,
-      clips: [
-        { ...INITIAL_CUT.clips[0], source_volume: 0.6 },
-        INITIAL_CUT.clips[1],
-        { ...INITIAL_CUT.clips[2], source_volume: 0.5 },
-      ],
-    };
-    const unit = (unit_id: string, provider_audio: boolean) => ({
-      unit_id,
-      provider_audio,
-      narration_audio: null,
-      subtitles_follow_narration: false,
-      subtitles: [],
-    });
+  it("marks gaps, deleted footage and unused units, and lists them as issues", async () => {
     vi.spyOn(API, "listEditTimelines").mockResolvedValue({
       timelines: [summary("tl-00000002", "初剪", "2026-09-30T10:00:00Z", 3)],
     });
-    vi.spyOn(API, "getEditTimeline").mockResolvedValue(quiet);
-    vi.spyOn(API, "getEditTimelinePreviewMedia").mockResolvedValue({
-      timeline_id: "tl-00000002",
-      revision: 3,
-      narration: "without_narration",
-      units: [unit("E1U1", false), unit("E1U3", true)],
-      bgm: [],
+    vi.spyOn(API, "getEditTimeline").mockResolvedValue({
+      ...INITIAL_CUT, clips: INITIAL_CUT.clips.map((c) => c.id === "c3" ? { ...c, status: "video_short", missing: 0.5 } : c),
     });
-
-    renderView();
-
-    await waitFor(() => {
-      expect((screen.getByTestId("edit-player-video-0") as HTMLVideoElement).volume).toBe(0);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "播放" }));
-    expect((screen.getByTestId("edit-player-video-1") as HTMLVideoElement).volume).toBe(0.5);
-  });
-
-  it("marks stale trims, deleted footage and unused units, and lists them as issues", async () => {
-    vi.spyOn(API, "listEditTimelines").mockResolvedValue({
-      timelines: [summary("tl-00000002", "初剪", "2026-09-30T10:00:00Z", 3)],
-    });
-    vi.spyOn(API, "getEditTimeline").mockResolvedValue(INITIAL_CUT);
 
     renderView();
 
     const stale = await screen.findByTestId("edit-clip-c3");
-    expect(stale).toHaveAttribute("data-trim-ignored", "true");
+    expect(stale).toHaveAttribute("data-video-short", "true");
     expect(screen.queryByTestId("edit-clip-c2")).not.toBeInTheDocument();
-    expect(screen.getByTestId("edit-clip-deleted-c2")).toBeInTheDocument();
+    expect(screen.getByTestId("edit-clip-unknown-c2")).toBeInTheDocument();
     const unused = screen.getByText("未使用").parentElement as HTMLElement;
     expect(within(unused).getByRole("img", { name: "视频单元 3" })).toBeInTheDocument();
     expect(unused).not.toHaveTextContent("U4");
 
     const issues = screen.getByRole("heading", { name: "问题（3）" }).parentElement as HTMLElement;
-    expect(within(issues).getByText("c2：素材已删除，已跳过")).toBeInTheDocument();
+    expect(within(issues).getByText("c2：镜头已删除，原占时保留")).toBeInTheDocument();
     expect(within(issues).getByText("视频单元 3 未使用")).toBeInTheDocument();
 
-    fireEvent.click(within(issues).getByText("c3：素材已更新，暂用完整视频"));
+    fireEvent.click(within(issues).getByText("c3：视频缺少 0.5 秒，请换用更长的版本或调整出点"));
     const inspector = screen.getByTestId("edit-clip-inspector");
-    expect(within(inspector).getByRole("deletion")).toHaveTextContent("0.5～2s");
+    expect(inspector).toHaveTextContent("0.5～2s");
     expect(inspector).toHaveTextContent("（素材共 5s）");
-    expect(inspector).toHaveTextContent("素材已更新，暂用完整视频");
+    expect(inspector).toHaveTextContent("视频过短，已保留入出点");
     expect(inspector).toHaveTextContent("保留推门动作");
   });
 
@@ -573,16 +536,12 @@ describe("EditTimelineView", () => {
       timeline_id: "tl-00000002",
       revision: 3,
       narration: "with_narration",
-      units: [
-        {
-          unit_id: "E1U1",
-          provider_audio: true,
-          narration_audio: { path: "audio/E1U1.mp3", version: 2 },
-          subtitles_follow_narration: true,
-          subtitles: [{ start: 0, duration: 4.5, text: "门后传来脚步声。" }],
-        },
-      ],
-      bgm: [{ bgm_id: "bgm-0001", path: "bgm/bgm-0001.mp3", gain: 1 }],
+      schedule: {
+        duration_us: 7800000, clips: [],
+        narrations: [{ clip_id: "c1", start_us: 0, duration_us: 4500000, audio_path: "audio/E1U1.mp3" }],
+        subtitles: [{ clip_id: "c1", start_us: 0, duration_us: 4500000, text: "门后传来脚步声。" }],
+        bgm: [{ clip_id: "b1", audio_path: "bgm/bgm-0001.mp3", volume: 0.25, start_us: 0, duration_us: 7800000, source_in_us: 0, fade_in_us: 1000000, fade_out_us: 1000000 }],
+      },
     };
     vi.spyOn(API, "listEditTimelines").mockResolvedValue({
       timelines: [summary("tl-00000002", "初剪", "2026-09-30T10:00:00Z", 3)],
@@ -599,7 +558,6 @@ describe("EditTimelineView", () => {
       "title",
       "雨夜：0～7.8s，音量 0.25，淡入 1s，淡出 1s",
     );
-    expect(screen.getByText("转场效果以成片为准")).toBeInTheDocument();
 
     await waitFor(() => expect(screen.getByRole("button", { name: "播放" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "播放" }));
@@ -689,13 +647,6 @@ describe("EditTimelineView", () => {
       ],
       issues: [],
     };
-    const narrationOf = (unit_id: string) => ({
-      unit_id,
-      provider_audio: true,
-      narration_audio: { path: `audio/${unit_id}.mp3`, version: 1 },
-      subtitles_follow_narration: true,
-      subtitles: [],
-    });
     vi.spyOn(API, "listEditTimelines").mockResolvedValue({
       timelines: [summary("tl-00000002", "初剪", "2026-09-30T10:00:00Z", 3)],
     });
@@ -704,8 +655,10 @@ describe("EditTimelineView", () => {
       timeline_id: "tl-00000002",
       revision: 3,
       narration: "with_narration",
-      units: [narrationOf("E1U1"), narrationOf("E1U3")],
-      bgm: [],
+      schedule: { duration_us: 25000000, clips: [], subtitles: [], bgm: [], narrations: [
+        { clip_id: "c1", audio_path: "audio/E1U1.mp3", start_us: 0, duration_us: 3000000 },
+        { clip_id: "c2", audio_path: "audio/E1U3.mp3", start_us: 20000000, duration_us: 3000000 },
+      ] },
     });
 
     renderView();

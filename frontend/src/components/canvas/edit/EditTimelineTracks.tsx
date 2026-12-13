@@ -29,7 +29,6 @@ interface EditTimelineTracksProps {
   t: number;
   selectedClipId: string | null;
   activeClipId: string | null;
-  trimIgnored: ReadonlySet<string>;
   unusedUnits: readonly string[];
   positions: ReadonlyMap<string, number>;
   thumbnails: ReadonlyMap<string, string>;
@@ -46,7 +45,6 @@ export function EditTimelineTracks({
   t,
   selectedClipId,
   activeClipId,
-  trimIgnored,
   unusedUnits,
   positions,
   thumbnails,
@@ -89,7 +87,6 @@ export function EditTimelineTracks({
                 duration={duration}
                 selectedClipId={selectedClipId}
                 activeClipId={activeClipId}
-                trimIgnored={trimIgnored}
                 positions={positions}
                 onSelectClip={onSelectClip}
               />
@@ -255,7 +252,6 @@ interface VideoClipsProps {
   duration: number;
   selectedClipId: string | null;
   activeClipId: string | null;
-  trimIgnored: ReadonlySet<string>;
   positions: ReadonlyMap<string, number>;
   onSelectClip: (clipId: string) => void;
 }
@@ -265,14 +261,13 @@ const VideoClips = memo(function VideoClips({
   duration,
   selectedClipId,
   activeClipId,
-  trimIgnored,
   positions,
   onSelectClip,
 }: VideoClipsProps) {
   const { t } = useTranslation("dashboard");
   const percent = (seconds: number) => percentOf(seconds, duration);
-  const live = clips.filter((clip) => clip.status !== "unit_deleted");
-  const deleted = clips.filter((clip) => clip.status === "unit_deleted");
+  const live = clips.filter((clip) => clip.duration > 0);
+  const unresolved = clips.filter((clip) => clip.duration === 0);
   const lastLive = live[live.length - 1];
   return (
     <>
@@ -284,7 +279,6 @@ const VideoClips = memo(function VideoClips({
           width={percent(clip.duration)}
           selected={selectedClipId === clip.id}
           active={activeClipId === clip.id}
-          trimIgnored={trimIgnored.has(clip.id)}
           position={positions.get(clip.unit_id) ?? null}
           onSelect={() => onSelectClip(clip.id)}
         />
@@ -310,15 +304,15 @@ const VideoClips = memo(function VideoClips({
             />
           ),
       )}
-      {deleted.map((clip) => (
+      {unresolved.map((clip) => (
         <button
           key={clip.id}
           type="button"
           onClick={() => onSelectClip(clip.id)}
-          title={t("edit_view_clip_deleted_marker", { clip: clip.id })}
-          aria-label={t("edit_view_clip_deleted_marker", { clip: clip.id })}
+          title={t("edit_view_clip_unknown_marker", { clip: clip.id })}
+          aria-label={t("edit_view_clip_unknown_marker", { clip: clip.id })}
           aria-pressed={selectedClipId === clip.id}
-          data-testid={`edit-clip-deleted-${clip.id}`}
+          data-testid={`edit-clip-unknown-${clip.id}`}
           className="focus-ring absolute inset-y-0 left-(--at) flex w-6 -translate-x-1/2 flex-col items-center"
           style={{ "--at": percent(clip.start) } as CSSProperties}
         >
@@ -338,14 +332,14 @@ interface ClipBlockProps {
   width: string;
   selected: boolean;
   active: boolean;
-  trimIgnored: boolean;
   position: number | null;
   onSelect: () => void;
 }
 
-function ClipBlock({ clip, left, width, selected, active, trimIgnored, position, onSelect }: ClipBlockProps) {
+function ClipBlock({ clip, left, width, selected, active, position, onSelect }: ClipBlockProps) {
   const { t } = useTranslation("dashboard");
-  const missingVideo = clip.status === "video_missing";
+  const videoShort = clip.status === "video_short";
+  const missingVideo = clip.status !== "ready";
   const unit = itemPositionLabel(episodeItemKind(clip.unit_id), position, t);
   return (
     <button
@@ -358,10 +352,10 @@ function ClipBlock({ clip, left, width, selected, active, trimIgnored, position,
         duration: formatSeconds(clip.duration),
       })}
       data-testid={`edit-clip-${clip.id}`}
-      data-trim-ignored={trimIgnored || undefined}
+      data-video-short={videoShort || undefined}
       className={cn(
         "focus-ring absolute inset-y-1.5 left-(--at) w-[calc(var(--span)-2px)] overflow-hidden text-ellipsis rounded-sm border text-left",
-        trimIgnored
+        videoShort
           ? "border-dashed border-warn"
           : missingVideo
             ? "border-dashed border-input"
@@ -378,7 +372,7 @@ function ClipBlock({ clip, left, width, selected, active, trimIgnored, position,
           <span className="num" aria-hidden>
             {position ?? t("common:deleted")}
           </span>
-          {trimIgnored && <AlertTriangle aria-hidden className="size-3 shrink-0 text-warn" />}
+          {videoShort && <AlertTriangle aria-hidden className="size-3 shrink-0 text-warn" />}
         </span>
         <span className="tabular-nums edit-short:hidden">{t("edit_view_seconds", { value: formatSeconds(clip.duration) })}</span>
       </span>

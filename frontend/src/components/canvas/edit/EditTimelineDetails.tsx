@@ -10,7 +10,9 @@ import { formatNameList } from "@/utils/list-format";
 import { formatClock, formatSeconds, unitPositionLabel } from "./timeline-view";
 
 const ISSUE_DOT: Record<EditTimelineIssueCode, string> = {
-  trim_ignored: "bg-warn",
+  video_short: "bg-warn",
+  video_unreadable: "bg-destructive",
+  range_unknown: "bg-destructive",
   unit_deleted: "bg-destructive",
   unit_unused: "bg-muted-foreground",
   video_missing: "bg-destructive",
@@ -43,12 +45,11 @@ function ClipTransitionValue({ transition }: { transition: EditClip["transition_
 interface ClipInspectorProps {
   projectName: string;
   clip: EditClip | undefined;
-  trimIgnored: boolean;
   thumbnail: string | undefined;
   positions: ReadonlyMap<string, number>;
 }
 
-export function ClipInspector({ projectName, clip, trimIgnored, thumbnail, positions }: ClipInspectorProps) {
+export function ClipInspector({ projectName, clip, thumbnail, positions }: ClipInspectorProps) {
   const { t } = useTranslation("dashboard");
   const thumbnailFp = useProjectsStore((s) => (thumbnail ? s.getAssetFingerprint(thumbnail) : null));
   if (!clip) {
@@ -75,29 +76,20 @@ export function ClipInspector({ projectName, clip, trimIgnored, thumbnail, posit
         <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs tabular-nums">
           <dt className="text-muted-foreground">{t("edit_view_field_position")}</dt>
           <dd className={deleted ? "text-destructive" : "text-subtle-foreground"}>
-            {deleted
-              ? t("edit_view_position_deleted")
-              : t("edit_view_position_value", {
-                  start: formatClock(clip.start),
-                  end: formatClock(clip.start + clip.duration),
-                  duration: formatSeconds(clip.duration),
-                })}
+            {deleted && t("edit_view_position_deleted")}
+            {t("edit_view_position_value", {
+              start: formatClock(clip.start),
+              end: formatClock(clip.start + clip.duration),
+              duration: formatSeconds(clip.duration),
+            })}
           </dd>
           {!deleted && (
             <>
               <dt className="text-muted-foreground">{t("edit_view_field_trim")}</dt>
               <dd className="text-subtle-foreground">
-                {clip.trim ? (
-                  trimIgnored ? (
-                    <del className="text-muted-foreground">{trimText(clip.trim)}</del>
-                  ) : (
-                    <span>{trimText(clip.trim)}</span>
-                  )
-                ) : (
-                  t("edit_view_trim_whole")
-                )}
+                {clip.trim ? trimText(clip.trim) : t("edit_view_range_unknown")}
                 {sourceLength !== null && t("edit_view_source_length", { duration: formatSeconds(sourceLength) })}
-                {trimIgnored && <span className="ml-1.5 text-warn">{t("edit_view_trim_ignored_note")}</span>}
+                {clip.status === "video_short" && <span className="ml-1.5 text-warn">{t("edit_view_video_short_note")}</span>}
                 {clip.status === "video_missing" && (
                   <span className="ml-1.5 text-muted-foreground">{t("edit_view_video_missing_note")}</span>
                 )}

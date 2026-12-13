@@ -55,6 +55,8 @@ function adjustmentText(t: TFunction, item: WorkflowMigrationAdjustment, episode
       return item.episode === null
         ? t("dashboard:migration_adjustment_split_unresolved", { file: item.file ?? "" })
         : t("dashboard:migration_adjustment_source_unresolved", { episode });
+    case "timeline_range_unknown":
+      return t("dashboard:migration_adjustment_timeline_range_unknown", { episode, name: params.name, revision: params.revision, clips: params.clips });
     case "timeline_revisions_split":
       return t("dashboard:migration_adjustment_timeline_revisions_split", { episode, name: params.name, total: params.count });
     case "grid_per_batch":

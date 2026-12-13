@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { AlertTriangle, Captions, Loader2, Pause, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/toggle";
 import type { EditClip } from "@/types/edit-timeline";
@@ -15,31 +16,31 @@ import { formatClock } from "./timeline-view";
 import type { TimelinePlayback } from "./useTimelinePlayback";
 
 interface EditTimelinePlayerProps {
+  projectName: string;
   plan: PlaybackPlan;
   playback: TimelinePlayback;
   aspect: PreviewAspect;
   current: EditClip | undefined;
   positions: ReadonlyMap<string, number>;
-  trimIgnored: boolean;
   subtitles: readonly PlacedSubtitle[];
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
 }
 
 export function EditTimelinePlayer({
+  projectName,
   plan,
   playback,
   aspect,
   current,
   positions,
-  trimIgnored,
   subtitles,
   showSubtitles,
   onToggleSubtitles,
 }: EditTimelinePlayerProps) {
   const { t } = useTranslation("dashboard");
   const segment = plan.segments[playback.index];
-  const showVideo = Boolean(segment?.hasVideo);
+  const showVideo = segment?.hasVideo && (segment.gapStart === undefined || playback.t < segment.gapStart);
   const opacity = segment ? transitionOpacity(segment, playback.t) : 1;
   const hasTransitions = plan.segments.some((item) => item.fadeOut > 0);
   const subtitle = showSubtitles ? subtitleAt(subtitles, playback.t) : null;
@@ -74,12 +75,14 @@ export function EditTimelinePlayer({
               />
             );
           })}
-          {segment && !segment.hasVideo && (
+          {segment?.imagePath ? (
+            <img src={API.getFileUrl(projectName, segment.imagePath, null)} alt="" className="absolute inset-0 size-full object-contain opacity-(--stage-opacity)" style={{ "--stage-opacity": opacity } as CSSProperties} />
+          ) : segment && !showVideo && (
             <div
               className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground opacity-(--stage-opacity)"
               style={{ "--stage-opacity": opacity } as CSSProperties}
             >
-              {t("edit_view_stage_video_missing")}
+              {t("edit_view_stage_gap")}
             </div>
           )}
           {subtitle && (
@@ -102,10 +105,10 @@ export function EditTimelinePlayer({
               <span className="max-w-full truncate rounded-sm bg-black/60 px-1.5 py-0.5 text-white tabular-nums">
                 {current.id} · {unitPositionLabel(positions, current.unit_id, t)}
               </span>
-              {trimIgnored && (
+              {current.status === "video_short" && (
                 <span className="inline-flex max-w-full items-center gap-1 rounded-sm bg-warn px-1.5 py-0.5 text-black">
                   <AlertTriangle aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{t("edit_view_stage_trim_ignored")}</span>
+                  <span className="truncate">{t("edit_view_stage_video_short")}</span>
                 </span>
               )}
             </div>

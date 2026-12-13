@@ -4,7 +4,7 @@ import { blockingIssues, issueUnitIds } from "./edit-render-model";
 
 describe("blocking issues", () => {
   const issues: EditTimelineIssueRef[] = [
-    { code: "trim_ignored", severity: "info", applies_to: "all", unit_id: "E1S01" },
+    { code: "unit_unused", severity: "info", applies_to: "all", unit_id: "E1S01" },
     { code: "video_missing", severity: "blocking", applies_to: "all", unit_id: "E1S03" },
     { code: "hold_too_long", severity: "warning", applies_to: "all", unit_id: "E1S02" },
     { code: "video_missing", severity: "blocking", applies_to: "all", unit_id: "E1S03" },

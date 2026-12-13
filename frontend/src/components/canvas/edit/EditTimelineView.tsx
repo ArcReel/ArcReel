@@ -9,7 +9,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type {
-  EditPreviewNarrationAudio,
   EditTimelineIssue,
   EditTimelinePreviewMedia,
   EditTimelineReadout,
@@ -27,15 +26,12 @@ import { EditTimelinePlayer } from "./EditTimelinePlayer";
 import { EditTimelineTracks } from "./EditTimelineTracks";
 import { buildPlaybackPlan, locate, type PlaybackPlan, type PlaybackSegment } from "./playback-schedule";
 import {
-  bgmPlacements,
-  narrationPlacements,
+  audioPlacements,
   narrationSpans,
-  placeSubtitles,
   type AudioPlacement,
 } from "./preview-tracks";
 import {
   isReferenceVideoScript,
-  issueClipIds,
   pickDefaultTimeline,
   unitPositions,
   unitThumbnails,
@@ -277,7 +273,7 @@ export function EditTimelineView({
             key={selected.id}
             projectName={projectName}
             readout={current.value}
-            media={previewMedia?.timelineId === selected.id ? previewMedia.value : null}
+            media={previewMedia?.timelineId === selected.id && previewMedia.value.revision === current.value.revision ? previewMedia.value : null}
             script={script}
             aspect={aspect}
             ttsNarration={ttsNarration}
@@ -325,42 +321,21 @@ function TimelinePreview({
   const sourceUrl = useCallback(
     (segment: PlaybackSegment) =>
       segment.hasVideo && segment.videoVersion !== null
-        ? API.getFileUrl(projectName, unitVideoPath(referenceVideo, segment.unitId), segment.videoVersion)
+        ? API.getFileUrl(projectName, segment.videoPath ?? unitVideoPath(referenceVideo, segment.unitId), segment.videoVersion)
         : null,
     [projectName, referenceVideo],
   );
   const audioJson = useMemo(
-    () => JSON.stringify([...narrationPlacements(readout, media), ...bgmPlacements(readout, media)]),
+    () => JSON.stringify(audioPlacements(readout, media)),
     [readout, media],
   );
   const audio = useMemo(() => JSON.parse(audioJson) as AudioPlacement[], [audioJson]);
-  const audioSourcesJson = useMemo(
-    () =>
-      JSON.stringify({
-        narration: Object.fromEntries(
-          (media?.units ?? []).flatMap((unit) => (unit.narration_audio ? [[unit.unit_id, unit.narration_audio]] : [])),
-        ),
-        bgm: Object.fromEntries((media?.bgm ?? []).map((item) => [item.bgm_id, item.path])),
-      }),
-    [media],
-  );
-  const audioUrl = useMemo(() => {
-    const sources = JSON.parse(audioSourcesJson) as {
-      narration: Record<string, EditPreviewNarrationAudio>;
-      bgm: Record<string, string>;
-    };
-    return (placement: AudioPlacement) => {
-      if (placement.kind === "bgm") {
-        const path = sources.bgm[placement.sourceId];
-        return path ? API.getFileUrl(projectName, path, null) : null;
-      }
-      const source = sources.narration[placement.sourceId];
-      return source ? API.getFileUrl(projectName, source.path, source.version) : null;
-    };
-  }, [audioSourcesJson, projectName]);
+  const audioUrl = useCallback((item: AudioPlacement) => API.getFileUrl(projectName, item.sourceId, null), [projectName]);
   const playback = useTimelinePlayback(plan, sourceUrl, audio, audioUrl);
   const narration = useMemo(() => narrationSpans(readout, ttsNarration), [readout, ttsNarration]);
-  const subtitles = useMemo(() => placeSubtitles(readout, plan, media), [readout, plan, media]);
+  const subtitles = useMemo(() => (media?.schedule.subtitles ?? []).map((cue) => ({
+    start: cue.start_us / 1e6, end: (cue.start_us + cue.duration_us) / 1e6, text: cue.text,
+  })), [media]);
   const bgm = useMemo(() => audio.filter((placement) => placement.kind === "bgm"), [audio]);
 
   const { seek } = playback;
@@ -378,7 +353,6 @@ function TimelinePreview({
     onSeekHandled();
   }, [seekRequest, seek, plan, readout.clips, onSeekHandled]);
 
-  const trimIgnored = useMemo(() => issueClipIds(readout, "trim_ignored"), [readout]);
   const unused = useMemo(() => unusedUnitIds(readout), [readout]);
   const thumbnails = useMemo(() => unitThumbnails(script), [script]);
   const positions = useMemo(() => unitPositions(script), [script]);
@@ -395,8 +369,8 @@ function TimelinePreview({
           playback={playback}
           aspect={aspect}
           current={currentClip}
+          projectName={projectName}
           positions={positions}
-          trimIgnored={currentClip ? trimIgnored.has(currentClip.id) : false}
           subtitles={subtitles}
           showSubtitles={showSubtitles}
           onToggleSubtitles={() => setShowSubtitles((shown) => !shown)}
@@ -413,7 +387,6 @@ function TimelinePreview({
           <ClipInspector
             projectName={projectName}
             clip={selectedClip}
-            trimIgnored={selectedClip ? trimIgnored.has(selectedClip.id) : false}
             thumbnail={selectedClip ? thumbnails.get(selectedClip.unit_id) : undefined}
             positions={positions}
           />
@@ -430,7 +403,6 @@ function TimelinePreview({
           t={playback.t}
           selectedClipId={selectedClipId}
           activeClipId={activeClipId}
-          trimIgnored={trimIgnored}
           unusedUnits={unused}
           positions={positions}
           thumbnails={thumbnails}

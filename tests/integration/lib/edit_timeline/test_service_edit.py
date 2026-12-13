@@ -7,6 +7,7 @@ import pytest
 
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
 from lib.edit_timeline.operations import TimelineOperationAdapter
+from lib.project.project_manager import ProjectManager
 
 type InstallMedia = Callable[[str, float], None]
 
@@ -118,6 +119,26 @@ async def test_one_invalid_operation_rejects_the_whole_batch_and_locates_it(
     assert "第 2 条操作" in str(error)
     readout = await service.read("demo", timeline_id)
     assert (readout.revision, readout.clips[0].source_volume) == (1, 1.0)
+
+
+async def test_missing_duration_uses_speech_or_requires_the_author_before_assembly(
+    pm: ProjectManager, service: EditTimelineService
+) -> None:
+    script = pm.load_script("demo", "episode_1.json")
+    for unit in script["video_units"]:
+        unit["duration_seconds"] = None
+    pm.save_script("demo", script, "episode_1.json")
+    with pytest.raises(EditTimelineError) as error:
+        await _create(service)
+    assert (error.value.code, error.value.params["unit_id"]) == ("duration_missing", "E1U3")
+    assert not await service.list_timelines("demo")
+    script["video_units"][2]["duration_seconds"] = 7
+    pm.save_script("demo", script, "episode_1.json")
+    timeline = await _create(service)
+    edited = await _edit(
+        service, timeline, 1, {"op": "set_trim", "clip": "c3", "trim": {"source_in": 2, "source_out": 6}}
+    )
+    assert (edited.clips[0].start, edited.duration) == (2, 6)
 
 
 async def test_replacement_preserves_cuts_and_reports_only_the_uncovered_range(

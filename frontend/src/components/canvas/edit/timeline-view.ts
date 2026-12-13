@@ -4,7 +4,7 @@ import type { TFunction } from "i18next";
 import { parseIsoTimestamp } from "@/utils/date-format";
 import { itemPositionLabel } from "@/utils/episode-display";
 import { episodeItemKind } from "@/utils/episode-item";
-import type { EditTimelineIssue, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
+import type { EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 
 export function pickDefaultTimeline(timelines: readonly EditTimelineSummary[]): string | null {
   let best: EditTimelineSummary | null = null;
@@ -18,10 +18,6 @@ export function pickDefaultTimeline(timelines: readonly EditTimelineSummary[]): 
     }
   }
   return best?.id ?? null;
-}
-
-export function issueClipIds(readout: EditTimelineReadout, code: EditTimelineIssue["code"]): Set<string> {
-  return new Set(readout.issues.filter((issue) => issue.code === code).flatMap((issue) => issue.clip_ids));
 }
 
 export function unusedUnitIds(readout: EditTimelineReadout): string[] {
