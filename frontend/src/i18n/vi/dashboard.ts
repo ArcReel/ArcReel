@@ -4358,6 +4358,7 @@ export default {
   'edit_bgm_item': 'BGM {{name}} ({{clip}})',
   'edit_clip_status_ready': 'Sẵn sàng',
   'edit_clip_status_video_missing': 'Thiếu video',
+  'edit_clip_status_outside_timeline': 'Cảnh không có trong bản dựng này',
   'edit_clip_status_unit_deleted': 'Cảnh đã bị xóa',
   'edit_clip_status_video_short': 'Video quá ngắn',
   'edit_clip_status_range_unknown': 'Chưa rõ thời lượng gốc',

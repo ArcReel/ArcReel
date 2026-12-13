@@ -436,7 +436,7 @@ def _missing_video_guard(
 
 
 def _export_preflight(view: EditTimelineReadout, excluded: set[str]) -> GenerationBatchResult:
-    """只回执剪法内已确认、但不再是补片目标的镜头。任一片段仍有缺口就不能报已补齐。"""
+    """回执已确认、但不属于当前补片目标的镜头。任一片段仍有缺口就不能报已补齐。"""
     builder = GenerationResultBuilder("generate_videos", GenerationSelectionMode.EXPLICIT)
     issues = {clip.unit_id: clip.status for clip in view.clips if clip.status != "ready"}
     for unit_id in dict.fromkeys(clip.unit_id for clip in view.clips if clip.unit_id in excluded):
@@ -454,6 +454,16 @@ def _export_preflight(view: EditTimelineReadout, excluded: set[str]) -> Generati
             )
         else:
             builder.skip_unit(unit_id, reason="no_longer_missing")
+    for unit_id in sorted(excluded - builder.recorded_ids):
+        builder.block(
+            unit_id,
+            problem=GenerationProblem(
+                code=GenerationProblemCode.UNIT_NOT_FOUND,
+                detail="该镜头不在当前剪法中，请核对镜号和所选剪法。",
+                action=GenerationAction.FIX_INPUT,
+                params={"clip_status": "outside_timeline"},
+            ),
+        )
     return builder.build()
 
 
