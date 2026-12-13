@@ -35,7 +35,7 @@ def _retired_text_task(task_type: str, payload: object) -> bool:
         "text_narration_script_plan",
         "text_reference_script_plan",
         "text_episode_script",
-    } or (task_type == "text_episode_plan" and "replan" in _as_dict(payload))
+    } or (task_type == "text_episode_plan" and not {"gap", "replan"}.isdisjoint(_as_dict(payload)))
 
 
 def _active_dedupe_clauses(
