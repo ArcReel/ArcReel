@@ -349,13 +349,17 @@ def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projec
     ),
     highest=st.integers(1, 1000),
     lines=st.lists(st.sampled_from(["好", "Wait here", "Đợi đã", "Стой"]), min_size=1, max_size=4),
-    target=st.sampled_from([".migration_report.json", "project.json"]),
+    target=st.sampled_from([".migration_report.json", "project.json", "revisions/timeline/tl-1234abcd/2.json"]),
 )
 def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highest, lines, target):
     filename, items, field, letter = plan
     with TemporaryDirectory() as tmp:
         entry = {"episode": 1, "item_id_high_water": 17, "stale_script_plan_revision": "old"}
-        root = _write_project(Path(tmp), "demo", {"schema_version": 22, "episodes": [entry], "grid_storyboard": True})
+        root = _write_project(
+            Path(tmp).resolve() / "projects",
+            "demo",
+            {"schema_version": 22, "episodes": [entry], "grid_storyboard": True},
+        )
         SQLiteHistory(root).create({})
         draft = root / "drafts/episode_1" / filename
         draft.parent.mkdir(parents=True)
@@ -368,7 +372,30 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         orphan = root / "source/snapshots/note.txt"
         orphan.parent.mkdir(parents=True, exist_ok=True)
         orphan.write_text("失去归属的旧原文")
-        inputs = [root / "project.json", draft, script, orphan]
+        timeline = root / "edit_timelines/episode_1/tl-1234abcd.json"
+        timeline.parent.mkdir(parents=True)
+        timeline.write_text(
+            json.dumps(
+                {
+                    "id": timeline.stem,
+                    "episode": 1,
+                    "name": "初剪",
+                    "next_clip_number": 2,
+                    "created_at": "2026-01-01",
+                    "revisions": [
+                        {
+                            "number": n,
+                            "author": {"kind": "creator"},
+                            "summary": "调整",
+                            "created_at": "2026-01-01",
+                            "content": {"clips": [{"id": "c1", "unit_id": "E1S1", "source_volume": 1, "reason": line}]},
+                        }
+                        for n, line in enumerate([*lines, "结尾"], 1)
+                    ],
+                }
+            )
+        )
+        inputs = [root / "project.json", draft, script, timeline, orphan]
         original = [path.read_bytes() for path in inputs]
         replace = os.replace
 
@@ -391,6 +418,13 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         assert migrate_project_dir(root)
         assert not migrate_project_dir(root)
         assert not draft.exists()
+        from lib.edit_timeline.store import EditTimelineStore
+
+        store = EditTimelineStore(ProjectManager.for_project_dir(root), root.name)
+        assert [store.load(timeline.stem, n)[1].content.clips[0].reason for n in range(1, len(lines) + 2)] == [
+            *lines,
+            "结尾",
+        ]
         upgraded = json.loads(script.read_bytes())["scenes"][0]
         assert [line["text"] for line in upgraded["utterances"]] == lines
         assert all(line not in upgraded["video_prompt"] for line in lines)
@@ -403,6 +437,7 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         assert {item.file for item in report.adjusted} == {
             "project.json",
             draft.relative_to(root).as_posix(),
+            timeline.relative_to(root).as_posix(),
             orphan.relative_to(root).as_posix(),
         }
         [backup] = [item.backup for item in report.adjusted if item.file == "source/snapshots/note.txt"]

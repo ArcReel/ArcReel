@@ -37,7 +37,12 @@ _RENDER_KINDS = frozenset({ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_
 def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> project_trash.TrashRecord:
     """把一条剪辑时间线连同它的渲染产物移进项目回收站；调用方依次持有该集的锁与项目锁。"""
     renders = timeline_renders_dir(document.episode, document.id)
-    files = [document_relpath(document.episode, document.id), *_files_under(project_dir, renders)]
+    history = f"revisions/timeline/{document.id}"
+    files = [
+        document_relpath(document.episode, document.id),
+        *_files_under(project_dir, renders),
+        *_files_under(project_dir, history),
+    ]
     record = project_trash.record_deletion(
         project_dir,
         {"kind": EDIT_TIMELINE_KIND, "id": document.id, "episode": document.episode, "name": document.name},
@@ -46,6 +51,8 @@ def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> p
     )
     forget_timeline_render_artifacts(project_dir, document.id)
     _remove_empty_dirs(project_dir / renders)
+    (project_dir / history / ".index.json.lock").unlink(missing_ok=True)  # hard-delete: infra -- 时间线锁内已移走修订
+    _remove_empty_dirs(project_dir / history)
     return record
 
 
@@ -70,6 +77,8 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
     require_episode()
     staged_renders = timeline_renders_dir(document.episode, document.id)
     render_files = _files_under(staged, staged_renders)
+    history = f"revisions/timeline/{document.id}"
+    snapshots = _files_under(staged, history)
     claims = {
         key: entry
         for key, entry in ProjectArtifactManifestAdapter(staged).snapshot_entries().items()
@@ -85,10 +94,13 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
             landed_id in taken_ids
             or not landing.free(document_relpath(document.episode, landed_id))
             or not landing.free(timeline_renders_dir(document.episode, landed_id))
+            or not landing.free(f"revisions/timeline/{landed_id}")
         ):
             landed_id = f"tl-{secrets.token_hex(4)}"
         names = {existing.name.casefold() for existing in store.list_documents(document.episode)}
         landed = document.model_copy(update={"id": landed_id, "name": _free_name(document.name, names)})
+        for rel in snapshots:
+            landing.place(staged / rel, f"revisions/timeline/{landed.id}" + rel[len(history) :], original=rel)
         landing.write_json(
             document_relpath(landed.episode, landed.id),
             landed.model_dump(mode="json"),
@@ -131,7 +143,7 @@ def _files_under(root: Path, rel_dir: str) -> list[str]:
     for dirpath, _dirnames, filenames in os.walk(root / rel_dir):
         for name in filenames:
             path = Path(dirpath) / name
-            if path.is_file() and not path.is_symlink():
+            if path.is_file() and not path.is_symlink() and name != ".index.json.lock":
                 found.append(path.relative_to(root).as_posix())
     return sorted(found)
 

@@ -233,6 +233,12 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         try:
             snapshot_dir = Path(temp_dir.name) / project_name
             source_manifest_entries = self._capture_stable_visible_tree(source_dir, snapshot_dir)
+            from lib.edit_timeline.model import is_timeline_id
+            from lib.project.revision_store import RevisionStore
+
+            for directory in (snapshot_dir / "revisions" / "timeline").glob("tl-*"):
+                if is_timeline_id(directory.name):
+                    RevisionStore(snapshot_dir, "timeline", directory.name).clear_exported_tasks()
             self._verify_remote_content(snapshot_dir, scope)
             snapshot_versions_path = snapshot_dir / "versions" / "versions.json"
             snapshot_versions = self._load_json_file(snapshot_versions_path)

@@ -14,6 +14,7 @@ from lib.project import deleted_projects
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import load_migration_report
 from lib.project.project_migrations.runner import run_project_migrations
+from lib.project.revision_store import RevisionStore
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME
 from tests.integration.server.routers.projects_router_support import build_projects_client
 
@@ -81,10 +82,12 @@ async def test_planning_upgrade(upgraded_v22):
     assert not (root / "scripts/episode_2.json").exists()
     with ZipFile(_RELEASE / "planning-v22.zip") as archive:
         for path in archive.namelist():
-            if path.startswith(
-                ("planning/source/", "planning/scripts/", "planning/edit_timelines/")
-            ) and not path.endswith("/"):
+            if path.startswith(("planning/source/", "planning/scripts/")) and not path.endswith("/"):
                 assert (root.parent / path).read_bytes() == archive.read(path)
+        old = json.loads(archive.read("planning/edit_timelines/episode_1/tl-3d7be782.json"))
+        revision = RevisionStore(root, "timeline", old["id"]).read(1)
+        assert revision.migrated
+        assert revision.content == old["revisions"][0]["content"]
         assert project["metadata"] == json.loads(archive.read("planning/project.json"))["metadata"]
     report = load_migration_report(root)
     assert report
@@ -93,6 +96,7 @@ async def test_planning_upgrade(upgraded_v22):
     assert [(a.code, a.episode) for a in report.adjusted] == [
         ("script_plan_discarded", 1),
         ("script_plan_discarded", 2),
+        ("timeline_revisions_split", 1),
     ]
 
 

@@ -124,6 +124,8 @@ def is_infrastructure_path(rel: str) -> bool:
         return False
     from lib.infra.project_write_journal import is_history_database_name
 
+    if parts[0].lower() == "revisions":
+        return True
     if len(parts) == 2 and parts[0] == "versions" and is_history_database_name(parts[1]):
         return True
     if parts[0] in {".agents", ".claude"}:

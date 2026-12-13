@@ -1,6 +1,6 @@
 """剪辑时间线的领域模型（ADR 0007）。
 
-一集可以有多条具名剪辑时间线；每条按集存成一个文件，内含不可变修订的追加序列。修订内容由
+一集可以有多条具名剪辑时间线；每条的当前正文与不可变修订分开存储。修订内容由
 剪辑片段排成的主轨与 BGM 轨组成；内部时间一律是整数微秒，秒制只出现在读取投影与工具入参上。
 """
 
@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from lib.project.revision_store import AuthorKind, RevisionAuthor
 
-EDIT_TIMELINE_DOCUMENT_SCHEMA = 1
+EDIT_TIMELINE_DOCUMENT_SCHEMA = 2
 
 MICROSECONDS_PER_SECOND = 1_000_000
 
@@ -182,7 +182,7 @@ class TimelineRevision(_Frozen):
     created_at: str
     content: EditTimelineContent
     changed_clip_ids: tuple[Annotated[str, Field(pattern=ANY_CLIP_ID_PATTERN)], ...] | None = None
-    """本修订实际改动的剪辑片段与 BGM 片段（含批内改后恢复）；旧修订缺省时由内容差异推断。"""
+    """本修订实际改动的剪辑片段与 BGM 片段（含批内改后恢复）。"""
     restored_from: int | None = Field(default=None, ge=1, strict=True)
     """回滚产生的修订记录它还原到的修订号；内容取自那一修订，历史不改写。"""
 
@@ -193,35 +193,22 @@ class EditTimelineDocument(_Frozen):
     ``next_clip_number`` / ``next_bgm_number`` 是片段编号分配器：编号在这条时间线内稳定、不复用。
     """
 
-    schema_version: Literal[1] = EDIT_TIMELINE_DOCUMENT_SCHEMA
+    schema_version: Literal[2] = EDIT_TIMELINE_DOCUMENT_SCHEMA
     id: str = Field(pattern=TIMELINE_ID_PATTERN)
     episode: int = Field(ge=1, strict=True)
     name: TimelineName
     created_at: str
     next_clip_number: int = Field(ge=1, strict=True)
     next_bgm_number: int = Field(default=1, ge=1, strict=True)
-    revisions: tuple[TimelineRevision, ...] = Field(min_length=1)
+    latest: TimelineRevision
 
     @model_validator(mode="after")
-    def _revision_chain(self) -> EditTimelineDocument:
-        for index, revision in enumerate(self.revisions, start=1):
-            if revision.number != index:
-                raise ValueError("revisions must be numbered consecutively from 1")
-        for revision in self.revisions:
-            if any(clip_number(clip.id) >= self.next_clip_number for clip in revision.content.clips):
-                raise ValueError("clip ids must be allocated below next_clip_number")
-            if any(clip_number(clip.id) >= self.next_bgm_number for clip in revision.content.bgm):
-                raise ValueError("bgm clip ids must be allocated below next_bgm_number")
+    def _check_allocators(self) -> EditTimelineDocument:
+        if any(clip_number(clip.id) >= self.next_clip_number for clip in self.latest.content.clips):
+            raise ValueError("clip ids must be allocated below next_clip_number")
+        if any(clip_number(clip.id) >= self.next_bgm_number for clip in self.latest.content.bgm):
+            raise ValueError("bgm clip ids must be allocated below next_bgm_number")
         return self
-
-    @property
-    def latest(self) -> TimelineRevision:
-        return self.revisions[-1]
-
-    def revision(self, number: int) -> TimelineRevision | None:
-        if 1 <= number <= len(self.revisions):
-            return self.revisions[number - 1]
-        return None
 
 
 __all__ = [

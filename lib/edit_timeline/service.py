@@ -5,7 +5,6 @@ import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
@@ -20,14 +19,11 @@ from lib.edit_timeline.model import (
     TimelineRevision,
 )
 from lib.edit_timeline.operations import (
-    AppliedBatch,
     InsertClip,
-    SetTransition,
     TimelineOperation,
     apply_operations,
     default_source_volume,
-    diff_content,
-    restore_changed_clip_ids,
+    restore_changes,
     sorted_clip_ids,
 )
 from lib.edit_timeline.readout import (
@@ -96,16 +92,6 @@ class RevisionHistory(BaseModel):
     revisions: tuple[RevisionSummary, ...]
 
 
-class ConcurrentRevision(BaseModel):
-    """写入所依据的修订之后、本次写入之前由他人追加的修订。"""
-
-    model_config = ConfigDict(frozen=True)
-
-    number: int
-    author: RevisionAuthor
-    summary: str
-
-
 class EditTimelineWriteResult(BaseModel):
     """一批编辑的写入结果：只含受影响片段的新状态与更新后的 issues，不含整份时间线。
 
@@ -120,7 +106,6 @@ class EditTimelineWriteResult(BaseModel):
     revision: int
     base_revision: int
     message: str
-    concurrent_revisions: tuple[ConcurrentRevision, ...]
     duration: float
     clips: tuple[ClipView, ...]
     bgm: tuple[BgmView, ...]
@@ -132,7 +117,6 @@ class EditTimelineWriteResult(BaseModel):
 class _Written:
     document: EditTimelineDocument
     base_revision: int
-    previous_latest: TimelineRevision
     affected: frozenset[str]
     deleted: frozenset[str]
 
@@ -174,8 +158,18 @@ def _ensure_name_free(store: EditTimelineStore, episode: int, name: str, *, excl
         )
 
 
-def _successors(content: EditTimelineContent) -> dict[str, str]:
-    return dict(pairwise(clip.id for clip in content.clips))
+def _require_base(document: EditTimelineDocument, base_revision: int) -> None:
+    latest = document.latest
+    if base_revision != latest.number:
+        raise EditTimelineError(
+            "revision_conflict",
+            f"剪辑时间线已更新到修订 {latest.number}（{latest.summary}）。请重新读取并核对后再编辑。",
+            timeline_id=document.id,
+            base_revision=base_revision,
+            latest_revision=latest.number,
+            summary=latest.summary,
+            action="reread_timeline",
+        )
 
 
 def _new_document(
@@ -197,14 +191,12 @@ def _new_document(
         created_at=now,
         next_clip_number=next_clip_number,
         next_bgm_number=next_bgm_number,
-        revisions=(
-            TimelineRevision(
-                number=1,
-                author=author,
-                summary=summary,
-                created_at=now,
-                content=content,
-            ),
+        latest=TimelineRevision(
+            number=1,
+            author=author,
+            summary=summary,
+            created_at=now,
+            content=content,
         ),
     )
 
@@ -263,7 +255,7 @@ class EditTimelineService:
         """按当前脚本机械新建一条剪辑时间线，返回它的第一个修订的读取结果。"""
         normalized = _normalized_name(name)
         document = await run_sync_transaction(self._create_from_script_sync, project_name, episode, normalized, author)
-        return await self._readout(project_name, document, document.latest.number)
+        return await self._readout(project_name, document, document.latest)
 
     def _copy_sync(
         self,
@@ -275,9 +267,8 @@ class EditTimelineService:
     ) -> EditTimelineDocument:
         store = self._store(project_name)
         episode = store.find(timeline_id).episode
-        with store.locked_episode(episode):
-            source = store.find(timeline_id)
-            target = self._base_revision(source, revision if revision is not None else source.latest.number)
+        with store.locked_episode(episode), store.locked_timeline(timeline_id) as source:
+            target = store.read_revision(source, revision)
             _ensure_name_free(store, episode, name)
             document = _new_document(
                 episode,
@@ -306,18 +297,17 @@ class EditTimelineService:
         """
         normalized = _normalized_name(name)
         document = await run_sync_transaction(self._copy_sync, project_name, timeline_id, revision, normalized, author)
-        return await self._readout(project_name, document, document.latest.number)
+        return await self._readout(project_name, document, document.latest)
 
     def _rename_sync(self, project_name: str, timeline_id: str, name: str) -> EditTimelineDocument:
         store = self._store(project_name)
         episode = store.find(timeline_id).episode
-        with store.locked_episode(episode):
-            document = store.find(timeline_id)
+        with store.locked_episode(episode), store.locked_timeline(timeline_id) as document:
             if document.name == name:
                 return document
             _ensure_name_free(store, episode, name, excluding=timeline_id)
             renamed = document.model_copy(update={"name": name})
-            store.write(renamed)
+            store.write(renamed, rename=True)
         return renamed
 
     async def rename(self, project_name: str, timeline_id: str, *, name: str) -> TimelineSummary:
@@ -326,95 +316,83 @@ class EditTimelineService:
         return _summarize(document)
 
     async def list_revisions(self, project_name: str, timeline_id: str) -> RevisionHistory:
-        document = await asyncio.to_thread(lambda: self._store(project_name).find(timeline_id))
-        return RevisionHistory(
-            timeline=TimelineIdentity(id=document.id, name=document.name, episode=document.episode),
-            latest_revision=document.latest.number,
-            revisions=tuple(
-                RevisionSummary(
-                    number=revision.number,
-                    parent=revision.parent,
-                    author=revision.author,
-                    summary=revision.summary,
-                    created_at=revision.created_at,
-                    clip_count=len(revision.content.clips),
-                    changed_clip_ids=revision.changed_clip_ids,
-                    restored_from=revision.restored_from,
+        def load() -> RevisionHistory:
+            store = self._store(project_name)
+            with store.locked_timeline(timeline_id) as document:
+                history = store.revisions(document).history()
+                return RevisionHistory(
+                    timeline=TimelineIdentity(id=document.id, name=document.name, episode=document.episode),
+                    latest_revision=document.latest.number,
+                    revisions=tuple(
+                        RevisionSummary(
+                            number=item.number,
+                            parent=item.number - 1 if item.number > 1 else None,
+                            author=item.author,
+                            summary=item.summary,
+                            created_at=item.created_at,
+                            clip_count=item.clip_count or 0,
+                            changed_clip_ids=tuple(map(str, item.changed_ids)) if item.changed_ids else None,
+                            restored_from=item.restored_from,
+                        )
+                        for item in history
+                    ),
                 )
-                for revision in document.revisions
-            ),
-        )
 
-    def _restore_sync(
-        self,
-        project_name: str,
-        timeline_id: str,
-        episode: int,
-        number: int,
-        author: RevisionAuthor,
-    ) -> _Written:
-        store = self._store(project_name)
-        with store.locked_episode(episode):
-            document = store.find(timeline_id)
-            target = self._base_revision(document, number)
-            latest = document.latest
-            if target.content == latest.content:
-                raise EditTimelineError(
-                    "revision_unchanged",
-                    f"修订 {number} 的内容与最新修订 {latest.number} 相同，无需回滚",
-                    timeline_id=timeline_id,
-                    revision=number,
-                    latest_revision=latest.number,
-                )
-            changed = restore_changed_clip_ids(latest.content, target.content)
-            revision = TimelineRevision(
-                number=latest.number + 1,
-                parent=latest.number,
-                author=author,
-                summary=f"回滚到修订 {number}，撤销之后的改动；回滚前的修订仍保留在历史里",
-                created_at=_utc_now(),
-                content=target.content,
-                changed_clip_ids=sorted_clip_ids(changed),
-                restored_from=number,
-            )
-            updated = EditTimelineDocument.model_validate(
-                {**document.model_dump(), "revisions": (*document.revisions, revision)}
-            )
-            store.write(updated)
-        changes = diff_content(latest.content, target.content)
-        return _Written(
-            document=updated,
-            base_revision=latest.number,
-            previous_latest=latest,
-            affected=changed - changes.removed,
-            deleted=changes.removed,
-        )
+        return await asyncio.to_thread(load)
 
     async def restore(
         self,
         project_name: str,
         timeline_id: str,
         *,
+        base_revision: int,
         revision: int,
         author: RevisionAuthor,
     ) -> EditTimelineWriteResult:
-        """回滚：以旧修订的内容追加一个新修订，历史不改写。
+        """只在当前剪辑仍是用户看到的版本时恢复，并永久保留来源。"""
 
-        回滚总是作用在最新修订上，不做乐观并发判定：它整段替换内容，被还原掉的修订仍在历史里，可以再回滚回去。
-        """
-        document = await asyncio.to_thread(lambda: self._store(project_name).find(timeline_id))
-        target = self._base_revision(document, revision)
+        def load() -> tuple[EditTimelineDocument, TimelineRevision]:
+            store = self._store(project_name)
+            with store.locked_timeline(timeline_id) as document:
+                _require_base(document, base_revision)
+                return document, store.read_revision(document, revision)
+
+        document, target = await asyncio.to_thread(load)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        unit_ids = {clip.unit_id for clip in (*target.content.clips, *document.latest.content.clips)}
-        sources = await load_episode_sources(self._projects, project_name, script, unit_ids)
-        written = await run_sync_transaction(
-            self._restore_sync, project_name, timeline_id, document.episode, revision, author
+        sources = await load_episode_sources(
+            self._projects, project_name, script, {c.unit_id for c in target.content.clips}
         )
-        message = (
-            f"剪辑时间线「{document.name}」已回滚：新修订 {written.document.latest.number} 的内容取自修订 {revision}，"
-            f"回滚前的最新修订 {written.previous_latest.number} 仍保留在历史里"
-        )
-        return await self._write_result(project_name, script, sources, unit_ids, written, message)
+
+        def commit() -> _Written:
+            store = self._store(project_name)
+            with store.locked_timeline(timeline_id) as current:
+                _require_base(current, base_revision)
+                latest = current.latest
+                restored = store.read_revision(current, revision)
+                if restored.content == latest.content:
+                    raise EditTimelineError(
+                        "revision_unchanged",
+                        f"修订 {revision} 的内容与最新修订相同，无需恢复",
+                        timeline_id=timeline_id,
+                        revision=revision,
+                        latest_revision=latest.number,
+                    )
+                affected, deleted = restore_changes(latest.content, restored.content)
+                new = TimelineRevision(
+                    number=latest.number + 1,
+                    parent=latest.number,
+                    author=author,
+                    summary=f"恢复到修订 {revision}",
+                    created_at=_utc_now(),
+                    content=restored.content,
+                    changed_clip_ids=sorted_clip_ids(affected | deleted),
+                    restored_from=revision,
+                )
+                updated = current.model_copy(update={"latest": new})
+                store.write(updated)
+                return _Written(updated, base_revision, affected, deleted)
+
+        return self._write_result(sources, await run_sync_transaction(commit))
 
     def _delete_sync(self, project_name: str, timeline_id: str) -> None:
         from lib.edit_timeline.trash import delete_edit_timeline
@@ -422,8 +400,15 @@ class EditTimelineService:
         store = self._store(project_name)
         episode = store.find(timeline_id).episode
         project_dir = self._projects.get_project_path(project_name)
-        with store.locked_episode(episode):
-            document = store.find(timeline_id)
+        with store.locked_episode(episode), store.locked_timeline(timeline_id) as document:
+            for revision in store.revisions(document).history():
+                if revision.task_ids:
+                    raise EditTimelineError(
+                        "edit_timeline_render_in_progress",
+                        "仍有渲染任务，请等任务结束或取消排队后再删除。",
+                        task_id=next(iter(revision.task_ids)),
+                        action="wait_or_cancel_render",
+                    )
             with project_metadata_lock(project_dir):
                 delete_edit_timeline(project_dir, document)
         store.changed(episode)
@@ -445,71 +430,41 @@ class EditTimelineService:
         operations: Sequence[TimelineOperation],
         author: RevisionAuthor,
     ) -> EditTimelineWriteResult:
-        """按 ``base_revision`` 解读一批操作，原子追加一个修订。
-
-        ``base_revision`` 已不是最新修订时：本批点名或会改动的片段在那之后都没被改过就照常应用到
-        最新修订上，否则以 ``revision_conflict`` 拒绝并给出冲突片段。
-        """
+        """在单条时间线写锁内检查基线，再原子应用整批操作。"""
         normalized_summary = summary.strip()
-        if not normalized_summary or len(normalized_summary) > REVISION_SUMMARY_MAX_LENGTH:
-            raise EditTimelineError(
-                "revision_summary_invalid",
-                f"改动摘要须为 1–{REVISION_SUMMARY_MAX_LENGTH} 个字符",
-                allowed=f"1–{REVISION_SUMMARY_MAX_LENGTH}",
-            )
-        if not operations:
-            raise EditTimelineError("operation_invalid", "operations 至少要有一条操作", allowed="1 条及以上")
-        document = await asyncio.to_thread(lambda: self._store(project_name).find(timeline_id))
-        base = self._base_revision(document, base_revision)
+
+        def snapshot() -> EditTimelineDocument:
+            with self._store(project_name).locked_timeline(timeline_id) as document:
+                _require_base(document, base_revision)
+                return document
+
+        document = await asyncio.to_thread(snapshot)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        unit_ids = {clip.unit_id for clip in (*base.content.clips, *document.latest.content.clips)}
+        unit_ids = {clip.unit_id for clip in document.latest.content.clips}
         unit_ids |= {operation.unit_id for operation in operations if isinstance(operation, InsertClip)}
         sources = await load_episode_sources(self._projects, project_name, script, unit_ids)
         written = await run_sync_transaction(
             self._edit_sync,
             project_name,
             timeline_id,
-            document.episode,
             base_revision,
             normalized_summary,
             operations,
             sources,
             author,
         )
-        concurrent = tuple(
-            ConcurrentRevision(number=revision.number, author=revision.author, summary=revision.summary)
-            for revision in written.document.revisions[written.base_revision : written.previous_latest.number]
-        )
-        message = f"剪辑时间线「{document.name}」已追加修订 {written.document.latest.number}：{normalized_summary}"
-        if concurrent:
-            message += (
-                f"；修订 {written.base_revision} 之后已有他人写入修订 "
-                f"{', '.join(str(item.number) for item in concurrent)}，本批涉及的片段未被改动，已在最新修订上应用"
-            )
-        return await self._write_result(project_name, script, sources, unit_ids, written, message, concurrent)
+        return self._write_result(sources, written)
 
-    async def _write_result(
-        self,
-        project_name: str,
-        script: EpisodeScriptUnits,
-        sources: EpisodeSources,
-        unit_ids: set[str],
-        written: _Written,
-        message: str,
-        concurrent: tuple[ConcurrentRevision, ...] = (),
-    ) -> EditTimelineWriteResult:
+    @staticmethod
+    def _write_result(sources: EpisodeSources, written: _Written) -> EditTimelineWriteResult:
         latest = written.document.latest
-        if not {clip.unit_id for clip in latest.content.clips} <= unit_ids:
-            sources = await load_episode_sources(
-                self._projects, project_name, script, {clip.unit_id for clip in latest.content.clips}
-            )
+        message = f"剪辑时间线「{written.document.name}」已追加修订 {latest.number}：{latest.summary}"
         readout = project_readout(written.document, latest, sources)
         return EditTimelineWriteResult(
             timeline=readout.timeline,
             revision=latest.number,
             base_revision=written.base_revision,
             message=message,
-            concurrent_revisions=concurrent,
             duration=readout.duration,
             clips=tuple(clip for clip in readout.clips if clip.id in written.affected),
             bgm=tuple(item for item in readout.bgm if item.id in written.affected),
@@ -517,24 +472,10 @@ class EditTimelineService:
             issues=readout.issues,
         )
 
-    @staticmethod
-    def _base_revision(document: EditTimelineDocument, number: int) -> TimelineRevision:
-        base = document.revision(number)
-        if base is None:
-            raise EditTimelineError(
-                "revision_not_found",
-                f"剪辑时间线「{document.id}」没有修订 {number}（最新修订为 {document.latest.number}）",
-                timeline_id=document.id,
-                revision=number,
-                latest_revision=document.latest.number,
-            )
-        return base
-
     def _edit_sync(
         self,
         project_name: str,
         timeline_id: str,
-        episode: int,
         base_number: int,
         summary: str,
         operations: Sequence[TimelineOperation],
@@ -542,13 +483,26 @@ class EditTimelineService:
         author: RevisionAuthor,
     ) -> _Written:
         store = self._store(project_name)
-        with store.locked_episode(episode):
-            document = store.find(timeline_id)
-            base = self._base_revision(document, base_number)
+        with store.locked_timeline(timeline_id) as document:
+            _require_base(document, base_number)
             latest = document.latest
-            if base.number != latest.number:
-                applied = self._check_conflicts(document, base, operations, sources)
-            else:
+            if not summary or len(summary) > REVISION_SUMMARY_MAX_LENGTH:
+                raise EditTimelineError(
+                    "revision_summary_invalid",
+                    f"改动摘要须为 1–{REVISION_SUMMARY_MAX_LENGTH} 个字符",
+                    allowed=f"1–{REVISION_SUMMARY_MAX_LENGTH}",
+                    latest_revision=latest.number,
+                    action="correct_summary",
+                )
+            if not operations:
+                raise EditTimelineError(
+                    "operation_invalid",
+                    "operations 至少要有一条操作",
+                    allowed="1 条及以上",
+                    latest_revision=latest.number,
+                    action="correct_operations",
+                )
+            try:
                 applied = apply_operations(
                     latest.content,
                     document.next_clip_number,
@@ -556,7 +510,9 @@ class EditTimelineService:
                     sources,
                     next_bgm_number=document.next_bgm_number,
                 )
-            changes = diff_content(latest.content, applied.content)
+            except EditTimelineError as exc:
+                exc.params.update(latest_revision=latest.number, action="correct_operations")
+                raise
             revision = TimelineRevision(
                 number=latest.number + 1,
                 parent=latest.number,
@@ -571,88 +527,14 @@ class EditTimelineService:
                     **document.model_dump(),
                     "next_clip_number": applied.next_clip_number,
                     "next_bgm_number": applied.next_bgm_number,
-                    "revisions": (*document.revisions, revision),
+                    "latest": revision,
                 }
             )
             store.write(updated)
-        return _Written(
-            document=updated,
-            base_revision=base.number,
-            previous_latest=latest,
-            affected=(applied.targets | changes.added | changes.modified) - changes.removed,
-            deleted=changes.removed,
-        )
-
-    @staticmethod
-    def _check_conflicts(
-        document: EditTimelineDocument,
-        base: TimelineRevision,
-        operations: Sequence[TimelineOperation],
-        sources: EpisodeSources,
-    ) -> AppliedBatch:
-        """本批在基准修订上点名或会改动的片段，与基准修订之后他人改动过的片段不能相交。
-
-        本批设置转场的片段，在基准修订与最新修订上应用本批后必须接着同一个片段：转场描述的是
-        调用方在基准修订上看到的那个切点。两次预演只判断冲突、不校验转场窗口；窗口按最新修订在最后的
-        完整应用中校验。
-        """
-        since_base: set[str] = set()
-        for previous, revision in zip(
-            document.revisions[base.number - 1 : -1], document.revisions[base.number :], strict=True
-        ):
-            since_base.update(
-                revision.changed_clip_ids
-                if revision.changed_clip_ids is not None
-                else diff_content(previous.content, revision.content).changed
-            )
-        on_base = apply_operations(
-            base.content,
-            document.next_clip_number,
-            operations,
-            sources,
-            next_bgm_number=document.next_bgm_number,
-            check_windows=False,
-        )
-        touched = on_base.referenced | frozenset(on_base.last_operation)
-
-        def reject(conflicting: set[str] | frozenset[str]) -> None:
-            clip_ids = sorted_clip_ids(conflicting)
-            raise EditTimelineError(
-                "revision_conflict",
-                f"修订 {base.number} 之后剪辑时间线已被改到修订 {document.latest.number}，"
-                f"本批涉及的片段 {', '.join(clip_ids)} 期间被改动过；请重新读取后再改",
-                timeline_id=document.id,
-                base_revision=base.number,
-                latest_revision=document.latest.number,
-                conflicting_clip_ids=list(clip_ids),
-            )
-
-        if conflicting := touched & since_base:
-            reject(conflicting)
-        on_latest = apply_operations(
-            document.latest.content,
-            document.next_clip_number,
-            operations,
-            sources,
-            next_bgm_number=document.next_bgm_number,
-            check_windows=False,
-        )
-        if conflicting := frozenset(on_latest.last_operation) & since_base:
-            reject(conflicting)
-        base_next, latest_next = _successors(on_base.content), _successors(on_latest.content)
-        if moved_cuts := {
-            operation.clip
-            for operation in operations
-            if isinstance(operation, SetTransition) and base_next.get(operation.clip) != latest_next.get(operation.clip)
-        }:
-            reject(moved_cuts)
-        return apply_operations(
-            document.latest.content,
-            document.next_clip_number,
-            operations,
-            sources,
-            next_bgm_number=document.next_bgm_number,
-        )
+        affected = applied.targets | frozenset(applied.last_operation)
+        present = {c.id for c in (*applied.content.clips, *applied.content.bgm)}
+        deleted = frozenset(c.id for c in (*latest.content.clips, *latest.content.bgm) if c.id not in present)
+        return _Written(updated, base_number, affected, deleted)
 
     async def list_timelines(self, project_name: str, *, episode: int | None = None) -> tuple[TimelineSummary, ...]:
         def load() -> list[EditTimelineDocument]:
@@ -662,19 +544,12 @@ class EditTimelineService:
 
     async def read(self, project_name: str, timeline_id: str, *, revision: int | None = None) -> EditTimelineReadout:
         """读取一条剪辑时间线的指定修订（缺省为最新修订）。"""
-        document = await asyncio.to_thread(lambda: self._store(project_name).find(timeline_id))
-        return await self._readout(project_name, document, revision if revision is not None else document.latest.number)
+        document, target = await asyncio.to_thread(lambda: self._store(project_name).load(timeline_id, revision))
+        return await self._readout(project_name, document, target)
 
-    async def _readout(self, project_name: str, document: EditTimelineDocument, number: int) -> EditTimelineReadout:
-        target = document.revision(number)
-        if target is None:
-            raise EditTimelineError(
-                "revision_not_found",
-                f"剪辑时间线「{document.id}」没有修订 {number}（最新修订为 {document.latest.number}）",
-                timeline_id=document.id,
-                revision=number,
-                latest_revision=document.latest.number,
-            )
+    async def _readout(
+        self, project_name: str, document: EditTimelineDocument, target: TimelineRevision
+    ) -> EditTimelineReadout:
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
             self._projects, project_name, script, {clip.unit_id for clip in target.content.clips}
@@ -685,7 +560,6 @@ class EditTimelineService:
 __all__ = [
     "MECHANICAL_CREATION_SUMMARY",
     "REVISION_SUMMARY_MAX_LENGTH",
-    "ConcurrentRevision",
     "EditTimelineService",
     "EditTimelineWriteResult",
     "RevisionHistory",

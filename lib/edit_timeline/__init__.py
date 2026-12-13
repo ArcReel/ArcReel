@@ -10,7 +10,6 @@ from lib.edit_timeline.readout import (
     TimelineIssue,
 )
 from lib.edit_timeline.service import (
-    ConcurrentRevision,
     EditTimelineService,
     EditTimelineWriteResult,
     RevisionHistory,
@@ -19,7 +18,6 @@ from lib.edit_timeline.service import (
 )
 
 __all__ = [
-    "ConcurrentRevision",
     "EditTimelineError",
     "EditTimelineErrorCode",
     "EditTimelineReadout",

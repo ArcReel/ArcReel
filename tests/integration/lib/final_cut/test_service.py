@@ -23,9 +23,9 @@ from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.edit_timeline.model import EditTimelineContent, TimelineRevision
 from lib.edit_timeline.operations import (
     InsertBgm,
-    SetReason,
     SetTransition,
     SetTrim,
+    SetVolume,
     TransitionSpec,
     TrimSpec,
 )
@@ -108,7 +108,7 @@ def _append_revision(render_project: ProjectManager, timeline_id: str, edit: dic
         content=EditTimelineContent.model_validate({"clips": clips, "bgm": ()}),
     )
     with store.locked_episode(document.episode):
-        store.write(document.model_copy(update={"revisions": (*document.revisions, revision)}))
+        store.write(document.model_copy(update={"latest": revision}))
     return revision.number
 
 
@@ -228,8 +228,8 @@ async def test_an_edit_while_rendering_makes_the_final_cut_stale_on_arrival(rend
                 "demo",
                 timeline_id,
                 base_revision=1,
-                summary="补充理由",
-                operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
+                summary="降低原声音量",
+                operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
                 author=CREATOR,
             )
             edited.set()

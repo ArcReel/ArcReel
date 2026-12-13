@@ -1,7 +1,6 @@
 """剪辑时间线的文件存储：``edit_timelines/episode_{N}/{timeline_id}.json``，每条一个文件。
 
-剪辑时间线是正式内容，随项目归档导出，不进产物清单。同一集的新建、改名、删除、从回收站恢复与写入修订在该集的
-目录锁下串行，保证显示名在集内不重名、修订号连续。删除与恢复见 :mod:`lib.edit_timeline.trash`。
+同集的名称分配持集锁。编辑、恢复和渲染引用按时间线 ID 加锁，再取修订索引锁。
 """
 
 import json
@@ -13,13 +12,15 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from lib.artifacts.formal_write import formal_write_transaction
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.model import EditTimelineDocument, is_timeline_id
+from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision, is_timeline_id
 from lib.infra.json_io import atomic_write_json
 from lib.project.focus import TimelineTarget
 from lib.project.project_activity import record_project_activity
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
+from lib.project.revision_store import RevisionStore
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +141,67 @@ class EditTimelineStore:
         with self._projects.file_lock(self._episode_dir(episode)):
             yield
 
-    def write(self, document: EditTimelineDocument) -> None:
-        """整份原子写入；调用方须持有该集的锁。"""
+    @contextmanager
+    def locked_timeline(self, timeline_id: str) -> Generator[EditTimelineDocument]:
+        if not is_timeline_id(timeline_id):
+            raise EditTimelineError("timeline_not_found", "剪辑时间线不存在", timeline_id=timeline_id)
+        with self._projects.file_lock(self._root / timeline_id):
+            yield self.find(timeline_id)
+
+    def revisions(self, document: EditTimelineDocument) -> RevisionStore:
+        return RevisionStore(self._project_dir, "timeline", document.id)
+
+    def read_revision(self, document: EditTimelineDocument, number: int | None) -> TimelineRevision:
+        if number is None or number == document.latest.number:
+            return document.latest
+        try:
+            revision = self.revisions(document).read(number)
+        except (OSError, ValueError) as exc:
+            raise EditTimelineError("timeline_invalid", "修订无法读取", file=f"{document.id}/{number}.json") from exc
+        except KeyError as exc:
+            raise EditTimelineError(
+                "revision_not_found",
+                f"剪辑时间线「{document.id}」没有修订 {number}",
+                timeline_id=document.id,
+                revision=number,
+                latest_revision=document.latest.number,
+            ) from exc
+        return TimelineRevision.model_validate(
+            {
+                **revision.model_dump(
+                    include={"number", "author", "summary", "created_at", "content", "restored_from"}
+                ),
+                "parent": number - 1 if number > 1 else None,
+                "changed_clip_ids": revision.changed_ids or None,
+            }
+        )
+
+    def load(self, timeline_id: str, number: int | None) -> tuple[EditTimelineDocument, TimelineRevision]:
+        with self.locked_timeline(timeline_id) as document:
+            return document, self.read_revision(document, number)
+
+    def write(self, document: EditTimelineDocument, *, rename: bool = False) -> None:
+        """新建持集锁，后续写持该时间线锁。快照和索引先落盘，最后替换正文。"""
         path = self._episode_dir(document.episode) / f"{document.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(path, document.model_dump(mode="json"))
+        latest = document.latest
+        if rename:
+            atomic_write_json(path, document.model_dump(mode="json"))
+        else:
+            store = self.revisions(document)
+            with formal_write_transaction(path, *store.append_rollback_paths(latest.number - 1)):
+                info = store.append(
+                    latest.content.model_dump(mode="json"),
+                    author=latest.author,
+                    summary=latest.summary,
+                    changed_ids=latest.changed_clip_ids or (),
+                    restored_from=latest.restored_from,
+                    created_at=latest.created_at,
+                    clip_count=len(latest.content.clips),
+                )
+                if info.number != latest.number:
+                    raise EditTimelineError("timeline_invalid", "修订索引与正文不一致", file=path.name)
+                atomic_write_json(path, document.model_dump(mode="json"))
         self.changed(
             document.episode,
             target=TimelineTarget(episode_id=document.episode, timeline_id=document.id, version=document.latest.number),

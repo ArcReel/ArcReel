@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.bgm.service import BgmError, BgmLibraryService
@@ -60,7 +60,7 @@ class GetTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     view: Literal["list", "detail", "revisions", "bgm"] = Field(
-        description="查询视图：list 列出时间线、detail 读取最新修订内容与 issues、revisions 查修订历史、bgm 列出项目已上传 BGM"
+        description="查询视图：list 列出时间线、detail 读取指定或最新修订内容与 issues、revisions 查修订历史、bgm 列出项目已上传 BGM"
     )
     episode: PositiveEpisode | SkipJsonSchema[None] = Field(
         default=None, description="仅 view=list：只列这一集（集 ID）；省略时列全部集"
@@ -69,8 +69,14 @@ class GetTimelineRequest(BaseModel):
         default=None, min_length=1, description=f"view=detail / revisions 时必填。{_TIMELINE_ID_DESCRIPTION}"
     )
 
+    revision: StrictInt | SkipJsonSchema[None] = Field(
+        default=None, ge=1, description="仅 detail 可指定修订，省略时读取最新版"
+    )
+
     @model_validator(mode="after")
     def _validate_view_fields(self) -> Self:
+        if self.revision is not None and self.view != "detail":
+            raise ValueError("仅 view='detail' 可以指定 revision")
         if self.view == "list":
             if self.timeline is not None:
                 raise ValueError("view='list' 时不要传 timeline；读取单条时间线请传 view='detail'")
@@ -87,24 +93,8 @@ class GetTimelineRequest(BaseModel):
 class CreateTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    source: Literal["script", "timeline"] = Field(
-        alias="from", description="script 按脚本新建，timeline 复制已有时间线"
-    )
     name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="显示名（同集不可重名）")
-    episode: PositiveEpisode | SkipJsonSchema[None] = Field(default=None, description="from=script 时必填的集 ID")
-    timeline: str | SkipJsonSchema[None] = Field(
-        default=None, min_length=1, description=f"from=timeline 时必填。{_TIMELINE_ID_DESCRIPTION}"
-    )
-    revision: int | SkipJsonSchema[None] = Field(default=None, ge=1, description="可选，复制已有时间线时指定源修订号")
-
-    @model_validator(mode="after")
-    def _validate_source(self) -> Self:
-        if self.source == "script":
-            if self.episode is None or self.timeline is not None or self.revision is not None:
-                raise ValueError("from='script' 时必须提供 episode，不要传 timeline 或 revision")
-        elif self.timeline is None or self.episode is not None:
-            raise ValueError("from='timeline' 时必须提供 timeline，不要传 episode")
-        return self
+    episode: PositiveEpisode = Field(description="集 ID")
 
 
 class TimelineRequest(BaseModel):
@@ -117,18 +107,49 @@ class RenameTimelineRequest(TimelineRequest):
     name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="新显示名（同集不可重名）")
 
 
-class RestoreTimelineRevisionRequest(TimelineRequest):
-    revision: int = Field(ge=1, description="历史修订号，取自 get_timeline(view=revisions)")
+class CopyTimelineRequest(TimelineRequest):
+    name: str = Field(min_length=1, max_length=TIMELINE_NAME_MAX_LENGTH, description="副本显示名（同集不可重名）")
+    revision: StrictInt | SkipJsonSchema[None] = Field(default=None, ge=1, description="源修订号，省略时复制最新版")
 
 
-class EditTimelineRequest(TimelineRequest):
-    base_revision: int = Field(ge=1, description="所依据的修订号，取自 get_timeline(view=detail) 的 revision")
+class TimelineWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    base_revision: int = Field(
+        ge=1, strict=True, description="实际读取的当前修订号，取自 get_timeline(view=detail) 的 revision"
+    )
+
+
+class RestoreTimelineBody(TimelineWrite):
+    revision: int = Field(ge=1, strict=True, description="要恢复的历史修订号，取自 get_timeline(view=revisions)")
+
+
+class RestoreTimelineRevisionRequest(TimelineRequest, RestoreTimelineBody):
+    pass
+
+
+class EditTimelineBody(TimelineWrite):
     summary: str = Field(
         min_length=1,
         max_length=REVISION_SUMMARY_MAX_LENGTH,
         description="一句话改动摘要，如「压低开场原声，把推门镜头提前」",
     )
     operations: list[TimelineOperation] = Field(min_length=1, description="按顺序执行的剪辑/BGM 操作列表，整批原子提交")
+
+    async def apply(
+        self, service: EditTimelineService, project_name: str, timeline_id: str, author: RevisionAuthor
+    ) -> EditTimelineWriteResult:
+        return await service.edit(
+            project_name,
+            timeline_id,
+            base_revision=self.base_revision,
+            summary=self.summary,
+            operations=self.operations,
+            author=author,
+        )
+
+
+class EditTimelineRequest(TimelineRequest, EditTimelineBody):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +177,7 @@ def _timeline_errors[**P, T](
         try:
             return await handler(*args, **kwargs)
         except (EditTimelineError, BgmError) as exc:
-            return tool_problem(str(exc), code=exc.code, params=exc.params or None)
+            return tool_problem(str(exc), code=exc.code, action=exc.params.get("action"), params=exc.params or None)
         except Exception as exc:
             return tool_error(handler.__name__, exc)
 
@@ -178,7 +199,9 @@ async def get_timeline(
         return ToolOutcome(value=TimelineQueryResult(view="list", payload=timelines))
     if value.view == "detail":
         assert value.timeline is not None
-        readout = await EditTimelineService(services.projects).read(scope.project_name, value.timeline)
+        readout = await EditTimelineService(services.projects).read(
+            scope.project_name, value.timeline, revision=value.revision
+        )
         return ToolOutcome(value=TimelineQueryResult(view="detail", payload=readout))
     if value.view == "revisions":
         assert value.timeline is not None
@@ -198,23 +221,23 @@ async def create_timeline(
 ) -> ToolOutcome[EditTimelineReadout]:
     value = request.value
     service = EditTimelineService(services.projects)
-    if value.source == "timeline":
-        assert value.timeline is not None
-        readout = await service.copy(
-            scope.project_name,
-            value.timeline,
-            name=value.name,
-            revision=value.revision,
-            author=_author(caller),
-        )
-    else:
-        assert value.episode is not None
-        readout = await service.create_from_script(
-            scope.project_name,
-            episode=value.episode,
-            name=value.name,
-            author=_author(caller),
-        )
+    readout = await service.create_from_script(
+        scope.project_name, episode=value.episode, name=value.name, author=_author(caller)
+    )
+    return ToolOutcome(value=readout)
+
+
+@_timeline_errors
+async def copy_timeline(
+    request: ToolRequest[CopyTimelineRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[EditTimelineReadout]:
+    value = request.value
+    readout = await EditTimelineService(services.projects).copy(
+        scope.project_name, value.timeline, name=value.name, revision=value.revision, author=_author(caller)
+    )
     return ToolOutcome(value=readout)
 
 
@@ -240,7 +263,13 @@ async def restore_timeline_revision(
     value = request.value
     service = EditTimelineService(services.projects)
     return ToolOutcome(
-        value=await service.restore(scope.project_name, value.timeline, revision=value.revision, author=_author(caller))
+        value=await service.restore(
+            scope.project_name,
+            value.timeline,
+            base_revision=value.base_revision,
+            revision=value.revision,
+            author=_author(caller),
+        )
     )
 
 
@@ -283,13 +312,8 @@ async def edit_timeline(
     services: Services,
 ) -> ToolOutcome[EditTimelineWriteResult]:
     value = request.value
-    result = await EditTimelineService(services.projects).edit(
-        scope.project_name,
-        value.timeline,
-        base_revision=value.base_revision,
-        summary=value.summary,
-        operations=value.operations,
-        author=_author(caller),
+    result = await value.apply(
+        EditTimelineService(services.projects), scope.project_name, value.timeline, _author(caller)
     )
     return ToolOutcome(value=result)
 
@@ -328,7 +352,7 @@ def timeline_write_summary(result: EditTimelineWriteResult) -> str:
 
 def timeline_list_summary(timelines: tuple[TimelineSummary, ...]) -> str:
     if not timelines:
-        return "还没有剪辑时间线；用 create_timeline(from=script) 新建一条"
+        return "还没有剪辑时间线；用 create_timeline 新建一条"
     return "\n".join(
         f"- {item.id} 集（id={item.episode}）「{item.name}」修订 {item.revision}，{item.clip_count} 个剪辑片段，"
         f"最近修改 {item.updated_at}"
@@ -380,14 +404,18 @@ def timeline_query_summary(result: TimelineQueryResult) -> str:
 
 __all__ = [
     "BgmListItem",
+    "CopyTimelineRequest",
     "CreateTimelineRequest",
+    "EditTimelineBody",
     "EditTimelineRequest",
     "GetTimelineRequest",
     "RenameTimelineRequest",
+    "RestoreTimelineBody",
     "RestoreTimelineRevisionRequest",
     "TimelineQueryResult",
     "TimelineRequest",
     "bgm_list_summary",
+    "copy_timeline",
     "create_timeline",
     "delete_timeline",
     "edit_timeline",

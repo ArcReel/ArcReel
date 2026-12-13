@@ -42,6 +42,7 @@ from server.http.auth import CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Translator
 from server.services.media.render_submission import enqueue_render_batch
+from server.services.presentation.edit_timelines import EditTimelineBody, RestoreTimelineBody
 from server.services.presentation.final_cuts import final_cut_download_url
 from server.services.presentation.timeline_preview import TimelinePreviewMedia, TimelinePreviewService
 from server.services.runtime import CallerContext
@@ -106,6 +107,10 @@ _ERROR_STATUS: dict[str, int] = {
     "timeline_not_found": 404,
     "revision_not_found": 404,
     "revision_unchanged": 409,
+    "revision_conflict": 409,
+    "operation_invalid": 422,
+    "revision_summary_invalid": 422,
+    "edit_timeline_render_in_progress": 409,
     "timeline_name_conflict": 409,
     "timeline_name_invalid": 422,
     "script_invalid": 422,
@@ -118,7 +123,9 @@ def edit_timeline_api_error(exc: EditTimelineError) -> ApiError:
     if message is None:
         raise exc
     key, params = message
-    return ApiError(key, status_code=_ERROR_STATUS[exc.code], **params)
+    return ApiError(key, status_code=_ERROR_STATUS[exc.code], **params).with_diagnostic(
+        {"code": exc.code, **exc.params}
+    )
 
 
 _FINAL_CUT_STATUS: dict[str, int] = {
@@ -164,12 +171,6 @@ class RenameEditTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
-
-
-class RestoreEditTimelineRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    revision: int = Field(ge=1, description="要回滚到的修订号")
 
 
 class RenderFinalCutBody(BaseModel):
@@ -315,11 +316,26 @@ async def list_edit_timeline_revisions(
         raise edit_timeline_api_error(exc) from exc
 
 
+@router.post("/projects/{project_name}/edit-timelines/{timeline_id}/edit")
+async def edit_timeline(
+    project_name: str,
+    timeline_id: str,
+    body: EditTimelineBody,
+    service: EditTimelineServiceDep,
+    user: CurrentUser,
+) -> EditTimelineWriteResult:
+    try:
+        with project_change_source("webui"):
+            return await body.apply(service, project_name, timeline_id, RevisionAuthor(kind="creator", user_id=user.id))
+    except EditTimelineError as exc:
+        raise edit_timeline_api_error(exc) from exc
+
+
 @router.post("/projects/{project_name}/edit-timelines/{timeline_id}/restore")
 async def restore_edit_timeline_revision(
     project_name: str,
     timeline_id: str,
-    body: RestoreEditTimelineRequest,
+    body: RestoreTimelineBody,
     service: EditTimelineServiceDep,
     user: CurrentUser,
 ) -> EditTimelineWriteResult:
@@ -329,6 +345,7 @@ async def restore_edit_timeline_revision(
             return await service.restore(
                 project_name,
                 timeline_id,
+                base_revision=body.base_revision,
                 revision=body.revision,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
             )

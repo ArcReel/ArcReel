@@ -165,6 +165,8 @@ _STRUCTURE_TREES: Mapping[str, frozenset[str]] = {
 
 def is_structure_file(rel: str) -> bool:
     """项目内相对 POSIX 路径 ``rel`` 是否属于结构文件（与 :func:`structure_files` 同一口径）。"""
+    if rel.startswith("revisions/timeline/") and rel.endswith(".json"):
+        return True
     if rel in _STRUCTURE_FILES:
         return True
     top, *rest = rel.split("/")

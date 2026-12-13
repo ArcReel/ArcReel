@@ -20,7 +20,6 @@ from lib.artifacts.rendered_artifact import commit_rendered_artifact, read_rende
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.bgm.library import BgmSource, resolve_bgm_sources
 from lib.edit_timeline import (
-    EditTimelineError,
     EditTimelineReadout,
     EditTimelineService,
     IssueScope,
@@ -225,10 +224,9 @@ class TimelineJianyingDraftService:
         """按指定修订（缺省为最新）检查后取依据快照与片段摆放，并物化各单元的呈现模型。"""
         checked = await self._checked(project_name, timeline_id, revision, narration)
         episode, number = checked.check.episode, checked.check.revision
-        document = await asyncio.to_thread(lambda: EditTimelineStore(self._projects, project_name).find(timeline_id))
-        target = document.revision(number)
-        if target is None:
-            raise EditTimelineError("revision_not_found", f"剪辑时间线「{timeline_id}」没有修订 {number}")
+        _, target = await asyncio.to_thread(
+            lambda: EditTimelineStore(self._projects, project_name).load(timeline_id, number)
+        )
         project_dir = await asyncio.to_thread(self._projects.get_project_path, project_name)
         kind, _items = await asyncio.to_thread(
             load_episode_items, self._projects, project_name, checked.project, episode

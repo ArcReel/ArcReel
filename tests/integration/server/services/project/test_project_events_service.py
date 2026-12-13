@@ -138,7 +138,7 @@ async def test_timeline_creation_refreshes_project_events(tmp_path, db_factory, 
                     created = await run_declared_tool(
                         CREATE_TIMELINE,
                         ToolHarness("demo", tmp_path / "projects", pm, queue=queue),
-                        {"from": "script", "episode": 1, "name": "完整版"},
+                        {"episode": 1, "name": "完整版"},
                     )
                     assert created.problem is None
                 else:

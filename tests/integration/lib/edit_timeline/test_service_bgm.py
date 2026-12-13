@@ -154,24 +154,6 @@ async def test_unknown_bgm_is_rejected_with_where_to_find_valid_ids(service: Edi
 
 
 @pytest.mark.usefixtures("three_clips")
-async def test_editing_a_bgm_clip_someone_else_just_changed_conflicts_on_that_clip(
-    service: EditTimelineService, bgm_id: str
-) -> None:
-    timeline_id = await _create(service)
-    await _edit(service, timeline_id, 1, {"op": "insert_bgm", "bgm_id": bgm_id, "start": 0, "source_out": 1})
-    await _edit(service, timeline_id, 2, {"op": "set_bgm", "clip": "b1", "volume": 0.1})
-
-    with pytest.raises(EditTimelineError) as raised:
-        await _edit(service, timeline_id, 2, {"op": "set_bgm", "clip": "b1", "fade_in": 0})
-
-    assert raised.value.code == "revision_conflict"
-    assert raised.value.params["conflicting_clip_ids"] == ["b1"]
-
-    result = await _edit(service, timeline_id, 2, {"op": "set_volume", "clip": "c2", "volume": 0.5})
-    assert result.revision == 4
-
-
-@pytest.mark.usefixtures("three_clips")
 async def test_bgm_whose_entry_disappears_reads_as_a_blocking_issue(
     pm: ProjectManager, service: EditTimelineService, bgm_id: str
 ) -> None:

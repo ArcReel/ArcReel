@@ -2,12 +2,14 @@
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.services.presentation.edit_timelines import (
+    CopyTimelineRequest,
     CreateTimelineRequest,
     EditTimelineRequest,
     GetTimelineRequest,
     RenameTimelineRequest,
     RestoreTimelineRevisionRequest,
     TimelineRequest,
+    copy_timeline,
     create_timeline,
     delete_timeline,
     edit_timeline,
@@ -25,7 +27,7 @@ GET_TIMELINE = ToolDeclaration(
     name="get_timeline",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取最新修订完整 clips / bgm / issues 与 revision、"
+        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取指定或最新修订完整 clips / bgm / issues 与 revision、"
         "view=revisions 查看修订历史、view=bgm 列出项目已上传 BGM。"
     ),
     request_model=GetTimelineRequest,
@@ -39,11 +41,22 @@ GET_TIMELINE = ToolDeclaration(
 CREATE_TIMELINE = ToolDeclaration(
     name="create_timeline",
     risk=ToolRisk.EDIT,
-    description="按脚本（from=script）新建剪辑时间线，或复制既有时间线（from=timeline）。",
+    description="按本集脚本新建剪辑时间线。",
     request_model=CreateTimelineRequest,
     migration=BLOCKED,
     domain_key="edit_timeline",
     handler=create_timeline,
+    summary=timeline_readout_summary,
+)
+
+COPY_TIMELINE = ToolDeclaration(
+    name="copy_timeline",
+    risk=ToolRisk.EDIT,
+    description="复制指定修订为同集独立时间线，省略修订号时复制最新版。",
+    request_model=CopyTimelineRequest,
+    migration=BLOCKED,
+    domain_key="edit_timeline",
+    handler=copy_timeline,
     summary=timeline_readout_summary,
 )
 
@@ -61,7 +74,7 @@ RENAME_TIMELINE = ToolDeclaration(
 RESTORE_TIMELINE_REVISION = ToolDeclaration(
     name="restore_timeline_revision",
     risk=ToolRisk.DESTRUCTIVE,
-    description="用历史修订内容替换当前剪辑，追加一条新修订。",
+    description="基于实际读取的最新修订恢复历史内容，追加新修订。冲突时重读当前剪辑并核对恢复目标。",
     request_model=RestoreTimelineRevisionRequest,
     migration=BLOCKED,
     domain_key="timeline_edit",
@@ -87,8 +100,8 @@ EDIT_TIMELINE = ToolDeclaration(
         ToolRisk.DESTRUCTIVE if item.op in {"delete", "delete_bgm"} else ToolRisk.EDIT for item in req.operations
     ),
     description=(
-        "按 base_revision 原子执行一批片段/BGM 操作（insert/delete/move/set_trim/set_volume/set_hold/set_reason/set_transition/place_narration 及 *_bgm），"
-        "提交为新修订。任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；冲突时返回 revision_conflict，请用 get_timeline(view=detail) 重读。"
+        "按 base_revision 原子执行一批片段/BGM 操作（insert/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration 及 *_bgm），"
+        "提交为新修订。任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；只接受最新基线，revision_conflict 时用 get_timeline(view=detail) 重读，再重新规划整批操作。"
     ),
     request_model=EditTimelineRequest,
     migration=BLOCKED,
@@ -100,6 +113,7 @@ EDIT_TIMELINE = ToolDeclaration(
 EDIT_TIMELINE_TOOLS = (
     GET_TIMELINE,
     CREATE_TIMELINE,
+    COPY_TIMELINE,
     RENAME_TIMELINE,
     RESTORE_TIMELINE_REVISION,
     DELETE_TIMELINE,
@@ -107,6 +121,7 @@ EDIT_TIMELINE_TOOLS = (
 )
 
 __all__ = [
+    "COPY_TIMELINE",
     "CREATE_TIMELINE",
     "DELETE_TIMELINE",
     "EDIT_TIMELINE",

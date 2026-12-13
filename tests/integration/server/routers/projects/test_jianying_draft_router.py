@@ -10,7 +10,7 @@ from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import SetReason
+from lib.edit_timeline.operations import SetVolume
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.project.project_manager import ProjectManager
 from server.http.auth import create_download_token
@@ -73,8 +73,8 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
         "demo",
         timeline_id,
         base_revision=1,
-        summary="补充理由",
-        operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
+        summary="降低原声音量",
+        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
         author=RevisionAuthor(kind="arcreel_agent"),
     )
     conflicting = await draft_client.post(url)

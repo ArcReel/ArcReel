@@ -102,6 +102,32 @@ export interface EditTimelineReadout {
   issues: EditTimelineIssue[];
 }
 
+type Trim = Pick<EditClipTrim, "source_in" | "source_out">;
+type Music = Partial<Pick<EditBgmClip, "start" | "source_in" | "source_out" | "volume" | "fade_in" | "fade_out">>;
+
+export type TimelineOperation =
+  | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: EditClipTransition | null }
+  | { op: "delete" | "delete_bgm" | "place_narration"; clip: string }
+  | { op: "move"; clip: string; after: string | null }
+  | { op: "set_trim"; clip: string; trim: Trim | null }
+  | { op: "set_hold"; clip: string; hold: number }
+  | { op: "set_volume"; clip: string; volume: number }
+  | { op: "set_transition"; clip: string; transition: EditClipTransition | null }
+  | ({ op: "insert_bgm"; bgm_id: string; start: number } & Music)
+  | ({ op: "set_bgm"; clip: string } & Music);
+
+export interface EditTimelineRequest {
+  base_revision: number;
+  summary: string;
+  operations: TimelineOperation[];
+}
+
+export interface EditTimelineResult extends Omit<EditTimelineReadout, "latest_revision"> {
+  base_revision: number;
+  message: string;
+  deleted_clip_ids: string[];
+}
+
 export interface EpisodeEditOverview {
   episode: number;
   timeline_count: number;
