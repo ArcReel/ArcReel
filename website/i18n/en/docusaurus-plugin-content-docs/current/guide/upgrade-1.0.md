@@ -61,6 +61,7 @@ If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit 
 Startup, ZIP import, and restoration of a deleted project use the same upgrade rules.
 
 - **Formal scripts** keep your manual edits. An old plan never overwrites a script. If an episode only has a plan, it keeps its source text and no script is generated.
+- The upgrade keeps each episode’s existing source and rebuilds a missing one only from a verified original passage. Check the upgrade report for copies of ambiguous or conflicting files and for episodes whose source could not be recovered.
 - Existing **shot numbers** and the highest number issued are preserved. Reference-video shots keep IDs such as `E1U4`. Timelines, media, and version history carry over. When moving to a new machine, choose a full archive to include past versions.
 - The upgrade converts image and video prompts to **plain text** using the previous formatting. Edit visuals and motion in the prompt and character speech in the dialogue list. Preview and generation add the lines automatically. Narration uses the original passage, and ads use the voiceover copy. Reference videos still take speech and asset references from the unit text. If an old prompt conflicts with an edited dialogue list, the upgrade keeps the list and reports where to find a copy of the original.
 
