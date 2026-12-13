@@ -195,7 +195,7 @@ Open Usage Records from the workspace header to see calls in progress, outcomes,
 
 If generation fails, expand the error and task details. When a finished video cannot be retrieved, use Retry Download if the task panel offers it. See [task states and recovery](./faq.md#task-states) for other failures.
 
-## 7. Edit and Render {#compose-and-export}
+## 7. Edit and Export {#compose-and-export}
 
 ### 7.1 Edit and render the final cut {#compose-final-video}
 
@@ -205,16 +205,23 @@ The timeline keeps clip order, durations, and source in and out points. Reorderi
 
 Select a video clip, adjust the **original audio** slider on the right, and click **Save**. If the Agent saves the same timeline first, the page keeps your draft and shows the latest revision number and volume. Check the changes, click **Reviewed, keep draft**, then click **Save**. To use the latest volume instead, click **Discard changes**.
 
-Click **Render** at the top of the edit view and select **Final cut** in the "Render · <edit timeline name>" dialog. An up-to-date final cut can be downloaded directly. When there is no final cut yet, or it is behind the edit timeline, start a render; the dialog shows its progress, and you can download the result when it finishes.
+In **Edit**, select a timeline, save your changes, and click **Export**. Check the timeline name and revision before choosing a format.
 
-The dialog also selects the final cut version; each combination is a separate final cut:
+- **Final cut** renders an MP4. Open a **Jianying draft** in Jianying Desktop to continue editing. Both need video covering each clip’s in and out points.
+- **Images ZIP** includes original images in clip order. **Storyboard PDF** shows each image, shot ID, start time, and duration. **Animatic MP4** plays the boards with the edit’s timing, holds, transitions, available narration, subtitles, and music. These three formats require a storyboard image and a known range for each clip. They work without an Agent or video model. Reference video projects can export a final cut or a Jianying draft.
+
+Check missing clips under **Final cut**. Click a clip to locate the cut or a shot ID to edit the shot, then use the return button. A shot used three times can leave three gaps, but it is quoted and generated once. If the expected video ends before the out point, select a longer version or adjust the cut. Generating missing videos is a separate action.
+
+Click **Download** when the task finishes. Reopen the timeline to see progress and results. Exporting again replaces the previous file for that format and option set. Download it first if you need to keep it.
+
+Each combination of **Final cut** options is saved separately.
 
 - **Narration version**: available only to TTS voiceover projects, defaulting to **With narration**. A narration longer than its clip is mixed in at its full length; it is not shortened, later narrations are not shifted, and the issue list reports the overlap. Whatever runs past the end of the final cut is cut off.
 - **Burn in subtitles**: checked by default. Subtitles are drawn into the video frames and cannot be turned off during playback; the font is the bundled Source Han Sans. When subtitles contain characters this font lacks, the issue list names those characters.
 
 For background music, click the upload button next to the BGM track name in the edit view and upload MP3, WAV, or M4A audio (up to 100 MB). ArcReel measures the loudness once during upload and brings every BGM to the same loudness level; near-silent audio cannot be uploaded. BGM belongs to the whole project, so edit timelines in every episode can use it. After uploading, ask the Agent in the chat to place the BGM on the edit timeline; when the BGM is shorter than the timeline, the Agent places another section after it. Only one BGM plays at a time; any part past the end of the edit timeline is cut off with a 1-second fade-out at the cut. Both the final cut and the Jianying draft mix in the BGM. Uploaded BGM cannot be deleted from the page yet.
 
-Before rendering, check:
+Before exporting, check the following items.
 
 - clip order;
 - aspect ratio;
@@ -227,9 +234,9 @@ Transitions in the preview may differ from the exported video. When you select a
 
 ### 7.2 Export a Jianying draft {#export-jianying-draft}
 
-To keep refining subtitles, audio tracks, transitions, and pacing in Jianying, select **Jianying draft** in the same render dialog. See the [Jianying Draft Export guide](./jianying-export.md) for detailed steps.
+To refine the edit in Jianying, click **Export** and select **Jianying draft**. See the [Jianying Draft Export guide](./jianying-export.md) for detailed steps.
 
-**Export project** in the top bar only downloads the whole project as an archive; it does not export final cuts or Jianying drafts.
+To move the whole project, export a backup from project settings.
 
 ## 8. First Project Completion Checklist {#first-project-checklist}
 
