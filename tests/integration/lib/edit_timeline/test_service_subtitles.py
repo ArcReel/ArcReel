@@ -1,6 +1,7 @@
-"""字幕逐条改字：只存为剪法的覆盖文字，预览与静图预演按修订读取，台词与配音不动。"""
+"""字幕逐条改字：按「片段 + 镜头内第几句」存为剪法覆盖，预览与静图预演按修订读取，台词与配音不动。"""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -12,16 +13,29 @@ from server.services.presentation.timeline_preview import TimelinePreviewService
 AUTHOR = RevisionAuthor(kind="creator", user_id="u1")
 
 
-async def _set(service: EditTimelineService, timeline_id: str, base: int, text: str | None, source: str = "你好"):
-    operation = {"op": "set_subtitle", "unit_id": "E1U1", "source": source, "text": text}
+async def _edit(service: EditTimelineService, timeline_id: str, base: int, *operations: dict[str, Any]):
     return await service.edit(
         "demo",
         timeline_id,
         base_revision=base,
         summary="改字幕",
-        operations=[TimelineOperationAdapter.validate_python(operation)],
+        operations=[TimelineOperationAdapter.validate_python(operation) for operation in operations],
         author=AUTHOR,
     )
+
+
+def _subtitle(clip: str, source: str, text: str | None, index: int | None = None) -> dict[str, Any]:
+    return {"op": "set_subtitle", "clip": clip, "index": index, "source": source, "text": text}
+
+
+def _lines(media) -> list[tuple[str, int, str, str | None]]:
+    return [(item.clip_id, item.sentence, item.text, item.source_text) for item in media.schedule.subtitles]
+
+
+def _voiceover(pm: ProjectManager, text: str) -> None:
+    script = pm.load_script("demo", "episode_1.json")
+    script["video_units"][1]["text"] = text
+    pm.save_script("demo", script, "episode_1.json")
 
 
 async def test_override_follows_the_revision_without_touching_the_script(
@@ -34,22 +48,81 @@ async def test_override_follows_the_revision_without_touching_the_script(
     timeline_id = created.timeline.id
     preview = TimelinePreviewService(pm)
 
-    written = await _set(service, timeline_id, created.revision, "  您好  ")
+    written = await _edit(service, timeline_id, created.revision, _subtitle("c1", "你好", "  您好  "))
 
-    def lines(media) -> list[tuple[str, str, str | None]]:
-        return [
-            (item.clip_id, item.text, item.source_text) for item in media.schedule.subtitles if item.clip_id == "c1"
-        ]
+    def first(media) -> list[tuple[str, int, str, str | None]]:
+        return [line for line in _lines(media) if line[0] == "c1"]
 
-    assert lines(await preview.media("demo", timeline_id)) == [("c1", "您好", "你好")]
-    assert lines(await preview.media("demo", timeline_id, images_only=True)) == [("c1", "您好", "你好")]
-    assert lines(await preview.media("demo", timeline_id, revision=created.revision)) == [("c1", "你好", None)]
+    assert first(await preview.media("demo", timeline_id)) == [("c1", 0, "您好", "你好")]
+    assert first(await preview.media("demo", timeline_id, images_only=True)) == [("c1", 0, "您好", "你好")]
+    assert first(await preview.media("demo", timeline_id, revision=created.revision)) == [("c1", 0, "你好", None)]
     readout = await service.read("demo", timeline_id)
-    assert [(item.source, item.text, item.active) for item in readout.subtitle_overrides] == [("你好", "您好", True)]
+    assert [(item.clip, item.index, item.text, item.active) for item in readout.subtitle_overrides] == [
+        ("c1", 0, "您好", True)
+    ]
     assert script_path.read_bytes() == script_before
 
-    reverted = await _set(service, timeline_id, written.revision, None)
-    assert lines(await preview.media("demo", timeline_id, revision=reverted.revision)) == [("c1", "你好", None)]
+    reverted = await _edit(service, timeline_id, written.revision, _subtitle("c1", "你好", None))
+    assert first(await preview.media("demo", timeline_id, revision=reverted.revision)) == [("c1", 0, "你好", None)]
+
+
+async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
+    pm: ProjectManager, service: EditTimelineService, install_video: Callable[[str, float], None]
+) -> None:
+    _voiceover(pm, "{等等。船来了。等等。}")
+    install_video("E1U2", 1.5)
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    timeline_id = created.timeline.id
+    preview = TimelinePreviewService(pm)
+    reused = await _edit(
+        service, timeline_id, created.revision, {"op": "insert", "unit_id": "E1U2", "after": "c3", "trim": None}
+    )
+    readout = await service.read("demo", timeline_id)
+    locators = [(line.index, line.source) for line in readout.clips[1].subtitles]
+    assert (readout.clips[1].id, locators) == ("c2", [(0, "等等。"), (1, "船来了。"), (2, "等等。")])
+
+    with pytest.raises(EditTimelineError) as caught:
+        await _edit(service, timeline_id, reused.revision, _subtitle("c2", "等等。", "等一下。"))
+    assert (caught.value.params["field"], caught.value.params["allowed"]) == (
+        "index",
+        "0: 等等。 / 1: 船来了。 / 2: 等等。",
+    )
+
+    changed = await _edit(service, timeline_id, reused.revision, _subtitle("c2", "等等。", "等一下。", index=2))
+    for images_only in (False, True):
+        media = await preview.media("demo", timeline_id, images_only=images_only)
+        assert [line[1:3] for line in _lines(media) if line[0] in ("c2", "c4")] == [
+            (0, "等等。"),
+            (1, "船来了。"),
+            (2, "等一下。"),
+            (0, "等等。"),
+            (1, "船来了。"),
+            (2, "等等。"),
+        ]
+    history = await preview.media("demo", timeline_id, revision=reused.revision)
+    assert [line[2] for line in _lines(history) if line[0] == "c2"] == ["等等。", "船来了。", "等等。"]
+
+    # 分割：后半段沿用改字；删掉它时改字一并移除
+    split = await _edit(
+        service,
+        timeline_id,
+        changed.revision,
+        {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0, "source_out": 0.75}},
+        {"op": "insert", "unit_id": "E1U2", "after": "c2", "trim": {"source_in": 0.75, "source_out": 1.5}},
+    )
+    media = await preview.media("demo", timeline_id)
+    assert [line[:3] for line in _lines(media) if line[0] == "c5"][-1] == ("c5", 2, "等一下。")
+    await _edit(service, timeline_id, split.revision, {"op": "delete", "clip": "c5"})
+    readout = await service.read("demo", timeline_id)
+    assert [(item.clip, item.index) for item in readout.subtitle_overrides] == [("c2", 2)]
+
+    # 台词变了：第 2 句不再是原句时改字失效，不会套到别的句子上；台词改回后恢复
+    _voiceover(pm, "{船来了。等等。}")
+    readout = await service.read("demo", timeline_id)
+    assert [item.active for item in readout.subtitle_overrides] == [False]
+    assert [line.text for line in readout.clips[1].subtitles] == ["船来了。", "等等。"]
+    _voiceover(pm, "{等等。船来了。等等。}")
+    assert [item.active for item in (await service.read("demo", timeline_id)).subtitle_overrides] == [True]
 
 
 async def test_unknown_source_sentence_lists_the_unit_sentences(
@@ -59,9 +132,8 @@ async def test_unknown_source_sentence_lists_the_unit_sentences(
     created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
 
     with pytest.raises(EditTimelineError) as caught:
-        await _set(service, created.timeline.id, created.revision, "您好", source="再见")
+        await _edit(service, created.timeline.id, created.revision, _subtitle("c1", "再见", "您好"))
 
     assert caught.value.code == "operation_invalid"
-    assert caught.value.params["field"] == "source"
-    assert caught.value.params["allowed"] == "你好"
+    assert (caught.value.params["field"], caught.value.params["allowed"]) == ("source", "0: 你好")
     assert (await service.read("demo", created.timeline.id)).revision == created.revision

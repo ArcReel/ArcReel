@@ -117,13 +117,17 @@ class PlacedNarration:
 
 @dataclass(frozen=True, slots=True)
 class PlacedSubtitle:
-    """``text`` 是实际显示的文字；这条剪法改过字时 ``source_text`` 记下被替换的原句，未改为 None。"""
+    """``text`` 是实际显示的文字；这条剪法改过字时 ``source_text`` 记下被替换的原句，未改为 None。
+
+    ``sentence`` 是这句在所属镜头字幕里的序号（从 0 起），与 ``clip_id`` 一起定位逐条改字。
+    """
 
     start_us: int
     duration_us: int
     text: str
     clip_id: str
     source_text: str | None = None
+    sentence: int = 0
 
     @property
     def end_us(self) -> int:
@@ -156,20 +160,21 @@ class DraftPlacement:
 def _clip_subtitles(
     clip: PlacedClip, unit: UnitMaterial, content: EditTimelineContent, *, carries: bool
 ) -> list[PlacedSubtitle]:
-    def cue_at(start_us: int, duration_us: int, cue: UnitCue) -> PlacedSubtitle:
-        text = content.subtitle_text(unit.unit_id, cue.text)
-        return PlacedSubtitle(start_us, duration_us, text, clip.clip_id, cue.text if text != cue.text else None)
+    def cue_at(start_us: int, duration_us: int, cue: UnitCue, sentence: int) -> PlacedSubtitle:
+        text = content.subtitle_text(clip.clip_id, sentence, cue.text)
+        source = cue.text if text != cue.text else None
+        return PlacedSubtitle(start_us, duration_us, text, clip.clip_id, source, sentence)
 
     if unit.subtitles_follow_narration:
         if not carries:
             return []
-        return [cue_at(clip.start_us + cue.start_us, cue.duration_us, cue) for cue in unit.subtitles]
+        return [cue_at(clip.start_us + cue.start_us, cue.duration_us, cue, at) for at, cue in enumerate(unit.subtitles)]
     placed: list[PlacedSubtitle] = []
-    for cue in unit.subtitles:
+    for at, cue in enumerate(unit.subtitles):
         start = max(cue.start_us, clip.source_in_us)
         end = min(cue.end_us, clip.source_out_us)
         if end > start:
-            placed.append(cue_at(clip.start_us + start - clip.source_in_us, end - start, cue))
+            placed.append(cue_at(clip.start_us + start - clip.source_in_us, end - start, cue, at))
     return placed
 
 

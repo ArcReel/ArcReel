@@ -72,7 +72,10 @@ def test_subtitles_follow_narration_only_on_the_carrying_clip() -> None:
 
     placement = place_timeline(content, {"U1": _unit("U1", cues=cues, narration_us=3 * S)})
 
-    assert placement.subtitles == (PlacedSubtitle(0, 1 * S, "一", "c1"), PlacedSubtitle(1 * S, 2 * S, "二二", "c1"))
+    assert placement.subtitles == (
+        PlacedSubtitle(0, 1 * S, "一", "c1", sentence=0),
+        PlacedSubtitle(1 * S, 2 * S, "二二", "c1", sentence=1),
+    )
 
 
 def test_source_time_subtitles_show_only_inside_each_clips_window() -> None:
@@ -87,9 +90,9 @@ def test_source_time_subtitles_show_only_inside_each_clips_window() -> None:
     placement = place_timeline(content, {"U1": _unit("U1", cues=cues)})
 
     assert placement.subtitles == (
-        PlacedSubtitle(0, 1_500_000, "乙", "c1"),
-        PlacedSubtitle(1_500_000, 500_000, "丙", "c1"),
-        PlacedSubtitle(3 * S, 500_000, "甲", "c2"),
+        PlacedSubtitle(0, 1_500_000, "乙", "c1", sentence=1),
+        PlacedSubtitle(1_500_000, 500_000, "丙", "c1", sentence=2),
+        PlacedSubtitle(3 * S, 500_000, "甲", "c2", sentence=0),
     )
 
 
