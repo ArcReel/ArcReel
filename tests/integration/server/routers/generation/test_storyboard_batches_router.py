@@ -165,7 +165,9 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert all(m["task"]["batch_id"] == batch["batch_id"] for m in batch["members"][:2])
 
 
-async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(board_client, board_projects):
+async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(
+    board_client, board_projects, board_queue
+):
     _write_episode(
         board_projects,
         [_segment("E1S01"), _with_storyboard(board_projects, "E1S02"), _segment("E1S03"), _segment("E1S04")],
@@ -203,6 +205,17 @@ async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_
         ("E1S01", "conflict", "generation_active_task_conflict", first[0]["task_id"]),
         ("E1S03", "conflict", "generation_active_task_conflict", first[0]["task_id"]),
     ]
+
+    task_id = first[0]["task_id"]
+    await board_queue.cancel_task(task_id)
+    request = {"task_ids": [task_id, task_id]}
+    batches = (await board_client.post(f"{BASE}/batches", json=request)).json()
+    assert len({row["batch_id"] for row in batches}) == len(batches) == 2
+    for row in batches:
+        assert row["done"]
+        assert row["counts"]["cancelled"] == 2
+        assert [m["unit_id"] for m in row["members"]] == ["E1S01", "E1S03"]
+    assert (await board_client.post("/api/v1/projects/other/generation/batches", json=request)).json() == []
 
 
 async def test_video_without_model_is_not_quoted_as_executable(board_client, board_projects):

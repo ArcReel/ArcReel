@@ -2,11 +2,12 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
-from lib.generation.generation_queue import get_generation_queue
+from lib.generation.generation_queue import GenerationBatchNotFound, get_generation_queue
+from lib.generation.generation_result import GenerationProblemCode
 from lib.infra.api_errors import ApiError
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser
@@ -48,3 +49,43 @@ async def estimate(project_name: str, request: GenerationRequest, user: CurrentU
 @router.post("/submit")
 async def submit(project_name: str, request: GenerationRequest, user: CurrentUser):
     return await _run(project_name, user.id, request, preview=False)
+
+
+@router.post("/batches")
+async def batches_for_tasks(
+    project_name: str, user: CurrentUser, task_ids: list[str] = Body(embed=True, max_length=200)
+):
+    """任务终态只作唤醒。按成员关系取回每次提交的进度，不暴露准入快照和供应商结果。"""
+    queue = get_generation_queue()
+    summaries = []
+    for batch_id in await queue.list_batch_ids_for_tasks(task_ids):
+        try:
+            batch = await queue.get_generation_batch(project_name=project_name, user_id=user.id, batch_id=batch_id)
+        except GenerationBatchNotFound:
+            continue
+        deleted = {
+            item.unit_id
+            for item in (batch.generation_result.items if batch.generation_result else [])
+            if item.problem and item.problem.code == GenerationProblemCode.TARGET_DELETED
+        }
+        summaries.append(
+            {
+                "batch_id": batch_id,
+                "submission_state": batch.submission_state,
+                "done": batch.done,
+                "counts": batch.counts,
+                "members": [
+                    {
+                        "unit_id": member.unit_id,
+                        "status": member.status,
+                        "target_deleted": member.unit_id in deleted,
+                        "task": member.task,
+                        "failed_units": [row["unit_id"] for row in member.failed_units or [] if row.get("unit_id")],
+                        "written_count": len(member.written_ids or []),
+                    }
+                    for member in batch.members
+                    if member.task
+                ],
+            }
+        )
+    return summaries
