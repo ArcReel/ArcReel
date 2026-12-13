@@ -583,12 +583,12 @@ class GenerationQueue:
         await asyncio.to_thread(assert_project_migration_ok, project_name, self._project_manager)
 
     async def render_enqueue_absent(self, task_id: str) -> bool:
-        """只核查已退出入队会话的失败项。取得原事务的锁后重新查询，不能沿用先前的空结果。"""
+        """取得原事务的锁后重新查询，不能沿用先前的空结果。"""
         async with self._task_repo() as repo:
-            return await repo.try_lock_render_enqueue(task_id) and await repo.get(task_id) is None
+            return await repo.try_lock_render_enqueue(task_id, after_flush=False) and await repo.get(task_id) is None
 
     def _render_reference(
-        self, project_name: str, payload: dict[str, Any], task_id: str, *, action: Literal["pin", "release", "defer"]
+        self, project_name: str, payload: dict[str, Any], task_id: str, *, action: Literal["pin", "release"]
     ) -> None:
         from lib.edit_timeline.store import EditTimelineStore
         from lib.project.project_manager import get_project_manager
@@ -602,11 +602,9 @@ class GenerationQueue:
             history = store.revisions(document)
             if action == "release":
                 history.release(revision, task_id)
-            elif action == "defer":
-                history.mark_failed_enqueue(revision, task_id)
             else:
                 store.read_revision(document, revision)
-                history.pin(revision, task_id)
+                history.pin(revision, task_id, guarded_enqueue=True)
 
     @asynccontextmanager
     async def _task_repo(self) -> AsyncGenerator[TaskRepository]:
@@ -756,7 +754,7 @@ class GenerationQueue:
 
         async def _pin_render(session, new_task_id: str) -> None:
             nonlocal pinned_task
-            if not await TaskRepository(session).try_lock_render_enqueue(new_task_id):
+            if not await TaskRepository(session).try_lock_render_enqueue(new_task_id, after_flush=True):
                 raise RuntimeError("render enqueue lock unavailable")
             await run_sync_transaction(self._render_reference, project_name, payload or {}, new_task_id, action="pin")
             pinned_task = new_task_id
@@ -796,9 +794,6 @@ class GenerationQueue:
             except BaseException:
                 if pinned_task is not None:
                     try:
-                        await run_sync_transaction(
-                            self._render_reference, project_name, payload or {}, pinned_task, action="defer"
-                        )
                         if await self.render_enqueue_absent(pinned_task):
                             await run_sync_transaction(
                                 self._render_reference, project_name, payload or {}, pinned_task, action="release"
