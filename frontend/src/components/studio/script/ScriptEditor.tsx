@@ -12,7 +12,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
-import { blank, identity, kindOf, rows, shapes, splitShot, textFor, type Kind, type Shot } from "./content";
+import { blank, identity, kindOf, rows, shapes, splitDuration, splitShot, textFor, type Kind, type Shot } from "./content";
 import { ScriptHistory, ShotSummary } from "./ScriptHistory";
 import { ShotForm } from "./ShotForm";
 
@@ -61,6 +61,8 @@ interface Draft {
   original?: Shot;
   after: string | null;
   parts: Shot[];
+  // 仅拆镜时记录。手改即使碰巧与某次平分相同，后续冲突也要保留。
+  autoDuration?: boolean[];
 }
 
 function changedFields(original: Shot, part: Shot) {
@@ -208,10 +210,16 @@ export function ScriptEditor({
   const anchor = current ? focus : latest.length ? identity(latest[latest.length - 1], kind) : null;
   function adopt() {
     if (!draft || !review) return;
-    const { original } = draft;
+    const { original, autoDuration } = draft;
     // 拆镜会复制原稿。各段只保留相对原稿实际改动的字段，其他字段以核对过的版本为准。
     const parts = original && current
-      ? draft.parts.map((part) => ({ ...current, ...changedFields(original, part) }))
+      ? draft.parts.map((part, i) => {
+          const merged = { ...current, ...changedFields(original, part) };
+          if (autoDuration) {
+            merged.duration_seconds = autoDuration[i] ? splitDuration(current.duration_seconds, i) : part.duration_seconds;
+          }
+          return merged;
+        })
       : draft.parts;
     setDraft({ ...draft, base: review.revision, original: draft.original && current, after: anchor ?? null, parts });
     setReview(undefined);
@@ -282,11 +290,21 @@ export function ScriptEditor({
                   value={value}
                   firstPart={i === 0}
                   patch={(patch) =>
-                    setDraft({ ...draft, parts: draft.parts.map((p, j) => (i === j ? { ...p, ...patch } : p)) })
+                    setDraft({
+                      ...draft,
+                      parts: draft.parts.map((p, j) => (i === j ? { ...p, ...patch } : p)),
+                      autoDuration: draft.autoDuration?.map((auto, j) =>
+                        i === j && "duration_seconds" in patch ? false : auto,
+                      ),
+                    })
                   }
                   split={
                     draft.parts.length === 1
-                      ? () => setDraft({ ...draft, parts: splitShot(value, draft.kind) })
+                      ? () => {
+                          const parts = splitShot(value, draft.kind);
+                          const auto = value.duration_seconds === draft.original?.duration_seconds;
+                          setDraft({ ...draft, parts, autoDuration: [auto, auto] });
+                        }
                       : undefined
                   }
                 />
