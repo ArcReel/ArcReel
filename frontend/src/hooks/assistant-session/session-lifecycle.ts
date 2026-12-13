@@ -58,6 +58,8 @@ export function createAssistantSessionLifecycle(deps: {
   let projectAbort: AbortController | null = null;
   let projectAbortOwner: string | null = null;
   let sessionsWriteVersion = 0;
+  let listRequest = 0;
+  let appliedListRequest = 0;
   let loadedSessionId: string | null = null;
   let selectOnLoad = true;
   let deferredResume: { projectName: string; sessionId: string } | null = null;
@@ -115,19 +117,38 @@ export function createAssistantSessionLifecycle(deps: {
     store.getState().setSessions(sessions.filter((s) => s.project_name === projectName));
   };
 
+  // 初次加载、重试和后台刷新共用读取顺序。保留请求期间的活动，同时接入列表里新发现的会话。
+  const beginListRead = () => {
+    const request = ++listRequest;
+    const before = store.getState().sessionActivities;
+    return (sessions: SessionMeta[]) => {
+      const state = store.getState();
+      if (request < appliedListRequest) return state.sessions;
+      appliedListRequest = request;
+      if (state.sessionActivities === before) return sessions;
+      return sessions.map((session) => {
+        const activity = state.sessionActivities[session.id];
+        return activity && activity !== before[session.id]
+          ? { ...session, status: activity.status, attention: activity.attention }
+          : session;
+      });
+    };
+  };
+
   const refreshSessions = (projectName: string | null) => {
     if (!projectName || projectAbortOwner !== projectName) return;
     const signal = projectAbort?.signal;
     if (!signal) return;
     const writeVersion = sessionsWriteVersion;
+    const reconcile = beginListRead();
     API.listAssistantSessions(projectName, null, { signal })
       .then((res) => {
         if (signal.aborted) return;
         if (projectAbortOwner !== projectName) return;
         if (sessionsWriteVersion !== writeVersion) return;
-        const fresh = res.sessions ?? [];
+        const fresh = reconcile(res.sessions ?? []);
         store.getState().setSessionListError(null);
-        if (fresh.length > 0) store.getState().setSessions(fresh);
+        store.getState().setSessions(fresh);
       })
       .catch((err: unknown) => {
         reportNonAbortError("assistant-session:refresh-sessions", err, signal);
@@ -218,11 +239,12 @@ export function createAssistantSessionLifecycle(deps: {
     }
     store.getState().setSessionListError(null);
     const writeVersion = sessionsWriteVersion;
+    const reconcile = beginListRead();
     let sessions: SessionMeta[];
     try {
       const res = await API.listAssistantSessions(projectName, null, { signal: currentProjectAbort.signal });
       if (currentProjectAbort.signal.aborted) return;
-      sessions = res.sessions ?? [];
+      sessions = reconcile(res.sessions ?? []);
     } catch (err) {
       if (!loadSignal.aborted && !currentProjectAbort.signal.aborted) {
         reportNonAbortError("assistant-session:list-sessions", err, loadSignal);
@@ -311,6 +333,7 @@ export function createAssistantSessionLifecycle(deps: {
     projectAbortOwner = projectName;
     loadedSessionId = null;
     deletedSessionIds.clear();
+    store.setState({ sessionActivities: {} });
 
     API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
       .then((res) => {
@@ -343,7 +366,9 @@ export function createAssistantSessionLifecycle(deps: {
 
   const handleResumeSignals = (projectName: string | null) => {
     const signals = store.getState().takeSessionResumeSignals();
-    if (signals.some((s) => s.kind === "list" && s.projectName === projectName)) refreshSessions(projectName);
+    if (signals.some((s) => s.projectName === projectName && (s.kind === "list" || (s.kind === "resync" && s.refreshList)))) {
+      refreshSessions(projectName);
+    }
     const sessionId = store.getState().currentSessionId;
     if (!projectName || !sessionId) return;
     const relevant = signals.some(

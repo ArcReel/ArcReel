@@ -182,6 +182,37 @@ describe("useAssistantSession", () => {
     });
   });
 
+  it("未打开会话时重连也刷新侧栏，保留读取期间到达的审批", async () => {
+    const s = makeSession("s", "running");
+    const pending = createDeferred<{ sessions: SessionMeta[] }>();
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValueOnce({ sessions: [s] }).mockReturnValueOnce(pending.promise);
+    await act(async () => { renderHook(() => useAssistantSession("demo", { selectSession: false })); });
+    act(() => useAssistantStore.getState().requestSessionResync("demo"));
+    act(() => useAssistantStore.getState().applySessionActivity({
+      project_name: "demo", session_id: "s", status: "running", attention: "approval", resumed: false,
+    }));
+    await act(async () => pending.resolve({ sessions: [s, { ...makeSession("other", "running"), attention: "question" }] }));
+    expect(useAssistantStore.getState().sessions.map((row) => row.attention)).toEqual(["approval", "question"]);
+    expect(useAssistantStore.getState().currentSessionId).toBeNull();
+  });
+
+  it("另一窗口新建会话触发的列表逆序返回时，不移除较新列表里的会话", async () => {
+    const first = createDeferred<{ sessions: SessionMeta[] }>();
+    const second = createDeferred<{ sessions: SessionMeta[] }>();
+    const s = makeSession("s", "running");
+    vi.spyOn(API, "listAssistantSessions").mockResolvedValueOnce({ sessions: [s] })
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await act(async () => { renderHook(() => useAssistantSession("demo", { selectSession: false })); });
+    for (const id of ["a", "b"]) {
+      act(() => useAssistantStore.getState().applySessionActivity({
+        project_name: "demo", session_id: id, status: "running", attention: null, resumed: false,
+      }));
+    }
+    await act(async () => second.resolve({ sessions: [s, makeSession("a", "idle"), makeSession("b", "idle")] }));
+    await act(async () => first.resolve({ sessions: [s, makeSession("a", "idle")] }));
+    expect(useAssistantStore.getState().sessions.map((row) => row.id)).toEqual(["s", "a", "b"]);
+  });
+
   describe("queued messages", () => {
     async function openRunningWithQueue() {
       mockRunningSession();

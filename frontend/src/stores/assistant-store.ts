@@ -6,6 +6,7 @@ import type {
   DraftDeltaPayload,
   DraftState,
   FailureObservation,
+  FocusTarget,
   PendingApproval,
   PendingQuestion,
   QueuedMessage,
@@ -29,8 +30,16 @@ export type StartupFailureOrigin = "send" | "rewrite" | "summary_branch";
 
 export type SessionResumeSignal =
   | { kind: "resumed"; projectName: string; sessionId: string }
-  | { kind: "resync"; projectName: string }
+  | { kind: "resync"; projectName: string; refreshList: boolean }
   | { kind: "list"; projectName: string };
+
+export type DraftRef = Extract<FocusTarget, { kind: "shot" | "asset" | "episode" }>;
+
+interface ComposerDraft {
+  text: string;
+  /** 未设置时跟随选中项；null 表示首次输入时没有选中项。 */
+  reference?: DraftRef | null | "dismissed";
+}
 
 interface AssistantState {
   sessions: SessionMeta[];
@@ -47,8 +56,8 @@ interface AssistantState {
   queuedMessages: QueuedMessage[];
 
   input: string;
-  /** 未发送的输入框文字，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
-  composerDrafts: Record<string, string>;
+  /** 未发送的输入框文字与引用，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
+  composerDrafts: Record<string, ComposerDraft>;
   sending: boolean;
   interrupting: boolean;
   error: string | null;
@@ -78,6 +87,8 @@ interface AssistantState {
   isDraftSession: boolean;
 
   sessionResumeSignals: SessionResumeSignal[];
+  /** 读列表时用对象身份识别请求发出后到达的活动。 */
+  sessionActivities: Record<string, AssistantSessionActivityPayload>;
 
   setSessions: (sessions: SessionMeta[]) => void;
   setCurrentSessionId: (id: string | null) => void;
@@ -96,6 +107,7 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
+  setComposerReference: (key: string, reference: DraftRef | null | "dismissed") => void;
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   setError: (error: string | null, detail?: string | null) => void;
@@ -120,7 +132,7 @@ interface AssistantState {
   setCurrentProject: (project: string | null) => void;
   setIsDraftSession: (draft: boolean) => void;
   notifySessionResumed: (projectName: string, sessionId: string) => void;
-  requestSessionResync: (projectName: string) => void;
+  requestSessionResync: (projectName: string, refreshList?: boolean) => void;
   /** 项目事件流报来的会话状态；不认识的会话（别的窗口新建）改为重新拉取列表。 */
   applySessionActivity: (payload: AssistantSessionActivityPayload) => void;
   takeSessionResumeSignals: () => SessionResumeSignal[];
@@ -200,6 +212,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     currentProject: null,
     isDraftSession: false,
     sessionResumeSignals: [],
+    sessionActivities: {},
 
     setSessions: (sessions) => set({ sessions }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
@@ -310,11 +323,15 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setInput: (input) => set({ input }),
     setComposerDraft: (key, text) => {
       const drafts = get().composerDrafts;
-      if ((drafts[key] ?? "") === text) return;
       const next = { ...drafts };
-      if (text) next[key] = text;
-      else delete next[key];
+      if (!text) delete next[key];
+      else if (text.trim() || !drafts[key]?.text.trim()) next[key] = { ...drafts[key], text };
+      else next[key] = { text };
       set({ composerDrafts: next });
+    },
+    setComposerReference: (key, reference) => {
+      const drafts = get().composerDrafts;
+      set({ composerDrafts: { ...drafts, [key]: { text: drafts[key]?.text ?? "", reference } } });
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),
@@ -361,13 +378,15 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
     notifySessionResumed: (projectName, sessionId) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),
-    requestSessionResync: (projectName) =>
-      set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName }] })),
-    applySessionActivity: ({ project_name: projectName, session_id: id, status, attention, resumed }) => {
-      const { sessions, sessionResumeSignals } = get();
+    requestSessionResync: (projectName, refreshList = true) =>
+      set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName, refreshList }] })),
+    applySessionActivity: (activity) => {
+      const { project_name: projectName, session_id: id, status, attention, resumed } = activity;
+      const { sessions, sessionResumeSignals, sessionActivities } = get();
       const signals: SessionResumeSignal[] = resumed ? [{ kind: "resumed", projectName, sessionId: id }] : [];
       if (!sessions.some((s) => s.id === id)) signals.push({ kind: "list", projectName });
       set({
+        sessionActivities: { ...sessionActivities, [id]: activity },
         sessions: sessions.map((s) => (s.id === id ? { ...s, status, attention } : s)),
         ...(signals.length > 0 ? { sessionResumeSignals: [...sessionResumeSignals, ...signals] } : {}),
       });

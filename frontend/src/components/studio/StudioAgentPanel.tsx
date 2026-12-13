@@ -11,29 +11,20 @@ import {
   SubagentNavContext,
 } from "@/components/copilot/chat/SubagentCard";
 import { Button } from "@/components/ui/button";
-import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { composerDraftKey, useAssistantStore, type DraftRef } from "@/stores/assistant-store";
 import type { ContentBlock, Turn } from "@/types";
 import { useStudio, useStudioAgent } from "./studio-context";
-import { useStudioStore } from "./studio-store";
+import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import type { StudioLocation } from "./studio-location";
 
 /** 草稿引用的对象：随画布选中项变化，首次输入时冻结。 */
-type DraftRef =
-  | { kind: "shot"; episode: number; shot_id: string }
-  | { kind: "asset"; asset_type: string; asset_id: string }
-  | { kind: "episode"; episode: number };
-
 function refFromLocation(location: StudioLocation): DraftRef | null {
   const selection = location.selection;
   if (selection?.kind === "asset") return { kind: "asset", asset_type: selection.asset_type, asset_id: selection.asset_id };
   if (location.episode === null) return null;
-  if (selection?.kind === "shot") return { kind: "shot", episode: location.episode, shot_id: selection.shot_id };
-  return { kind: "episode", episode: location.episode };
+  if (selection?.kind === "shot") return { kind: "shot", episode_id: location.episode, shot_id: selection.shot_id };
+  return { kind: "episode", episode_id: location.episode };
 }
-
-/** 冻结后带 ref（可为 null 表示冻结时没有选中项）；只移除过引用、还没输入时只有 dismissed。 */
-type DraftRefEntry = { ref?: DraftRef | null; dismissed: boolean };
 
 function sameRef(a: DraftRef | null, b: DraftRef | null): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -59,7 +50,7 @@ function collectSubagents(turns: Turn[], draft: Turn | null): ContentBlock[] {
  */
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go, openFocus, closeAgent } = useStudio();
+  const { location, layout, go, openFocus, openSession, closeAgent } = useStudio();
   const agent = useStudioAgent();
   const isDraft = useAssistantStore((s) => s.isDraftSession);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
@@ -104,33 +95,23 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const sessionDone = sessionStatus !== "running";
 
   // 草稿引用：输入框为空时跟随画布选中项；首次输入时冻结，之后选中项变化只提示，可一键改绑或移除。
-  const refKey = JSON.stringify(refFromLocation(location));
-  const currentRef = useMemo(() => JSON.parse(refKey) as DraftRef | null, [refKey]);
-  // 与输入框草稿同一归属保存：关闭面板或换会话再回来，引用随草稿还原，不会被换成当前选中项。
-  const projectName = useProjectsStore((s) => s.currentProjectName);
-  const draftKey = composerDraftKey(projectName, currentSessionId);
-  const refKeyInView = `agent-draft-ref:${draftKey}`;
-  const hasText = useAssistantStore((s) => Boolean(s.composerDrafts[draftKey]?.trim()));
-  const refEntry = useStudioStore((s) => s.viewState[refKeyInView]) as DraftRefEntry | undefined;
-  const setViewState = useStudioStore((s) => s.setViewState);
+  const currentRef = useMemo(() => refFromLocation(location), [location]);
+  // 路由切换先于会话加载。挂载时就按目标地址接收预填，位置返回也不回滚草稿。
+  const draftKey = composerDraftKey(location.project, location.session === NEW_SESSION ? null : location.session);
+  const hasText = useAssistantStore((s) => Boolean(s.composerDrafts[draftKey]?.text.trim()));
+  const frozenRef = useAssistantStore((s) => s.composerDrafts[draftKey]?.reference);
+  const setReference = useAssistantStore((s) => s.setComposerReference);
   useEffect(() => {
-    const entry = useStudioStore.getState().viewState[refKeyInView] as DraftRefEntry | undefined;
-    const frozen = entry !== undefined && "ref" in entry;
-    if (!hasText && frozen) setViewState(refKeyInView, undefined);
-    else if (hasText && !frozen) setViewState(refKeyInView, { ref: currentRef, dismissed: entry?.dismissed ?? false });
-  }, [currentRef, hasText, refKeyInView, setViewState]);
-  const frozenRef = refEntry !== undefined && "ref" in refEntry ? refEntry.ref : undefined;
-  const dismissed = refEntry?.dismissed ?? false;
-  const setFrozenRef = (ref: DraftRef | null) => setViewState(refKeyInView, { ref, dismissed: false });
-  const setDismissed = () => setViewState(refKeyInView, { ...refEntry, dismissed: true });
-  const draftRef = dismissed ? null : frozenRef === undefined ? currentRef : frozenRef;
-  const stale = !dismissed && frozenRef !== undefined && currentRef !== null && !sameRef(frozenRef, currentRef);
+    if (hasText && frozenRef === undefined) setReference(draftKey, currentRef);
+  }, [currentRef, draftKey, frozenRef, hasText, setReference]);
+  const draftRef = frozenRef === "dismissed" ? null : frozenRef === undefined ? currentRef : frozenRef;
+  const stale = frozenRef !== "dismissed" && frozenRef !== undefined && currentRef !== null && !sameRef(frozenRef, currentRef);
 
   const refLabel = useCallback(
     (ref: DraftRef) => {
-      if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode: ref.episode, id: ref.shot_id });
+      if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode: ref.episode_id, id: ref.shot_id });
       if (ref.kind === "asset") return t("studio_agent_ref_asset", { type: t(`studio_agent_ref_type_${ref.asset_type}`), id: ref.asset_id });
-      return t("studio_episode_number", { episode: ref.episode });
+      return t("studio_episode_number", { episode: ref.episode_id });
     },
     [t],
   );
@@ -149,7 +130,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
           <button
             type="button"
             aria-label={t("studio_agent_ref_remove", { ref: refLabel(draftRef) })}
-            onClick={setDismissed}
+            onClick={() => setReference(draftKey, "dismissed")}
             className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <X aria-hidden className="size-3" />
@@ -157,7 +138,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         </span>
       )}
       {stale && currentRef && (
-        <Button type="button" variant="link" size="xs" onClick={() => setFrozenRef(currentRef)}>
+        <Button type="button" variant="link" size="xs" onClick={() => setReference(draftKey, currentRef)}>
           {t("studio_agent_ref_rebind", { ref: refLabel(currentRef) })}
         </Button>
       )}
@@ -242,6 +223,8 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         <SubagentNavContext.Provider value={setSubagentId}>
           <AgentConversation
             api={agent}
+            draftKey={draftKey}
+            onNewSession={() => openSession(NEW_SESSION)}
             approvalId={location.approvalId}
             readonly={openSubagent !== null}
             replaceFlow={openSubagent ? <SubagentView block={openSubagent} /> : undefined}

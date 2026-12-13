@@ -21,7 +21,7 @@ import {
   useImageAttachments,
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
-import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
+import { composerDraftKey, hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import type { AgentSessionConfigPatch, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
@@ -49,7 +49,7 @@ interface AgentComposerProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
   /** 输入框上方的附加行，如工作台的草稿引用。 */
   top?: ReactNode;
-  /** 草稿归属（项目 + 会话）；给出时文字存进 assistant store，换 key 时就地载入该会话的草稿。 */
+  /** 草稿归属（项目 + 会话）；换 key 时就地载入该会话的草稿。 */
   draftKey?: string;
 }
 
@@ -93,14 +93,15 @@ export function AgentComposer({
   onQueueAction,
   onSwitchConfig,
   top,
-  draftKey,
+  draftKey = composerDraftKey(null, null),
 }: AgentComposerProps) {
   const { t } = useTranslation("dashboard");
   const groupRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
-  const [text, setText] = useState(() => (draftKey ? (useAssistantStore.getState().composerDrafts[draftKey] ?? "") : ""));
+  const text = useAssistantStore((s) => s.composerDrafts[draftKey]?.text ?? "");
+  const setText = useCallback((value: string) => useAssistantStore.getState().setComposerDraft(draftKey, value), [draftKey]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -131,10 +132,11 @@ export function AgentComposer({
   } = useImageAttachments();
   // 换会话时就地换成该会话的草稿，不重挂输入框（附件区、斜杠菜单等状态跟着组件走）。
   // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
+  const input = useAssistantStore((s) => s.input);
   const [shownDraftKey, setShownDraftKey] = useState(draftKey);
+  if (slash && (input || draftKey !== shownDraftKey)) closeSlash();
   if (draftKey !== shownDraftKey) {
     setShownDraftKey(draftKey);
-    setText(draftKey ? (useAssistantStore.getState().composerDrafts[draftKey] ?? "") : "");
     if (images.length > 0) removeImages(images.map((image) => image.id));
     invalidatePendingTranscodes();
   }
@@ -171,38 +173,25 @@ export function AgentComposer({
       onSend(submittedText.trim(), submittedImages.length > 0 ? submittedImages : undefined).then((accepted) => {
         if (!accepted) return;
         // 新会话发出首条后 key 会换成会话 ID，原 key 下的草稿要在这里一并清掉。
-        if (draftKey) {
-          const store = useAssistantStore.getState();
-          store.setComposerDraft(draftKey, withoutSubmittedText(store.composerDrafts[draftKey] ?? "", submittedText));
-        }
-        setText((current) => withoutSubmittedText(current, submittedText));
+        const current = useAssistantStore.getState().composerDrafts[draftKey]?.text ?? "";
+        setText(withoutSubmittedText(current, submittedText));
         removeImages(submittedImages.map((image) => image.id));
       }),
     );
-  }, [canSend, closeSlash, draftKey, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, draftKey, images, invalidatePendingTranscodes, onSend, removeImages, setText, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
+  // 挂载前和发送期间的预填都追加到所属草稿，保留尚未发送的内容。
   useEffect(() => {
-    const inject = (injected: string) => {
-      // 预填只补充，不覆盖用户尚未发送的草稿。
-      setText((current) =>
-        !current.trim() ? injected : current.includes(injected) ? current : `${current.trimEnd()}\n${injected}`,
-      );
-      closeSlash();
-      void Promise.resolve().then(() => {
-        useAssistantStore.getState().setInput("");
-      });
-      requestAnimationFrame(() => textareaRef.current?.focus());
-    };
-    // 面板关闭时写入的预填要在输入框挂载后接上，否则会滞留并挡住入口的后续预填。
-    const pending = useAssistantStore.getState().input;
-    if (pending) inject(pending);
-    return useAssistantStore.subscribe((state, prev) => {
-      if (!state.input || state.input === prev.input) return;
-      inject(state.input);
-    });
-  }, [closeSlash]);
+    const store = useAssistantStore.getState();
+    if (!input || store.input !== input) return;
+    const current = store.composerDrafts[draftKey]?.text ?? "";
+    if (!current.trim()) setText(input);
+    else if (!current.includes(input)) setText(`${current.trimEnd()}\n${input}`);
+    store.setInput("");
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [draftKey, input, setText]);
 
   const selectSlashCommand = useCallback(
     (command: string) => {
@@ -212,7 +201,7 @@ export function AgentComposer({
       closeSlash();
       textareaRef.current?.focus();
     },
-    [closeSlash, slash, text],
+    [closeSlash, setText, slash, text],
   );
 
   const moveSlashActive = (step: number) => {
@@ -280,9 +269,6 @@ export function AgentComposer({
   };
 
   const hasAttachments = images.length > 0;
-  useEffect(() => {
-    if (draftKey) useAssistantStore.getState().setComposerDraft(draftKey, text);
-  }, [draftKey, text]);
 
   return (
     <div hidden={hidden && !showQueue} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">

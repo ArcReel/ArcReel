@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useAppStore } from "@/stores/app-store";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget } from "@/types";
 import { voidCall } from "@/utils/async";
@@ -116,6 +116,8 @@ export function AgentCopilot() {
 
       <AgentConversation
         api={api}
+        draftKey={composerDraftKey(currentProjectName, currentSessionId)}
+        onNewSession={handleNewSession}
         approvalId={requested?.session_id === currentSessionId ? requested?.approval_id : null}
         replaceFlow={
           historyOpen ? (

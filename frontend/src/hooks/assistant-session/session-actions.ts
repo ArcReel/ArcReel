@@ -144,7 +144,16 @@ export function createAssistantSessionActions(deps: {
           t("image_message_session_title"),
         );
         store.getState().setCurrentSessionId(returnedSessionId);
-        lifecycle.writeSessions(projectName, [newSession, ...store.getState().sessions]);
+        // 首轮活动可能早于发送回执，侧栏已读到的会话和待确认状态优先。
+        const { sessions, sessionActivities } = store.getState();
+        if (!sessions.some((session) => session.id === returnedSessionId)) {
+          const activity = sessionActivities[returnedSessionId];
+          if (activity) {
+            newSession.status = activity.status;
+            newSession.attention = activity.attention;
+          }
+          lifecycle.writeSessions(projectName, [newSession, ...sessions]);
+        }
         store.getState().setIsDraftSession(false);
         lifecycle.markLoaded(returnedSessionId);
         saveLastSessionId(projectName, returnedSessionId);

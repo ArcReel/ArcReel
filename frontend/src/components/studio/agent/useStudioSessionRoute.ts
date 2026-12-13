@@ -28,7 +28,7 @@ export function useStudioSessionRoute(
     if (routeChanged) {
       if (location.session === NEW_SESSION) {
         if (store.currentSessionId !== null || !store.isDraftSession) agent.createNewSession();
-      } else if (location.session !== null && location.session !== store.currentSessionId) {
+      } else if (location.session !== null) {
         void agent.switchSession(location.session);
       }
       return;
