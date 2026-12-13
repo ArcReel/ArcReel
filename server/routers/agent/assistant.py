@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -33,7 +34,7 @@ from lib.infra.api_errors import (
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
-from server.agent_runtime.models import SessionMeta
+from server.agent_runtime.models import SessionAttention, SessionMeta, SessionStatus
 from server.agent_runtime.service import (
     AssistantService,
     InterruptSettleTimeoutError,
@@ -505,6 +506,43 @@ async def list_sessions(
         project_name=project_name, status=status, limit=limit, offset=offset
     )
     return {"sessions": [s.model_dump(mode="json") for s in sessions]}
+
+
+class ActiveSessionItem(BaseModel):
+    """大厅活跃胶囊只需要定位与状态，不带消息正文、凭据或引擎配置。"""
+
+    id: str
+    project_name: str
+    title: str
+    status: SessionStatus
+    attention: SessionAttention | None
+    updated_at: datetime
+
+
+class ActiveSessionsResponse(BaseModel):
+    sessions: list[ActiveSessionItem]
+
+
+# 跨项目的只读入口，挂在 /api/v1 下；与项目内会话路由共用内嵌 Agent 拒绝规则。
+global_router = APIRouter(dependencies=[Depends(reject_embedded_agent)])
+
+
+@global_router.get("/agent/sessions/active", response_model=ActiveSessionsResponse)
+async def list_active_sessions() -> ActiveSessionsResponse:
+    sessions = await get_assistant_service().list_active_sessions()
+    return ActiveSessionsResponse(
+        sessions=[
+            ActiveSessionItem(
+                id=s.id,
+                project_name=s.project_name,
+                title=s.title,
+                status=s.status,
+                attention=s.attention,
+                updated_at=s.updated_at,
+            )
+            for s in sessions
+        ]
+    )
 
 
 @router.get("/sessions/{session_id}")

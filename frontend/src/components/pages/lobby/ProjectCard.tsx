@@ -36,6 +36,8 @@ export interface ProjectCardActions {
 
 type ProjectCardProps = {
   project: ProjectSummary;
+  /** 进入项目的地址，缺省为旧工作台。 */
+  href?: string;
   operation?: ProjectOperation;
   refreshEpoch?: number;
   exporting?: boolean;
@@ -60,7 +62,7 @@ const STATE_LABEL: Record<ProjectState, string> = {
   completed: "dashboard:lobby_card_status_completed",
 };
 
-export function ProjectCard({ project, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
+export function ProjectCard({ project, href, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
   const { t, i18n } = useTranslation(["dashboard", "onboarding"]);
   const status = asProjectStatus(project.status);
   const state = projectState(status);
@@ -72,7 +74,7 @@ export function ProjectCard({ project, readOnly, actions, operation, refreshEpoc
       className="group relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors duration-fast hover:border-primary/40 has-focus-visible:border-ring"
     >
       <Link
-        href={`/app/projects/${project.name}`}
+        href={href ?? `/app/projects/${project.name}`}
         className="flex flex-1 flex-col text-foreground no-underline outline-none"
       >
         <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} />

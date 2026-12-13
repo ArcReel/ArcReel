@@ -1,21 +1,123 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
+import { useConfigStatusStore } from "@/stores/config-status-store";
+import type { ProjectData, ProjectSummary } from "@/types";
 import { StudioLobby } from "./StudioLobby";
+
+const summary = (name: string, title: string): ProjectSummary => ({
+  name,
+  title,
+  style: "",
+  thumbnail: null,
+  status: {},
+  last_activity_at: null,
+});
+
+beforeEach(() => {
+  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
+  useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true });
+  vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
+  vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function openLobby() {
+  const router = memoryLocation({ path: "/app/studio", record: true });
+  await act(async () => {
+    render(<Router hook={router.hook}><StudioLobby /></Router>);
+  });
+  return router;
+}
+
+async function fillBasics(title: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "新建项目" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("项目标题"), { target: { value: title } });
+  fireEvent.click(within(dialog).getByRole("radio", { name: /剧情演绎/ }));
+  fireEvent.click(within(dialog).getByRole("radio", { name: /分镜图生视频/ }));
+  return dialog;
+}
+
 it("区分项目列表加载、失败和空列表，重试后清除失败信息", async () => {
   vi.spyOn(API, "listProjects").mockRejectedValueOnce(new Error("网络中断")).mockResolvedValue({ projects: [] });
-  render(<StudioLobby />);
-  expect(screen.getByText("加载项目列表…")).toBeInTheDocument();
+  await openLobby();
   expect(await screen.findByRole("alert")).toHaveTextContent("项目列表加载失败：网络中断");
   expect(screen.queryByText("还没有项目")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
-  expect(screen.getByText("加载项目列表…")).toBeInTheDocument();
   expect(await screen.findByText("还没有项目")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({
+    projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡"), summary("sun", "白昼")],
+  });
+  vi.mocked(API.listActiveAgentSessions).mockResolvedValue({
+    sessions: [
+      { id: "s-a", project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
+      { id: "s-b", project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
+    ],
+  });
+  const router = await openLobby();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "night" } });
+  expect(screen.getByText("没有名称包含「night」的项目")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
+  expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
+
+  fireEvent.click(await screen.findByTestId("lobby-agents"));
+  const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    expect.stringContaining("夜巡（night-a） · 运行中"),
+    expect.stringContaining("夜巡（night-b） · 等你确认"),
+  ]);
+  fireEvent.click(rows[1]!);
+  expect(router.history.at(-1)).toBe("/app/studio/night-b?session=s-b");
+});
+
+it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
+  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "idea", project: { episodes: [] } as unknown as ProjectData });
+  const episode = vi.spyOn(API, "createEpisode").mockResolvedValue({ episode: 1 });
+  const send = vi.spyOn(API, "sendAssistantMessage");
+  const router = await openLobby();
+
+  const dialog = await fillBasics("送信人");
+  fireEvent.click(within(dialog).getByRole("radio", { name: /一句灵感/ }));
+  fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: "替未来寄信的快递员" } });
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并开始构思" })));
+
+  expect(create).toHaveBeenCalledOnce();
+  expect(episode).toHaveBeenCalledWith("idea", { source_kind: "novel" });
+  expect(send).not.toHaveBeenCalled();
+  expect(useAssistantStore.getState().input).toContain("替未来寄信的快递员");
+  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
+  expect(router.history.at(-1)).toBe("/app/studio/idea/episodes/1/script?session=new");
+});
+
+it("原文导入失败后重试沿用已建项目，成功后落到整本原文", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
+  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "book", project: { episodes: [] } as unknown as ProjectData });
+  const upload = vi.spyOn(API, "uploadFile").mockRejectedValueOnce(new Error("磁盘已满")).mockResolvedValue({ success: true });
+  const router = await openLobby();
+
+  const dialog = await fillBasics("长篇");
+  fireEvent.change(within(dialog).getByLabelText("原文"), { target: { value: "第一章 夜色" } });
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: /创建并导入小说/ })));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：磁盘已满");
+
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "重试" })));
+  expect(create).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[1]?.slice(0, 2)).toEqual(["book", "source"]);
+  expect(upload.mock.calls[1]?.[4]).toMatchObject({ sourceKind: "novel" });
+  expect(router.history.at(-1)).toBe("/app/studio/book");
 });

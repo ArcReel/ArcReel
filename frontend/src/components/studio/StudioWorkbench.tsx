@@ -22,7 +22,7 @@ import { buildStudioPath, parseStudioLocation, resolveStudioFocus, type StudioLo
 import { useStudioChanges } from "./useStudioChanges";
 import { useBatchNotifications } from "./useBatchNotifications";
 import { useOpenNotification } from "./useOpenNotification";
-import { useStudioStore } from "./studio-store";
+import { entryEpisode, rememberEpisode, useStudioStore } from "./studio-store";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
 
@@ -102,6 +102,7 @@ function StudioProject({
 
   const projectData = useProjectsStore((s) => (s.currentProjectName === project ? s.currentProjectData : null));
   const firstEpisode = projectData?.episodes[0]?.episode ?? null;
+  const landingEpisode = useMemo(() => (projectData ? entryEpisode(project, projectData.episodes) : null), [project, projectData]);
   const href = buildStudioPath(location);
 
   const go = useCallback<StudioContextValue["go"]>(
@@ -114,13 +115,15 @@ function StudioProject({
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);
   useEffect(() => {
-    if (location.view === "workbench" && location.episode !== null) setLastWorkbenchHref(href);
-  }, [href, location.episode, location.view, setLastWorkbenchHref]);
+    if (location.view !== "workbench" || location.episode === null) return;
+    setLastWorkbenchHref(href);
+    rememberEpisode(project, location.episode);
+  }, [href, location.episode, location.view, project, setLastWorkbenchHref]);
 
-  // 进入项目根：有分集时落到首集，保留待定位的项目资产。替换历史，后退不会停在中间地址。
+  // 进入项目根：有分集时落到本机最近停留且仍存在的集，否则首集；保留待定位的项目资产与会话。替换历史，后退不会停在中间地址。
   const rootRedirect =
-    location.view === "workbench" && location.episode === null && firstEpisode !== null
-      ? buildStudioPath({ ...location, episode: firstEpisode })
+    location.view === "workbench" && location.episode === null && landingEpisode !== null
+      ? buildStudioPath({ ...location, episode: landingEpisode })
       : null;
 
   const returnStack = useStudioStore((s) => s.returnStack);

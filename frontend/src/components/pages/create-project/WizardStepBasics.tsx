@@ -1,4 +1,4 @@
-import { useId, type Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,9 +39,13 @@ export interface WizardStepBasicsProps {
   value: WizardBasicsValue;
   onChange: (next: WizardBasicsValue) => void;
   titleRef?: Ref<HTMLInputElement>;
+  /** 广告简报输入；起点自带原文时由调用方关闭。 */
+  showBrief?: boolean;
+  /** 生成方式卡片下方的说明。 */
+  routeNote?: ReactNode;
 }
 
-export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasicsProps) {
+export function WizardStepBasics({ value, onChange, titleRef, showBrief = true, routeNote }: WizardStepBasicsProps) {
   const { t } = useTranslation("dashboard");
   const reactId = useId();
   const titleId = `${reactId}-title`;
@@ -88,7 +92,7 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
         </div>
       </WizardSection>
 
-      {value.contentMode === "ad" && (
+      {showBrief && value.contentMode === "ad" && (
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${reactId}-brief`} className="text-sm font-medium">{t("ad_brief_title")}</label>
           <Textarea
@@ -127,7 +131,9 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
             generationRoute: next,
           })
         }
-      />
+      >
+        {routeNote}
+      </GenerationRouteCards>
     </div>
   );
 }

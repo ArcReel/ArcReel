@@ -174,3 +174,48 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
     assert (listed.status, listed.attention) == ("completed", None)
     assert {project for project, _ in activity} == {"demo"}
     assert [(p["status"], p["attention"]) for _, p in activity][-2:] == [("running", None), ("completed", None)]
+
+
+async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_projects(runtime, tmp_path):
+    """大厅胶囊：同名会话按所属项目各自列出；落库残留的 running、已结束和项目已删除的会话不算活跃。"""
+    service, driver = runtime
+    for name in ("demo", "other"):
+        await asyncio.to_thread((tmp_path / "projects" / name).mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread((tmp_path / "projects" / name / "project.json").write_text, "{}")
+    release = asyncio.Event()
+
+    async def turn(ctx: FakeTurnContext):
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        if ctx.content == "ask":
+            await ctx.request_approval(
+                ApprovalRequest(approval_id="gen", session_id=ctx.spec.session_id, category="generate", tool_name="x")
+            )
+        elif ctx.content == "hold":
+            await release.wait()
+        ctx.emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    driver.turn_handler = turn
+    waiting = await service.meta_store.create("demo", "waiting", title="同名会话", model="model")
+    running = await service.meta_store.create("other", "running", title="同名会话", model="model")
+    finished = await service.meta_store.create("demo", "finished", title="已结束", model="model")
+    dormant = await service.meta_store.create("demo", "dormant", title="重启前残留", model="model")
+    await service.meta_store.update_status(dormant.id, "running")
+    for meta, content in ((waiting, "ask"), (running, "hold"), (finished, "done")):
+        await service.send_or_create(meta.project_name, content, session_id=meta.id)
+
+    expected = {
+        ("demo", waiting.id, "同名会话", "running", "approval"),
+        ("other", running.id, "同名会话", "running", None),
+    }
+
+    async def active() -> set[tuple[str, str, str, str, str | None]]:
+        return {(s.project_name, s.id, s.title, s.status, s.attention) for s in await service.list_active_sessions()}
+
+    async with asyncio.timeout(5):
+        while await active() != expected or await service.session_manager.get_status(finished.id) != "completed":
+            await asyncio.sleep(0.02)
+
+    await asyncio.to_thread((tmp_path / "projects" / "other" / "project.json").unlink)
+    assert await active() == {("demo", waiting.id, "同名会话", "running", "approval")}
+    release.set()

@@ -13,6 +13,7 @@ export interface CreateEpisodeBody {
   after?: number | null;
   title?: string;
   hook?: string;
+  source_kind?: SourceKind;
 }
 
 export interface EpisodeDeletionImpact {

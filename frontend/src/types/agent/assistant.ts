@@ -72,6 +72,16 @@ export interface ContextUsageSnapshot {
   updated_at?: string | null;
 }
 
+/** 大厅活跃胶囊：跨项目运行中或等你确认的会话，只含定位与状态。 */
+export interface ActiveAgentSession {
+  id: string;
+  project_name: string;
+  title: string;
+  status: SessionStatus;
+  attention: SessionAttention | null;
+  updated_at: string;
+}
+
 export interface SessionMeta {
   id: string;
   project_name: string;

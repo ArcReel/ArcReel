@@ -1,4 +1,5 @@
 import type {
+  ActiveAgentSession,
   SessionMeta,
   AgentSessionConfigPatch,
   AgentSessionConfigSwitchResponse,
@@ -143,6 +144,11 @@ export const agentApi = {
     scope: AgentMemoryScope
   ): Promise<{ rebuilt: boolean; indexed_files: number }> {
     return apiTransport.request(`${agentMemoryBase(scope)}/rebuild-index`, { method: "POST" });
+  },
+
+  /** 跨项目运行中或等你确认的会话，供大厅顶栏胶囊直达。 */
+  listActiveAgentSessions(options: { signal?: AbortSignal } = {}): Promise<{ sessions: ActiveAgentSession[] }> {
+    return apiTransport.request("/agent/sessions/active", { signal: options.signal });
   },
 
   async listAssistantSessions(

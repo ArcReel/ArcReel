@@ -33,7 +33,17 @@ function hasDiagnostics(diagnostics: ImportFailureDiagnostics | undefined): diag
   return !!diagnostics && diagnostics.blocking.length + diagnostics.auto_fixable.length + diagnostics.warnings.length > 0;
 }
 
-export function useProjectImport({ onImported }: { onImported: () => void }): {
+export function useProjectImport({
+  onImported,
+  onPicked,
+  projectPath = (name) => `/app/projects/${name}`,
+}: {
+  onImported: () => void;
+  /** 选好文件、开始导入时调用；取消选择不触发。 */
+  onPicked?: () => void;
+  /** 导入成功后进入项目的地址，缺省为旧工作台。 */
+  projectPath?: (projectName: string) => string;
+}): {
   importing: boolean;
   openPicker: () => void;
   element: ReactNode;
@@ -68,7 +78,7 @@ export function useProjectImport({ onImported }: { onImported: () => void }): {
       }
       onImported();
 
-      const navigateTo = `/app/projects/${result.project_name}`;
+      const navigateTo = projectPath(result.project_name);
       const { auto_fixed: autoFixed, warnings } = result.diagnostics;
       const hasFindings = autoFixed.length > 0 || warnings.length > 0;
       if (!hasFindings && !left) {
@@ -133,7 +143,9 @@ export function useProjectImport({ onImported }: { onImported: () => void }): {
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file) void importFile({ file, policy: "prompt", confirmReport: false });
+    if (!file) return;
+    onPicked?.();
+    void importFile({ file, policy: "prompt", confirmReport: false });
   };
 
   const element = (

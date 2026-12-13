@@ -54,6 +54,32 @@ function readSessionsCollapsed(): boolean {
   return typeof localStorage !== "undefined" && localStorage.getItem(SESSIONS_KEY) === "1";
 }
 
+const LAST_EPISODES_KEY = "arcreel_studio_last_episodes";
+const LAST_EPISODES_LIMIT = 50;
+
+function readLastEpisodes(): [string, number][] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(LAST_EPISODES_KEY) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((item): item is [string, number] => Array.isArray(item) && typeof item[0] === "string" && Number.isInteger(item[1]))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 本机记住每个项目最近停留的集；从大厅或胶囊进入项目根时优先回到这里。 */
+export function rememberEpisode(project: string, episode: number) {
+  const rest = readLastEpisodes().filter(([name]) => name !== project);
+  localStorage.setItem(LAST_EPISODES_KEY, JSON.stringify([[project, episode], ...rest].slice(0, LAST_EPISODES_LIMIT)));
+}
+
+/** 最近停留的集仍在项目里才采用，否则落到播出顺序首集；分集已删或换了项目时不会跳错集。 */
+export function entryEpisode(project: string, episodes: readonly { episode: number }[]): number | null {
+  const remembered = readLastEpisodes().find(([name]) => name === project)?.[1];
+  return episodes.find((entry) => entry.episode === remembered)?.episode ?? episodes[0]?.episode ?? null;
+}
+
 const scrollContainers = new Map<string, HTMLElement>();
 
 function readScroll(): StudioReturnPoint["scroll"] {
