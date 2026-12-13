@@ -8,9 +8,9 @@
 
 ## 编辑源文
 
-- 旁白/解说与剧情演绎项目使用 `mcp__arcreel__upload_source` 登记整本源文（`role="whole_source"`）或单集原文（`role="episode"`），使用 `mcp__arcreel__edit_source_text` 局部或整段修改。直接放入 `source/` 未登记的文件不是源文。
-- 整本源文按 `whole_source_files` 顺序读取；切出集的 `source/episode_{N}.txt` 由分集账本派生。剧情演绎项目的 `source_kind`（`novel` / `screenplay`）记录在源文项或自带原文集中，缺省按 `novel`。
-- 修改整本源文可能触发切出集重映射：工具返回受影响集清单与 `revision` 时，先将影响告知用户，获确认后再带同一 `revision` 提交。删除或重排整本源文文件留给 Web 端「分集」视图。
+- 导入原文用 `mcp__arcreel__upload_source`。整本选 `role="whole_source"`，已拆好的单集逐集用 `role="episode"`。按原稿选择 `source_kind`（小说 `novel`、剧本 `screenplay`），与项目创作类型无关。首次导入会尝试调用文本模型生成故事设定。若返回 `overview_error`，原文已经保存。
+- 写稿、修改或核对摘录时用 `mcp__arcreel__get_episode_source` 读取 `episode_id` 对应的本集原文。把读到的 `source.revision` 传给 `mcp__arcreel__edit_source_text` 的 `revision`。整段改写传 `text`，局部修改传 `replacements`，按顺序用 `new_text` 替换唯一命中的 `old_text`。只改类型时传 `source_kind`。
+- 遇到冲突先保留拟稿，重读本集并核对差异，确认仍适用的改动再提交。正式脚本使用独立的脚本修订号。
 
 ## 全媒体历史版本与回滚
 
@@ -27,7 +27,7 @@
 ## 回收站
 
 1. 删除项目资产或角色衍生用 `mcp__arcreel__delete_asset`（建议先 `dry_run=true` 预览按集引用影响）；删除剪辑时间线用 `mcp__arcreel__delete_timeline(timeline=...)`；删除未引用文件或非当前历史版本用 `mcp__arcreel__delete_project_file`。上述删除一律移入项目回收站（默认保留 30 天），不彻底删除。
-2. `patch_episode_script` 的 `remove`、正式脚本覆盖、`merge_asset` 及 `upload_source` 替换旧源文件均会写入删除记录。
+2. `patch_episode_script` 的 `remove`、正式脚本覆盖及 `merge_asset`均会写入删除记录。
 3. 恢复前用 `mcp__arcreel__list_trash_records` 确认记录 ID，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（分镜/单元分配新 ID、重名自动换名）；若返回 `degraded=true`，告知用户已恢复内容并引导其在 Web「项目设置 → 项目文件」下载 `download_only` 结构文件。
 4. 清空回收站与彻底删除仅限用户在 Web「项目设置 → 项目文件」操作，Agent 永不代执行。
 

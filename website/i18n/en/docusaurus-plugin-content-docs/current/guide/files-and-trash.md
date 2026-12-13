@@ -26,7 +26,7 @@ Each file is labeled with its role in the project:
 | Agent configuration | `CLAUDE.md` and the skills under `.claude/` | No |
 | Project memory | The Agent's project memory | No; you can jump to the project memory screen to edit it |
 
-From a referenced file you can jump to the screen that owns it (assets, storyboards, the grid view, episodes, the edit timeline, or project settings); types with item-level focus (assets, storyboards, episodes, and edit timelines) also focus the matching entry. Click **Back** on the project settings page to return to the episode or view you came from. That screen explains the impact of a change, so edits and deletions happen there. For a source file under `source/` that is not in use yet, the file view sends you back to the **Episodes** view to decide: add it to the whole source, use it as an episode's source, or delete it.
+From a referenced file you can jump to the screen that owns it (assets, storyboards, the grid view, episodes, the edit timeline, or project settings); types with item-level focus (assets, storyboards, episodes, and edit timelines) also focus the matching entry. Click **Back** on the project settings page to return to the episode or view you came from. That screen explains the impact of a change, so edits and deletions happen there.
 
 To delete an unreferenced file or a past version, select it and click **Move to project trash**. No confirmation dialog appears; the notification has a **Restore** button so you can undo right away. When you select several files, each file becomes its own deletion record, so you can restore one of them later. The snapshot of the current version cannot be deleted.
 
@@ -56,7 +56,7 @@ After you delete an unreferenced file or a past version, the file returns to its
 
 On the episode page or in the **Episodes** view, choose **Move to project trash**. The episode's source text, script, edit timelines and final cuts, grids, and the media and version history of its storyboards and video units become one deletion record.
 
-A restored episode keeps its original episode ID and is placed at the end of the playback order. It always comes back as an episode with its own source text, and its pre-deletion source text becomes the episode's source. If the episode was originally cut from the whole source, that passage stays uncut and does not compete for the source range with episodes planned later.
+A restored episode keeps its ID and source text and appears at the end of the playback order. Deleting or restoring an episode leaves the split position unchanged.
 
 ### Assets and derivatives {#assets}
 
@@ -101,7 +101,7 @@ If the episode, storyboard, or character they belong to no longer exists, these 
 
 ### Source files {#sources-and-drafts}
 
-- Source files: when you delete a source file in the **Episodes** view, or upload a file with the same name to replace an old one, the source text and its original upload become one deletion record. A restored source file always comes back as a source file that is not part of the whole source. You decide in the **Episodes** view whether to add it to the whole source, use it as an episode's source, or delete it, so a restore never changes how episode sources are cut. If the original path is taken, the source file and its original upload are renamed together to `name (n)`.
+Restoring a legacy source file also restores its original upload. If the path is taken, both files are renamed to `name (n)`. Restoring a file leaves the episode source unchanged.
 
 ### Edit timelines {#edit-timelines}
 
