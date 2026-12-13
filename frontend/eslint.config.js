@@ -15,6 +15,7 @@ export const ENQUEUE_METHODS = [
   "authorPrompts",
   "editImage",
   "exportJianyingDraft",
+  "exportStoryboards",
   "generateCharacter",
   "generateCharacterDerivative",
   "generateCharacterVoiceSample",
