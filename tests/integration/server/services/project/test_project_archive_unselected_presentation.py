@@ -112,8 +112,15 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
 
     await _upload_e1s01_video(pm, project_path, monkeypatch)
 
+    directory = pm.data_root / "download"
+    directory.mkdir()
     package, _name = await TimelineJianyingDraftService(pm).package_download(
-        "demo", timeline_id, narration="with_narration", draft_root="/Users/me/JianyingPro Drafts", jianying_version="6"
+        "demo",
+        timeline_id,
+        directory=directory,
+        narration="with_narration",
+        draft_root="/Users/me/JianyingPro Drafts",
+        jianying_version="6",
     )
     shutil.rmtree(package.parent)
 

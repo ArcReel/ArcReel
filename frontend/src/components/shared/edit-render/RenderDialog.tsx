@@ -126,6 +126,20 @@ export function RenderDialog({
   );
 }
 
+// 附件由浏览器原生接收，错误响应只在隐藏框架中加载，不会替换工作台或另存为视频。
+function downloadExport(url: string, expiresIn: number, onFailure: () => void) {
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = url;
+  const cleanup = window.setTimeout(() => frame.remove(), expiresIn * 1000);
+  frame.onload = () => {
+    window.clearTimeout(cleanup);
+    frame.remove();
+    onFailure();
+  };
+  document.body.appendChild(frame);
+}
+
 function RenderPanel({
   projectName,
   timelineId,
@@ -206,37 +220,38 @@ function RenderPanel({
     setDownloadError(null);
     setDownloading(true);
     try {
-      const token = kind === "final_cut" ? null : await API.requestExportToken(projectName, "current");
+      const legacyCut = !revision && kind === "final_cut";
+      const token = legacyCut ? null : await API.requestExportToken(projectName, "current");
       if (checkSelection && !await checkSelection()) return;
-      if (downloadTarget.current !== artifact) return;
-      if (kind === "final_cut") {
-        const url = "download_url" in artifact ? artifact.download_url : null;
-        if (url) triggerBrowserDownload(url, `${timelineName}.mp4`);
+      if (downloadTarget.current !== artifact || artifact.version === null) return;
+      if (legacyCut && "download_url" in artifact && artifact.download_url) {
+        triggerBrowserDownload(artifact.download_url, `${timelineName}.mp4`);
         return;
       }
       if (!token) return;
-      const { download_token } = token;
-      if (kind !== "jianying_draft") {
-        if ("revision" in artifact && artifact.version !== null) {
-          triggerBrowserDownload(API.getStoryboardDownloadUrl(
-            projectName, timelineId, kind, artifact.version, artifact.revision, download_token,
-          ));
-        }
-        return;
+      const { download_token, expires_in } = token;
+      const failed = () => {
+        if (downloadTarget.current === artifact) setDownloadError(t("export_file_unavailable"));
+      };
+      if (kind === "final_cut" && "subtitles" in artifact) {
+        downloadExport(API.getFinalCutDownloadUrl(
+          projectName, timelineId, artifact, artifact.version, download_token,
+        ), expires_in, failed);
+      } else if (kind === "jianying_draft" && "narration" in artifact) {
+        const root = draftPath.trim();
+        localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
+        localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
+        const url = API.getJianyingDraftDownloadUrl(
+          projectName, timelineId, root, download_token, jianyingVersion, artifact.narration,
+          revision ? artifact.version : undefined,
+        );
+        if (revision) downloadExport(url, expires_in, failed);
+        else triggerBrowserDownload(url);
+      } else if (boards && "revision" in artifact) {
+        triggerBrowserDownload(API.getStoryboardDownloadUrl(
+          projectName, timelineId, kind, artifact.version, artifact.revision, download_token,
+        ));
       }
-      const root = draftPath.trim();
-      localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
-      localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
-      triggerBrowserDownload(
-        API.getJianyingDraftDownloadUrl(
-          projectName,
-          timelineId,
-          root,
-          download_token,
-          jianyingVersion,
-          narration ?? "without_narration",
-        ),
-      );
     } catch (err) {
       setDownloadError(errMsg(err));
     } finally {

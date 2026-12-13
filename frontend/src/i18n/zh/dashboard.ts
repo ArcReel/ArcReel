@@ -760,6 +760,7 @@ export default {
   "edit_render_kind_animatic_hint": "分镜图配上已有旁白、字幕和音乐",
   "export_missing_images": "请补齐分镜图并确认片段区间（{{units}}）",
   "export_reference": "参考生视频项目没有分镜图，请导出成片或剪映草稿。",
+  "export_file_unavailable": "无法获取所选版本，请重新打开导出并核对文件版本。",
   "export_changed": "剪辑已变更，请重新打开导出。",
   "export_create": "导出{{format}}",
   "export_running": "正在导出…",

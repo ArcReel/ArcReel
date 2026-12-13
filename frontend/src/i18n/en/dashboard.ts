@@ -760,6 +760,7 @@ export default {
   "edit_render_kind_animatic_hint": "Boards with available narration, captions and music",
   "export_missing_images": "Add missing boards and check clip ranges ({{units}}).",
   "export_reference": "Reference video projects have no storyboards. Export a final cut or Jianying draft.",
+  "export_file_unavailable": "The selected file version is unavailable. Reopen Export and check the file version.",
   "export_changed": "The edit changed. Reopen Export.",
   "export_create": "Export {{format}}",
   "export_running": "Exporting…",

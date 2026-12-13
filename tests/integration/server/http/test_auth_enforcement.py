@@ -31,6 +31,7 @@ PUBLIC_OPERATIONS = frozenset(
 SELF_AUTH_OPERATIONS = frozenset(
     {
         "GET /api/v1/projects/{name}/export",
+        "GET /api/v1/projects/{project_name}/edit-timelines/{timeline_id}/final-cut/download",
         "GET /api/v1/projects/{project_name}/edit-timelines/{timeline_id}/jianying-draft/download",
         "GET /api/v1/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}/download",
     }
@@ -212,6 +213,8 @@ def test_trial_artifact_accepts_bearer_token(auth_coverage_client):
     [
         "/api/v1/projects/demo/export?download_token=not-a-valid-token",
         "/api/v1/projects/demo/edit-timelines/tl-00000000/storyboards/pdf/download?download_token=invalid&version=1",
+        "/api/v1/projects/demo/edit-timelines/tl-00000000/final-cut/download"
+        "?download_token=invalid&version=1&narration=without_narration&subtitles=no_subtitles",
         "/api/v1/projects/demo/edit-timelines/tl-00000000/jianying-draft/download"
         "?download_token=not-a-valid-token&draft_path=/tmp/d",
     ],

@@ -105,6 +105,12 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
         assert "01_第一集_完整版/draft_info.json" in archive.namelist()
     assert other_project.status_code == 403
 
+    await TimelineJianyingDraftService(timeline_project).render(
+        "demo", timeline_id, narration="without_narration", revision=1
+    )
+    assert (await draft_client.get(download, params={**_download_params(token), "version": 1})).status_code == 404
+    assert (await draft_client.get(download, params={**_download_params(token), "version": 2})).status_code == 200
+
 
 async def test_submit_refusals_answer_before_anything_is_queued(
     timeline_project: ProjectManager, draft_client: AsyncClient

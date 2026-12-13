@@ -20,7 +20,12 @@ from pydantic import BaseModel, ConfigDict
 
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver, read_artifact_content_digest
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
-from lib.artifacts.rendered_artifact import RenderedArtifact, commit_rendered_artifact, read_render_record
+from lib.artifacts.rendered_artifact import (
+    RenderedArtifact,
+    commit_rendered_artifact,
+    read_render_status,
+    snapshot_render,
+)
 from lib.artifacts.version_manager import VersionManager
 from lib.bgm.library import resolve_bgm_sources
 from lib.edit_timeline.bgm import bgm_ids
@@ -483,6 +488,20 @@ class FinalCutService:
                 raise FinalCutError.path_too_long() from exc
             raise
 
+    def snapshot(
+        self, project_name: str, timeline_id: str, directory: Path, *, variant: FinalCutVariant, version: int
+    ) -> tuple[Path, str] | None:
+        project_dir = self._project_dir(project_name)
+        document = EditTimelineStore(self._projects, project_name).find(timeline_id)
+        path = snapshot_render(
+            project_dir,
+            final_cut_key(document.episode, document.id, variant),
+            final_cut_artifact_path(document.episode, document.id, variant),
+            directory,
+            version=version,
+        )
+        return (path, f"{document.name}.mp4") if path else None
+
     async def status(
         self,
         project_name: str,
@@ -500,20 +519,14 @@ class FinalCutService:
             chosen = resolve_final_cut_variant(project, narration=narration, subtitles=subtitles)
             artifact_path = final_cut_artifact_path(document.episode, document.id, chosen)
             resolver = active_artifact_currency_resolver(project_dir, project)
-            comparison = resolver.compare(
-                final_cut_key(document.episode, document.id, chosen), artifact_path=artifact_path
-            )
-            record = (
-                read_render_record(project_dir, artifact_path)
-                if comparison.status in {ArtifactStatus.CURRENT, ArtifactStatus.STALE}
-                else None
-            )
+            key = final_cut_key(document.episode, document.id, chosen)
+            status, record = read_render_status(project_dir, key, artifact_path, resolver.resolve_basis(key))
             return FinalCutStatus(
                 episode=document.episode,
                 timeline_id=document.id,
                 narration=chosen.narration,
                 subtitles=chosen.subtitles,
-                status=comparison.status,
+                status=status,
                 artifact_path=artifact_path,
                 version=record.version if record is not None else None,
                 rendered_at=record.rendered_at if record is not None else None,
