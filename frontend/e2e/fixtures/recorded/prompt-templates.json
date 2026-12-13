@@ -693,7 +693,6 @@
           "instructions": "附加指令正文；无时传 null",
           "progress": "全局进度，键齐全的对象 {planned_count, remaining_units, window_units}；仅在有附加指令时传入，否则传 null",
           "window_is_final": "本窗口是否已含全文结尾（规划一段未切分的原文时，是否已含这段原文的结尾）",
-          "followed_by_episode": "本窗口结尾之后紧接着已规划的集（规划一段未切分的原文且本窗口已含其结尾时为 true）",
           "failure": "上一轮输出未通过校验的原因列表；首轮传 null",
           "window": "本批源文窗口正文"
         },
