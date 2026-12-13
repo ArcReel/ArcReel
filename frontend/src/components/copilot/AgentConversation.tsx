@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import { Archive } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
-import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
-import { useProjectsStore } from "@/stores/projects-store";
+import { useAssistantStore } from "@/stores/assistant-store";
 import type { ApprovalDecision, FocusTarget, ImagePayload } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentApprovalCard } from "./AgentApprovalCard";
@@ -15,6 +14,8 @@ import { MessageFlow, type MessageFlowHandle } from "./chat/MessageFlow";
 
 export interface AgentConversationProps {
   api: AssistantSessionApi;
+  draftKey: string;
+  onNewSession: () => void;
   /** 按深链定位的审批；它不在当前会话的待审批里时显示第一项。 */
   approvalId?: string | null;
   /** 替换消息区的内容（会话历史、只读子会话）。 */
@@ -37,6 +38,8 @@ export interface AgentConversationProps {
  */
 export function AgentConversation({
   api,
+  draftKey,
+  onNewSession,
   approvalId = null,
   replaceFlow,
   readonly = false,
@@ -47,8 +50,6 @@ export function AgentConversation({
 }: AgentConversationProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
-  const projectName = useProjectsStore((s) => s.currentProjectName);
-  const draftKey = composerDraftKey(projectName, currentSessionId);
   const sending = useAssistantStore((s) => s.sending);
   const sessionStatus = useAssistantStore((s) => s.sessionStatus);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
@@ -103,11 +104,10 @@ export function AgentConversation({
   );
 
   // 深链定位到具体审批卡：滚入视野并取得焦点，键盘用户可直接处理。
-  const approvalRef = useRef<HTMLElement>(null);
   const located = pendingApproval !== undefined && pendingApproval.approval_id === approvalId;
-  useEffect(() => {
-    if (located) approvalRef.current?.focus({ preventScroll: false });
-  }, [located]);
+  const focusApproval = useCallback((node: HTMLElement | null) => {
+    node?.focus({ preventScroll: false });
+  }, []);
 
   return (
     <>
@@ -137,7 +137,7 @@ export function AgentConversation({
       {pendingApproval && !pendingQuestion && (
         <AgentApprovalCard
           key={pendingApproval.approval_id}
-          ref={approvalRef}
+          ref={located ? focusApproval : undefined}
           pendingApproval={pendingApproval}
           located={located}
           queued={pendingApprovals.length - 1}
@@ -158,7 +158,7 @@ export function AgentConversation({
             <Archive className="size-4 shrink-0" aria-hidden />
             <span>{t("dashboard:agent_archived_readonly_banner")}</span>
           </span>
-          <Button type="button" size="xs" variant="outline" onClick={() => api.createNewSession()}>
+          <Button type="button" size="xs" variant="outline" onClick={onNewSession}>
             {t("dashboard:new_session_action")}
           </Button>
         </div>

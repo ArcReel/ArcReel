@@ -340,7 +340,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
             pending.trash = true;
             pending.grids = true;
           }
-          useAssistantStore.getState().requestSessionResync(projectName);
+          useAssistantStore.getState().requestSessionResync(projectName, reconnected);
           return;
         }
 
@@ -356,7 +356,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
           useAppStore.getState().invalidateTrash();
           useAppStore.getState().invalidateGrids();
         }
-        useAssistantStore.getState().requestSessionResync(projectName);
+        useAssistantStore.getState().requestSessionResync(projectName, reconnected);
       },
       onTaskProgress(progress) {
         if (!disposed) useTasksStore.getState().receiveProgress(progress);

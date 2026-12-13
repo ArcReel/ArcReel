@@ -21,8 +21,8 @@ export function useAgentPanelShortcut(
         closeAgent();
         return;
       }
-      const { currentSessionId, sessions } = useAssistantStore.getState();
-      const session = currentSessionId ?? sessions[0]?.id ?? NEW_SESSION;
+      const { currentSessionId, isDraftSession, sessions } = useAssistantStore.getState();
+      const session = isDraftSession ? NEW_SESSION : currentSessionId ?? sessions[0]?.id ?? NEW_SESSION;
       openSession(session, document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(session)}"]`));
     };
     window.addEventListener("keydown", onKeyDown);

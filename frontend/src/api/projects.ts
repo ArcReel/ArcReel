@@ -87,6 +87,18 @@ export interface FileUrlOptions {
   width?: FileUrlWidth;
 }
 
+function parseSessionActivity(
+  payload: Record<string, unknown>,
+  projectName: string,
+): AssistantSessionActivityPayload | null {
+  const { project_name, session_id, status, attention, resumed } = payload;
+  if (project_name !== projectName || typeof session_id !== "string" || !session_id.trim()) return null;
+  if (status !== "idle" && status !== "running" && status !== "completed" && status !== "error" && status !== "interrupted") return null;
+  if (attention !== null && attention !== "approval" && attention !== "question") return null;
+  if (typeof resumed !== "boolean") return null;
+  return { project_name, session_id, status, attention, resumed };
+}
+
 function versionsResourcePath(projectName: string, resourceType: string, resourceId: string): string {
   const base = `/projects/${encodeURIComponent(projectName)}/versions`;
   if (resourceType === CHARACTER_DERIVATIVE_RESOURCE_TYPE) {
@@ -727,9 +739,11 @@ export const projectsApi = {
           case "task_progress":
             options.onTaskProgress?.(payload as unknown as TaskProgress);
             break;
-          case "assistant_session_activity":
-            options.onAssistantSessionActivity?.(payload as unknown as AssistantSessionActivityPayload);
+          case "assistant_session_activity": {
+            const activity = parseSessionActivity(payload, options.projectName);
+            if (activity) options.onAssistantSessionActivity?.(activity);
             break;
+          }
           default:
             break;
         }

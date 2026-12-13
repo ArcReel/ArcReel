@@ -78,18 +78,20 @@ function QueuedMessageItem({
   supportsSteer,
 }: { message: QueuedMessage; index: number; count: number } & QueuedMessageTrayProps) {
   const { t } = useTranslation("dashboard");
+  const interrupting = useAssistantStore((s) => s.interrupting);
+  const [deleteTarget, setDeleteTarget] = useState<QueuedMessage | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<QueuedMessage | null>(null);
-  const act = (action: QueuedMessageAction) => {
+  const act = (action: QueuedMessageAction, target = editing ?? message) => {
     setBusy(true);
-    voidCall(onQueueAction(editing ?? message, action).then((ok) => {
+    voidCall(onQueueAction(target, action).then((ok) => {
       if (ok) setEditing(null);
     }).finally(() => setBusy(false)));
   };
   const pending = message.state === "queued";
   const text = turnPlainText({ type: "user", content: message.content }).trim();
   const imageCount = message.content.filter((block) => block.type === "image").length;
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const confirmingDelete = pending && deleteTarget?.revision === message.revision;
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef(false);
@@ -104,7 +106,7 @@ function QueuedMessageItem({
   const dismissDelete = (returnFocus: boolean) => {
     if (busy) return;
     returnFocusRef.current = returnFocus;
-    setConfirmingDelete(false);
+    setDeleteTarget(null);
   };
   if (editing && pending) {
     const turn = { type: "user" as const, content: editing.content };
@@ -131,7 +133,7 @@ function QueuedMessageItem({
         {text && <p className="line-clamp-2 whitespace-pre-wrap break-words">{text}</p>}
         {imageCount > 0 && <p className="text-muted-foreground">{t("queued_message_images", { count: imageCount })}</p>}
       </div>
-      {confirmingDelete && pending ? (
+      {confirmingDelete ? (
         <div
           role="group"
           aria-label={t("queued_message_delete_prompt")}
@@ -140,7 +142,7 @@ function QueuedMessageItem({
           onPointerDown={keepFocusInside}
         >
           <span className="text-muted-foreground">{t("queued_message_delete_prompt")}</span>
-          <Button variant="destructive" size="xs" disabled={busy} onKeyDown={(event) => dismissOnEscape(event, dismissDelete)} onClick={() => act("delete")}>
+          <Button variant="destructive" size="xs" disabled={busy} onKeyDown={(event) => dismissOnEscape(event, dismissDelete)} onClick={() => act("delete", deleteTarget)}>
             {t("queued_message_delete_confirm")}
           </Button>
           <Button
@@ -172,11 +174,11 @@ function QueuedMessageItem({
                 <Button variant="ghost" size="icon-xs" disabled={busy} onClick={() => setEditing(message)} aria-label={t("queued_message_edit")}>
                   <Pencil aria-hidden />
                 </Button>
-                <Button ref={deleteRef} variant="ghost" size="icon-xs" disabled={busy} onClick={() => setConfirmingDelete(true)} aria-label={t("queued_message_delete")}>
+                <Button ref={deleteRef} variant="ghost" size="icon-xs" disabled={busy} onClick={() => setDeleteTarget(message)} aria-label={t("queued_message_delete")}>
                   <Trash2 aria-hidden />
                 </Button>
                 {!questionPending && (
-                  <Button variant="outline" size="xs" disabled={busy} onClick={() => act("send")}>
+                  <Button variant="outline" size="xs" disabled={busy || interrupting} onClick={() => act("send")}>
                     {t(!running ? "queued_message_send_now" : supportsSteer ? "queued_message_steer" : "queued_message_next")}
                   </Button>
                 )}
