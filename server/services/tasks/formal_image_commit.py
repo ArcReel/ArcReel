@@ -22,7 +22,7 @@ from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO, FrozenGenerationInput
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
-from lib.generation.generation_queue import ensure_dispatch_provider
+from lib.generation.generation_queue import ensure_dispatch_provider, get_generation_queue
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_protection_scope
@@ -401,6 +401,7 @@ class FormalImagePlan:
     artifact_path: str
     prompt: str
     aspect_ratio: str
+    request_basis: str | None
     build_commit_callback: Callable[[Any, list[FormalImageCommitOutcome]], StagedImageCommit]
     pre_submit: Callable[[Any], Awaitable[None]] | None = None
     before_submit: Callable[[], Awaitable[None]] | None = None
@@ -443,6 +444,9 @@ async def run_formal_image_task(
         generator = ctx.generator
         if plan.pre_submit is not None:
             await plan.pre_submit(generator)
+        await get_generation_queue().refresh_running_request(
+            task_id, project, ctx.image.provider_model, plan.request_basis
+        )
         optional: dict[str, Any] = {}
         if plan.before_submit is not None:
             optional["before_submit"] = plan.before_submit
@@ -533,6 +537,7 @@ async def run_asset_sheet_image_task(
             artifact_path=sheet_path,
             prompt=frozen.prompt,
             aspect_ratio=get_aspect_ratio(project, bucket_key),
+            request_basis=frozen.basis.digest,
             build_commit_callback=_build_commit,
             warnings=frozen.warnings,
         ),

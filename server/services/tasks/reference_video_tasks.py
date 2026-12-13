@@ -33,6 +33,7 @@ from lib.generation.generation_queue import (
     get_generation_queue,
     without_reference_video_execution_identity,
 )
+from lib.generation.request_identity import video_request_basis
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFacts,
@@ -331,7 +332,22 @@ async def execute_reference_video_task(
         resolved_assets = resolve_reference_assets(project, project_path, unit)
         asset_availability = CurrentReferenceAssets(project_path, project)
         hydration = hydrate_reference_assets(declared_references, resolved_assets, asset_availability)
-        return project, project_path, script, unit, script_input, resolved_assets, asset_availability, hydration
+        request_basis = (
+            video_request_basis(project_path, project, unit, "video_units", resource_id)
+            if task_id is not None
+            else None
+        )
+        return (
+            project,
+            project_path,
+            script,
+            unit,
+            script_input,
+            resolved_assets,
+            asset_availability,
+            hydration,
+            request_basis,
+        )
 
     (
         project,
@@ -342,6 +358,7 @@ async def execute_reference_video_task(
         resolved_assets,
         asset_availability,
         hydration,
+        request_basis,
     ) = await run_sync_transaction(_load)
 
     execution_generation_type = reference_video_bucket(
@@ -452,6 +469,7 @@ async def execute_reference_video_task(
             )
         )
     if task_id is not None:
+        assert request_basis is not None
         artifact_episode = script_input.episode
         artifact_speech_preparation = admit_script_unit("video_units", unit).preparation
         artifact_duration_basis = build_video_duration_basis(effective_duration)
@@ -621,10 +639,7 @@ async def execute_reference_video_task(
                 )
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
-                    task_id,
-                    checkpoint.to_dict(),
-                    checkpoint.provider_id,
-                    project=project,
+                    checkpoint, project=project, request_basis=request_basis
                 )
                 return checkpoint_version_metadata(checkpoint)
 

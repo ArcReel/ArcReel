@@ -289,6 +289,7 @@ async def execute_character_derivative_task(
                 artifact_path=target.sheet_path,
                 prompt=frozen.prompt,
                 aspect_ratio=inputs.generation_input.canvas_ratio,
+                request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
                 before_submit=_assert_claims_usable,

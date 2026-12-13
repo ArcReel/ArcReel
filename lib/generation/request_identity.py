@@ -1,5 +1,6 @@
-"""入队时的生成依据只用于辨别重提，Worker 仍按执行时的内容与模型投影。"""
+"""入队与执行时按同一份原稿口径辨别重提。"""
 
+from pathlib import Path
 from typing import Any
 
 from lib.artifacts.generation_input import (
@@ -113,6 +114,11 @@ def request_input(
     item = by_id[resource_id]
     if task_type == "tts":
         return build_narration_audio_basis(admit_script_unit(kind, item).preparation).digest, False
+    return video_request_basis(path, project, item, kind, resource_id), False
+
+
+def video_request_basis(path: Path, project: dict, item: dict, kind: str, resource_id: str) -> str:
+    """按读取的原稿比较计划时长、音色和完整引用，供应商的档位和裁剪只影响实发请求。"""
     speakers = tuple(project.get("characters") or {})
     audio = character_voice_binding(project) == "reference_audio"
     shape = VideoExecutionShape(
@@ -126,9 +132,9 @@ def request_input(
         project=project,
         item=item,
         skeleton_kind=kind,
-        resource_type=resource,
+        resource_type="reference_videos" if kind == "video_units" else "videos",
         resource_id=resource_id,
         shape=shape,
         record_gaps=True,
     )
-    return components.compose().digest, False
+    return components.compose().digest
