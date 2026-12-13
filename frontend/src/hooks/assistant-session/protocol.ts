@@ -350,7 +350,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   if (!isRecord(value)) return false;
   const {
-    scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, force, asset_type: asset,
+    scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, revision, force, asset_type: asset,
     confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
   } = value;
   if (Object.keys(extra).length || (force !== undefined && typeof force !== "boolean")) return false;
@@ -367,9 +367,10 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
     if (action !== "asset" || episode || ids || !GENERATION_ASSET_TYPES.some((type) => type === asset)) return false;
   }
   if (scope === "export") {
-    return action === "video" && !episode && !ids && typeof timeline === "string" && timeline.length > 0;
+    return action === "video" && !episode && !force && typeof timeline === "string" && timeline.trim().length > 0
+      && (revision === undefined || isPositiveInteger(revision));
   }
-  if (timeline !== undefined || (scope !== "batch" && scope !== "single")) return false;
+  if (timeline !== undefined || revision !== undefined || (scope !== "batch" && scope !== "single")) return false;
   if (scope === "single" && ids?.length !== 1) return false;
   return action === "asset" || ((action === "storyboard" || action === "video") && episode !== undefined);
 }

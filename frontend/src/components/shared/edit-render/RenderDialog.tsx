@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { Clapperboard, Download, Film, Loader2, RotateCw } from "lucide-react";
+import { Clapperboard, Download, Film, Images, FileText, GalleryHorizontalEnd, Loader2, RotateCw } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,7 +34,22 @@ const STATUS_DOT: Record<RenderArtifactStatus, string> = {
   blocked: "bg-destructive",
 };
 
-interface RenderDialogProps {
+const formats = {
+  final_cut: Film,
+  jianying_draft: Clapperboard,
+  images: Images,
+  pdf: FileText,
+  animatic: GalleryHorizontalEnd,
+} as const;
+
+interface ExportOptions {
+  revision?: number;
+  gaps?: ReactNode;
+  onlyGaps?: boolean;
+  reference?: boolean;
+}
+
+interface RenderDialogProps extends ExportOptions {
   open: boolean;
   onClose: () => void;
   projectName: string;
@@ -52,6 +67,7 @@ export function RenderDialog({
   timelineName,
   issues,
   narrationAvailable,
+  ...options
 }: RenderDialogProps) {
   const { t } = useTranslation("dashboard");
   const [kind, setKind] = useState<RenderKind>("final_cut");
@@ -73,15 +89,18 @@ export function RenderDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent size={options.revision ? "lg" : "default"}>
         <DialogHeader>
           <DialogTitle>
-            <span className="block truncate">{t("edit_render_dialog_title", { name: timelineName })}</span>
+            <span className="block truncate">{options.revision
+              ? `${t("common:export")} · ${timelineName} · v${options.revision}`
+              : t("edit_render_dialog_title", { name: timelineName })}</span>
           </DialogTitle>
         </DialogHeader>
         {open && (
           <RenderPanel
-            key={`${projectName}::${timelineId}::${kind}::${narration}::${subtitles}`}
+            key={JSON.stringify([projectName, timelineId, options.revision, kind, narration, subtitles])}
+            {...options}
             projectName={projectName}
             timelineId={timelineId}
             timelineName={timelineName}
@@ -118,9 +137,10 @@ function RenderPanel({
   onDraftPathChange,
   jianyingVersion,
   onJianyingVersionChange,
-  blockedReason,
+  blockedReason: videoBlock,
   onBusyChange,
-}: {
+  gaps, revision, reference, onlyGaps,
+}: ExportOptions & {
   projectName: string;
   timelineId: string;
   timelineName: string;
@@ -147,6 +167,7 @@ function RenderPanel({
     kind,
     narration ?? "without_narration",
     burnSubtitles ? "burned_subtitles" : "no_subtitles",
+    revision,
   );
   const { artifact, submitting, requesting } = state;
   const [downloading, setDownloading] = useState(false);
@@ -160,6 +181,10 @@ function RenderPanel({
   useLayoutEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const isDraft = kind === "jianying_draft";
+  const boards = kind !== "final_cut" && kind !== "jianying_draft";
+  const missing = artifact && "missing" in artifact ? artifact.missing : [];
+  const blockedReason = !boards ? videoBlock : reference ? t("export_reference")
+    : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
   const canDownload = hasFile && !downloading && (!isDraft || draftReady);
@@ -167,17 +192,24 @@ function RenderPanel({
   const handleDownload = async () => {
     if (!artifact || !canDownload) return;
     setDownloadError(null);
-    if (!isDraft) {
+    if (kind === "final_cut") {
       const url = "download_url" in artifact ? artifact.download_url : null;
       if (url) triggerBrowserDownload(url, `${timelineName}.mp4`);
       return;
     }
-    const root = draftPath.trim();
-    localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
-    localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
+
     setDownloading(true);
     try {
       const { download_token } = await API.requestExportToken(projectName, "current");
+      if (kind !== "jianying_draft") {
+        if (artifact.version !== null) {
+          triggerBrowserDownload(API.getStoryboardDownloadUrl(projectName, timelineId, kind, artifact.version, download_token));
+        }
+        return;
+      }
+      const root = draftPath.trim();
+      localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
+      localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
       triggerBrowserDownload(
         API.getJianyingDraftDownloadUrl(
           projectName,
@@ -195,7 +227,7 @@ function RenderPanel({
     }
   };
 
-  const renderLabel = hasFile
+  const renderLabel = boards ? t("export_create", { format: t(`edit_render_kind_${kind}`) }) : hasFile
     ? t(isDraft ? "edit_render_reexport_draft" : "edit_render_rerender_final_cut")
     : t(isDraft ? "edit_render_export_draft" : "edit_render_render_final_cut");
   const downloadIsPrimary = artifact?.status === "current";
@@ -219,7 +251,7 @@ function RenderPanel({
     <Button
       variant={hasFile && downloadIsPrimary ? "outline" : "default"}
       onClick={() => void state.submit()}
-      disabled={submitting || state.loading || blockedReason !== null}
+      disabled={submitting || state.loading || !artifact || blockedReason !== null}
       title={blockedReason ?? undefined}
     >
       {submitting ? (
@@ -234,31 +266,20 @@ function RenderPanel({
   return (
     <>
       <DialogBody>
-        <div className="flex flex-col gap-4">
-          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="grid grid-cols-2 gap-2">
-            <KindOption
-              name={kindGroupName}
-              value="final_cut"
-              selected={kind === "final_cut"}
-              disabled={submitting}
-              onSelect={onKindChange}
-              icon={<Film aria-hidden className="size-4" />}
-              title={t("edit_render_kind_final_cut")}
-              hint={t("edit_render_kind_final_cut_hint")}
-            />
-            <KindOption
-              name={kindGroupName}
-              value="jianying_draft"
-              selected={kind === "jianying_draft"}
-              disabled={submitting}
-              onSelect={onKindChange}
-              icon={<Clapperboard aria-hidden className="size-4" />}
-              title={t("edit_render_kind_jianying_draft")}
-              hint={t("edit_render_kind_jianying_draft_hint")}
-            />
+        <div className="@container flex flex-col gap-4">
+          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="grid grid-cols-6 gap-2">
+            {(Object.keys(formats) as RenderKind[]).map((value) => {
+              if (!revision && value !== "final_cut" && value !== "jianying_draft") return null;
+              const Icon = formats[value];
+              return (
+                <KindOption key={value} name={kindGroupName} value={value} selected={kind === value}
+                  disabled={busy} onSelect={onKindChange} icon={<Icon aria-hidden className="size-4" />}
+                  title={t(`edit_render_kind_${value}`)} hint={t(`edit_render_kind_${value}_hint`)} />
+              );
+            })}
           </div>
 
-          {narration !== null && (
+          {!boards && narration !== null && (
             <ChoiceRow
               label={t("edit_render_narration_label")}
               value={narration}
@@ -270,7 +291,7 @@ function RenderPanel({
               ]}
             />
           )}
-          {!isDraft && (
+          {kind === "final_cut" && (
             <Label className="items-start">
               <Checkbox
                 checked={burnSubtitles}
@@ -322,7 +343,8 @@ function RenderPanel({
             </>
           )}
 
-          {blockedReason !== null && <ErrorLine text={blockedReason} />}
+          {blockedReason !== null && !(kind === "final_cut" && gaps && onlyGaps) && <ErrorLine text={blockedReason} />}
+          {kind === "final_cut" && gaps}
           {state.submitError === null ? (
             <TaskProgress kind={kind} submitting={submitting} task={state.task} />
           ) : (
@@ -361,7 +383,8 @@ function KindOption({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+        value === "final_cut" || value === "jianying_draft" ? "col-span-3" : "col-span-3 @md:col-span-2",
+        "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
         selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
       )}
     >
@@ -376,7 +399,7 @@ function KindOption({
       />
       <span className={cn("mt-0.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")}>{icon}</span>
       <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-sm leading-tight font-medium text-foreground">{title}</span>
+        <span className="text-sm leading-tight font-medium wrap-anywhere text-foreground">{title}</span>
         <span className={cn("text-xs", selected ? "text-subtle-foreground" : "text-muted-foreground")}>{hint}</span>
       </span>
     </label>
@@ -478,7 +501,7 @@ function TaskProgress({ kind, submitting, task }: { kind: RenderKind; submitting
   let text: string;
   if (task === null || task.status === "queued") text = t("edit_render_task_queued");
   else if (task.status === "running")
-    text = t(kind === "final_cut" ? "edit_render_task_running_final_cut" : "edit_render_task_running_draft");
+    text = t(kind === "final_cut" ? "edit_render_task_running_final_cut" : kind === "jianying_draft" ? "edit_render_task_running_draft" : "export_running");
   else if (task.status === "succeeded") text = t("edit_render_task_succeeded");
   else text = t("edit_render_task_cancelled");
   const active = submitting && task?.status !== "succeeded";

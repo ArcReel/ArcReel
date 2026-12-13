@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Clapperboard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { EditTimelineIssueRef } from "@/types";
-import { RenderDialog } from "./RenderDialog";
-import { useBlockedReason } from "./useBlockedReason";
+import { RenderDialog } from "@/components/shared/edit-render/RenderDialog";
+import { useBlockedReason } from "@/components/shared/edit-render/useBlockedReason";
 
 interface RenderButtonProps {
   projectName: string;

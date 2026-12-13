@@ -11,6 +11,8 @@ import type {
   JianyingDraftStatus,
   JianyingVersion,
   RenderOptions,
+  StoryboardExportStatus,
+  StoryboardFormat,
   RenderSubmission,
   SubtitleMode,
   ImportFailureDiagnostics,
@@ -365,7 +367,7 @@ export const projectsApi = {
   },
 
   /**
-   * 入队渲染成片（最新修订）。组件经 actions/render 调用。
+   * 入队渲染成片（默认最新修订）。组件经 actions/render 调用。
    * @enqueue
    */
   async renderFinalCut(
@@ -391,18 +393,36 @@ export const projectsApi = {
   },
 
   /**
-   * 入队导出剪映草稿（最新修订，旁白版本省略时按项目默认）。组件经 actions/render 调用。
+   * 入队导出剪映草稿（默认最新修订，旁白版本省略时按项目默认）。组件经 actions/render 调用。
    * @enqueue
    */
   async exportJianyingDraft(
     projectName: string,
     timelineId: string,
-    options: { narration?: TimelineNarration } = {}
+    options: { narration?: TimelineNarration; revision?: number } = {}
   ): Promise<RenderSubmission> {
     return apiTransport.request(`${editTimelinePath(projectName, timelineId)}/jianying-draft`, {
       method: "POST",
       body: JSON.stringify(options),
     });
+  },
+
+  async getStoryboardExportStatus(
+    project: string, timeline: string, kind: StoryboardFormat, signal: AbortSignal,
+  ): Promise<StoryboardExportStatus> {
+    return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}`, { signal });
+  },
+
+  /** @enqueue */
+  async exportStoryboards(
+    project: string, timeline: string, kind: StoryboardFormat, revision: number,
+  ): Promise<RenderSubmission> {
+    return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}?revision=${revision}`, { method: "POST" });
+  },
+
+  getStoryboardDownloadUrl(project: string, timeline: string, kind: StoryboardFormat, version: number, token: string): string {
+    const query = new URLSearchParams({ version: String(version), download_token: token });
+    return `${API_BASE}${editTimelinePath(project, timeline)}/storyboards/${kind}/download?${query}`;
   },
 
   getJianyingDraftDownloadUrl(
