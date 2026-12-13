@@ -42,6 +42,8 @@ import type {
 import type {
   EditTimelinePreviewMedia,
   EditTimelineReadout,
+  EditTimelineRequest,
+  EditTimelineResult,
   EditTimelineSummary,
   ProjectBgm,
   TimelineNarration,
@@ -458,12 +460,20 @@ export const projectsApi = {
   async getEditTimeline(
     projectName: string,
     timelineId: string,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; revision?: number } = {},
   ): Promise<EditTimelineReadout> {
+    const suffix = options.revision === undefined ? "" : `?revision=${options.revision}`;
     return apiTransport.request(
-      editTimelinePath(projectName, timelineId),
+      editTimelinePath(projectName, timelineId) + suffix,
       { signal: options.signal },
     );
+  },
+
+  async editTimeline(projectName: string, timelineId: string, draft: EditTimelineRequest): Promise<EditTimelineResult> {
+    return apiTransport.request(`${editTimelinePath(projectName, timelineId)}/edit`, {
+      method: "POST",
+      body: JSON.stringify(draft),
+    });
   },
 
   async renameEditTimeline(

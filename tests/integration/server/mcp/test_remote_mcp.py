@@ -141,6 +141,7 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
         "write_script",
         "redo_script",
         "create_timeline",
+        "copy_timeline",
         "retry_project_migration",
     } <= embedded.keys()
     assert "付费生成" in embedded["write_script"].description

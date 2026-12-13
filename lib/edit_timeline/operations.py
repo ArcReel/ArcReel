@@ -45,7 +45,6 @@ MIN_TRIM_MICROSECONDS = 100_000
 MAX_HOLD_MICROSECONDS = 10_000_000
 MIN_TRANSITION_MICROSECONDS = 100_000
 MAX_TRANSITION_MICROSECONDS = 2_000_000
-REASON_MAX_LENGTH = 200
 MIN_BGM_MICROSECONDS = 1_000_000
 """BGM 片段截取后至少保留的时长。"""
 
@@ -82,7 +81,6 @@ class InsertClip(_Operation):
     )
     trim: TrimSpec | None = Field(default=None, description="截取；省略时整段使用")
     hold: FiniteFloat = Field(default=0.0, description="尾部定格延长，秒，0–10")
-    reason: str | None = Field(default=None, description="剪辑理由，渲染时忽略")
     transition_to_next: TransitionSpec | None = Field(default=None, description="到下一片段的转场；省略为硬切")
 
 
@@ -113,12 +111,6 @@ class SetHold(_Operation):
     op: Literal["set_hold"]
     clip: str = _CLIP
     hold: FiniteFloat = Field(description="尾部定格延长，秒，0–10；0 表示不延长")
-
-
-class SetReason(_Operation):
-    op: Literal["set_reason"]
-    clip: str = _CLIP
-    reason: str | None = Field(description="剪辑理由；null 表示清除")
 
 
 class SetTransition(_Operation):
@@ -175,7 +167,6 @@ type TimelineOperation = Annotated[
     | SetTrim
     | SetVolume
     | SetHold
-    | SetReason
     | SetTransition
     | PlaceNarration
     | InsertBgm
@@ -189,17 +180,12 @@ TimelineOperationAdapter: TypeAdapter[TimelineOperation] = TypeAdapter(TimelineO
 
 @dataclass(frozen=True, slots=True)
 class AppliedBatch:
-    """一批操作应用后的剪辑内容。
-
-    ``targets`` 是操作的作用对象，``referenced`` 另含用作位置锚点的片段；``last_operation`` 记录
-    每个被改动片段最后一次被哪条操作（从 0 起）改动，含插入、跟随相邻关系清掉转场与旁白改挂。
-    """
+    """记录直接目标与本批改动，包含相邻转场重置和旁白改挂。"""
 
     content: EditTimelineContent
     next_clip_number: int
     next_bgm_number: int
     targets: frozenset[str]
-    referenced: frozenset[str]
     last_operation: dict[str, int]
 
 
@@ -221,11 +207,9 @@ class _Batch:
         self.next_bgm_number = next_bgm_number
         self.sources = sources
         self.targets: set[str] = set()
-        self.referenced: set[str] = set()
         self.last_operation: dict[str, int] = {}
 
     def _position(self, index: int, clip_id: str, *, field: str = "clip") -> int:
-        self.referenced.add(clip_id)
         if field == "clip":
             self.targets.add(clip_id)
         for position, clip in enumerate(self.clips):
@@ -319,20 +303,6 @@ class _Batch:
             )
         return seconds_to_microseconds(value)
 
-    def _reason(self, index: int, clip_id: str | None, value: str | None) -> str | None:
-        reason = value.strip() if value is not None else ""
-        if not reason:
-            return None
-        if len(reason) > REASON_MAX_LENGTH:
-            raise _invalid(
-                index,
-                f"剪辑理由超过 {REASON_MAX_LENGTH} 个字符",
-                clip_id=clip_id,
-                field="reason",
-                allowed=f"1–{REASON_MAX_LENGTH} 个字符或 null",
-            )
-        return reason
-
     def _transition(self, index: int, clip_id: str | None, spec: TransitionSpec | None) -> Transition | None:
         if spec is None:
             return None
@@ -388,9 +358,6 @@ class _Batch:
             case SetHold(clip=clip_id, hold=hold):
                 position = self._position(index, clip_id)
                 self._replace(index, position, hold_us=self._hold(index, clip_id, hold))
-            case SetReason(clip=clip_id, reason=reason):
-                position = self._position(index, clip_id)
-                self._replace(index, position, reason=self._reason(index, clip_id, reason))
             case SetTransition(clip=clip_id, transition=spec):
                 position = self._position(index, clip_id)
                 transition = self._transition(index, clip_id, spec)
@@ -426,7 +393,6 @@ class _Batch:
             ),
             hold_us=self._hold(index, None, operation.hold),
             carries_narration=not any(item.carries_narration for item in self.clips if item.unit_id == unit.unit_id),
-            reason=self._reason(index, None, operation.reason),
             transition_to_next=self._transition(index, None, operation.transition_to_next),
         )
         before = self._next_ids()
@@ -477,7 +443,6 @@ class _Batch:
         self._reset_broken_cuts(index, before)
 
     def _bgm_position(self, index: int, clip_id: str) -> int:
-        self.referenced.add(clip_id)
         self.targets.add(clip_id)
         for position, clip in enumerate(self.bgm):
             if clip.id == clip_id:
@@ -661,85 +626,33 @@ def apply_operations(
     sources: EpisodeSources,
     *,
     next_bgm_number: int,
-    check_windows: bool = True,
 ) -> AppliedBatch:
-    """依次应用一批操作；任一条非法即抛出 ``operation_invalid``。
-
-    ``check_windows`` 为 False 时跳过整批的转场窗口与 BGM 摆放检查，只用于先判断并发冲突的预演。
-    """
+    """依次应用并校验整批操作。"""
     batch = _Batch(content, next_clip_number, next_bgm_number, sources)
     for index, operation in enumerate(operations):
         batch.apply(index, operation)
-    if check_windows:
-        batch.check_transition_windows()
-        batch.check_bgm()
+    batch.check_transition_windows()
+    batch.check_bgm()
     return AppliedBatch(
         content=EditTimelineContent(clips=tuple(batch.clips), bgm=tuple(sorted(batch.bgm, key=_bgm_order))),
         next_clip_number=batch.next_clip_number,
         next_bgm_number=batch.next_bgm_number,
         targets=frozenset(batch.targets),
-        referenced=frozenset(batch.referenced),
         last_operation=dict(batch.last_operation),
     )
 
 
-@dataclass(frozen=True, slots=True)
-class ContentDiff:
-    """两份剪辑内容之间改动过的片段：新增、删除、字段变化，以及相对顺序变化（按最长公共子序列判定）。"""
-
-    added: frozenset[str]
-    removed: frozenset[str]
-    modified: frozenset[str]
-    moved: frozenset[str]
-
-    @property
-    def changed(self) -> frozenset[str]:
-        return self.added | self.removed | self.modified | self.moved
-
-
-def _longest_common_subsequence(left: list[str], right: list[str]) -> set[str]:
-    lengths = [[0] * (len(right) + 1) for _ in range(len(left) + 1)]
-    for i, a in enumerate(left):
-        for j, b in enumerate(right):
-            lengths[i + 1][j + 1] = lengths[i][j] + 1 if a == b else max(lengths[i][j + 1], lengths[i + 1][j])
-    kept: set[str] = set()
-    i, j = len(left), len(right)
-    while i and j:
-        if left[i - 1] == right[j - 1]:
-            kept.add(left[i - 1])
-            i, j = i - 1, j - 1
-        elif lengths[i - 1][j] >= lengths[i][j - 1]:
-            i -= 1
-        else:
-            j -= 1
-    return kept
-
-
-def diff_content(before: EditTimelineContent, after: EditTimelineContent) -> ContentDiff:
-    """剪辑片段与 BGM 片段一起比较；BGM 片段按绝对起点摆放，没有相对顺序，不计移动。"""
-    old: dict[str, EditClip | BgmClip] = {clip.id: clip for clip in (*before.clips, *before.bgm)}
-    new: dict[str, EditClip | BgmClip] = {clip.id: clip for clip in (*after.clips, *after.bgm)}
-    common_before = [clip.id for clip in before.clips if clip.id in new]
-    common_after = [clip.id for clip in after.clips if clip.id in old]
-    in_order = _longest_common_subsequence(common_before, common_after)
-    return ContentDiff(
-        added=frozenset(new.keys() - old.keys()),
-        removed=frozenset(old.keys() - new.keys()),
-        modified=frozenset(clip_id for clip_id in old.keys() & new.keys() if old[clip_id] != new[clip_id]),
-        moved=frozenset(clip_id for clip_id in common_before if clip_id not in in_order),
-    )
-
-
-def restore_changed_clip_ids(before: EditTimelineContent, after: EditTimelineContent) -> frozenset[str]:
-    """整段内容替换改动过的片段。
-
-    相对顺序变了时，哪个片段「被移动」没有唯一答案，因此两份内容共有的片段一律计入，宁可让基于旧修订的
-    编辑多报冲突，也不放过被改排的片段。
-    """
-    diff = diff_content(before, after)
-    if not diff.moved:
-        return diff.changed
-    return diff.changed | ({clip.id for clip in after.clips} & {clip.id for clip in before.clips})
+def restore_changes(before: EditTimelineContent, after: EditTimelineContent) -> tuple[frozenset[str], frozenset[str]]:
+    """恢复整版时比较字段和共有片段的相对位置，返回受影响与删除的 ID。"""
+    old = {clip.id: clip for clip in (*before.clips, *before.bgm)}
+    new = {clip.id: clip for clip in (*after.clips, *after.bgm)}
+    changed = {key for key, clip in new.items() if old.get(key) != clip}
+    previous = (clip.id for clip in before.clips if clip.id in new)
+    current = (clip.id for clip in after.clips if clip.id in old)
+    for left, right in zip(previous, current, strict=True):
+        if left != right:
+            changed.update((left, right))
+    return frozenset(changed), frozenset(old.keys() - new.keys())
 
 
 def sorted_clip_ids(clip_ids: set[str] | frozenset[str]) -> tuple[str, ...]:
@@ -753,9 +666,7 @@ __all__ = [
     "MIN_BGM_MICROSECONDS",
     "MIN_TRANSITION_MICROSECONDS",
     "MIN_TRIM_MICROSECONDS",
-    "REASON_MAX_LENGTH",
     "AppliedBatch",
-    "ContentDiff",
     "DeleteBgm",
     "DeleteClip",
     "InsertBgm",
@@ -764,7 +675,6 @@ __all__ = [
     "PlaceNarration",
     "SetBgm",
     "SetHold",
-    "SetReason",
     "SetTransition",
     "SetTrim",
     "SetVolume",
@@ -774,7 +684,6 @@ __all__ = [
     "TrimSpec",
     "apply_operations",
     "default_source_volume",
-    "diff_content",
-    "restore_changed_clip_ids",
+    "restore_changes",
     "sorted_clip_ids",
 ]

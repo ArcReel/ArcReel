@@ -141,25 +141,21 @@ class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         self.terminal_events: list[dict[str, Any]] = []
+        self.finished_renders: list[tuple[str, str, dict[str, Any]]] = []
 
-    def _record_terminal_event(
-        self,
-        *,
-        task_id: str,
-        project_name: str,
-        status: str,
-        task_type: str | None = None,
-        episode: int | None = None,
-    ) -> None:
+    def _record_terminal_event(self, task: Task, status: str) -> None:
         """非终态调用是空操作：状态守卫兜住未来新增的非终态调用点，避免发出无对应动作的事件。"""
         if status in TERMINAL_TASK_STATUSES:
+            project_name, task_id = task.project_name, task.task_id
             event: dict[str, Any] = {
                 "task_id": task_id,
                 "project_name": project_name,
                 "status": status,
-                "task_type": task_type,
+                "task_type": task.task_type,
             }
-            if episode is not None:
+            if task.media_type == "render":
+                self.finished_renders.append((project_name, task_id, _as_dict(task.payload_json)))
+            if (episode := _task_episode(task)) is not None:
                 event["episode"] = episode
             self.terminal_events.append(event)
 
@@ -666,13 +662,7 @@ class TaskRepository(BaseRepository):
         await self.session.flush()
         res = await self.session.execute(select(Task).where(Task.task_id == task_id))
         done_task = res.scalar_one()
-        self._record_terminal_event(
-            task_id=task_id,
-            project_name=done_task.project_name,
-            status="succeeded",
-            task_type=done_task.task_type,
-            episode=_task_episode(done_task),
-        )
+        self._record_terminal_event(done_task, "succeeded")
         await self.session.commit()
         return affected
 
@@ -777,13 +767,7 @@ class TaskRepository(BaseRepository):
         await self.session.flush()
         res = await self.session.execute(select(Task).where(Task.task_id == task_id))
         failed_task = res.scalar_one()
-        self._record_terminal_event(
-            task_id=task_id,
-            project_name=failed_task.project_name,
-            status="failed",
-            task_type=failed_task.task_type,
-            episode=_task_episode(failed_task),
-        )
+        self._record_terminal_event(failed_task, "failed")
         return affected
 
     async def _cascade_failed_queued(self, *, task_id: str, error_message: str) -> int:
@@ -917,13 +901,7 @@ class TaskRepository(BaseRepository):
         res = await self.session.execute(select(Task).where(Task.task_id == task_id))
         cancelled_task = res.scalar_one()
         task_data = _task_to_dict(cancelled_task)
-        self._record_terminal_event(
-            task_id=task_id,
-            project_name=cancelled_task.project_name,
-            status="cancelled",
-            task_type=cancelled_task.task_type,
-            episode=_task_episode(cancelled_task),
-        )
+        self._record_terminal_event(cancelled_task, "cancelled")
 
         cancelled.append(task_data)
         dependents = await self.session.execute(
@@ -1096,13 +1074,7 @@ class TaskRepository(BaseRepository):
             select(Task).where(Task.task_id.in_(task_ids), Task.status == "cancelled")
         )
         for updated_task in refreshed.scalars().all():
-            self._record_terminal_event(
-                task_id=updated_task.task_id,
-                project_name=project_name,
-                status="cancelled",
-                task_type=updated_task.task_type,
-                episode=_task_episode(updated_task),
-            )
+            self._record_terminal_event(updated_task, "cancelled")
 
         await self.session.commit()
         skipped = len(task_ids) - cancelled_count

@@ -11,7 +11,7 @@ from httpx2 import ASGITransport, AsyncClient
 
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.edit_timeline.model import BgmClip, TimelineRevision
-from lib.edit_timeline.operations import SetReason
+from lib.edit_timeline.operations import SetVolume
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
@@ -77,8 +77,8 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
         "demo",
         timeline_id,
         base_revision=1,
-        summary="补充理由",
-        operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
+        summary="降低原声音量",
+        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
         author=RevisionAuthor(kind="arcreel_agent"),
     )
     conflicting = await final_cut_client.post(url, json=clean)
@@ -159,7 +159,7 @@ def _add_bgm(timeline_project: ProjectManager, timeline_id: str) -> None:
         ),
     )
     with store.locked_episode(document.episode):
-        store.write(document.model_copy(update={"next_bgm_number": 2, "revisions": (*document.revisions, revision)}))
+        store.write(document.model_copy(update={"next_bgm_number": 2, "latest": revision}))
 
 
 @pytest.mark.parametrize(("content", "status"), [("missing_bgm", 409), ("empty", 422)])

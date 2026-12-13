@@ -192,7 +192,7 @@ def _append_revision(pm: ProjectManager, timeline_id: str, content: EditTimeline
             created_at=datetime.now(UTC).isoformat(),
             content=content,
         )
-        store.write(document.model_copy(update={"revisions": (*document.revisions, revision)}))
+        store.write(document.model_copy(update={"latest": revision}))
 
 
 async def edited_timeline(pm: ProjectManager) -> str:

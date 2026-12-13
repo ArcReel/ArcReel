@@ -152,8 +152,65 @@ def prepare_grids(upgrade: Upgrade) -> Apply | None:
 
 
 def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
-    """E2：用原镜头和媒体还原区间，分存时间线修订。"""
-    return None
+    """在 v22 原件上读取全部修订。区间转换也须在这里取证。"""
+    from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision, is_timeline_id
+    from lib.edit_timeline.store import episode_timeline_dirs
+    from lib.project.revision_store import Revision, RevisionStore
+
+    pending: list[tuple[Path, EditTimelineDocument, list[TimelineRevision]]] = []
+    if (upgrade.root / "edit_timelines").is_symlink():
+        raise ValueError("unexpected timeline symlink")
+    for episode, directory in episode_timeline_dirs(upgrade.root):
+        if directory.is_symlink():
+            raise ValueError("unexpected timeline directory symlink")
+        for path in sorted(directory.glob("*.json")):
+            if not is_timeline_id(path.stem):
+                continue
+            if path.is_symlink():
+                raise ValueError("unexpected timeline file symlink")
+            raw = load_json(path)
+            if raw.pop("schema_version", 1) != 1:
+                raise ValueError(f"unsupported v22 timeline: {path.name}")
+            revisions = [TimelineRevision.model_validate(item) for item in raw.pop("revisions")]
+            if not revisions or any(item.number != n for n, item in enumerate(revisions, 1)):
+                raise ValueError(f"invalid revision chain: {path.name}")
+            document = EditTimelineDocument.model_validate({**raw, "latest": revisions[-1]})
+            if document.id != path.stem or document.episode != episode:
+                raise ValueError(f"unexpected timeline identity: {path.name}")
+            pending.append((path, document, revisions))
+
+    def apply() -> None:
+        for path, document, revisions in pending:
+            ensure_versioned_backup(path, 22)
+            store = RevisionStore(upgrade.root, "timeline", document.id)
+            restored = {item.restored_from for item in revisions}
+            store.import_history(
+                [
+                    Revision(
+                        number=item.number,
+                        author=item.author,
+                        summary=item.summary,
+                        created_at=item.created_at,
+                        restored_from=item.restored_from,
+                        was_restored=item.number in restored,
+                        changed_ids=item.changed_clip_ids or (),
+                        clip_count=len(item.content.clips),
+                        content=item.content.model_dump(mode="json"),
+                    )
+                    for item in revisions
+                ]
+            )
+            atomic_write_json(path, document.model_dump(mode="json"))
+            upgrade.adjusted.append(
+                MigrationAdjustment(
+                    code="timeline_revisions_split",
+                    episode=document.episode,
+                    file=path.relative_to(upgrade.root).as_posix(),
+                    params={"name": document.name, "count": str(len(revisions))},
+                )
+            )
+
+    return apply if pending else None
 
 
 # v22 文件格式独立于即将退役的运行时规划器。只处理产品写入的确切文件名。

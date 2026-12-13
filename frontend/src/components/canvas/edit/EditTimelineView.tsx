@@ -21,6 +21,7 @@ import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type { PreviewAspect } from "@/utils/preview-aspect";
 
 import { ClipInspector, ISSUE_LIST_HEADING_ID, IssueList } from "./EditTimelineDetails";
+import { ClipVolume } from "./ClipVolume";
 import { EditTimelineMenu } from "./EditTimelineMenu";
 import { EditTimelinePlayer } from "./EditTimelinePlayer";
 import { EditTimelineTracks } from "./EditTimelineTracks";
@@ -416,6 +417,7 @@ function TimelinePreview({
             thumbnail={selectedClip ? thumbnails.get(selectedClip.unit_id) : undefined}
             positions={positions}
           />
+          <ClipVolume project={projectName} readout={readout} selected={selectedClip} />
         </section>
         <div className="shrink-0 border-t border-border pt-4">
           <IssueList issues={readout.issues} clipIds={clipIds} positions={positions} onSelectClip={setSelectedClipId} />

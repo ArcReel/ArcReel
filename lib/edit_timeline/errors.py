@@ -16,6 +16,7 @@ type EditTimelineErrorCode = Literal[
     "revision_conflict",
     "revision_summary_invalid",
     "revision_unchanged",
+    "edit_timeline_render_in_progress",
 ]
 
 
@@ -33,6 +34,10 @@ _MESSAGE_KEYS: dict[str, str] = {
     "episode_not_found": "episode_not_found",
     "timeline_not_found": "edit_timeline_not_found",
     "revision_not_found": "edit_timeline_revision_not_found",
+    "revision_conflict": "edit_timeline_revision_conflict",
+    "operation_invalid": "edit_timeline_operation_invalid",
+    "revision_summary_invalid": "edit_timeline_summary_invalid",
+    "edit_timeline_render_in_progress": "edit_timeline_render_in_progress",
     "revision_unchanged": "edit_timeline_revision_unchanged",
     "timeline_name_conflict": "edit_timeline_name_conflict",
     "timeline_name_invalid": "edit_timeline_name_invalid",

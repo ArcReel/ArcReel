@@ -44,6 +44,7 @@ class RevisionSummary(BaseModel, frozen=True):
 
 
 class RevisionInfo(RevisionSummary, frozen=True):
+    clip_count: int | None = None
     task_ids: frozenset[str] = frozenset()
     generation_start: int | None = None
     writing_base: int | None = None
@@ -117,8 +118,10 @@ class RevisionStore:
     def append_rollback_paths(self, base: int) -> tuple[Path, ...]:
         """没有项目写日志时，外层正式写事务需要保护索引、新修订和这次可能裁剪的旧稿。"""
         entries = self.history()
+        if entries and entries[-1].number != base:
+            raise ValueError("revision index does not match current document")
         if not entries:
-            return self._index, self._path(base), self._path(base + 1)
+            return (self._index, self._path(1)) if base == 0 else (self._index, self._path(base), self._path(base + 1))
         return self._index, self._path(base + 1), *(self._path(e.number) for e in self._expired(entries, reserve=1))
 
     @staticmethod
@@ -170,6 +173,8 @@ class RevisionStore:
         generation_id: str | None = None,
         writing_base: int | None = None,
         restored_from: int | None = None,
+        clip_count: int | None = None,
+        created_at: str | None = None,
     ) -> RevisionInfo:
         with self._locked(create=True) as entries:
             if restored_from is not None:
@@ -191,6 +196,8 @@ class RevisionStore:
                 moved_ids=tuple(moved_ids),
                 generation_id=generation_id,
                 restored_from=restored_from,
+                clip_count=clip_count,
+                created_at=created_at or datetime.now(UTC).isoformat(),
             )
             return self._write(entries, info, content)
 
@@ -211,6 +218,19 @@ class RevisionStore:
             )
             return self._write(entries, info, load_json(self._path(source.number)))
 
+    def import_history(self, revisions: Sequence[Revision]) -> None:
+        """在迁移写日志内一次发布完整历史，不覆盖已有修订。"""
+        with self._locked(create=True) as entries:
+            if entries:
+                raise ValueError("revision history already present")
+            for revision in revisions:
+                path = self._path(revision.number)
+                if path.exists() or (entries and revision.number <= entries[-1].number):
+                    raise ValueError("unexpected revision number or existing snapshot")
+                atomic_write_json(path, revision.content)
+                entries.append(RevisionInfo(**revision.model_dump(exclude={"content", "migrated"}), migrated=True))
+            self._publish(entries)
+
     def import_revision(self, revision: Revision) -> RevisionInfo:
         """按旧修订号升序迁入，允许历史跳号。"""
         with self._locked(create=True) as entries:
@@ -218,6 +238,13 @@ class RevisionStore:
                 raise ValueError("imported revision must follow the current revision")
             info = RevisionInfo(**revision.model_dump(exclude={"content", "migrated"}), migrated=True)
             return self._write(entries, info, revision.content)
+
+    def clear_exported_tasks(self) -> None:
+        """只用于归档临时副本。保留快照，移除属于原实例的任务引用。"""
+        with self._locked() as entries:
+            if any(item.task_ids for item in entries):
+                detached = [item.model_copy(update={"task_ids": frozenset()}) for item in entries]
+                atomic_write_bytes(self._index, _history.dump_json(detached))
 
     def pin(self, number: int, task_id: str) -> None:
         with self._locked() as entries:

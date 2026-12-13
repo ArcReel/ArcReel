@@ -10,8 +10,7 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
-from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import SetReason
+from lib.edit_timeline import EditTimelineService
 from lib.edit_timeline.trash import take_edit_timeline
 from lib.final_cut.basis import FinalCutVariant, final_cut_key
 from lib.final_cut.service import FinalCutService
@@ -25,8 +24,6 @@ from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import override_auth
 from tests.factories import install_current_video, install_uploaded_video, make_test_clip
 from tests.fakes import use_project_manager
-
-AGENT = RevisionAuthor(kind="arcreel_agent")
 
 
 @pytest.fixture
@@ -70,17 +67,6 @@ def _url(timeline_id: str, suffix: str = "") -> str:
     return f"/api/v1/projects/demo/edit-timelines/{timeline_id}{suffix}"
 
 
-async def _agent_edit(timeline_project: ProjectManager, timeline_id: str, base_revision: int, reason: str) -> None:
-    await EditTimelineService(timeline_project).edit(
-        "demo",
-        timeline_id,
-        base_revision=base_revision,
-        summary=reason,
-        operations=[SetReason(op="set_reason", clip="c1", reason=reason)],
-        author=AGENT,
-    )
-
-
 async def test_copy_rename_and_listing_follow_each_other(timeline_client: AsyncClient) -> None:
     source_id = await _create(timeline_client)
 
@@ -102,8 +88,8 @@ async def test_copy_rename_and_listing_follow_each_other(timeline_client: AsyncC
         ("post", "/copy", {"name": "副本", "revision": 9}, 404),
         ("post", "/copy", {"name": "  "}, 422),
         ("patch", "", {"name": "  "}, 422),
-        ("post", "/restore", {"revision": 9}, 404),
-        ("post", "/restore", {"revision": 1}, 409),
+        ("post", "/restore", {"base_revision": 1, "revision": 9}, 404),
+        ("post", "/restore", {"base_revision": 1, "revision": 1}, 409),
     ],
 )
 async def test_domain_errors_map_to_status_codes(
@@ -124,32 +110,47 @@ async def test_unknown_timelines_answer_404_on_every_management_route(timeline_c
         await timeline_client.post(_url(unknown, "/copy"), json={"name": "副本"}),
         await timeline_client.patch(_url(unknown), json={"name": "新名"}),
         await timeline_client.get(_url(unknown, "/revisions")),
-        await timeline_client.post(_url(unknown, "/restore"), json={"revision": 1}),
+        await timeline_client.post(_url(unknown, "/restore"), json={"base_revision": 1, "revision": 1}),
         await timeline_client.delete(_url(unknown)),
     ]
 
     assert [response.status_code for response in responses] == [404] * 5
 
 
-async def test_revision_history_and_rollback(timeline_client: AsyncClient, timeline_project: ProjectManager) -> None:
+async def test_revision_history_and_rollback(timeline_client: AsyncClient) -> None:
     timeline_id = await _create(timeline_client)
-    await _agent_edit(timeline_project, timeline_id, 1, "保留开场")
+    body = {
+        "base_revision": 1,
+        "summary": "降低原声",
+        "operations": [{"op": "set_volume", "clip": "c1", "volume": 0.6}],
+    }
+    saved = await timeline_client.post(_url(timeline_id, "/edit"), json=body)
+    assert saved.json()["revision"] == 2
+    body["operations"] = [{"op": "delete", "clip": "c2"}]
+    conflict = await timeline_client.post(_url(timeline_id, "/edit"), json=body)
+    assert conflict.status_code == 409
+    problem = conflict.json()["diagnostic"]
+    assert (problem["code"], problem["latest_revision"], problem["summary"]) == ("revision_conflict", 2, "降低原声")
 
     history = await timeline_client.get(_url(timeline_id, "/revisions"))
-    restored = await timeline_client.post(_url(timeline_id, "/restore"), json={"revision": 1})
+    stale = await timeline_client.post(_url(timeline_id, "/restore"), json={"base_revision": 1, "revision": 1})
+    assert stale.status_code == 409
+    restored = await timeline_client.post(_url(timeline_id, "/restore"), json={"base_revision": 2, "revision": 1})
     after = await timeline_client.get(_url(timeline_id, "/revisions"))
 
     assert history.status_code == 200
     assert [(item["number"], item["author"]["kind"]) for item in history.json()["revisions"]] == [
         (1, "creator"),
-        (2, "arcreel_agent"),
+        (2, "creator"),
     ]
     assert restored.status_code == 200
     assert (restored.json()["revision"], restored.json()["base_revision"]) == (3, 2)
     last = after.json()["revisions"][-1]
     assert (last["number"], last["restored_from"], last["author"]["kind"]) == (3, 1, "creator")
     read = await timeline_client.get(_url(timeline_id))
-    assert [clip["reason"] for clip in read.json()["clips"]] == [None, None]
+    assert read.json()["clips"][0]["source_volume"] == 1.0
+    previous = await timeline_client.get(_url(timeline_id), params={"revision": 2})
+    assert previous.json()["clips"][0]["source_volume"] == 0.6
 
 
 async def test_delete_removes_the_timeline_and_the_agent_listing_follows(
@@ -289,10 +290,12 @@ async def test_a_timeline_whose_episode_was_deleted_restores_only_its_files(
 
     assert restored.status_code == 200, restored.text
     document = f"edit_timelines/episode_1/{timeline_id}.json"
-    assert (restored.json()["degraded"], restored.json()["download_only"]) == (True, [document])
+    assert restored.json()["degraded"]
+    kept = {document, f"revisions/timeline/{timeline_id}/index.json", f"revisions/timeline/{timeline_id}/1.json"}
+    assert set(restored.json()["download_only"]) == kept
     assert not (project_dir / document).exists()
     assert (project_dir / rendered.artifact_path).is_file()
-    assert (await _only_trash_record(timeline_client))["files"] == [document]
+    assert set((await _only_trash_record(timeline_client))["files"]) == kept
 
 
 async def test_an_episode_deleted_before_landing_fails_the_timeline_landing(

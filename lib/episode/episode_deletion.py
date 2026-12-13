@@ -246,7 +246,14 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     if script_path is not None:
         files.append(script_path)
     leftovers.append(project_dir / "scripts" / f".episode_{episode}.json.lock")
+    from lib.edit_timeline.model import is_timeline_id
+
     dirs = [project_dir / "revisions" / "script" / str(episode)]
+    dirs.extend(
+        project_dir / "revisions" / "timeline" / path.stem
+        for path in (project_dir / "edit_timelines" / f"episode_{episode}").glob("*.json")
+        if is_timeline_id(path.stem)
+    )
     for name in _EPISODE_DIRS:
         dirs.append(project_dir / name / f"episode_{episode}")
         leftovers.append(project_dir / name / f".episode_{episode}.lock")

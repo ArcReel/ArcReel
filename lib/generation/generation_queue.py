@@ -30,7 +30,7 @@ from lib.generation.generation_batch import (
     build_generation_batch_read_model,
     validate_blocked_items,
 )
-from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
+from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
 from lib.generation.request_identity import request_input
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
@@ -578,6 +578,23 @@ class GenerationQueue:
     async def assert_project_migration_ok(self, project_name: str) -> None:
         await asyncio.to_thread(assert_project_migration_ok, project_name, self._project_manager)
 
+    def _render_reference(self, project_name: str, payload: dict[str, Any], task_id: str, *, release: bool) -> None:
+        from lib.edit_timeline.store import EditTimelineStore
+        from lib.project.project_manager import get_project_manager
+
+        timeline_id, revision = payload.get("timeline_id"), payload.get("revision")
+        if not isinstance(timeline_id, str) or not isinstance(revision, int):
+            return
+        projects = self._project_manager or get_project_manager()
+        store = EditTimelineStore(projects, project_name)
+        with store.locked_timeline(timeline_id) as document:
+            history = store.revisions(document)
+            if release:
+                history.release(revision, task_id)
+            else:
+                store.read_revision(document, revision)
+                history.pin(revision, task_id)
+
     @asynccontextmanager
     async def _task_repo(self) -> AsyncGenerator[TaskRepository]:
         """打开一条 TaskRepository 会话，退出时把落地的任务终态发上项目事件总线。
@@ -591,6 +608,14 @@ class GenerationQueue:
         async with self._session_factory() as session:
             repo = TaskRepository(session)
             yield repo
+        # 所有终态（含取消、级联失败、重启中断）在任务事务提交后才释放引用。
+        for project, task_id, payload in repo.finished_renders:
+            try:
+                await run_noninterruptible_async(
+                    asyncio.to_thread(self._render_reference, project, payload, task_id, release=True)
+                )
+            except Exception:
+                logger.exception("无法释放渲染任务引用 task_id=%s", task_id)
         emit_task_terminal_events(repo.terminal_events)
         if repo.terminal_events:
             task_ids = tuple(
@@ -713,6 +738,17 @@ class GenerationQueue:
                 parent_task_id=dependency_task_id if task_type == DERIVATIVE_TASK_TYPE else None,
             )
 
+        pinned_task: str | None = None
+
+        async def _pin_render(_session, new_task_id: str) -> None:
+            nonlocal pinned_task
+            await asyncio.to_thread(self._render_reference, project_name, payload or {}, new_task_id, release=False)
+            pinned_task = new_task_id
+
+        guard = _guard_asset if asset is not None else None
+        if is_render_task_type(task_type):
+            guard = _pin_render
+
         async def _enqueue() -> dict[str, Any]:
             async with self._task_repo() as repo:
                 return await repo.enqueue(
@@ -732,11 +768,24 @@ class GenerationQueue:
                     batch_id=batch_id,
                     batch_unit_id=batch_unit_id,
                     batch_unit_ids=batch_unit_ids,
-                    new_task_guard=_guard_asset if asset is not None else None,
+                    new_task_guard=guard,
                     dedupe_guard=_guard_deduped,
                 )
 
-        if asset is not None:
+        async def _enqueue_render() -> dict[str, Any]:
+            # 新任务通过唯一键后、提交前固定修订。复用已有任务不会重复持有引用。
+            try:
+                return await _enqueue()
+            except BaseException:
+                if pinned_task is not None and await self.get_task(pinned_task) is None:
+                    await asyncio.to_thread(
+                        self._render_reference, project_name, payload or {}, pinned_task, release=True
+                    )
+                raise
+
+        if is_render_task_type(task_type):
+            result = await run_noninterruptible_async(_enqueue_render())
+        elif asset is not None:
             async with asset_admission_locks(project_name, asset):
                 await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
                 result = await _enqueue()

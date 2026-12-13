@@ -196,17 +196,9 @@ class FinalCutService:
             raise FinalCutError(
                 "final_cut_narration_unavailable", "只有 TTS 配音项目可以渲染带旁白版本", narration=variant.narration
             )
-        document = await asyncio.to_thread(lambda: EditTimelineStore(self._projects, project_name).find(timeline_id))
-        number = revision if revision is not None else document.latest.number
-        target = document.revision(number)
-        if target is None:
-            raise EditTimelineError(
-                "revision_not_found",
-                f"剪辑时间线「{document.id}」没有修订 {number}（最新修订为 {document.latest.number}）",
-                timeline_id=document.id,
-                revision=number,
-                latest_revision=document.latest.number,
-            )
+        document, target = await asyncio.to_thread(
+            lambda: EditTimelineStore(self._projects, project_name).load(timeline_id, revision)
+        )
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
             self._projects, project_name, script, {clip.unit_id for clip in target.content.clips}
