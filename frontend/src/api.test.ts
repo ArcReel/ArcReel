@@ -409,8 +409,10 @@ describe("API", () => {
       expect(API.getFileUrl("demo", "storyboards/E1S1.png", 7, {})).toBe("/api/v1/files/demo/storyboards/E1S1.png?v=7");
       expect(API.getAssistantEntriesStreamUrl("demo", "session-1")).toBe("/api/v1/projects/demo/assistant/sessions/session-1/entries/stream");
       expect(API.getAssistantEntriesStreamUrl("demo", "session-1", 7)).toBe("/api/v1/projects/demo/assistant/sessions/session-1/entries/stream?after=7");
-      expect(API.getJianyingDraftDownloadUrl("demo", "tl-1", "/Users/a/Drafts", "token", "5")).toBe(
-        "/api/v1/projects/demo/edit-timelines/tl-1/jianying-draft/download?draft_path=%2FUsers%2Fa%2FDrafts&download_token=token&jianying_version=5",
+      expect(API.getJianyingDraftDownloadUrl({
+        projectName: "demo", timelineId: "tl-1", draftPath: "/example/a/Drafts", downloadToken: "token", jianyingVersion: "5",
+      })).toBe(
+        "/api/v1/projects/demo/edit-timelines/tl-1/jianying-draft/download?draft_path=%2Fexample%2Fa%2FDrafts&download_token=token&jianying_version=5",
       );
       expect(API.getGlobalAssetUrl("global_assets/character/abc.png", "123")).toBe("/api/v1/global-assets/character/abc.png?fp=123");
       expect(API.getGlobalAssetUrl(null)).toBeNull();

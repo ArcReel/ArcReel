@@ -161,6 +161,12 @@ function normalizeExportDiagnostics(value: unknown): ExportDiagnostics {
   };
 }
 
+interface RenderDownloadOptions {
+  projectName: string;
+  timelineId: string;
+  downloadToken: string;
+}
+
 function editTimelinePath(projectName: string, timelineId: string): string {
   return `/projects/${encodeURIComponent(projectName)}/edit-timelines/${encodeURIComponent(timelineId)}`;
 }
@@ -420,32 +426,31 @@ export const projectsApi = {
     return apiTransport.request(`${editTimelinePath(project, timeline)}/storyboards/${kind}?revision=${revision}`, { method: "POST" });
   },
 
-  getStoryboardDownloadUrl(
-    project: string, timeline: string, kind: StoryboardFormat, version: number, revision: number | null, token: string,
-  ): string {
-    const query = new URLSearchParams({ version: String(version), download_token: token });
+  getStoryboardDownloadUrl({
+    projectName, timelineId, kind, version, revision, downloadToken,
+  }: RenderDownloadOptions & { kind: StoryboardFormat; version: number; revision: number | null }): string {
+    const query = new URLSearchParams({ version: String(version), download_token: downloadToken });
     if (revision !== null) query.set("revision", String(revision));
-    return `${API_BASE}${editTimelinePath(project, timeline)}/storyboards/${kind}/download?${query}`;
+    return `${API_BASE}${editTimelinePath(projectName, timelineId)}/storyboards/${kind}/download?${query}`;
   },
 
-  getFinalCutDownloadUrl(
-    project: string, timeline: string, variant: Pick<FinalCutStatus, "narration" | "subtitles">, version: number, token: string,
-  ): string {
+  getFinalCutDownloadUrl({
+    projectName, timelineId, narration, subtitles, version, downloadToken,
+  }: RenderDownloadOptions & { narration: TimelineNarration; subtitles: SubtitleMode; version: number }): string {
     const query = new URLSearchParams({
-      narration: variant.narration, subtitles: variant.subtitles, version: String(version), download_token: token,
+      narration, subtitles, version: String(version), download_token: downloadToken,
     });
-    return `${API_BASE}${editTimelinePath(project, timeline)}/final-cut/download?${query}`;
+    return `${API_BASE}${editTimelinePath(projectName, timelineId)}/final-cut/download?${query}`;
   },
 
-  getJianyingDraftDownloadUrl(
-    projectName: string,
-    timelineId: string,
-    draftPath: string,
-    downloadToken: string,
-    jianyingVersion: JianyingVersion,
-    narration?: TimelineNarration,
-    version?: number,
-  ): string {
+  getJianyingDraftDownloadUrl({
+    projectName, timelineId, draftPath, downloadToken, jianyingVersion, narration, version,
+  }: RenderDownloadOptions & {
+    draftPath: string;
+    jianyingVersion: JianyingVersion;
+    narration?: TimelineNarration;
+    version?: number;
+  }): string {
     const query = new URLSearchParams({
       draft_path: draftPath,
       download_token: downloadToken,

@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -307,17 +307,13 @@ describe("Studio 导出", () => {
     expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled();
   });
 
-  it("文件属于其他修订时标明来源，明确下载旧文件才传文件自身的修订和版本", async () => {
+  it("下载旧分镜文件使用文件自身的修订和版本，换版后在导出弹窗提示失败", async () => {
     vi.mocked(API.getStoryboardExportStatus).mockResolvedValue({
       episode: 1, timeline_id: info.id, status: "stale", missing: [], artifact_path: "storyboard.pdf",
       revision: 2, version: 7, rendered_at: null,
     });
     const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
     vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
-    const downloads: URL[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function(this: HTMLAnchorElement) {
-      downloads.push(new URL(this.href));
-    });
     await open();
     await userEvent.click(await screen.findByRole("radio", { name: /分镜表 PDF/ }));
     expect(await screen.findByText(/此文件来自剪辑 v2/)).toBeInTheDocument();
@@ -325,9 +321,20 @@ describe("Studio 导出", () => {
     await userEvent.click(screen.getByRole("button", { name: "下载旧文件" }));
     expect(screen.getByRole("button", { name: "导出分镜表 PDF" })).toBeDisabled();
     token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
-    await waitFor(() => expect(downloads).toHaveLength(1));
-    expect(downloads[0].searchParams.get("revision")).toBe("2");
-    expect(downloads[0].searchParams.get("version")).toBe("7");
+    const frame = await waitFor(() => {
+      const frames = document.querySelectorAll("iframe");
+      expect(frames).toHaveLength(1);
+      return frames[0];
+    });
+    const url = new URL(frame.src);
+    expect(url.pathname).toBe("/api/v1/projects/demo/edit-timelines/tl-1/storyboards/pdf/download");
+    expect(url.searchParams.get("revision")).toBe("2");
+    expect(url.searchParams.get("version")).toBe("7");
+
+    // 浏览器原生接收附件时不加载文档，404 响应才会触发 load。
+    fireEvent.load(frame);
+    expect(within(screen.getByRole("dialog")).getByText(/请重新打开导出并核对文件版本/)).toBeInTheDocument();
+    expect(frame).not.toBeInTheDocument();
   });
 
   it("点击后重读到另一修订时不提交旧导出", async () => {

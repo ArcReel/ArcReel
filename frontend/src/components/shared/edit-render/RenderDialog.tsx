@@ -126,7 +126,7 @@ export function RenderDialog({
   );
 }
 
-// 附件由浏览器原生接收，错误响应只在隐藏框架中加载，不会替换工作台或另存为视频。
+// 附件由浏览器原生接收，错误响应只在隐藏框架中加载，不会替换工作台或另存为附件。
 function downloadExport(url: string, expiresIn: number, onFailure: () => void) {
   const frame = document.createElement("iframe");
   frame.hidden = true;
@@ -229,28 +229,30 @@ function RenderPanel({
         return;
       }
       if (!token) return;
-      const { download_token, expires_in } = token;
+      const target = { projectName, timelineId, downloadToken: token.download_token };
       const failed = () => {
         if (downloadTarget.current === artifact) setDownloadError(t("export_file_unavailable"));
       };
       if (kind === "final_cut" && "subtitles" in artifact) {
-        downloadExport(API.getFinalCutDownloadUrl(
-          projectName, timelineId, artifact, artifact.version, download_token,
-        ), expires_in, failed);
+        const url = API.getFinalCutDownloadUrl({
+          ...target, narration: artifact.narration, subtitles: artifact.subtitles, version: artifact.version,
+        });
+        downloadExport(url, token.expires_in, failed);
       } else if (kind === "jianying_draft" && "narration" in artifact) {
         const root = draftPath.trim();
         localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
         localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
-        const url = API.getJianyingDraftDownloadUrl(
-          projectName, timelineId, root, download_token, jianyingVersion, artifact.narration,
-          revision ? artifact.version : undefined,
-        );
-        if (revision) downloadExport(url, expires_in, failed);
+        const url = API.getJianyingDraftDownloadUrl({
+          ...target, draftPath: root, jianyingVersion, narration: artifact.narration,
+          version: revision ? artifact.version : undefined,
+        });
+        if (revision) downloadExport(url, token.expires_in, failed);
         else triggerBrowserDownload(url);
       } else if (boards && "revision" in artifact) {
-        triggerBrowserDownload(API.getStoryboardDownloadUrl(
-          projectName, timelineId, kind, artifact.version, artifact.revision, download_token,
-        ));
+        const url = API.getStoryboardDownloadUrl({
+          ...target, kind, version: artifact.version, revision: artifact.revision,
+        });
+        downloadExport(url, token.expires_in, failed);
       }
     } catch (err) {
       setDownloadError(errMsg(err));
