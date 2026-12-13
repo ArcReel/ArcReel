@@ -181,9 +181,39 @@ def _measure_versions(root: Path):
     return records
 
 
+def _script_video_writes(upgrade: Upgrade, episode: int, kind: str) -> dict[str, str]:
+    """旧版手动上传在同一事务写入正式稿视频路径与微秒级 updated_at。"""
+    from lib.infra.json_io import load_json_or_none
+    from lib.project.resource_paths import resource_relative_path
+    from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename
+    from lib.script.script_skeleton import resolve_kind_items
+
+    try:
+        path = upgrade.root / "scripts" / formal_script_filename(upgrade.root, upgrade.original, episode)
+    except ForeignFormalScriptError:
+        return {}
+    script = load_json_or_none(path) if not path.is_symlink() else None
+    if not isinstance(script, dict) or script.get("episode") != episode:
+        return {}
+    metadata = script.get("metadata")
+    updated = metadata.get("updated_at") if isinstance(metadata, dict) else None
+    items, key, _ = resolve_kind_items(script)
+    if not isinstance(updated, str) or not isinstance(items, list):
+        return {}
+    writes = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(unit := item.get(key), str):
+            continue
+        assets = item.get("generated_assets")
+        if isinstance(assets, dict) and assets.get("video_clip") == resource_relative_path(kind, unit):
+            writes[unit] = updated
+    return writes
+
+
 def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
     """在 v22 原件上读取全部修订。区间转换也须在这里取证。"""
     from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE
     from lib.artifacts.version_media import version_media
     from lib.edit_timeline.model import ClipTrim, EditClip, EditTimelineDocument, TimelineRevision, is_timeline_id
     from lib.edit_timeline.store import episode_timeline_dirs
@@ -192,7 +222,7 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
     records = _measure_versions(upgrade.root)
     kind = "reference_videos" if upgrade.original.get("generation_mode") == "reference_video" else "videos"
 
-    def freeze(clip: EditClip, created: str) -> EditClip:
+    def freeze(clip: EditClip, created: str, writes: dict[str, str]) -> EditClip:
         # v22 显式截取已经记录了两端。整段使用没有版本号，只有装配前唯一的首版可以取证。
         if clip.trim:
             return clip
@@ -205,8 +235,15 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
         if not metadata or not metadata.video_us or record.get("_previous_current_version", 0) != 0:
             return clip
         try:
-            if datetime.fromisoformat(record["created_at"]) > datetime.fromisoformat(created):
+            video = datetime.fromisoformat(record["created_at"])
+            assembled = datetime.fromisoformat(created)
+            if video > assembled:
                 return clip
+            # v22 版本时间截断到秒。同秒不能判先后，须另证正式稿已经引用该首版。
+            if video == assembled.replace(microsecond=0):
+                written = datetime.fromisoformat(writes[clip.unit_id])
+                if record.get("source") != MANUAL_UPLOAD_VERSION_SOURCE or not video < written < assembled:
+                    return clip
         except KeyError, TypeError, ValueError:
             return clip
         return clip.model_copy(update={"trim": ClipTrim(in_us=0, out_us=metadata.video_us, basis_version=1)})
@@ -217,6 +254,7 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
     for episode, directory in episode_timeline_dirs(upgrade.root):
         if directory.is_symlink():
             raise ValueError("unexpected timeline directory symlink")
+        writes = _script_video_writes(upgrade, episode, kind)
         for path in sorted(directory.glob("*.json")):
             if not is_timeline_id(path.stem):
                 continue
@@ -231,7 +269,7 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
             first_seen: dict[str, str] = {}
             for index, revision in enumerate(revisions):
                 clips = tuple(
-                    freeze(c, first_seen.setdefault(c.id, revision.created_at)) for c in revision.content.clips
+                    freeze(c, first_seen.setdefault(c.id, revision.created_at), writes) for c in revision.content.clips
                 )
                 content = revision.content.model_copy(update={"clips": clips})
                 revisions[index] = revision.model_copy(update={"content": content})
