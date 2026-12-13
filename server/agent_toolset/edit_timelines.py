@@ -100,7 +100,7 @@ EDIT_TIMELINE = ToolDeclaration(
         ToolRisk.DESTRUCTIVE if item.op in {"delete", "delete_bgm"} else ToolRisk.EDIT for item in req.operations
     ),
     description=(
-        "按 base_revision 原子执行一批片段/BGM 操作（insert/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration 及 *_bgm），"
+        "按 base_revision 原子执行一批片段/BGM/字幕操作（insert/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration、*_bgm 与 set_subtitle），"
         "提交为新修订。任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；只接受最新基线，revision_conflict 时用 get_timeline(view=detail) 重读，再重新规划整批操作。"
     ),
     request_model=EditTimelineRequest,

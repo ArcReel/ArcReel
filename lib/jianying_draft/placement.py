@@ -1,4 +1,4 @@
-"""预览、成片和剪映共用的微秒时间安排。旁白可以跨片段，字幕随旁白或按源区间截取。"""
+"""预览、成片和剪映共用的微秒时间安排。旁白可以跨片段，字幕随旁白或按源区间截取，逐条改字只在这里替换显示文字。"""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -117,10 +117,13 @@ class PlacedNarration:
 
 @dataclass(frozen=True, slots=True)
 class PlacedSubtitle:
+    """``text`` 是实际显示的文字；这条剪法改过字时 ``source_text`` 记下被替换的原句，未改为 None。"""
+
     start_us: int
     duration_us: int
     text: str
     clip_id: str
+    source_text: str | None = None
 
     @property
     def end_us(self) -> int:
@@ -150,22 +153,23 @@ class DraftPlacement:
     bgm: tuple[PlacedBgmAudio, ...] = ()
 
 
-def _clip_subtitles(clip: PlacedClip, unit: UnitMaterial, *, carries: bool) -> list[PlacedSubtitle]:
+def _clip_subtitles(
+    clip: PlacedClip, unit: UnitMaterial, content: EditTimelineContent, *, carries: bool
+) -> list[PlacedSubtitle]:
+    def cue_at(start_us: int, duration_us: int, cue: UnitCue) -> PlacedSubtitle:
+        text = content.subtitle_text(unit.unit_id, cue.text)
+        return PlacedSubtitle(start_us, duration_us, text, clip.clip_id, cue.text if text != cue.text else None)
+
     if unit.subtitles_follow_narration:
         if not carries:
             return []
-        return [
-            PlacedSubtitle(clip.start_us + cue.start_us, cue.duration_us, cue.text, clip.clip_id)
-            for cue in unit.subtitles
-        ]
+        return [cue_at(clip.start_us + cue.start_us, cue.duration_us, cue) for cue in unit.subtitles]
     placed: list[PlacedSubtitle] = []
     for cue in unit.subtitles:
         start = max(cue.start_us, clip.source_in_us)
         end = min(cue.end_us, clip.source_out_us)
         if end > start:
-            placed.append(
-                PlacedSubtitle(clip.start_us + start - clip.source_in_us, end - start, cue.text, clip.clip_id)
-            )
+            placed.append(cue_at(clip.start_us + start - clip.source_in_us, end - start, cue))
     return placed
 
 
@@ -241,7 +245,7 @@ def place_timeline(
         clips.append(placed)
         if clip.carries_narration and unit.narration_path is not None and unit.narration_duration_us is not None:
             narrations.append(PlacedNarration(clip.id, unit.narration_path, slot.start_us, unit.narration_duration_us))
-        subtitles.extend(_clip_subtitles(placed, unit, carries=clip.carries_narration))
+        subtitles.extend(_clip_subtitles(placed, unit, content, carries=clip.carries_narration))
     sources = bgm_sources or {}
     return DraftPlacement(
         duration_us=cursor,
