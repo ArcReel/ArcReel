@@ -53,8 +53,8 @@ const READOUT: EditTimelineReadout = {
     clip({ id: "c5", unit_id: "E1U5", start: 10, duration: 3, carries_narration: true, narration: { start: 10, end: null } }),
   ],
   bgm: [
-    { id: "b1", bgm_id: "bgm-0001", name: "雨夜", start: 0, end: 10, source_in: 5, source_out: 15, volume: 0.25, fade_in: 1, fade_out: 1 },
-    { id: "b2", bgm_id: "bgm-0001", name: "雨夜", start: 10, end: 13, source_in: 0, source_out: 8, volume: 0.25, fade_in: 1, fade_out: 1 },
+    { id: "b1", bgm_id: "bgm-0001", name: "雨夜", source_duration: 15, start: 0, end: 10, source_in: 5, source_out: 15, volume: 0.25, fade_in: 1, fade_out: 1 },
+    { id: "b2", bgm_id: "bgm-0001", name: "雨夜", source_duration: 15, start: 10, end: 13, source_in: 0, source_out: 8, volume: 0.25, fade_in: 1, fade_out: 1 },
   ],
   issues: [],
 };

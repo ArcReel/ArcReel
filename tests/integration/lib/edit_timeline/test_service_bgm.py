@@ -71,6 +71,7 @@ async def test_inserted_bgm_takes_defaults_and_is_cut_at_the_timeline_end(
     assert [clip.id for clip in result.bgm] == ["b1", "b2"]
     readout = await service.read("demo", timeline_id)
     assert readout.duration == 3.0
+    assert [clip.source_duration for clip in readout.bgm] == [2.0, 2.0]
     assert _rows(readout.bgm) == [
         ("b1", "雨夜", 0.0, 1.5, 0.0, 1.5, 0.25, 0.75, 0.75),
         ("b2", "雨夜", 1.5, 3.0, 0.0, 2.0, 0.4, 0.5, 1.0),
@@ -171,3 +172,4 @@ async def test_bgm_whose_entry_disappears_reads_as_a_blocking_issue(
         ("blocking", ("b1",), {"bgm_id": bgm_id})
     ]
     assert readout.bgm[0].name is None
+    assert readout.bgm[0].source_duration is None

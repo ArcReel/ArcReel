@@ -71,6 +71,7 @@ export interface EditBgmClip {
   id: string;
   bgm_id: string;
   name: string | null;
+  source_duration: number | null;
   start: number;
   end: number;
   source_in: number;
@@ -132,6 +133,7 @@ export type TimelineOperation =
   | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: EditClipTransition | null }
   | { op: "delete" | "delete_bgm" | "place_narration"; clip: string }
   | { op: "move"; clip: string; after: string | null }
+  | { op: "split"; clip: string; source_at: number }
   | { op: "set_trim"; clip: string; trim: Trim | null }
   | { op: "set_hold"; clip: string; hold: number }
   | { op: "set_volume"; clip: string; volume: number }

@@ -68,6 +68,7 @@ async def _edit(service: EditTimelineService, timeline_id: str, base_revision: i
     ("operation", "clip_id", "field", "allowed"),
     [
         ({"op": "set_volume", "clip": "c2", "volume": 1.5}, "c2", "source_volume", "0–1"),
+        ({"op": "split", "clip": "c2", "source_at": 1.45}, "c2", "source_at", "0.1 ≤ source_at ≤ 1.4"),
         ({"op": "set_hold", "clip": "c2", "hold": 12}, "c2", "hold", "0–10.0"),
         ({"op": "set_hold", "clip": "c2", "hold": 1e308}, "c2", "hold", "0–10.0"),
         (
@@ -335,3 +336,30 @@ async def test_trim_out_point_one_millisecond_past_the_end_snaps_to_the_video_en
     assert clip.trim is not None
     assert (clip.trim.source_in, clip.trim.source_out) == (0.2, whole)
     assert clip.duration == round(whole - 0.2, 3)
+
+
+@pytest.mark.usefixtures("three_clips")
+async def test_split_keeps_the_original_range_audio_and_outgoing_cut(service: EditTimelineService) -> None:
+    timeline = await _create(service)
+    result = await _edit(
+        service,
+        timeline,
+        1,
+        {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0.2, "source_out": 1.2}},
+        {"op": "set_volume", "clip": "c2", "volume": 0.4},
+        {"op": "set_hold", "clip": "c2", "hold": 0.5},
+        {"op": "set_transition", "clip": "c2", "transition": {"type": "dissolve", "duration": 0.2}},
+        {"op": "split", "clip": "c2", "source_at": 0.6},
+    )
+    assert result.duration == 3
+    left, right = result.clips
+    assert left.trim
+    assert right.trim
+    assert (left.id, left.trim.source_in, left.trim.source_out, left.hold) == ("c2", 0.2, 0.6, 0)
+    assert (right.id, right.trim.source_in, right.trim.source_out, right.hold) == ("c4", 0.6, 1.2, 0.5)
+    assert left.transition_to_next is None
+    assert right.transition_to_next
+    assert right.transition_to_next.type == "dissolve"
+    assert left.carries_narration
+    assert not right.carries_narration
+    assert left.source_volume == right.source_volume == 0.4

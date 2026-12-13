@@ -196,15 +196,15 @@ export function EditTimelineView({
     null,
   );
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId || readout?.key !== readoutKey || !readout.value || readout.error !== undefined) return;
     const controller = new AbortController();
-    API.getEditTimelinePreviewMedia(projectName, selectedId, { signal: controller.signal })
+    API.getEditTimelinePreviewMedia(projectName, selectedId, { signal: controller.signal, revision: readout.value.revision })
       .then((value) => {
         if (!controller.signal.aborted) setPreviewMedia({ timelineId: selectedId, value });
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [projectName, readoutKey, selectedId]);
+  }, [projectName, readout, readoutKey, selectedId]);
 
   if (list && "error" in list && !timelines) {
     return <LoadFailed message={list.error} onRetry={reload} />;

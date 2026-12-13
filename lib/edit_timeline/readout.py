@@ -163,6 +163,7 @@ class BgmView(_View):
     id: str
     bgm_id: str
     name: str | None
+    source_duration: float | None
     start: float
     end: float
     source_in: float
@@ -268,7 +269,7 @@ def _clip_view(
 
 def _structural_issues(clips: list[ClipView], sources: EpisodeSources) -> list[TimelineIssue]:
     issues: list[TimelineIssue] = []
-    used: dict[str, list[str]] = {}
+    used: set[str] = set()
     for clip in clips:
         if clip.status != "ready":
             params = {}
@@ -280,7 +281,7 @@ def _structural_issues(clips: list[ClipView], sources: EpisodeSources) -> list[T
             issues.append(timeline_issue(IssueCode(clip.status), clip_ids=(clip.id,), unit_id=clip.unit_id, **params))
         if clip.status == "unit_deleted":
             continue
-        used.setdefault(clip.unit_id, []).append(clip.id)
+        used.add(clip.unit_id)
         if clip.hold > microseconds_to_seconds(HOLD_WARNING_MICROSECONDS):
             issues.append(
                 timeline_issue(
@@ -291,13 +292,11 @@ def _structural_issues(clips: list[ClipView], sources: EpisodeSources) -> list[T
                     limit=microseconds_to_seconds(HOLD_WARNING_MICROSECONDS),
                 )
             )
-    for unit_id, clip_ids in used.items():
-        unit = sources.unit(unit_id)
-        missing = missing_glyphs(unit.subtitle_text) if unit is not None else ""
+        missing = missing_glyphs("\n".join(line.text for line in clip.subtitles))
         if missing:
             issues.append(
                 timeline_issue(
-                    IssueCode.SUBTITLE_MISSING_GLYPHS, clip_ids=tuple(clip_ids), unit_id=unit_id, characters=missing
+                    IssueCode.SUBTITLE_MISSING_GLYPHS, clip_ids=(clip.id,), unit_id=clip.unit_id, characters=missing
                 )
             )
     issues.extend(
@@ -441,6 +440,7 @@ def project_readout(
             id=item.id,
             bgm_id=item.bgm_id,
             name=media.name if (media := sources.bgm.get(item.bgm_id)) is not None else None,
+            source_duration=microseconds_to_seconds(media.duration_us) if media is not None else None,
             start=microseconds_to_seconds(item.start_us),
             end=microseconds_to_seconds(placed.end_us if placed is not None else item.start_us),
             source_in=microseconds_to_seconds(item.in_us),

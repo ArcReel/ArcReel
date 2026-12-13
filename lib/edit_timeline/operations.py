@@ -8,8 +8,8 @@
 视频单元剩下的第一个片段上；旁白落点把旁白改挂到同一视频单元的指定片段上。
 
 字幕改字只存为这条剪法的覆盖文字，按「片段 + 该镜头第几句」定位，不改台词、不触发配音；``text`` 为 null 撤销覆盖。
-省略 ``index`` 时原句须在该镜头里只出现一次，重复的句子必须指明第几句，不会一次改掉多句。分割出的后半段
-（同一镜头、紧接前段且入点等于前段出点）沿用前段的改字；删除片段时它的改字一并移除。
+省略 ``index`` 时原句须在该镜头里只出现一次。撤销失效改字时按已保存的序号和原句定位。
+只有 ``split`` 分割出的后半段沿用前段的改字，普通插入独立使用原句；删除片段时它的改字一并移除。
 
 BGM 片段按绝对起点摆放，与主轨的增删移动互不影响。整批应用后检查本批改动过的 BGM 片段：起点落在时间线内、
 淡入淡出容得下，且同一时刻只有一首。超出时间线末尾的部分不在这里拒绝，渲染时截断（见 :mod:`lib.edit_timeline.bgm`）。
@@ -87,6 +87,12 @@ class InsertClip(_Operation):
     trim: TrimSpec | None = Field(default=None, description="截取；省略时整段使用")
     hold: FiniteFloat = Field(default=0.0, description="尾部定格延长，秒，0–10")
     transition_to_next: TransitionSpec | None = Field(default=None, description="到下一片段的转场；省略为硬切")
+
+
+class SplitClip(_Operation):
+    op: Literal["split"]
+    clip: str = _CLIP
+    source_at: FiniteFloat = Field(description="切点，从源素材开头算起的秒数，两侧各至少保留 0.1 秒画面")
 
 
 class DeleteClip(_Operation):
@@ -181,6 +187,7 @@ class SetSubtitle(_Operation):
 
 type TimelineOperation = Annotated[
     InsertClip
+    | SplitClip
     | DeleteClip
     | MoveClip
     | SetTrim
@@ -352,6 +359,8 @@ class _Batch:
         match operation:
             case InsertClip():
                 self._insert(index, operation)
+            case SplitClip():
+                self._split(index, operation)
             case DeleteClip():
                 self._delete(index, operation)
             case MoveClip():
@@ -398,6 +407,9 @@ class _Batch:
                     allowed=listing,
                 )
             at = matches[0] if matches else None
+        elif operation.text is None:
+            # 原句可能已经改写或移除，撤销时只按保存的覆盖核对目标。
+            at = operation.index
         else:
             at = (
                 operation.index
@@ -415,8 +427,19 @@ class _Batch:
             )
         text = None if operation.text is None else operation.text.strip()
         if text is None or text == operation.source:
-            if self.subtitles.pop((clip.id, at), None) is not None:
-                self.changed_subtitle_clips.add(clip.id)
+            saved = self.subtitles.get((clip.id, at))
+            if saved is None and text is not None:
+                return
+            if saved is None or saved.source != operation.source:
+                raise _invalid(
+                    index,
+                    f"第 {at} 句没有与「{operation.source}」匹配的字幕覆盖",
+                    clip_id=clip.id,
+                    field="source",
+                    allowed=saved.source if saved else "subtitle_overrides 中的片段、序号和原句",
+                )
+            del self.subtitles[(clip.id, at)]
+            self.changed_subtitle_clips.add(clip.id)
             return
         if not text or len(text) > SUBTITLE_TEXT_MAX_LENGTH:
             raise _invalid(
@@ -431,16 +454,38 @@ class _Batch:
             self.subtitles[(clip.id, at)] = override
             self.changed_subtitle_clips.add(clip.id)
 
-    def _inherit_split_subtitles(self, position: int) -> None:
-        """分割出的后半段（同一镜头、紧接前段、入点等于前段出点）沿用前段的改字。"""
-        if position == 0:
-            return
-        before, clip = self.clips[position - 1], self.clips[position]
-        if before.unit_id != clip.unit_id or not before.trim or not clip.trim or clip.trim.in_us != before.trim.out_us:
-            return
+    def _split(self, index: int, operation: SplitClip) -> None:
+        position = self._position(index, operation.clip)
+        clip = self.clips[position]
+        trim = clip.trim
+        if trim is None or clip.unit_id not in self.sources.media:
+            raise _invalid(index, "片段没有可分割的源区间", clip_id=clip.id, field="clip", allowed="有明确入出点的镜头")
+        # 切点按毫秒提交，向区间内取整，不改写素材原有的微秒级边界。
+        low = ((trim.in_us + MIN_TRIM_MICROSECONDS + 999) // 1000) / 1000
+        high = ((trim.out_us - MIN_TRIM_MICROSECONDS) // 1000) / 1000
+        if not low <= operation.source_at <= high:
+            raise _invalid(
+                index,
+                "分割后两侧画面均须至少保留 0.1 秒",
+                clip_id=clip.id,
+                field="source_at",
+                allowed=f"{low} ≤ source_at ≤ {high}" if low <= high else "至少有 0.2 秒画面的片段",
+            )
+        cut = seconds_to_microseconds(operation.source_at)
+        self._replace(index, position, trim=trim.model_copy(update={"out_us": cut}), hold_us=0, transition_to_next=None)
+        right = EditClip(
+            id=f"c{self.next_clip_number}",
+            unit_id=clip.unit_id,
+            trim=trim.model_copy(update={"in_us": cut}),
+            source_volume=clip.source_volume,
+            hold_us=clip.hold_us,
+            transition_to_next=clip.transition_to_next,
+        )
+        self.clips.insert(position + 1, self._touch(index, right))
+        self.next_clip_number += 1
         for (owner, at), item in list(self.subtitles.items()):
-            if owner == before.id:
-                self.subtitles[(clip.id, at)] = item.model_copy(update={"clip": clip.id})
+            if owner == clip.id:
+                self.subtitles[(right.id, at)] = item.model_copy(update={"clip": right.id})
 
     def _insert(self, index: int, operation: InsertClip) -> None:
         unit = self.sources.unit(operation.unit_id)
@@ -469,7 +514,6 @@ class _Batch:
         position = self._insertion_point(index, operation.after)
         self.clips.insert(position, self._touch(index, clip))
         self.next_clip_number += 1
-        self._inherit_split_subtitles(position)
         self._require_next(index, position, clip.transition_to_next)
         self._reset_broken_cuts(index, before)
 
@@ -758,6 +802,7 @@ __all__ = [
     "SetTransition",
     "SetTrim",
     "SetVolume",
+    "SplitClip",
     "TimelineOperation",
     "TimelineOperationAdapter",
     "TransitionSpec",

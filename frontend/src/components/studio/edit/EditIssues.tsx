@@ -44,7 +44,7 @@ export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueLis
         <p className="text-xs text-muted-foreground">{t("edit_view_issues_none")}</p>
       ) : (
         <ul className="space-y-1">
-          {issues.map((issue, index) => {
+          {issues.map((issue) => {
             const clipId = issue.clip_ids.find((id) => clipIds.has(id));
             const params = {
               ...issue.params,
@@ -59,8 +59,7 @@ export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueLis
             });
             const dot = <span aria-hidden className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", ISSUE_DOT[issue.code] ?? "bg-muted-foreground")} />;
             return (
-              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- issue 由服务端按修订整表算出、没有 ID，同一 code 可重复出现；行内无状态，位置即身份
-              <li key={`${issue.code}-${index}`}>
+              <li key={JSON.stringify([issue.code, cause, issue.unit_id, issue.clip_ids])}>
                 {clipId ? (
                   <button
                     type="button"
