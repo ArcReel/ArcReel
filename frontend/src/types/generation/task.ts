@@ -32,7 +32,7 @@ export interface GenerationSubmission {
     batch_id: string;
     project: string;
     members: GenerationMember[];
-    skipped: { unit_id: string }[];
+    skipped: { unit_id: string; reason?: "no_longer_missing" }[];
     done: boolean;
   };
   batch_admission?: WorkflowAdmission;

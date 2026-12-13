@@ -15,6 +15,7 @@ export const SKIP_REASON_KEYS: Record<string, string> = {
   video_duration_not_supported: "dashboard:storyboard_batch_skip.video_duration_not_supported",
   image_reference_images_exceeded: "dashboard:storyboard_batch_skip.image_reference_images_exceeded",
   reuse: "dashboard:agent_approval_target_reuse",
+  no_longer_missing: "dashboard:export_skip_resolved",
   asset_description_required: "assets:sheet_description_required",
   derivative_description_required: "assets:sheet_description_required",
   derivative_owner_sheet_missing: "assets:derivative_owner_sheet_required",

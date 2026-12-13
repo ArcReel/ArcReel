@@ -766,6 +766,7 @@ export default {
   "export_changed": "Bản dựng đã thay đổi. Hãy mở lại mục xuất.",
   "export_create": "Xuất {{format}}",
   "export_running": "Đang xuất…",
+  "export_skip_resolved": "Đã bỏ qua vì cảnh không còn cần tạo video khi gửi",
   "export_gaps": "Thiếu {{missing}} đoạn, có thể tạo {{ready}} đoạn",
   "export_generate": "Tạo {{shots}} cảnh {{price}}",
   "export_short": "Dự kiến {{seconds}} giây, ngắn hơn điểm ra {{end}} giây. Cần chỉnh điểm cắt.",

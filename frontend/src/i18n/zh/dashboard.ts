@@ -764,6 +764,7 @@ export default {
   "export_changed": "剪辑已变更，请重新打开导出。",
   "export_create": "导出{{format}}",
   "export_running": "正在导出…",
+  "export_skip_resolved": "已跳过，提交时无需补片",
   "export_gaps": "还缺 {{missing}} 段，本次可生成 {{ready}} 段",
   "export_generate": "生成 {{shots}} 镜 {{price}}",
   "export_short": "预计生成 {{seconds}} 秒，短于出点 {{end}} 秒，仍需调整。",

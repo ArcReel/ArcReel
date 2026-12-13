@@ -399,7 +399,7 @@ class GenerationItemResult(BaseModel):
 
 
 class GenerationSkippedItem(BaseModel):
-    """A unit left untouched because its artifact is still usable.
+    """A unit left untouched because its artifact is reusable or its gap closed.
 
     Skipped units are deliberately outside ``requested``: reporting a reused
     ``stale`` artifact here is what keeps missing-only from regenerating it.
@@ -411,6 +411,7 @@ class GenerationSkippedItem(BaseModel):
     artifact_key: str | None = None
     artifact_path: str | None = None
     artifact_status: ArtifactStatus | None = None
+    reason: Literal["no_longer_missing"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class GenerationBatchResult(BaseModel):

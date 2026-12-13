@@ -212,7 +212,7 @@ Below the stage are four tracks for video, narration, subtitles, and music. Edit
 
 Click a subtitle line on the subtitle track to rewrite the text shown in this cut. The change applies only to the selected line. A repeated line in the same shot and the same shot reused elsewhere are not affected. When you split a clip, the second half keeps the rewritten text. If you trim a line out of a clip, its rewrite reappears when you extend the clip to include it again. When you delete a clip, its rewrites are removed too. The change is saved only in the current edit timeline. The script dialogue stays the same and no voiceover is generated again. Click **Restore original** to undo it. If the script dialogue changes later, the old rewrite no longer applies and the subtitle shows the new dialogue. Subtitle style applies to the whole video and cannot be set per line. The final cut, animatic, and Jianying draft use the rewritten text. Earlier revisions still show the original line.
 
-After typing, click **Save**. Closing the inspector keeps your input. Until you save, **Export** is unavailable and you cannot insert media or drag clips. Selecting another line or clip, or switching cut or stage, asks whether to save or discard.
+After typing, click **Save**. If the original line in the script changes before you save, ArcReel rejects the entire edit. Check the new line before editing the subtitle again. Closing the inspector keeps your input. Until you save, **Export** is unavailable and you cannot insert media or drag clips. Selecting another line or clip, or switching cut or stage, asks whether to save or discard.
 
 If another window or the Agent saves the same edit timeline first, your change is not submitted. The page keeps it as a draft and shows the latest revision number and change summary. Check it, then click **Redo on latest revision** or **Discard changes**. If loading the latest revision fails, the draft stays and leaving still asks first. Click **Retry**; you can redo only after the latest revision loads. While a draft exists or a save is in progress, **Export** is unavailable until the latest revision loads. If reloading fails after a successful save, click **Retry** to read the result without submitting the edit again. Updates to other cuts in the same episode preserve your selected export format.
 
@@ -225,11 +225,11 @@ In **Edit**, select a timeline, save your changes, and click **Export**. Check t
 
 Check missing clips under **Final cut**. Click a clip to locate the cut or a shot ID to edit the shot, then use the return button. A shot used three times can leave three gaps, but it is quoted and generated once. If the expected video ends before the out point, select a longer version or adjust the cut. Generating missing videos is a separate action.
 
-ArcReel creates tasks only for shots you confirmed that still lack video when each task is submitted. If the cut changes during submission, tasks already queued continue to run. Reopen **Export** and check the latest revision and remaining gaps before submitting again.
+ArcReel creates tasks only for shots you confirmed that still lack video when each task is submitted. If a shot already has a video by the time it reaches the queue, the receipt explains why ArcReel skipped it. If the cut changes during submission, tasks already queued continue to run. Reopen **Export** and check the latest revision and remaining gaps before submitting again.
 
 Click **Download** when the task finishes. Reopen the timeline to see progress and results. If another revision is exporting the same output, wait for it to finish. Images ZIP, Storyboard PDF, and Animatic MP4 show the revision of the available file. Click **Download previous file** to retrieve the previous export. Exporting again replaces the previous file for that format and option set. Download it first if you need to keep it.
 
-If another export has replaced the selected final cut or Jianying draft, the download stops. Reopen **Export** and check the file version before downloading again.
+If another export has replaced the selected file, the download stops. Reopen **Export** and check the file version before downloading again.
 
 Each combination of **Final cut** options is saved separately.
 

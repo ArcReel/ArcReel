@@ -29,7 +29,7 @@ from lib.generation.generation_queue import (
     get_generation_queue,
     read_queue_poll_interval,
 )
-from lib.generation.generation_result import GenerationAction, GenerationProblem, enqueue_problem
+from lib.generation.generation_result import GenerationAction, GenerationProblem, GenerationSkippedItem, enqueue_problem
 from lib.i18n import _ as translate_default
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
@@ -685,11 +685,19 @@ async def save_generation_batch_enqueue_problems(
                 enqueue_problems[unit_id] = problem
     removed = {failure.resource_id for failure in failures if failure.status == "skipped"}
     if enqueue_problems or removed:
-        remaining = [item for item in requested.requested if item.unit_id not in removed]
+        remaining = []
+        skipped = list(requested.skipped)
+        for item in requested.requested:
+            if item.unit_id in removed:
+                skipped.append(GenerationSkippedItem(unit_id=item.unit_id, reason="no_longer_missing"))
+            else:
+                remaining.append(item)
         await queue.save_generation_batch_snapshot(
             project_name=project_name,
             batch_id=batch_id,
-            requested=requested.model_copy(update={"enqueue_problems": enqueue_problems, "requested": remaining}),
+            requested=requested.model_copy(
+                update={"enqueue_problems": enqueue_problems, "requested": remaining, "skipped": skipped}
+            ),
             user_id=user_id,
         )
 

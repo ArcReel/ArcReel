@@ -764,6 +764,7 @@ export default {
   "export_changed": "The edit changed. Reopen Export.",
   "export_create": "Export {{format}}",
   "export_running": "Exporting…",
+  "export_skip_resolved": "Skipped because the shot no longer needed video when submitted",
   "export_gaps": "Missing clips {{missing}} · Can generate {{ready}}",
   "export_generate": "Generate {{shots}} shots {{price}}",
   "export_short": "Expected length {{seconds}} s is shorter than the out point of {{end}} s. Adjust the cut.",
