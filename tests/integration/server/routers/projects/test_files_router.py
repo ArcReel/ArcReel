@@ -920,8 +920,15 @@ class TestSourceMultiFormatUpload:
         project_dir = pm.get_project_path("demo")
         with client:
             _upload_source(client, "demo", "old.txt", ("旧章\n" * 30).encode("gbk"))
-            resp = _upload_source(client, "demo", "old.txt", "新内容".encode(), on_conflict="replace")
+            resp = client.post(
+                "/api/v1/projects/demo/upload/source",
+                params={"on_conflict": "replace", "source_kind": "screenplay"},
+                files={"file": ("old.txt", "新内容", "text/plain")},
+            )
             assert resp.status_code == 200, resp.text
+        assert pm.load_project("demo")["whole_source_files"] == [
+            {"source_file": "source/old.txt", "source_kind": "screenplay"}
+        ]
         assert (project_dir / "source/old.txt").read_text(encoding="utf-8") == "新内容"
         assert not (project_dir / "source/raw/old.txt").exists()
         (record,) = project_trash.list_records(project_dir)
