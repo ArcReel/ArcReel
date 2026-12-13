@@ -1,12 +1,22 @@
 ---
 name: generate-script
-description: 创建空白正式脚本、逐条编写及修订正文、引用、时长与提示词。适用于旁白、剧情与广告项目。
+description: 按本集原文生成、续写或重做正式脚本，也可建空稿或局部修订正文、引用、时长与提示词。
 user-invocable: false
 ---
 
 # 编写正式脚本
 
-用 `mcp__arcreel__get_project_content` 核对集 ID、创作类型与生成模式。读取用户要求、原文或广告创作简报，按[内容与生成模式参考](../video-workflow/references/generation-modes.md) 选择条目结构。写作与建空稿无需视频模型。
+用 `mcp__arcreel__get_project_content` 核对集 ID、创作类型与生成模式。写稿无需视频模型。广告的简报就是第 1 集原文。
+
+## 按本集原文写稿
+
+- 生成、补缺或中断后续写时，调用 `mcp__arcreel__write_script`，只传 `episode_id`。文本模型直接读取本集原文，无需把长文带入对话。
+- 用户明确要替换整集时，先用 `mcp__arcreel__get_episode_script` 核对当前稿。说明首镜写成后旧镜头和媒体会移入回收站，确认后用 `mcp__arcreel__redo_script` 传入 `episode_id` 和刚读到的修订号 `base_revision`。拒绝覆盖时保留原稿。
+- 两种操作都返回生成批次。按批次终态报告结果。若本集原文已变，保留已写部分，请用户核对变动。
+
+## 建空稿或局部返工
+
+按[内容与生成模式参考](../video-workflow/references/generation-modes.md) 选择条目结构。
 
 - 本集尚无正式脚本时，用 `mcp__arcreel__manage_episode({"action": "start_blank_script", "episode_id": N})` 创建空稿。已有正式脚本时直接读取。
 - 用 `mcp__arcreel__get_episode_script` 传入 `script` 纯文件名（如 `episode_1.json`），取得当前内容、条目 ID 与 `revision`。
