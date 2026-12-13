@@ -144,7 +144,7 @@ class DataRootLayout:
 
     @property
     def render_downloads_dir(self) -> Path:
-        """尚未兑换的剪辑下载标记。"""
+        """已兑换的剪辑下载标记，凭证过期后回收。"""
         return self.runtime_dir / "render-downloads"
 
     @property

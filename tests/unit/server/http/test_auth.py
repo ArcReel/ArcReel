@@ -307,3 +307,35 @@ class TestDownloadToken:
             token = jwt.encode(payload, secret, algorithm="HS256")
             with pytest.raises(ValueError, match="purpose 不匹配"):
                 auth_module.verify_download_token(token, "demo")
+
+
+def test_render_redemption_cannot_resume_after_expiry_and_cleanup(monkeypatch):
+    """首个请求验签后暂停，另一请求先兑换。过期回收后恢复的请求不能再次拿到文件。"""
+    from datetime import UTC, datetime
+
+    import jwt
+    import time_machine
+
+    from lib.artifacts.manifest_types import StoryboardFormat
+    from server.http.render_downloads import BoardDownload, consume_render_token, issue_render_token
+
+    target = BoardDownload(kind=StoryboardFormat.PDF, version=1, revision=1)
+    decode = jwt.decode
+    with time_machine.travel(datetime.now(UTC), tick=False) as clock:
+        grant = issue_render_token("demo", "tl-1", target, "zh")
+
+        def pause_after_verification(*args, **kwargs):
+            payload = decode(*args, **kwargs)
+            monkeypatch.setattr(jwt, "decode", decode)
+            assert consume_render_token(grant, "demo", "tl-1", target) == "zh"
+            _simulate_restart()
+            with pytest.raises(jwt.InvalidTokenError):
+                consume_render_token(grant, "demo", "tl-1", target)
+            clock.shift(301)
+            retry = issue_render_token("demo", "tl-1", target, "zh")
+            assert consume_render_token(retry, "demo", "tl-1", target) == "zh"
+            return payload
+
+        monkeypatch.setattr(jwt, "decode", pause_after_verification)
+        with pytest.raises(jwt.InvalidTokenError):
+            consume_render_token(grant, "demo", "tl-1", target)
