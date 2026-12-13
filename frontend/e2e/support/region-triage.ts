@@ -128,10 +128,6 @@ export const REGION_TRIAGE_MANIFEST = {
     tier: "frozen-workbench",
     reason: "绑定旧集页页头与视口布局契约（待 B 线重写同步退场）",
   },
-  "episodes.spec.ts": {
-    tier: "frozen-workbench",
-    reason: "绑定旧工作台分集列表视图布局（待 B 线重写同步退场）",
-  },
   "export.spec.ts": {
     tier: "frozen-workbench",
     reason: "绑定旧工作台集页顶栏触发的导出对话框路径（大厅导出由 lobby.spec.ts 保护）",

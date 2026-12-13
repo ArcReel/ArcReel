@@ -135,13 +135,16 @@ async def preview_source(name: str, file: UploadFile, _t: Translator):
 
 @router.get("/projects/{name}/whole-source")
 async def whole_source(name: str):
-    return await asyncio.to_thread(read_remainder, get_project_manager(), name)
+    try:
+        return await asyncio.to_thread(read_remainder, get_project_manager(), name)
+    except FileNotFoundError as exc:
+        raise NotFoundError("project_not_found", name=name) from exc
 
 
 class SplitRequest(BaseModel):
     revision: str
-    end: int = Field(gt=0)
-    title: str = ""
+    end: int = Field(gt=0, strict=True)
+    title: str = Field(default="", max_length=200)
 
 
 @router.post("/projects/{name}/whole-source/cut", dependencies=[Depends(require_project_migration_ok)])

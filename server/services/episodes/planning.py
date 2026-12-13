@@ -1,4 +1,4 @@
-"""分集规划、重置与集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
+"""整本续切与集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
 
 import asyncio
 import logging
@@ -381,7 +381,7 @@ class ManageEpisodeRequest(BaseModel):
     )
     source_kind: SourceKind | SkipJsonSchema[None] = Field(
         default=None,
-        description="仅 action=create 且带 source_text 时可选：剧情演绎集原文类型",
+        description="仅 action=create 且带 source_text 时可选：本集原文类型，与创作类型无关",
     )
     revision: str | SkipJsonSchema[None] = Field(
         default=None,

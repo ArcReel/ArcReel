@@ -324,6 +324,11 @@ def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
             *((source, project_backup_versions) for source in _bound_script_sources(project_dir)),
             *((source, project_backup_versions) for source in _timeline_backup_sources(project_dir)),
             *(
+                (backup.with_name(backup.name.rsplit(".bak.v22-", 1)[0]), (22,))
+                for backup in project_dir.glob("source/snapshots/*.bak.v22-*")
+                if schema_version > 22 and backup.resolve() == backup.absolute()
+            ),
+            *(
                 (source, (20,))
                 for folder in ("subtitles", "presentations")
                 for source in project_dir.glob(f"{folder}/episode_*/*.use_tts.json")

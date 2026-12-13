@@ -464,6 +464,7 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
         "estimate_generation",
         "get_asset_sheet_status",
         "get_episode_script",
+        "get_episode_source",
         "get_generation_batch",
         "get_model_capabilities",
         "get_pending_items",

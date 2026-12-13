@@ -54,7 +54,9 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
     if any(p.is_symlink() or p.is_junction() for p in (source, snapshots)):
         raise ValueError("unexpected source directory link")
     order = whole_source_files(original)
-    fingerprints = original.get("source_fingerprints") or {}
+    fingerprints = original.get("source_fingerprints")
+    if not isinstance(fingerprints, dict):
+        fingerprints = {}
     proven: dict[str, str] = {}
     keep: dict[Path, int | None] = {}
     writes: dict[Path, str] = {}
@@ -92,6 +94,9 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
             cursor = max(cursor or (0, 0), (order.index(last), end))
         kind = whole_source_file_kind(original, first) if first in order else entry.get("source_kind")
         if local is not None:
+            if entry.get("source_origin") == "none" and not cut:
+                keep[path] = number
+                continue
             if (cut and segment != local) or (not cut and entry.get("source_origin") != "own"):
                 keep[path] = number
         elif not path.exists() and segment is not None:
@@ -150,6 +155,8 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
             project["split_position"] = {"source_file": order[cursor[0]], "offset": cursor[1]}
         project.pop("source_fingerprints", None)
         project.pop("planning_cursor", None)
+        if order or any(entry.get("source_origin") == "own" for entry in project.get("episodes", [])):
+            project["story_initialized"] = True
         record_source_remaining(upgrade.root, project)
         for path in obsolete:
             ensure_versioned_backup(path, 22)
