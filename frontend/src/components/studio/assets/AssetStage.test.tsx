@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -79,23 +79,46 @@ it("删除造型后刷新失败仍停留在原选择", async () => {
   expect(screen.getByRole("button", { name: "便装", pressed: true })).toBeInTheDocument();
 });
 
-it("部分导入时显示跳过项与失败原因，重新选择时已导入项不可再选", async () => {
-  const project = openStage();
+async function startImport() {
   const items = ["小雨", "小风", "小雪"].map((name, index) => ({ name, id: `asset-${index}`, type: "character" as const,
     description: "", voice_style: "", image_path: null, audio_path: null, source_project: null, updated_at: null, derivatives: [] }));
   vi.spyOn(API, "listAssets").mockResolvedValue({ items, total: 3, counts: { character: 3, scene: 0, prop: 0 } });
-  vi.spyOn(API, "applyAssetsToProject").mockResolvedValue({
-    succeeded: [{ id: "asset-0", name: "小雨" }], skipped: [{ id: "asset-1", name: "小风" }],
-    failed: [{ id: "asset-2", reason: "not_found" }],
-  });
-  project.characters.小雨 = { description: "" };
-  project.characters.小风 = { description: "" };
-  vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
+  const response = createDeferred<Awaited<ReturnType<typeof API.applyAssetsToProject>>>();
+  vi.spyOn(API, "applyAssetsToProject").mockReturnValue(response.promise);
   const group = within(screen.getByRole("region", { name: "角色" }));
   const open = () => fireEvent.click(group.getByRole("button", { name: "从资产库选择" }));
   open();
   for (const { name } of items) fireEvent.click(await screen.findByRole("button", { name }));
   fireEvent.click(screen.getByRole("button", { name: "导入 3 个" }));
+  return { group, open, response };
+}
+
+it("离开资产页后，全成功的导入也能从通知返回提交项目", async () => {
+  const project = openStage();
+  const { response } = await startImport();
+  cleanup();
+  useProjectsStore.getState().setCurrentProject("other", project);
+  const refresh = vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
+  await act(async () => response.resolve({
+    succeeded: ["小雨", "小风", "小雪"].map((name, i) => ({ name, id: `asset-${i}` })), skipped: [], failed: [],
+  }));
+  const { toast, workspaceNotifications } = useAppStore.getState();
+  expect(workspaceNotifications[0]?.text).toContain("小雨");
+  expect(toast?.action).toBeDefined();
+  expect(refresh).not.toHaveBeenCalled();
+  expect(useProjectsStore.getState().currentProjectName).toBe("other");
+});
+
+it("部分导入时显示跳过项与失败原因，重新选择时已导入项不可再选", async () => {
+  const project = openStage();
+  const { group, open, response } = await startImport();
+  project.characters.小雨 = { description: "" };
+  project.characters.小风 = { description: "" };
+  vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
+  await act(async () => response.resolve({
+    succeeded: [{ id: "asset-0", name: "小雨" }], skipped: [{ id: "asset-1", name: "小风" }],
+    failed: [{ id: "asset-2", reason: "not_found" }],
+  }));
   expect(await group.findByRole("button", { name: "小雨" })).toBeInTheDocument();
   const receipt = useAppStore.getState().workspaceNotifications[0]?.text;
   expect(receipt).toEqual(expect.stringMatching(/小风.*没有改动\n.*asset-2.*找不到/));

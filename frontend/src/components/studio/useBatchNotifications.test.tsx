@@ -10,6 +10,7 @@ import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { seedTasks } from "@/test/task-state";
 import type { BatchProgress, TaskItem } from "@/types";
+import { clientWindowId } from "@/utils/projects/change-source";
 import { parseStudioLocation } from "./studio-location";
 import { useOpenNotification } from "./useOpenNotification";
 import { useBatchNotifications } from "./useBatchNotifications";
@@ -77,23 +78,38 @@ it("首个快照只补发本次提交和挂载时已在运行的任务，复用�
   expect(mark).not.toHaveBeenCalled();
 });
 
+it("快照补到本窗和另一窗的联合图成功时，两批均通知，只标记另一窗的镜头", async () => {
+  const own = { ...grid, status: "succeeded" as const, origin_window_id: clientWindowId };
+  const other = { ...own, task_id: "other", resource_id: "grid_2", origin_window_id: "another" };
+  vi.spyOn(API, "batchesForTasks").mockResolvedValue([batch(own, "own", "E1S1"), batch(other, "other", "E1S2")]);
+  const mark = vi.fn();
+  seedTasks([{ ...own, status: "running" }, { ...other, status: "running" }]);
+  renderHook(() => useBatchNotifications("proj", vi.fn(), mark));
+  await act(async () => seedTasks([own, other]));
+  expect(notifications().map((n) => n.target)).toMatchObject([{ shot_id: "E1S2" }, { shot_id: "E1S1" }]);
+  expect(mark.mock.calls.flat(2).map((c) => c.target.shot_id)).toEqual(["E1S2"]);
+});
+
 it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成员", async () => {
   const task = { ...grid, status: "succeeded" as const };
   const second = { ...task, task_id: "redraw" };
   vi.spyOn(API, "batchesForTasks")
     .mockResolvedValueOnce([batch(task, "shots", "E1S1", "E1S2")])
-    .mockResolvedValueOnce([batch(second, "redraw", grid.resource_id)]);
+    .mockResolvedValueOnce([batch(second, "redraw", grid.resource_id)])
+    .mockResolvedValue([]);
   const stream = vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(useProjectsStore.getState().currentProjectData!));
   const mark = vi.fn();
   const open = vi.fn();
   const location = parseStudioLocation("/app/studio/proj/episodes/2/assets", "")!;
-  renderHook(() => {
+  const { result } = renderHook(() => {
     const terminal = useBatchNotifications("proj", useOpenNotification(location, open), mark);
     useProjectEventsSSE("proj", mark, terminal);
+    return terminal;
   });
-  // 只收到 grid_ready，随后的任务终态广播在断线中丢失。
-  for (const { task_id } of [task, second]) {
+  // 前两张图只有 grid_ready。旧版直接入队的任务先完成查询，随后才收到项目变更。
+  for (const { task_id } of [task, second, { task_id: "legacy" }]) {
+    if (task_id === "legacy") await act(async () => result.current([task_id]));
     await act(async () => stream.mock.calls[0][0].onChanges?.({
       project_name: "proj", batch_id: task_id, fingerprint: task_id, generated_at: task.updated_at,
       source: "worker", origin: { kind: "worker", task_id },
@@ -106,6 +122,8 @@ it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成�
   ]);
   expect(mark.mock.calls.flat(2).map((c) => c.target)).toMatchObject([
     { kind: "shot", episode_id: 2, shot_id: "E1S1" }, { kind: "shot", episode_id: 2, shot_id: "E1S2" },
+    { kind: "episode", episode_id: 2 },
+    // 旧版直接入队，没有批次可供细化，保留原事件的集级提示。
     { kind: "episode", episode_id: 2 },
   ]);
   expect(open).not.toHaveBeenCalled();

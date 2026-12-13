@@ -16,6 +16,8 @@ interface ToastAction {
   onClick: () => void;
 }
 
+export type AppNotification = WorkspaceNotification & { action?: ToastAction };
+
 export interface Toast {
   id: string;
   text: string;
@@ -84,7 +86,7 @@ interface AppState {
     options?: { target?: WorkspaceNotification["target"]; action?: ToastAction; silent?: boolean },
   ) => string;
   updateNotificationText: (id: string, text: string) => void;
-  workspaceNotifications: WorkspaceNotification[];
+  workspaceNotifications: AppNotification[];
   markAllWorkspaceNotificationsRead: () => void;
   removeWorkspaceNotification: (id: string) => void;
   clearWorkspaceNotifications: () => void;
@@ -182,7 +184,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       toast: { id: `${Date.now()}-${Math.random()}`, text, tone, action: options?.action },
     }),
   pushNotification: (text, tone = "info", options) => {
-    const note = buildWorkspaceNotification({ text, tone, target: options?.target ?? null });
+    const note = {
+      ...buildWorkspaceNotification({ text, tone, target: options?.target ?? null }),
+      // 项目内目标由当前工作台重新校验。只有独立的返回入口需要随通知保留。
+      action: options?.target ? undefined : options?.action,
+    };
     set((s) => ({
       toast: options?.silent ? s.toast : { id: note.id, text, tone, action: options?.action },
       workspaceNotifications: [note, ...s.workspaceNotifications].slice(0, MAX_WORKSPACE_NOTIFICATIONS),

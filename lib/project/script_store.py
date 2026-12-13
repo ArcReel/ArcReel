@@ -969,6 +969,8 @@ class ProjectScriptStore(ProjectStore):
                 changed.append(self.PROJECT_FILE)
 
             yield
+            if journal := active_journal(root):
+                journal.externally_committed = True
 
         if changed:
             emit_project_change_hint(project_name, changed_paths=changed)

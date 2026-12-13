@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useNowTick } from "@/hooks/useNowTick";
-import { useAppStore } from "@/stores/app-store";
+import { useAppStore, type AppNotification } from "@/stores/app-store";
 import type { WorkspaceNotification } from "@/types";
 
 interface WorkspaceNotificationsProps {
@@ -113,7 +113,8 @@ export function WorkspaceNotifications({ onNavigate }: WorkspaceNotificationsPro
                 highlighted={highlighted.has(item.id)}
                 onNavigate={() => {
                   handleOpenChange(false);
-                  onNavigate(item);
+                  if (item.action) item.action.onClick();
+                  else onNavigate(item);
                 }}
                 onRemove={() => remove(item.id)}
               />
@@ -136,7 +137,7 @@ function NotificationRow({
   onNavigate,
   onRemove,
 }: {
-  item: WorkspaceNotification;
+  item: AppNotification;
   highlighted: boolean;
   onNavigate: () => void;
   onRemove: () => void;
@@ -154,9 +155,9 @@ function NotificationRow({
         </p>
         <div className="flex items-center gap-2">
           <NotificationAge timestamp={item.created_at} />
-          {item.target && (
+          {(item.target || item.action) && (
             <Button variant="link" size="xs" onClick={onNavigate}>
-              {t("view_location")}
+              {item.action?.label ?? t("view_location")}
               <ArrowUpRight aria-hidden data-icon="inline-end" />
             </Button>
           )}

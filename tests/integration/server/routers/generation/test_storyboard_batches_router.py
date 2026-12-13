@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from lib.artifacts.artifact_activation import register_current_resource_artifact
 from lib.artifacts.artifact_currency import resolve_current_artifact_target
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.custom_provider import make_provider_id
@@ -26,6 +27,7 @@ from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import storyboard_batches
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.factories import image_bytes
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
 PROJECT = "demo"
@@ -273,6 +275,54 @@ async def test_grid_model_rejection_reports_previous_and_missing_storyboards(boa
         "current",
     )
     assert (missing["artifact_path"], missing["artifact_status"]) == (None, "missing")
+
+
+@pytest.mark.parametrize("also_block_tail", [False, True])
+async def test_grid_quote_matches_filtered_submission_even_when_only_group_boundaries_change(
+    board_client, board_projects, board_queue, also_block_tail
+):
+    # 文生图每张最多 25 镜，带参考图时降到 9 镜。每个超限的 7 镜块都会从提交选区中扣除。
+    async with board_queue.session_factory() as session:
+        [(_, [text, edit])] = await CustomProviderRepository(session).list_providers_with_models()
+        text.entry_binding = "alibaba/wan2.7-image-pro"
+        edit.capability_overrides = {"max_reference_images": 4}
+        await session.commit()
+    ids = [f"E1S{i:02}" for i in range(1, 51)]
+    blocked = ids[18:25] + (ids[43:] if also_block_tail else [])
+    roles = {key: {"description": key, "character_sheet": f"characters/{key}.png"} for key in [ids[0], *blocked]}
+    board_projects.update_project(
+        PROJECT,
+        lambda project: project.update(
+            characters=roles,
+            model_settings={
+                project["image_provider_t2i"]: {"resolution": "4K"},
+                project["image_provider_i2i"]: {"resolution": "2K"},
+            },
+        ),
+    )
+    root = board_projects.get_project_path(PROJECT)
+    for name, role in roles.items():
+        (root / role["character_sheet"]).write_bytes(image_bytes())
+        assert register_current_resource_artifact(root, resource_type="characters", resource_id=name)
+    _write_episode(board_projects, [_segment(key, characters_in_segment=[key] if key in roles else []) for key in ids])
+    args = {"scope": "batch", "action": "storyboard", "storyboard_method": "grid", "episode_id": 1}
+    quote = (await board_client.post(f"{BASE}/estimate", json={**args, "unit_ids": ids})).json()
+    selected = [row["unit_id"] for row in quote["targets"]]
+    assert selected == [key for key in ids if key not in blocked]
+    assert [row["unit_id"] for row in quote["skipped"]] == blocked
+    batch = (await board_client.post(f"{BASE}/submit", json={**args, "unit_ids": selected})).json()["generation_batch"]
+    assert all(member["receipt"] == "submitted" for member in batch["members"])
+    tasks = (await board_queue.list_tasks(project_name=PROJECT, task_type="grid"))["items"]
+    groups = {task["task_id"]: task["payload"]["scene_ids"] for task in tasks}
+    assert sorted(groups.values()) == sorted(call["unit_ids"] for call in quote["calls"])
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.4 + 3 * 0.5)}
+
+    # API 客户端也可重提原始全选。在途匹配须按同一份可执行分组判断。
+    again = (await board_client.post(f"{BASE}/submit", json={**args, "unit_ids": ids})).json()["generation_batch"]
+    assert {m["unit_id"]: m["task_id"] for m in again["members"] if m["receipt"] == "existing"} == {
+        key: task for task, keys in groups.items() for key in keys
+    }
+    assert {m["unit_id"] for m in again["members"] if m["receipt"] == "blocked"} == set(blocked)
 
 
 async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(

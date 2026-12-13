@@ -4,7 +4,8 @@ import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
-import { isTerminalStatus, type BatchProgress, type FocusTarget, type ProjectData } from "@/types";
+import { isTerminalStatus, type BatchProgress, type FocusTarget, type ProjectChange, type ProjectData } from "@/types";
+import { clientWindowId } from "@/utils/projects/change-source";
 import { buildTaskTarget, episodeNumberFromTaskResource } from "@/utils/tasks/task-target";
 import type { NotificationTarget } from "./useOpenNotification";
 import type { useStudioChanges } from "./useStudioChanges";
@@ -31,7 +32,7 @@ export function useBatchNotifications(
   const { t } = useTranslation("dashboard");
   const latest = useRef({ open, t });
   useLayoutEffect(() => { latest.current = { open, t }; }, [open, t]);
-  const enqueue = useRef<(ids: string[]) => void>(null);
+  const enqueue = useRef<(ids: string[], gridReady?: ProjectChange[]) => void>(null);
 
   useEffect(() => {
     if (!project) return;
@@ -40,8 +41,9 @@ export function useBatchNotifications(
     const { signal } = controller;
     const announced = new Set<string>();
     // 同一任务可能同时出现在 SSE 和刷新快照中。读取失败或仍在提交时保留待查项。
-    const observed = new Set<string>();
-    const pending = new Set<string>();
+    const observed = new Map<string, "handled" | "unmatched">();
+    // 终态或快照可能早于刷新后的 grid_ready，读批次期间仍可补入原始事件。
+    const pending = new Map<string, ProjectChange[]>();
     const retry = new Set<string>();
     let running = false;
 
@@ -79,19 +81,24 @@ export function useBatchNotifications(
       });
     }
 
+    // 没有可见批次（如旧版直接入队）时，只提示已收到的项目变更，兼容终态先到。
+    function markUnmatched(id: string, changes?: ProjectChange[]) {
+      if (!changes?.length || observed.get(id) !== "unmatched") return;
+      observed.set(id, "handled");
+      mark(changes);
+    }
+
     async function flush() {
       if (running || signal.aborted || document.hidden || !pending.size) return;
       const state = useProjectsStore.getState();
       if (!state.currentProjectData || state.currentProjectName !== projectName) return;
       running = true;
-      const ids = [...pending].slice(0, 200);
-      ids.forEach((id) => pending.delete(id));
+      const ids = [...pending.keys()].slice(0, 200);
       let batches: BatchProgress[];
       try {
         batches = await API.batchesForTasks(projectName, ids, signal);
       } catch {
         // 与现有任务轮询共用重试时机。
-        ids.forEach((id) => pending.add(id));
         return;
       } finally {
         running = false;
@@ -99,7 +106,6 @@ export function useBatchNotifications(
       if (signal.aborted) return;
       const current = useProjectsStore.getState();
       if (document.hidden || current.currentProjectName !== projectName || !current.currentProjectData) {
-        ids.forEach((id) => pending.add(id));
         return;
       }
       const grids: FocusTarget[] = [];
@@ -107,16 +113,23 @@ export function useBatchNotifications(
       for (const batch of batches) {
         for (const m of batch.members) {
           if (!queried.has(m.task.task_id)) continue;
+          observed.set(m.task.task_id, "handled");
           // Worker 先广播联合图就绪再落任务终态，内嵌 Agent 也可能稍后才封批。
           if (!isTerminalStatus(m.status) || batch.submission_state === "submitting") {
             retry.add(m.task.task_id);
             continue;
           }
           if (m.task.task_type !== "grid" || m.status !== "succeeded") continue;
+          if (m.task.origin_window_id === clientWindowId) continue;
           const target = memberTarget(m, current.currentProjectData);
           if (target) grids.push(target);
         }
         announce(batch, current.currentProjectData);
+      }
+      for (const id of ids) {
+        if (!observed.has(id)) observed.set(id, "unmatched");
+        markUnmatched(id, pending.get(id));
+        pending.delete(id);
       }
       if (grids.length) mark(grids.map((target) => ({ target, entity_type: "grid", action: "grid_ready" })));
       if (pending.size) void flush();
@@ -124,11 +137,14 @@ export function useBatchNotifications(
 
     const observe = (id: string) => {
       if (!retry.delete(id) && observed.has(id)) return;
-      observed.add(id);
-      pending.add(id);
+      if (!pending.has(id)) pending.set(id, []);
     };
-    enqueue.current = (ids) => {
-      ids.forEach(observe);
+    enqueue.current = (ids, gridReady) => {
+      for (const id of ids) {
+        observe(id);
+        if (gridReady && pending.has(id)) pending.set(id, gridReady);
+        else markUnmatched(id, gridReady);
+      }
       void flush();
     };
     const historical = new Set<string>();
@@ -177,5 +193,5 @@ export function useBatchNotifications(
     };
   }, [project, mark]);
 
-  return useCallback((ids: string[]) => enqueue.current?.(ids), []);
+  return useCallback((ids: string[], gridReady?: ProjectChange[]) => enqueue.current?.(ids, gridReady), []);
 }

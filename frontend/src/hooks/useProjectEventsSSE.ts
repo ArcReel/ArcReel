@@ -203,7 +203,7 @@ function keepsPendingFocus(target: WorkspaceFocusTarget, projectName: string | n
 export function useProjectEventsSSE(
   projectName?: string | null,
   markChanges?: (changes: ProjectChange[]) => void,
-  onTerminal?: (taskIds: string[]) => void,
+  onTerminal?: (taskIds: string[], gridReady?: ProjectChange[]) => void,
 ): void {
   const { t } = useTranslation("dashboard");
   const tRef = useRef(t);
@@ -433,9 +433,12 @@ export function useProjectEventsSSE(
           if (markChanges) {
             // Worker 先广播联合图就绪。用任务回执区分按镜提交和整图重画，断线丢失终态事件也能补查。
             const gridTask = payload.origin.kind === "worker" && payload.origin.task_id;
-            if (gridTask && onTerminal && entityChanges.some((c) => c.action === "grid_ready")) {
-              onTerminal([gridTask]);
-              return markChanges(entityChanges.filter((c) => c.action !== "grid_ready"));
+            const gridReady = entityChanges.filter((c) => c.action === "grid_ready");
+            if (gridTask && onTerminal && gridReady.length) {
+              onTerminal([gridTask], gridReady);
+              const rest = entityChanges.filter((c) => c.action !== "grid_ready");
+              if (rest.length) markChanges(rest);
+              return;
             }
             return markChanges(entityChanges);
           }

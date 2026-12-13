@@ -72,8 +72,9 @@ from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModel
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.async_thread import settle_transaction
+from lib.infra.async_thread import EventLoopBridge, run_sync_transaction, settle_transaction
 from lib.project.project_manager import get_project_manager
+from lib.project.script_store import ModelReferenceUpdateError
 from lib.script.script_models import ShotModel
 from lib.video_runtime.model_test import run_saved_model_test
 from server.http.auth import reject_embedded_agent
@@ -84,7 +85,6 @@ from server.routers.providers.custom_providers import (
     EndpointRequestDescriptor,
     add_custom_model,
     cleanup_project_model_refs,
-    commit_provider_model,
     custom_model_settings,
     discover_custom_provider_models,
     invalidate_provider_caches,
@@ -1320,8 +1320,17 @@ async def update_provider_model(
         # 在读取模型行之前串行化改名，否则两个请求可同时读到旧 ID，后提交的请求会漏改引用。
         pm = get_project_manager()
         async with pm.async_file_lock(pm.layout.runtime_dir / "model-rename"):
-            return await settle_transaction(_save_provider_model(provider_id, model_id, body, request, _t, session))
+            return await settle_transaction(
+                _save_provider_model(provider_id, model_id, body, request, _t, session, target)
+            )
     return await _save_provider_model(provider_id, model_id, body, request, _t, session)
+
+
+@dataclass(frozen=True)
+class _SavedModel:
+    model_id: str
+    custom_id: int | None
+    entry_changed: bool
 
 
 async def _save_provider_model(
@@ -1331,7 +1340,40 @@ async def _save_provider_model(
     request: Request,
     _t: Translator,
     session: AsyncSession,
+    target: str | None = None,
 ) -> ProviderModelDetail:
+    if target is None:
+        saved = await _commit_provider_model(provider_id, model_id, body, _t, session)
+    else:
+        bridge = EventLoopBridge.capture()
+        pm = get_project_manager()
+
+        def rename() -> _SavedModel:
+            # 图片版本保存先锁项目再登记远端对象。改名同序，连条目写入和自动 flush 都在取锁之后。
+            with pm.rename_model_references(f"{provider_id}/{model_id}", f"{provider_id}/{target}"):
+                return bridge.run(_commit_provider_model(provider_id, model_id, body, _t, session))
+
+        try:
+            saved = await run_sync_transaction(rename)
+        except ModelReferenceUpdateError as exc:
+            logger.warning("模型改名时无法更新项目 %s", exc.project_name, exc_info=True)
+            raise HTTPException(
+                status_code=409, detail=_t("model_rename_project_failed", project=exc.project_name)
+            ) from exc
+
+    if saved.entry_changed:
+        await reload_user_entries(session)
+    if saved.custom_id is None:
+        await reload_user_added_models(session)
+    await invalidate_provider_caches(request)
+    if saved.custom_id is not None:
+        return await _custom_detail(session, provider_id, saved.custom_id, saved.model_id, _t)
+    return await _builtin_detail(session, provider_id, saved.model_id, _t)
+
+
+async def _commit_provider_model(
+    provider_id: str, model_id: str, body: ProviderModelSettingsUpdate, _t: Translator, session: AsyncSession
+) -> _SavedModel:
     if not is_custom_provider(provider_id):
         _require_builtin(provider_id, _t)
     entry_saved = await _save_entry(session, provider_id, model_id, body.entry, _t) if body.entry else None
@@ -1354,20 +1396,18 @@ async def _save_provider_model(
         if binding is not None:
             media_type = (await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)).media_type
             await _apply_binding(session, binding, media_type, _t)
-        await commit_provider_model(session, provider_id, model_id, saved_model_id, _t)
-        if entry_saved or (binding is not None and binding.created is not None):
-            await reload_user_entries(session)
-        await invalidate_provider_caches(request)
-        return await _custom_detail(session, provider_id, db_id, saved_model_id, _t)
-    saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
-    if saved_model_id != model_id:
-        await rename_global_model_refs(session, provider_id, model_id, saved_model_id)
-    await commit_provider_model(session, provider_id, model_id, saved_model_id, _t)
-    if entry_saved or (binding is not None and binding.created is not None):
-        await reload_user_entries(session)
-    await reload_user_added_models(session)
-    await invalidate_provider_caches(request)
-    return await _builtin_detail(session, provider_id, saved_model_id, _t)
+    else:
+        db_id = None
+        saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
+        if saved_model_id != model_id:
+            await rename_global_model_refs(session, provider_id, model_id, saved_model_id)
+    try:
+        await session.commit()
+    except BaseException:
+        # SQLite 拒绝 COMMIT 后连接仍可能持有未提交的写入，归还连接前先回滚。
+        await session.rollback()
+        raise
+    return _SavedModel(saved_model_id, db_id, pending is not None)
 
 
 def _project_references(reference: str) -> list[ProjectReference]:

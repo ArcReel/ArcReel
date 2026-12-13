@@ -617,7 +617,7 @@ def build_generation_batch_read_model(
                 status=task["status"],
                 receipt="existing" if task["deduped"] else "submitted",
                 task={
-                    key: task.get(key)
+                    key: task[key]
                     for key in (
                         "task_id",
                         "batch_id",
@@ -631,7 +631,9 @@ def build_generation_batch_read_model(
                         "source",
                         "queued_at",
                         "updated_at",
+                        "origin_window_id",
                     )
+                    if key in task
                 },
                 deduped=bool(task["deduped"]),
                 outcome=authoring.get("outcome"),

@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
 ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
+_PRIVATE_TASK_FIELDS = ("_request_identity", "_origin_window_id")
 
 
 def _retired_text_task(task_type: str, payload: object) -> bool:
@@ -98,7 +99,7 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
         "resource_id": row.resource_id,
         "resource_type": row.resource_type,
         "script_file": row.script_file,
-        "payload": {k: v for k, v in _as_dict(row.payload_json).items() if k != "_request_identity"},
+        "payload": {k: v for k, v in _as_dict(row.payload_json).items() if k not in _PRIVATE_TASK_FIELDS},
         "status": row.status,
         "result": _as_dict(row.result_json),
         "error_message": row.error_message,
@@ -456,6 +457,8 @@ class TaskRepository(BaseRepository):
         memberships = []
         for membership, task in rows.all():
             item = _task_to_dict(task)
+            if isinstance(task.payload_json, dict) and (window_id := task.payload_json.get("_origin_window_id")):
+                item["origin_window_id"] = window_id
             item.update(unit_id=membership.unit_id, deduped=membership.deduped)
             memberships.append(item)
 
@@ -623,9 +626,11 @@ class TaskRepository(BaseRepository):
         result = await self.session.execute(select(Task).where(Task.task_id == target_task_id))
         running_task = result.scalar_one()
         task_data = _task_to_dict(running_task)
-        # 仅认领者需要比较入队与执行模型，公开载荷和事件仍不包含请求摘要。
-        if isinstance(running_task.payload_json, dict) and "_request_identity" in running_task.payload_json:
-            task_data["_request_identity"] = running_task.payload_json["_request_identity"]
+        # 执行器更新请求摘要时需保留窗口归属。两者均不进入公开任务载荷。
+        if isinstance(running_task.payload_json, dict):
+            for key in _PRIVATE_TASK_FIELDS:
+                if key in running_task.payload_json:
+                    task_data[key] = running_task.payload_json[key]
         await self.session.commit()
         return task_data
 

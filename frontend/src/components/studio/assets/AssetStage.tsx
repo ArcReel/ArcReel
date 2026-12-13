@@ -28,18 +28,21 @@ import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { parseStudioLocation, STUDIO_ASSET_TYPES } from "../studio-location";
 import { useStudioScrollMemory } from "../studio-store";
+import { useReceiptAction } from "../useBatchReceipt";
 import { EpisodeSheets } from "./EpisodeSheets";
 
 function assetsOf(project: ProjectData, type: AssetSheetType): Record<string, GalleryAssetSource> {
   return project[`${type}s`] ?? {};
 }
 
-function AssetGroup({ type, project, rows, selected, readOnly }: {
+function AssetGroup({ type, project, rows, selected, readOnly, isCurrent }: {
+  isCurrent: () => boolean;
   type: AssetSheetType; project: ProjectData; rows: Map<string, AssetSheetStatusRow>; selected?: string; readOnly: boolean;
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const { location, go } = useStudio();
   const projectName = location.project;
+  const receiptAction = useReceiptAction();
   const active = useActiveResourceIds(type, projectName);
   const fingerprints = useProjectsStore((s) => s.getAssetFingerprint);
   const confirmLeave = useConfirmLeave();
@@ -53,28 +56,37 @@ function AssetGroup({ type, project, rows, selected, readOnly }: {
   const reveal = useCallback((node: HTMLButtonElement | null) => node?.scrollIntoView({ block: "nearest" }), []);
   const importAssets = async (ids: string[]) => {
     if (submitting) return;
+    const title = project.title || projectName;
+    const action = receiptAction({ ...location, selection: location.episode === null ? location.selection : null });
     setSubmitting(true);
     setModal(null);
     try {
       const { succeeded, skipped, failed } = await API.applyAssetsToProject({
         asset_ids: ids, target_project: projectName, conflict_policy: "skip",
       });
+      const inProject = () => useProjectsStore.getState().currentProjectName === projectName;
+      const refresh = (succeeded.length || skipped.length) && inProject()
+        ? await refreshAfterWrite(projectName, t) : null;
       const issues = [
-        ...skipped.map(({ name }) => t("apply_skipped", { name, project: project.title || projectName })),
+        ...skipped.map(({ name }) => t("apply_skipped", { name, project: title })),
         ...failed.map(({ id, reason }) => t("import_item_failed", {
           position: ids.indexOf(id) + 1, id, reason: t([`apply_failed_${reason}`, "apply_failed_generic"]),
         })),
       ];
-      if (issues.length) {
-        const app = useAppStore.getState();
-        const text = issues.join("\n");
-        const tone = failed.length ? "warning" : "info";
-        if (useProjectsStore.getState().currentProjectName === projectName) app.pushNotification(text, tone);
-        else app.pushToast(`${projectName} · ${text}`, tone);
+      const app = useAppStore.getState();
+      if (isCurrent()) {
+        if (issues.length) app.pushNotification(issues.join("\n"), failed.length ? "warning" : "info");
+        return;
       }
-      if (succeeded.length || skipped.length) await refreshAfterWrite(projectName, t);
+      const stale = refresh === "failed" || (refresh === "cancelled" && inProject());
+      const results = stale ? [t("common:write_refresh_failed")] : succeeded.map(({ name }) => t("apply_success", { name, project: title }));
+      // 刷新失败时 refreshAfterWrite 已提示，铃铛仍保留明细及返回入口。
+      app.pushNotification([`${projectName} · ${t("sheet_project")}`, ...results, ...issues].join("\n"),
+        stale || failed.length ? "warning" : "info", { action, silent: refresh === "failed" });
     } catch (error) {
-      useAppStore.getState().pushToast(errMsg(error), "error");
+      const app = useAppStore.getState();
+      if (isCurrent()) app.pushToast(errMsg(error), "error");
+      else app.pushNotification(`${projectName} · ${t("apply_failed", { message: errMsg(error) })}`, "error", { action });
     } finally {
       setSubmitting(false);
     }
@@ -195,6 +207,7 @@ export function AssetStage() {
         </header>
         <div ref={scroll} className="relative min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
           {types.map((kind) => <AssetGroup key={kind} type={kind} project={project} rows={byId} readOnly={readOnly}
+            isCurrent={() => live.current?.location.project === location.project}
             selected={selected?.asset_type === kind ? owner : undefined} />)}
         </div>
         {batch && location.episode !== null && <EpisodeSheets key={location.episode} project={location.project}
