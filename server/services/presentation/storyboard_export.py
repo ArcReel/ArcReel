@@ -1,6 +1,8 @@
 """按时间线修订交付分镜图。三种格式都读静图安排，预演与成片共用渲染和验收。"""
 
 import asyncio
+import os
+import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from textwrap import wrap
@@ -17,6 +19,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
 )
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.rendered_artifact import commit_rendered_artifact, read_render_record
 from lib.artifacts.version_manager import VersionManager
@@ -50,6 +53,10 @@ class StoryboardExport:
             raise FinalCutError("final_cut_empty", "没有可导出的片段")
 
     def status(self) -> dict[str, Any]:
+        with project_metadata_lock(self.root, journal=False):
+            return self._locked_status()
+
+    def _locked_status(self) -> dict[str, Any]:
         manifest = ArtifactManifest(ProjectArtifactManifestAdapter(self.root))
         status = manifest.compare(self.key, artifact_path=self.path, basis=self.basis).status
         record = (
@@ -57,7 +64,11 @@ class StoryboardExport:
             if status in (ArtifactStatus.CURRENT, ArtifactStatus.STALE)
             else None
         )
+        # 旧登记只有摘要，不能把所查修订当作文件来源。
+        if record and record.revision != self.media.revision:
+            status = ArtifactStatus.STALE
         return {
+            "revision": record.revision if record else None,
             "episode": self.key.components[0],
             "timeline_id": self.media.timeline_id,
             "artifact_path": self.path,
@@ -66,6 +77,21 @@ class StoryboardExport:
             "rendered_at": record.rendered_at if record else None,
             "missing": self.media.missing,
         }
+
+    def snapshot(self, directory: Path, *, version: int, revision: int | None) -> Path | None:
+        """只在产物锁下固定下载对象。时间线与素材已在加锁前读取，发送不占锁。"""
+        with project_metadata_lock(self.root, journal=False):
+            status = self._locked_status()
+            if status["version"] != version or status["revision"] != revision:
+                return None
+            source = safe_join(self.root, self.path, require_file=True)
+            target = directory / source.name
+            try:
+                # 提交总是原子替换，硬链接保留旧文件。临时目录跨卷时改为复制。
+                os.link(source, target)
+            except OSError:
+                shutil.copyfile(source, target)
+            return target
 
     def files(self) -> DraftPlacement:
         placement = self.media.schedule

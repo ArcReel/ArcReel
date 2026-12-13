@@ -6,8 +6,10 @@
 
 import asyncio
 import shutil
-from collections.abc import Awaitable, Callable
+import tempfile
+from collections.abc import Awaitable, Callable, Iterator
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import jwt
@@ -35,7 +37,7 @@ from lib.final_cut.service import FinalCutService, FinalCutStatus
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.infra.api_errors import ApiError
-from lib.infra.path_safety import safe_join
+from lib.infra.async_thread import run_sync_transaction
 from lib.jianying_draft.basis import DraftNarration
 from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.results import JianyingDraftStatus
@@ -585,8 +587,10 @@ async def _storyboards(
 
 
 @router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}")
-async def storyboard_status(project_name: str, timeline_id: str, kind: StoryboardFormat) -> dict[str, Any]:
-    export = await _storyboards(project_name, timeline_id, kind)
+async def storyboard_status(
+    project_name: str, timeline_id: str, kind: StoryboardFormat, revision: int | None = Query(None, ge=1)
+) -> dict[str, Any]:
+    export = await _storyboards(project_name, timeline_id, kind, revision)
     return await asyncio.to_thread(export.status)
 
 
@@ -619,14 +623,24 @@ async def export_storyboards(
     return await _submit_render(request, project_name, RENDER_STORYBOARD_TASK_TYPE, user.id, queue)
 
 
+def _download_directory(project_name: str, download_token: str, _t: Translator) -> Iterator[Path]:
+    _check_download_token(download_token, project_name, _t)
+    # 请求结束（含发送中断）后再释放快照。
+    with tempfile.TemporaryDirectory(prefix="arcreel-boards-") as directory:
+        yield Path(directory)
+
+
 @self_auth_router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}/download")
 async def download_storyboards(
-    project_name: str, timeline_id: str, kind: StoryboardFormat, download_token: str, version: int, _t: Translator
+    project_name: str,
+    timeline_id: str,
+    kind: StoryboardFormat,
+    version: int,
+    directory: Annotated[Path, Depends(_download_directory, scope="request")],
+    revision: int | None = Query(None, ge=1),
 ) -> FileResponse:
-    _check_download_token(download_token, project_name, _t)
     export = await _storyboards(project_name, timeline_id, kind)
-    status = await asyncio.to_thread(export.status)
-    if status["version"] != version:
+    path = await run_sync_transaction(export.snapshot, directory, version=version, revision=revision)
+    if path is None:
         raise HTTPException(status_code=404)
-    path = await asyncio.to_thread(safe_join, export.root, export.path, require_file=True)
-    return FileResponse(path, filename=path.name)
+    return await asyncio.to_thread(FileResponse, path, filename=path.name)

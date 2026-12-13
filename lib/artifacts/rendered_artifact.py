@@ -28,6 +28,7 @@ from uuid import uuid4
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactKey,
+    ArtifactKind,
     ArtifactManifest,
     ProjectArtifactManifestAdapter,
 )
@@ -54,6 +55,7 @@ class RenderRecord:
     version: int
     rendered_at: str
     basis_digest: str
+    revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,7 @@ def read_render_record(project_dir: Path, artifact_path: str) -> RenderRecord | 
             version=int(payload["version"]),
             rendered_at=str(payload["rendered_at"]),
             basis_digest=str(payload["basis_digest"]),
+            revision=payload.get("revision"),
         )
     except OSError, ValueError, KeyError, TypeError:
         return None
@@ -91,6 +94,13 @@ def read_render_record(project_dir: Path, artifact_path: str) -> RenderRecord | 
 def _replace_and_register(
     project_dir: Path, key: ArtifactKey, artifact_path: str, rendered: Path, basis: ArtifactBasis
 ) -> RenderRecord:
+    revision = None
+    if key.kind == ArtifactKind.EPISODE_STORYBOARD_EXPORT:
+        # 三种分镜格式共用登记入口（含复用成片管线的预演），修订只取自本次渲染依据。
+        inputs = basis.to_evidence_dict()["inputs"]
+        if not isinstance(inputs, dict) or type(inputs.get("revision")) is not int:
+            raise ValueError("storyboard export requires a timeline revision")
+        revision = inputs["revision"]
     formal = project_dir / artifact_path
     with project_metadata_lock(project_dir):
         previous = read_render_record(project_dir, artifact_path)
@@ -108,10 +118,16 @@ def _replace_and_register(
             version=(previous.version if previous is not None else 0) + 1,
             rendered_at=datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
             basis_digest=basis.digest,
+            revision=revision,
         )
         atomic_write_json(
             _record_path(formal),
-            {"version": record.version, "rendered_at": record.rendered_at, "basis_digest": record.basis_digest},
+            {
+                "version": record.version,
+                "rendered_at": record.rendered_at,
+                "basis_digest": record.basis_digest,
+                **({"revision": revision} if revision is not None else {}),
+            },
         )
         manifest.register(key, artifact_path=artifact_path, basis=basis)
         record_project_activity(project_dir)

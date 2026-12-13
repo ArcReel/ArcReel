@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Clapperboard, Download, Film, Images, FileText, GalleryHorizontalEnd, Loader2, RotateCw } from "lucide-react";
@@ -44,6 +44,9 @@ const formats = {
 
 interface ExportOptions {
   revision?: number;
+  refresh?: number;
+  verificationError?: string | null;
+  checkSelection?: () => Promise<boolean>;
   gaps?: ReactNode;
   onlyGaps?: boolean;
   reference?: boolean;
@@ -139,7 +142,7 @@ function RenderPanel({
   onJianyingVersionChange,
   blockedReason: videoBlock,
   onBusyChange,
-  gaps, revision, reference, onlyGaps,
+  gaps, revision, reference, onlyGaps, verificationError, checkSelection, refresh,
 }: ExportOptions & {
   projectName: string;
   timelineId: string;
@@ -168,6 +171,7 @@ function RenderPanel({
     narration ?? "without_narration",
     burnSubtitles ? "burned_subtitles" : "no_subtitles",
     revision,
+    refresh,
   );
   const { artifact, submitting, requesting } = state;
   const [downloading, setDownloading] = useState(false);
@@ -187,23 +191,36 @@ function RenderPanel({
     : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
-  const canDownload = hasFile && !downloading && (!isDraft || draftReady);
+  const disabled = !!verificationError || busy || submitting || state.loading || !!state.loadError;
+  const canDownload = hasFile && !disabled && (!isDraft || draftReady);
+
+  // 取令牌期间切换产物、出现占用或撤回许可时，丢弃过期的下载动作。
+  const downloadTarget = useRef<RenderArtifactView | null>(null);
+  useLayoutEffect(() => {
+    downloadTarget.current = verificationError || submitting || state.loadError ? null : artifact;
+    return () => { downloadTarget.current = null; };
+  }, [artifact, verificationError, submitting, state.loadError]);
 
   const handleDownload = async () => {
     if (!artifact || !canDownload) return;
     setDownloadError(null);
-    if (kind === "final_cut") {
-      const url = "download_url" in artifact ? artifact.download_url : null;
-      if (url) triggerBrowserDownload(url, `${timelineName}.mp4`);
-      return;
-    }
-
     setDownloading(true);
     try {
-      const { download_token } = await API.requestExportToken(projectName, "current");
+      const token = kind === "final_cut" ? null : await API.requestExportToken(projectName, "current");
+      if (checkSelection && !await checkSelection()) return;
+      if (downloadTarget.current !== artifact) return;
+      if (kind === "final_cut") {
+        const url = "download_url" in artifact ? artifact.download_url : null;
+        if (url) triggerBrowserDownload(url, `${timelineName}.mp4`);
+        return;
+      }
+      if (!token) return;
+      const { download_token } = token;
       if (kind !== "jianying_draft") {
-        if (artifact.version !== null) {
-          triggerBrowserDownload(API.getStoryboardDownloadUrl(projectName, timelineId, kind, artifact.version, download_token));
+        if ("revision" in artifact && artifact.version !== null) {
+          triggerBrowserDownload(API.getStoryboardDownloadUrl(
+            projectName, timelineId, kind, artifact.version, artifact.revision, download_token,
+          ));
         }
         return;
       }
@@ -230,13 +247,14 @@ function RenderPanel({
   const renderLabel = boards ? t("export_create", { format: t(`edit_render_kind_${kind}`) }) : hasFile
     ? t(isDraft ? "edit_render_reexport_draft" : "edit_render_rerender_final_cut")
     : t(isDraft ? "edit_render_export_draft" : "edit_render_render_final_cut");
-  const downloadIsPrimary = artifact?.status === "current";
+  const downloadIsPrimary = !verificationError && artifact?.status === "current";
+  const otherTask = submitting && revision && state.task && state.task.payload.revision !== revision;
 
   const downloadButton = (
     <Button
       variant={downloadIsPrimary ? "default" : "outline"}
       onClick={() => void handleDownload()}
-      disabled={!canDownload || submitting}
+      disabled={!canDownload}
       title={isDraft && hasFile && !draftReady ? t("edit_render_draft_path_required") : undefined}
     >
       {downloading ? (
@@ -244,14 +262,14 @@ function RenderPanel({
       ) : (
         <Download data-icon="inline-start" aria-hidden />
       )}
-      {t("edit_render_download")}
+      {t(revision && artifact?.status === "stale" ? "export_download_old" : "edit_render_download")}
     </Button>
   );
   const renderButton = (
     <Button
       variant={hasFile && downloadIsPrimary ? "outline" : "default"}
-      onClick={() => void state.submit()}
-      disabled={submitting || state.loading || !artifact || blockedReason !== null}
+      onClick={() => void state.submit(checkSelection)}
+      disabled={disabled || !artifact || blockedReason !== null}
       title={blockedReason ?? undefined}
     >
       {submitting ? (
@@ -283,7 +301,7 @@ function RenderPanel({
             <ChoiceRow
               label={t("edit_render_narration_label")}
               value={narration}
-              disabled={submitting}
+              disabled={busy || submitting}
               onChange={(value) => onNarrationChange(value === "with_narration" ? "with_narration" : "without_narration")}
               options={[
                 { value: "with_narration", label: t("edit_render_narration_with") },
@@ -295,7 +313,7 @@ function RenderPanel({
             <Label className="items-start">
               <Checkbox
                 checked={burnSubtitles}
-                disabled={submitting}
+                disabled={busy || submitting}
                 onCheckedChange={(checked) => onBurnSubtitlesChange(checked)}
               />
               <span className="flex flex-col gap-0.5">
@@ -305,12 +323,13 @@ function RenderPanel({
             </Label>
           )}
 
-          <ArtifactStatusRow
+          {verificationError ? <ErrorLine text={verificationError} /> : <ArtifactStatusRow
+            revision={revision}
             artifact={artifact}
             loading={state.loading}
             loadError={state.loadError}
             language={i18n.language}
-          />
+          />}
 
           {isDraft && (
             <>
@@ -318,6 +337,7 @@ function RenderPanel({
                 <Label htmlFor={draftPathId}>{t("draft_path")}</Label>
                 <Input
                   id={draftPathId}
+                  disabled={busy}
                   value={draftPath}
                   aria-describedby={draftHintId}
                   onChange={(event) => onDraftPathChange(event.target.value)}
@@ -332,6 +352,7 @@ function RenderPanel({
                 </p>
               </div>
               <ChoiceRow
+                disabled={busy}
                 label={t("jianying_version")}
                 value={jianyingVersion}
                 onChange={(value) => onJianyingVersionChange(value === "5" ? "5" : "6")}
@@ -345,11 +366,13 @@ function RenderPanel({
 
           {blockedReason !== null && !(kind === "final_cut" && gaps && onlyGaps) && <ErrorLine text={blockedReason} />}
           {kind === "final_cut" && gaps}
-          {state.submitError === null ? (
-            <TaskProgress kind={kind} submitting={submitting} task={state.task} />
-          ) : (
-            <ErrorLine text={t("edit_render_submit_failed", { message: state.submitError })} />
+          {otherTask ? (
+            <p role="status" className="text-sm text-warn">{t("export_other_revision_running")}</p>
+          ) : !requesting && !state.submitError && (
+            <TaskProgress kind={kind} submitting={submitting}
+              task={state.task?.status === "succeeded" && !downloadIsPrimary ? null : state.task} />
           )}
+          {state.submitError && <ErrorLine text={t("edit_render_submit_failed", { message: state.submitError })} />}
           {downloadError !== null && <ErrorLine text={t("edit_render_download_failed", { message: downloadError })} />}
         </div>
       </DialogBody>
@@ -444,11 +467,13 @@ function ChoiceRow({
 }
 
 function ArtifactStatusRow({
+  revision,
   artifact,
   loading,
   loadError,
   language,
 }: {
+  revision?: number;
   artifact: RenderArtifactView | null;
   loading: boolean;
   loadError: string | null;
@@ -460,6 +485,7 @@ function ArtifactStatusRow({
     return loading ? <p className="text-xs text-muted-foreground">{t("edit_render_status_loading")}</p> : null;
   }
   const status = artifact.status;
+  const otherFile = "revision" in artifact && artifact.version !== null && artifact.revision !== revision;
   const when = formatRelativeTime(artifact.rendered_at, language);
   const renderedJustNow = isJustNow(artifact.rendered_at);
   return (
@@ -470,7 +496,9 @@ function ArtifactStatusRow({
     >
       <span aria-hidden className={cn("mt-1.5 size-2 shrink-0 rounded-full", STATUS_DOT[status])} />
       <div className="flex min-w-0 flex-col text-sm">
-        <span className="text-foreground">{t(`edit_render_status_${status}`)}</span>
+        <span className="text-foreground">{otherFile
+          ? artifact.revision === null ? t("export_unknown_revision_file") : t("export_other_revision_file", { revision: artifact.revision })
+          : t(`edit_render_status_${status}`)}</span>
         {artifact.version !== null && (
           <span className="text-xs text-subtle-foreground">
             {renderedJustNow
@@ -499,7 +527,8 @@ function TaskProgress({ kind, submitting, task }: { kind: RenderKind; submitting
     );
   }
   let text: string;
-  if (task === null || task.status === "queued") text = t("edit_render_task_queued");
+  if (task === null) text = t("export_running");
+  else if (task.status === "queued") text = t("edit_render_task_queued");
   else if (task.status === "running")
     text = t(kind === "final_cut" ? "edit_render_task_running_final_cut" : kind === "jianying_draft" ? "edit_render_task_running_draft" : "export_running");
   else if (task.status === "succeeded") text = t("edit_render_task_succeeded");

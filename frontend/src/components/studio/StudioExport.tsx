@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download } from "lucide-react";
 import { API } from "@/api";
@@ -24,17 +24,18 @@ export function StudioExport() {
   const { location } = useStudio();
   const { project, episode, selection } = location;
   const id = selection && "timeline_id" in selection ? selection.timeline_id : null;
-  const key = JSON.stringify(["export", project, episode, selection, revision]);
-  const open = useStudioStore((s) => s.viewState.export === key);
+  // 返回点保留打开时的修订。同集刷新会短暂撤回导出许可，不能据此关闭弹窗。
+  const key = JSON.stringify(["export", project, episode, selection]);
+  const opened = useStudioStore((s) => s.viewState.export as { key: string; revision: number } | null);
   const close = () => useStudioStore.getState().setViewState("export", null);
   const blocked = revision === null || !episode || !id || id !== timeline?.id;
   return (
     <div data-studio-mount="export">
-      <Button size="sm" disabled={blocked} onClick={() => useStudioStore.getState().setViewState("export", key)}>
+      <Button size="sm" disabled={blocked} onClick={() => { if (!blocked) useStudioStore.getState().setViewState("export", { key, revision }); }}>
         <Download aria-hidden />{t("common:export")}
       </Button>
-      {open && !blocked && <ExportSelection key={key} project={project} episode={episode} id={id}
-        revision={revision} close={close} />}
+      {opened?.key === key && episode && id && <ExportSelection key={key} project={project} episode={episode} id={id}
+        revision={opened.revision} close={close} />}
     </div>
   );
 }
@@ -44,24 +45,55 @@ function ExportSelection({ project, episode, id, revision, close }: {
 }) {
   const { t } = useTranslation("dashboard");
   const settings = useStudioProject();
-  const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
-  const [read, setRead] = useState<EditTimelineReadout>();
+  const { exportRevision, timeline, error: sessionError } = useEditSession();
+  const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
+  const [verified, setVerified] = useState<{ read: EditTimelineReadout; snapshot: number }>();
   const [error, setError] = useState<string>();
+  const read = verified?.read;
+  const changed = timeline && (timeline.id !== id || timeline.revision !== revision);
+  const problem = changed ? t("export_changed") : error ?? sessionError;
+  const ready = !problem && verified?.snapshot === snapshot && exportRevision === revision && timeline?.id === id;
+  const guard = useRef<AbortController | null>(null);
+  // 只作废尚在复核的操作。已发出的写请求由各自的回执流程接管。
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    guard.current = controller;
+    return () => controller.abort();
+  }, [ready, snapshot]);
+  const validate = useCallback(async (signal: AbortSignal) => {
+    const view = await API.getEditTimeline(project, id, { signal });
+    if (view.timeline.episode !== episode || view.timeline.id !== id ||
+        view.revision !== revision || view.latest_revision !== revision) {
+      throw new Error(t("export_changed"));
+    }
+    return view;
+  }, [project, episode, id, revision, t]);
   useEffect(() => {
     const controller = new AbortController();
-    API.getEditTimeline(project, id, { signal: controller.signal }).then((view) => {
+    void validate(controller.signal).then((view) => {
       if (controller.signal.aborted) return;
-      if (view.timeline.episode !== episode || view.timeline.id !== id || view.revision !== revision) {
-        setError(t("export_changed"));
-      } else setRead(view);
+      setVerified({ read: view, snapshot });
+      setError(undefined);
     }).catch((err: unknown) => { if (!controller.signal.aborted) setError(errMsg(err)); });
     return () => controller.abort();
-  }, [project, episode, id, revision, snapshot, t]);
-  if (error || !read || !settings) return (
+  }, [validate, snapshot]);
+  const checkSelection = async () => {
+    const signal = guard.current?.signal;
+    if (!ready || !signal || signal.aborted) return false;
+    try {
+      await validate(signal);
+      return !signal.aborted && (useProjectsStore.getState().projectSnapshotRevisions[project] ?? 0) === snapshot;
+    } catch (err) {
+      if (!signal.aborted) setError(errMsg(err));
+      return false;
+    }
+  };
+  if (!read || !settings) return (
     <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{t("common:export")}</DialogTitle></DialogHeader>
-        <DialogBody><p role="status">{error ?? t("edit_view_loading")}</p></DialogBody>
+        <DialogBody><p role="status">{problem ?? t("edit_view_loading")}</p></DialogBody>
       </DialogContent>
     </Dialog>
   );
@@ -70,12 +102,16 @@ function ExportSelection({ project, episode, id, revision, close }: {
   return <RenderDialog open onClose={close} projectName={project} timelineId={id} timelineName={read.timeline.name}
     revision={read.revision} narrationAvailable={settings.narration_delivery === "use_tts"}
     reference={settings.generation_mode === "reference_video"} issues={read.issues}
-    onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} />} />;
+    refresh={snapshot} verificationError={ready ? null : problem ?? t("edit_view_loading")} checkSelection={checkSelection}
+    onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
 }
 
 type Submission = { result: GenerationSubmission; estimate: GenerationEstimate };
 
-function ExportGaps({ view, close }: { view: EditTimelineReadout; close: () => void }) {
+function ExportGaps({ view, close, disabled, checkSelection }: {
+  view: EditTimelineReadout; close: () => void; disabled: boolean; checkSelection: () => Promise<boolean>;
+}) {
+  const [checking, setChecking] = useState(false);
   const { t } = useTranslation("dashboard");
   const { location, openNotification, go } = useStudio();
   const project = location.project;
@@ -104,16 +140,30 @@ function ExportGaps({ view, close }: { view: EditTimelineReadout; close: () => v
   const occupied = [...targets].some((unit) => active.has(unit));
   const rows = clips.filter((clip) => clip.status !== "ready" || (batch && gaps.has(clip.id)));
   const scroll = useStudioScrollMemory<HTMLUListElement>(estimate || !selection ? key : null);
+  const currentEstimate = useRef<GenerationEstimate | null>(null);
+  useLayoutEffect(() => {
+    currentEstimate.current = estimate;
+    return () => { currentEstimate.current = null; };
+  }, [estimate]);
   if (!rows.length) return null;
 
   const locate = (target: FocusTarget) => {
     if (target.kind === "clip" && location.selection?.kind === "clip" && target.clip_id === location.selection.clip_id) close();
     else openNotification(target);
   };
-  const generate = () => {
-    if (request?.scope !== "export" || !estimate || !targets.size || busy || receipt) return;
+  const generate = async () => {
+    if (disabled || checking || request?.scope !== "export" || !estimate || !targets.size || busy || receipt) return;
     const unit_ids = [...targets];
-    if (unit_ids.some((unit) => isResourceBusy(resource, project, unit))) return;
+    setChecking(true);
+    try {
+      if (!await checkSelection() || currentEstimate.current !== estimate) return;
+    } finally {
+      setChecking(false);
+    }
+    if (unit_ids.some((unit) => {
+      const draft = useShotDrafts.getState().drafts[shotDraftKey({ project, episode, id: unit })];
+      return isDirty(draft) || isShotDraftPending(draft) || isResourceBusy(resource, project, unit);
+    })) return;
     const durations = request.confirmed_request_durations;
     const confirmed = durations && Object.fromEntries(unit_ids.filter((unit) => durations[unit]).map((unit) => [unit, durations[unit]]));
     void submit({ ...request, unit_ids, confirmed_request_durations: confirmed }, (result) => ({ result, estimate }), ({ result }) => ({
@@ -131,7 +181,7 @@ function ExportGaps({ view, close }: { view: EditTimelineReadout; close: () => v
           : state?.status === "loading" ? t("agent_approval_estimate_loading")
           : t("export_gaps", { missing: rows.length, ready: canGenerate.length })}</strong>
         {receipt ? <Button size="sm" variant="outline" onClick={clear}>{t("common:refresh")}</Button>
-          : targets.size > 0 && <Button size="sm" onClick={generate} disabled={busy || occupied}>
+          : targets.size > 0 && <Button size="sm" onClick={() => void generate()} disabled={disabled || checking || busy || occupied}>
             {t("export_generate", { shots: targets.size, price: estimateTotalText(state) })}
           </Button>}
       </div>
