@@ -193,6 +193,13 @@ export const assetsApi = {
     );
   },
 
+  async keepAssetSheet(projectName: string, unitId: string, token: string): Promise<{ unit_id: string }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/asset-sheets/keep`, {
+      method: "POST",
+      body: JSON.stringify({ unit_id: unitId, keep_token: token }),
+    });
+  },
+
   async getAssetSheetStatus(
     projectName: string,
     options?: { signal?: AbortSignal; include?: "derivative_references" }

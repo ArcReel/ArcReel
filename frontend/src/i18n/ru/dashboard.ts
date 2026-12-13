@@ -548,8 +548,8 @@ export default {
     "Образец голоса персонажа обновлён. {{count}} фрагмента были сгенерированы до этого изменения и могут звучать иначе, чем новые; сгенерируйте их заново, чтобы они соответствовали текущему голосу.",
   'voice_legacy_banner_dismiss': 'Понятно',
   'voice_legacy_banner_dismiss_failed': 'Не удалось закрыть уведомление: {{error}}',
-  'generate_design': 'Сгенерировать изображение материала',
-  'regenerate_design': 'Сгенерировать изображение материала заново',
+  'generate_design': 'Создать изображение',
+  'regenerate_design': 'Создать заново',
 
   'image_edit_action': 'Изменить область',
   'image_edit_no_image_hint': 'Сначала сгенерируйте или загрузите изображение, затем редактируйте',
@@ -2983,6 +2983,7 @@ export default {
   'chat_md_zoom_out': 'Уменьшить',
   'chat_image_attachment': 'Изображение {{index}}',
   'chat_image_enlarge': 'Увеличить изображение {{index}}',
+  'tool_name_keep_asset_sheet': 'Оставить изображение',
   'tool_name_get_asset_sheet_status': 'Статус листов материалов',
   'tool_name_list_projects': 'Список проектов',
   'tool_name_create_project': 'Создать проект',

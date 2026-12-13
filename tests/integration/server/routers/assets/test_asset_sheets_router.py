@@ -17,6 +17,7 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_sheets
+from server.routers.generation import storyboard_batches
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
@@ -79,6 +80,7 @@ async def sheet_client(
     register_error_handlers(app)
     override_auth(app)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
         yield http
 
@@ -179,3 +181,95 @@ async def test_blocked_batch_keeps_host_paths_out_of_member_and_terminal_receipt
     assert batch["done"]
     assert batch["members"][0]["problem"]["code"] == "generation_artifact_state_unavailable"
     assert "C:/private" not in response.text
+
+
+async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked_owner(sheet_client, sheet_projects):
+    _seed_pending_cast(sheet_projects)
+    sheet_projects.add_character(PROJECT, "Bob", "医生")
+    sheet_projects.add_character(PROJECT, "Carol", "未出场")
+    sheet_projects.add_episode(PROJECT, 1, "雨", "scripts/episode_1.json")
+    sheet_projects.save_script(
+        PROJECT,
+        {
+            "episode": 1,
+            "title": "雨",
+            "content_mode": "narration",
+            "video_units": [
+                {"unit_id": "E1U9", "text": "@[Alice/战损] 躲雨", "duration_seconds": 8},
+                {"unit_id": "E1U2", "text": "@[Bob] 走向 @[Alice]", "duration_seconds": 8},
+            ],
+        },
+        "episode_1.json",
+    )
+    url = f"/api/v1/projects/{PROJECT}/generation"
+    body = {"scope": "batch", "action": "asset", "episode_id": 1}
+    preview = (await sheet_client.post(f"{url}/estimate", json=body)).json()
+    rows = {row["unit_id"]: row for row in preview["targets"]}
+    assert set(rows) == {"character/Alice", "character/Alice/战损", "character/Bob"}
+    assert rows["character/Alice"]["shots"] == ["E1U9", "E1U2"]
+    assert rows["character/Alice/战损"]["depends_on"] == "character/Alice"
+    assert rows["character/Alice/战损"]["shots"] == ["E1U9"]
+    assert preview["estimated_cost"] == {
+        currency: sum(row["estimated_cost"][currency] for row in rows.values())
+        for currency in rows["character/Bob"]["estimated_cost"]
+    }
+    body["unit_ids"] = ["character/Bob", "character/Alice/战损"]
+    batch = (await sheet_client.post(f"{url}/submit", json=body)).json()["generation_batch"]
+    assert {m["unit_id"]: m["receipt"] for m in batch["members"]} == {
+        "character/Bob": "submitted",
+        "character/Alice/战损": "blocked",
+    }
+    again = (await sheet_client.post(f"{url}/estimate", json=body)).json()
+    assert not again["targets"]
+    assert not again["estimated_cost"]
+    assert {row["unit_id"]: row["shots"] for row in again["skipped"]} == {
+        "character/Bob": ["E1U2"],
+        "character/Alice/战损": ["E1U9"],
+    }
+
+
+async def test_keep_acknowledges_only_seen_description_for_selected_version(sheet_client, sheet_projects, tmp_path):
+    from lib.artifacts.version_manager import VersionManager
+    from server.services.tasks.formal_image_commit import asset_sheet_formal_image_callback
+
+    pm = sheet_projects
+    pm.add_character(PROJECT, "Alice", "白裙")
+    root = pm.get_project_path(PROJECT)
+    versions = VersionManager(root)
+    path = "characters/Alice.png"
+    commit = asset_sheet_formal_image_callback(
+        asset_type="character",
+        project_name=PROJECT,
+        resource_id="Alice",
+        sheet_path=path,
+        prompt="白裙",
+        versions=versions,
+        task_id=None,
+        basis=None,
+        outcome_box=[],
+        project_manager=pm,
+    )
+    staged = tmp_path / "staged.png"
+    staged.write_bytes(b"image one")
+    commit(staged, root / path, {})
+    url = f"/api/v1/projects/{PROJECT}/asset-sheets"
+
+    async def status():
+        return (await sheet_client.get(f"{url}/status")).json()["assets"][0]
+
+    original_style = pm.load_project(PROJECT)["style"]
+    pm.update_project(PROJECT, lambda p: p.update(style="watercolor"))
+    assert "keep_token" not in await status()
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="红裙"))
+    body = {"unit_id": "character/Alice", "keep_token": (await status())["keep_token"]}
+    pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="蓝裙"))
+    assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
+    body["keep_token"] = (await status())["keep_token"]
+    assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 200
+    after = await status()
+    assert after["status"] == "stale"
+    assert "keep_token" not in after
+    pm.update_project(PROJECT, lambda p: p.update(style=original_style))
+    assert (await status())["status"] == "current"
+    assert (root / path).read_bytes() == b"image one"
+    assert versions.get_current_version("characters", "Alice") == 1

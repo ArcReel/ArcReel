@@ -1,20 +1,13 @@
-import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
-import { enqueueProduct } from "@/actions/generation";
-import { AssetEditorSheet, type AssetEditorTarget } from "@/components/canvas/lorebook/AssetEditorSheet";
-import { useAssetSheetStatus, useSheetStatusByName } from "@/components/canvas/lorebook/useAssetSheetStatus";
-import { isDemoProject } from "@/onboarding/demo-project";
-import { useAppStore } from "@/stores/app-store";
-import { useActiveResourceIds } from "@/stores/tasks-store";
-import { errMsg } from "@/utils/async";
+import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
 import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
 import { listEpisodeItems } from "@/utils/episode-item";
-import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "./studio-context";
-import { buildStudioPath, STUDIO_ASSET_TYPES, type StudioStage } from "./studio-location";
+import { buildStudioPath, type StudioStage } from "./studio-location";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 import { StudioFailureCanvas } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
@@ -26,7 +19,7 @@ import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
  *
  * 挂载位（下游票替换对应组件即可，壳层、列宽与导航不变）：
  * - STAGE_MOUNTS[stage].stage      舞台（脚本 C2/C5、资产 D3、分镜 D4/D5、剪辑 E3）
- * - STAGE_MOUNTS[stage].inspector  检查器内容（标题区与关闭按钮由壳层提供）
+ * - STAGE_MOUNTS[stage].inspector  检查器内容。资产详情与网格一起挂载，展开或收起 Agent 时保留编辑草稿。
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
  * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
  * - ProjectSettingsMount           项目设置（G5）
@@ -39,7 +32,7 @@ interface StageMount {
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   script: { stage: () => <ScriptStage />, inspector: () => <ScriptInspector /> },
-  assets: { stage: () => <AssetsStage />, inspector: () => <AssetInspector /> },
+  assets: { stage: () => <AssetStage />, inspector: () => null },
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector /> },
   edit: { stage: () => <EditStage />, inspector: () => <PendingNote name="studio_inspector" />, bin: () => <EditBin /> },
 };
@@ -74,13 +67,17 @@ export function StudioWorkArea() {
               {mount.bin()}
             </aside>
           ) : null}
-          <main data-testid="studio-stage" className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
-            {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
-          </main>
-          {inspectorVisible ? <Inspector>{mount.inspector()}</Inspector> : null}
+          {location.stage === "assets" ? mount.stage() : (
+            <>
+              <main data-testid="studio-stage" className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+                {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
+              </main>
+              {inspectorVisible ? <Inspector>{mount.inspector()}</Inspector> : null}
+            </>
+          )}
         </div>
       )}
-      {layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay>{mount.inspector()}</InspectorOverlay> : null}
+      {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay>{mount.inspector()}</InspectorOverlay> : null}
     </div>
   );
 }
@@ -298,94 +295,6 @@ function ShotInspector() {
     <>
       <p className="mb-2 font-mono text-sm font-semibold">{t("studio_shot_title", { id: location.selection.shot_id })}</p>
       <PendingNote name="studio_inspector" />
-    </>
-  );
-}
-
-function AssetsStage() {
-  const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
-  const project = useStudioProject();
-  const [target, setTarget] = useState<AssetEditorTarget | null>(null);
-  const canAddProduct = project?.content_mode === "ad" && !isDemoProject(location.project);
-  const status = useAssetSheetStatus(location.project, !!target);
-  const products = useSheetStatusByName(status, "product");
-  const generating = useActiveResourceIds("product", location.project);
-  const selected = location.selection?.kind === "asset" ? location.selection : null;
-  const owner = selected && splitDerivativeReference(selected.asset_id)[0];
-  const assets = STUDIO_ASSET_TYPES.flatMap((type) => {
-    const group = type === "character" ? project?.characters : type === "scene" ? project?.scenes : type === "prop" ? project?.props : project?.products;
-    return Object.keys(group ?? {}).map((id) => ({ type, id }));
-  });
-  return (
-    <>
-      <StageHeader title={t("studio_stage_assets")}>
-        {canAddProduct && (
-          <Button size="sm" onClick={() => setTarget({ mode: "create" })}>{t("assets:gallery_add.product")}</Button>
-        )}
-      </StageHeader>
-      {target && (
-        <AssetEditorSheet
-          projectName={location.project}
-          assetType="product"
-          assets={project?.products ?? {}}
-          target={target}
-          onTargetChange={setTarget}
-          statusByName={products}
-          generatingNames={generating}
-          readOnly={isDemoProject(location.project)}
-          onGenerate={async (name) => {
-            try {
-              await enqueueProduct(location.project, name);
-            } catch (error) {
-              useAppStore.getState().pushToast(t("submit_failed", { message: errMsg(error) }), "error");
-            }
-          }}
-        />
-      )}
-      <div className="min-h-0 flex-1 relative overflow-y-auto p-3">
-        {assets.length === 0 ? (canAddProduct
-          ? <p className="text-sm text-muted-foreground">{t("assets:gallery_empty_title.product")}</p>
-          : <PendingNote name="studio_stage_assets" />) : null}
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
-          {assets.map((asset) => {
-            const active = selected?.asset_type === asset.type && owner === asset.id;
-            return (
-              <li key={`${asset.type}:${asset.id}`}>
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (asset.type === "product") setTarget({ mode: "edit", name: asset.id });
-                    go({ ...location, selection: { kind: "asset", asset_type: asset.type, asset_id: asset.id } });
-                  }}
-                  className={cn(
-                    "surface-raised w-full truncate p-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    active && "ring-2 ring-primary",
-                  )}
-                >
-                  {asset.id}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </>
-  );
-}
-
-function AssetInspector() {
-  const project = useStudioProject();
-  const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
-  if (location.selection?.kind !== "asset") return <p className="text-sm text-muted-foreground">{t("studio_asset_pick")}</p>;
-  return (
-    <>
-      <p className="mb-2 truncate text-sm font-semibold">{location.selection.asset_id}</p>
-      {location.selection.asset_type === "product"
-        ? <p className="whitespace-pre-wrap text-sm">{project?.products?.[location.selection.asset_id]?.description}</p>
-        : <PendingNote name="studio_inspector" />}
     </>
   );
 }

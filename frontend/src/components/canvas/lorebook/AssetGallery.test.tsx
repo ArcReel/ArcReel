@@ -137,7 +137,7 @@ describe("AssetGallery", () => {
         );
         await user.click(within(await openMenu(user, "书房")).getByRole("menuitem", { name: "删除" }));
         const dialog = await screen.findByRole("alertdialog", { name: "删除场景「书房」？" });
-        await within(dialog).findByText("资产将连同资产图、版本历史与衍生移入项目回收站，保留 30 天，期间可以在「项目设置 → 项目文件」的项目回收站里恢复。");
+        await within(dialog).findByText("资产将连同设定图、版本历史与造型移入项目回收站，保留 30 天，期间可以在「项目设置 → 项目文件」的项目回收站里恢复。");
         await user.click(within(dialog).getByRole("button", { name: "删除" }));
         return within(await screen.findByRole("alertdialog", { name: "有未保存的修改" }));
       }
@@ -152,7 +152,7 @@ describe("AssetGallery", () => {
         }));
         await user.click(leave.getByRole("button", { name: "放弃修改" }));
 
-        await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("资产图正在生成或修改，请等它结束后再操作"));
+        await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("设定图正在生成或修改，请等它结束后再操作"));
         expect(remove).not.toHaveBeenCalled();
         expect(discard).not.toHaveBeenCalled();
       });
@@ -190,7 +190,7 @@ describe("AssetGallery", () => {
 
       const target = screen.getByRole("article", { name: "书房" });
       const file = new File(["sheet"], "scene.png", { type: "image/png" });
-      fireEvent.change(within(target).getByLabelText("上传资产图", { selector: "input" }), { target: { files: [file] } });
+      fireEvent.change(within(target).getByLabelText("上传设定图", { selector: "input" }), { target: { files: [file] } });
 
       await user.click(within(await openMenu(user, "庭院")).getByRole("menuitem", { name: "并入…" }));
       const dialog = await screen.findByRole("alertdialog", { name: "把「庭院」并入另一个资产" });
@@ -199,7 +199,7 @@ describe("AssetGallery", () => {
 
       await waitFor(() => expect(merge).toHaveBeenCalledWith("demo", "scene", "庭院", "书房", expect.objectContaining({ dryRun: true })));
       const confirm = within(dialog).getByRole("button", { name: "并入" });
-      expect(await within(dialog).findByText("「书房」正在上传资产图、恢复版本或删除，完成后才能合并")).toBeInTheDocument();
+      expect(await within(dialog).findByText("「书房」正在上传设定图、恢复版本或删除，完成后才能合并")).toBeInTheDocument();
       expect(confirm).toBeDisabled();
 
       await act(async () => finishUpload({ path: "x" } as never));

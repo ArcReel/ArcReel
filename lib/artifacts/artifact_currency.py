@@ -34,6 +34,7 @@ from lib.artifacts.artifact_version_provenance import is_uploaded_video_version,
 from lib.artifacts.input_gap import project_basis_records_gaps
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
+from lib.project.asset_types import resolve_asset_key
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
@@ -168,6 +169,14 @@ class ArtifactCurrencyResolver:
     def preload_sheet_history(self, keys: set[tuple[str, str]]) -> None:
         if self._history is not None and keys:
             self._runtime.selected_sheets.update(self._history.selected_equivalents(keys))
+
+    def selected_sheet(self, resource_type: str, name: str) -> Mapping[str, Any] | None:
+        history = self._runtime.selected_history(
+            self._project_dir, self._adapter, self._history, [(resource_type, name)], equivalent=True
+        )
+        bucket = history.get(resource_type, {})
+        identity = resolve_asset_key(bucket, name)
+        return selected_media_record(bucket[identity]) if identity is not None else None
 
     def script_snapshot(self, path: str) -> ArtifactObservation:
         snapshot = self._runtime.script_snapshot

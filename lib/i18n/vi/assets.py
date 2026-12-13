@@ -1,4 +1,5 @@
 MESSAGES = {
+    "asset_sheet_changed": "Ảnh hoặc mô tả đã thay đổi. Hãy tải lại và kiểm tra lại.",
     "asset_not_found": "Tài nguyên '{name}' không tồn tại",
     "asset_already_exists": "Đã tồn tại tài nguyên cùng loại có tên '{name}'",
     "asset_overwrite_target_changed": "Mục cần ghi đè cho '{name}' đã thay đổi. Hãy chọn lại thao tác.",

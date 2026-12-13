@@ -176,7 +176,7 @@ async function openSheet(page: Page, name: string): Promise<Locator> {
 }
 
 function derivativesSection(sheet: Locator): Locator {
-  return sheet.locator("section").filter({ has: sheet.page().getByRole("heading", { name: "衍生", exact: true }) });
+  return sheet.locator("section").filter({ has: sheet.page().getByRole("heading", { name: "角色造型", exact: true }) });
 }
 
 async function derivativeRow(sheet: Locator, name: string): Promise<Locator> {
@@ -239,14 +239,14 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "打开角色详情：资产图、原图、描述、声音、别名与衍生",
+    name: "打开角色详情：设定图、原图、描述、声音、别名与造型",
     path: CHARACTERS_PATH,
     api: BASE,
     a11y: true,
     ready: galleryReady,
     act: async (page) => {
       const sheet = await openSheet(page, "林夕");
-      await expect(sheet.getByRole("button", { name: "重新生成资产图" })).toBeVisible();
+      await expect(sheet.getByRole("button", { name: "重新生成设定图" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: "上一个" })).toBeDisabled();
       await expect(sheet.getByRole("button", { name: "下一个" })).toBeEnabled();
       await expect(sheet.getByRole("button", { name: "关闭" })).toBeInViewport({ ratio: 1 });
@@ -266,7 +266,7 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "重新生成过期资产图：连带影响统计失败的说明很长，只有正文滚动，按钮完整可见",
+    name: "重新生成过期设定图：连带影响统计失败的说明很长，只有正文滚动，按钮完整可见",
     path: CHARACTERS_PATH,
     api: STALE_IMPACT_FAILED_API,
     viewports: "both",
@@ -274,14 +274,14 @@ defineRegionScenarios("资产详情 Sheet", [
     ready: galleryReady,
     act: async (page) => {
       const sheet = await openSheet(page, "林夕");
-      await sheet.getByRole("button", { name: "重新生成资产图" }).click();
-      const confirm = page.getByRole("alertdialog", { name: "重新生成这张资产图？" });
+      await sheet.getByRole("button", { name: "重新生成设定图" }).click();
+      const confirm = page.getByRole("alertdialog", { name: "重新生成这张设定图？" });
       await confirm.waitFor();
       await expect(confirm.getByText(/^无法统计连带影响：读取第 1 集/)).toBeVisible();
       await waitForEntrance(confirm);
       await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
       await expect(confirm.getByRole("button", { name: "重新生成", exact: true })).toBeInViewport({ ratio: 1 });
-      const body = confirm.getByRole("region", { name: "重新生成这张资产图？" });
+      const body = confirm.getByRole("region", { name: "重新生成这张设定图？" });
       const overflow = await body.evaluate((el) => ({
         y: el.scrollHeight > el.clientHeight,
         x: el.scrollWidth > el.clientWidth,
@@ -382,23 +382,23 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "查看资产图大图：在 Sheet 之上打开，关闭后回到 Sheet",
+    name: "查看设定图大图：在 Sheet 之上打开，关闭后回到 Sheet",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
     act: async (page) => {
       const sheet = await openSheet(page, "林夕");
-      await sheet.getByRole("button", { name: "查看大图：「林夕」的资产图" }).click();
+      await sheet.getByRole("button", { name: "查看大图：「林夕」的设定图" }).click();
       const viewer = page.getByRole("dialog", { name: "林夕" }).last();
       await waitForEntrance(viewer);
-      await expect(viewer.getByRole("img", { name: "「林夕」的资产图" })).toBeVisible();
+      await expect(viewer.getByRole("img", { name: "「林夕」的设定图" })).toBeVisible();
       await viewer.getByRole("button", { name: "关闭" }).click();
       await expect(page.getByRole("dialog", { name: "林夕" })).toHaveCount(1);
       await expect(sheet.getByRole("textbox", { name: "描述" })).toBeVisible();
     },
   },
   {
-    name: "衍生区块：缩略图、引用记号、引用状态与外观变化",
+    name: "造型区块：缩略图、引用记号、引用状态与外观变化",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
@@ -412,7 +412,7 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "衍生多且名称与外观变化很长：只有正文滚动，末条的操作完整可见",
+    name: "造型多且名称与外观变化很长：只有正文滚动，末条的操作完整可见",
     path: CHARACTERS_PATH,
     api: DERIVATIVES_API,
     viewports: "both",
@@ -423,14 +423,14 @@ defineRegionScenarios("资产详情 Sheet", [
       await expect((await derivativeRow(sheet, "外观 3")).getByText("已过期")).toBeVisible();
       const last = await derivativeRow(sheet, "外观 8");
       await expect(last.getByRole("button", { name: "「外观 8」的更多操作" })).toBeInViewport({ ratio: 1 });
-      const add = sheet.getByRole("button", { name: "新增衍生" });
+      const add = sheet.getByRole("button", { name: "新增造型" });
       await add.scrollIntoViewIfNeeded();
       await expect(add).toBeInViewport({ ratio: 1 });
       await expect(sheet.getByRole("button", { name: "关闭" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
-    name: "改了衍生的外观变化：行内出现未保存提示，关闭 Sheet 先弹出离开拦截",
+    name: "改了造型的外观变化：行内出现未保存提示，关闭 Sheet 先弹出离开拦截",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
@@ -449,7 +449,7 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "打开衍生的「更多」菜单",
+    name: "打开造型的「更多」菜单",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
@@ -464,24 +464,24 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "打开「新增衍生」弹层",
+    name: "打开「新增造型」弹层",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
     act: async (page) => {
       const sheet = await openSheet(page, "林夕");
-      const trigger = sheet.getByRole("button", { name: "新增衍生" });
+      const trigger = sheet.getByRole("button", { name: "新增造型" });
       await trigger.scrollIntoViewIfNeeded();
       await trigger.click();
-      const popover = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "衍生名" }) });
+      const popover = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "造型名" }) });
       await popover.waitFor();
       await waitForEntrance(popover);
-      await expect(popover.getByRole("textbox", { name: "衍生名" })).toBeFocused();
+      await expect(popover.getByRole("textbox", { name: "造型名" })).toBeFocused();
       await expect(popover.getByRole("button", { name: "添加" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
-    name: "删除衍生的确认框",
+    name: "删除造型的确认框",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
@@ -490,7 +490,7 @@ defineRegionScenarios("资产详情 Sheet", [
       const row = await derivativeRow(sheet, "夜行装");
       await row.getByRole("button", { name: "「夜行装」的更多操作" }).click();
       await page.getByRole("menuitem", { name: "删除" }).click();
-      const confirm = page.getByRole("alertdialog", { name: "删除衍生「夜行装」？" });
+      const confirm = page.getByRole("alertdialog", { name: "删除造型「夜行装」？" });
       await confirm.waitFor();
       await waitForEntrance(confirm);
       await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
@@ -498,14 +498,14 @@ defineRegionScenarios("资产详情 Sheet", [
     },
   },
   {
-    name: "查看衍生图大图：Esc 只关闭大图，Sheet 留在原处",
+    name: "查看造型设定图大图：Esc 只关闭大图，Sheet 留在原处",
     path: CHARACTERS_PATH,
     api: BASE,
     ready: galleryReady,
     act: async (page) => {
       const sheet = await openSheet(page, "林夕");
       const row = await derivativeRow(sheet, "夜行装");
-      await row.getByRole("button", { name: "查看大图：衍生「林夕/夜行装」的资产图" }).click();
+      await row.getByRole("button", { name: "查看大图：造型「林夕/夜行装」的设定图" }).click();
       const viewer = page.getByRole("dialog", { name: "林夕/夜行装" });
       await viewer.waitFor();
       await waitForEntrance(viewer);

@@ -1,6 +1,17 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "sheet_removed": "Đã xóa hoặc đổi tên",
+  "sheet_project": "Tài sản dự án",
+  "sheet_progress": "Đã có ảnh {{ready}} / {{total}}",
+  "sheet_fill": "Tạo ảnh còn thiếu cho tập này",
+  "sheet_receipt": "Kết quả gửi",
+  "sheet_no_refs": "Tập này chưa tham chiếu đến tài sản nào.",
+  "sheet_keep": "Giữ ảnh cũ",
+  "gallery_marker.description": "Đã đổi mô tả",
+  "sheet_existing": "Đã có tác vụ",
+  "sheet_queued": "Đã gửi tác vụ",
+  "sheet_not_submitted": "Chưa gửi",
   prompt_preview_title: "Lời nhắc ảnh tài sản · {{name}}",
   prompt_preview_draft: "Kết xuất từ bản nháp mô tả hiện tại. Các thay đổi không được lưu.",
   "type.character": "Nhân vật",
@@ -136,6 +147,7 @@ export default {
   "sheet_batch_loading": "Đang lập kế hoạch…",
   "sheet_batch_load_failed": "Không thể lập kế hoạch: {{message}}",
   "sheet_batch_targets": "Sẽ tạo {{count}} hình",
+  "sheet_fill_selected": "Tạo {{count}} hình",
   "sheet_batch_after_owner": "sau khi \"{{owner}}\" tạo xong",
   "sheet_batch_skipped": "Bỏ qua {{count}} hình",
   "sheet_batch_skip.generating": "đang tạo",

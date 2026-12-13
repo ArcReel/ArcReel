@@ -116,6 +116,10 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。
 
+按集补设定图时传入 `episode_id`，只列本集脚本引用的资产。每行附引用镜号 `shots` 和依赖项 `depends_on`。可执行行附 `billing_mode`，有报价时附逐行的 `estimated_cost`。提交时保留集号，`unit_ids` 只传勾选项。服务端重新核对引用、现有图片和任务，缺少依赖时不会自动提交未勾选的任务。
+
+能确认生成图的描述有变化时，`GET asset-sheets/status`（`get_asset_sheet_status`）返回选中版本的快照、当前描述和 `keep_token`。核对后向 `POST asset-sheets/keep` 或 MCP 工具 `keep_asset_sheet`（EDIT）提交该令牌和 `unit_id`。操作只更新清单依据中的描述。若版本或描述又有变化，需重新读取并核对。
+
 参考生视频需要调整到模型支持的时长档位时，未确认的镜头列在 `skipped` 中。`request_duration_seconds` 是建议的档位秒数，该镜头的估算金额单独列出，不计入本次合计。创作者确认后，按镜号传入 `confirmed_request_durations`。整批使用同一档位时也可以传 `confirmed_request_duration_seconds`，单镜设置优先。
 
 提交后立即返回 `generation_batch.batch_id` 和逐目标回执 `members[].receipt`。新建（`submitted`）和复用在途任务（`existing`）都附带任务行。同一目标有不同输入的在途任务时，`conflict` 表示本次未提交，`problem.params.task_id` 指向已有任务。任务结束后可以主动重做。

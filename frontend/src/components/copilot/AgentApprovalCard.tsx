@@ -1,23 +1,19 @@
-import { useEffect, useState, type Ref } from "react";
+import { useState, type Ref } from "react";
 import { Crosshair, FileEdit, FileSearch, Loader2, ShieldAlert, Sparkles, Terminal, Trash2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { API } from "@/api";
+import { useGenerationEstimate, SKIP_REASON_KEYS, type EstimateState } from "@/hooks/useGenerationEstimate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { useProjectsStore } from "@/stores/projects-store";
 import { GENERATION_ASSET_TYPES } from "@/types";
 import type {
   ApprovalCategory,
   ApprovalDecision,
   FocusTarget,
-  GenerationEstimate,
   GenerationEstimateRequest,
   PendingApproval,
 } from "@/types";
 import { formatCost } from "@/utils/providers/cost-format";
-import { reportNonAbortError } from "@/utils/async";
 import { useToolLabel } from "./chat/WorkRow";
 
 interface AgentApprovalCardProps {
@@ -61,47 +57,10 @@ function assetFocus(unitId: string) {
   return assetType && assetId ? { kind: "asset" as const, asset_type: assetType, asset_id: assetId } : null;
 }
 
-/** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
-const SKIP_REASON_KEYS: Record<string, string> = {
-  generating: "dashboard:storyboard_batch_skip.generating",
-  reuse: "dashboard:agent_approval_target_reuse",
-  asset_description_required: "assets:sheet_description_required",
-  derivative_description_required: "assets:sheet_description_required",
-  derivative_owner_sheet_missing: "assets:derivative_owner_sheet_required",
-  image_default_model_not_set: "dashboard:image_default_model_not_set",
-};
-
 /** 卡片对象只来自这次调用的参数：镜头需要所属集，设定图 ID 形如 character/小林 或 character/小林/雨夜。 */
 function targetFocus(request: GenerationEstimateRequest, unitId: string): FocusTarget | null {
   if (request.action === "asset") return assetFocus(unitId);
   return request.episode_id ? { kind: "shot", episode_id: request.episode_id, shot_id: unitId } : null;
-}
-
-type EstimateState = { status: "loading" } | { status: "ready"; estimate: GenerationEstimate } | { status: "failed" };
-
-/** 与付费按钮、批量清单共用 POST generation/estimate；价格未知照常显示，不阻止批准。 */
-function useApprovalEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
-  const project = useProjectsStore((s) => s.currentProjectName);
-  // 工作区更新时立即撤下旧估算，连续写入合并后再按原审批范围重算。
-  const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
-  const settledRevision = useDebouncedValue(revision);
-  const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const key = `${project}::${revision}::${JSON.stringify(request)}`;
-  useEffect(() => {
-    if (!project || !request || revision !== settledRevision) return;
-    const controller = new AbortController();
-    API.estimateGeneration(project, request, { signal: controller.signal })
-      .then((estimate) => {
-        if (!controller.signal.aborted) setEntry({ key, state: { status: "ready", estimate } });
-      })
-      .catch((error: unknown) => {
-        reportNonAbortError("approval-card:estimate", error, controller.signal);
-        if (!controller.signal.aborted) setEntry({ key, state: { status: "failed" } });
-      });
-    return () => controller.abort();
-  }, [key, request, project, revision, settledRevision]);
-  if (!project || !request) return null;
-  return entry?.key === key ? entry.state : { status: "loading" };
 }
 
 function GenerationScope({
@@ -131,7 +90,9 @@ function GenerationScope({
             : formatCost(estimate.estimated_cost ?? undefined)
           : estimate.targets.length === 0
             ? t(pendingTier ? "review_status_pending" : "agent_approval_estimate_nothing")
-            : t("agent_approval_estimate_unknown");
+            : estimate.targets.every((item) => item.billing_mode === "subscription")
+              ? t("workflow:tier_subscription")
+              : t("agent_approval_estimate_unknown");
   const units = estimate
     ? [
         ...estimate.targets.map((item) => ({ id: item.unit_id, reason: null as string | null })),
@@ -240,7 +201,7 @@ export function AgentApprovalCard({
   const [feedback, setFeedback] = useState("");
   const label = useToolLabel(pendingApproval.tool_name, pendingApproval.tool_input);
   const estimateRequest = pendingApproval.category === "generate" ? pendingApproval.estimate_request : null;
-  const estimate = useApprovalEstimate(estimateRequest);
+  const estimate = useGenerationEstimate(estimateRequest);
 
   const previewText = (() => {
     const input = pendingApproval.tool_input;

@@ -1,3 +1,4 @@
+import type { WorkflowAdmission } from "../workflow";
 import type { EpisodeItemRef } from "../project";
 
 
@@ -11,6 +12,31 @@ export type TaskMediaType = "image" | "video" | "audio" | "text" | "render";
 
 type TaskReceipt = "submitted" | "existing" | "conflict" | "blocked" | "failed" | "pending";
 
+interface TaskReceiptRow {
+  receipt: TaskReceipt;
+  problem?: { code: string; detail: string; action: string; params: Record<string, unknown> } | null;
+}
+
+export interface GenerationMember extends TaskReceiptRow {
+  unit_id: string;
+  task_id: string | null;
+  task_type: string | null;
+  task: Pick<TaskItem, "task_id" | "project_name" | "task_type" | "resource_id" | "status"> | null;
+  status: TaskStatus | "blocked" | "pending";
+  deduped: boolean;
+}
+
+export interface GenerationSubmission {
+  generation_batch: {
+    batch_id: string;
+    project: string;
+    members: GenerationMember[];
+    skipped: { unit_id: string }[];
+    done: boolean;
+  };
+  batch_admission?: WorkflowAdmission;
+}
+
 export interface SingleTaskSubmission {
   task_id: string | null;
   deduped: boolean;
@@ -18,10 +44,7 @@ export interface SingleTaskSubmission {
   message?: string;
   receipt?: TaskReceipt;
   generation_batch?: {
-    members: Array<{
-      receipt: TaskReceipt;
-      problem?: { code: string; detail: string; action: string; params: Record<string, unknown> } | null;
-    }>;
+    members: TaskReceiptRow[];
   };
 }
 

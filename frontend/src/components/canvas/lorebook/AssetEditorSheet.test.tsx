@@ -151,14 +151,14 @@ describe("资产详情 Sheet", () => {
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，佩剑");
 
     await user.click(within(sheet).getByRole("button", { name: "保存并生成" }));
-    let confirm = await screen.findByRole("alertdialog", { name: "重新生成这张资产图？" });
+    let confirm = await screen.findByRole("alertdialog", { name: "重新生成这张设定图？" });
     expect(await within(confirm).findByText("重新生成后，用到它的 2 张分镜图、1 段视频会转为过期。")).toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "取消" }));
     expect(API.updateCharacter).not.toHaveBeenCalled();
     expect(onGenerate).not.toHaveBeenCalled();
 
     await user.click(within(sheet).getByRole("button", { name: "保存并生成" }));
-    confirm = await screen.findByRole("alertdialog", { name: "重新生成这张资产图？" });
+    confirm = await screen.findByRole("alertdialog", { name: "重新生成这张设定图？" });
     await user.click(await within(confirm).findByRole("button", { name: "重新生成" }));
 
     await waitFor(() => expect(onGenerate).toHaveBeenCalledWith("林夕"));
@@ -177,7 +177,7 @@ describe("资产详情 Sheet", () => {
     const sheet = await openAsset(user, "林夕");
     await user.type(within(sheet).getByRole("textbox", { name: "描述" }), "，佩剑");
     await user.click(within(sheet).getByRole("button", { name: "保存并生成" }));
-    const confirm = await screen.findByRole("alertdialog", { name: "重新生成这张资产图？" });
+    const confirm = await screen.findByRole("alertdialog", { name: "重新生成这张设定图？" });
     await user.click(await within(confirm).findByRole("button", { name: "重新生成" }));
     await waitFor(() => expect(API.updateCharacter).toHaveBeenCalled());
     act(() => seedTasks([
@@ -186,7 +186,7 @@ describe("资产详情 Sheet", () => {
     await act(() => saving.resolve({ success: true }));
     expect(await within(sheet).findByText("已保存")).toBeInTheDocument();
     expect(onGenerate).not.toHaveBeenCalled();
-    expect(useAppStore.getState().toast?.text).toBe("资产图正在生成或修改，请等它结束后再操作");
+    expect(useAppStore.getState().toast?.text).toBe("设定图正在生成或修改，请等它结束后再操作");
   });
 
   it("offers to restore a same-named asset from the project trash after creating it", async () => {
@@ -209,7 +209,7 @@ describe("资产详情 Sheet", () => {
     await user.click(within(form).getByRole("button", { name: "创建" }));
 
     await waitFor(() =>
-      expect(useAppStore.getState().toast?.text).toBe("项目回收站里有之前删除的「阿青」，恢复可以找回它的资产图与版本历史。"),
+      expect(useAppStore.getState().toast?.text).toBe("项目回收站里有之前删除的「阿青」，恢复可以找回它的设定图与版本历史。"),
     );
     useAppStore.getState().toast?.action?.onClick();
 

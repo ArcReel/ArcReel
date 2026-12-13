@@ -1,6 +1,17 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "sheet_removed": "Удалено или переименовано",
+  "sheet_project": "Материалы проекта",
+  "sheet_progress": "С изображением {{ready}} / {{total}}",
+  "sheet_fill": "Создать недостающие изображения серии",
+  "sheet_receipt": "Результат отправки",
+  "sheet_no_refs": "В серии пока нет ссылок на материалы.",
+  "sheet_keep": "Оставить изображение",
+  "gallery_marker.description": "Описание изменено",
+  "sheet_existing": "Задача уже есть",
+  "sheet_queued": "Задача отправлена",
+  "sheet_not_submitted": "Не отправлено",
   prompt_preview_title: 'Промпт изображения материала · {{name}}',
   prompt_preview_draft: 'Отрисовано по текущему черновику описания. Изменения не сохраняются.',
   'type.character': 'Персонаж',
@@ -136,6 +147,7 @@ export default {
   'sheet_batch_loading': 'Планирование пакета…',
   'sheet_batch_load_failed': 'Не удалось спланировать пакет: {{message}}',
   'sheet_batch_targets': 'Будет сгенерировано: {{count}}',
+  'sheet_fill_selected': 'Создать ({{count}})',
   'sheet_batch_after_owner': 'после успешной генерации «{{owner}}»',
   'sheet_batch_skipped': 'Пропущено: {{count}}',
   'sheet_batch_skip.generating': 'уже генерируется',

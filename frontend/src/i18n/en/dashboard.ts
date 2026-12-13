@@ -2896,6 +2896,7 @@ export default {
   'chat_md_zoom_out': 'Zoom out',
   'chat_image_attachment': 'Image attachment {{index}}',
   'chat_image_enlarge': 'Enlarge image attachment {{index}}',
+  'tool_name_keep_asset_sheet': 'Keep existing sheet',
   'tool_name_get_asset_sheet_status': 'Get asset sheet status',
   'tool_name_list_projects': 'List projects',
   'tool_name_create_project': 'Create project',

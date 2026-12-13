@@ -116,6 +116,10 @@ Web uses the project endpoints `POST generation/estimate` and `POST generation/s
 
 The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote.
 
+For asset batches, pass `episode_id` to limit the list to script references. Each row carries `shots` and `depends_on`. Targets include `billing_mode` and a per-row `estimated_cost` when priced. Send the same episode and only the selected `unit_ids` to submit. The server rechecks references, existing images and jobs. A missing dependency does not add an unselected task.
+
+For a generated sheet with a verifiable description change, `GET asset-sheets/status` (`get_asset_sheet_status`) returns the selected snapshot, current description and `keep_token`. After reviewing them, send the token and `unit_id` to `POST asset-sheets/keep` or the `keep_asset_sheet` MCP tool (EDIT). The operation updates only the description in the manifest basis. If the version or description changes, read the status again and review the new pair before retrying.
+
 For reference videos, shots that need a different duration tier appear in `skipped` until the creator confirms the change. Each entry lists the proposed duration in `request_duration_seconds` and a separate estimate excluded from the total. After confirmation, pass the durations by shot ID in `confirmed_request_durations`. If the whole batch uses the same tier, you can set `confirmed_request_duration_seconds` for the batch. Per-shot values take precedence.
 
 Submission immediately returns `generation_batch.batch_id` and a receipt for each target in `members[].receipt`. Both `submitted` and `existing` include a task row. If a queued or running task for the same target has different inputs, `conflict` indicates that no new task was submitted. The existing task ID is in `problem.params.task_id`. Once the task finishes, the creator can regenerate the output.

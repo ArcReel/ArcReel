@@ -3,7 +3,7 @@
 import asyncio
 import re
 from dataclasses import replace
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
@@ -196,16 +196,19 @@ async def _images(
         else:
             if lane == "i2i" and (problem := await i2i_external_image_supply_problem(project)):
                 problems[lane] = problem
-    if problems:
+    # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
+    pending = plan.generating if preview else frozenset()
+    if problems or (dependencies and pending):
         builder = GenerationResultBuilder.from_preflight(plan.preflight)
         accepted = []
         for target in plan.targets:
             key = target.unit_id
             issue = problems.get(lanes[key])
-            if not issue and dependencies and dependencies.get(key) in builder.recorded_ids:
+            owner = dependencies.get(key) if dependencies else None
+            if not issue and owner and (owner in builder.recorded_ids or (owner in pending and key not in pending)):
                 issue = GenerationProblem(
                     code=DERIVATIVE_OWNER_SHEET_MISSING,
-                    params={"name": dependencies[key].split("/", 1)[-1]},
+                    params={"name": owner.split("/", 1)[-1]},
                     detail="请先生成基础造型",
                     action=GenerationAction.GENERATE_DEPENDENCY,
                 )
@@ -234,13 +237,24 @@ async def _images(
         resolver=services.capabilities,
         session_factory=services.sessions,
     )
+
+    def row(key: str, reason: str | None = None) -> dict[str, Any]:
+        data: dict[str, Any] = {"unit_id": key}
+        if reason:
+            data["reason"] = reason
+        if isinstance(plan, AssetSheetBatchPlan):
+            data.update(shots=plan.shots.get(key, ()), depends_on=plan.dependencies.get(key))
+            if not reason:
+                data.update(cost.image_price(lanes[key]))
+        return data
+
     return ToolOutcome(
         value={
-            "targets": [{"unit_id": key} for key in plan.new_task_ids],
+            "targets": [row(key) for key in plan.new_task_ids],
             "skipped": [
-                *({"unit_id": key, "reason": "generating"} for key in plan.target_ids if key in plan.generating),
-                *({"unit_id": row.unit_id, "reason": "reuse"} for row in plan.preflight.skipped),
-                *({"unit_id": row.unit_id, "reason": row.problem.code} for row in plan.preflight.items if row.problem),
+                *(row(key, "generating") for key in plan.target_ids if key in plan.generating),
+                *(row(item.unit_id, "reuse") for item in plan.preflight.skipped),
+                *(row(item.unit_id, item.problem.code) for item in plan.preflight.items if item.problem),
             ],
             **cost.to_payload(),
         }

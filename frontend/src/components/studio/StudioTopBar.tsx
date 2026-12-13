@@ -30,7 +30,7 @@ export function StudioTopBar() {
           ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
           : t("studio_episode_number", { episode: episode.episode })
         : "";
-  const showInspectorToggle = location.view === "workbench" && layout.inspector === "drawer" && !drawerOpen;
+  const showInspectorToggle = location.view === "workbench" && location.stage !== "assets" && layout.inspector === "drawer" && !drawerOpen;
 
   return (
     <header

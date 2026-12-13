@@ -1,4 +1,5 @@
 MESSAGES = {
+    "asset_sheet_changed": "设定图或描述已变，请刷新后重新核对。",
     "asset_not_found": "资产「{name}」不存在",
     "asset_already_exists": "同类型下已有同名资产「{name}」",
     "asset_overwrite_target_changed": "「{name}」的覆盖目标已变更，请重新选择操作",

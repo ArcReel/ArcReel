@@ -70,16 +70,21 @@ export type GenerationEstimateRequest =
   | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })
   | (MissingOnly & { scope: "export"; action: "video"; timeline_id: string } & VideoConfirmation);
 
+export interface GenerationTarget {
+  unit_id: string;
+  shots?: string[];
+  depends_on?: string | null;
+  estimated_cost?: CostBreakdown | null;
+  billing_mode?: string;
+}
+
 export interface GenerationEstimate {
-  targets: { unit_id: string }[];
-  skipped: {
-    unit_id: string;
+  targets: GenerationTarget[];
+  skipped: (GenerationTarget & {
     reason: string;
     /** 需要另行确认档位时附带的报价，不计入本次合计。 */
     request_duration_seconds?: number;
-    estimated_cost?: CostBreakdown | null;
-    billing_mode?: string;
-  }[];
+  })[];
   estimated_cost: CostBreakdown | null;
   unpriced_count: number;
 }

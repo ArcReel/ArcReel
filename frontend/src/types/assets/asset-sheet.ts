@@ -17,6 +17,9 @@ export interface AssetSheetStatusRow extends AssetSheetRef {
   description_missing: boolean;
   image_to_image: boolean;
   referenced?: boolean | null;
+  keep_token?: string;
+  description?: string;
+  snapshot?: string;
 }
 
 export type AssetSheetBatchScope = { asset_type: AssetSheetType } | { episode_id: number };

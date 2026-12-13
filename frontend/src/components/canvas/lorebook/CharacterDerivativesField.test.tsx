@@ -76,7 +76,7 @@ function rowOf(sheet: HTMLElement, name: string) {
   return heading.closest("li") as HTMLElement;
 }
 
-describe("角色详情的衍生区块", () => {
+describe("角色详情的造型区块", () => {
   beforeEach(() => {
     server = makeProject();
     useAppStore.setState(useAppStore.getInitialState(), true);
@@ -139,11 +139,11 @@ describe("角色详情的衍生区块", () => {
 
     const held = rowOf(sheet, "战斗装");
     expect(within(held).getByRole("textbox", { name: "「战斗装」的外观变化" })).toHaveValue("换上黑色重甲，披红斗篷");
-    expect(within(held).getByText("此衍生已被删除或改名。未保存的修改仍保留，保存或放弃后采用当前状态。")).toBeInTheDocument();
+    expect(within(held).getByText("此造型已被删除或改名。未保存的修改仍保留，保存或放弃后采用当前状态。")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    vi.mocked(API.updateCharacterDerivative).mockRejectedValueOnce(new Error("衍生不存在"));
+    vi.mocked(API.updateCharacterDerivative).mockRejectedValueOnce(new Error("造型不存在"));
     await user.click(within(held).getByRole("button", { name: "保存" }));
-    expect(await within(held).findByRole("alert")).toHaveTextContent("衍生不存在");
+    expect(await within(held).findByRole("alert")).toHaveTextContent("造型不存在");
     expect(within(held).getByRole("textbox")).toHaveValue("换上黑色重甲，披红斗篷");
 
     await user.click(within(held).getByRole("button", { name: "放弃修改" }));
@@ -164,7 +164,7 @@ describe("角色详情的衍生区块", () => {
     useProjectsStore.setState({ currentProjectData: structuredClone(server) });
     const sheet = await openCharacter(user, owner);
     await user.click(within(rowOf(sheet, derivative)).getByRole("button", { name: `「${derivative}」的更多操作` }));
-    await user.click(await screen.findByRole("menuitem", { name: "重命名衍生" }));
+    await user.click(await screen.findByRole("menuitem", { name: "重命名造型" }));
     const input = await within(sheet).findByRole("textbox", { name: `「${derivative}」的新名称` });
     await user.clear(input);
     await user.type(input, "黑甲");
@@ -185,7 +185,7 @@ describe("角色详情的衍生区块", () => {
 
     expect(submit).toBeDisabled();
     expect(rename).not.toHaveBeenCalled();
-    expect(useAppStore.getState().toast?.text).toBe("生成或编辑进行中，暂无法修改衍生");
+    expect(useAppStore.getState().toast?.text).toBe("生成或编辑进行中，暂无法修改造型");
 
     expect(within(form.closest("li") as HTMLElement).getByRole("button", { name: "生成中…" })).toBeDisabled();
   });
