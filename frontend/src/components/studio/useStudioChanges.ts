@@ -16,7 +16,7 @@ function changeKey(target: FocusTarget) {
 }
 
 // 命中测试同时考虑滚动裁切、网格背后的 inert 胶片条和覆盖式抽屉。
-function visible(node: HTMLElement) {
+function visible(node: Element) {
   if (node.closest("[inert]")) return false;
   const rect = node.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0 &&
@@ -41,7 +41,7 @@ function locate(target: FocusTarget, location: StudioLocation, grid: boolean) {
   }
   if (target.kind === "asset") {
     const asset = CSS.escape(`${target.asset_type}/${target.asset_id}`);
-    const detail = find(`aside[data-asset="${asset}"]`);
+    const detail = find(`li[data-asset="${asset}"]`) ?? find(`aside[data-asset="${asset}"]`);
     const owner = CSS.escape(`${target.asset_type}/${target.asset_id.split("/")[0]}`);
     const card = find(`button[data-asset="${owner}"]`);
     return { object: detail ?? card, dot };
@@ -64,6 +64,7 @@ function clearDots() {
 export function useStudioChanges(location: StudioLocation) {
   const pending = useRef(new Map<string, { target: FocusTarget; grid: boolean }>());
   const pulses = useRef(new Map<HTMLElement, number>());
+  const observer = useRef<IntersectionObserver | null>(null);
   const frame = useRef(0);
   const current = useRef(location);
   const scripts = useProjectsStore((s) => s.currentScripts);
@@ -71,24 +72,60 @@ export function useStudioChanges(location: StudioLocation) {
   const view = useStudioStore((s) => s.viewState);
 
   const paint = useCallback(() => {
+    observer.current?.disconnect();
+    observer.current = null;
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       clearDots();
+      const pulse = (id: string, object: HTMLElement) => {
+        pending.current.delete(id);
+        clearTimeout(pulses.current.get(object));
+        object.dataset.changePulse = id;
+        pulses.current.set(object, window.setTimeout(() => {
+          delete object.dataset.changePulse;
+          pulses.current.delete(object);
+        }, 3100));
+      };
+      const waiting = new Map<Element, Array<() => void>>();
+      const dotCounts = new Map<HTMLElement, number>();
       for (const [id, change] of pending.current) {
         const { object, dot, tile } = locate(change.target, current.current, change.grid);
         if (object && visible(object)) {
-          pending.current.delete(id);
-          clearTimeout(pulses.current.get(object));
-          object.dataset.changePulse = id;
-          pulses.current.set(object, window.setTimeout(() => {
-            delete object.dataset.changePulse;
-            pulses.current.delete(object);
-          }, 3100));
-        } else {
-          dot?.setAttribute("data-change-dot", "");
-          tile?.setAttribute("data-change-dot", "");
+          pulse(id, object);
+          continue;
         }
+        if (dot) {
+          dot.setAttribute("data-change-dot", "");
+          dotCounts.set(dot, (dotCounts.get(dot) ?? 0) + 1);
+        }
+        tile?.setAttribute("data-change-dot", "");
+        if (!object) continue;
+        const callbacks = waiting.get(object) ?? [];
+        callbacks.push(() => {
+          pulse(id, object);
+          tile?.removeAttribute("data-change-dot");
+          if (!dot) return;
+          const left = (dotCounts.get(dot) ?? 1) - 1;
+          dotCounts.set(dot, left);
+          if (!left) dot.removeAttribute("data-change-dot");
+        });
+        waiting.set(object, callbacks);
       }
+      // 滚动时只复核跨过阈值的待提示节点。相交的卡片仍可能被抽屉遮挡。
+      if (!waiting.size || typeof IntersectionObserver === "undefined") return;
+      const watch = new IntersectionObserver((entries) => {
+        if (observer.current !== watch) return;
+        for (const { target: node, isIntersecting } of entries) {
+          const callbacks = waiting.get(node);
+          if (!callbacks || !isIntersecting || !visible(node)) continue;
+          watch.unobserve(node);
+          waiting.delete(node);
+          callbacks.forEach((run) => run());
+        }
+        if (!waiting.size) observer.current = null;
+      }, { threshold: [0.5, 1] });
+      observer.current = watch;
+      for (const node of waiting.keys()) watch.observe(node);
     });
   }, []);
   useLayoutEffect(() => {
@@ -100,6 +137,8 @@ export function useStudioChanges(location: StudioLocation) {
     const timers = pulses.current;
     const changes = pending.current;
     return () => {
+      observer.current?.disconnect();
+      observer.current = null;
       cancelAnimationFrame(frame.current);
       changes.clear();
       clearPulses(timers);
