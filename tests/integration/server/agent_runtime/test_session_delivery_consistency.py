@@ -158,6 +158,41 @@ async def test_failed_write_is_repaired_without_resending_accepted_input(convers
     assert len(first.handle.sent_messages) == 2
 
 
+async def test_repaired_user_entry_survives_queue_cleanup_failure_before_draft(conversation):
+    sid, first, service, _, factory = conversation
+    manager = service.session_manager
+    queued = (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["queued_message"]
+    await reject_user_writes(factory)
+    async with manager.stream_messages(sid) as stream, asyncio.timeout(5):
+        await service.send_queued_message_now("demo", sid, queued["id"])
+        await wait_message(stream, "queued_message", messages=[{**queued, "state": "accepted"}])
+        await change_db(factory, "DROP TRIGGER fail_user")
+        await change_db(
+            factory,
+            "CREATE TRIGGER fail_cleanup BEFORE DELETE ON agent_session_inputs "
+            "BEGIN SELECT RAISE(ABORT, 'rejected cleanup'); END",
+        )
+        first.emit({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "reply"}}})
+        first.emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0}})
+        user = (await wait_message(stream, "log_entry"))["entry"]
+        assert user["uuid"] == queued["id"]
+        await wait_message(stream, "log_delta", message_id="reply")
+        first.emit({"type": "assistant", "message_id": "reply", "content": [{"type": "text", "text": "done"}]})
+        reply = (await wait_message(stream, "log_entry"))["entry"]
+        assert reply["type"] == "assistant"
+        finish_turn(first)
+        assert (await wait_message(stream, "runtime_status"))["status"] == "completed"
+        assert await service.event_log_store.list_after(sid, 0) == [user, reply]
+        assert (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["entry"] == user
+
+        await change_db(factory, "DROP TRIGGER fail_cleanup")
+        await service.send_or_create("demo", "after", session_id=sid)
+        assert [m["content"] for m in first.handle.sent_messages] == ["first", "queued", "after"]
+        finish_turn(first)
+        await wait_message(stream, "runtime_status", status="completed")
+    assert await manager.get_queued_messages_snapshot(sid) == []
+
+
 @pytest.mark.parametrize("queued", [False, True])
 async def test_wakeup_receipt_survives_log_failure_and_user_echo_repairs_entry(conversation, queued):
     sid, first, service, driver, factory = conversation

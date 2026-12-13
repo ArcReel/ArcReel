@@ -178,17 +178,24 @@ class SessionEventLoop:
         await self._flush_accepted_inputs(managed)
 
     async def _flush_accepted_inputs(self, managed: ManagedSession) -> None:
-        for command, message in tuple(managed.accepted_pending_log.items()):
-            await self._append_accepted_input(managed, message)
-            if command in managed.accepted_pending_log:
+        for message in tuple(managed.accepted_pending_log.values()):
+            # Once logged, only idle/teardown needs to retry cleanup. Later inputs can still take their seq.
+            if message.logged:
+                continue
+            try:
+                await self._append_accepted_input(managed, message)
+            except SQLAlchemyError, OSError:
+                logger.warning("已接纳消息补写或清理失败 session_id=%s", managed.session_id, exc_info=True)
+            if not message.logged:
                 break
 
     async def _append_accepted_input(self, managed: ManagedSession, message: InFlightInput) -> None:
         assert managed.entry_pipeline is not None
         sid, command, key = managed.session_id, message.cli_uuid, message.client_key
-        await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
-        recorded = await self._host.event_log_store.find_by_client_key(sid, key)
-        if recorded:
+        message.logged = await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
+        if not message.logged:
+            message.logged = await self._host.event_log_store.find_by_client_key(sid, key) is not None
+        if message.logged:
             if message.wakeup:
                 self._host._unrecorded_wakeups[sid].pop(key, None)
             else:
@@ -196,7 +203,7 @@ class SessionEventLoop:
                 managed.accepted_pending_log.pop(command)
         if message.wakeup:
             managed.awaiting_receipts.pop(command, None)
-        elif not recorded:
+        elif not message.logged:
             await self._host.publish_queue(sid)
             return
         managed.channel.broadcast({"type": "queued_message", "op": "remove", "id": message.id})
@@ -228,7 +235,6 @@ class SessionEventLoop:
             managed.permissions.active_input_command = None
             if managed.awaiting_receipts or managed.accepted_pending_log:
                 await self._host.reconcile_inputs(managed.session_id)
-                managed.accepted_pending_log.clear()
                 for message in managed.awaiting_receipts.values():
                     self._host._notify_wakeup_release(managed.session_id, message)
                 managed.awaiting_receipts.clear()
