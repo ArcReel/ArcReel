@@ -171,7 +171,7 @@ Choose an episode. Start with a blank script or ask the Agent to edit the existi
 
 ### 5.3 Character, Scene, and Prop Assets {#character-scene-prop-assets}
 
-In Assets, find the characters, scenes, and props referenced by the script. Generate and review the primary asset sheets. You can also upload an existing picture as an asset sheet. Continue once key character looks and product details are ready.
+In **Assets**, select a card to review its sheet or choose **Fill missing sheets for this episode** to generate the sheets you select. You can also upload an existing picture as an asset sheet. Continue once key character looks and product details are ready.
 
 ### 5.4 Storyboard Images {#storyboard-images}
 

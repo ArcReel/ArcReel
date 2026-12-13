@@ -5,6 +5,7 @@ import { useAssetSheetBatchStore } from "@/stores/asset-sheet-batch-store";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type {
+  GenerationEstimateRequest,
   AssetSheetBatchScope,
   AssetSheetBatchSubmitted,
   AuthorPromptsRequest,
@@ -121,6 +122,18 @@ function markResourcesByTaskId(
   for (const [resourceId, taskId] of Object.entries(taskIdsByResource)) {
     markResource(projectName, resourceKind, resourceId, pendingTaskType).settle([taskId]);
   }
+}
+
+/** 按回执里的真实任务登记占用。跳过、冲突与待确认项不产生任务。 */
+export async function enqueueGeneration(projectName: string, request: GenerationEstimateRequest) {
+  const result = await API.submitGeneration(projectName, request);
+  for (const { task, task_id, receipt } of result.generation_batch.members) {
+    if (!task || !task_id || (receipt !== "submitted" && receipt !== "existing")) continue;
+    if (task.status !== "queued" && task.status !== "running") continue;
+    markResource(projectName, task.task_type as ResourceKind, task.resource_id, task.task_type).settle([task_id]);
+  }
+  void useTasksStore.getState().refreshTasks();
+  return result;
 }
 
 export async function enqueueStoryboard(

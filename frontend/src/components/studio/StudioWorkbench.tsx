@@ -27,19 +27,19 @@ function stageColumns(
   location: StudioLocation,
   aspectRatio: ProjectData["aspect_ratio"],
 ): Pick<StudioLayoutInput, "inspector" | "bin" | "wideStage"> {
-  if (location.view !== "workbench" || location.episode === null) {
+  if (location.view !== "workbench" || (location.episode === null && location.stage !== "assets")) {
     return { inspector: false, bin: false, wideStage: false };
   }
   const columns = STUDIO_STAGE_COLUMNS[location.stage];
   return {
-    inspector: columns.inspector === "always" || location.selection?.kind === "asset",
+    inspector: columns.inspector === "always" || (location.stage === "assets" && location.selection?.kind === "asset"),
     bin: columns.bin,
     wideStage: location.stage === "shots" && aspectRatio === "16:9",
   };
 }
 
 /** 一次 Escape 只收起一个抽屉。焦点在外时，先收起最近打开的抽屉。 */
-function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => void) {
+function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => void, closeInspector: () => void) {
   const latest = useRef<"agent" | "inspector">("inspector");
   useEffect(() => {
     if (agent) latest.current = "agent";
@@ -56,11 +56,11 @@ function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => v
       const focused = target?.closest<HTMLElement>("[data-studio-drawer]")?.dataset.studioDrawer;
       event.preventDefault();
       if (agent && (!inspector || (focused ?? latest.current) === "agent")) closeAgent();
-      else useStudioStore.getState().setInspectorDrawerOpen(false);
+      else closeInspector();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [agent, inspector, closeAgent]);
+  }, [agent, inspector, closeAgent, closeInspector]);
 }
 
 export function StudioWorkbench() {
@@ -146,7 +146,9 @@ function StudioProject({
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
-  const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
+  const assetDetail = location.stage === "assets" && location.selection?.kind === "asset";
+  const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
+  const inspectorDrawerOpen = assetDetail || drawerOpen;
   const layout = useStudioLayout({
     ...stageColumns(location, projectData?.aspect_ratio),
     agentOpen: location.session !== null,
@@ -172,7 +174,11 @@ function StudioProject({
     findTarget()?.focus({ preventScroll: true });
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
-  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent);
+  const closeInspector = useCallback(() => {
+    if (assetDetail) go({ ...location, selection: null });
+    else useStudioStore.getState().setInspectorDrawerOpen(false);
+  }, [assetDetail, go, location]);
+  useDrawerEscape(layout.agent === "drawer", assetDetail || (layout.inspector === "drawer" && inspectorDrawerOpen), closeAgent, closeInspector);
 
   const value = useMemo<StudioContextValue>(
     () => ({

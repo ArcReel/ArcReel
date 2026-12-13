@@ -31,7 +31,7 @@ Access Keys are entered only on the settings page and are shown with only their 
 
 ## Upload Images to an Asset Library {#upload-to-asset-library}
 
-Choose **Upload to provider asset library** from the more-actions menu on a project asset card or on a derivative in the character details to upload the currently selected version of the image to each asset library account. Before uploading, configure either object storage (preferred) or, for public deployments without object storage, an **Instance public URL** under **Settings → Media storage**: ArcReel prefers issuing a 24-hour presigned download URL from your bucket (so local deployments using object storage do not need a public URL); when object storage is not configured and a public URL is set, ArcReel freezes a copy in its managed relay directory and issues a short-lived single-file relay link for ingestion.
+Choose **Upload to provider asset library** from the more-actions menu in the project asset details or on a derivative in the character details to upload the currently selected version of the image to each asset library account. Before uploading, configure either object storage (preferred) or, for public deployments without object storage, an **Instance public URL** under **Settings → Media storage**: ArcReel prefers issuing a 24-hour presigned download URL from your bucket (so local deployments using object storage do not need a public URL); when object storage is not configured and a public URL is set, ArcReel freezes a copy in its managed relay directory and issues a short-lived single-file relay link for ingestion.
 
 - The provider reviews uploads asynchronously. The status moves through **Waiting to upload**, **Submitting**, and **Provider processing**, and ends as **Available** or **Failed**. Closing the window does not stop the upload, and only **Available** links are used for generation. On failure, the provider's error code and reason are shown.
 - A link belongs to a specific version of the image. If you select another version during the upload, the result still belongs to the version that was submitted. The newly selected version must be uploaded separately; switching back to the old version uses its link again.
@@ -45,7 +45,7 @@ When an image is already [saved to object storage](#remote-image-storage), no re
 
 ## Select an Existing Image from an Asset Library {#select-from-asset-library}
 
-Choose **Select from provider asset library** from the more-actions menu on a project asset card or on a derivative in the character details to view the name, type, and availability of the assets in each account, and select an image that is already in the library to use as this asset image or derivative image. Selecting does not require object storage.
+Choose **Select from provider asset library** from the more-actions menu in the project asset details or on a derivative in the character details to view the name, type, and availability of the assets in each account, and select an image that is already in the library to use as this asset image or derivative image. Selecting does not require object storage.
 
 - Only image assets whose status is **Available** can be selected. ArcReel queries the asset from the provider, retrieves the original image from the access URL the provider returns, and saves it as a new version in the same way as an uploaded image: the new version appears in the version history, can be previewed and edited, and you can switch back to earlier versions.
 - The new version is automatically linked to the selected asset with an **Available** link that records the asset library account's site, region, and project. Earlier versions do not inherit this link.
@@ -90,7 +90,7 @@ When the provider rejects a request because an input image failed moderation (er
 
 ## Use the Asset Library in a Conversation {#asset-library-in-agent}
 
-The ArcReel Agent and external Agents connected through remote MCP can perform the same asset library operations, using the same links as the asset cards:
+The ArcReel Agent and external Agents connected through remote MCP can perform the same asset library operations, using the same links as the asset details:
 
 - check the links and ingestion status of an image's current version, and the available asset library accounts;
 - browse the existing assets in an asset library account, and save the image you choose as a new version of the asset image;

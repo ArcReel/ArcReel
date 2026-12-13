@@ -195,16 +195,16 @@ test("sibling derivatives can run together and voice can finish off the first ta
   const sheet = await openCharacter(page, HERO);
   await expect(derivative(sheet, first).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
   const { task_id: siblingId } = await submit<{ task_id: string }>(
-    derivative(sheet, second).getByRole("button", { name: "生成衍生图" }),
+    derivative(sheet, second).getByRole("button", { name: "生成造型设定图" }),
     generateDerivative(HERO, second),
   );
   await expectRunningTogether(request, projectApi, [a.task_id, siblingId]);
   await expect(derivative(sheet, second).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
   await release(request, [a.task_id, siblingId]);
 
-  await expect(derivative(sheet, second).getByRole("button", { name: "生成衍生图" })).toBeEnabled();
-  const base = await submit<{ task_id: string }>(sheet.getByRole("button", { name: "重新生成资产图" }), generateBase);
-  await expect(derivative(sheet, second).getByRole("button", { name: "生成衍生图" })).toBeDisabled();
+  await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeEnabled();
+  const base = await submit<{ task_id: string }>(sheet.getByRole("button", { name: "重新生成设定图" }), generateBase);
+  await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeDisabled();
   await expectBusy(await request.post(generateDerivative(HERO.normalize("NFD"), first.normalize("NFD"))));
 
   await sheet.getByRole("button", { name: "可选：参考音频" }).click();
@@ -255,7 +255,7 @@ test("batch settlement sends a notification after task results fall off the rece
 
   await page.goto(`/app/projects/${project}/characters`);
   await page.getByRole("button", { name: "生成待生成的角色（2）" }).click();
-  const batch = page.getByRole("dialog", { name: "生成待生成的资产图" });
+  const batch = page.getByRole("dialog", { name: "生成待生成的设定图" });
   await expect(batch.getByText("将生成 2 张")).toBeVisible();
   const { members } = await submit<{ members: { task_id: string }[] }>(
     batch.getByRole("button", { name: "开始生成" }), `${projectApi}/asset-sheets/batch`,
@@ -274,6 +274,6 @@ test("batch settlement sends a notification after task results fall off the rece
 
   await page.getByRole("button", { name: /^工作区通知/ }).click();
   const notifications = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "工作区通知" }) });
-  await expect(notifications.getByText("资产图批量生成结束：0 张已生成，2 张失败")).toHaveCount(1);
+  await expect(notifications.getByText("设定图批量生成结束：0 张已生成，2 张失败")).toHaveCount(1);
   await expect(notifications.getByRole("listitem")).toHaveCount(1);
 });

@@ -59,6 +59,7 @@ import { hasActiveDerivativeId, isAssetBusy, rejectIfAssetBusy, useAssetBusy } f
 import { hasUsableDescription } from "./AssetSheetStatusBadge";
 import type { GalleryMarker } from "./gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
+import { type SheetSelection, KeepSheet, sheetReason, useSheetGeneration } from "./sheet-generation";
 import { GenerateButton } from "./GenerateButton";
 import { useTrackWrite } from "./useAssetWrites";
 import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
@@ -70,6 +71,7 @@ function derivativeToken(characterName: string, derivativeName: string): string 
 type RowDialog = "image-edit" | "versions" | "delete" | "provider-assets" | "provider-upload";
 
 export interface CharacterDerivativeRowProps {
+  studio?: SheetSelection;
   projectName: string;
   characterName: string;
   name: string;
@@ -85,6 +87,7 @@ export interface CharacterDerivativeRowProps {
 }
 
 export function CharacterDerivativeRow({
+  studio,
   projectName,
   characterName,
   name,
@@ -131,6 +134,7 @@ export function CharacterDerivativeRow({
   );
   const unit = useEditUnit<string>({
     source: derivative.description,
+    allowNavigation: studio?.allowNavigation,
     save,
     leaveTitle: t("assets:edit_leave_title", { name: qualified }),
   });
@@ -155,11 +159,12 @@ export function CharacterDerivativeRow({
 
   const effectiveReferenced =
     referencedOverride !== undefined ? referencedOverride : derivative.referenced;
-  const artifactStatus = status
+  const studioRow = studio?.rows.find((row) => row.name === characterName && row.derivative === name);
+  const artifactStatus = studioRow?.status ?? (status
     ? (status.artifact_status ?? (status.stale ? "stale" : status.character_sheet ? "current" : "missing"))
     : derivative.character_sheet
       ? "current"
-      : "missing";
+      : "missing");
   const sheetPath = artifactStatus === "missing" ? "" : (status?.character_sheet ?? derivative.character_sheet ?? "");
   const sheetFp = useProjectsStore((s) => (sheetPath ? s.getAssetFingerprint(sheetPath) : null));
   const sheetUrl = sheetPath ? API.getFileUrl(projectName, sheetPath, sheetFp) : null;
@@ -169,6 +174,7 @@ export function CharacterDerivativeRow({
   const describable = hasUsableDescription(unit.value);
   const marker: GalleryMarker = generating
     ? "generating"
+    : studioRow?.keep_token ? "description"
     : !hasUsableDescription(derivative.description)
       ? "no-description"
       : artifactStatus === "stale"
@@ -185,9 +191,11 @@ export function CharacterDerivativeRow({
     return rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint");
   };
 
+  const sheet = useSheetGeneration(projectName, `character/${resourceId}`, !!sheetPath, !!studio && !readOnly && !generating);
   const handleGenerate = async () => {
     if (rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint")) return;
     try {
+      if (studio) return await track(sheet.generate());
       await enqueueCharacterDerivative(projectName, characterName, name);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
@@ -255,6 +263,7 @@ export function CharacterDerivativeRow({
     const ok = await run(() =>
       API.renameCharacterDerivative(projectName, characterName, name, next).then(() => {
         onRenamed(name, next);
+        if (studio?.derivative === name) studio.selectLook(next);
         return refreshAfterWrite(projectName, t);
       }),
     );
@@ -265,6 +274,7 @@ export function CharacterDerivativeRow({
     const ok = await run(() =>
       API.deleteCharacterDerivative(projectName, characterName, name).then(() => {
         unit.discard();
+        if (studio?.derivative === name) studio.selectLook(null);
         return refreshAfterWrite(projectName, t);
       }),
     );
@@ -318,7 +328,11 @@ export function CharacterDerivativeRow({
   );
 
   return (
-    <li className="flex flex-col gap-2 p-3">
+    <li className="flex flex-col gap-2 p-3 aria-current:bg-primary/5"
+      aria-current={studio?.derivative === name || undefined}
+      ref={useCallback((node: HTMLLIElement | null) => {
+        if (studio?.derivative === name) node?.scrollIntoView({ block: "nearest" });
+      }, [studio?.derivative, name])}>
       <div className="flex min-w-0 gap-3">
         {thumbnail}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -362,7 +376,13 @@ export function CharacterDerivativeRow({
           ) : (
             <div className="flex min-h-7 min-w-0 items-center gap-1">
               <h4 className="min-w-0 flex-1 text-sm font-medium">
-                <TruncatedText text={name} />
+                {studio ? (
+                  <button type="button" className="focus-ring block w-full text-left hover:underline"
+                    aria-pressed={studio.derivative === name}
+                    onClick={() => studio.selectLook(studio.derivative === name ? null : name)}>
+                    <TruncatedText text={name} focusable={false} />
+                  </button>
+                ) : <TruncatedText text={name} />}
               </h4>
               {readOnly ? null : (
                 <DropdownMenu>
@@ -454,17 +474,21 @@ export function CharacterDerivativeRow({
             <GenerateButton
               onClick={generate}
               loading={generating}
-              disabled={rowBusy || !ownerHasSheet || !describable}
-              label={
+              className="h-auto min-h-7 max-w-full whitespace-normal"
+              disabled={rowBusy || !ownerHasSheet || !describable || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
+              label={(
                 unit.dirty
                   ? t("common:save_and_generate")
                   : sheetPath
                     ? t("assets:derivative_regenerate")
                     : t("assets:derivative_generate")
-              }
+              ) + (sheet.price && !sheet.skipped ? ` · ${sheet.price}` : "")}
               size="sm"
               variant="outline"
             />
+            {studioRow?.keep_token && (
+              <KeepSheet project={projectName} row={studioRow} disabled={rowBusy || unit.dirty || !imageUrl || unit.value.trim() !== studioRow.description}/>
+            )}
             <PromptPreviewButton
               title={t("assets:prompt_preview_title", { name: qualified })}
               beforeOpen={unit.save}
@@ -478,6 +502,9 @@ export function CharacterDerivativeRow({
               }
             />
           </div>
+          {ownerHasSheet && describable && sheet.skipped && !sheet.needsDescription && !generating && (
+            <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>
+          )}
           {ownerHasSheet ? (
             describable ? null : (
               <p className="text-xs text-muted-foreground">{t("assets:sheet_description_required")}</p>

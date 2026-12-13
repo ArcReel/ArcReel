@@ -3108,6 +3108,7 @@ export default {
   'chat_md_zoom_out': 'Thu nhỏ',
   'chat_image_attachment': 'Ảnh đính kèm {{index}}',
   'chat_image_enlarge': 'Phóng to ảnh đính kèm {{index}}',
+  'tool_name_keep_asset_sheet': 'Giữ ảnh cũ',
   'tool_name_get_asset_sheet_status': 'Xem trạng thái ảnh tài sản',
   'tool_name_list_projects': 'Liệt kê dự án',
   'tool_name_create_project': 'Tạo dự án',

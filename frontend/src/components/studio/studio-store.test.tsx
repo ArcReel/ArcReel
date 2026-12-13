@@ -190,7 +190,6 @@ describe("工作台定位", () => {
     const router = renderWorkbench("?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
     expect(router.history.at(-1)).toContain("/episodes/1/assets?");
     expect(screen.getByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
   });
 

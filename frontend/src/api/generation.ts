@@ -17,6 +17,7 @@ import type {
   EpisodeItemRef,
   GenerationEstimate,
   GenerationEstimateRequest,
+  GenerationSubmission,
 } from "@/types";
 import type {
   GridCapability,
@@ -554,6 +555,14 @@ export const generationApi = {
       method: "POST",
       body: JSON.stringify(request),
       signal: options.signal,
+    });
+  },
+
+  /** @enqueue */
+  async submitGeneration(projectName: string, request: GenerationEstimateRequest): Promise<GenerationSubmission> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/generation/submit`, {
+      method: "POST",
+      body: JSON.stringify(request),
     });
   },
 

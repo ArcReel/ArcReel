@@ -54,7 +54,7 @@ describe("CharacterDerivativeRow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
 
-    await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("生成或编辑进行中，暂无法修改衍生"));
+    await waitFor(() => expect(useAppStore.getState().toast?.text).toBe("生成或编辑进行中，暂无法修改造型"));
     expect(spy).not.toHaveBeenCalled();
   });
 });

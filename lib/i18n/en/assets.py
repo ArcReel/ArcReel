@@ -1,4 +1,5 @@
 MESSAGES = {
+    "asset_sheet_changed": "The sheet or description changed. Refresh and review it again.",
     "asset_not_found": "Asset '{name}' does not exist",
     "asset_already_exists": "An asset named '{name}' already exists under the same type",
     "asset_overwrite_target_changed": "The overwrite target for '{name}' has changed. Choose an action again.",

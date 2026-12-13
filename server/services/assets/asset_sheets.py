@@ -7,18 +7,23 @@
 """
 
 import asyncio
+from dataclasses import replace
 from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
+from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
 from lib.generation.generation_result import (
     GenerationResultBuilder,
     normalize_requested_ids,
     record_batch_outcomes,
 )
+from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_types import ASSET_SPECS
+from lib.project.project_change_hints import build_change_label, emit_project_change_batch
+from lib.project.project_manager import ProjectManager
 from server.services.admission.asset_sheet_batch import (
     ASSET_BATCH_OPERATION,
     AssetBatchEpisodeNotFound,
@@ -26,7 +31,9 @@ from server.services.admission.asset_sheet_batch import (
     active_asset_unit_ids,
     collect_asset_sheet_statuses,
     load_asset_sheet_batch_plan,
+    project_asset_sheet_units,
 )
+from server.services.currency.asset_sheet_keep import description_change
 from server.services.media.batch_submission import (
     GenerationToolValue,
     generation_batch_submission_outcome,
@@ -170,6 +177,62 @@ def asset_sheet_status_summary(result: AssetSheetStatusResult) -> str:
         f"（就绪 {s.current}、过期 {s.stale}、缺图 {s.missing}、受阻 {s.blocked}、生成中 {s.generating}、"
         f"缺描述 {s.description_missing}）{pending_note}"
     )
+
+
+class KeepAssetSheetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    unit_id: str = Field(min_length=1)
+    keep_token: str = Field(min_length=1, description="get_asset_sheet_status 返回的这张设定图的 keep_token")
+
+
+def keep_asset_sheet(projects: ProjectManager, project_name: str, request: KeepAssetSheetRequest) -> bool:
+    """与换版和改描述共持项目写锁，清单再按原登记做比较交换。"""
+    directory = projects.get_project_path(project_name)
+    with projects.locked_project_snapshot(project_name) as project:
+        unit = next((u for u in project_asset_sheet_units(project) if u.unit_id == request.unit_id), None)
+        if unit is None or not unit.candidate.artifact_path:
+            return False
+        resolver = active_artifact_currency_resolver(directory, project)
+        key = unit.candidate.artifact_key
+        assert key is not None
+        entry = resolver.resolve_usable_entry(key, artifact_path=unit.candidate.artifact_path)
+        if entry is None:
+            return False
+        change = description_change(resolver, key, unit.resource_type, unit.name)
+        if change is None or change.token != request.keep_token:
+            return False
+        if not ProjectArtifactManifestAdapter(directory).replace_entries_if_matches_atomically(
+            expected={key: entry}, replacements={key: replace(entry, basis_digest=change.basis_digest)}
+        ):
+            return False
+    label = "asset_image_character_derivative" if unit.is_derivative else f"asset_image_{unit.asset_type}"
+    emit_project_change_batch(
+        project_name,
+        [
+            {
+                "entity_type": unit.asset_type,
+                "entity_id": unit.name,
+                "action": "updated",
+                "fields": ["basis_digest"],
+                "important": False,
+                **build_change_label(label, id=unit.name),
+            }
+        ],
+    )
+    return True
+
+
+async def keep_sheet(
+    request: ToolRequest[KeepAssetSheetRequest], scope: ProjectScope, caller: CallerContext, services: Services
+) -> ToolOutcome[dict[str, str]]:
+    if not await run_sync_transaction(keep_asset_sheet, services.projects, scope.project_name, request.value):
+        return tool_problem(
+            "设定图或描述已变，请重新读取 get_asset_sheet_status 后核对。",
+            code="asset_sheet_changed",
+            action="get_asset_sheet_status",
+        )
+    return ToolOutcome(value={"unit_id": request.value.unit_id})
 
 
 class GenerateAssetsRequest(BaseModel):

@@ -4,7 +4,7 @@
 
 - **类型范围**（画廊各类型页）：该类型 × 全项目；角色类型含其衍生。
 - **集范围**（集层下一步、Agent 的 ``episode_id``）：本集引用的资产与衍生
-  （:func:`lib.project.episode_asset_references.episode_referenced_assets`，唯一的计算点）。
+  （:func:`lib.project.episode_asset_references.episode_asset_shot_ids`，唯一的计算点）。
 - **点名**（Agent 的 ``names``）：显式选择，已有资产图的也照常重生。
 
 不点名时只选待生成（产物清单判为 missing）的目标；过期与现行的图不进批量。缺描述的目标
@@ -49,12 +49,14 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, normalize_asset_name
-from lib.project.episode_asset_references import ReferencedAsset, episode_referenced_assets
+from lib.project.episode_asset_references import episode_asset_shot_ids
 from lib.project.project_manager import ProjectManager, find_episode
+from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.prompts.prompt_builders import build_character_derivative_prompt
 from lib.references.reference_catalog import derivative_reference
 from lib.script.script_references import payload_reference_names
 from server.services.admission.image_references import check_asset_image_limit, limit_problem, reference_image_limit
+from server.services.currency.asset_sheet_keep import description_change
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +120,10 @@ class AssetSheetUnit:
     @property
     def is_derivative(self) -> bool:
         return self.owner is not None
+
+    @property
+    def resource_type(self) -> str:
+        return CHARACTER_DERIVATIVE_RESOURCE_TYPE if self.is_derivative else ASSET_SPECS[self.asset_type].bucket_key
 
     @property
     def owner_unit_id(self) -> str | None:
@@ -209,8 +215,12 @@ def project_asset_sheet_units(project: Mapping[str, Any], asset_type: str | None
     return units
 
 
-def _referenced_unit_ids(referenced: frozenset[ReferencedAsset]) -> frozenset[str]:
-    return frozenset(asset_unit_id(item.asset_type, item.name) for item in referenced)
+def episode_unit_shot_ids(project: Mapping[str, Any], script: Mapping[str, Any] | None) -> dict[str, tuple[str, ...]]:
+    """按单元 ID 给出本集引用镜号，见 :func:`episode_asset_shot_ids`。"""
+
+    return {
+        asset_unit_id(item.asset_type, item.name): ids for item, ids in episode_asset_shot_ids(project, script).items()
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +234,8 @@ class AssetSheetBatchPlan:
     generating: frozenset[str]
     preflight: GenerationBatchResult
     states: Mapping[str, GenerationTargetState] = field(default_factory=dict)
+    shots: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """集范围下每个单元在本集出现的镜号（按脚本顺序）；其他范围为空。"""
 
     @property
     def target_ids(self) -> list[str]:
@@ -282,7 +294,7 @@ def plan_asset_sheet_batch(
     resolver: ArtifactCurrencyResolver,
     scope: AssetSheetScope,
     *,
-    referenced: frozenset[ReferencedAsset] | None = None,
+    shots: Mapping[str, tuple[str, ...]] | None = None,
     project_path: Path | None = None,
     image_limit: tuple[int | None, str] = (None, ""),
 ) -> AssetSheetBatchPlan:
@@ -295,8 +307,7 @@ def plan_asset_sheet_batch(
 
     units = project_asset_sheet_units(project, scope.asset_type)
     if scope.episode_id is not None:
-        wanted = _referenced_unit_ids(referenced or frozenset())
-        units = [unit for unit in units if unit.unit_id in wanted]
+        units = [unit for unit in units if shots and unit.unit_id in shots]
     by_id = {unit.unit_id: unit for unit in units}
 
     requested_ids = list(scope.unit_ids) if scope.unit_ids else None
@@ -386,6 +397,7 @@ def plan_asset_sheet_batch(
 
     return AssetSheetBatchPlan(
         selection=selection.mode,
+        shots=shots or {},
         targets=tuple(accepted),
         units=by_id,
         dependencies=dependencies,
@@ -465,17 +477,16 @@ async def load_asset_sheet_batch_plan(
 ) -> tuple[dict[str, Any], AssetSheetBatchPlan]:
     """读取项目现状并规划一批；返回规划所依据的项目载荷与规划结果。"""
 
-    def _read() -> tuple[dict[str, Any], ArtifactCurrencyResolver, frozenset[ReferencedAsset] | None]:
+    def _read() -> tuple[dict[str, Any], ArtifactCurrencyResolver, dict[str, tuple[str, ...]]]:
         project = projects.load_project(project_name)
         resolver = active_artifact_currency_resolver(projects.get_project_path(project_name), project)
-        referenced = None
+        shots: dict[str, tuple[str, ...]] = {}
         if scope.episode_id is not None:
-            referenced = episode_referenced_assets(
-                project, load_episode_script(projects, project_name, scope.episode_id)
-            )
-        return project, resolver, referenced
+            script = load_episode_script(projects, project_name, scope.episode_id)
+            shots = episode_unit_shot_ids(project, script)
+        return project, resolver, shots
 
-    project, resolver, referenced = await asyncio.to_thread(_read)
+    project, resolver, shots = await asyncio.to_thread(_read)
     project_path = await asyncio.to_thread(projects.get_project_path, project_name)
     limit = await reference_image_limit(project_name, project, project_path)
     draft = await asyncio.to_thread(
@@ -483,7 +494,7 @@ async def load_asset_sheet_batch_plan(
         project,
         resolver,
         scope,
-        referenced=referenced,
+        shots=shots,
         project_path=project_path,
         image_limit=limit,
     )
@@ -506,10 +517,17 @@ def asset_sheet_statuses(
 
     状态只取产物清单的判定：登记了文件却读不到的判 missing（待生成），``blocked`` 是清单本身
     读不出，原样报告。``resolver`` 为 ``None`` 表示整份清单读不出，每张图都报告 ``blocked``。
+    仅可证明描述已改的图带 ``keep_token``，供「沿用旧图」核对作者看到的内容。
     """
 
     rows: list[dict[str, Any]] = []
-    for unit in project_asset_sheet_units(project) if units is None else units:
+    if units is None:
+        units = project_asset_sheet_units(project)
+    if resolver is not None:
+        resolver.preload_sheet_history(
+            {(unit.resource_type, unit.name) for unit in units if unit.candidate.artifact_path}
+        )
+    for unit in units:
         status, _blocker = (
             (ArtifactStatus.BLOCKED, None)
             if resolver is None
@@ -520,17 +538,21 @@ def asset_sheet_statuses(
             )
         )
         owner, derivative = split_derivative_artifact_id(unit.name) if unit.is_derivative else (unit.name, None)
-        rows.append(
-            {
-                "unit_id": unit.unit_id,
-                "asset_type": unit.asset_type,
-                "name": owner,
-                "derivative": derivative,
-                "status": (status or ArtifactStatus.MISSING).value,
-                "description_missing": unit.description is None,
-                "image_to_image": unit.image_to_image,
-            }
-        )
+        row: dict[str, Any] = {
+            "unit_id": unit.unit_id,
+            "asset_type": unit.asset_type,
+            "name": owner,
+            "derivative": derivative,
+            "status": (status or ArtifactStatus.MISSING).value,
+            "description_missing": unit.description is None,
+            "image_to_image": unit.image_to_image,
+        }
+        if status is ArtifactStatus.STALE and resolver is not None:
+            assert unit.candidate.artifact_key is not None
+            change = description_change(resolver, unit.candidate.artifact_key, unit.resource_type, unit.name)
+            if change:
+                row.update(keep_token=change.token, description=change.description, snapshot=change.snapshot)
+        rows.append(row)
     return rows
 
 
@@ -546,22 +568,28 @@ def collect_asset_sheet_statuses(
 
     产物清单不可读时（:class:`ArtifactManifestError`）不抛错，按契约将各资产报告为 ``blocked``；
     ``include_derivative_references=True`` 时保留三态 ``referenced``（已引用 / 确认未引用 / 剧本未读全为 ``None``）。
+    指定集时返回该集引用的资产与相应镜号。
     """
 
     project = projects.load_project(project_name)
+    project_dir = projects.get_project_path(project_name)
     units = project_asset_sheet_units(project, asset_type)
+    shots: dict[str, tuple[str, ...]] | None = None
     if episode_id is not None:
-        referenced = episode_referenced_assets(project, load_episode_script(projects, project_name, episode_id))
-        wanted = _referenced_unit_ids(referenced)
-        units = [unit for unit in units if unit.unit_id in wanted]
+        script = load_episode_script(projects, project_name, episode_id)
+        shots = episode_unit_shot_ids(project, script)
+        units = [unit for unit in units if unit.unit_id in shots]
 
     try:
-        resolver = active_artifact_currency_resolver(projects.get_project_path(project_name), project)
+        resolver = active_artifact_currency_resolver(project_dir, project)
     except ArtifactManifestError:
         logger.exception("asset sheet status: artifact manifest unreadable for project %s", project_name)
         resolver = None
 
     rows = asset_sheet_statuses(project, resolver, units=units)
+    if shots is not None:
+        for row in rows:
+            row["shots"] = list(shots.get(row["unit_id"], ()))
     if include_derivative_references:
         ref_names: set[str] = set()
         complete = True
@@ -621,6 +649,7 @@ __all__ = [
     "asset_sheet_statuses",
     "asset_unit_id",
     "collect_asset_sheet_statuses",
+    "episode_unit_shot_ids",
     "load_asset_sheet_batch_plan",
     "load_episode_script",
     "plan_asset_sheet_batch",

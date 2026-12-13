@@ -6,9 +6,11 @@ from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ScopedHandler,
 from server.services.assets.asset_sheets import (
     AssetSheetStatusRequest,
     GenerateAssetsRequest,
+    KeepAssetSheetRequest,
     asset_sheet_status_summary,
     generate_assets,
     get_asset_sheet_status,
+    keep_sheet,
 )
 from server.services.media.batch_submission import (
     GenerationToolValue,
@@ -64,6 +66,16 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     domain_key="asset_sheet_status",
     handler=get_asset_sheet_status,
     summary=asset_sheet_status_summary,
+)
+
+KEEP_ASSET_SHEET = ToolDeclaration(
+    name="keep_asset_sheet",
+    risk=ToolRisk.EDIT,
+    description="沿用旧图。先用 get_asset_sheet_status 核对当前描述与图片，传回同一行的 unit_id 和 keep_token。只认可描述，不生成或换图。",
+    request_model=KeepAssetSheetRequest,
+    migration=BLOCKED,
+    domain_key="kept_asset_sheet",
+    handler=keep_sheet,
 )
 
 GENERATE_ASSETS = generation_tool(
@@ -168,6 +180,7 @@ MEDIA_GENERATION_TOOLS = (
     ESTIMATE_GENERATION,
     SUBMIT_GENERATION,
     GET_ASSET_SHEET_STATUS,
+    KEEP_ASSET_SHEET,
     GENERATE_ASSETS,
     GENERATE_STORYBOARDS,
     MANAGE_END_FRAME,

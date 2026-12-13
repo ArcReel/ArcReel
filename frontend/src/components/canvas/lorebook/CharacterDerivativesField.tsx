@@ -13,11 +13,13 @@ import { errMsg } from "@/utils/async";
 import type { CharacterDerivative } from "@/types";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { AssetImageDialog } from "./AssetImageDialog";
+import type { SheetSelection } from "./sheet-generation";
 import { CharacterDerivativeRow } from "./CharacterDerivativeRow";
 import { useTrackWrite } from "./useAssetWrites";
 import { useCharacterDerivativeSheets } from "./useCharacterDerivativeSheets";
 
 interface CharacterDerivativesFieldProps {
+  studio?: SheetSelection;
   projectName: string;
   characterName: string;
   derivatives: Record<string, CharacterDerivative>;
@@ -28,6 +30,7 @@ interface CharacterDerivativesFieldProps {
 }
 
 export function CharacterDerivativesField({
+  studio,
   projectName,
   characterName,
   derivatives,
@@ -40,7 +43,7 @@ export function CharacterDerivativesField({
   const ownerFp = useProjectsStore((s) => (ownerSheet ? s.getAssetFingerprint(ownerSheet) : null));
   const revision = `${JSON.stringify(derivatives)}#${ownerSheet ?? ""}#${ownerFp ?? ""}`;
   const entries = Object.entries(derivatives);
-  const { statuses, refresh } = useCharacterDerivativeSheets(projectName, characterName, revision, entries.length > 0);
+  const { statuses, refresh } = useCharacterDerivativeSheets(projectName, characterName, revision, !studio && entries.length > 0);
   const [rowKeys, setRowKeys] = useState<{ byName: Record<string, string>; next: number }>({ byName: {}, next: 0 });
   if (entries.some(([name]) => !(name in rowKeys.byName))) {
     setRowKeys((prev) => {
@@ -88,6 +91,7 @@ export function CharacterDerivativesField({
               >
                 {(shown) => shown ? (
                   <CharacterDerivativeRow
+                    studio={studio}
                     projectName={projectName}
                     characterName={characterName}
                     name={shown.name}

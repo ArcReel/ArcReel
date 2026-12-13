@@ -17,7 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.generation.generation_queue import get_generation_queue
-from lib.infra.api_errors import NotFoundError
+from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import split_derivative_artifact_id
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser
@@ -32,6 +33,7 @@ from server.services.admission.asset_sheet_batch import (
     submit_asset_sheet_batch,
 )
 from server.services.admission.cost_estimation import estimate_image_batch_cost
+from server.services.assets.asset_sheets import KeepAssetSheetRequest, keep_asset_sheet
 from server.services.currency.asset_regeneration_impact import asset_regeneration_impact
 from server.services.tasks.formal_image_commit import get_aspect_ratio
 
@@ -111,6 +113,16 @@ async def get_asset_sheet_status(project_name: str, include: Literal["derivative
         return rows
 
     return {"assets": await asyncio.to_thread(_sync)}
+
+
+@router.post("/projects/{project_name}/asset-sheets/keep")
+async def keep_sheet(project_name: str, request: KeepAssetSheetRequest):
+    try:
+        if not await run_sync_transaction(keep_asset_sheet, get_project_manager(), project_name, request):
+            raise ApiError("asset_sheet_changed", status_code=409)
+    except FileNotFoundError as exc:
+        raise NotFoundError("project_not_found", name=project_name) from exc
+    return {"unit_id": request.unit_id}
 
 
 @router.post("/projects/{project_name}/asset-sheets/batch/preview")
