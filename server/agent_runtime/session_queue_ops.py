@@ -415,10 +415,12 @@ class SessionQueueOps:
         if not steer:
             managed.last_user_prompt = content_text(content)
             managed.enter_running()
-            await self._host.persist_status(sid, "running", resumed=True)
-            managed.channel.broadcast({"type": "runtime_status", "session_id": sid, "status": "running"})
+        # A synchronous receipt may be the only proof of acceptance. Record it before any status write.
         if receipt.message_uuid == command and receipt.accepted_by_engine and not receipt.queued:
             await self._host._event_loop.record_accepted_input(managed, msg)
+        if not steer:
+            await self._host.persist_status(sid, "running", resumed=True)
+            managed.channel.broadcast({"type": "runtime_status", "session_id": sid, "status": "running"})
         return "sent"
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:
