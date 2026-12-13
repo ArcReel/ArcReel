@@ -251,6 +251,9 @@ class SessionLifecycle:
 
         async def _on_approval(request: ApprovalRequest) -> ApprovalResolution:
             managed = managed_holder[0]
+            # A driver callback may arrive between the interrupted result and idle.
+            if not request.delegated_session_id and (managed.turn_result or {}).get("session_status") == "interrupted":
+                return ApprovalResolution(decision="deny")
             request = request.model_copy(update={"session_id": session_id})
             if request.grant_key in managed.session_allowed_rules:
                 return ApprovalResolution(decision="allow_once")
