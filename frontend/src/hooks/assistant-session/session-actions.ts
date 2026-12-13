@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { AgentFailureError, API } from "@/api";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
-import { hasActiveQueuedMessages } from "@/stores/assistant-store";
+import { composerDraftKey, hasActiveQueuedMessages } from "@/stores/assistant-store";
 import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
@@ -33,6 +33,7 @@ export interface AssistantSessionActions {
     content: string,
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
+    draftKey?: string,
   ) => Promise<boolean>;
   rewriteMessage: (
     projectName: string | null,
@@ -98,6 +99,7 @@ export function createAssistantSessionActions(deps: {
     content: string,
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
+    draftKey?: string,
   ): Promise<boolean> => {
     if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
       return false;
@@ -106,6 +108,9 @@ export function createAssistantSessionActions(deps: {
     const operation = lifecycle.sessionOperation(projectName);
     if (!projectName || !operation.isCurrent()) return false;
     let { sessionId } = operation;
+    if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
+    // 发送正文可能已附上画布引用，扣除已发部分时只认输入框原文。
+    const submitted = draftKey ? store.getState().composerDrafts[draftKey]?.text ?? "" : "";
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
@@ -135,6 +140,11 @@ export function createAssistantSessionActions(deps: {
       store.getState().setMessagesLoading(false);
 
       const returnedSessionId = result.session_id;
+      // 首条消息先移交余稿再公布 ID，路由切换和补读消息都可能早于 sendMessage 返回。
+      if (draftKey) {
+        const target = sessionId ? draftKey : composerDraftKey(projectName, returnedSessionId);
+        store.getState().acceptComposerDraft(draftKey, submitted, target);
+      }
       if (!sessionId) {
         const newSession = buildOptimisticNewSession(
           projectName,

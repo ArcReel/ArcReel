@@ -107,6 +107,7 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
+  acceptComposerDraft: (key: string, submitted: string, target: string) => void;
   setComposerReference: (key: string, reference: DraftRef | null | "dismissed") => void;
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
@@ -327,6 +328,21 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (!text) delete next[key];
       else if (text.trim() || !drafts[key]?.text.trim()) next[key] = { ...drafts[key], text };
       else next[key] = { text };
+      set({ composerDrafts: next });
+    },
+    acceptComposerDraft: (key, submitted, target) => {
+      const drafts = get().composerDrafts;
+      const draft = drafts[key];
+      if (!draft) return;
+      const sent = submitted.trimEnd();
+      // 预填会去掉末尾空白再换行追加。被替换的草稿不属于本次发送。
+      if (sent && draft.text !== submitted && !draft.text.startsWith(`${sent}\n`)) return;
+      const text = draft.text.slice(sent.length).trimStart();
+      const next = { ...drafts };
+      delete next[key];
+      // 目标已有独立草稿时，保留两份各自的引用。
+      const destination = drafts[target] ? key : target;
+      if (text) next[destination] = { ...draft, text };
       set({ composerDrafts: next });
     },
     setComposerReference: (key, reference) => {
