@@ -112,10 +112,10 @@ flowchart TB
 
 `lib/generation/` 负责持久化生成任务并调度执行。生成 Worker 按供应商分别限制图像、视频和音频并发。文本任务共享进程级额度，最多同时执行 16 条，每轮最多认领 4 条，其余任务保持排队并可取消。任务行在执行时记录实际解析的文本供应商。本地渲染独占一条串行车道。任务进入终态后会驱动项目状态同步更新。
 
-Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。两端共用请求结构。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
+Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
 
 - 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。分镜图批量可传 `storyboard_method: "grid"` 生成联合图，审阅后再切分。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
-- 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
+- 导出补片（`export`）用 `action: video` 和 `timeline_id` 估算。按片段列出 `gaps`，按镜头合并 `targets`。Web 提交还须传所读的 `revision` 和已确认的 `unit_ids`，只补仍缺视频的选中镜头。MCP 两项可选，省略时按最新修订和全部缺片镜头处理。
 
 工作台通过 `GET /grids?review_episode=1` 查询第 1 集待审阅的联合图。该列表与批量估算共用产物清单，只包含已完成、尚未切分且仍可用的图片。省略参数时返回全部记录。
 
@@ -178,13 +178,13 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 视频和配音在生成或导入时按内容版本记录轨道与时长。时间线详情的 `clips` 以秒表示时间，`trim.basis_version` 仅记录剪入时的版本。换版不会改变入出点。片段状态 `video_short` 表示视频过短，`unit_deleted` 表示镜头已删除，`range_unknown` 表示旧片段的区间无法确认。
 
-项目内的 `GET /edit-timelines/{id}/preview-media` 可传 `revision` 指定修订，默认读取最新版。`schedule` 使用整数微秒。按 `clip_id` 区分同一镜头的不同用法，按 `content_version_id` 复用画面。预览、成片与剪映草稿共用 `place_timeline` 排好的画面、定格、转场、旁白、字幕和配乐。成片将各处绝对边界映射到输出帧。
+项目内的 `GET /edit-timelines/{id}/preview-media` 可传 `revision` 指定修订，默认读取最新版。`schedule` 使用整数微秒。按 `clip_id` 区分同一镜头的不同用法，按 `content_version_id` 复用画面。预览、预演、成片与剪映草稿共用 `place_timeline` 排好的画面、定格、转场、旁白、字幕和配乐。预演和成片将各处绝对边界映射到输出帧。
 
 项目内的 `GET /edit-timelines/{id}` 和 `get_timeline(view="detail")` 支持用 `revision` 读取历史快照。编辑时，`POST /edit-timelines/{id}/edit` 和 `edit_timeline` 共用 `base_revision`、`summary`、`operations`。恢复旧版时，`POST /edit-timelines/{id}/restore` 和 `restore_timeline_revision` 同时提交当前稿的 `base_revision` 和目标 `revision`。
 
 服务在该时间线的写锁内核对基线。即使改动的是不同片段，基线过期也会整批拒绝。Web 返回 409，`diagnostic` 提供 `revision_conflict`、`latest_revision` 和最新的 `summary`。Web 保留草稿供作者核对，Agent 重读后重新规划。每条时间线保留最近 200 版，另保留迁入的历史、恢复过的来源版本和排队或执行中的渲染任务引用的修订。
 
-`lib/final_cut/` 基于随包分发的 FFmpeg 渲染成片，`lib/jianying_draft/` 则负责构建可继续编辑的剪映草稿。渲染与导出均在本地车道中执行，产物时效取决于所用时间线修订与素材版本。参见 [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) 与[剪映草稿导出](../guide/jianying-export.md)。
+时间线下的 `POST storyboards/{kind}?revision=N` 导出图片包（`images`）、分镜表（`pdf`）或预演（`animatic`）。预演和成片共用 `lib/final_cut/` 的 FFmpeg 管线。五种导出共用本地渲染队列。参见 [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) 与[剪映草稿导出](../guide/jianying-export.md)。
 
 Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素材版本。视频联系表和机器检测信号供审阅参考。
 

@@ -112,10 +112,10 @@ Projects reference material identities. Material storage holds the bytes, and ea
 
 `lib/generation/` persists and schedules tasks. The generation worker limits image, video, and audio concurrency per provider. Text tasks share a process-wide limit of 16 in flight. The worker claims up to four text tasks per cycle, leaving the rest queued and cancellable. Each text task records the provider selected at execution time. Local rendering has a dedicated serial lane. Project state updates when a task reaches a terminal state.
 
-Web uses the project endpoints `POST generation/estimate` and `POST generation/submit`. The corresponding MCP tools are `estimate_generation` and `submit_generation`. Both accept the same request. Set `action` to `asset`, `storyboard`, or `video` and choose a `scope`.
+Web uses the project endpoints `POST generation/estimate` and `POST generation/submit`. The corresponding MCP tools are `estimate_generation` and `submit_generation`. Set `action` to `asset`, `storyboard`, or `video` and choose a `scope`.
 
 - For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`. A storyboard `batch` can pass `storyboard_method: "grid"` to generate composite grids that are split after review. An asset `batch` without named targets covers the whole project; pass `asset_type` to cover only that category.
-- For `export`, pass `action: video` and a `timeline_id`. The server lists `gaps` per clip and counts each shot once for estimation and submission.
+- Estimate an `export` with `action: video` and `timeline_id`. Each clip has its own gap, with one entry per shot in `targets`. Web submission also requires the reviewed `revision` and selected `unit_ids`. Only selected shots still missing video qualify. MCP defaults these fields to the latest revision and all missing shots.
 
 The workbench requests `GET /grids?review_episode=1` to list composites awaiting review in episode 1. This list and the batch estimate use the same artifact manifest. Only completed, unsplit composites that are still usable appear in the list. Omit the parameter for all records.
 
@@ -178,13 +178,13 @@ Each episode can have multiple named timelines. In 1.0, edits require the latest
 
 ArcReel records track information and durations per content version when generating or importing video and narration. The timeline detail uses seconds in `clips`. The original `trim.basis_version` records the version used when cutting. Switching versions preserves both endpoints. Clip status `video_short` marks insufficient footage, `unit_deleted` a deleted shot, and `range_unknown` an unverified legacy range.
 
-Within a project, `GET /edit-timelines/{id}/preview-media` accepts an optional `revision` and defaults to the latest revision. The `schedule` uses integer microseconds. Use `clip_id` to distinguish repeated shots and `content_version_id` to reuse visuals. Preview, final video, and Jianying draft share the pictures, holds, transitions, narration, subtitles, and music placed by `place_timeline`. The final video maps absolute boundaries to output frames.
+Within a project, `GET /edit-timelines/{id}/preview-media` accepts an optional `revision` and defaults to the latest revision. The `schedule` uses integer microseconds. Use `clip_id` to distinguish repeated shots and `content_version_id` to reuse visuals. Preview, animatic, final video, and Jianying draft share the pictures, holds, transitions, narration, subtitles, and music placed by `place_timeline`. Both MP4 formats map absolute boundaries to output frames.
 
 Within a project, `GET /edit-timelines/{id}` and `get_timeline(view="detail")` accept `revision` to read a historical snapshot. Both `POST /edit-timelines/{id}/edit` and `edit_timeline` accept `base_revision`, `summary`, and `operations`. To restore a snapshot, send the current cut’s `base_revision` and the target `revision` to `POST /edit-timelines/{id}/restore` or `restore_timeline_revision`.
 
 The service checks the base revision under a lock for that timeline. A stale base rejects the entire batch even if the edits affect different clips. HTTP returns 409 with `revision_conflict`, `latest_revision`, and the latest `summary` in `diagnostic`. The web app keeps the draft for review. The Agent reads the latest cut and plans the edits again. Each timeline keeps its latest 200 revisions, plus imported history, revisions used as restore sources, and revisions referenced by queued or running renders.
 
-`lib/final_cut/` renders final videos with the bundled FFmpeg. `lib/jianying_draft/` builds editable Jianying drafts. Both run in the local rendering lane, and artifact currency depends on the timeline revision and material versions used. See [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) and [Jianying Draft Export](../guide/jianying-export.md).
+Under each timeline, `POST storyboards/{kind}?revision=N` exports images (`images`), a storyboard (`pdf`), or an animatic (`animatic`). Both MP4 formats use FFmpeg in `lib/final_cut/`. All five exports share the local render queue. See [ADR 0008](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0008-shared-playback-schedule.md) and [Jianying Draft Export](../guide/jianying-export.md).
 
 The Agent can use `inspect_images` and `inspect_video_units` to review selected material versions. Video contact sheets and machine-detected signals support review.
 
