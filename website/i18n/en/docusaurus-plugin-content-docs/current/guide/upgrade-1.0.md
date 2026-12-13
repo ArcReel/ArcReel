@@ -62,12 +62,25 @@ Startup, ZIP import, and restoration of a deleted project use the same upgrade r
 
 - **Formal scripts** keep your manual edits. An old plan never overwrites a script. If an episode only has a plan, it keeps its source text and no script is generated.
 - The upgrade keeps each episode’s existing source and rebuilds a missing one only from a verified original passage. Check the upgrade report for copies of ambiguous or conflicting files and for episodes whose source could not be recovered.
-- If you replaced a book after splitting it, the upgrade uses a verified snapshot to resume splitting and keeps the replacement separately. If it cannot verify the boundary, the file is for reference only. Check the backup in the report and import the remaining text as a new file. Books whose names conflict with episode sources are renamed without changing their order.
+- If you replaced a book after splitting it, the upgrade uses a verified snapshot to resume splitting and keeps the replacement separately. Books whose names conflict with episode sources are renamed without changing their order. If the report flags an unverified split position, [check the remaining text](#recover-split) first.
 - In an ad, a nonempty brief becomes the sole episode’s source. If it differs from an existing source, the report gives the location of the preserved original. The upgrade never infers a missing brief from voiceover copy. Product photos and formal scripts are retained.
 - Existing **shot numbers** and the highest number issued are preserved. Reference-video shots keep IDs such as `E1U4`. Timelines, media, and version history carry over. When moving to a new machine, choose a full archive to include past versions.
 - The upgrade converts image and video prompts to **plain text** using the previous formatting. Edit visuals and motion in the prompt and character speech in the dialogue list. Preview and generation add the lines automatically. Narration uses the original passage, and ads use the voiceover copy. Reference videos still take speech and asset references from the unit text. If an old prompt conflicts with an edited dialogue list, the upgrade keeps the list and reports where to find a copy of the original.
 
 The upgrade report lists discarded unconfirmed drafts under “Changed”. Review the report before confirming a ZIP import. After import, use the relative paths shown in the report to find the preserved originals in the imported project directory. Canceling leaves the original ZIP intact. If an upgrade stops midway, keep the project directory, follow [Project Schema Migrations](../ops/deployment.md#project-schema-migrations), and restart the service. The project moves to `v23` only after every conversion succeeds.
+
+#### Recover an unverified split position {#recover-split}
+
+Suppose file A comes before B. Pause splitting. Compare the existing episode sources with the preserved copy listed in the report or a pre-upgrade backup. Identify the part of A still to split. **Do not append it as a new file.** That would put B first.
+
+- **A exists and Split book shows B or Reached end of book.** A is for reference only. In **Script → Split book**, select **New blank episode**. Open the new episode in the episode list. In **Episode source**, paste one episode’s worth of text, check the source type and save. Repeat in order for the rest of A before returning to **Split book** to process B.
+- **A was missing at upgrade and Studio cannot read the source.** Ask the administrator to inspect `split_position` in the project’s `project.json` without editing it. Follow these steps only if there is text left to split, `offset` is `0`, `source_file` points to the missing `.txt` file (for example, `source/a.txt`), and `source/raw/` has no file of the same name.
+
+  1. Save only the verified remainder of A as a UTF-8 file with the same name (`a.txt` here). Splitting starts at position 0, so uploading the entire backup would repeat earlier episodes.
+  2. In **Split book → Import book**, select the source type and use **Choose file** to upload the file. Do not paste the text or rename the file.
+  3. Refresh and check that you see `source/a.txt · 0` and the expected text. Click the end of the episode and select **Create episode up to cursor**. Finish A before checking and splitting B.
+
+If the missing file was fully split, do not upload an empty file. Stop splitting if the recovery conditions are not met, you cannot verify the remainder or the text after refresh differs. Keep the current project and ask the administrator to restore a separate copy from a complete backup. Check the episodes and their sources before resuming. Do not edit `project.json`.
 
 ## 2. Automatic Database and Config Migration {#database-migration}
 

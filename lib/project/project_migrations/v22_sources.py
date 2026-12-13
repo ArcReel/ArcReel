@@ -200,7 +200,7 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
         path = paths[rel]
         live = _read(path)
         if basis is None or end > len(basis):
-            # 无法定位边界的文件整份只供参考，用户核对副本后可另行导入余段。
+            # 无法定位边界时，现存文件只供参考。缺件保留在原位，恢复后从头读取。
             cursor = (index, len(live or ""))
             missing.append((None, upgrade.root / rel))
             if path.is_file():

@@ -366,7 +366,7 @@ export function EpisodeSourceView(props: SourceProps) {
   );
 }
 
-export function WholeBook({ empty = false }: { empty?: boolean }) {
+export function WholeBook() {
   const { t } = useTranslation("dashboard");
   const {
     location: { project },
@@ -422,12 +422,16 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
     }
   }
 
-  function split(mode: "manual" | "assisted") {
-    if (!book) return;
+  function canAddEpisode() {
     if (EPISODE_PLANNING_SLOTS.some((slot) => isResourceBusy("text_episode_plan", project, slot))) {
       setMessage(t("episode_planning_busy"));
-      return;
+      return false;
     }
+    return !draft;
+  }
+
+  function split(mode: "manual" | "assisted") {
+    if (!book || !canAddEpisode()) return;
     void run(async () => {
       if (mode === "manual") {
         await episodesApi.cutEpisode(project, book.revision, Array.from(book.text.slice(0, end)).length);
@@ -467,19 +471,18 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
           {message}
         </p>
       )}
-      {empty && (
-        <Button
-          variant="outline"
-          disabled={!!draft}
-          onClick={() =>
-            void run(async () => {
-              await episodesApi.createEpisode(project, {});
-            })
-          }
-        >
-          {t("source_new")}
-        </Button>
-      )}
+      <Button
+        variant="outline"
+        disabled={!!draft || planningBusy}
+        onClick={() => {
+          if (!canAddEpisode()) return;
+          void run(async () => {
+            await episodesApi.createEpisode(project, {});
+          });
+        }}
+      >
+        {t("source_new")}
+      </Button>
       {book ? (
         <>
           <label className="grid gap-2 text-sm wrap-anywhere">
