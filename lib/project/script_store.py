@@ -502,19 +502,15 @@ class ProjectScriptStore(ProjectStore):
             script, _migrated = self._read_script_unlocked(project_name, norm)
             yield project, script
 
-    def complete_writing_locked(
-        self, project_name: str, filename: str, script: dict, *, position: int, digest: str
-    ) -> None:
+    def complete_writing_locked(self, project_name: str, filename: str, script: dict, completed: dict) -> None:
         """调用者持脚本锁和项目锁。撤销读取前一版快照，须与正式稿同步收尾，不增加修订。"""
         root = self.get_project_path(project_name)
         path = Path(self._safe_subpath(root / "scripts", filename))
         store = RevisionStore(root, "script", str(script["episode"]))
         with store.locked_latest_path(script_revision(script)) as snapshot_path:
             snapshot = load_json(snapshot_path)
-            checkpoint = script["metadata"]["writing"]
-            if snapshot["metadata"]["writing"] != checkpoint:
+            if snapshot["metadata"]["writing"] != script["metadata"]["writing"]:
                 raise HistoryConflict
-            completed = {**checkpoint, "position": position, "completed_source_digest": digest}
             snapshot["metadata"]["writing"] = completed
             script = {**script, "metadata": {**script["metadata"], "writing": completed}}
             with formal_write_transaction(path, snapshot_path):

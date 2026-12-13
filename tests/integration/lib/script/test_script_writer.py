@@ -116,8 +116,8 @@ async def test_writing_rechecks_non_anchor_excerpts_before_each_batch(stage, fie
             assert read()["segments"][-1]["novel_text"] == tail
 
 
-@pytest.mark.parametrize("remove_first", [False, True])
-async def test_manual_completion_survives_append_and_undo(tmp_path, remove_first, monkeypatch):
+@pytest.mark.parametrize("case", ["interrupted", "remove_first", "already_complete"])
+async def test_manual_completion_survives_append_and_undo(tmp_path, case, monkeypatch):
     from server.services.episodes.writing import execute_writing
     from server.services.runtime import ProjectScope, Services
     from tests.fakes import FakeTextGenerator, use_text_generator
@@ -125,12 +125,14 @@ async def test_manual_completion_survives_append_and_undo(tmp_path, remove_first
     generator = FakeTextGenerator()
     use_text_generator(monkeypatch, generator.create)
     pm, read, edit = _book(tmp_path)
-    create_episode(pm, "book", source_text="甲乙丙丁")
+    create_episode(pm, "book", source_text="甲乙" if case == "already_complete" else "甲乙丙丁")
     source = read_episode_source(pm, "book", 1)
     await ScriptWriter(pm, "book", source, "first", None).feed(_shot("甲") + _shot("乙"))
+    if case == "already_complete":
+        source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲乙丙丁"))
     first, last = read()["segments"]
     edit(op="update", id=last["segment_id"], fields={"novel_text": "乙丙丁", "video_prompt": "手改"})
-    if remove_first:
+    if case == "remove_first":
         edit(op="remove", id=first["segment_id"])
     before = read()
     for task_id in ("finish", "again"):
@@ -141,10 +143,15 @@ async def test_manual_completion_survives_append_and_undo(tmp_path, remove_first
         }
         result = await execute_writing(task, ProjectScope("book", pm.data_root), Services.defaults(pm))
         assert result.problem is None
+        if case == "already_complete":
+            assert result.value == {"written_ids": [], "generation_id": task_id}
         assert not generator.requests
         assert script_revision(read()) == script_revision(before)
         assert read()["segments"] == before["segments"]
 
+    if case == "already_complete":
+        edit(op="remove", id=last["segment_id"])
+        before = read()
     source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲乙丙丁戊"))
     for task_id in ("append", "after-undo"):
         writer = ScriptWriter(ProjectManager(tmp_path), "book", source, task_id, None)

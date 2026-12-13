@@ -147,14 +147,17 @@ class ScriptWriter:
                 ):
                     raise WritingStopped("writing_conflict")
                 checkpoint = self.basis.checkpoint
-                if checkpoint and not checkpoint.get("completed_source_digest"):
-                    self.pm.complete_writing_locked(
-                        self.name,
-                        self.file,
-                        script,
-                        position=len(source.text),
-                        digest=canonical_json_digest(source.text),
-                    )
+                # 上次已完稿后，作者也可能手动补齐了新追加的整段原文。
+                if checkpoint and (
+                    not checkpoint.get("completed_source_digest") or checkpoint["source_revision"] != source.revision
+                ):
+                    completed = {
+                        **checkpoint,
+                        "source_revision": source.revision,
+                        "position": len(source.text),
+                        "completed_source_digest": canonical_json_digest(source.text),
+                    }
+                    self.pm.complete_writing_locked(self.name, self.file, script, completed)
         except (FileNotFoundError, HistoryConflict, KeyError) as exc:
             raise WritingStopped("writing_conflict") from exc
 
