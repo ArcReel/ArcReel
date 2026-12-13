@@ -303,16 +303,21 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
     enqueue.assert_not_awaited()
 
 
-def _select_remote_and_evict(root: Path, unit_id: str) -> None:
+def _select_remote_and_evict(root: Path, unit_id: str, *, seconds: float | None = None) -> None:
     from lib.artifacts.sqlite_history import SQLiteHistory
     from lib.material.storage import ObjectLocator
     from lib.project.resource_paths import resource_relative_path
-    from tests.factories import add_typed_video_version
+    from tests.factories import add_typed_video_version, make_test_video
 
     history = SQLiteHistory(root)
     if not history.is_enabled():
         history.create({})
-    add_typed_video_version(root, "videos", unit_id)
+    if seconds is None:
+        add_typed_video_version(root, "videos", unit_id)
+    else:
+        source = root / "sample.mp4"
+        make_test_video(source, duration_sec=seconds)
+        add_typed_video_version(root, "videos", unit_id, content=source.read_bytes())
     records = history.resources([("videos", unit_id)])
     record = records["videos"][unit_id]["versions"][-1]
     record["storage"] = ObjectLocator(1, "bucket", "video.mp4").to_record()
@@ -321,25 +326,33 @@ def _select_remote_and_evict(root: Path, unit_id: str) -> None:
     (root / resource_relative_path("videos", unit_id)).unlink()
 
 
-@pytest.mark.parametrize("phase", ["sources", "enqueue", "remote"])
+@pytest.mark.parametrize("phase", ["sources", "enqueue", "remote", "mixed_wait"])
 async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, phase):
     from lib.edit_timeline import service
     from lib.edit_timeline.operations import DeleteClip
     from lib.project.project_manager import ProjectManager
 
+    ids = ["E1S01"]
+    if phase == "mixed_wait":
+        ids.append("E1S02")
+        fake_ctx.pm.script_payload["segments"].append({"segment_id": "E1S02", "duration_seconds": 4})
+        await fake_ctx.queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    else:
+        fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
     fake_ctx.pm.mirror_to_disk()
     fake_ctx.pm = ProjectManager(fake_ctx.data_root)
-    fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
     timelines = EditTimelineService(fake_ctx.pm)
     author = RevisionAuthor(kind="creator", user_id="default")
     view = await timelines.create_from_script("demo", episode=1, name="初剪", author=author)
     owner, method = (service, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
     original = getattr(owner, method)
     project_path = fake_ctx.project_path
+    if phase == "mixed_wait":
+        await run_sync_transaction(_select_remote_and_evict, project_path, "E1S02", seconds=7)
 
     async def resolve_gap(*args, **kwargs):
         monkeypatch.setattr(owner, method, original)
-        if phase == "remote":
+        if phase in {"remote", "mixed_wait"}:
             await run_sync_transaction(_select_remote_and_evict, project_path, "E1S01")
             return await original(*args, **kwargs)
         await timelines.edit(
@@ -356,10 +369,16 @@ async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, pha
     outcome = await run_declared_tool(
         "submit_generation",
         fake_ctx,
-        {"scope": "export", "action": "video", "timeline_id": view.timeline.id, "revision": 1, "unit_ids": ["E1S01"]},
+        {"scope": "export", "action": "video", "timeline_id": view.timeline.id, "revision": 1, "unit_ids": ids},
     )
     assert (await fake_ctx.queue.list_tasks(project_name="demo"))["items"] == []
-    if phase == "remote":
+    if phase == "mixed_wait":
+        result = outcome.value["generation_result"]
+        assert result.requested == []
+        assert sorted((s.unit_id, s.reason) for s in result.skipped) == [(key, "no_longer_missing") for key in ids]
+        batch = await fake_ctx.queue.get_generation_batch(project_name="demo", batch_id=outcome.value["batch_id"])
+        assert batch.generation_result == result
+    elif phase == "remote":
         assert outcome.problem is None
         assert outcome.value.counts.failed == 0
         assert outcome.value.done
@@ -382,12 +401,15 @@ _EXPORT_UNITS = ("E1S01", "E1S02", "E1S03")
     confirmed=st.lists(st.sampled_from(_EXPORT_UNITS), min_size=1, max_size=4),
     remote=st.sampled_from(_EXPORT_UNITS),
     stale=st.booleans(),
+    seconds=st.sampled_from([7, 0.45, None]),
 )
-@example(confirmed=["E1S01", "E1S02", "E1S02"], remote="E1S01", stale=False)
-@example(confirmed=["E1S01"], remote="E1S01", stale=False)
-@example(confirmed=["E1S02"], remote="E1S01", stale=True)
+@example(confirmed=["E1S01", "E1S02", "E1S02"], remote="E1S01", stale=False, seconds=7)
+@example(confirmed=["E1S01"], remote="E1S01", stale=False, seconds=7)
+@example(confirmed=["E1S01", "E1S01"], remote="E1S01", stale=False, seconds=0.45)
+@example(confirmed=["E1S01", "E1S02"], remote="E1S01", stale=False, seconds=None)
+@example(confirmed=["E1S02"], remote="E1S01", stale=True, seconds=7)
 async def test_export_queues_only_confirmed_missing_videos_at_the_current_revision(
-    example_database, confirmed, remote, stale
+    example_database, confirmed, remote, stale, seconds
 ):
     from lib.edit_timeline.operations import SetHold
     from tests.integration.server.services.tasks.generation_tasks_support import (
@@ -424,7 +446,7 @@ async def test_export_queues_only_confirmed_missing_videos_at_the_current_revisi
                     operations=[SetHold(op="set_hold", clip="c1", hold=1)],
                     author=author,
                 )
-            _select_remote_and_evict(path, remote)
+            _select_remote_and_evict(path, remote, seconds=seconds)
             outcome = await run_declared_tool(
                 "submit_generation",
                 ctx,
@@ -444,4 +466,16 @@ async def test_export_queues_only_confirmed_missing_videos_at_the_current_revisi
                 assert outcome.problem.code == "edit_timeline_revision_conflict"
             else:
                 assert outcome.problem is None
-                assert sorted(m.unit_id for m in outcome.value.members) == expected
+                batch = outcome.value
+                receipts = [(key, "submitted") for key in expected]
+                if seconds != 7 and remote in confirmed:
+                    receipts.append((remote, "blocked"))
+                    member = next(m for m in batch.members if m.unit_id == remote)
+                    assert member.problem.params["clip_status"] == ("video_short" if seconds else "video_unreadable")
+                assert sorted((m.unit_id, m.receipt) for m in batch.members) == sorted(receipts)
+                resolved = [(remote, "no_longer_missing")] if seconds == 7 and remote in confirmed else []
+                assert [(s.unit_id, s.reason) for s in batch.skipped] == resolved
+                if not expected:
+                    assert batch.done
+                    assert batch.generation_result.requested == ([remote] if seconds != 7 else [])
+                    assert batch.generation_result.skipped == batch.skipped

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline.errors import EditTimelineError, edit_timeline_message
+from lib.edit_timeline.readout import EditTimelineReadout
 from lib.edit_timeline.service import EditTimelineService
 from lib.edit_timeline.sources import selected_snapshot
 from lib.edit_timeline.store import EditTimelineStore
@@ -22,6 +23,7 @@ from lib.generation.generation_result import (
     GenerationAction,
     GenerationBatchResult,
     GenerationProblem,
+    GenerationProblemCode,
     GenerationResultBuilder,
     GenerationSelectionMode,
     artifact_is_reusable,
@@ -433,6 +435,28 @@ def _missing_video_guard(
         yield
 
 
+def _export_preflight(view: EditTimelineReadout, excluded: set[str]) -> GenerationBatchResult:
+    """只回执剪法内已确认、但不再是补片目标的镜头。任一片段仍有缺口就不能报已补齐。"""
+    builder = GenerationResultBuilder("generate_videos", GenerationSelectionMode.EXPLICIT)
+    issues = {clip.unit_id: clip.status for clip in view.clips if clip.status != "ready"}
+    for unit_id in dict.fromkeys(clip.unit_id for clip in view.clips if clip.unit_id in excluded):
+        if status := issues.get(unit_id):
+            builder.block(
+                unit_id,
+                problem=GenerationProblem(
+                    code=GenerationProblemCode.UNIT_NOT_FOUND
+                    if status == "unit_deleted"
+                    else GenerationProblemCode.UNIT_INPUT_UNUSABLE,
+                    detail="当前片段无法通过补片修复，请检查镜头、视频和入出点。",
+                    action=GenerationAction.FIX_INPUT,
+                    params={"clip_status": status},
+                ),
+            )
+        else:
+            builder.skip_unit(unit_id, reason="no_longer_missing")
+    return builder.build()
+
+
 async def _videos(
     args: GenerationRequest,
     scope: ProjectScope,
@@ -445,6 +469,7 @@ async def _videos(
     ids = args.unit_ids
     gaps: list[dict[str, Any]] = []
     view = None
+    preflight = None
     if args.timeline_id:
         view = await EditTimelineService(services.projects).read(scope.project_name, args.timeline_id)
         if args.revision is not None and args.revision != view.revision:
@@ -464,9 +489,11 @@ async def _videos(
                 if row["reason"] == "video_missing" and (selected is None or row["unit_id"] in selected)
             )
         )
+        if not preview and selected and (excluded := selected.difference(ids)):
+            preflight = _export_preflight(view, excluded)
         if not ids:
             if not preview:
-                return await _empty_batch(scope, caller, services)
+                return await _empty_batch(scope, caller, services, preflight)
             return ToolOutcome(
                 value={
                     "gaps": gaps,
@@ -503,7 +530,7 @@ async def _videos(
                 frozenset(ids),
             )
         outcome = await submit_video_generation(
-            ToolRequest(request), scope, caller, services, commit_guard=commit_guard
+            ToolRequest(request), scope, caller, services, commit_guard=commit_guard, preflight=preflight
         )
         if isinstance(outcome.value, dict) and "generation_result" in outcome.value:
             # 等待器已提交过这一批，即使整批复用也保留原批次和终态。

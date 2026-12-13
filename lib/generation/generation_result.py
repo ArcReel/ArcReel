@@ -830,11 +830,12 @@ class GenerationResultBuilder:
         self,
         unit_id: str,
         *,
+        reason: Literal["no_longer_missing"] | None = None,
         artifact_key: ArtifactKey | None = None,
         artifact_path: str | None = None,
         artifact_status: ArtifactStatus | None = None,
     ) -> None:
-        """Record a unit that was left untouched because its artifact is reusable."""
+        """Record a reusable artifact or a gap that closed before enqueue."""
 
         if unit_id in self._seen:
             raise ValueError(f"unit {unit_id} already recorded")
@@ -842,6 +843,7 @@ class GenerationResultBuilder:
         self._skipped.append(
             GenerationSkippedItem(
                 unit_id=unit_id,
+                reason=reason,
                 artifact_key=_encode_key(artifact_key),
                 artifact_path=artifact_path,
                 artifact_status=artifact_status,
@@ -1021,6 +1023,9 @@ def record_batch_outcomes(
     not_queued_ids = {unit_id_of(br.resource_id) if unit_id_of else br.resource_id for br in failures if not br.task_id}
     for br in failures:
         unit_id = unit_id_of(br.resource_id) if unit_id_of else br.resource_id
+        if br.status == "skipped":
+            builder.skip_unit(unit_id, reason="no_longer_missing")
+            continue
         state = _state(unit_id)
         if not br.task_id:
             task_state = GenerationTaskState.NOT_QUEUED
@@ -1124,8 +1129,11 @@ def render_generation_result(
         f"{operation_label}：成功 {len(result.succeeded)} 件、"
         f"失败 {len(result.failed)} 件、受阻 {len(result.blocked)} 件"
     )
-    if result.skipped:
-        header += f"、复用 {len(result.skipped)} 件"
+    resolved = sum(entry.reason == "no_longer_missing" for entry in result.skipped)
+    if reused := len(result.skipped) - resolved:
+        header += f"、复用 {reused} 件"
+    if resolved:
+        header += f"、跳过 {resolved} 件"
     lines = [header, *log]
     for item in result.items:
         mark = _STATE_MARKS[item.state]
@@ -1148,6 +1156,9 @@ def render_generation_result(
             line += f"\n    ⚠️ {translate(warning.key, **warning.params)}"
         lines.append(line)
     for entry in result.skipped:
+        if entry.reason == "no_longer_missing":
+            lines.append(f"  ↺ {entry.unit_id}: 已跳过，镜头已有视频或已移除。请核对片段。")
+            continue
         label = _ARTIFACT_STATUS_LABELS.get(entry.artifact_status, "") if entry.artifact_status is not None else ""
         suffix = f"（{label}）" if label else ""
         lines.append(f"  ↺ {entry.unit_id}: 复用现有产物{suffix}")
