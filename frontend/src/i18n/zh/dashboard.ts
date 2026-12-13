@@ -4354,6 +4354,7 @@ export default {
   'edit_bgm_item': 'BGM {{name}}（{{clip}}）',
   'edit_clip_status_ready': '可用',
   'edit_clip_status_video_missing': '缺视频',
+  'edit_clip_status_outside_timeline': '镜头不在当前剪法中',
   'edit_clip_status_unit_deleted': '镜头已删除',
   'edit_clip_status_video_short': '视频不足',
   'edit_clip_status_range_unknown': '原占时未知',

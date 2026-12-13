@@ -398,7 +398,7 @@ _EXPORT_UNITS = ("E1S01", "E1S02", "E1S03")
 @pytest.mark.invariant
 @io_property_settings()
 @given(
-    confirmed=st.lists(st.sampled_from(_EXPORT_UNITS), min_size=1, max_size=4),
+    confirmed=st.lists(st.sampled_from((*_EXPORT_UNITS, "E1S99")), min_size=1, max_size=4),
     remote=st.sampled_from(_EXPORT_UNITS),
     stale=st.booleans(),
     seconds=st.sampled_from([7, 0.45, None]),
@@ -408,6 +408,8 @@ _EXPORT_UNITS = ("E1S01", "E1S02", "E1S03")
 @example(confirmed=["E1S01", "E1S01"], remote="E1S01", stale=False, seconds=0.45)
 @example(confirmed=["E1S01", "E1S02"], remote="E1S01", stale=False, seconds=None)
 @example(confirmed=["E1S02"], remote="E1S01", stale=True, seconds=7)
+@example(confirmed=["E1S99", "E1S99"], remote="E1S01", stale=False, seconds=7)
+@example(confirmed=["E1S99", "E1S02", "E1S98", "E1S01"], remote="E1S01", stale=False, seconds=7)
 async def test_export_queues_only_confirmed_missing_videos_at_the_current_revision(
     example_database, confirmed, remote, stale, seconds
 ):
@@ -459,7 +461,8 @@ async def test_export_queues_only_confirmed_missing_videos_at_the_current_revisi
                 },
             )
             tasks = (await queue.list_tasks(project_name="demo"))["items"]
-            expected = [] if stale else sorted(set(confirmed) - {remote})
+            outside = sorted(set(confirmed).difference(_EXPORT_UNITS))
+            expected = [] if stale else sorted(set(confirmed).intersection(_EXPORT_UNITS) - {remote})
             assert sorted(task["resource_id"] for task in tasks) == expected
             if stale:
                 assert outcome.problem is not None
@@ -472,10 +475,14 @@ async def test_export_queues_only_confirmed_missing_videos_at_the_current_revisi
                     receipts.append((remote, "blocked"))
                     member = next(m for m in batch.members if m.unit_id == remote)
                     assert member.problem.params["clip_status"] == ("video_short" if seconds else "video_unreadable")
+                receipts.extend((key, "blocked") for key in outside)
+                assert [
+                    m.unit_id for m in batch.members if m.problem and m.problem.code == "generation_unit_not_found"
+                ] == outside
                 assert sorted((m.unit_id, m.receipt) for m in batch.members) == sorted(receipts)
                 resolved = [(remote, "no_longer_missing")] if seconds == 7 and remote in confirmed else []
                 assert [(s.unit_id, s.reason) for s in batch.skipped] == resolved
                 if not expected:
                     assert batch.done
-                    assert batch.generation_result.requested == ([remote] if seconds != 7 else [])
+                    assert batch.generation_result.requested == [key for key, _ in receipts]
                     assert batch.generation_result.skipped == batch.skipped

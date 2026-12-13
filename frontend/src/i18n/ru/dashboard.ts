@@ -4493,6 +4493,7 @@ export default {
   'edit_bgm_item': 'BGM {{name}} ({{clip}})',
   'edit_clip_status_ready': 'Готов',
   'edit_clip_status_video_missing': 'Нет видео',
+  'edit_clip_status_outside_timeline': 'Кадр отсутствует в текущем монтаже',
   'edit_clip_status_unit_deleted': 'Кадр удалён',
   'edit_clip_status_video_short': 'Видео слишком короткое',
   'edit_clip_status_range_unknown': 'Исходная длительность неизвестна',

@@ -4354,6 +4354,7 @@ export default {
   'edit_bgm_item': 'BGM {{name}} ({{clip}})',
   'edit_clip_status_ready': 'Ready',
   'edit_clip_status_video_missing': 'Video missing',
+  'edit_clip_status_outside_timeline': 'Shot is not in this cut',
   'edit_clip_status_unit_deleted': 'Shot deleted',
   'edit_clip_status_video_short': 'Video too short',
   'edit_clip_status_range_unknown': 'Original duration unknown',
