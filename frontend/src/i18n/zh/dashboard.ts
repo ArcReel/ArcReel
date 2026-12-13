@@ -4431,7 +4431,7 @@ export default {
   'edit_view_rename_confirm': '重命名',
   'edit_view_rename_failed': '重命名失败：{{message}}',
   'edit_view_delete_title': '删除剪辑时间线「{{name}}」？',
-  'edit_view_delete_description': '这条剪辑时间线的全部修订和导出文件将一起移入项目回收站。你可以在 30 天内从「项目设置 → 项目文件」的项目回收站恢复。脚本和视频素材不受影响。',
+  'edit_view_delete_description': '这条剪辑时间线的全部修订和导出文件将一起移入项目回收站，保留 30 天。期间可以从「项目设置 → 项目文件」的项目回收站恢复。脚本和视频素材不受影响。',
   'edit_view_delete_confirm': '删除',
   'edit_view_delete_failed': '删除失败：{{message}}',
   'edit_transition_dissolve': '叠化',
