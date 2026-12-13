@@ -144,6 +144,48 @@ async def test_reused_grid_keeps_the_window_that_started_the_task(batch_queue: G
         assert batch.members[0].task["origin_window_id"] == "first"
 
 
+async def test_terminal_lookup_includes_batch_reusing_the_running_task(concurrent_session_factory) -> None:
+    queue = GenerationQueue(session_factory=concurrent_session_factory)
+    first, second = [
+        await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=_snapshot("E1S01"),
+            blocked=[],
+            source="mcp",
+        )
+        for _ in range(2)
+    ]
+    task_id = (await _enqueue(queue, first, "E1S01"))["task_id"]
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=first)
+    await queue.claim_next_task("image")
+
+    async def finish_and_lookup() -> list[str]:
+        assert await queue.mark_task_succeeded(task_id, {}) == 1
+        return await queue.list_batch_ids_for_tasks([task_id])
+
+    class PauseBeforeMembership(AsyncSession):
+        async def flush(self, objects=None):
+            if any(isinstance(row, BatchTask) and row.deduped for row in self.new):
+                # 已确定复用，但成员尚未写入。让另一个连接尝试提交终态并立即查批。
+                selected.set()
+                await release.wait()
+            await super().flush(objects)
+
+    selected, release = asyncio.Event(), asyncio.Event()
+    writer = GenerationQueue(
+        session_factory=async_sessionmaker(concurrent_session_factory.kw["bind"], class_=PauseBeforeMembership)
+    )
+    async with asyncio.TaskGroup() as group:
+        reuse = group.create_task(_enqueue(writer, second, "E1S01"))
+        await asyncio.wait_for(selected.wait(), timeout=5)
+        lookup = group.create_task(finish_and_lookup())
+        await asyncio.wait({lookup}, timeout=0.25)
+        release.set()
+    assert reuse.result()["task_id"] == task_id
+    assert set(lookup.result()) == {first, second}
+
+
 async def test_fresh_batch_cleanup_waits_for_a_committing_membership(concurrent_session_factory) -> None:
     queue = GenerationQueue(session_factory=concurrent_session_factory)
     historical_batch = await queue.create_generation_batch(

@@ -258,7 +258,7 @@ class TaskRepository(BaseRepository):
             await self.session.flush()
         except IntegrityError:
             await self.session.rollback()
-            result = await self.session.execute(
+            lookup = (
                 select(Task)
                 .where(
                     *_active_dedupe_clauses(
@@ -273,7 +273,14 @@ class TaskRepository(BaseRepository):
                 .order_by(Task.queued_at.desc())
                 .limit(1)
             )
-            existing = result.scalar_one_or_none()
+            if batch_id is not None:
+                # 选中在途任务后，终态写入须等成员提交，否则终态通知查不到复用它的批次。
+                if self.session.get_bind().dialect.name == "sqlite":
+                    connection = await self.session.connection()
+                    await connection.exec_driver_sql("BEGIN IMMEDIATE")
+                else:
+                    lookup = lookup.with_for_update(read=True)
+            existing = (await self.session.execute(lookup)).scalar_one_or_none()
             if existing:
                 task_id = existing.task_id
                 deduped = True
