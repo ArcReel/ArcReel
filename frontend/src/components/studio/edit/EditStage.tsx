@@ -123,10 +123,14 @@ export function EditStageBody() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   if (session.status === "error") {
+    // 读失败时草稿仍在：照常显示，读到最新版之前不能重做
     return (
-      <div className="flex items-center gap-2 p-4">
-        <p role="alert" className="text-sm text-destructive">{t("edit_view_load_failed", { message: session.error })}</p>
-        <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
+      <div className="flex flex-col gap-2 p-4">
+        <div className="flex items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">{t("edit_view_load_failed", { message: session.error })}</p>
+          <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
+        </div>
+        {session.draft ? <DraftBanner /> : null}
       </div>
     );
   }
@@ -307,7 +311,7 @@ function DraftBanner() {
           {draft.message} {t("edit_draft_kept", { summary: draft.summary })}
           {timeline ? <span className="block text-xs text-muted-foreground">{t("edit_draft_latest", { revision: timeline.revision, summary: timeline.update_summary })}</span> : null}
         </span>
-        <Button size="sm" disabled={session.saving} onClick={() => void session.redoDraft()}>{t("edit_draft_redo")}</Button>
+        <Button size="sm" disabled={session.saving || !session.canRedo} onClick={() => void session.redoDraft()}>{t("edit_draft_redo")}</Button>
         <Button size="sm" variant="outline" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
       </div>
     );

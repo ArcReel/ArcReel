@@ -78,13 +78,13 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
-  const editable = !session.readOnly && !session.saving && !session.draft;
+  // 检查器有未保存输入时只换选中项（先询问保存或放弃），不开始拖动或快捷键编辑。
+  const editable = !session.readOnly && !session.saving && !session.draft && !session.unsavedInput;
   const duration = readout.duration;
   const zoom = manualZoom ?? fitZoom(trackWidth, duration);
   const pps = ZOOMS[zoom];
   const selected = session.selection;
 
-  const unitByClip = useMemo(() => new Map(readout.clips.map((clip) => [clip.id, clip.unit_id])), [readout.clips]);
   const missing = useMemo(() => new Map(media?.schedule.clips.map((clip) => [clip.clip_id, clip.missing_us / 1e6])), [media]);
 
   // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
@@ -300,16 +300,15 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
           <Lane label={t("edit_view_track_subtitles")} className="h-7">
             {media?.schedule.subtitles.map((item) => {
               const source = item.source_text ?? item.text;
-              const unitId = unitByClip.get(item.clip_id) ?? "";
-              const isSelected = selected?.kind === "subtitle" && selected.unitId === unitId && selected.source === source;
+              const isSelected = selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence;
               return (
                 <TrackItem
-                  key={`s-${item.clip_id}-${item.start_us}`}
+                  key={`s-${item.clip_id}-${item.sentence}`}
                   left={(item.start_us / 1e6) * pps}
                   width={(item.duration_us / 1e6) * pps}
                   selected={isSelected}
                   label={item.text}
-                  onSelect={() => session.select({ kind: "subtitle", clipId: item.clip_id, unitId, source })}
+                  onSelect={() => session.select({ kind: "subtitle", clipId: item.clip_id, index: item.sentence, source })}
                   className={item.source_text ? "border-primary bg-primary/15" : "bg-muted"}
                 >
                   {item.text}
