@@ -153,6 +153,8 @@ class ProjectJournal:
             if resolved.is_relative_to(self.root):
                 rel = resolved.relative_to(self.root).as_posix()
                 candidates[rel] = self._target(rel)
+        if not candidates:
+            return
         with self.connection() as db:
             missing = [
                 (rel, path)
