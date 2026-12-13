@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Expand, LayoutGrid, Search } from "lucide-react";
+import { Expand, LayoutGrid } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
@@ -11,8 +11,6 @@ import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { SortableHandle, SortableItem, SortableList, type SortableMove } from "@/components/shared/sortable/SortableList";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
@@ -24,14 +22,13 @@ import { ScriptStatus, StageHeader } from "../StageHeader";
 import {
   isFiltered,
   matchesShot,
-  SHOT_FILTERS,
   useEpisodeScript,
   useShotsView,
   type EpisodeScriptRead,
   type ShotFacts,
-  type ShotFilter,
 } from "./episode-shots";
 import { discardShotDraft, isDirty, saveShotDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
+import { ShotFilterControls } from "./ShotFilter";
 import { ShotGrid } from "./ShotGrid";
 import { ShotViewer } from "./ShotViewer";
 
@@ -60,7 +57,8 @@ export function ShotsStage() {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog]")) return;
+      // 弹窗、下拉与菜单里的 Esc 只关它们自己，不连带退出选择或关掉网格。
+      if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=listbox], [role=menu], [aria-expanded=true]")) return;
       if (event.key === "Escape" && (view.grid || view.selecting)) {
         event.preventDefault();
         updateView(view.selecting ? { selecting: false, picked: [] } : { grid: false });
@@ -192,8 +190,27 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
   const filtered = isFiltered(view);
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
   const scrollKey = `shots.strip:${location.episode}`;
-  const scrollRef = useStudioScrollMemory<HTMLDivElement>(visible.length ? scrollKey : null);
+  const remember = useStudioScrollMemory<HTMLDivElement>(visible.length ? scrollKey : null);
+  const container = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useCallback((element: HTMLDivElement | null) => {
+    container.current = element;
+    remember(element);
+  }, [remember]);
   const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
+  // 在网格、查看器或检查器里换镜后，胶片条把选中格滚进视野；定位与返回原处另有各自的滚动。
+  const followed = useRef(selected);
+  useEffect(() => {
+    if (followed.current === selected) return;
+    followed.current = selected;
+    const box = container.current;
+    if (!selected || !box || useStudioStore.getState().pendingShotHref) return;
+    const tile = box.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(selected)}"]`);
+    if (!tile) return;
+    const outer = box.getBoundingClientRect();
+    const inner = tile.getBoundingClientRect();
+    if (inner.left >= outer.left && inner.right <= outer.right) return;
+    box.scrollTo({ left: box.scrollLeft + inner.left - outer.left - (outer.width - inner.width) / 2 });
+  }, [selected]);
   const effective = size === "auto" ? (layout.stagePx >= 1100 ? "l" : layout.stagePx >= 700 ? "m" : "s") : size;
   const ratio = project?.aspect_ratio === "9:16" ? 9 / 16 : 16 / 9;
   // 排序只在未筛选、非选择态、读到修订时开放，鼠标与键盘一起禁用。
@@ -328,34 +345,6 @@ function StripTile({ shot, selected, sortable, thumb, buttonRef, onSelect, onKey
           <SortableHandle label={t("shots_reorder", { id: shot.id })} />
         </span>
       )}
-    </div>
-  );
-}
-
-function ShotFilterControls({ total, shown }: { total: number; shown: number }) {
-  const { t } = useTranslation("dashboard");
-  const [view, updateView] = useShotsView();
-  // 切换筛选会清空勾选：勾选期间先预告，切换时立即清空。
-  const change = (patch: Partial<typeof view>) => updateView({ ...patch, picked: [] });
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <InputGroup className="h-7 w-40">
-        <InputGroupInput data-testid="shot-filter-query" type="search" className="text-xs" value={view.query}
-          aria-label={t("shots_filter_query")} placeholder={t("shots_filter_query")}
-          onChange={(event) => change({ query: event.target.value })} />
-        <InputGroupAddon>
-          <Search aria-hidden />
-        </InputGroupAddon>
-      </InputGroup>
-      <Select<ShotFilter> value={view.filter} onValueChange={(next) => next && change({ filter: next })}
-        items={SHOT_FILTERS.map((value) => ({ value, label: t(`shots_filter_${value}`) }))}>
-        <SelectTrigger size="sm" aria-label={t("shots_filter")} className="w-auto max-w-40"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {SHOT_FILTERS.map((value) => <SelectItem key={value} value={value}>{t(`shots_filter_${value}`)}</SelectItem>)}
-        </SelectContent>
-      </Select>
-      {isFiltered(view) && <span className="text-xs text-muted-foreground tabular-nums">{t("shots_filter_count", { shown, total })}</span>}
-      {view.picked.length > 0 && <span className="text-xs text-muted-foreground">{t("shots_filter_clears", { count: view.picked.length })}</span>}
     </div>
   );
 }

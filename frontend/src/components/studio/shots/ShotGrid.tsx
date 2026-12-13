@@ -19,6 +19,7 @@ import { estimateTotalText, memberReceiptText, skipReasonText } from "@/componen
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio, useStudioProject } from "../studio-context";
 import { matchesShot, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { ShotFilterControls } from "./ShotFilter";
 
 type BatchAction = "storyboard" | "video";
 
@@ -34,10 +35,29 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const picked = new Set(view.picked);
+  // 勾选存在视图状态里，返回原处、排序或删镜后按当前剧本过滤并保持剧本顺序再交给估算。
+  const pickedIds = useMemo(() => {
+    const chosen = new Set(view.picked);
+    return read.shots.filter((shot) => chosen.has(shot.id)).map((shot) => shot.id);
+  }, [read.shots, view.picked]);
   // 参考生视频的批量生成由其文稿检查器接入，这里只提供浏览与定位。
   const batchable = project?.generation_mode !== "reference_video" && read.kind !== "video_units";
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    heading.current?.focus({ preventScroll: true });
+    const grid = section.current;
+    return () => {
+      // 焦点还在网格里时随网格一起消失：落到胶片条上的当前镜头，没有则回到打开网格的位置。
+      if (!grid?.contains(document.activeElement)) return;
+      requestAnimationFrame(() => {
+        const shot = new URLSearchParams(window.location.search).get("shot");
+        const tile = shot ? document.querySelector<HTMLElement>(`[data-testid="shot-strip-scroll"] [data-shot-id="${CSS.escape(shot)}"]`) : null;
+        (tile ?? opener)?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
 
   const toggle = (id: string) => {
     const next = new Set(picked);
@@ -48,12 +68,13 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   };
 
   return (
-    <section data-testid="shot-grid" aria-labelledby="shot-grid-title"
+    <section ref={section} data-testid="shot-grid" aria-labelledby="shot-grid-title"
       className="surface-island absolute inset-0 z-sticky flex min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <h3 id="shot-grid-title" ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold outline-none">
           {t("shots_grid_title", { count: visible.length })}
         </h3>
+        <ShotFilterControls total={read.shots.length} shown={visible.length} />
         {batchable && (view.selecting ? (
           <>
             <Button size="sm" variant="ghost" disabled={!visible.length}
@@ -119,7 +140,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           </ul>
         )}
       </div>
-      {batchable && view.selecting && <BatchBar picked={view.picked} />}
+      {batchable && view.selecting && <BatchBar picked={pickedIds} />}
     </section>
   );
 }
