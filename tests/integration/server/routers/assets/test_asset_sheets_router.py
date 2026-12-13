@@ -156,3 +156,26 @@ async def test_status_reports_every_sheet_blocked_when_the_manifest_is_unreadabl
         "character/Alice/战损": ("blocked", False),
         "character/Alice/雨夜": ("blocked", True),
     }
+
+
+async def test_blocked_batch_keeps_host_paths_out_of_member_and_terminal_receipts(
+    sheet_client: httpx2.AsyncClient, sheet_projects, monkeypatch
+) -> None:
+    from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+
+    sheet_projects.add_character(PROJECT, "Alice", "少女")
+    sheet_projects.update_project(
+        PROJECT, lambda p: p["characters"]["Alice"].update(character_sheet="characters/Alice.png")
+    )
+
+    def unreadable(*_args, **_kwargs):
+        raise PermissionError("C:/private/data/characters/Alice.png")
+
+    monkeypatch.setattr(ArtifactCurrencyResolver, "compare", unreadable)
+    response = await sheet_client.post(
+        f"/api/v1/projects/{PROJECT}/asset-sheets/batch", json={"asset_type": "character"}
+    )
+    batch = response.json()["generation_batch"]
+    assert batch["done"]
+    assert batch["members"][0]["problem"]["code"] == "generation_artifact_state_unavailable"
+    assert "C:/private" not in response.text

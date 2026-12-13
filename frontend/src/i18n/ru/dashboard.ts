@@ -1826,6 +1826,7 @@ export default {
   agent_approval_category_generic: "Подтверждение действия",
   agent_approval_estimate_loading: "Оцениваем стоимость…",
   agent_approval_estimate_unknown: "Цена неизвестна",
+  agent_approval_confirm_duration: "Перед повторной отправкой подтвердите длительность {{seconds}} с ({{cost}}).",
   agent_approval_estimate_partial: "От {{cost}}, без цены: {{count}}",
   agent_approval_estimate_nothing: "Генерировать нечего",
   agent_approval_estimate_targets: "Будет сгенерировано: {{count}}",

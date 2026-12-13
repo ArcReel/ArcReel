@@ -1781,6 +1781,7 @@ export default {
   agent_approval_category_generic: "操作审批",
   agent_approval_estimate_loading: "正在估算费用…",
   agent_approval_estimate_unknown: "价格未知",
+  agent_approval_confirm_duration: "需先确认 {{seconds}} 秒档位（{{cost}}），再提交生成",
   agent_approval_estimate_partial: "{{cost}}，另有 {{count}} 项价格未知",
   agent_approval_estimate_nothing: "无需生成",
   agent_approval_estimate_targets: "将生成 {{count}} 项",

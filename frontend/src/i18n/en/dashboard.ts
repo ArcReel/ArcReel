@@ -1781,6 +1781,7 @@ export default {
   agent_approval_category_generic: "Action approval",
   agent_approval_estimate_loading: "Estimating cost…",
   agent_approval_estimate_unknown: "Price unknown",
+  agent_approval_confirm_duration: "Confirm the {{seconds}}-second duration ({{cost}}) before resubmitting.",
   agent_approval_estimate_partial: "{{cost}} + unpriced: {{count}}",
   agent_approval_estimate_nothing: "Nothing to generate",
   agent_approval_estimate_targets: "To generate: {{count}}",

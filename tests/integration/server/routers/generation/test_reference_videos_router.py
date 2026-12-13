@@ -735,6 +735,13 @@ def test_over_limit_reference_unit_is_excluded_from_quote_and_submission(referen
     assert submitted.status_code == 200
     tasks = _list_tasks(reference_videos_client)
     assert [task["resource_id"] for task in tasks] == [second]
+    batch = asyncio.run(
+        reference_videos_client.queue.get_generation_batch(
+            project_name="demo", batch_id=submitted.json()["generation_batch"]["batch_id"], user_id="u1"
+        )
+    )
+    assert {m.unit_id: m.receipt for m in batch.members} == {first: "blocked", second: "submitted"}
+    assert submitted.json()["enqueue_failures"] == []
 
 
 def test_preview_batch_counts_units_without_a_quote_instead_of_guessing(

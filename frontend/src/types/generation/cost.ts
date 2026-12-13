@@ -48,21 +48,38 @@ export interface CostEstimateResponse {
   missing_local_calls: boolean;
 }
 
-/** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
-export interface GenerationEstimateRequest {
-  scope: "single" | "batch" | "export";
-  action: "storyboard" | "asset" | "video";
-  episode_id?: number;
-  unit_ids?: string[];
-  timeline_id?: string;
-  force?: boolean;
-  /** 只补这一类设定图；省略则覆盖全部类型。 */
-  asset_type?: "character" | "scene" | "prop" | "product";
+interface VideoConfirmation {
+  confirmed_request_duration_seconds?: number;
+  confirmed_request_durations?: Record<string, number>;
 }
+
+export const GENERATION_ASSET_TYPES = ["character", "scene", "prop", "product"] as const;
+
+type GenerationSelection =
+  | { scope: "single"; unit_ids: [string]; force?: boolean }
+  | { scope: "batch"; unit_ids: string[]; force?: boolean }
+  | { scope: "batch"; unit_ids?: never; force?: false };
+
+type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
+
+/** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
+export type GenerationEstimateRequest =
+  | (GenerationSelection & { action: "storyboard"; episode_id: number })
+  | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
+  | (GenerationSelection & { action: "asset"; episode_id?: number; asset_type?: never })
+  | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })
+  | (MissingOnly & { scope: "export"; action: "video"; timeline_id: string } & VideoConfirmation);
 
 export interface GenerationEstimate {
   targets: { unit_id: string }[];
-  skipped: { unit_id: string; reason: string }[];
+  skipped: {
+    unit_id: string;
+    reason: string;
+    /** 需要另行确认档位时附带的报价，不计入本次合计。 */
+    request_duration_seconds?: number;
+    estimated_cost?: CostBreakdown | null;
+    billing_mode?: string;
+  }[];
   estimated_cost: CostBreakdown | null;
   unpriced_count: number;
 }

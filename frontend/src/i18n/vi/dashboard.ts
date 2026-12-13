@@ -1776,6 +1776,7 @@ export default {
   agent_approval_category_generic: "Phê duyệt thao tác",
   agent_approval_estimate_loading: "Đang ước tính chi phí…",
   agent_approval_estimate_unknown: "Chưa rõ giá",
+  agent_approval_confirm_duration: "Xác nhận thời lượng {{seconds}} giây ({{cost}}) trước khi gửi lại.",
   agent_approval_estimate_partial: "Từ {{cost}}, {{count}} mục chưa rõ giá",
   agent_approval_estimate_nothing: "Không có gì cần tạo",
   agent_approval_estimate_targets: "Sẽ tạo {{count}} mục",

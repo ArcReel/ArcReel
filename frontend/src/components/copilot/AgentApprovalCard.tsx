@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useProjectsStore } from "@/stores/projects-store";
+import { GENERATION_ASSET_TYPES } from "@/types";
 import type {
   ApprovalCategory,
   ApprovalDecision,
@@ -53,11 +54,9 @@ function CategoryIcon({ category }: { category: ApprovalCategory }) {
   }
 }
 
-const ASSET_TYPES = ["character", "scene", "prop", "product"] as const;
-
 function assetFocus(unitId: string) {
   const [type, ...parts] = unitId.split("/");
-  const assetType = ASSET_TYPES.find((value) => value === type);
+  const assetType = GENERATION_ASSET_TYPES.find((value) => value === type);
   const assetId = parts.join("/");
   return assetType && assetId ? { kind: "asset" as const, asset_type: assetType, asset_id: assetId } : null;
 }
@@ -87,12 +86,11 @@ function useApprovalEstimate(request: GenerationEstimateRequest | null | undefin
   const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
   const settledRevision = useDebouncedValue(revision);
   const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const payload = request ? JSON.stringify(request) : null;
-  const key = `${project}::${revision}::${payload}`;
+  const key = `${project}::${revision}::${JSON.stringify(request)}`;
   useEffect(() => {
-    if (!project || !payload || revision !== settledRevision) return;
+    if (!project || !request || revision !== settledRevision) return;
     const controller = new AbortController();
-    API.estimateGeneration(project, JSON.parse(payload) as GenerationEstimateRequest, { signal: controller.signal })
+    API.estimateGeneration(project, request, { signal: controller.signal })
       .then((estimate) => {
         if (!controller.signal.aborted) setEntry({ key, state: { status: "ready", estimate } });
       })
@@ -101,8 +99,8 @@ function useApprovalEstimate(request: GenerationEstimateRequest | null | undefin
         if (!controller.signal.aborted) setEntry({ key, state: { status: "failed" } });
       });
     return () => controller.abort();
-  }, [key, payload, project, revision, settledRevision]);
-  if (!project || !payload) return null;
+  }, [key, request, project, revision, settledRevision]);
+  if (!project || !request) return null;
   return entry?.key === key ? entry.state : { status: "loading" };
 }
 
@@ -118,6 +116,7 @@ function GenerationScope({
   const { t } = useTranslation(["dashboard", "workflow", "assets"]);
   const estimate = state?.status === "ready" ? state.estimate : null;
   const known = estimate?.estimated_cost && Object.keys(estimate.estimated_cost).length > 0;
+  const pendingTier = estimate?.skipped.some((item) => item.request_duration_seconds);
   const price =
     state?.status === "loading"
       ? t("agent_approval_estimate_loading")
@@ -131,7 +130,7 @@ function GenerationScope({
               })
             : formatCost(estimate.estimated_cost ?? undefined)
           : estimate.targets.length === 0
-            ? t("agent_approval_estimate_nothing")
+            ? t(pendingTier ? "review_status_pending" : "agent_approval_estimate_nothing")
             : t("agent_approval_estimate_unknown");
   const units = estimate
     ? [
@@ -147,8 +146,18 @@ function GenerationScope({
       : id;
   };
   // 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底；已删除的对象只在芯片上标注。
-  const skipReasons = units.flatMap(({ id, reason }) => {
-    if (!reason || reason.endsWith("_not_found")) return [];
+  const skipReasons = (estimate?.skipped ?? []).flatMap((item) => {
+    const { unit_id: id, reason } = item;
+    if (reason.endsWith("_not_found")) return [];
+    if (item.request_duration_seconds) {
+      const cost = item.billing_mode === "subscription"
+        ? t("workflow:tier_subscription")
+        : item.estimated_cost
+          ? t("workflow:tier_cost", { cost: formatCost(item.estimated_cost) })
+          : t("agent_approval_estimate_unknown");
+      const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost });
+      return [{ id: label(id), text }];
+    }
     const key = SKIP_REASON_KEYS[reason];
     const text = key ? t(key) : t(`workflow:problem_${reason}`, { defaultValue: t("workflow:problem_fallback_unknown") });
     return [{ id: label(id), text }];
@@ -285,6 +294,9 @@ export function AgentApprovalCard({
           )}
           {pendingApproval.blocked_path && (
             <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{pendingApproval.blocked_path}</p>
+          )}
+          {pendingApproval.category === "generate" && !estimateRequest && (
+            <span data-testid="agent-approval-estimate" className="text-xs font-medium">{t("agent_approval_estimate_unknown")}</span>
           )}
           {estimateRequest ? (
             <GenerationScope request={estimateRequest} state={estimate} onLocate={onLocate} />

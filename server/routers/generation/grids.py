@@ -177,12 +177,14 @@ async def generate_grid(
         for item in plan.blocked
     ]
     messages = [f"{item['scene_id']} · {item['message']}" for item in blocked]
-    if grid_ids or unsplit_grid_ids or not blocked:
+    failures = [f"{m.unit_id} · {_t(m.problem.code)}" for m in members if m.problem]
+    messages.extend(failures)
+    if grid_ids or unsplit_grid_ids or not messages:
         messages.insert(0, _submission_message(_t, submitted=len(grid_ids), unsplit=len(unsplit_grid_ids)))
     return GenerateGridResponse(
         generation_batch=batch,
         blocked=blocked,
-        success=bool(grid_ids) or not blocked,
+        success=not failures and (bool(grid_ids) or not blocked),
         grid_ids=grid_ids,
         task_ids=task_ids,
         task_ids_by_grid=task_ids_by_grid,

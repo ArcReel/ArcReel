@@ -10,8 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.generation.generation_batch import (
     GenerationBatchReadModel,
-    GenerationBatchRequestedItem,
-    GenerationBatchRequestSnapshot,
     build_generation_batch_admission,
 )
 from lib.generation.generation_queue import GenerationBatchNotFound, GenerationQueue, cleanup_fresh_generation_batch
@@ -23,6 +21,7 @@ from lib.generation.generation_queue_client import (
 )
 from lib.generation.generation_result import (
     GenerationBatchResult,
+    GenerationResultBuilder,
     GenerationSelectionMode,
     GenerationTargetState,
     render_generation_result,
@@ -201,20 +200,24 @@ async def submit_web_tasks(
     project_name: str,
     user_id: str,
     specs: list[TaskSpec],
+    *,
+    preflight: GenerationBatchResult | None = None,
 ) -> GenerationBatchReadModel:
     """已通过专用 HTTP 准入的请求也使用持久批次与逐目标回执。"""
     for spec in specs:
         spec.source = "webui"
+    operation = specs[0].task_type
+    requested, blocked = build_generation_batch_admission(
+        preflight=preflight or GenerationResultBuilder(operation, GenerationSelectionMode.EXPLICIT).build(),
+        pending_ids=[spec.unit_id or spec.resource_id for spec in specs],
+    )
     batch, _, _ = await submit_generation_batch(
         project_name=project_name,
         user_id=user_id,
-        operation=specs[0].task_type,
+        operation=operation,
         source="webui",
-        requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.EXPLICIT,
-            requested=[GenerationBatchRequestedItem(unit_id=spec.unit_id or spec.resource_id) for spec in specs],
-        ),
-        blocked=[],
+        requested=requested,
+        blocked=blocked,
         specs=specs,
         queue=queue,
     )

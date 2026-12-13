@@ -477,14 +477,15 @@ async def generate_tts_batch(
     )
     task_ids_by_segment = {m.unit_id: m.task_id for m in batch.members if m.task_id}
     task_ids = list(task_ids_by_segment.values())
-    message = _t("tts_batch_submitted", count=len(task_ids)) if task_ids else _t("tts_batch_none_missing")
+    failures = [f"{m.unit_id} · {_t(m.problem.code)}" for m in batch.members if m.problem]
+    messages = [_t("tts_batch_submitted", count=len(task_ids))] if task_ids else []
     return {
-        "success": True,
+        "success": not failures,
         "generation_batch": batch,
         "task_ids": task_ids,
         "task_ids_by_segment": task_ids_by_segment,
         "deduped": bool(task_ids) and all(m.deduped for m in batch.members),
-        "message": message,
+        "message": "\n".join([*messages, *failures]),
     }
 
 
