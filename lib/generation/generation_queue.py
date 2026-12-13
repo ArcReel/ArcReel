@@ -10,6 +10,7 @@ import threading
 import uuid
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
@@ -350,6 +351,30 @@ async def resolve_video_execution_for_queued_task(
     return resolved, generation_type
 
 
+def _request_model_settings(project: dict, resolved: ProviderModel, media_type: str) -> list[str | None]:
+    from lib.config.resolver import project_image_quality, project_resolution
+
+    return [
+        project_resolution(project, resolved.provider_id, resolved.model_id),
+        project_image_quality(project, resolved.provider_id, resolved.model_id) if media_type == "image" else None,
+    ]
+
+
+# 仅执行器派发期间绑定。预检、估算和取回已提交的结果都不持有认领身份。
+claimed_media_task: ContextVar[dict[str, Any] | None] = ContextVar("claimed_media_task", default=None)
+
+
+def _updated_request_payload(task: dict[str, Any], project: dict, model: ProviderModel) -> dict[str, Any] | None:
+    """复用执行快照，仅模型或设置变化时写回，保留原请求内容摘要。"""
+    previous = task["_request_identity"]
+    settings = _request_model_settings(project, model, task["media_type"])
+    _, _, _, basis = previous
+    identity = [model.provider_id, model.model_id, settings, basis]
+    if identity == previous:
+        return None
+    return {**task["payload"], "_request_identity": identity}
+
+
 async def _derive_execution_model_for_enqueue(
     *,
     project_name: str | None,
@@ -360,7 +385,7 @@ async def _derive_execution_model_for_enqueue(
     task_type: str,
     media_type: str,
     resource_id: str | None,
-) -> tuple[ProviderModel, tuple[str | None, str | None] | None] | None:
+) -> tuple[ProviderModel, list[str | None] | None] | None:
     """入队时按 project + payload 派生任务的 advisory provider 与视频桶。
 
     ``provider_id`` 落 task 行，worker 认领时按它做池满过滤与槽位归属；两种视频生成模式都只保存
@@ -377,7 +402,7 @@ async def _derive_execution_model_for_enqueue(
     is_video = media_type == "video" or task_type in ("video", "reference_video")
     is_audio = media_type == "audio" or task_type == "tts"
     try:
-        from lib.config.resolver import ConfigResolver, ProviderModel, project_image_quality, project_resolution
+        from lib.config.resolver import ConfigResolver, ProviderModel
         from lib.project.project_manager import get_project_manager
         from lib.video_runtime.audio import AudioRuntime
         from lib.video_runtime.image_resolution import ImageRuntime
@@ -401,12 +426,7 @@ async def _derive_execution_model_for_enqueue(
         else:
             generation_type = "i2i" if has_references or task_type in I2I_ONLY_TASK_TYPES else "t2i"
             resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload or {})
-        settings = (
-            project_resolution(project or {}, resolved.provider_id, resolved.model_id),
-            project_image_quality(project or {}, resolved.provider_id, resolved.model_id)
-            if media_type == "image"
-            else None,
-        )
+        settings = _request_model_settings(project or {}, resolved, media_type)
     except ModelNotInCatalogError as exc:
         from lib.config.resolver import ProviderModel
 
@@ -600,7 +620,7 @@ class GenerationQueue:
         if dedupe_extractor is _media_request_facts:
             payload = {
                 **(payload or {}),
-                "_request_identity": [provider_id, model, list(settings) if settings else None, basis],
+                "_request_identity": [provider_id, model, settings, basis],
             }
         requested_facts = dedupe_extractor(payload)
 
@@ -953,9 +973,24 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             await repo.persist_provider_job_id(task_id, job_id, endpoint=endpoint, base_url=base_url)
 
-    async def persist_execution_checkpoint(self, task_id: str, checkpoint: dict[str, Any], provider_id: str) -> None:
+    async def refresh_request_model(self, task: dict[str, Any], project: dict, model: ProviderModel) -> None:
+        if payload := _updated_request_payload(task, project, model):
+            async with self._task_repo() as repo:
+                await repo.update_running_request_identity(task["task_id"], payload)
+
+    async def persist_execution_checkpoint(
+        self, task_id: str, checkpoint: dict[str, Any], provider_id: str, *, project: dict
+    ) -> None:
+        from lib.config.resolver import ProviderModel
+
+        # 视频以赢得提交权的检查点为准，避免并发执行者先写入另一份模型身份。
+        task = claimed_media_task.get()
+        payload = None
+        if task and task.get("task_id") == task_id and "_request_identity" in task:
+            model = ProviderModel(provider_id, checkpoint["provider_model_id"])
+            payload = _updated_request_payload(task, project, model)
         async with self._task_repo() as repo:
-            await repo.persist_execution_checkpoint(task_id, checkpoint, provider_id)
+            await repo.persist_execution_checkpoint(task_id, checkpoint, provider_id, payload=payload)
 
     async def persist_execution_provider_id(self, task_id: str, provider_id: str) -> None:
         async with self._task_repo() as repo:

@@ -624,6 +624,7 @@ async def execute_reference_video_task(
                     task_id,
                     checkpoint.to_dict(),
                     checkpoint.provider_id,
+                    project=project,
                 )
                 return checkpoint_version_metadata(checkpoint)
 

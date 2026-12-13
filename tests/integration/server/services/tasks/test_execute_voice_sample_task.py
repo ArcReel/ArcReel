@@ -5,13 +5,17 @@ from pathlib import Path
 
 import pytest
 
+from lib.backends.audio_backends.base import AudioSynthesisResult
+from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.config.resolver import ProviderModel
-from lib.generation.generation_queue import DispatchProviderChanged
+from lib.config.service import ConfigService
+from lib.generation.generation_queue import ActiveTaskRequestConflict, DispatchProviderChanged, GenerationQueue
 from lib.project.resource_paths import resource_relative_path
-from server.services.tasks import generation_tasks
+from server.services.tasks import generation_context, generation_tasks
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
-from tests.fakes import use_generation_context, use_project_manager, write_backend_output
+from tests.fakes import use_generation_context, use_generation_queue, use_project_manager, write_backend_output
 from tests.integration.server.services.tasks.generation_tasks_support import (
+    async_return,
     mutate_project_json,
     seed_real_task_project,
 )
@@ -152,3 +156,50 @@ class TestExecuteCharacterVoiceSampleTask:
                 "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}, task_id="task-1"
             )
         assert gen.audio_calls == []
+
+
+async def test_running_sample_reuses_only_the_executing_model(tmp_path, bound_db_factory, monkeypatch):
+    pm, path = seed_real_task_project(
+        tmp_path,
+        project_overrides={"characters": {"艾莉": {}}, "audio_backend": "minimax/speech-2.8-hd"},
+        seed_files=False,
+    )
+    use_project_manager(monkeypatch, pm)
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+    use_generation_queue(monkeypatch, queue)
+
+    async def submit(voice="male-qn-qingse"):
+        return await queue.enqueue_task(
+            project_name="demo",
+            task_type="voice_sample",
+            media_type="audio",
+            resource_id="艾莉",
+            provider_id="minimax",
+            payload={"prompt": "你好", "voice": voice},
+        )
+
+    async with bound_db_factory() as session:
+        await ConfigService(session).set_provider_config("minimax", "api_key", "local")
+        await session.commit()
+    first = await submit()
+    mutate_project_json(path, lambda p: p.update(audio_backend="minimax/speech-2.8-turbo"))
+    task = await queue.claim_next_task("audio")
+
+    async def synthesize(backend, request):
+        assert backend.model == "speech-2.8-turbo"
+        repeated = await submit()
+        assert repeated["deduped"]
+        assert repeated["task_id"] == first["task_id"]
+        with pytest.raises(ActiveTaskRequestConflict):
+            await submit("female-shaonv")
+        await write_backend_output(request.output_path, b"sample-audio")
+        return AudioSynthesisResult(backend.name, backend.model, request.text, request.output_path)
+
+    monkeypatch.setattr(MiniMaxAudioBackend, "synthesize", synthesize)
+    monkeypatch.setattr(generation_tasks, "probe_audio_duration_seconds", async_return(5.0))
+    with generation_context.bind_backend_cache():
+        await generation_tasks.execute_generation_task(task, claimed_provider_id="minimax")
+
+    mutate_project_json(path, lambda p: p.update(audio_backend="minimax/speech-2.8-hd"))
+    with pytest.raises(ActiveTaskRequestConflict):
+        await submit()
