@@ -11,6 +11,8 @@ function changeKey(target: FocusTarget) {
     case "shot": return `shot:${target.episode_id}:${target.shot_id}`;
     case "asset": return `asset:${target.asset_type}/${target.asset_id}`;
     case "session": case "approval": return `session:${target.session_id}`;
+    // 同一集的多条剪法各自提示，片段改动归到所属时间线。
+    case "timeline": case "clip": return `timeline:${target.episode_id}:${target.timeline_id}`;
     default: return `${target.kind}:${target.episode_id}`;
   }
 }
@@ -31,6 +33,12 @@ function locate(target: FocusTarget, location: StudioLocation, grid: boolean) {
   const stage = target.kind === "asset" ? "assets" : target.kind === "shot" || grid ? "shots"
     : target.kind === "episode" ? "script" : "edit";
   const dot = find(`[data-stage="${stage}"]`) ?? episode;
+  if ((target.kind === "timeline" || target.kind === "clip") && location.stage === "edit") {
+    // 别的剪法被改时只在时间线选择器上留点，不打亮正在编辑的这条。
+    const selection = location.selection;
+    const open = selection?.kind === "timeline" || selection?.kind === "clip" ? selection.timeline_id : null;
+    if (open !== target.timeline_id) return { dot: find('[data-testid="edit-timeline-picker"]') ?? dot };
+  }
   if (target.kind === "shot") {
     const id = CSS.escape(target.shot_id);
     const preview = find(`[data-viewer-shot="${id}"]`) ?? find(`[data-preview-shot="${id}"]`);
