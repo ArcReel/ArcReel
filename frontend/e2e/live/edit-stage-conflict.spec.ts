@@ -6,8 +6,7 @@ async function post<T = unknown>(request: APIRequestContext, path: string, data?
   return await result.json() as T;
 }
 
-test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，在最新修订上重做只再提交一次", async ({ page, request }) => {
-  const name = "live-edit-conflict";
+async function seed(request: APIRequestContext, name: string) {
   const project = `/api/v1/projects/${name}`;
   await post(request, "/api/v1/onboarding/seen", {});
   await post(request, "/api/v1/projects", { name, title: name, content_mode: "narration", generation_mode: "storyboard" });
@@ -18,7 +17,12 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   const created = await post<{ timeline: { id: string }; revision: number }>(
     request, `${project}/episodes/1/edit-timelines`, { from: "script", name: "初剪" },
   );
-  const timeline = `${project}/edit-timelines/${created.timeline.id}`;
+  return { project, created, timeline: `${project}/edit-timelines/${created.timeline.id}` };
+}
+
+test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，读到最新版后重做只再提交一次", async ({ page, request }) => {
+  const name = "live-edit-conflict";
+  const { project, created, timeline } = await seed(request, name);
 
   // 断开事件流，让页面停在旧修订上，另一处的保存只能由提交时的基线检查发现
   await page.route(`**${project}/events/stream*`, (route) => route.abort());
@@ -33,18 +37,53 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   await post(request, `${timeline}/edit`, {
     base_revision: created.revision, summary: "外部调音量", operations: [{ op: "set_volume", clip: "c1", volume: 0.5 }],
   });
+  // 冲突后的列表重读失败：草稿与离开保护仍按原剪法保留，读到最新版之前不能重做
+  const list = `**${project}/edit-timelines?*`;
+  await page.route(list, (route) => route.fulfill({ status: 503, json: { detail: "controlled failure" } }));
   const hold = page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" });
   await hold.fill("0.5");
   await hold.press("Enter");
   await expect(page.getByTestId("edit-draft")).toBeVisible();
   await expect(exportButton).toBeDisabled();
   expect(posts).toEqual([409]);
+  const redo = page.getByRole("button", { name: "在最新修订上重做" });
+  await expect(redo).toBeDisabled();
+  await page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "继续编辑" }).click();
+  await page.unroute(list);
+  await page.getByTestId("studio-stage").getByRole("button", { name: "重试", exact: true }).click();
 
-  await page.getByRole("button", { name: "在最新修订上重做" }).click();
+  await redo.click();
   await expect(page.getByTestId("edit-draft")).toHaveCount(0);
   await expect(exportButton).toBeEnabled();
   expect(posts).toEqual([409, 200]);
   const latest = await (await request.get(timeline)).json() as { revision: number; clips: { id: string; hold: number; source_volume: number }[] };
   expect(latest.revision).toBe(created.revision + 2);
   expect(latest.clips[0]).toMatchObject({ id: "c1", hold: 0.5, source_volume: 0.5 });
+});
+
+test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问并保留输入，保存只改这一句", async ({ page, request }) => {
+  const name = "live-edit-subtitle";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  const exportButton = page.locator('[data-studio-mount="export"] button');
+  await expect(exportButton).toBeEnabled();
+
+  await page.getByTestId("edit-tracks").getByRole("button", { name: "雨停了。" }).click();
+  const text = page.getByTestId("studio-inspector").getByRole("textbox", { name: "显示文字" });
+  await text.fill("雨终于停了。");
+  await expect(exportButton).toBeDisabled();
+  await page.getByTestId("edit-tracks").getByRole("button", { name: "c1" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("字幕改字尚未保存");
+  await dialog.getByRole("button", { name: "继续编辑" }).click();
+  await expect(text).toHaveValue("雨终于停了。");
+
+  await page.getByTestId("studio-inspector").getByRole("button", { name: "保存" }).click();
+  await expect(exportButton).toBeEnabled();
+  const latest = await (await request.get(timeline)).json() as { revision: number; subtitle_overrides: unknown[] };
+  expect(latest.revision).toBe(created.revision + 1);
+  expect(latest.subtitle_overrides).toEqual([
+    expect.objectContaining({ clip: "c1", index: 0, source: "雨停了。", text: "雨终于停了。", active: true }),
+  ]);
 });

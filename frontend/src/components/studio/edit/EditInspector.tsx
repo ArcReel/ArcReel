@@ -1,17 +1,21 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Textarea } from "@/components/ui/textarea";
 import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
 import { canSplit, roundMs, splitOperations } from "./edit-operations";
-import { useEditSession, type EditSession } from "./edit-session";
+import { INSPECTOR_SCOPE, useEditSession, type EditSession } from "./edit-session";
 import { IssueList } from "./EditIssues";
 import { formatSeconds } from "./timeline-format";
 
-/** 剪辑检查器：按选中对象编辑片段、BGM 或一句字幕；每次改动单独提交一次。 */
+/**
+ * 剪辑检查器：按选中对象编辑片段、BGM 或一句字幕；每次改动单独提交一次。
+ * 输入框不随修订重建：没在输入时显示最新已保存值，输入中的内容不被其他窗口的保存刷掉。
+ */
 export function EditInspector() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
@@ -19,10 +23,11 @@ export function EditInspector() {
   if (!view) return <p className="text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
   const clip = selection?.kind === "clip" ? view.readout.clips.find((item) => item.id === selection.id) : undefined;
   const bgm = selection?.kind === "bgm" ? view.readout.bgm.find((item) => item.id === selection.id) : undefined;
-  if (clip) return <ClipFields key={`${clip.id}:${view.readout.revision}`} clip={clip} session={session} />;
-  if (bgm) return <BgmFields key={`${bgm.id}:${view.readout.revision}`} item={bgm} session={session} />;
+  if (clip) return <ClipFields key={clip.id} clip={clip} session={session} />;
+  if (bgm) return <BgmFields key={bgm.id} item={bgm} session={session} />;
   if (selection?.kind === "subtitle") {
-    return <SubtitleFields key={`${selection.unitId}:${selection.source}:${view.readout.revision}`} unitId={selection.unitId} source={selection.source} session={session} />;
+    const { clipId, index, source } = selection;
+    return <SubtitleFields key={`${clipId}:${index}`} clipId={clipId} index={index} source={source} session={session} />;
   }
   const clipIds = new Set(view.readout.clips.map((item) => item.id));
   return (
@@ -62,14 +67,12 @@ function SecondsInput({ value, label, disabled, min, max, onCommit }: {
   max?: number;
   onCommit: (value: number) => void;
 }) {
-  const [text, setText] = useState(formatSeconds(value));
+  const [typed, setTyped] = useState<string | null>(null);
   const commit = () => {
-    const next = Number(text);
-    if (!Number.isFinite(next) || roundMs(next) === roundMs(value)) {
-      setText(formatSeconds(value));
-      return;
-    }
-    onCommit(roundMs(next));
+    if (typed === null) return;
+    const next = Number(typed);
+    setTyped(null);
+    if (Number.isFinite(next) && roundMs(next) !== roundMs(value)) onCommit(roundMs(next));
   };
   return (
     <Input
@@ -80,8 +83,8 @@ function SecondsInput({ value, label, disabled, min, max, onCommit }: {
       max={max}
       aria-label={label}
       disabled={disabled}
-      value={text}
-      onChange={(event) => setText(event.target.value)}
+      value={typed ?? formatSeconds(value)}
+      onChange={(event) => setTyped(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();
@@ -93,9 +96,12 @@ function SecondsInput({ value, label, disabled, min, max, onCommit }: {
 
 /** 0–100% 滑杆：拖动或方向键只改显示，松手、回车或失焦时提交一次。 */
 function PercentSlider({ value, label, disabled, onCommit }: { value: number; label: string; disabled: boolean; onCommit: (value: number) => void }) {
-  const [local, setLocal] = useState(Math.round(value * 100));
+  const [moved, setMoved] = useState<number | null>(null);
+  const local = moved ?? Math.round(value * 100);
   const commit = () => {
-    if (local !== Math.round(value * 100)) onCommit(local / 100);
+    if (moved === null) return;
+    setMoved(null);
+    if (moved !== Math.round(value * 100)) onCommit(moved / 100);
   };
   return (
     <>
@@ -106,7 +112,7 @@ function PercentSlider({ value, label, disabled, onCommit }: { value: number; la
         value={local}
         aria-label={label}
         disabled={disabled}
-        onChange={(event) => setLocal(event.currentTarget.valueAsNumber)}
+        onChange={(event) => setMoved(event.currentTarget.valueAsNumber)}
         onPointerUp={commit}
         onKeyUp={(event) => {
           if (event.key === "Enter") commit();
@@ -312,32 +318,54 @@ function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession 
   );
 }
 
-function SubtitleFields({ unitId, source, session }: { unitId: string; source: string; session: EditSession }) {
+function SubtitleFields({ clipId, index, source, session }: { clipId: string; index: number; source: string; session: EditSession }) {
   const { t } = useTranslation("dashboard");
+  const { commit, draft, saving, setUnsavedInput } = session;
   const canEdit = editable(session);
-  const override = session.view?.readout.subtitle_overrides?.find((item) => item.unit_id === unitId && item.source === source);
-  const [text, setText] = useState(override?.text ?? source);
-  const save = (next: string | null) =>
-    void session.commit(t("edit_summary_subtitle", { unit: unitId }), [{ op: "set_subtitle", unit_id: unitId, source, text: next }]);
+  const clip = session.view?.readout.clips.find((item) => item.id === clipId);
+  const saved = clip?.subtitles?.find((line) => line.index === index)?.text ?? source;
+  // 保存冲突后整批进了草稿：输入交给草稿，显示草稿里的文字，在草稿横幅里重做或放弃
+  const drafted = draft?.operations.find(
+    (operation): operation is Extract<TimelineOperation, { op: "set_subtitle" }> =>
+      operation.op === "set_subtitle" && operation.clip === clipId && operation.index === index,
+  );
+  const [typed, setTyped] = useState<string | null>(null);
+  if (drafted && typed !== null) setTyped(null);
+  const text = drafted ? drafted.text ?? source : typed ?? saved;
   const trimmed = text.trim();
+  const dirty = typed !== null && typed.trim() !== saved;
+
+  const save = async (next: string | null) => {
+    const ok = await commit(t("edit_summary_subtitle", { clip: clipId, n: index + 1 }), [
+      { op: "set_subtitle", clip: clipId, index, source, text: next },
+    ]);
+    if (ok) setTyped(null);
+    return ok;
+  };
+  const saveTyped = () => (typed?.trim() ? save(typed.trim()) : Promise.resolve(false));
+  const discard = () => setTyped(null);
+  useLeaveGuard({ scope: INSPECTOR_SCOPE, dirty, saving, save: saveTyped, discard, title: t("edit_subtitle_leave_title") });
+  useEffect(() => setUnsavedInput(dirty), [dirty, setUnsavedInput]);
+  useEffect(() => () => setUnsavedInput(false), [setUnsavedInput]);
+
   return (
     <div className="flex flex-col gap-3" data-testid="edit-subtitle-inspector">
-      <p className="text-sm font-medium">{t("edit_subtitle_title", { unit: unitId })}</p>
+      <p className="text-sm font-medium">{t("edit_subtitle_title", { clip: clipId, n: index + 1, unit: clip?.unit_id ?? "" })}</p>
       <div className="grid gap-1 text-sm">
         <span className="text-muted-foreground">{t("edit_subtitle_source")}</span>
         <p className="rounded-md bg-muted px-2 py-1">{source}</p>
       </div>
       <label className="grid gap-1 text-sm">
         <span className="text-muted-foreground">{t("edit_subtitle_text")}</span>
-        <Textarea value={text} disabled={!canEdit} maxLength={200} rows={2} onChange={(event) => setText(event.target.value)} />
+        <Textarea value={text} disabled={!canEdit} maxLength={200} rows={2} onChange={(event) => setTyped(event.target.value)} />
       </label>
       <p className="text-xs text-muted-foreground">{t("edit_subtitle_hint")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={!canEdit || !trimmed || trimmed === (override?.text ?? source)} onClick={() => save(trimmed)}>
+        <Button size="sm" disabled={!canEdit || !dirty || !trimmed} onClick={() => void saveTyped()}>
           {t("common:save")}
         </Button>
-        {override ? (
-          <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => save(null)}>
+        {saved !== source ? (
+          <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void save(null)}>
             {t("edit_subtitle_revert")}
           </Button>
         ) : null}

@@ -539,7 +539,7 @@ describe("EditTimelineView", () => {
       schedule: {
         duration_us: 7800000, clips: [],
         narrations: [{ clip_id: "c1", start_us: 0, duration_us: 4500000, audio_path: "audio/E1U1.mp3" }],
-        subtitles: [{ clip_id: "c1", start_us: 0, duration_us: 4500000, text: "门后传来脚步声。" }],
+        subtitles: [{ clip_id: "c1", start_us: 0, duration_us: 4500000, text: "门后传来脚步声。", sentence: 0 }],
         bgm: [{ clip_id: "b1", audio_path: "bgm/bgm-0001.mp3", volume: 0.25, start_us: 0, duration_us: 7800000, source_in_us: 0, fade_in_us: 1000000, fade_out_us: 1000000 }],
       },
     };

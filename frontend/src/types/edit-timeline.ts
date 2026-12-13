@@ -57,6 +57,14 @@ export interface EditClip {
   narration: EditClipNarration | null;
   reason: string | null;
   transition_to_next: EditClipTransition | null;
+  /** 该镜头的全部字幕原句：index 是镜头内第几句，text 是这个片段实际显示的文字。旧替身省略时按无字幕处理。 */
+  subtitles?: EditSubtitleLine[];
+}
+
+export interface EditSubtitleLine {
+  index: number;
+  source: string;
+  text: string;
 }
 
 export interface EditBgmClip {
@@ -96,10 +104,12 @@ export interface EditTimelineIssue {
 }
 
 export interface EditSubtitleOverride {
+  clip: string;
+  index: number;
   unit_id: string;
   source: string;
   text: string;
-  /** 台词已改、原句不再出现时为 false，覆盖不再生效。 */
+  /** 台词已改、该位置不再是这句原句时为 false，覆盖不再生效。 */
   active: boolean;
 }
 
@@ -128,7 +138,7 @@ export type TimelineOperation =
   | { op: "set_transition"; clip: string; transition: PanelTransition | null }
   | ({ op: "insert_bgm"; bgm_id: string; start: number } & Music)
   | ({ op: "set_bgm"; clip: string } & Music)
-  | { op: "set_subtitle"; unit_id: string; source: string; text: string | null };
+  | { op: "set_subtitle"; clip: string; index?: number | null; source: string; text: string | null };
 
 export interface EditTimelineRequest {
   base_revision: number;
@@ -184,8 +194,8 @@ export interface EditTimelinePreviewMedia {
       fade_out_us: number;
     }[];
     narrations: PlacedAudio[];
-    /** text 是实际显示的文字；这条剪法改过字时 source_text 是原句。 */
-    subtitles: { clip_id: string; start_us: number; duration_us: number; text: string; source_text?: string | null }[];
+    /** text 是实际显示的文字；这条剪法改过字时 source_text 是原句。sentence 是镜头内第几句，与 clip_id 一起定位改字。 */
+    subtitles: { clip_id: string; start_us: number; duration_us: number; text: string; source_text?: string | null; sentence: number }[];
     bgm: (PlacedAudio & {
       source_in_us: number;
       volume: number;
