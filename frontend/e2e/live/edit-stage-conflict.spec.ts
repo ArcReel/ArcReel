@@ -93,3 +93,29 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
     expect.objectContaining({ clip: "c1", index: 0, source: "雨停了。", text: "雨终于停了。", active: true }),
   ]);
 });
+
+test("外部删除正在改字幕的剪法后仍拦截离开，放弃输入后才切换并允许导出", async ({ page, request }) => {
+  const name = "live-edit-deleted";
+  const { project, created, timeline } = await seed(request, name);
+  const other = await post<{ timeline: { id: string } }>(request, `${project}/episodes/1/edit-timelines`, { from: "script", name: "备选" });
+  const stream = page.waitForResponse((r) => new URL(r.url()).pathname === `${project}/events/stream` && r.ok());
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await stream;
+  await page.getByTestId("edit-tracks").getByRole("button", { name: "雨停了。" }).click();
+  const text = page.getByTestId("studio-inspector").getByRole("textbox", { name: "显示文字" });
+  await text.fill("雨终于停了。");
+  expect((await request.delete(timeline)).ok()).toBe(true);
+
+  const discard = page.getByTestId("studio-stage").getByRole("button", { name: "放弃修改" });
+  await expect(discard).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("tl")).toBe(created.timeline.id);
+  await expect(text).toHaveValue("雨终于停了。");
+  const exportButton = page.locator('[data-studio-mount="export"] button');
+  await expect(exportButton).toBeDisabled();
+  await page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "继续编辑" }).click();
+  await discard.click();
+  await expect(page.getByTestId("edit-timeline-picker")).toContainText("备选");
+  await expect(exportButton).toBeEnabled();
+  expect(new URL(page.url()).searchParams.get("tl")).toBe(other.timeline.id);
+});
