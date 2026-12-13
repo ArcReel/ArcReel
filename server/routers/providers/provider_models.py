@@ -16,7 +16,7 @@ from datetime import date
 from typing import Annotated, Any, Literal, assert_never, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
@@ -72,6 +72,9 @@ from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModel
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.infra.async_thread import settle_transaction
+from lib.project.project_manager import get_project_manager
+from lib.script.script_models import ShotModel
 from lib.video_runtime.model_test import run_saved_model_test
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
@@ -81,12 +84,12 @@ from server.routers.providers.custom_providers import (
     EndpointRequestDescriptor,
     add_custom_model,
     cleanup_project_model_refs,
+    commit_provider_model,
     custom_model_settings,
     discover_custom_provider_models,
     invalidate_provider_caches,
     remove_custom_model,
     rename_global_model_refs,
-    rename_project_model_refs,
     update_custom_model,
 )
 from server.services.project.model_references import project_model_references
@@ -1308,6 +1311,27 @@ async def update_provider_model(
     session: AsyncSession = Depends(get_async_session),
 ) -> ProviderModelDetail:
     """保存供应商模型 Sheet 的供应商设置与模型信息，一次请求原子保存；返回保存后的 Sheet 内容。"""
+    if body.model_id is not None and (target := body.model_id.strip()) != model_id:
+        try:
+            TypeAdapter(ShotModel).validate_python(f"{provider_id}/{target}")
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=_t("model_id_invalid_reference")) from exc
+
+        # 在读取模型行之前串行化改名，否则两个请求可同时读到旧 ID，后提交的请求会漏改引用。
+        pm = get_project_manager()
+        async with pm.async_file_lock(pm.layout.runtime_dir / "model-rename"):
+            return await settle_transaction(_save_provider_model(provider_id, model_id, body, request, _t, session))
+    return await _save_provider_model(provider_id, model_id, body, request, _t, session)
+
+
+async def _save_provider_model(
+    provider_id: str,
+    model_id: str,
+    body: ProviderModelSettingsUpdate,
+    request: Request,
+    _t: Translator,
+    session: AsyncSession,
+) -> ProviderModelDetail:
     if not is_custom_provider(provider_id):
         _require_builtin(provider_id, _t)
     entry_saved = await _save_entry(session, provider_id, model_id, body.entry, _t) if body.entry else None
@@ -1330,21 +1354,19 @@ async def update_provider_model(
         if binding is not None:
             media_type = (await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)).media_type
             await _apply_binding(session, binding, media_type, _t)
-        await session.commit()
+        await commit_provider_model(session, provider_id, model_id, saved_model_id, _t)
         if entry_saved or (binding is not None and binding.created is not None):
             await reload_user_entries(session)
         await invalidate_provider_caches(request)
-        await rename_project_model_refs(provider_id, model_id, saved_model_id)
         return await _custom_detail(session, provider_id, db_id, saved_model_id, _t)
     saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
     if saved_model_id != model_id:
         await rename_global_model_refs(session, provider_id, model_id, saved_model_id)
-    await session.commit()
+    await commit_provider_model(session, provider_id, model_id, saved_model_id, _t)
     if entry_saved or (binding is not None and binding.created is not None):
         await reload_user_entries(session)
     await reload_user_added_models(session)
     await invalidate_provider_caches(request)
-    await rename_project_model_refs(provider_id, model_id, saved_model_id)
     return await _builtin_detail(session, provider_id, saved_model_id, _t)
 
 

@@ -25,6 +25,7 @@ from server.routers.providers import provider_models
 from tests.asset_rename_scripts import make_reference_script, narration_script
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.catalog_support import install_catalog, with_min_app_version
+from tests.fakes import fail_project_json_write
 from tests.http_capture import capture_http
 
 
@@ -360,7 +361,13 @@ async def test_model_rename_updates_only_current_shot_selection(
     other_episode = pm.load_script("demo", "episode_2.json")
     project = pm.load_project("demo")
 
-    response = models_client.patch(f"/api/v1/providers/{provider}/models/old", json={"model_id": "new"})
+    url = f"/api/v1/providers/{provider}/models/old"
+    invalid = models_client.patch(url, json={"model_id": "new model"})
+    assert invalid.status_code == 422
+    assert "old" in _models(models_client, provider)
+    assert pm.load_script("demo", "episode_1.json") == before
+
+    response = models_client.patch(url, json={"model_id": "new"})
     assert response.status_code == 200
     current = pm.load_script("demo", "episode_1.json")
     assert current[items] == [{**before[items][0], field: f"{provider}/new"}, before[items][1]]
@@ -373,6 +380,49 @@ async def test_model_rename_updates_only_current_shot_selection(
 
     assert models_client.delete(f"/api/v1/providers/{provider}/models/new").status_code == 204
     assert pm.load_script("demo", "episode_1.json") == current
+
+
+@pytest.mark.parametrize("builtin", [True, False])
+async def test_model_rename_rolls_back_and_retries_against_current_selections(
+    models_client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    builtin: bool,
+) -> None:
+    provider = "ark" if builtin else await _create_relay(db_factory)
+    _add_user_model(models_client, provider, "old", "video")
+    old = f"{provider}/old"
+    async with db_factory() as session:
+        await ConfigService(session).set_setting("default_video_backend", old)
+        await session.commit()
+    pm = get_project_manager()
+    for project in ("first", "second"):
+        pm.create_project(project)
+        pm.create_project_metadata(project, extras={"video_backend": old})
+        script = narration_script()
+        script["segments"][0]["video_model"] = old
+        pm.save_script(project, script, "episode_1.json")
+
+    url = f"/api/v1/providers/{provider}/models/old"
+    with monkeypatch.context() as fault:
+        fail_project_json_write(fault, pm.get_project_path("second") / "project.json", after_write=True)
+        failed = models_client.patch(url, json={"model_id": "new"})
+    assert failed.status_code == 409
+    assert "second" in failed.json()["detail"]
+    assert "old" in _models(models_client, provider)
+    async with db_factory() as session:
+        assert await ConfigService(session).get_setting("default_video_backend", "") == old
+    for project in ("first", "second"):
+        assert pm.load_project(project)["video_backend"] == old
+        assert pm.load_script(project, "episode_1.json")["segments"][0]["video_model"] == old
+        assert [r.number for r in RevisionStore(pm.get_project_path(project), "script", "1").history()] == [1]
+
+    with pm.locked_script("first", "episode_1.json") as edited:
+        edited["segments"][0]["video_model"] = "another/choice"
+    assert models_client.patch(url, json={"model_id": "new"}).status_code == 200
+    assert pm.load_script("first", "episode_1.json")["segments"][0]["video_model"] == "another/choice"
+    assert pm.load_script("second", "episode_1.json")["segments"][0]["video_model"] == f"{provider}/new"
+    assert pm.load_project("first")["video_backend"] == f"{provider}/new"
 
 
 def _flash():

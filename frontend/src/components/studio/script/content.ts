@@ -15,6 +15,7 @@ export type Shot = Record<string, unknown> & {
   source_text?: string;
   image_prompt?: string | null;
   video_prompt?: string | null;
+  image_model?: string | null;
   video_model?: string | null;
 };
 

@@ -431,9 +431,13 @@ export function useProjectEventsSSE(
         const deliverNotifications = () => {
           if (disposed) return;
           if (markChanges) {
-            // Worker 的联合图广播只知道集。等任务回执按成员标记，不高亮整集。
+            // Worker 先广播联合图就绪。用任务回执区分按镜提交和整图重画，断线丢失终态事件也能补查。
             const gridTask = payload.origin.kind === "worker" && payload.origin.task_id;
-            return markChanges(gridTask ? entityChanges.filter((c) => c.action !== "grid_ready") : entityChanges);
+            if (gridTask && onTerminal && entityChanges.some((c) => c.action === "grid_ready")) {
+              onTerminal([gridTask]);
+              return markChanges(entityChanges.filter((c) => c.action !== "grid_ready"));
+            }
+            return markChanges(entityChanges);
           }
           // 旧工作台仍使用分组文字。上传、换版也会触发 ready，不能当成生成完成。
           const groupedChanges = sortGroupedChanges(groupChangesByType(entityChanges.map((change) =>

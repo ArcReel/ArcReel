@@ -8,6 +8,8 @@ export default {
   "sheet_receipt": "Результат отправки",
   "sheet_no_refs": "В серии пока нет ссылок на материалы.",
   "sheet_keep": "Оставить изображение",
+  "sheet_preview_failed": "Не удалось загрузить изображение для просмотра. Загрузите его ещё раз.",
+  "import_item_failed": "Не удалось импортировать выбранный материал № {{position}} ({{id}}). {{reason}}",
   "gallery_marker.description": "Описание изменено",
   "sheet_existing": "Задача уже есть",
   "sheet_queued": "Задача отправлена",

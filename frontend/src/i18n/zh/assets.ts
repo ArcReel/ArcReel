@@ -8,6 +8,8 @@ export default {
   "sheet_receipt": "提交结果",
   "sheet_no_refs": "本集还没有引用资产。",
   "sheet_keep": "沿用旧图",
+  "sheet_preview_failed": "设定图预览加载失败。请重新加载后再核对。",
+  "import_item_failed": "所选第 {{position}} 项（{{id}}）未导入。{{reason}}",
   "gallery_marker.description": "描述已改",
   "sheet_existing": "已有任务",
   "sheet_queued": "已提交任务",

@@ -13,22 +13,19 @@ const TASKS_PAGE_SIZE = 200;
 const LOOKUP_LIMIT = 200;
 const TASK_READ_TIMEOUT_MS = 10_000;
 
-export type ResourceKind =
-  | "character"
-  | "character_derivative"
-  | "voice_sample"
-  | "scene"
-  | "prop"
-  | "product"
-  | "storyboard"
-  | "video"
-  | "tts"
-  | "reference_video"
-  | "grid"
-  | "text_episode_script"
-  | "text_episode_plan"
-  | "text_script_writing"
-  | "text_script_plan";
+const RESOURCE_KINDS = [
+  "character", "character_derivative", "voice_sample", "scene", "prop", "product",
+  "storyboard", "video", "tts", "reference_video", "grid",
+  "text_episode_script", "text_episode_plan", "text_script_writing", "text_script_plan",
+] as const;
+
+export type ResourceKind = (typeof RESOURCE_KINDS)[number];
+
+const resourceKinds: ReadonlySet<string> = new Set(RESOURCE_KINDS);
+
+export function isResourceKind(value: string): value is ResourceKind {
+  return resourceKinds.has(value);
+}
 
 export type ImageEditResourceKind = Extract<
   ResourceKind,
@@ -40,7 +37,7 @@ export interface TasksRefreshScope {
 }
 
 export interface OptimisticHandle {
-  settle: (taskIds: string[]) => void;
+  settle: (taskIds: string[], receipt?: "conflict") => void;
   rollback: () => void;
 }
 
@@ -54,7 +51,7 @@ type Mark = {
   target: Target;
 } & (
   | { phase: "inflight" }
-  | { phase: "awaiting_server"; pendingIds: string[] }
+  | { phase: "awaiting_server"; pendingIds: string[]; conflict: boolean }
 );
 
 interface Lease {
@@ -70,13 +67,15 @@ interface TaskRows {
   activeTaskIds: Set<string>;
   activeTruncated: boolean;
   optimisticMarks: Map<number, Mark>;
+  /** 本次对账直接到达终态的提交，可能从未出现在活动表或最近页。 */
+  terminalSubmissions: string[];
   tracked: Map<string, Lease>;
 }
 
 function emptyRows(): TaskRows {
   return {
     progressById: new Map(), rowsById: new Map(), recentTaskIds: [], activeTaskIds: new Set(), activeTruncated: false,
-    optimisticMarks: new Map(), tracked: new Map(),
+    optimisticMarks: new Map(), terminalSubmissions: [], tracked: new Map(),
   };
 }
 
@@ -244,7 +243,11 @@ function reconcile(s: TaskRows, landed: Set<string>, missing = new Set<string>()
     if (mark.phase === "inflight") continue;
     const pendingIds = mark.pendingIds.filter((id) => {
       const row = s.rowsById.get(id);
-      return !landed.has(id) && !missing.has(id) && !(row && isTerminalStatus(row.status));
+      if (row && isTerminalStatus(row.status)) {
+        if (!mark.conflict && row.project_name === mark.projectName) s.terminalSubmissions.push(id);
+        return false;
+      }
+      return !landed.has(id) && !missing.has(id);
     });
     if (!pendingIds.length) s.optimisticMarks.delete(key);
     else if (pendingIds.length !== mark.pendingIds.length) s.optimisticMarks.set(key, { ...mark, pendingIds });
@@ -256,7 +259,7 @@ function copyRows(s: TaskRows): TaskRows {
   return {
     progressById: new Map(s.progressById), rowsById: new Map(s.rowsById), activeTaskIds: new Set(s.activeTaskIds),
     recentTaskIds: s.recentTaskIds, activeTruncated: s.activeTruncated,
-    optimisticMarks: new Map(s.optimisticMarks), tracked: new Map(s.tracked),
+    optimisticMarks: new Map(s.optimisticMarks), terminalSubmissions: [], tracked: new Map(s.tracked),
   };
 }
 
@@ -444,10 +447,10 @@ export const useTasksStore = create<TasksState>((set, get) => {
     const key = ++markSeq;
     const mark: Mark = { projectName, taskType, target, phase: "inflight" };
     set({ optimisticMarks: new Map(get().optimisticMarks).set(key, mark) });
-    function settle(ids: string[]) {
+    function settle(ids: string[], receipt?: "conflict") {
       if (get().optimisticMarks.get(key) !== mark) return;
       const next = copyRows(get());
-      next.optimisticMarks.set(key, { ...mark, phase: "awaiting_server", pendingIds: [...new Set(ids)] });
+      next.optimisticMarks.set(key, { ...mark, phase: "awaiting_server", pendingIds: [...new Set(ids)], conflict: receipt === "conflict" });
       const landed = next.activeTruncated ? new Set<string>() : next.activeTaskIds;
       for (const id of ids) if (landed.has(id)) writeRevisions.set(id, ++revision);
       set(reconcile(next, landed));
@@ -549,12 +552,12 @@ const SCRIPT_PLAN_TASK_TYPES: ReadonlySet<string> = new Set([
 export function taskResourceKind(task: TaskItem): ResourceKind | "" {
   if (task.task_type === "image_edit") {
     const kind = task.resource_type ?? task.payload.resource_type;
-    return typeof kind === "string" ? kind as ResourceKind : "";
+    return typeof kind === "string" && isResourceKind(kind) ? kind : "";
   }
   if (SCRIPT_PLAN_TASK_TYPES.has(task.task_type)) {
     return "text_script_plan";
   }
-  return task.task_type as ResourceKind;
+  return isResourceKind(task.task_type) ? task.task_type : "";
 }
 
 export function selectLatestTaskByResource(

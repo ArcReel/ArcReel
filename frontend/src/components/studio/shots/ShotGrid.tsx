@@ -4,18 +4,16 @@ import { useTranslation } from "react-i18next";
 import { Bot, CheckSquare, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
-import { enqueueGeneration } from "@/actions/generation";
 import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSummary";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { useShotEstimate, ShotDurationConfirmation, ShotEstimateFailure } from "./ShotEstimate";
-import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmission } from "@/types";
-import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
+import { useBatchReceipt } from "../useBatchReceipt";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio, useStudioProject } from "../studio-context";
 import { useStudioScrollMemory, useStudioStore } from "../studio-store";
@@ -170,9 +168,8 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
   const [redo, setRedo] = useState(false);
   const [gridSelected, setGrid] = useState(false);
   const grid = supportsGrid && gridSelected;
-  const [busy, setBusy] = useState(false);
-  const [receipt, setReceipt] = useState<{ key: string; result: GenerationSubmission }>();
-  const key = JSON.stringify([action, redo, grid, picked]);
+  const key = JSON.stringify([location.project, episode, action, redo, grid, chosen, picked]);
+  const { busy, receipt: shown, clear, submit } = useBatchReceipt<ShotReceipt>(location.project, key);
   // 空选不请求：unit_ids 省略即全集，不能作为空选的退化。
   const selection = useMemo<GenerationEstimateRequest | null>(() => {
     if (!picked.length) return null;
@@ -181,7 +178,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
       ? { ...base, action, ...(grid ? { storyboard_method: "grid" as const } : {}) }
       : { ...base, action };
   }, [action, episode, grid, picked, redo]);
-  const { request, state, tiers } = useShotEstimate(selection);
+  const { request, state, tiers } = useShotEstimate(selection, chosen);
   const priced = state?.status === "ready" ? state.estimate : null;
   const estimate: GenerationEstimate | null = unsaved.length
     ? {
@@ -193,10 +190,9 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
   const splittable = supportsGrid && action === "storyboard" && !grid && priced
     ? priced.targets.map((row) => row.unit_id).filter((id) => {
         const shot = shots.find((item) => item.id === id);
-        return !!shot && reviewableGrids(grids, shot, fingerprint).length > 0;
+        return !!shot && reviewableGrids(grids ?? [], shot, fingerprint).length > 0;
       })
     : [];
-  const shown = receipt?.key === key ? receipt.result : undefined;
   const counts = estimate && {
     fresh: estimate.targets.filter((row) => row.kind !== "redo").length,
     redone: estimate.targets.filter((row) => row.kind === "redo").length,
@@ -204,17 +200,21 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
     calls: estimate.calls?.length ?? estimate.targets.length,
   };
 
-  const submit = async () => {
-    if (!request || busy) return;
-    setBusy(true);
-    try {
-      const result = await enqueueGeneration(location.project, request);
-      setReceipt({ key, result });
-    } catch (error) {
-      useAppStore.getState().pushToast(errMsg(error), "error");
-    } finally {
-      setBusy(false);
+  const generate = () => {
+    if (request?.scope !== "batch" || !request.unit_ids || !estimate?.targets.length || (tiers && !tiers.checked)) return;
+    // 仅提交本轮报价放行的勾选项。即使其他窗口刚好释放占用，也不能扩大计费范围。
+    const ready = new Set(estimate.targets.map((row) => row.unit_id));
+    const unit_ids = picked.filter((id) => ready.has(id));
+    const batch = { ...request, unit_ids };
+    if (batch.action === "video" && batch.confirmed_request_durations) {
+      const approved = Object.entries(batch.confirmed_request_durations).filter(([id]) => ready.has(id));
+      if (approved.length) batch.confirmed_request_durations = Object.fromEntries(approved);
+      else delete batch.confirmed_request_durations;
     }
+    void submit(batch, (result) => shotReceipt(result, chosen, estimate.skipped, t), ({ title, rows }) => ({
+      text: [`${t("studio_episode_number", { episode })} · ${title}`, ...rows.map(({ id, text }) => `${id} · ${text}`)].join("\n"),
+      target: { kind: "shot", episode_id: episode, shot_id: unit_ids[0] },
+    }));
   };
 
   const handoff = () => {
@@ -287,14 +287,14 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {shown ? (
-          <Button size="sm" variant="outline" onClick={() => setReceipt(undefined)}>{t("common:close")}</Button>
+          <Button size="sm" variant="outline" onClick={clear}>{t("common:close")}</Button>
         ) : (
           <>
             <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)} onClick={handoff}>
               <Bot aria-hidden />{t("shots_handoff")}
             </Button>
             <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)}
-              onClick={() => void submit()}>
+              onClick={generate}>
               <Sparkles aria-hidden />
               <span>{t(redo ? "shots_batch_submit_redo" : "shots_batch_submit", { count: estimate?.targets.length ?? 0 })}</span>
               {state && state.status !== "failed" && <span className="tabular-nums">{estimateTotalText(state)}</span>}
@@ -306,22 +306,31 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
   );
 }
 
-function BatchReceipt({ result }: { result: GenerationSubmission }) {
-  const { t } = useTranslation("dashboard");
+type ShotReceipt = ReturnType<typeof shotReceipt>;
+
+function shotReceipt(result: GenerationSubmission, chosen: string[], preview: GenerationEstimate["skipped"], t: TFunction<"dashboard">) {
   const { members, skipped } = result.generation_batch;
   // 一张联合图对应多镜：按真实任务号去重计数，复用的已有任务不算本次新建。
   const created = new Set(members.filter((m) => m.receipt === "submitted" && m.task_id).map((m) => m.task_id));
   const blocked = result.batch_admission && result.batch_admission.decision !== "admitted" ? result.batch_admission : null;
+  const reasons = new Map(preview.map((row) => [row.unit_id, row.reason]));
+  for (const row of skipped) reasons.set(row.unit_id, "reuse");
+  const submitted = new Map(members.map((member) => [member.unit_id, memberReceiptText(member)]));
+  const rows = chosen.map((id) => {
+    const reason = reasons.get(id);
+    return { id, text: submitted.get(id) ?? (reason ? skipReasonText(reason) : t("assets:sheet_not_submitted")), skipped: !!reason };
+  });
+  return { title: t("shots_batch_receipt", { tasks: created.size, count: rows.length }), rows, blocked };
+}
+
+function BatchReceipt({ result }: { result: ShotReceipt }) {
   return (
     <div data-testid="shot-batch-receipt" className="space-y-1" role="status">
-      <p className="font-medium">{t("shots_batch_receipt", { tasks: created.size, count: members.length })}</p>
-      {blocked && <BatchAdmissionSummary admission={blocked} />}
+      <p className="font-medium">{result.title}</p>
+      {result.blocked && <BatchAdmissionSummary admission={result.blocked} />}
       <ul className="relative max-h-28 space-y-0.5 overflow-y-auto text-xs">
-        {members.map((member) => (
-          <li key={member.unit_id} className="wrap-anywhere"><span className="font-mono">{member.unit_id}</span> · {memberReceiptText(member)}</li>
-        ))}
-        {skipped.map((row) => (
-          <li key={row.unit_id} className="text-muted-foreground"><span className="font-mono">{row.unit_id}</span> · {skipReasonText("reuse")}</li>
+        {result.rows.map(({ id, text, skipped }) => (
+          <li key={id} className={cn("wrap-anywhere", skipped && "text-muted-foreground")}><span className="font-mono">{id}</span> · {text}</li>
         ))}
       </ul>
     </div>

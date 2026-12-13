@@ -391,7 +391,7 @@ test.describe("分镜浏览与批量交接", () => {
     const footer = page.getByTestId("shot-inspector-footer");
     await expect(footer.getByRole("button", { name: /生成分镜图/ })).toContainText("0.20");
 
-    await page.getByRole("button", { name: "全集", exact: true }).click();
+    await page.keyboard.press("Alt+KeyG");
     const grid = page.getByTestId("shot-grid");
     await expect(grid.getByRole("heading", { name: /全集/ })).toBeFocused();
     // 未进入选择时点格子只是选中并收起网格
@@ -404,6 +404,8 @@ test.describe("分镜浏览与批量交接", () => {
       await expect(box).toHaveAttribute("aria-checked", "true");
     }
     await expect(footer.getByRole("heading", { name: "仅操作此镜" })).toBeVisible();
+    // 普通字符不能清空勾选。
+    await page.keyboard.press("g");
     const batch = page.getByTestId("shot-batch");
     await expect(page.getByTestId("shot-batch-summary")).toHaveText("已选 2 · 新生成 1 · 重新生成 0 · 跳过 1");
     await expect(batch.getByRole("button", { name: /生成 1 镜/ })).toContainText("0.20");

@@ -260,24 +260,20 @@ export function CharacterDerivativeRow({
       setRenaming(false);
       return;
     }
-    const ok = await run(() =>
-      API.renameCharacterDerivative(projectName, characterName, name, next).then(() => {
-        onRenamed(name, next);
-        if (studio?.derivative === name) studio.selectLook(next);
-        return refreshAfterWrite(projectName, t);
-      }),
-    );
+    const ok = await run(async () => {
+      await API.renameCharacterDerivative(projectName, characterName, name, next);
+      onRenamed(name, next);
+      if (await refreshAfterWrite(projectName, t) === "success") studio?.selectLook(next, name);
+    });
     if (ok) setRenaming(false);
   };
 
   const handleDelete = async () => {
-    const ok = await run(() =>
-      API.deleteCharacterDerivative(projectName, characterName, name).then(() => {
-        unit.discard();
-        if (studio?.derivative === name) studio.selectLook(null);
-        return refreshAfterWrite(projectName, t);
-      }),
-    );
+    const ok = await run(async () => {
+      await API.deleteCharacterDerivative(projectName, characterName, name);
+      unit.discard();
+      if (await refreshAfterWrite(projectName, t) === "success") studio?.selectLook(null, name);
+    });
     if (ok) setDialog(null);
   };
 

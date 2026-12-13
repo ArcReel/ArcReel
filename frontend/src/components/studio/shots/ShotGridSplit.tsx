@@ -16,24 +16,25 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 
-/** 本集联合图：随项目刷新重读，按服务端列表顺序返回。 */
+/** 检查器与批量栏同时响应联合图失效，写后项目刷新失败时也不再使用旧列表。 */
 export function useEpisodeGrids(enabled = true) {
   const { location } = useStudio();
   const project = location.project;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
+  const gridsRevision = useAppStore((s) => s.gridsRevision);
   const [grids, setGrids] = useState<{ key: string; list: GridGeneration[] } | null>(null);
-  const key = `${project}::${location.episode}::${revision}`;
+  const key = `${project}::${location.episode}::${revision}::${gridsRevision}`;
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || location.episode === null) return;
     const controller = new AbortController();
-    API.listGrids(project, { signal: controller.signal })
+    API.listGrids(project, { signal: controller.signal, reviewEpisode: location.episode })
       .then((list) => {
-        if (!controller.signal.aborted) setGrids({ key, list: list.filter((grid) => grid.episode === location.episode) });
+        if (!controller.signal.aborted) setGrids({ key, list });
       })
-      .catch(() => undefined);
+      .catch(() => { if (!controller.signal.aborted) setGrids({ key, list: [] }); });
     return () => controller.abort();
   }, [enabled, key, location.episode, project]);
-  return grids?.key === key ? grids.list : [];
+  return grids?.key === key ? grids.list : null;
 }
 
 /**
@@ -58,7 +59,8 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
   const { t } = useTranslation(["dashboard", "common"]);
   const { location } = useStudio();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
-  const grids = reviewableGrids(useEpisodeGrids(), shot, fingerprint);
+  const pending = useEpisodeGrids();
+  const grids = reviewableGrids(pending ?? [], shot, fingerprint);
   const [open, setOpen] = useState<GridGeneration | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useActiveResourceIds("grid", location.project);
@@ -74,14 +76,18 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
     try {
       const result = await API.splitGrid(location.project, grid.id, { expectedSha256: digest });
       setOpen(null);
+      useAppStore.getState().invalidateGrids();
       // 写后刷新门控：刷新成功才报告完成，失败时由刷新提示接管。
       const refreshed = await refreshAfterWrite(location.project, t, { scope: { episodes: [grid.episode] } });
       if (refreshed === "success") {
         useAppStore.getState().pushToast(t("shots_grid_split_done", { ids: result.updated_scene_ids.join(t("shots_id_separator")) }), "success");
       }
     } catch (error) {
-      // 409：审阅后联合图被替换，服务端未写任何镜头。关掉对话框，作者重新打开时会读到新图。
-      if (error instanceof ApiRequestError && error.status === 409) setOpen(null);
+      // 审阅期间换图或已在别处切分，重新读取当前待审阅列表。
+      if (error instanceof ApiRequestError && error.status === 409) {
+        setOpen(null);
+        useAppStore.getState().invalidateGrids();
+      }
       useAppStore.getState().pushToast(errMsg(error), "error");
     } finally {
       setBusy(false);
@@ -105,7 +111,8 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
         ))}
       </ul>
       {open && (
-        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled || active.has(open.id)} busy={busy}
+        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled || !pending || active.has(open.id)} busy={busy}
+          unavailable={!!pending && !pending.some((grid) => grid.id === open.id)}
           close={() => setOpen(null)} split={(digest) => void split(open, digest)} />
       )}
     </div>
@@ -113,14 +120,16 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
 }
 
 /** 每次打开独立读取一次。关闭时取消未完成的读取并释放预览，晚到的响应不能更新下一次审阅。 */
-function GridReview({ project, grid, shots, disabled, busy, close, split }: {
-  project: string; grid: GridGeneration; shots: ShotFacts[]; disabled: boolean; busy: boolean;
+function GridReview({ project, grid, shots, disabled, busy, unavailable, close, split }: {
+  project: string; grid: GridGeneration; shots: ShotFacts[]; disabled: boolean; busy: boolean; unavailable: boolean;
   close: () => void; split: (digest: string) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [preview, setPreview] = useState<{ src: string; digest: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const members = grid.scene_ids.map((id) => ({ id, shot: shots.find((item) => item.id === id) }));
+  const count = members.filter(({ shot }) => shot).length;
   useEffect(() => {
     const controller = new AbortController();
     let src: string | undefined;
@@ -153,24 +162,22 @@ function GridReview({ project, grid, shots, disabled, busy, close, split }: {
             ) : (
               <p role="status" className="text-muted-foreground">{t("common:loading")}</p>
             )}
-            <p>{t("shots_grid_split_scope", { count: grid.scene_ids.length })}</p>
+            {unavailable ? <p role="alert" className="text-warn">{t("shots_grid_unavailable")}</p>
+              : <p>{t("shots_grid_split_scope", { count })}</p>}
             <ul className="flex flex-wrap gap-1.5">
-              {grid.scene_ids.map((id) => {
-                const member = shots.find((item) => item.id === id);
-                return (
-                  <li key={id} className="rounded-md border border-border px-2 py-0.5 font-mono text-xs">
-                    {id}
-                    {!member ? ` · ${t("shots_grid_member_gone")}` : member.image ? ` · ${t("shots_grid_member_new_version")}` : ""}
-                  </li>
-                );
-              })}
+              {members.map(({ id, shot }) => (
+                <li key={id} className="rounded-md border border-border px-2 py-0.5 font-mono text-xs">
+                  {id}
+                  {!shot ? ` · ${t("shots_grid_member_gone")}` : shot.image ? ` · ${t("shots_grid_member_new_version")}` : ""}
+                </li>
+              ))}
             </ul>
           </div>
         </DialogBody>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>{t("common:cancel")}</DialogClose>
-          <Button disabled={busy || disabled || !loaded || !!error} onClick={() => preview && split(preview.digest)}>
-            <Scissors aria-hidden />{t("shots_grid_split", { count: grid.scene_ids.length })}
+          <Button disabled={busy || disabled || unavailable || !count || !loaded || !!error} onClick={() => preview && split(preview.digest)}>
+            <Scissors aria-hidden />{t("shots_grid_split", { count })}
           </Button>
         </DialogFooter>
       </DialogContent>
