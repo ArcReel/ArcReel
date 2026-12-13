@@ -1,21 +1,9 @@
 
 import type { EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
-import type { PreviewAspect } from "@/utils/preview-aspect";
+import type { AudioPlacement } from "@/components/studio/edit/audio-sync";
 
-
-
-export interface AudioPlacement {
-  id: string;
-  kind: "narration" | "bgm";
-  sourceId: string;
-  start: number;
-  end: number;
-  sourceIn: number;
-  volume: number;
-  fadeIn: number;
-  fadeOut: number;
-  name?: string | null;
-}
+export type { AudioPlacement };
+export { subtitleLayout } from "@/components/studio/edit/subtitle-layout";
 
 export interface NarrationSpan {
   clipId: string;
@@ -31,10 +19,6 @@ export interface PlacedSubtitle {
   start: number;
   end: number;
   text: string;
-}
-
-function round(value: number): number {
-  return Math.round(value * 1e6) / 1e6;
 }
 
 function lanesFor<T extends { start: number; end: number }>(items: readonly T[]): number[] {
@@ -89,21 +73,4 @@ export function audioPlacements(readout: EditTimelineReadout, media: EditTimelin
 
 export function subtitleAt(subtitles: readonly PlacedSubtitle[], t: number): PlacedSubtitle | null {
   return subtitles.find((item) => t >= item.start && t < item.end) ?? null;
-}
-
-export interface SubtitleLayout {
-  fontSizePercentOfShortSide: number;
-  centerFromTopPercent: number;
-  maxWidthPercent: number;
-}
-
-export function subtitleLayout(aspect: PreviewAspect): SubtitleLayout {
-  const portrait = aspect === "9:16";
-  const size = portrait ? 12 : 8;
-  const offset = portrait ? 0.75 : 0.8;
-  return {
-    fontSizePercentOfShortSide: round(((size * 5) / 1080) * 100),
-    centerFromTopPercent: round(50 + offset * 50),
-    maxWidthPercent: portrait ? 82 : 60,
-  };
 }

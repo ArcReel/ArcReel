@@ -1,7 +1,7 @@
 """字幕样式基线：剪映草稿的字幕样式，成片烧入的字幕按它换算。
 
 白字、粗体、黑色描边与阴影；竖屏字号 12、行宽占画布宽度 82%、纵向位置 −0.75，横屏字号 8、行宽 60%、
-纵向位置 −0.8。剪辑视图预览按同一组数值换算字幕外观（frontend/src/components/canvas/edit/preview-tracks.ts
+纵向位置 −0.8。剪辑视图预览按同一组数值换算字幕外观（frontend/src/components/studio/edit/subtitle-layout.ts
 ``subtitleLayout``），改动时一并修改。
 """
 
