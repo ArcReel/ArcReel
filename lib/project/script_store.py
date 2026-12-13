@@ -178,7 +178,7 @@ class ProjectScriptStore(ProjectStore):
             new_script_version: 按整份新剧本发号。已有正式文件时保存本次覆盖移除的文件。
             artifact_basis: 生成调用开始前冻结的剧本来源 basis；普通编辑不传，按提交时现值解析。
             expected_revision: 可选的正式剧本内容基线；在剧本锁内不匹配时拒绝写入。
-            project_update: 与剧本、集索引同一写事务内对 project.json 的额外修改；仅带集号的剧本可用。
+            project_update: 在项目锁内、写入修订与剧本之前校验或修改项目；仅带集号的剧本可用。
 
         Returns:
             保存的文件路径
@@ -187,25 +187,22 @@ class ProjectScriptStore(ProjectStore):
         episode = script.get("episode")
 
         with self._script_lock(project_name, filename):
+            project_path = self.get_project_path(project_name)
+            script_path = Path(self._safe_subpath(project_path / "scripts", filename))
+            before_script = self._load_script_or_none(script_path)
             if not isinstance(expected_revision, _Unset):
-                script_path = Path(self._safe_subpath(self.get_project_path(project_name) / "scripts", filename))
-                current_content = self._load_script_or_none(script_path)
-                actual_revision = script_revision(current_content) if current_content else None
+                actual_revision = script_revision(before_script) if before_script else None
                 if actual_revision != expected_revision:
                     raise ScriptWriteConflict(
                         expected=expected_revision,
                         actual=actual_revision,
-                        current_content=current_content,
+                        current_content=before_script,
                     )
             prepare_on_commit: Callable[[], Callable[[Path], None] | None] | None = None
-            before_script: dict | _Unset | None = _UNSET
             if type(episode) is int and episode > 0 and self.project_exists(project_name):
                 from lib.artifacts.artifact_activation import prepare_episode_script_manifest_commit
 
-                project_path = self.get_project_path(project_name)
                 project_file = self._get_project_file_path(project_name)
-                script_path = Path(self._safe_subpath(project_path / "scripts", filename))
-                before_script = self._load_script_or_none(script_path)
                 items, id_field, script_kind = resolve_items(script)
                 previous_resource_ids: tuple[str, ...] = ()
                 previous_kind = script_kind
@@ -318,6 +315,9 @@ class ProjectScriptStore(ProjectStore):
         if lock_project:
             with self._project_lock(project_name):
                 prepared_on_commit = prepare_on_commit() if prepare_on_commit is not None else on_commit
+                project = self._read_project_raw_unlocked(project_name) if sync_project else None
+                if project is not None and project_update is not None:
+                    project_update(project)
                 transaction_paths = (output_path, project_file) if sync_project else (output_path,)
                 with formal_write_transaction(*transaction_paths):
                     output = self._write_script_unlocked(
@@ -329,13 +329,10 @@ class ProjectScriptStore(ProjectStore):
                         before=before,
                         emit_change=False,
                     )
-                    if sync_project:
-                        project = self._read_project_raw_unlocked(project_name)
+                    if project is not None:
                         if self._requires_unique_asset_namespace(project):
                             ensure_project_asset_namespace(project)
                         self._apply_episode_sync(project, script, filename)
-                        if project_update is not None:
-                            project_update(project)
                         self._migrate_legacy_resolution_on_save(project)
                         self._touch_metadata(project)
                         if self._requires_unique_asset_namespace(project):
