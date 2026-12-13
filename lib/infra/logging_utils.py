@@ -50,7 +50,7 @@ _SIGNED_QUERY_RE = re.compile(
     r"x-goog-signature|x-goog-credential|"
     r"awsaccesskeyid|ossaccesskeyid|security-token|"
     r"q-signature|q-ak|q-sign-algorithm|q-key-time|"
-    r"signature|sig|access_token|auth_token|token|api_key|key|password"
+    r"signature|sig|access_token|auth_token|download_token|token|api_key|key|password"
     r")=)([^&#\s\"'<>]*)"
 )
 _PUBLIC_RELAY_URL_QUERY_RE = re.compile(

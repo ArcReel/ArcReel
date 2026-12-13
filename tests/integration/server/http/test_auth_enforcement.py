@@ -251,3 +251,43 @@ def test_export_endpoint_accepts_download_token(auth_coverage_client):
     token = auth_module.create_download_token("testuser", "demo")
     response = auth_coverage_client.get("/api/v1/projects/demo/export", params={"download_token": token})
     assert response.status_code not in (401, 403)
+
+
+def test_versioned_downloads_require_file_authorization(auth_coverage_client):
+    base = "/api/v1/projects/demo/edit-timelines/tl-00000000"
+    token = auth_module.create_download_token("testuser", "demo")
+    for path, options in (
+        ("storyboards/images", {"revision": 1}),
+        ("final-cut", {"narration": "without_narration", "subtitles": "no_subtitles"}),
+        ("jianying-draft", {"narration": "without_narration", "draft_path": "/Drafts"}),
+    ):
+        response = auth_coverage_client.get(
+            f"{base}/{path}/download", params={"download_token": token, "version": 1, **options}
+        )
+        assert response.status_code in (401, 403), path
+
+
+def test_render_grant_is_only_for_the_selected_file(auth_coverage_client):
+    client = auth_coverage_client
+    base = "/api/v1/projects/demo/edit-timelines/tl-00000000"
+    options = {"version": 1, "narration": "without_narration", "subtitles": "no_subtitles"}
+    grant = client.post(
+        f"{base}/download/token",
+        headers={"Authorization": f"Bearer {_login_token(client)}"},
+        json={"kind": "final_cut", **options},
+    )
+    assert grant.status_code == 200
+    token = grant.json()["download_token"]
+    assert client.get(_PROBE_ENDPOINT, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    for path, query in (
+        ("/api/v1/projects/demo/export", {"scope": "full"}),
+        (f"{base}/jianying-draft/download", {"draft_path": "/Drafts"}),
+        (f"{base}/storyboards/pdf/download", {"version": 1}),
+        (f"{base}/final-cut/download", {**options, "version": 2}),
+        (f"{base}/final-cut/download", {**options, "subtitles": "burned_subtitles"}),
+        (f"{base}/final-cut/download", {**options, "narration": "with_narration"}),
+        (f"{base.replace('demo', 'other')}/final-cut/download", options),
+        (f"{base.replace('00000000', '00000001')}/final-cut/download", options),
+    ):
+        result = client.get(path, params={"download_token": token, **query})
+        assert result.status_code == 403, path

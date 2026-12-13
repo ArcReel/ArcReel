@@ -11,11 +11,11 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
-import { triggerBrowserDownload } from "@/utils/download";
 import type {
   EditTimelineIssueRef,
   JianyingVersion,
   RenderArtifactStatus,
+  RenderDownload,
   RenderKind,
   SubtitleMode,
   TaskItem,
@@ -106,7 +106,6 @@ export function RenderDialog({
             {...options}
             projectName={projectName}
             timelineId={timelineId}
-            timelineName={timelineName}
             kind={kind}
             onKindChange={setKind}
             narration={narrationAvailable ? narration : null}
@@ -126,8 +125,7 @@ export function RenderDialog({
   );
 }
 
-function sameDownload(selected: RenderArtifactView, current: RenderArtifactView, revision?: number) {
-  if (!revision) return selected === current; // 旧工作台的下载地址不校验文件版号。
+function sameDownload(selected: RenderArtifactView, current: RenderArtifactView) {
   return selected.artifact_path === current.artifact_path && selected.version === current.version &&
     selected.status === current.status &&
     (!("revision" in selected) || ("revision" in current && selected.revision === current.revision));
@@ -150,7 +148,6 @@ function downloadExport(url: string, expiresIn: number, onFailure: () => void) {
 function RenderPanel({
   projectName,
   timelineId,
-  timelineName,
   kind,
   onKindChange,
   narration,
@@ -167,7 +164,6 @@ function RenderPanel({
 }: ExportOptions & {
   projectName: string;
   timelineId: string;
-  timelineName: string;
   kind: RenderKind;
   onKindChange: (kind: RenderKind) => void;
   narration: TimelineNarration | null;
@@ -228,40 +224,29 @@ function RenderPanel({
     setDownloadError(null);
     setDownloading(true);
     try {
-      const legacyCut = !revision && kind === "final_cut";
-      const token = legacyCut ? null : await API.requestExportToken(projectName, "current");
       const failed = () => setDownloadError(t("export_file_unavailable"));
+      const version = artifact.version;
+      let file: RenderDownload;
+      if (kind === "final_cut" && "subtitles" in artifact) {
+        file = { kind, version, narration: artifact.narration, subtitles: artifact.subtitles };
+      } else if (kind === "jianying_draft" && "narration" in artifact) {
+        file = { kind, version, narration: artifact.narration, draft_path: draftPath.trim(), jianying_version: jianyingVersion };
+      } else if (boards && "revision" in artifact) {
+        file = { kind, version, revision: artifact.revision };
+      } else {
+        return failed();
+      }
+      const token = await API.requestRenderToken(projectName, timelineId, file);
       const current = downloadTarget.current;
-      if (!current || !sameDownload(artifact, current.artifact, revision) ||
+      if (!current || !sameDownload(artifact, current.artifact) ||
           (current.checkSelection && !await current.checkSelection()) ||
           downloadTarget.current?.artifact !== current.artifact) return failed();
-      if (legacyCut && "download_url" in artifact && artifact.download_url) {
-        triggerBrowserDownload(artifact.download_url, `${timelineName}.mp4`);
-        return;
+      if (file.kind === "jianying_draft") {
+        localStorage.setItem(DRAFT_PATH_STORAGE_KEY, file.draft_path);
+        localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, file.jianying_version);
       }
-      if (!token) return;
-      const target = { projectName, timelineId, downloadToken: token.download_token };
-      if (kind === "final_cut" && "subtitles" in artifact) {
-        const url = API.getFinalCutDownloadUrl({
-          ...target, narration: artifact.narration, subtitles: artifact.subtitles, version: artifact.version,
-        });
-        downloadExport(url, token.expires_in, failed);
-      } else if (kind === "jianying_draft" && "narration" in artifact) {
-        const root = draftPath.trim();
-        localStorage.setItem(DRAFT_PATH_STORAGE_KEY, root);
-        localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, jianyingVersion);
-        const url = API.getJianyingDraftDownloadUrl({
-          ...target, draftPath: root, jianyingVersion, narration: artifact.narration,
-          version: revision ? artifact.version : undefined,
-        });
-        if (revision) downloadExport(url, token.expires_in, failed);
-        else triggerBrowserDownload(url);
-      } else if (boards && "revision" in artifact) {
-        const url = API.getStoryboardDownloadUrl({
-          ...target, kind, version: artifact.version, revision: artifact.revision,
-        });
-        downloadExport(url, token.expires_in, failed);
-      }
+      const url = API.getRenderDownloadUrl(projectName, timelineId, file, token.download_token);
+      downloadExport(url, token.expires_in, failed);
     } catch (err) {
       setDownloadError(errMsg(err));
     } finally {

@@ -6,7 +6,7 @@
 
 凭证只经 ``Authorization`` header 传递，不接受 query param 形态的会话凭证。
 浏览器原生请求（``<img>`` / ``<video>`` src 与原生下载导航）带不了该 header：
-- 导出下载端点使用短时效下载 token（``purpose=download``）作为 query param 唯一认证方式
+- 导出下载端点使用短时效下载 token（项目归档 ``purpose=download``、剪辑文件 ``purpose=render``）
 - 静态媒体文件不要求认证
 SSE 由前端以 fetch 带 header 消费，与普通受保护端点走同一依赖（见 ADR 0028）。
 """

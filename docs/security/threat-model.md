@@ -118,13 +118,14 @@ A compromised Python package, Node package, container image, SDK, ffmpeg build, 
 
 ### Authentication and authorization
 
-`server/http/auth.py` currently provides:
+`server/http/auth.py` and `server/http/render_downloads.py` provide:
 
 - Default-on authentication.
 - Fail-closed handling for a blank `AUTH_ENABLED` value.
 - Generated administrative passwords when none is configured.
 - Seven-day HS256 JWTs.
-- Five-minute project-bound download tokens. Export routes enforce their purpose and project binding, and general session authentication rejects any JWT carrying a `purpose` claim, so they are not accepted as bearer credentials on other routes. Their subjects are copied from the caller, so tokens minted through API keys retain the `apikey:` prefix and remain excluded from API-key management.
+- Five-minute project download tokens for project archives and legacy unversioned Jianying downloads. These retain the caller’s subject, including the `apikey:` prefix for API keys.
+- Single-use, five-minute render download tokens bound to a project, timeline, file type, version and export options. The authenticated client requests a new token for each download. Session authentication rejects all JWTs with a `purpose` claim.
 - Random `arc-` API keys stored as SHA-256 hashes.
 - API-key expiration checks and bounded cache behavior.
 
@@ -139,7 +140,7 @@ There is no account-level RBAC, scoped API key, MFA, JWT revocation list, centra
 
 The absence of a `CurrentUser` parameter in a route function does not establish that the route is unauthenticated. The built-in `providers.router` is currently protected by the centralized registration dependency.
 
-Public routes include authentication bootstrap/login, project/global media delivery, `/health`, and `/agent-installation-guide.md`. Public media requests must resolve inside the allowed root. Files within that root return the same 404 whether absent or outside the media allowlist. Project files also need an allowed directory or the project-root style reference image. The media response carries `X-Content-Type-Options: nosniff`. See [ADR 0028](../adr/0028-media-access-boundaries.md). Self-authenticating routes are limited to the project export routes that verify a short-lived download token; event streams are ordinary protected routes consumed by the frontend through `fetch` with an `Authorization` header as documented in the same ADR.
+Public routes include authentication bootstrap/login, project/global media delivery, `/health`, and `/agent-installation-guide.md`. Public media requests must resolve inside the allowed root. Files within that root return the same 404 whether absent or outside the media allowlist. Project files also need an allowed directory or the project-root style reference image. The media response carries `X-Content-Type-Options: nosniff`. See [ADR 0028](../adr/0028-media-access-boundaries.md). Self-authenticating routes are limited to the project and timeline export routes that verify a short-lived download token; event streams are ordinary protected routes consumed by the frontend through `fetch` with an `Authorization` header as documented in the same ADR.
 
 ### Remote MCP transport
 

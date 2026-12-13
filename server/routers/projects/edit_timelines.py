@@ -34,6 +34,7 @@ from lib.final_cut.overview import EpisodeEditOverview, episode_edit_overview
 from lib.final_cut.service import FinalCutService, FinalCutStatus
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
+from lib.i18n import _
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
 from lib.jianying_draft.basis import DraftNarration
@@ -41,9 +42,17 @@ from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.results import JianyingDraftStatus
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
-from server.http.auth import CurrentUser, verify_download_token
+from server.http.auth import DOWNLOAD_TOKEN_EXPIRY_SECONDS, CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
-from server.http.i18n import Translator
+from server.http.i18n import Locale, Translator
+from server.http.render_downloads import (
+    BoardDownload,
+    CutDownload,
+    DraftDownload,
+    RenderDownload,
+    consume_render_token,
+    issue_render_token,
+)
 from server.services.media.render_submission import enqueue_render_batch
 from server.services.presentation.edit_timelines import EditTimelineBody, RestoreTimelineBody
 from server.services.presentation.final_cuts import final_cut_download_url
@@ -446,8 +455,19 @@ async def read_final_cut(
     return FinalCutStatusResponse(**status.model_dump(), download_url=download_url)
 
 
-def _download_directory(project_name: str, download_token: str, _t: Translator) -> Iterator[Path]:
-    _check_download_token(download_token, project_name, _t)
+@router.post("/projects/{project_name}/edit-timelines/{timeline_id}/download/token")
+def create_render_token(
+    project_name: str, timeline_id: str, body: RenderDownload, locale: Locale, user: CurrentUser, response: Response
+) -> dict[str, str | int]:
+    """签发一次下载所选文件的凭证。"""
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "download_token": issue_render_token(project_name, timeline_id, body, locale),
+        "expires_in": DOWNLOAD_TOKEN_EXPIRY_SECONDS,
+    }
+
+
+def _download_directory() -> Iterator[Path]:
     # 请求结束（含发送中断）后再释放快照。
     with tempfile.TemporaryDirectory(prefix="arcreel-render-") as directory:
         yield Path(directory)
@@ -461,8 +481,12 @@ async def download_final_cut(
     directory: Annotated[Path, Depends(_download_directory, scope="request")],
     narration: DraftNarration,
     subtitles: SubtitleMode,
+    download_token: str,
+    _t: Translator,
     version: int = Query(ge=1),
 ) -> FileResponse:
+    file = CutDownload(kind="final_cut", version=version, narration=narration, subtitles=subtitles)
+    await _check_download_token(download_token, project_name, timeline_id, file, _t)
     try:
         result = await run_sync_transaction(
             service.snapshot,
@@ -477,7 +501,7 @@ async def download_final_cut(
     if result is None:
         raise HTTPException(status_code=404)
     path, filename = result
-    return FileResponse(path, media_type="video/mp4", filename=filename)
+    return FileResponse(path, media_type="video/mp4", filename=filename, headers={"Cache-Control": "no-store"})
 
 
 class ExportJianyingDraftBody(BaseModel):
@@ -569,12 +593,25 @@ async def download_jianying_draft(
     _t: Translator,
     service: JianyingDraftServiceDep,
     directory: Annotated[Path, Depends(_download_directory, scope="request")],
+    download_token: str,
     draft_path: str = Query(..., description="用户本机的剪映草稿目录"),
     version: int | None = Query(None, ge=1, description="下载时预期的草稿文件版号"),
     jianying_version: Literal["5", "6"] = Query("6", description="剪映版本：6 表示 6 及以上，5 表示 5.x"),
     narration: DraftNarration | None = Query(None, description="旁白版本；省略时按项目取默认版本"),
 ) -> FileResponse:
     """下载已登记的剪映草稿：本机草稿目录与剪映版本在此代入，过期的草稿照常可下载。"""
+    file = None
+    if version is not None:
+        if narration is None:
+            raise HTTPException(status_code=422)
+        file = DraftDownload(
+            kind="jianying_draft",
+            version=version,
+            narration=narration,
+            draft_path=draft_path,
+            jianying_version=jianying_version,
+        )
+    locale = await _check_download_token(download_token, project_name, timeline_id, file, _t)
     root = _draft_root(draft_path, _t)
     try:
         package, name = await service.package_download(
@@ -585,18 +622,26 @@ async def download_jianying_draft(
             version=version,
             draft_root=root,
             jianying_version=jianying_version,
-            translate=_t,
+            translate=partial(_, locale=locale) if locale else _t,
         )
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
         raise jianying_draft_api_error(exc) from exc
-    return FileResponse(package, media_type="application/zip", filename=f"{name}.zip")
+    return FileResponse(
+        package, media_type="application/zip", filename=f"{name}.zip", headers={"Cache-Control": "no-store"}
+    )
 
 
-def _check_download_token(download_token: str, project_name: str, _t: Translator) -> None:
+async def _check_download_token(
+    download_token: str, project_name: str, timeline_id: str, file: RenderDownload | None, _t: Translator
+) -> str | None:
     try:
-        verify_download_token(download_token, project_name)
+        if file is None:
+            # 仅旧客户端的无版号剪映下载沿用项目凭证。
+            verify_download_token(download_token, project_name)
+            return None
+        return await run_sync_transaction(consume_render_token, download_token, project_name, timeline_id, file)
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status_code=401, detail=_t("download_expired")) from exc
     except ValueError as exc:
@@ -656,12 +701,16 @@ async def download_storyboards(
     project_name: str,
     timeline_id: str,
     kind: StoryboardFormat,
-    version: int,
+    download_token: str,
+    _t: Translator,
+    version: Annotated[int, Query(ge=1)],
     directory: Annotated[Path, Depends(_download_directory, scope="request")],
     revision: int | None = Query(None, ge=1),
 ) -> FileResponse:
+    file = BoardDownload(kind=kind, version=version, revision=revision)
+    await _check_download_token(download_token, project_name, timeline_id, file, _t)
     export = await _storyboards(project_name, timeline_id, kind)
     path = await run_sync_transaction(export.snapshot, directory, version=version, revision=revision)
     if path is None:
         raise HTTPException(status_code=404)
-    return await asyncio.to_thread(FileResponse, path, filename=path.name)
+    return await asyncio.to_thread(FileResponse, path, filename=path.name, headers={"Cache-Control": "no-store"})

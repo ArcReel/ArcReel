@@ -108,8 +108,16 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
     await TimelineJianyingDraftService(timeline_project).render(
         "demo", timeline_id, narration="without_narration", revision=1
     )
-    assert (await draft_client.get(download, params={**_download_params(token), "version": 1})).status_code == 404
-    assert (await draft_client.get(download, params={**_download_params(token), "version": 2})).status_code == 200
+    options = {"draft_path": "/Drafts", "narration": "without_narration", "jianying_version": "5"}
+    for version, expected in ((1, 404), (2, 200)):
+        grant = await draft_client.post(
+            f"/api/v1/projects/demo/edit-timelines/{timeline_id}/download/token",
+            json={"kind": "jianying_draft", **options, "version": version},
+        )
+        params = {**options, "version": version, "download_token": grant.json()["download_token"]}
+        for changed in ({"draft_path": "/Other"}, {"jianying_version": "6"}, {"narration": "with_narration"}):
+            assert (await draft_client.get(download, params={**params, **changed})).status_code == 403
+        assert (await draft_client.get(download, params=params)).status_code == expected
 
 
 async def test_submit_refusals_answer_before_anything_is_queued(

@@ -312,8 +312,8 @@ describe("Studio 导出", () => {
       episode: 1, timeline_id: info.id, status: "stale", missing: [], artifact_path: "storyboard.pdf",
       revision: 2, version: 7, rendered_at: null,
     }));
-    const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
-    vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestRenderToken>>>();
+    vi.spyOn(API, "requestRenderToken").mockReturnValue(token.promise);
     await open();
     await userEvent.click(await screen.findByRole("radio", { name: /分镜表 PDF/ }));
     expect(await screen.findByText(/此文件来自剪辑 v2/)).toBeInTheDocument();
@@ -323,7 +323,7 @@ describe("Studio 导出", () => {
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
     expect(await screen.findByText(/此文件来自剪辑 v2/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下载旧文件" })).toBeDisabled();
-    token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
+    token.resolve({ download_token: "fake", expires_in: 30 });
     const frame = await waitFor(() => {
       const frames = document.querySelectorAll("iframe");
       expect(frames).toHaveLength(1);
@@ -331,6 +331,7 @@ describe("Studio 导出", () => {
     });
     const url = new URL(frame.src);
     expect(url.pathname).toBe("/api/v1/projects/demo/edit-timelines/tl-1/storyboards/pdf/download");
+    expect(API.requestRenderToken).toHaveBeenCalledWith("demo", "tl-1", { kind: "pdf", version: 7, revision: 2 });
     expect(url.searchParams.get("revision")).toBe("2");
     expect(url.searchParams.get("version")).toBe("7");
 
@@ -342,8 +343,8 @@ describe("Studio 导出", () => {
 
   it.each(["换版", "被占用"])("取令牌时成片%s，停止下载并提示重新核对版本", async (change) => {
     vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "current", version: 1 }));
-    const token = createDeferred<Awaited<ReturnType<typeof API.requestExportToken>>>();
-    vi.spyOn(API, "requestExportToken").mockReturnValue(token.promise);
+    const token = createDeferred<Awaited<ReturnType<typeof API.requestRenderToken>>>();
+    vi.spyOn(API, "requestRenderToken").mockReturnValue(token.promise);
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "下载" }));
     if (change === "换版") {
@@ -355,7 +356,7 @@ describe("Studio 导出", () => {
     }
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
     expect(await screen.findByText(change === "换版" ? "第 2 版" : "正在渲染成片…")).toBeInTheDocument();
-    token.resolve({ download_token: "fake", expires_in: 30, diagnostics: { blocking: [], warnings: [], auto_fixed: [] } });
+    token.resolve({ download_token: "fake", expires_in: 30 });
     expect(await screen.findByText(/请重新打开导出并核对文件版本/)).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
   });
