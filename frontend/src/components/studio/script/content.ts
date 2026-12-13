@@ -102,10 +102,15 @@ function splitReference(text: string) {
   return [text.slice(0, start) + prefix + a + "}", prefix + b + "}" + text.slice(start + mark.raw.length)];
 }
 
+export function splitDuration(duration: Shot["duration_seconds"], index: number) {
+  if (!duration || duration <= 1) return null;
+  return index === 0 ? Math.ceil(duration / 2) : Math.floor(duration / 2);
+}
+
 // 先按完整句子或台词拆分，长句再按字符拆分。参考生视频保留每行 @ 引用和发声标记。
 export function splitShot(shot: Shot, kind: Kind): Shot[] {
   const { body } = shapes[kind];
-  const parts: Shot[] = [{ ...shot }, { ...shot }];
+  const parts: Shot[] = [0, 1].map((i) => ({ ...shot, duration_seconds: splitDuration(shot.duration_seconds, i) }));
   const lines = shot.utterances ?? [];
   const text = shot[body] ?? "";
   if (lines.length > 1) {
@@ -122,8 +127,5 @@ export function splitShot(shot: Shot, kind: Kind): Shot[] {
     [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
     if (lines.length) parts[1].utterances = [];
   }
-  const duration = shot.duration_seconds;
-  parts[0].duration_seconds = duration && duration > 1 ? Math.ceil(duration / 2) : null;
-  parts[1].duration_seconds = duration && duration > 1 ? Math.floor(duration / 2) : null;
   return parts;
 }
