@@ -17,7 +17,7 @@ const NO_EPISODES: never[] = [];
  */
 export function StudioTopBar() {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go, openFocus, canReturn, returnToOrigin, dismissReturn } = useStudio();
+  const { location, layout, go, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
   const episodes = useStudioProject()?.episodes ?? NO_EPISODES;
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
@@ -45,6 +45,7 @@ export function StudioTopBar() {
             return (
               <button
                 key={stage}
+                data-stage={stage}
                 type="button"
                 aria-current={current ? "page" : undefined}
                 onClick={() => go(switchStage(location, stage))}
@@ -76,7 +77,7 @@ export function StudioTopBar() {
         ) : null}
         <WorkspaceNotifications
           onNavigate={({ target }) => {
-            if (target) openFocus(target);
+            if (target) openNotification(target);
           }}
         />
         {showInspectorToggle ? (

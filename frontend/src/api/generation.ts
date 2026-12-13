@@ -18,6 +18,7 @@ import type {
   GenerationEstimate,
   GenerationEstimateRequest,
   GenerationSubmission,
+  BatchProgress,
 } from "@/types";
 import type {
   GridCapability,
@@ -445,6 +446,12 @@ export const generationApi = {
   ): Promise<{ items: TaskItem[]; truncated: boolean }> {
     const query = projectName ? "?" + new URLSearchParams({ project_name: projectName }).toString() : "";
     return apiTransport.request(`/tasks/active${query}`, { signal: options.signal });
+  },
+
+  batchesForTasks(project: string, ids: string[], signal: AbortSignal): Promise<BatchProgress[]> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/generation/batches`, {
+      method: "POST", signal, body: JSON.stringify({ task_ids: ids }),
+    });
   },
 
   lookupTasks(taskIds: string[], projectName: string | null, signal: AbortSignal): Promise<{ items: TaskItem[]; missing_ids: string[] }> {

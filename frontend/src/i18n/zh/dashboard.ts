@@ -1,6 +1,11 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
+  studio_target_gone: "目标已不存在。",
+  studio_task_complete: "任务完成",
+  studio_batch_counts: "成功 {{ok}} · 失败 {{failed}} · 取消 {{cancelled}} · 未提交 {{blocked}}",
+  studio_generation: "生成任务",
+  studio_grid_complete: "联合图任务完成，请审阅后切分。",
   source_body: "正文",
   source_episode: "本集原文",
   source_compare: "对照",

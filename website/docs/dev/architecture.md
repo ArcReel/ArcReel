@@ -57,6 +57,8 @@ flowchart TB
 
 工作台每个页面实例生成独立的窗口标识，写入时通过 `X-ArcReel-Window-Id` 发送。项目 SSE 的 `changes` 事件用 `origin.kind` 区分工作台（`webui`，可带 `window_id`）、Agent（`agent`，含 `session_id`）、外部 MCP（`mcp`）和后台任务（`worker`，可带 `task_id`）。无法确定唯一来源时使用 `unknown`。每项变更可通过 `fields` 列出变化字段，通过 `target` 携带项目内的对象类型、稳定 ID 和可选版本。镜头用 `shot_id` 定位，镜号仅供显示。工作台按影响范围刷新，跳过本窗口写入的变更通知。后台更新保留当前视图和选中项，用户点击通知后才打开目标。
 
+工作台收到任务终态事件后，用 `POST /api/v1/projects/{name}/generation/batches` 查询任务关联的生成批次。请求体 `{"task_ids":["…"]}` 最多包含 200 个任务 ID。接口仅返回当前用户在该项目中的批次，包含提交状态、完成标志、逐目标统计和关联任务的成员。一个任务可对应多镜，也可以被多个批次复用。工作台按生成批次的 `batch_id` 合并通知。项目事件中的同名字段只标识一次广播。重连后，任务快照用于补查断线期间结束的任务。
+
 单集变更时，客户端通过可重复的 `episodes` 查询参数读取指定集。响应中的 `project.episodes` 仍是完整分集清单，`summary.episodes` 与 `asset_fingerprints` 仅覆盖指定集，`summary.episodes_summary` 为 `null`，客户端合并摘要行后重新统计全项目进度。冷开工作台首页时，客户端可先带 `include_episodes=false` 请求首页轻量快照，只读取项目账本、项目级资产计数与广告模式商品图指纹，跳过逐集摘要与全量媒体指纹扫描，待后台全量 `/workspace` 返回后再补齐分集摘要；`include_episodes=false` 不能与 `episodes` 同时传入（否则返回 HTTP 400）。
 
 可见条目通过 `POST /api/v1/projects/{name}/item-locations` 批量定位。请求体 `{"item_ids":["E2S01","S01"]}` 最多含 200 个 ID。响应的 `items` 按请求顺序返回。仅 `found` 返回从 1 开始的 `position`，`deleted`、`ambiguous` 和 `unloaded` 的 `position` 均为 `null`。索引尚未加载时，已存在条目也可能返回 `unloaded` 且 `position` 为 `null`；该接口只查询现有索引，重复调用不会建立索引，客户端待项目事件快照就绪后重新查询仍可见的条目。

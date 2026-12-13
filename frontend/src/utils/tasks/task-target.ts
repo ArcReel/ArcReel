@@ -88,14 +88,21 @@ export function stripScriptsPrefix(path: string): string {
   return path.replace(/^scripts\//, "");
 }
 
-export function buildTaskFailureTarget(task: TaskItem, projectData: ProjectData | null): FocusTarget | null {
+export function buildTaskTarget(
+  task: Pick<TaskItem, "task_type" | "resource_type" | "resource_id" | "script_file" | "episode" | "item_id">,
+  projectData: ProjectData | null,
+  unitId?: string,
+): FocusTarget | null {
   const resource = task.task_type === "image_edit" ? task.resource_type : task.task_type;
   switch (resource) {
+    case "character_derivative":
+      return { kind: "asset", asset_type: "character", asset_id: task.resource_id };
     case "character":
     case "scene":
     case "prop":
     case "product":
       return { kind: "asset", asset_type: resource, asset_id: task.resource_id };
+    case "tts":
     case "grid":
     case "storyboard":
     case "video":
@@ -105,9 +112,9 @@ export function buildTaskFailureTarget(task: TaskItem, projectData: ProjectData 
         (ep) => stripScriptsPrefix(ep.script_file) === file,
       )?.episode);
       if (!episodeId) return null;
-      return resource === "grid"
+      return resource === "grid" && !unitId
         ? { kind: "episode", episode_id: episodeId }
-        : { kind: "shot", episode_id: episodeId, shot_id: task.item_id ?? task.resource_id };
+        : { kind: "shot", episode_id: episodeId, shot_id: unitId ?? task.item_id ?? task.resource_id };
     }
     default:
       return null;

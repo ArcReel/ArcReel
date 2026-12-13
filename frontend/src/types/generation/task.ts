@@ -54,7 +54,23 @@ export type TaskProgress = { task_id: string; seq: number } & (
   | { phase: "retrying"; error: string; attempt: number; max_attempts: number }
 );
 
+export interface BatchProgress {
+  batch_id: string;
+  submission_state: "submitting" | "submitted";
+  done: boolean;
+  counts: Record<TaskStatus | "blocked" | "total", number>;
+  members: {
+    unit_id: string;
+    status: TaskStatus;
+    task: Pick<TaskItem, "task_id" | "task_type" | "resource_id" | "resource_type" | "script_file">;
+    target_deleted: boolean;
+    failed_units: string[];
+    written_count: number;
+  }[];
+}
+
 export interface TaskItem {
+  batch_id?: string | null;
   progress?: TaskProgress;
   task_id: string;
   project_name: string;

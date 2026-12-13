@@ -1,5 +1,10 @@
 
 export default {
+  studio_target_gone: "This item no longer exists.",
+  studio_task_complete: "Task complete",
+  studio_batch_counts: "Succeeded {{ok}} · Failed {{failed}} · Cancelled {{cancelled}} · Not submitted {{blocked}}",
+  studio_generation: "Generation",
+  studio_grid_complete: "Grid ready for review and splitting.",
   source_body: "Script",
   source_episode: "Episode source",
   source_compare: "Compare",

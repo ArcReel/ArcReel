@@ -166,7 +166,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           </span>
         )}
       </div>
-      <div className="surface-media relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
+      <div data-preview-shot={shot?.id} className="surface-media relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
         {!shot ? (
           <p className="p-4 text-sm">{t("studio_shot_pick")}</p>
         ) : url && video ? (

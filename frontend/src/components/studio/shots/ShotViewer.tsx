@@ -129,7 +129,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
           </div>
           </div>
         </DialogHeader>
-        <DialogBody className="flex flex-col overflow-hidden">
+        <DialogBody data-viewer-shot={shot?.id} className="flex flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col gap-2">
           {(unselected || reference) && shot && ordered[0] && (
             <div data-testid={unselected ? "shot-viewer-unselected" : undefined} className="flex flex-wrap items-center gap-2 text-xs">
