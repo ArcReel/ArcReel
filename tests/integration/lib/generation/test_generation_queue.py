@@ -66,6 +66,20 @@ class TestGenerationQueue:
         result = enqueue.result()
         assert result["deduped"] is False
 
+    async def test_queued_reference_video_ignores_stale_advisory_provider_for_dedup(self, db_factory, tmp_path):
+        projects = ProjectManager(tmp_path / "projects")
+        projects.create_project("demo")
+        projects.update_project("demo", lambda p: p.update(video_provider_r2v="ark/doubao-seedance-2-0-260128"))
+        queue = GenerationQueue(session_factory=db_factory, project_manager=projects)
+        request = {"project_name": "demo", "task_type": "reference_video", "media_type": "video", "resource_id": "E1U1"}
+
+        first = await queue.enqueue_task(**request, provider_id="grok")
+        repeated = await queue.enqueue_task(**request, provider_id="ark")
+
+        assert repeated["deduped"]
+        assert repeated["task_id"] == first["task_id"]
+        assert await queue.claim_next_task("video", pool_full_providers=frozenset({"grok"})) is None
+
     @pytest.mark.invariant
     @io_property_settings()
     @given(queued=_VIDEO_RETRIES, running=_VIDEO_RETRIES)

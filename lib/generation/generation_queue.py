@@ -604,6 +604,8 @@ class GenerationQueue:
             except KeyError, ValueError, FileNotFoundError:
                 # 缺少前序产物时仍能排队；执行前按实际输入重新准入。
                 basis = None
+        # 准入时的供应商只提示调度。入队能解析时，去重用同一次解析的供应商和模型。
+        advisory_provider_id = provider_id
         model = None
         if provider_id is None or dedupe_extractor is _media_request_facts:
             derived = await _derive_execution_model_for_enqueue(
@@ -618,7 +620,7 @@ class GenerationQueue:
             )
             if derived is not None:
                 execution_model, settings = derived
-                provider_id = provider_id or execution_model.provider_id
+                provider_id = execution_model.provider_id
                 model = execution_model.model_id
 
         if dedupe_extractor is _media_request_facts:
@@ -674,7 +676,7 @@ class GenerationQueue:
                     dependency_group=dependency_group,
                     dependency_index=dependency_index,
                     user_id=user_id,
-                    provider_id=provider_id,
+                    provider_id=advisory_provider_id or provider_id,
                     batch_id=batch_id,
                     batch_unit_id=batch_unit_id,
                     batch_unit_ids=batch_unit_ids,
