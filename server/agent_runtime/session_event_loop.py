@@ -116,6 +116,12 @@ class SessionEventLoop:
             await self.handle_command_lifecycle(managed, frame)
             return
 
+        # Retry before the next output takes a seq or opens a draft, not on every token.
+        if managed.accepted_pending_log:
+            event = frame.get("event")
+            if msg_type != "stream_event" or (isinstance(event, dict) and event.get("type") == "message_start"):
+                await self._flush_accepted_inputs(managed)
+
         if msg_type == "user":
             cli_uuid = frame.get("uuid")
             if isinstance(cli_uuid, str):
@@ -157,20 +163,29 @@ class SessionEventLoop:
             await managed.entry_pipeline.handle_message(frame)
 
     async def record_accepted_input(self, managed: ManagedSession, message: InFlightInput) -> None:
+        sid, command = managed.session_id, message.cli_uuid
+        if message.wakeup:
+            self._host._unrecorded_wakeups.setdefault(sid, {})[message.client_key] = message
+            await self._append_accepted_input(managed, message)
+            return
+        # The receipt is final even if the first write fails. Ignore any late "dropped".
+        managed.awaiting_receipts.pop(command)
+        managed.accepted_pending_log[command] = message
+        try:
+            await self._host.inputs.settle(sid, command, "accepted")
+        except SQLAlchemyError, OSError:
+            logger.warning("已接纳消息状态写入失败，继续写入事件日志 session_id=%s", sid, exc_info=True)
+        await self._flush_accepted_inputs(managed)
+
+    async def _flush_accepted_inputs(self, managed: ManagedSession) -> None:
+        for command, message in tuple(managed.accepted_pending_log.items()):
+            await self._append_accepted_input(managed, message)
+            if command in managed.accepted_pending_log:
+                break
+
+    async def _append_accepted_input(self, managed: ManagedSession, message: InFlightInput) -> None:
         assert managed.entry_pipeline is not None
         sid, command, key = managed.session_id, message.cli_uuid, message.client_key
-        if message.wakeup:
-            self._host._unrecorded_wakeups.setdefault(sid, {})[key] = message
-        else:
-            # The receipt is final even if the first write fails. Ignore any late "dropped".
-            managed.awaiting_receipts.pop(command)
-            managed.accepted_pending_log.add(command)
-            try:
-                await self._host.inputs.settle(sid, command, "accepted")
-            except SQLAlchemyError, OSError:
-                logger.warning("已接纳消息状态写入失败，等待对账 session_id=%s", sid, exc_info=True)
-                await self._host.publish_queue(sid)
-                return
         await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
         recorded = await self._host.event_log_store.find_by_client_key(sid, key)
         if recorded:
@@ -178,7 +193,7 @@ class SessionEventLoop:
                 self._host._unrecorded_wakeups[sid].pop(key, None)
             else:
                 await self._host.inputs.settle(sid, command, "recorded")
-                managed.accepted_pending_log.discard(command)
+                managed.accepted_pending_log.pop(command)
         if message.wakeup:
             managed.awaiting_receipts.pop(command, None)
         elif not recorded:

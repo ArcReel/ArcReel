@@ -318,7 +318,7 @@ class ManagedSession:
     pending_approvals: dict[str, PendingApproval] = field(default_factory=dict)
     session_allowed_rules: set[str] = field(default_factory=set)
     awaiting_receipts: dict[str, InFlightInput] = field(default_factory=dict)
-    accepted_pending_log: set[str] = field(default_factory=set)
+    accepted_pending_log: dict[str, InFlightInput] = field(default_factory=dict)
     sent_message_entries: dict[str, str] = field(default_factory=dict)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     entry_pipeline: SessionEntryPipeline | None = None
