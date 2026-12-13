@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 import portalocker
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json
 from lib.infra.path_safety import safe_join
@@ -46,7 +46,12 @@ class RevisionSummary(BaseModel, frozen=True):
 class RevisionInfo(RevisionSummary, frozen=True):
     clip_count: int | None = None
     task_ids: frozenset[str] = frozenset()
-    failed_enqueues: frozenset[str] = Field(default=frozenset(), exclude_if=lambda value: not value)
+    # 旧索引只在入队失败后标记。新引用从首次写入起便可在取得事务锁后核对。
+    guarded_enqueues: frozenset[str] = Field(
+        default=frozenset(),
+        validation_alias=AliasChoices("guarded_enqueues", "failed_enqueues"),
+        exclude_if=lambda value: not value,
+    )
     generation_start: int | None = None
     writing_base: int | None = None
 
@@ -245,32 +250,30 @@ class RevisionStore:
         with self._locked() as entries:
             if any(item.task_ids for item in entries):
                 detached = [
-                    item.model_copy(update={"task_ids": frozenset(), "failed_enqueues": frozenset()})
+                    item.model_copy(update={"task_ids": frozenset(), "guarded_enqueues": frozenset()})
                     for item in entries
                 ]
                 atomic_write_bytes(self._index, _history.dump_json(detached))
 
-    def pin(self, number: int, task_id: str) -> None:
+    def pin(self, number: int, task_id: str, *, guarded_enqueue: bool = False) -> None:
         with self._locked() as entries:
             index = self._find(entries, number)
             item = entries[index]
-            entries[index] = item.model_copy(update={"task_ids": item.task_ids | {task_id}})
+            # 引用和恢复依据一次发布。事务失败后项目卷也可能已无法写入。
+            update = {"task_ids": item.task_ids | {task_id}}
+            if guarded_enqueue:
+                update["guarded_enqueues"] = item.guarded_enqueues | {task_id}
+            entries[index] = item.model_copy(update=update)
             self._publish(entries)
-
-    def mark_failed_enqueue(self, number: int, task_id: str) -> None:
-        """仅标记仍持有的引用。丢失提交响应时，任务可能已经执行完并释放。"""
-        with self._locked() as entries:
-            for index, item in enumerate(entries):
-                if item.number == number and task_id in item.task_ids:
-                    entries[index] = item.model_copy(update={"failed_enqueues": item.failed_enqueues | {task_id}})
-                    self._publish(entries)
-                    return
 
     def release(self, number: int, task_id: str) -> None:
         with self._locked() as entries:
             index = self._find(entries, number)
             item = entries[index]
             entries[index] = item.model_copy(
-                update={"task_ids": item.task_ids - {task_id}, "failed_enqueues": item.failed_enqueues - {task_id}}
+                update={
+                    "task_ids": item.task_ids - {task_id},
+                    "guarded_enqueues": item.guarded_enqueues - {task_id},
+                }
             )
             self._publish(entries)

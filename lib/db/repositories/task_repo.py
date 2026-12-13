@@ -1,6 +1,7 @@
 """Async repository for generation task queue."""
 
 import logging
+import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from contextlib import AbstractContextManager
@@ -9,7 +10,7 @@ from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -22,7 +23,7 @@ from lib.db.repositories.base import BaseRepository, rowcount
 from lib.episode.episode_ids import parse_episode_resource_id
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
-from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
+from lib.infra.async_thread import EventLoopBridge, run_sync_transaction, settle_transaction
 from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
 
 logger = logging.getLogger(__name__)
@@ -193,11 +194,27 @@ class TaskRepository(BaseRepository):
             unit_id = invalid or unit_ids[0]
             raise ValueError(f"batch '{batch_id}' does not own unit '{unit_id}' in project '{project_name}'")
 
-    async def try_lock_render_enqueue(self, task_id: str) -> bool:
-        """PG 客户端断线后 COMMIT 仍可能在服务端进行。按任务串行化提交与缺失核查。"""
+    async def _try_sqlite_writer(self) -> bool:
+        # 只尝试一次。编辑或删除不能等在途入队提交，归还连接前恢复原先的等待配置。
+        connection = await self.session.connection()
+        timeout = (await connection.exec_driver_sql("PRAGMA busy_timeout")).scalar_one()
+        try:
+            await connection.exec_driver_sql("PRAGMA busy_timeout=0")
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
+                return False
+            raise
+        finally:
+            await connection.exec_driver_sql(f"PRAGMA busy_timeout={timeout}")
+        return True
+
+    async def try_lock_render_enqueue(self, task_id: str, *, after_flush: bool) -> bool:
+        """在发布引用前和缺行核查前，分别取得同一把事务锁。"""
         if self.session.get_bind().dialect.name == "sqlite":
-            # SQLite 提交在本地连接上执行，失败补偿只在会话退出后开始。
-            return True
+            # INSERT 成功后本事务已独占写锁。核查从新会话开始，取消也须等连接配置复原。
+            return after_flush or await settle_transaction(self._try_sqlite_writer())
+        # PG 客户端断线后 COMMIT 仍可能在服务端进行。
         key = int.from_bytes(uuid.UUID(hex=task_id).bytes[:8], signed=True)
         return bool(await self.session.scalar(select(func.pg_try_advisory_xact_lock(key))))
 

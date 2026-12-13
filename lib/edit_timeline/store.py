@@ -173,7 +173,7 @@ class EditTimelineStore:
             entries = RevisionStore(self._project_dir, "timeline", timeline_id).history()
             return (
                 {task: item.number for item in entries for task in item.task_ids},
-                {task for item in entries for task in item.failed_enqueues},
+                {task for item in entries for task in item.task_ids & item.guarded_enqueues},
             )
 
     def release_finished(self, timeline_id: str, finished: dict[str, int]) -> None:

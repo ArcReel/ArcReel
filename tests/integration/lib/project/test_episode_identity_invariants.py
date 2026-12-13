@@ -69,10 +69,8 @@ class EpisodeHistory(RuleBasedStateMachine):
         if pending:
             history = RevisionStore(self.project_dir, "timeline", self.timelines[episode])
             for task in range(pending):
-                history.pin(1, str(task))
-                if task == 0:
-                    # 入队回执丢失，核查尚未完成时仍要保护整集。
-                    history.mark_failed_enqueue(1, str(task))
+                # 不论是否有入队保护，核查前都不能删除整集。
+                history.pin(1, str(task), guarded_enqueue=task == 0)
             for task in range(pending):
                 with pytest.raises(EpisodeManagementError) as blocked:
                     delete_episode(self.pm, "demo", episode, revision=impact.revision)

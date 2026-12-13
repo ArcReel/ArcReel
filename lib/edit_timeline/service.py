@@ -4,6 +4,7 @@ import asyncio
 import logging
 import secrets
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from lib.edit_timeline.model import (
 )
 from lib.edit_timeline.operations import (
     InsertClip,
+    SetSubtitle,
     TimelineOperation,
     apply_operations,
     default_source_volume,
@@ -239,7 +241,7 @@ class EditTimelineService:
 
         try:
             store = await asyncio.to_thread(self._store, project_name)
-            pins, failed = await asyncio.to_thread(store.render_pin_snapshot, timeline_id)
+            pins, recoverable = await asyncio.to_thread(store.render_pin_snapshot, timeline_id)
             if not pins:
                 return
             queue = self._queue or get_generation_queue()
@@ -252,8 +254,8 @@ class EditTimelineService:
                 and task["payload"].get("timeline_id") == timeline_id
                 and task["payload"].get("revision") == pins[task_id]
             }
-            # 新任务在提交前也不可见。只重查快照中已经退出入队流程的失败项。
-            for task_id in failed - tasks.keys():
+            # 提交前任务也不可见。仅对有入队保护或旧失败标记的引用，在取得事务锁后重查。
+            for task_id in recoverable - tasks.keys():
                 if await queue.render_enqueue_absent(task_id):
                     finished[task_id] = pins[task_id]
             if finished:
@@ -500,7 +502,7 @@ class EditTimelineService:
         unit_ids = {clip.unit_id for clip in document.latest.content.clips}
         unit_ids |= {operation.unit_id for operation in operations if isinstance(operation, InsertClip)}
         sources = await load_episode_sources(self._projects, project_name, script, unit_ids)
-        written = await run_sync_transaction(
+        written, sources = await run_sync_transaction(
             self._edit_sync,
             project_name,
             timeline_id,
@@ -508,6 +510,7 @@ class EditTimelineService:
             normalized_summary,
             operations,
             sources,
+            unit_ids,
             author,
         )
         await self.reconcile_render_pins(project_name, timeline_id)
@@ -538,10 +541,11 @@ class EditTimelineService:
         summary: str,
         operations: Sequence[TimelineOperation],
         sources: EpisodeSources,
+        unit_ids: set[str],
         author: RevisionAuthor,
-    ) -> _Written:
+    ) -> tuple[_Written, EpisodeSources]:
         store = self._store(project_name)
-        with store.locked_timeline(timeline_id) as document:
+        with store.locked_timeline(timeline_id) as document, ExitStack() as locks:
             _require_base(document, base_number)
             latest = document.latest
             if not summary or len(summary) > REVISION_SUMMARY_MAX_LENGTH:
@@ -560,6 +564,13 @@ class EditTimelineService:
                     latest_revision=latest.number,
                     action="correct_operations",
                 )
+            if any(isinstance(operation, SetSubtitle) for operation in operations):
+                # 取回素材时脚本可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文。
+                root = self._projects.get_project_path(project_name)
+                locks.enter_context(project_metadata_lock(root, journal=False))
+                script = load_episode_script_units(self._projects, project_name, document.episode)
+                if script != sources.script:
+                    sources = episode_sources(self._projects, project_name, script, unit_ids)
             try:
                 applied = apply_operations(
                     latest.content,
@@ -588,7 +599,7 @@ class EditTimelineService:
                 }
             )
             store.write(updated)
-        return _Written(updated, base_number, applied.targets | applied.changed, applied.deleted)
+        return _Written(updated, base_number, applied.targets | applied.changed, applied.deleted), sources
 
     async def list_timelines(self, project_name: str, *, episode: int | None = None) -> tuple[TimelineSummary, ...]:
         def load() -> list[EditTimelineDocument]:

@@ -1,12 +1,14 @@
 """字幕逐条改字：按「片段 + 镜头内第几句」存为剪法覆盖，预览与静图预演按修订读取，台词与配音不动。"""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
 from lib.edit_timeline.operations import TimelineOperationAdapter
+from lib.infra.json_io import load_json
 from lib.project.project_manager import ProjectManager
 from server.services.presentation.timeline_preview import TimelinePreviewService
 
@@ -144,6 +146,58 @@ async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
     assert [line.text for line in readout.clips[1].subtitles] == ["船来了。", "等等。"]
     _voiceover(pm, "{等等。船来了。等等。}")
     assert [item.active for item in (await service.read("demo", timeline_id)).subtitle_overrides] == [True]
+
+
+def _editor_with_concurrent_script_change(pm: ProjectManager, text: str) -> EditTimelineService:
+    """取到第一份脚本快照后，另一位作者立即保存新台词。"""
+    changed = False
+
+    def read(path: Path) -> dict:
+        nonlocal changed
+        script = load_json(path)
+        if not changed:
+            changed = True
+            _voiceover(pm, text)
+        return script
+
+    return EditTimelineService(ProjectManager(pm.data_root, script_reader=read))
+
+
+async def test_script_change_during_media_load_rejects_entire_subtitle_batch(
+    pm: ProjectManager, service: EditTimelineService
+) -> None:
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    timeline_id = created.timeline.id
+    editor = _editor_with_concurrent_script_change(pm, "{下雨了}")
+    with pytest.raises(EditTimelineError) as error:
+        await _edit(
+            editor,
+            timeline_id,
+            created.revision,
+            {"op": "insert", "unit_id": "E1U2", "after": "c2"},
+            _subtitle("c4", "风起了", "起风了", 0),
+        )
+
+    assert error.value.code == "operation_invalid"
+    params = error.value.params
+    assert (params["operation_index"], params["field"], params["allowed"]) == (1, "source", "0: 下雨了")
+    detail = await service.read("demo", timeline_id)
+    assert detail.revision == created.revision
+    assert [clip.id for clip in detail.clips] == ["c1", "c2", "c3"]
+    assert not detail.subtitle_overrides
+
+
+async def test_unique_source_moves_during_media_load_and_receipt_uses_current_sentences(
+    pm: ProjectManager, service: EditTimelineService
+) -> None:
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    editor = _editor_with_concurrent_script_change(pm, "{下雨了。风起了}")
+
+    written = await _edit(editor, created.timeline.id, created.revision, _subtitle("c2", "风起了", "起风了"))
+
+    assert [line.text for line in written.clips[0].subtitles] == ["下雨了。", "起风了"]
+    detail = await service.read("demo", created.timeline.id)
+    assert [(item.index, item.active) for item in detail.subtitle_overrides] == [(1, True)]
 
 
 async def test_unknown_source_sentence_lists_the_unit_sentences(
