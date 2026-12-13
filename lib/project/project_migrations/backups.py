@@ -1,7 +1,7 @@
 """Versioned backups a migration step writes before touching one of its inputs.
 
 Backup names are ``<file>.bak.v<from_version>-<timestamp>``; the runner's
-cleanup recognises exactly this shape. Kept copies (``<file>.kept.v<N>-<ts>``)
+cleanup recognises exactly this shape. Kept copies (``<file>.kept.v<N>-<number>``)
 hold the side a legacy-shape normalization set aside and are never cleaned up. A backup whose content already exists
 for the same starting version is not written again, so a migration that keeps
 failing on an unchanged project leaves one backup, not one per attempt.
@@ -9,12 +9,16 @@ failing on an unchanged project leaves one backup, not one per attempt.
 
 import re
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from lib.infra.json_io import atomic_write_bytes
 
 _BACKUP_RE = re.compile(r"\.bak\.v\d+-\d+$")
 _KEPT_COPY_RE = re.compile(r"\.kept\.v\d+-\d+$")
+_archive_import = ContextVar("archive_import", default=False)
 
 
 def is_versioned_backup_name(name: str) -> bool:
@@ -82,19 +86,29 @@ def ensure_versioned_backup(source: Path, from_version: int) -> Path | None:
     return backup
 
 
-def kept_copy_name(base_name: str, from_version: int, ts: int) -> str:
+@contextmanager
+def archive_kept_copy_names() -> Generator[None]:
+    """ZIP 预览和确认分别在空暂存区升级。两次按包内已有文件取号，不能依赖导入时间。"""
+    token = _archive_import.set(True)
+    try:
+        yield
+    finally:
+        _archive_import.reset(token)
+
+
+def kept_copy_name(base_name: str, from_version: int, number: int) -> str:
     """例如 script_plan_segments.json → script_plan_segments.json.kept.v9-1712345678。"""
 
-    return f"{base_name}.kept.v{from_version}-{ts}"
+    return f"{base_name}.kept.v{from_version}-{number}"
 
 
 def allocate_kept_copy_path(source: Path, from_version: int) -> Path:
     """Pick a non-existing kept-copy path beside ``source`` for ``from_version``."""
-    ts = int(time.time())
-    target = source.with_name(kept_copy_name(source.name, from_version, ts))
+    number = 1 if _archive_import.get() else int(time.time())
+    target = source.with_name(kept_copy_name(source.name, from_version, number))
     while target.exists() or target.is_symlink():
-        ts += 1
-        target = source.with_name(kept_copy_name(source.name, from_version, ts))
+        number += 1
+        target = source.with_name(kept_copy_name(source.name, from_version, number))
     return target
 
 
@@ -116,6 +130,7 @@ def set_aside_as_kept_copy(source: Path, from_version: int, *, copy: bool = Fals
 
 __all__ = [
     "allocate_kept_copy_path",
+    "archive_kept_copy_names",
     "ensure_versioned_backup",
     "is_kept_copy_for",
     "is_kept_copy_name",
