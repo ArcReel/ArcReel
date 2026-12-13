@@ -3,7 +3,7 @@ import { Crosshair, FileEdit, FileSearch, Loader2, ShieldAlert, Sparkles, Termin
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
-import { estimateTotalText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, quotedCostText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GENERATION_ASSET_TYPES } from "@/types";
@@ -14,7 +14,6 @@ import type {
   GenerationEstimateRequest,
   PendingApproval,
 } from "@/types";
-import { formatCost } from "@/utils/providers/cost-format";
 import { useToolLabel } from "./chat/WorkRow";
 
 interface AgentApprovalCardProps {
@@ -94,12 +93,7 @@ function GenerationScope({
     const { unit_id: id, reason } = item;
     if (reason.endsWith("_not_found")) return [];
     if (item.request_duration_seconds) {
-      const cost = item.billing_mode === "subscription"
-        ? t("workflow:tier_subscription")
-        : item.estimated_cost
-          ? t("workflow:tier_cost", { cost: formatCost(item.estimated_cost) })
-          : t("agent_approval_estimate_unknown");
-      const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost });
+      const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost: quotedCostText(item) });
       return [{ id: label(id), text }];
     }
     return [{ id: label(id), text: skipReasonText(reason) }];

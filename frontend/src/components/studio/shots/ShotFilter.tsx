@@ -5,10 +5,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { isFiltered, SHOT_FILTERS, useShotsView, type ShotFilter } from "./episode-shots";
 
 /** 胶片条与全集网格共用的筛选：两处读写同一份视图状态。 */
-export function ShotFilterControls({ total, shown }: { total: number; shown: number }) {
+export function ShotFilterControls({ total, shown, reference }: { total: number; shown: number; reference: boolean }) {
   const { t } = useTranslation("dashboard");
   const [view, updateView] = useShotsView();
   // 切换筛选会清空勾选：勾选期间先预告，切换时立即清空。
+  const filters = SHOT_FILTERS.filter((value) => !reference || value !== "no_image");
   const change = (patch: Partial<typeof view>) => updateView({ ...patch, picked: [] });
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -21,10 +22,10 @@ export function ShotFilterControls({ total, shown }: { total: number; shown: num
         </InputGroupAddon>
       </InputGroup>
       <Select<ShotFilter> value={view.filter} onValueChange={(next) => next && change({ filter: next })}
-        items={SHOT_FILTERS.map((value) => ({ value, label: t(`shots_filter_${value}`) }))}>
+        items={filters.map((value) => ({ value, label: t(`shots_filter_${value}`) }))}>
         <SelectTrigger size="sm" aria-label={t("shots_filter")} className="w-auto max-w-40"><SelectValue /></SelectTrigger>
         <SelectContent>
-          {SHOT_FILTERS.map((value) => <SelectItem key={value} value={value}>{t(`shots_filter_${value}`)}</SelectItem>)}
+          {filters.map((value) => <SelectItem key={value} value={value}>{t(`shots_filter_${value}`)}</SelectItem>)}
         </SelectContent>
       </Select>
       {isFiltered(view) && <span className="text-xs text-muted-foreground tabular-nums">{t("shots_filter_count", { shown, total })}</span>}

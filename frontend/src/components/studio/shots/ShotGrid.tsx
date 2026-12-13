@@ -9,15 +9,15 @@ import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSummary";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
-import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { useShotEstimate, ShotDurationConfirmation } from "./ShotEstimate";
 import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmission } from "@/types";
 import { errMsg } from "@/utils/async";
-import { estimateTotalText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
-import { useStudio, useStudioProject } from "../studio-context";
+import { useStudio } from "../studio-context";
 import { matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
 import { isDirty, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
@@ -31,7 +31,6 @@ type BatchAction = "storyboard" | "video";
 export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
@@ -42,8 +41,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
     const chosen = new Set(view.picked);
     return read.shots.filter((shot) => chosen.has(shot.id)).map((shot) => shot.id);
   }, [read.shots, view.picked]);
-  // 参考生视频的批量生成由其文稿检查器接入，这里只提供浏览与定位。
-  const batchable = project?.generation_mode !== "reference_video" && read.kind !== "video_units";
+  const reference = read.kind === "video_units";
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -77,8 +75,8 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
         <h3 id="shot-grid-title" ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold outline-none">
           {t("shots_grid_title", { count: visible.length })}
         </h3>
-        <ShotFilterControls total={read.shots.length} shown={visible.length} />
-        {batchable && (view.selecting ? (
+        <ShotFilterControls reference={read.kind === "video_units"} total={read.shots.length} shown={visible.length} />
+        {view.selecting ? (
           <>
             <Button size="sm" variant="ghost" disabled={!visible.length}
               onClick={() => updateView({ picked: visible.map((shot) => shot.id) })}>
@@ -91,7 +89,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           <Button size="sm" variant="outline" onClick={() => updateView({ selecting: true })}>
             <CheckSquare aria-hidden />{t("shots_select")}
           </Button>
-        ))}
+        )}
         <Button size="icon-sm" variant="ghost" aria-label={t("shots_grid_close")} title={t("shots_grid_close")}
           onClick={() => updateView({ grid: false, selecting: false, picked: [] })}>
           <X aria-hidden />
@@ -143,37 +141,40 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           </ul>
         )}
       </div>
-      {batchable && view.selecting && <BatchBar picked={pickedIds} shots={read.shots} />}
+      {view.selecting && <BatchBar picked={pickedIds} shots={read.shots} reference={reference} />}
     </section>
   );
 }
 
-function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFacts[] }) {
+function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shots: ShotFacts[]; reference: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location, openFocus } = useStudio();
   const episode = location.episode!;
   // 有未保存输入的镜头不进估算与提交，避免按旧稿计费；其余镜头照常。
   const unsavedKey = useShotDrafts((s) =>
-    chosen.filter((id) => isDirty(s.drafts[shotDraftKey({ project: location.project, episode, id })])).join("\n"));
+    chosen.filter((id) => {
+      const draft = s.drafts[shotDraftKey({ project: location.project, episode, id })];
+      return isDirty(draft) || draft?.saving || draft?.written !== undefined;
+    }).join("\n"));
   const unsaved = useMemo(() => (unsavedKey ? unsavedKey.split("\n") : []), [unsavedKey]);
   const picked = useMemo(() => chosen.filter((id) => !unsaved.includes(id)), [chosen, unsaved]);
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
-  const grids = useEpisodeGrids();
-  const [action, setAction] = useState<BatchAction>("storyboard");
+  const grids = useEpisodeGrids(!reference);
+  const [action, setAction] = useState<BatchAction>(reference ? "video" : "storyboard");
   const [redo, setRedo] = useState(false);
   const [grid, setGrid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ key: string; result: GenerationSubmission }>();
   const key = JSON.stringify([action, redo, grid, picked]);
   // 空选不请求：unit_ids 省略即全集，不能作为空选的退化。
-  const request = useMemo<GenerationEstimateRequest | null>(() => {
+  const selection = useMemo<GenerationEstimateRequest | null>(() => {
     if (!picked.length) return null;
     const base = { scope: "batch", episode_id: episode, unit_ids: picked, force: redo } as const;
     return action === "storyboard"
       ? { ...base, action, ...(grid ? { storyboard_method: "grid" as const } : {}) }
       : { ...base, action };
   }, [action, episode, grid, picked, redo]);
-  const state = useGenerationEstimate(request);
+  const { request, state, tiers } = useShotEstimate(selection);
   const priced = state?.status === "ready" ? state.estimate : null;
   const estimate: GenerationEstimate | null = unsaved.length
     ? {
@@ -223,14 +224,14 @@ function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFact
   };
 
   return (
-    <div data-testid="shot-batch" className="glass-surface shrink-0 space-y-2 border-t border-border p-3 text-sm">
+    <div data-testid="shot-batch" className="glass-surface relative max-h-[60%] shrink-0 space-y-2 overflow-y-auto border-t border-border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <ButtonGroup aria-label={t("shots_batch_action")}>
+        {!reference && <ButtonGroup aria-label={t("shots_batch_action")}>
           {(["storyboard", "video"] as const).map((option) => (
             <Button key={option} size="sm" variant={action === option ? "secondary" : "ghost"} aria-pressed={action === option}
               onClick={() => setAction(option)}>{t(option === "storyboard" ? "shots_preview_image" : "shots_preview_video")}</Button>
           ))}
-        </ButtonGroup>
+        </ButtonGroup>}
         <ButtonGroup aria-label={t("shots_batch_mode")}>
           {([false, true] as const).map((option) => (
             <Button key={String(option)} size="sm" variant={redo === option ? "secondary" : "ghost"} aria-pressed={redo === option}
@@ -248,6 +249,7 @@ function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFact
       </div>
       {shown ? <BatchReceipt result={shown} /> : (
         <>
+          {tiers && <ShotDurationConfirmation tiers={tiers} />}
           <p data-testid="shot-batch-summary" className="tabular-nums" aria-live="polite">
             {!chosen.length ? t("shots_batch_pick") : !counts || (picked.length && !priced) ? t("agent_approval_estimate_loading") : t("shots_batch_counts", {
               picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
@@ -264,7 +266,9 @@ function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFact
               <summary className="cursor-pointer">{t("shots_batch_skipped", { count: estimate.skipped.length })}</summary>
               <ul className="relative mt-1 max-h-24 space-y-0.5 overflow-y-auto">
                 {estimate.skipped.map((row) => (
-                  <li key={row.unit_id} className="wrap-anywhere"><span className="font-mono">{row.unit_id}</span> · {skipReasonText(row.reason)}</li>
+                  <li key={row.unit_id} className="wrap-anywhere"><span className="font-mono">{row.unit_id}</span> · {row.request_duration_seconds
+                    ? t("agent_approval_confirm_duration", { seconds: row.request_duration_seconds, cost: quotedCostText(row) })
+                    : skipReasonText(row.reason)}</li>
                 ))}
               </ul>
             </details>
@@ -276,10 +280,10 @@ function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFact
           <Button size="sm" variant="outline" onClick={() => setReceipt(undefined)}>{t("common:close")}</Button>
         ) : (
           <>
-            <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy} onClick={handoff}>
+            <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)} onClick={handoff}>
               <Bot aria-hidden />{t("shots_handoff")}
             </Button>
-            <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={!estimate?.targets.length || busy}
+            <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={!estimate?.targets.length || busy || (tiers && !tiers.checked)}
               onClick={() => void submit()}>
               <Sparkles aria-hidden />
               <span>{t(redo ? "shots_batch_submit_redo" : "shots_batch_submit", { count: estimate?.targets.length ?? 0 })}</span>

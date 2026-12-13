@@ -41,7 +41,7 @@ function assets(row: Shot): MediaFields | null {
 
 export function shotFacts(row: Shot, kind: Kind): ShotFacts {
   const media = assets(row);
-  const image = media?.storyboard_image || null;
+  const image = kind === "video_units" ? null : media?.storyboard_image || null;
   const video = media?.video_clip || null;
   return {
     id: identity(row, kind),
@@ -88,6 +88,10 @@ export function useEpisodeScript(): EpisodeScriptRead {
   }
   if (!script || script.episode !== location.episode) return { ...base, status: "loading", shots: [] };
   return { ...base, status: "ready", shots };
+}
+
+export function videoResource(kind: Kind) {
+  return kind === "video_units" ? "reference_videos" : "videos";
 }
 
 export const SHOT_FILTERS = ["all", "no_image", "no_video", "has_video"] as const;

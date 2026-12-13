@@ -53,6 +53,22 @@ describe("单镜草稿保存", () => {
     expect(useShotDrafts.getState().drafts[shotDraftKey(target)]).toBeUndefined();
   });
 
+  it("参考文稿在保存期间改回原文，下一次保存仍按回执修订提交这次改动", async () => {
+    const shot = { ...target, kind: "video_units", id: "E1U4" } as const;
+    const row = { unit_id: shot.id, text: "@[Lin] 回头" };
+    const edit = vi.spyOn(episodesApi, "editScriptBatch")
+      .mockResolvedValueOnce({ success: true, revision: 5 } as Awaited<ReturnType<typeof episodesApi.editScriptBatch>>)
+      .mockResolvedValueOnce({ success: true, revision: 6 } as Awaited<ReturnType<typeof episodesApi.editScriptBatch>>);
+    editShotDraft(shot, row, 3, { text: "@[Lin/雨衣] 转身", duration_seconds: 5 });
+    const saving = saveShotDraft(shot);
+    editShotDraft(shot, row, 3, { text: row.text });
+    await expect(saving).resolves.toBe(false);
+    await expect(saveShotDraft(shot)).resolves.toBe(true);
+    expect(edit.mock.calls[1][1]).toMatchObject({
+      expected_revision: 5, operations: [{ op: "update", id: "E1U4", fields: { text: row.text } }],
+    });
+  });
+
   it("同一字段已被别处改过时不覆盖，保留草稿和现状待作者核对", async () => {
     editShotDraft(target, original, 3, { novel_text: "新文" });
     const edit = vi.spyOn(episodesApi, "editScriptBatch").mockRejectedValue(conflict(5));

@@ -175,7 +175,7 @@ An ad has one episode. You can enter a brief during creation and edit it later i
 
 #### Recommended Workflow {#ad-flow}
 
-1. In **Script**, check the audience, selling points and call to action. Enter voiceover copy and products for each shot. For reference video, use `@[Product name]` in the unit text.
+1. In **Script**, check the audience, selling points and call to action. Enter voiceover copy and products for each shot. For reference video, use `@[Product name]` in the shot script.
 2. In **Assets**, open a product to check its name, description and original photos. You can also select **Add product** and upload originals after creating the entry.
 3. In **Storyboard**, check product fidelity. Shots that reference a product use its original photos directly for image generation, even without a product sheet.
 4. In **Edit**, review pacing and total duration.
@@ -253,7 +253,13 @@ When a few shots in a group are missing storyboard images, you can generate them
 
 ### 4.3 Reference to Video {#reference-video-route}
 
-Instead of using an ordinary storyboard as the sole input, the workflow directly provides reference images such as asset images of characters, scenes, props, or merchandise.
+Reference to Video skips storyboard images. Select a shot in **Storyboard** and edit its script directly in the inspector. Existing shot IDs such as `E1U4` stay the same.
+
+1. Type `@` and use the arrow keys and Enter or the mouse to choose a character, look, scene, prop, or product. `@[Lin/Raincoat]` references a specific look. `@[Lin]:{Wait for me}` identifies the speaker only. A product without a sheet can use the original photos you uploaded. Select **View final prompt** to check the text and images that will go to the model.
+2. Set the planned duration, keep the project default or select a video model for this shot, then save. You can keep typing during a save. Save again to include those edits. If another writer edited the same shot, review the latest script and decide whether to discard your draft or keep your changes on top of it.
+3. Check the price estimate. If the script calls for 5 seconds and the model requires 8, you can accept 8 seconds for generation and billing while keeping 5 seconds in the script. You can also change the script to 8 seconds and save. Select **Generate video** to submit. Check the duration again after changing the model or script.
+
+If someone changes the script during generation, the new video may appear only in the version history. With no current video, click **View versions**. With a current video, click **Open viewer** to compare two versions side by side or open **Versions** to switch clips.
 
 #### Advantages {#reference-video-pros}
 
@@ -332,7 +338,7 @@ Confirm:
 - Characters, scenes and props that first appear in each episode,
 - Content that must not be rewritten.
 
-Check references and speakers against registered assets. In reference-to-video projects, write asset references as `@[name]` in the unit text.
+Check references and speakers against registered assets. In reference-to-video projects, write asset references as `@[name]` in the shot script.
 
 ### Stage 3: Asset sheets {#stage-reference-assets}
 
