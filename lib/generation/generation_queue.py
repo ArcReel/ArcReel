@@ -382,6 +382,31 @@ def _updated_request_payload(
     return {**task["payload"], "_request_identity": identity}
 
 
+def load_queued_task_project(
+    projects: ProjectManager | None,
+    project_name: str,
+    *,
+    task_type: str,
+    script_file: str | None,
+    resource_id: str | None,
+    payload: dict[str, Any] | None,
+) -> dict:
+    """入队和补算限流槽位共用镜头设置。旧任务缺少镜头定位时沿用项目设置。"""
+    from lib.project.project_manager import get_project_manager
+    from lib.script.script_editor import resolve_items
+
+    pm = projects or get_project_manager()
+    project = pm.load_project(project_name)
+    if not script_file or not resource_id or task_type not in ("storyboard", "grid", "video", "reference_video"):
+        return project
+    if task_type == "grid":
+        ids = (payload or {}).get("scene_ids")
+        return image_project(project, pm.load_script(project_name, script_file), ids) if ids else project
+    items, key, _ = resolve_items(pm.load_script(project_name, script_file))
+    item = next((entry for entry in items if entry.get(key) == resource_id), None)
+    return shot_project(project, item) if item is not None else project
+
+
 async def _derive_execution_model_for_enqueue(
     *,
     project_name: str | None,
@@ -411,29 +436,20 @@ async def _derive_execution_model_for_enqueue(
     is_audio = media_type == "audio" or task_type == "tts"
     try:
         from lib.config.resolver import ConfigResolver, ProviderModel
-        from lib.project.project_manager import get_project_manager
         from lib.video_runtime.audio import AudioRuntime
         from lib.video_runtime.image_resolution import ImageRuntime
 
         project: dict | None = None
         if project_name:
-
-            def load_project():
-                pm = projects or get_project_manager()
-                current = pm.load_project(project_name)
-                if script_file and resource_id and task_type in ("storyboard", "grid", "video", "reference_video"):
-                    from lib.script.script_editor import resolve_items
-
-                    script = pm.load_script(project_name, script_file)
-                    if task_type == "grid":
-                        ids = (payload or {}).get("scene_ids")
-                        return image_project(current, script, ids) if ids else current
-                    items, key, _ = resolve_items(script)
-                    item = next((entry for entry in items if entry.get(key) == resource_id), None)
-                    return shot_project(current, item) if item is not None else current
-                return current
-
-            project = await asyncio.to_thread(load_project)
+            project = await asyncio.to_thread(
+                load_queued_task_project,
+                projects,
+                project_name,
+                task_type=task_type,
+                script_file=script_file,
+                resource_id=resource_id,
+                payload=payload,
+            )
 
         resolver = ConfigResolver(session_factory)
         if is_video:

@@ -17,6 +17,7 @@ from tests.integration.lib.generation.worker_support import (
     seed_running_task,
     stub_executors,
     task_status,
+    use_worker_project,
 )
 
 
@@ -415,6 +416,38 @@ class TestClaimByRecordedProvider:
             executor=stub_executors.execute,
             resume_executor=stub_executors.execute_resume,
         )
+
+    async def test_grid_without_recorded_provider_uses_member_model_for_first_claim(
+        self, monkeypatch, tmp_path, worker_db
+    ):
+        segments = [{"segment_id": sid, "image_model": "openai/gpt-image-2"} for sid in ("E1S01", "E1S02")]
+        use_worker_project(
+            monkeypatch,
+            tmp_path,
+            {"image_provider_t2i": "agnes/agnes-image-2.5-flash"},
+            scripts={"episode_1.json": {"segments": segments}},
+        )
+        await seed_running_task(
+            worker_db,
+            "grid",
+            task_type="grid",
+            media_type="image",
+            status="queued",
+            started_at=None,
+            resource_id="grid-1",
+            script_file="episode_1.json",
+            payload_json={"scene_ids": ["E1S01", "E1S02"]},
+        )
+        execution = _GatedExecution()
+        worker = GenerationWorker(
+            queue=db_queue(worker_db),
+            capacity=capacity_table(),
+            lanes=("image",),
+            executor=execution,
+            resume_executor=stub_executors.execute_resume,
+        )
+        await execution.cycle(worker)
+        assert execution.calls == [("grid", "openai")]
 
     @pytest.mark.parametrize(("media_type", "task_type"), _MEDIA_TASKS)
     async def test_provider_edited_while_queued_is_requeued_by_execution_entry_then_runs_on_new_slot(

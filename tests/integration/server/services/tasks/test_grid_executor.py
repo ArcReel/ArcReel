@@ -21,6 +21,8 @@ from lib.artifacts.visual_artifact_provenance import GridStoryboardVisual, build
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ProviderModel
 from lib.generation.generation_queue import DispatchProviderChanged
+from lib.generation.generation_result import QueuedGenerationError, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
@@ -349,6 +351,26 @@ async def test_provider_changed_since_claim_restores_grid_and_skips_generation(
     assert stored is not None
     assert stored.status == initial_status
     assert stored.error_message == initial_error
+
+
+async def test_grid_model_mismatch_after_submission_preserves_problem(grid_project, monkeypatch):
+    pm, project_path, grid = grid_project
+    script = pm.load_script("test-project", grid.script_file)
+    script["segments"][1]["image_model"] = "openai/gpt-image-2"
+    pm.save_script("test-project", script, grid.script_file)
+    gen = _StubImageGenerator(project_path)
+    use_generation_context(monkeypatch, _ctx_resolver(gen))
+
+    with pytest.raises(QueuedGenerationError) as exc:
+        await execute_grid_task("test-project", grid.id, {"script_file": grid.script_file}, user_id="u1")
+
+    assert gen.calls == []
+    stored = GridManager(project_path).get(grid.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    problem = problem_from_task_failure(stored.error_message)
+    assert problem == problem_from_task_failure(encode_task_failure_message(exc.value))
+    assert (problem.code, problem.action) == ("grid_image_model_mismatch", "fix_input")
 
 
 async def test_reference_limit_and_gaps_and_claim_race_abort_before_generation(grid_project, monkeypatch):

@@ -59,6 +59,7 @@ from lib.generation.generation_queue import (
     get_generation_queue,
     without_video_execution_identity,
 )
+from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.request_identity import video_request_basis
 from lib.generation.video_request_facts import (
@@ -69,6 +70,7 @@ from lib.generation.video_request_facts import (
     storyboard_duration_failure,
 )
 from lib.generation.video_result import build_video_task_result
+from lib.i18n import _ as translate
 from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, try_safe_join
@@ -108,7 +110,7 @@ from lib.script.reference_video.execution_checkpoint import (
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
-from lib.script.shot_models import image_project, shot_project
+from lib.script.shot_models import GridImageModelMismatch, image_project, shot_project
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
@@ -1651,7 +1653,12 @@ async def execute_grid_task(
         if missing_members:
             raise ValueError(f"grid scenes are no longer present in the bound script: {missing_members}")
 
-        project = image_project(project, script, grid.scene_ids)
+        try:
+            project = image_project(project, script, grid.scene_ids)
+        except GridImageModelMismatch as exc:
+            raise QueuedGenerationError(
+                GenerationProblem(code=exc.key, detail=translate(exc.key), action=GenerationAction.FIX_INPUT)
+            ) from exc
         from lib.script.grid.models import ReferenceImage
 
         grid_input = await asyncio.to_thread(

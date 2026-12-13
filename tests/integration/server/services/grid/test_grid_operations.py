@@ -136,6 +136,22 @@ def _saved_grid(fake_ctx: ToolHarness, scene_ids: list[str], *, status: str) -> 
     return grid
 
 
+async def test_regenerate_grid_rejects_mixed_models_before_reset(fake_ctx: ToolHarness) -> None:
+    from dataclasses import replace
+
+    from lib.script.grid.grid_manager import GridManager
+
+    fake_ctx.caller = replace(fake_ctx.caller, source="mcp", batch_waiter=None)
+    grid = _saved_grid(fake_ctx, _enable_grid(fake_ctx), status="failed")
+    fake_ctx.pm.script_payload["segments"][1]["image_model"] = "openai/gpt-image-2"
+
+    out = await run_declared_tool("regenerate_grid", fake_ctx, {"grid_id": grid.id})
+
+    assert out.problem is not None
+    assert out.problem.code == "grid_image_model_mismatch"
+    assert GridManager(fake_ctx.project_path).get(grid.id) == grid
+
+
 def _queue_backed_enqueue(fake_ctx: ToolHarness, enqueued: list[str]):
     """入队落到测试队列（worker 不认领 image lane，任务一直 queued），规划时能探测到在途任务。"""
 
