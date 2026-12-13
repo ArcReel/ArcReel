@@ -63,6 +63,7 @@ import { ReferenceScriptPlanPreviewPanel } from "@/components/canvas/reference/R
 import { PromptAuthoringPartialNotice } from "./PromptAuthoringPartialNotice";
 import { parseReferenceAuthoringPartial } from "./prompt-authoring-partial";
 import { API } from "@/api";
+import type { ReferenceUnitWrite } from "@/api/generation";
 import {
   enqueueNarration,
   enqueueReferenceVideoBatch,
@@ -112,6 +113,22 @@ export interface ReferenceVideoCanvasProps extends EpisodeCanvasContext {
 
 const EMPTY_UNITS: readonly ReferenceVideoUnit[] = Object.freeze([]);
 const EMPTY_CAPABILITIES: ReferenceUnitCapabilityMap = Object.freeze({});
+
+async function insertRevision(
+  projectName: string,
+  anchor: string,
+  base: number,
+  saved: ReferenceUnitWrite["edit_result"],
+): Promise<number> {
+  if (!saved) return base;
+  if (saved.before_revision === base) return saved.revision;
+
+  // 正文保存只校验镜头本身。跨版时还需证明中间修订没有占用同一插入位置。
+  const { history } = await API.getScriptHistory(projectName, saved.script);
+  const between = history.filter((r) => r.number > base && r.number <= saved.before_revision);
+  if (between.length !== saved.before_revision - base || between.some((r) => r.anchors.includes(anchor))) return base;
+  return saved.revision;
+}
 
 function useUnitFlagSet() {
   const [ids, setIds] = useState<Set<string>>(() => new Set());
@@ -416,19 +433,25 @@ export function ReferenceVideoCanvas({
   );
 
   // 草稿和确认框各自捕获实读版本。只有本窗口对同一单元成功写入的回执能推进它们。
-  const lastPatch = useRef<{ key: string; id: string; base: number; revision: number } | null>(null);
-  const afterSave = useCallback((id: string, base: number) => {
+  const lastPatch = useRef<{
+    key: string;
+    id: string;
+    base: number;
+    result: NonNullable<ReferenceUnitWrite["edit_result"]>;
+  } | null>(null);
+  const savedSince = useCallback((id: string, base: number) => {
     const saved = lastPatch.current;
-    return saved && saved.key === cacheKey && saved.id === id && saved.base <= base && base < saved.revision
-      ? saved.revision
-      : base;
+    return saved && saved.key === cacheKey && saved.id === id && saved.base <= base && base < saved.result.revision
+      ? saved.result
+      : undefined;
   }, [cacheKey]);
   const saveFields = useCallback(async (id: string, fields: { prompt: string } | { duration_seconds: number }) => {
     if (!revision) throw new Error(t("script_reload"));
-    const saved = await patchUnit(projectName, episode, id, { ...fields, base_revision: afterSave(id, revision) });
-    if (saved.revision) lastPatch.current = { key: cacheKey, id, base: revision, revision: saved.revision };
+    const base = savedSince(id, revision)?.revision ?? revision;
+    const saved = await patchUnit(projectName, episode, id, { ...fields, base_revision: base });
+    if (saved.edit_result) lastPatch.current = { key: cacheKey, id, base: revision, result: saved.edit_result };
     return saved.unit;
-  }, [afterSave, cacheKey, episode, patchUnit, projectName, revision, t]);
+  }, [savedSince, cacheKey, episode, patchUnit, projectName, revision, t]);
 
   const [addTarget, setAddTarget] = useState<{ afterUnitId?: string; revision: number } | null>(null);
   const [addPrompt, setAddPrompt] = useState("");
@@ -443,13 +466,15 @@ export function ReferenceVideoCanvas({
   const handleAddSubmit = useCallback(
     (prompt: string) => {
       if (!addTarget || addingUnit) return;
-      const { afterUnitId } = addTarget;
+      const { afterUnitId, revision: base } = addTarget;
       confirmLeave(
         async () => {
           setAddingUnit(true);
           try {
             await addUnit(projectName, episode, {
-              base_revision: afterUnitId ? afterSave(afterUnitId, addTarget.revision) : addTarget.revision,
+              base_revision: afterUnitId
+                ? await insertRevision(projectName, afterUnitId, base, savedSince(afterUnitId, base))
+                : base,
               prompt,
               ...(afterUnitId !== undefined ? { after_unit_id: afterUnitId } : {}),
             });
@@ -465,7 +490,7 @@ export function ReferenceVideoCanvas({
         { saveLabel: t("common:save_and_switch") },
       );
     },
-    [addTarget, addingUnit, confirmLeave, addUnit, afterSave, projectName, episode, t],
+    [addTarget, addingUnit, confirmLeave, addUnit, savedSince, projectName, episode, t],
   );
 
   const activeEditRef = useRef<EditUnit<string> | null>(null);
@@ -524,7 +549,7 @@ export function ReferenceVideoCanvas({
     }
     setRemovingUnit(true);
     try {
-      const result = await deleteUnit(projectName, episode, id, afterSave(id, base));
+      const result = await deleteUnit(projectName, episode, id, savedSince(id, base)?.revision ?? base);
       setRemoval(null);
       if (result === "failed") useAppStore.getState().pushToast(t("common:write_refresh_failed"), "warning");
       if (result !== "success") return false;
@@ -535,7 +560,7 @@ export function ReferenceVideoCanvas({
     } finally {
       setRemovingUnit(false);
     }
-  }, [afterSave, deleteUnit, removal, projectName, episode, removingUnit, isUnitRemovalBlocked, t]);
+  }, [savedSince, deleteUnit, removal, projectName, episode, removingUnit, isUnitRemovalBlocked, t]);
 
   const [stackTab, setStackTab] = useState<"editor" | "preview">("editor");
 

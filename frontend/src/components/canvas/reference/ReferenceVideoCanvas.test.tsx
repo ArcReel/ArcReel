@@ -502,7 +502,7 @@ describe("ReferenceVideoCanvas", () => {
     await act(async () => { await reload(); });
     await act(async () => { await reload(); });
     await act(async () => pending.resolve({
-      unit: submitted, units: [submitted], edit_result: { revision: 6 }, unit_capability: makeReferenceUnitCapability("E1U1"),
+      unit: submitted, units: [submitted], edit_result: { script: "episode_1.json", before_revision: 5, revision: 6 }, unit_capability: makeReferenceUnitCapability("E1U1"),
     }));
     expect(editor).toHaveValue("原文");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -1016,6 +1016,41 @@ describe("ReferenceVideoCanvas", () => {
           "unit-row-E1U2",
         ]),
       );
+    });
+
+    it.each([
+      { revision: 4, anchor: null, expected: 4 },
+      { revision: 5, anchor: "E1U1", expected: 3 },
+      { revision: 5, anchor: "E1U2", expected: 5 },
+    ])("先保存再插入，正文回执 R$revision，外部锚点 $anchor 时用 R$expected", async ({ revision, anchor, expected }) => {
+      const other = mkUnit("E1U2");
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({
+        revision: 3, units: [mkUnit("E1U1"), other], unit_capabilities: {},
+      });
+      const unit = mkUnit("E1U1", "改稿");
+      const units = [unit, other];
+      if (anchor) units.splice(anchor === "E1U1" ? 1 : 2, 0, mkUnit("E1U3", "外部插入"));
+      vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({
+        unit, units, edit_result: { script: "episode_1.json", before_revision: revision - 1, revision },
+        unit_capability: makeReferenceUnitCapability("E1U1"),
+      });
+      vi.spyOn(API, "getScriptHistory").mockResolvedValue({
+        revision, script: { episode: 1, video_units: units } as unknown as EpisodeScript,
+        history: anchor ? [{
+          number: 4, author: { kind: "creator" }, summary: "insert_after", changed_ids: ["E1U3"],
+          anchors: [anchor], moved_ids: [], generation_id: null, created_at: "2026-12-12T00:00:00Z",
+        }] : [],
+      });
+      const add = vi.spyOn(API, "addReferenceVideoUnit").mockRejectedValue(new Error("版本冲突"));
+      render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} hasScript />);
+      fireEvent.change(await screen.findByRole("combobox"), { target: { value: "改稿" } });
+      fireEvent.click(screen.getByRole("button", { name: "在此后插入" }));
+      const dialog = await addDialog();
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "正文" }), { target: { value: "新镜" } });
+      fireEvent.click(confirmAdd(dialog));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("保存并切换"));
+      await waitFor(() => expect(add).toHaveBeenCalled());
+      expect(add.mock.calls[0][2]).toEqual({ after_unit_id: "E1U1", prompt: "新镜", base_revision: expected });
     });
 
     it("有未保存修改时只在提交新增时询问，取消新增保留修改", async () => {

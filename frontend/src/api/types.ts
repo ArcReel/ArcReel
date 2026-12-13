@@ -77,6 +77,7 @@ export interface ScriptRevision {
   author: { kind: "creator" | "arcreel_agent" | "external_agent" };
   summary: string;
   changed_ids: string[];
+  anchors: (string | null)[];
   moved_ids: string[];
   created_at: string;
   generation_id: string | null;

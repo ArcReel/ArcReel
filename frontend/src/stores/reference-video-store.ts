@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { API } from "@/api";
+import type { ReferenceUnitWrite } from "@/api/generation";
 import type { RefreshProjectResult } from "./projects-store";
 import { errMsg } from "@/utils/async";
 import type { ReferenceUnitCapabilityMap, ReferenceVideoUnit } from "@/types";
@@ -38,7 +39,7 @@ interface ReferenceVideoStore {
     episode: number,
     unitId: string,
     patch: PatchUnitPayload,
-  ) => Promise<{ unit: ReferenceVideoUnit; revision?: number }>;
+  ) => Promise<Pick<ReferenceUnitWrite, "unit" | "edit_result">>;
   deleteUnit: (projectName: string, episode: number, unitId: string, revision: number) => Promise<RefreshProjectResult>;
   moveUnit: (projectName: string, episode: number, unitId: string, afterUnitId: string | null, revision: number) => Promise<void>;
   select: (unitId: string | null) => void;
@@ -83,7 +84,9 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
   },
 
   addUnit: async (projectName, episode, payload) => {
-    const { unit, unit_capability, units, edit_result } = await API.addReferenceVideoUnit(projectName, episode, payload);
+    const { unit, unit_capability, unit_capabilities, units, edit_result } = await API.addReferenceVideoUnit(
+      projectName, episode, payload,
+    );
     const key = referenceVideoCacheKey(projectName, episode);
     if (edit_result && (get().revisions[key] ?? 0) > edit_result.revision) return unit;
     invalidateInFlightLoads(key, set);
@@ -97,7 +100,7 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
         unitsByEpisode: { ...s.unitsByEpisode, [key]: units ?? next },
         unitCapabilitiesByEpisode: {
           ...s.unitCapabilitiesByEpisode,
-          [key]: { ...s.unitCapabilitiesByEpisode[key], [unit.unit_id]: unit_capability },
+          [key]: unit_capabilities ?? { ...s.unitCapabilitiesByEpisode[key], [unit.unit_id]: unit_capability },
         },
         selectedUnitId: unit.unit_id,
       };
@@ -106,7 +109,7 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
   },
 
   patchUnit: async (projectName, episode, unitId, patch) => {
-    const { unit, unit_capability, units, edit_result } = await API.patchReferenceVideoUnit(
+    const { unit, unit_capability, unit_capabilities, units, edit_result } = await API.patchReferenceVideoUnit(
       projectName,
       episode,
       unitId,
@@ -114,7 +117,7 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
     );
     const key = referenceVideoCacheKey(projectName, episode);
     // 迟到的写回执仍是后续输入的基准，但不能把已读到的较新列表退回旧稿。
-    const receipt = { unit, revision: edit_result?.revision };
+    const receipt = { unit, edit_result };
     if (edit_result && (get().revisions[key] ?? 0) > edit_result.revision) return receipt;
     invalidateInFlightLoads(key, set);
     set((s) => {
@@ -127,7 +130,7 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
         },
         unitCapabilitiesByEpisode: {
           ...s.unitCapabilitiesByEpisode,
-          [key]: { ...s.unitCapabilitiesByEpisode[key], [unitId]: unit_capability },
+          [key]: unit_capabilities ?? { ...s.unitCapabilitiesByEpisode[key], [unitId]: unit_capability },
         },
       };
     });
@@ -151,7 +154,7 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
   },
 
   moveUnit: async (projectName, episode, unitId, afterUnitId, revision) => {
-    const { units, edit_result } = await API.moveReferenceVideoUnit(
+    const { units, unit_capabilities, edit_result } = await API.moveReferenceVideoUnit(
       projectName,
       episode,
       unitId,
@@ -164,6 +167,9 @@ export const useReferenceVideoStore = create<ReferenceVideoStore>((set, get) => 
     set((s) => ({
       unitsByEpisode: { ...s.unitsByEpisode, [key]: units },
       revisions: { ...s.revisions, [key]: edit_result?.revision },
+      unitCapabilitiesByEpisode: unit_capabilities
+        ? { ...s.unitCapabilitiesByEpisode, [key]: unit_capabilities }
+        : s.unitCapabilitiesByEpisode,
     }));
   },
 

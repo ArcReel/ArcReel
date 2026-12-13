@@ -38,6 +38,18 @@ import {
   postFileUpload,
 } from "./transport";
 
+interface ReferenceUnitsWrite {
+  edit_result?: { script: string; before_revision: number; revision: number };
+  // 合入并发改稿时，完整能力映射随提交快照一起返回。
+  unit_capabilities?: ReferenceUnitCapabilityMap;
+}
+
+export interface ReferenceUnitWrite extends ReferenceUnitsWrite {
+  units?: ReferenceVideoUnit[];
+  unit: ReferenceVideoUnit;
+  unit_capability: ReferenceUnitCapability;
+}
+
 function videoCapabilitiesQuery(options: VideoCapabilitiesQuery): string {
   const params = new URLSearchParams();
   if (options.videoBackend) params.set("video_backend", options.videoBackend);
@@ -672,7 +684,7 @@ export const generationApi = {
       note?: string | null;
       after_unit_id?: string;
     },
-  ): Promise<{ edit_result?: { revision: number }; units?: ReferenceVideoUnit[]; unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
+  ): Promise<ReferenceUnitWrite> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units`,
       { method: "POST", body: JSON.stringify(payload) },
@@ -689,7 +701,7 @@ export const generationApi = {
       duration_seconds?: number;
       note?: string | null;
     },
-  ): Promise<{ edit_result?: { revision: number }; units?: ReferenceVideoUnit[]; unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
+  ): Promise<ReferenceUnitWrite> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}`,
       { method: "PATCH", body: JSON.stringify(patch) },
@@ -714,7 +726,7 @@ export const generationApi = {
     unitId: string,
     afterUnitId: string | null,
     baseRevision?: number,
-  ): Promise<{ edit_result?: { revision: number }; units: ReferenceVideoUnit[] }> {
+  ): Promise<ReferenceUnitsWrite & { units: ReferenceVideoUnit[] }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}/move`,
       { method: "POST", body: JSON.stringify({ after_unit_id: afterUnitId, base_revision: baseRevision }) },
