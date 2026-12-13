@@ -85,6 +85,7 @@ from server.routers.providers.custom_providers import (
     discover_custom_provider_models,
     invalidate_provider_caches,
     remove_custom_model,
+    rename_global_model_refs,
     rename_project_model_refs,
     update_custom_model,
 )
@@ -1333,14 +1334,17 @@ async def update_provider_model(
         if entry_saved or (binding is not None and binding.created is not None):
             await reload_user_entries(session)
         await invalidate_provider_caches(request)
-        await rename_project_model_refs(db_id, model_id, saved_model_id)
+        await rename_project_model_refs(provider_id, model_id, saved_model_id)
         return await _custom_detail(session, provider_id, db_id, saved_model_id, _t)
     saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)
+    if saved_model_id != model_id:
+        await rename_global_model_refs(session, provider_id, model_id, saved_model_id)
     await session.commit()
     if entry_saved or (binding is not None and binding.created is not None):
         await reload_user_entries(session)
     await reload_user_added_models(session)
     await invalidate_provider_caches(request)
+    await rename_project_model_refs(provider_id, model_id, saved_model_id)
     return await _builtin_detail(session, provider_id, saved_model_id, _t)
 
 
