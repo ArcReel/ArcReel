@@ -217,25 +217,85 @@ describe("preview audio", () => {
     };
   }
 
-  function renderPreview(narrations: ReturnType<typeof voice>[]) {
-    stubMediaElementPlayback();
+  function renderPreview(narrations: ReturnType<typeof voice>[], clips: EditTimelinePreviewMedia["schedule"]["clips"] = []) {
+    const { play, pause } = stubMediaElementPlayback();
+    const playing = new WeakSet<HTMLMediaElement>();
+    play.mockImplementation(async function (this: HTMLMediaElement) { playing.add(this); });
+    pause.mockImplementation(function (this: HTMLMediaElement) { playing.delete(this); });
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
+      return !playing.has(this);
+    });
     const audio = vi.spyOn(globalThis, "Audio");
     const url = (item: AudioPlacement) => item.sourceId;
     const media: EditTimelinePreviewMedia = {
       timeline_id: "tl-00000001", revision: 1, narration: "with_narration",
-      schedule: { duration_us: 120e6, clips: [], narrations, subtitles: [], bgm: [] },
+      schedule: { duration_us: 120e6, clips, narrations, subtitles: [], bgm: [] },
     };
+    const videoUrl = (clip: typeof clips[number]) => clip.video_path;
+    const props = (view: EditTimelinePreviewMedia) => ({ view, placements: audioPlacements(view) });
     const { result, rerender, unmount } = renderHook(
-      (view) => usePreviewPlayer(view, () => null, audioPlacements(view), url),
-      { initialProps: media },
+      ({ view, placements }) => usePreviewPlayer(view, videoUrl, placements, url),
+      { initialProps: props(media) },
     );
     return {
+      result,
       elements: audio.mock.instances,
       seek: (at: number) => act(() => result.current.seek(at)),
-      revise: (items: typeof narrations) => rerender({ ...media, revision: 2, schedule: { ...media.schedule, narrations: items } }),
+      revise: (items: typeof narrations) => rerender(props({ ...media, revision: 2, schedule: { ...media.schedule, narrations: items } })),
       unmount,
     };
   }
+
+  function playingPreview() {
+    vi.useFakeTimers();
+    const preview = renderPreview([voice(1, 0)], [{
+      clip_id: "c1", unit_id: "U1", video_path: "U1.mp4", video_version: 1, content_version_id: null,
+      is_image: false, media_duration_us: 6e6, missing_us: 0, start_us: 0, source_in_us: 2e6,
+      source_duration_us: 4e6, volume: 1, hold_us: 0, transition_to_next: null, fade_in_us: 0, fade_out_us: 0,
+    }]);
+    const stage = document.createElement("div");
+    preview.result.current.attachStage(stage);
+    preview.seek(1);
+    const video = stage.querySelector("video")!;
+    Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
+    act(() => preview.result.current.play());
+    act(() => vi.advanceTimersByTime(16));
+    return { ...preview, video, audio: preview.elements[0] };
+  }
+
+  it("silences narration while video is buffering and resumes at the frozen playhead", () => {
+    const { result, video, audio, unmount } = playingPreview();
+    expect(audio.paused).toBe(false);
+    const frozen = result.current.t;
+    Object.defineProperty(video, "readyState", { value: 2 });
+    act(() => vi.advanceTimersByTime(500));
+    expect(result.current.buffering).toBe(true);
+    expect(result.current.t).toBe(frozen);
+    expect(audio.paused).toBe(true);
+    expect(audio.muted).toBe(true);
+
+    Object.defineProperty(video, "readyState", { value: 4 });
+    act(() => vi.advanceTimersByTime(16));
+    expect(result.current.buffering).toBe(false);
+    expect(result.current.t).toBeGreaterThan(frozen);
+    expect(audio.paused).toBe(false);
+    expect(audio.muted).toBe(false);
+    expect(Math.abs(audio.currentTime - frozen)).toBeLessThan(1 / 30);
+    unmount();
+  });
+
+  it("applies small seeks to video and narration even during playback or a previous seek", () => {
+    const { video, audio, seek, unmount } = playingPreview();
+    seek(1.2);
+    expect.soft(video.currentTime).toBeCloseTo(3.2);
+    expect.soft(audio.currentTime).toBeCloseTo(1.2);
+
+    Object.defineProperty(audio, "seeking", { value: true });
+    seek(1.19);
+    expect(video.currentTime).toBeCloseTo(3.19);
+    expect(audio.currentTime).toBeCloseTo(1.19);
+    unmount();
+  });
 
   it("reuses a snapshot across revisions and keeps independent playheads for overlapping voices", () => {
     const { elements, seek, revise, unmount } = renderPreview([voice(1, 0), voice(2, 20, 1)]);

@@ -143,6 +143,7 @@ function alignAudio(
   audioUrl: (placement: AudioPlacement) => string | null,
   at: number,
   running: boolean,
+  explicitSeek: boolean,
 ) {
   // 旁白的 audio_path 是版本快照，BGM 上传后不再改写。项目文件 URL 已包含素材版本。
   const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
@@ -167,7 +168,7 @@ function alignAudio(
     slot.placementId = placement.id;
     pool.push(slot);
     const { element } = slot;
-    const directive = syncAudio(placement, at, running, element);
+    const directive = syncAudio(placement, at, running, element, explicitSeek);
     element.volume = directive.volume;
     element.playbackRate = directive.playbackRate;
     if (directive.seekTo !== null) element.currentTime = directive.seekTo;
@@ -230,7 +231,7 @@ export function usePreviewPlayer(
 
   /** 把所有媒体对齐到时刻 at：当前槽可见、按需播放，下一段预载，其余槽暂停静音。 */
   const align = useCallback(
-    (at: number, running: boolean): boolean => {
+    (at: number, running: boolean, explicitSeek = false): boolean => {
       const list = clipsRef.current;
       const index = list.findIndex((clip) => at >= clip.start && at < clip.end);
       const current = index >= 0 ? list[index] : null;
@@ -251,9 +252,8 @@ export function usePreviewPlayer(
           ? current.sourceIn + (at - current.start)
           : current.sourceIn + Math.max(current.pictureEnd - current.start - FRAME, 0);
         element.style.opacity = String(fadeOpacity(current, at));
-        if (Math.abs(element.currentTime - target) > DRIFT_RESEEK || (!running && Math.abs(element.currentTime - target) > FRAME / 2)) {
-          element.currentTime = target;
-        }
+        const tolerance = explicitSeek ? 0 : running ? DRIFT_RESEEK : FRAME / 2;
+        if (Math.abs(element.currentTime - target) > tolerance) element.currentTime = target;
         element.volume = Math.min(Math.max(current.volume * fadeOpacity(current, at), 0), 1);
         const shouldPlay = running && inPicture;
         if (shouldPlay) start(active, setBlocked);
@@ -266,7 +266,7 @@ export function usePreviewPlayer(
           upcoming.element.currentTime = next.sourceIn;
         }
       }
-      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running);
+      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
       return waiting;
     },
     [audioUrl, slotFor],
@@ -324,7 +324,7 @@ export function usePreviewPlayer(
       state.t = Math.min(Math.max(to, 0), durationRef.current);
       state.last = performance.now();
       setT(state.t);
-      align(state.t, state.playing);
+      align(state.t, state.playing, true);
     },
     [align],
   );

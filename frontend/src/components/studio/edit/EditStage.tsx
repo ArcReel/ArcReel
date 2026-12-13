@@ -131,7 +131,7 @@ export function EditStageBody() {
           {missing ? (
             <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
           ) : (
-            <p role="alert" className="text-sm text-destructive">{t("edit_view_load_failed", { message: session.error })}</p>
+            <p role="alert" className="text-sm text-destructive">{session.error}</p>
           )}
           <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
           {missing && !session.draft ? (
@@ -217,7 +217,7 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   const opacity = active ? fadeOpacity(active, player.t) : 1;
   const showImage = active?.isImage && active.url;
   const gap = active && !active.isImage && (!active.key || player.t >= active.pictureEnd) && player.t < active.holdStart;
-  const subtitle = view.media?.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
+  const subtitle = view.media.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
   const layout = subtitleLayout(aspect);
   const clip = active ? view.readout.clips.find((item) => item.id === active.clipId) : null;
   return (
@@ -317,7 +317,7 @@ function DraftBanner() {
       <div role="alert" data-testid="edit-draft" className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-warn bg-warn/10 px-3 py-2 text-sm">
         <span className="min-w-0 flex-1">
           {draft.message} {t("edit_draft_kept", { summary: draft.summary })}
-          {timeline ? <span className="block text-xs text-muted-foreground">{t("edit_draft_latest", { revision: timeline.revision, summary: timeline.update_summary })}</span> : null}
+          {timeline && session.canRedo ? <span className="block text-xs text-muted-foreground">{t("edit_draft_latest", { revision: timeline.revision, summary: timeline.update_summary })}</span> : null}
         </span>
         <Button size="sm" disabled={session.saving || !session.canRedo} onClick={() => void session.redoDraft()}>{t("edit_draft_redo")}</Button>
         <Button size="sm" variant="outline" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>

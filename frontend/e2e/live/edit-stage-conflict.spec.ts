@@ -84,6 +84,9 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
   await expect(dialog).toContainText("字幕改字尚未保存");
   await dialog.getByRole("button", { name: "继续编辑" }).click();
   await expect(text).toHaveValue("雨终于停了。");
+  await page.getByTestId("studio-session-new").click();
+  await expect(page).toHaveURL(/session=new/);
+  await expect(text).toHaveValue("雨终于停了。");
 
   await page.getByTestId("studio-inspector").getByRole("button", { name: "保存" }).click();
   await expect(exportButton).toBeEnabled();
@@ -155,4 +158,91 @@ test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", as
   await expect(page.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(music).toBeFocused();
+});
+
+test("字幕选择随导出缺口定位到另一个片段而失效", async ({ page, request }) => {
+  const name = "live-edit-locate";
+  const { created } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
+  const tracks = page.getByTestId("edit-tracks");
+  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  await expect(second).toBeVisible();
+  await tracks.getByRole("button", { name: "雨停了。" }).first().click();
+  const inspector = page.getByTestId("studio-inspector");
+  await expect(inspector.getByRole("textbox", { name: "显示文字" })).toBeVisible();
+  await page.locator('[data-studio-mount="export"] button').click();
+  await page.getByRole("dialog").getByRole("button", { name: /^c2 ·/ }).click();
+  await expect(page).toHaveURL(/clip=c2/);
+  await expect(second).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await page.goBack();
+  await expect(page).toHaveURL(/clip=c1/);
+  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c1");
+});
+
+test("预览安排读取失败可重试，重试成功才允许导出", async ({ page, request }) => {
+  const name = "live-edit-preview-retry";
+  const { created, timeline } = await seed(request, name);
+  const preview = `**${timeline}/preview-media?*`;
+  await page.route(preview, (route) => route.fulfill({ status: 503 }));
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  const retry = page.getByTestId("studio-stage").getByRole("button", { name: "重试", exact: true });
+  await expect(retry).toBeVisible();
+  const exportButton = page.locator('[data-studio-mount="export"] button');
+  await expect(exportButton).toBeDisabled();
+  await page.unroute(preview);
+  await retry.click();
+  await expect(exportButton).toBeEnabled();
+});
+
+test("保存并离开时写入后读回失败仍留在剪辑，重试不重提", async ({ page, request }) => {
+  const name = "live-edit-reread";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.getByTestId("edit-tracks").getByRole("button", { name: "雨停了。" }).click();
+  const text = page.getByTestId("studio-inspector").getByRole("textbox", { name: "显示文字" });
+  await text.fill("雨终于停了。");
+  let writes = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === `${timeline}/edit`) writes++;
+  });
+  const detail = `**${timeline}`;
+  await page.route(detail, (route) => route.fulfill({ status: 503 }));
+  const assets = page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" });
+  await assets.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "保存并离开" }).click();
+  const retry = page.getByTestId("studio-stage").getByRole("button", { name: "重试", exact: true });
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/edit\?/);
+  await expect(retry).toBeVisible();
+  await expect(page.getByTestId("studio-stage")).toContainText("操作已完成");
+  await expect(page.locator('[data-studio-mount="export"] button')).toBeDisabled();
+  await page.unroute(detail);
+  await retry.click();
+  await expect(text).toHaveValue("雨终于停了。");
+  await expect(page.locator('[data-studio-mount="export"] button')).toBeEnabled();
+  await assets.click();
+  await expect(page).toHaveURL(/\/assets/);
+  expect(writes).toBe(1);
+  const latest = await (await request.get(timeline)).json() as { revision: number };
+  expect(latest.revision).toBe(created.revision + 1);
+});
+
+test("定格失焦触发保存，读回失败时取消在途的阶段切换，新发起的切换不再询问", async ({ page, request }) => {
+  const name = "live-edit-blur";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  await expect(page.locator('[data-studio-mount="export"] button')).toBeEnabled();
+  await page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" }).fill("0.5");
+  await page.route(`**${timeline}`, (route) => route.fulfill({ status: 503 }));
+  const assets = page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" });
+  await assets.click();
+  await expect(page.getByTestId("studio-stage")).toContainText("操作已完成");
+  await expect(page).toHaveURL(/\/edit\?/);
+  await assets.click();
+  await expect(page).toHaveURL(/\/assets/);
+  const latest = await (await request.get(timeline)).json() as { revision: number; clips: { hold: number }[] };
+  expect(latest.revision).toBe(created.revision + 1);
+  expect(latest.clips[0].hold).toBe(0.5);
 });
