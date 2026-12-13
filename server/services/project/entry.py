@@ -32,7 +32,7 @@ from lib.script.source_loader import (
 )
 from lib.speech.narration_config import POST_PRODUCTION, NarrationConfigError, NarrationDelivery
 from server.services.project.narration_settings import NarrationSettingsInput, new_project_narration_fields
-from server.services.project.source_import import import_source
+from server.services.project.source_import import SourceUploadRole, generate_initial_overview, import_source
 from server.services.runtime import (
     CallerContext,
     NoArguments,
@@ -111,7 +111,7 @@ class UploadSourceRequest(BaseModel):
     filename: str = Field(description="带 .txt 或 .md 扩展名的纯文件名（不含目录、不以点开头）")
     content: str = Field(description="源文件的文本内容")
     on_conflict: Literal["fail", "rename"] = "fail"
-    role: Literal["whole_source", "episode"] = Field(
+    role: SourceUploadRole = Field(
         default="whole_source",
         description=(
             "whole_source：登记为整本源文的文件，接在文件清单末尾，供分集规划切分；"
@@ -259,10 +259,9 @@ async def upload_source(
         if value.role == "episode":
             result["episode_id"] = result.pop("episode")
         if first:
-            try:
-                await services.projects.generate_overview(scope.project_name, initial=True)
-            except Exception:
-                result["overview_error"] = "原文已导入，未生成故事设定。请检查文本模型。"
+            overview = await generate_initial_overview(services.projects, scope.project_name, _zh)
+            if "overview_error" in overview:
+                result["overview_error"] = overview["overview_error"]
         return ToolOutcome(value=result)
     except EpisodeSourceError as exc:
         return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))

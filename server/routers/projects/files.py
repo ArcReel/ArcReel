@@ -89,7 +89,7 @@ from server.routers.episodes._episode_source_errors import episode_source_http_e
 from server.routers.projects._file_responses import cached_file_response, guess_media_type
 from server.routers.projects._source_uploads import initial_overview, source_loader_http_error
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
-from server.services.project.source_import import import_source
+from server.services.project.source_import import SourceUploadRole, import_source
 from server.services.project.style_reference import (
     PUBLIC_ROOT_MEDIA_STEM as PUBLIC_ROOT_MEDIA_STEM,
 )
@@ -104,8 +104,6 @@ from server.services.project.style_reference import (
 )
 
 router = APIRouter()
-
-SourceUploadRole = Literal["whole_source", "episode"]
 
 _IMAGE_EXTS: tuple[str, ...] = IMAGE_FILE_EXTENSIONS
 
