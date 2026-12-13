@@ -101,6 +101,7 @@ class TaskType(StrEnum):
     VOICE_SAMPLE = "voice_sample"
     TEXT_EPISODE_PLAN = "text_episode_plan"
     TEXT_SCRIPT_WRITING = "text_script_writing"
+    RENDER_STORYBOARD_EXPORT = "render_storyboard_export"
     RENDER_FINAL_CUT = "render_final_cut"
     RENDER_JIANYING_DRAFT = "render_jianying_draft"
 
@@ -122,6 +123,7 @@ DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
     TaskType.VOICE_SAMPLE: _media_request_facts,
     TaskType.TEXT_EPISODE_PLAN: text_task_request_facts,
     TaskType.TEXT_SCRIPT_WRITING: text_task_request_facts,
+    TaskType.RENDER_STORYBOARD_EXPORT: _render_request_facts,
     TaskType.RENDER_FINAL_CUT: _render_request_facts,
     TaskType.RENDER_JIANYING_DRAFT: _render_request_facts,
 }

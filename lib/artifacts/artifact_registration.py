@@ -25,6 +25,7 @@ from lib.artifacts.artifact_manifest import (
     same_entry_records,
 )
 from lib.artifacts.artifact_planner import TargetStatePlanner, normalize_script_binding
+from lib.artifacts.manifest_types import TIMELINE_ARTIFACT_KINDS
 from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_migration_failure import ProjectMigrationError
@@ -313,10 +314,9 @@ def forget_unbound_grid_artifacts(project_dir: Path, resource_id: str) -> bool:
 
 
 def forget_timeline_render_artifacts(project_dir: Path, timeline_id: str) -> bool:
-    """Remove final-cut and Jianying-draft claims of a deleted edit timeline."""
+    """Remove all render claims of a deleted edit timeline."""
 
     forgotten = [
-        _forget_unbound_episode_artifacts(project_dir, timeline_id, kind=kind)
-        for kind in (ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT)
+        _forget_unbound_episode_artifacts(project_dir, timeline_id, kind=kind) for kind in TIMELINE_ARTIFACT_KINDS
     ]
     return any(forgotten)

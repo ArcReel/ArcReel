@@ -33,7 +33,7 @@ async def _run(project_name: str, user_id: str, request: GenerationRequest, *, p
             404
             if problem.code.endswith("_not_found")
             else 409
-            if problem.code == "video_route_is_reference_video"
+            if problem.code in {"video_route_is_reference_video", "edit_timeline_revision_conflict"}
             else 400
         )
         raise ApiError(problem.code, status_code=status, **(problem.params or {}))
@@ -48,6 +48,8 @@ async def estimate(project_name: str, request: GenerationRequest, user: CurrentU
 
 @router.post("/submit")
 async def submit(project_name: str, request: GenerationRequest, user: CurrentUser):
+    if request.scope == "export" and (not request.unit_ids or request.revision is None):
+        raise ApiError("request_invalid", status_code=422)
     return await _run(project_name, user.id, request, preview=False)
 
 

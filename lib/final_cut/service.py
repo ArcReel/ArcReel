@@ -19,8 +19,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver, read_artifact_content_digest
-from lib.artifacts.artifact_manifest import ArtifactStatus, ProjectArtifactManifestAdapter
-from lib.artifacts.rendered_artifact import commit_rendered_artifact, read_render_record
+from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
+from lib.artifacts.rendered_artifact import RenderedArtifact, commit_rendered_artifact, read_render_record
 from lib.artifacts.version_manager import VersionManager
 from lib.bgm.library import resolve_bgm_sources
 from lib.edit_timeline.bgm import bgm_ids
@@ -58,7 +58,7 @@ from lib.final_cut.ffmpeg_render import (
     accept_final_cut,
     render_plan_to_file,
 )
-from lib.final_cut.render_plan import plan_render
+from lib.final_cut.render_plan import OutputProfile, plan_render
 from lib.final_cut.subtitles import BurnedSubtitle
 from lib.infra.ffmpeg import FfmpegUnavailableError, ffmpeg_executable
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -400,9 +400,43 @@ class FinalCutService:
         basis = final_cut_basis(inputs)
         project_dir = await asyncio.to_thread(self._project_dir, project_name)
         placement = self._placement(checked, inputs, materials)
-        plan = plan_render(placement.clips, inputs.profile)
+        rendered = await self.render_placement(
+            project_dir,
+            placement,
+            inputs.profile,
+            variant,
+            key=final_cut_key(inputs.episode, inputs.timeline_id, variant),
+            artifact_path=final_cut_artifact_path(inputs.episode, inputs.timeline_id, variant),
+            basis=basis,
+        )
+        return FinalCutRender(
+            episode=inputs.episode,
+            timeline_id=inputs.timeline_id,
+            revision=inputs.revision,
+            narration=variant.narration,
+            subtitles=variant.subtitles,
+            artifact_path=rendered.artifact_path,
+            version=rendered.record.version,
+            rendered_at=rendered.record.rendered_at,
+            acceptance=rendered.acceptance,
+            warnings=checked.check.warnings,
+        )
+
+    async def render_placement(
+        self,
+        project_dir: Path,
+        placement: DraftPlacement,
+        profile: OutputProfile,
+        variant: FinalCutVariant,
+        *,
+        key: ArtifactKey,
+        artifact_path: str,
+        basis: ArtifactBasis,
+    ) -> RenderedArtifact[FinalCutAcceptance]:
+        """成片和预演共用画面切点、音轨、字幕、验收与登记。"""
+        plan = plan_render(placement.clips, profile)
         if not plan.segments:
-            raise FinalCutError("final_cut_empty", "剪辑时间线没有可渲染的剪辑片段", timeline_id=inputs.timeline_id)
+            raise FinalCutError("final_cut_empty", "剪辑时间线没有可渲染的剪辑片段", timeline_id=key.components[1])
         burned: tuple[BurnedSubtitle, ...] | None = None
         if variant.burns_subtitles:
             burned = tuple(
@@ -436,10 +470,10 @@ class FinalCutService:
             return await accept_final_cut(output, plan, spawn=self._spawn)
 
         try:
-            rendered = await commit_rendered_artifact(
+            return await commit_rendered_artifact(
                 project_dir,
-                key=final_cut_key(inputs.episode, inputs.timeline_id, variant),
-                artifact_path=final_cut_artifact_path(inputs.episode, inputs.timeline_id, variant),
+                key=key,
+                artifact_path=artifact_path,
                 basis=basis,
                 render=render_step,
                 accept=accept_step,
@@ -448,18 +482,6 @@ class FinalCutService:
             if exc.errno == errno.ENAMETOOLONG or getattr(exc, "winerror", None) == 206:
                 raise FinalCutError.path_too_long() from exc
             raise
-        return FinalCutRender(
-            episode=inputs.episode,
-            timeline_id=inputs.timeline_id,
-            revision=inputs.revision,
-            narration=variant.narration,
-            subtitles=variant.subtitles,
-            artifact_path=rendered.artifact_path,
-            version=rendered.record.version,
-            rendered_at=rendered.record.rendered_at,
-            acceptance=rendered.acceptance,
-            warnings=checked.check.warnings,
-        )
 
     async def status(
         self,

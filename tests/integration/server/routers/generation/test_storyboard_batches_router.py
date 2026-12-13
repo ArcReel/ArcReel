@@ -26,6 +26,7 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import storyboard_batches
+from server.routers.projects import edit_timelines
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import image_bytes
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
@@ -110,6 +111,7 @@ async def _open_board_client(
     register_error_handlers(app)
     override_auth(app)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(edit_timelines.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
         yield http
 
@@ -444,6 +446,55 @@ async def test_submission_distinguishes_repeated_and_changed_input(board_client,
     assert (await submit())["task_id"] != first["task_id"]
 
 
+async def test_export_uses_selected_storyboard_versions_and_keeps_the_last_good_file(
+    board_client, board_projects, board_queue
+):
+    from zipfile import ZipFile
+
+    from lib.artifacts.artifact_currency import active_artifact_currency_resolver
+    from lib.artifacts.version_manager import VersionManager
+    from server.services.tasks.render_tasks import execute_render_task
+
+    _write_episode(board_projects, [_segment("E1S01")])
+    created = await board_client.post(
+        f"/api/v1/projects/{PROJECT}/episodes/1/edit-timelines", json={"from": "script", "name": "初剪"}
+    )
+    timeline = created.json()["timeline"]["id"]
+    route = f"/api/v1/projects/{PROJECT}/edit-timelines/{timeline}/storyboards/images"
+    submit = route + "?revision=1"
+    assert (await board_client.post(submit)).status_code == 409
+    root = board_projects.get_project_path(PROJECT)
+    versions = VersionManager(root)
+    source = root / "storyboards/scene_E1S01.png"
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(image_bytes(40))
+    versions.add_version("storyboards", "E1S01", "", source_file=source, source="manual_upload")
+    first = (await board_client.post(submit)).json()
+    assert first["task_id"]
+    target = first["generation_batch"]["members"][0]["task"]["target"]
+    assert target == {"kind": "timeline", "timeline_id": timeline, "episode_id": 1, "version": 1}
+    assert (await board_client.post(submit)).json()["task_id"] == first["task_id"]
+    task = await board_queue.claim_next_task("render")
+    result = await execute_render_task(task, projects=board_projects)
+    await board_queue.mark_task_succeeded(task["task_id"], result)
+    assert (await board_client.get(route)).json()["status"] == "current"
+    batch = await board_queue.get_generation_batch(
+        project_name=PROJECT,
+        batch_id=first["generation_batch"]["batch_id"],
+        resolver=active_artifact_currency_resolver(root, board_projects.load_project(PROJECT)),
+    )
+    assert batch.generation_result.items[0].artifact_status == "current"
+
+    await board_client.post(submit)
+    source.write_bytes(image_bytes(140))
+    versions.add_version("storyboards", "E1S01", "", source_file=source, source="manual_upload")
+    with pytest.raises(RuntimeError, match="storyboard_export_changed"):
+        await execute_render_task(await board_queue.claim_next_task("render"), projects=board_projects)
+    assert (await board_client.get(route)).json()["status"] == "stale"
+    with ZipFile(root / first["artifact_path"]) as archive:
+        assert archive.read(archive.namelist()[0]) == image_bytes(40)
+
+
 async def test_export_counts_repeated_clips_once_and_accepts_unknown_price(
     board_client, board_projects, set_admission_video_request_facts
 ):
@@ -454,7 +505,7 @@ async def test_export_counts_repeated_clips_once_and_accepts_unknown_price(
     set_admission_video_request_facts(
         make_video_request_facts(provider_id="fake", model_id="fake-video", audio_switch_controllable=True)
     )
-    _write_episode(board_projects, [_with_storyboard(board_projects, "E1S01")])
+    _write_episode(board_projects, [_with_storyboard(board_projects, "E1S01"), _segment("E1S02")])
     _claim_storyboard(board_projects, "E1S01")
     timelines = EditTimelineService(board_projects)
     author = RevisionAuthor(kind="creator", user_id=DEFAULT_USER_ID)
@@ -469,10 +520,21 @@ async def test_export_counts_repeated_clips_once_and_accepts_unknown_price(
     )
     args = {"scope": "export", "action": "video", "timeline_id": view.timeline.id}
     estimate = (await board_client.post(f"{BASE}/estimate", json=args)).json()
-    assert len(estimate["gaps"]) == 2
+    assert len(estimate["gaps"]) == 3
     assert estimate["targets"] == [{"unit_id": "E1S01", "kind": "new"}], estimate
     assert estimate["unpriced_count"] == 1
     assert estimate["estimated_cost"] is None
+    # 报价后第二镜也有了分镜图，但用户只确认了第一镜。剪辑修订没有变化。
+    script = board_projects.get_project_path(PROJECT) / "scripts/episode_1.json"
+    updated = json.loads(script.read_bytes())
+    updated["segments"][1] = _with_storyboard(board_projects, "E1S02")
+    script.write_text(json.dumps(updated), encoding="utf-8")
+    _claim_storyboard(board_projects, "E1S02")
+    assert len((await board_client.post(f"{BASE}/estimate", json=args)).json()["targets"]) == 2
+    assert (await board_client.post(f"{BASE}/submit", json=args)).status_code == 422
+    args.update(unit_ids=["E1S01"], revision=1)
+    assert (await board_client.post(f"{BASE}/submit", json=args)).status_code == 409
+    args["revision"] = 2
     batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]
     assert [(m["unit_id"], m["receipt"]) for m in batch["members"]] == [("E1S01", "submitted")]
 

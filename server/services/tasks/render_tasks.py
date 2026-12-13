@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from lib.artifacts.manifest_types import StoryboardFormat
 from lib.edit_timeline.errors import EditTimelineError
 from lib.final_cut.basis import FINAL_CUT_VARIANTS, FinalCutVariant, final_cut_artifact_path, final_cut_key
 from lib.final_cut.errors import FinalCutError
@@ -25,6 +26,7 @@ from lib.jianying_draft.basis import (
 from lib.jianying_draft.errors import JianyingDraftError
 from lib.project.project_manager import ProjectManager, get_project_manager
 
+RENDER_STORYBOARD_TASK_TYPE = "render_storyboard_export"
 RENDER_FINAL_CUT_TASK_TYPE = "render_final_cut"
 RENDER_JIANYING_DRAFT_TASK_TYPE = "render_jianying_draft"
 
@@ -78,6 +80,7 @@ def jianying_draft_resource_id(timeline_id: str, narration: DraftNarration) -> s
 def timeline_render_resource_ids(timeline_id: str) -> dict[str, list[str]]:
     """一条剪辑时间线可能占用的全部渲染任务身份，按任务类型分组。"""
     return {
+        RENDER_STORYBOARD_TASK_TYPE: [f"{timeline_id}.{kind}" for kind in StoryboardFormat],
         RENDER_FINAL_CUT_TASK_TYPE: [final_cut_resource_id(timeline_id, variant) for variant in FINAL_CUT_VARIANTS],
         RENDER_JIANYING_DRAFT_TASK_TYPE: [
             jianying_draft_resource_id(timeline_id, narration) for narration in (WITHOUT_NARRATION, WITH_NARRATION)
@@ -151,7 +154,14 @@ async def execute_jianying_draft_task(task: dict[str, Any], projects: ProjectMan
     return {"file_path": result.artifact_path, "jianying_draft": result.model_dump(mode="json")}
 
 
+async def execute_storyboard_export(task: dict[str, Any], projects: ProjectManager) -> dict[str, Any]:
+    from server.services.presentation.storyboard_export import render_storyboards
+
+    return await render_storyboards(projects, task["project_name"], task["payload"])
+
+
 RENDER_TASK_EXECUTORS: dict[str, RenderTaskExecutor] = {
+    RENDER_STORYBOARD_TASK_TYPE: execute_storyboard_export,
     RENDER_FINAL_CUT_TASK_TYPE: execute_final_cut_task,
     RENDER_JIANYING_DRAFT_TASK_TYPE: execute_jianying_draft_task,
 }
@@ -173,6 +183,7 @@ async def execute_render_task(task: dict[str, Any], *, projects: ProjectManager 
 __all__ = [
     "RENDER_FINAL_CUT_TASK_TYPE",
     "RENDER_JIANYING_DRAFT_TASK_TYPE",
+    "RENDER_STORYBOARD_TASK_TYPE",
     "RENDER_TASK_EXECUTORS",
     "RenderTaskExecutor",
     "RenderTaskRequest",

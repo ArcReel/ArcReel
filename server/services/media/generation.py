@@ -69,6 +69,7 @@ class GenerationRequest(BaseModel):
         default=None, min_length=1, description="镜头 ID 或设定图 ID（如 character/小林）"
     )
     timeline_id: str | None = Field(default=None, min_length=1)
+    revision: PositiveInt | None = Field(default=None, description="补片所依据的剪辑修订，unit_ids 限定已选镜头")
     force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
     storyboard_method: Literal["single", "grid"] | None = Field(
         default=None, description="分镜图默认逐张生成。批量可选 grid 生成联合图，审阅后再切分"
@@ -85,9 +86,9 @@ class GenerationRequest(BaseModel):
         if self.scope == "single" and len(ids) != 1:
             raise ValueError("single requires exactly one unit ID")
         if self.scope == "export":
-            if self.action != "video" or not self.timeline_id or ids or self.force or self.episode_id is not None:
+            if self.action != "video" or not self.timeline_id or self.force or self.episode_id is not None:
                 raise ValueError("export requires a timeline and fills its missing videos")
-        elif self.timeline_id or (not self.episode_id and self.action != "asset"):
+        elif self.timeline_id or self.revision is not None or (not self.episode_id and self.action != "asset"):
             raise ValueError("select an episode for storyboard or video generation")
         if self.storyboard_method is not None and (
             self.action != "storyboard" or (self.storyboard_method == "grid" and self.scope != "batch")
@@ -400,16 +401,26 @@ async def _videos(
 ) -> ToolOutcome[GenerationToolValue]:
     episode = args.episode_id
     ids = args.unit_ids
-    gaps = []
+    gaps: list[dict[str, Any]] = []
     if args.timeline_id:
         view = await EditTimelineService(services.projects).read(scope.project_name, args.timeline_id)
+        if args.revision is not None and args.revision != view.revision:
+            raise EditTimelineError("revision_conflict", "剪辑已更新", latest_revision=view.revision)
         episode = view.timeline.episode
         gaps = [
             {"clip_id": clip.id, "unit_id": clip.unit_id, "reason": clip.status}
             for clip in view.clips
             if clip.status != "ready"
         ]
-        ids = list(dict.fromkeys(row["unit_id"] for row in gaps if row["reason"] == "video_missing"))
+        # 报价之后素材和模型准入都可能变化。只缩小已确认的范围，空交集不能退化为全选。
+        selected = set(ids) if ids else None
+        ids = list(
+            dict.fromkeys(
+                row["unit_id"]
+                for row in gaps
+                if row["reason"] == "video_missing" and (selected is None or row["unit_id"] in selected)
+            )
+        )
         if not ids:
             if not preview:
                 return await _empty_batch(scope, caller, services)
@@ -474,6 +485,13 @@ async def _videos(
             )
         elif unit.outcome != VideoQuoteOutcome.GENERATE:
             skipped.append({"unit_id": unit.unit_id, "reason": unit.problems[0].code if unit.problems else "reuse"})
+    if args.timeline_id:
+        durations = {
+            u.unit_id: u.request_duration_seconds for u in ready.units if u.outcome == VideoQuoteOutcome.GENERATE
+        }
+        for gap in gaps:
+            if seconds := durations.get(gap["unit_id"]):
+                gap["request_duration_seconds"] = seconds
     return ToolOutcome(
         value={
             **_selection(
