@@ -4431,7 +4431,7 @@ export default {
   'edit_view_rename_confirm': 'Rename',
   'edit_view_rename_failed': "Couldn't rename: {{message}}",
   'edit_view_delete_title': 'Delete edit timeline "{{name}}"?',
-  'edit_view_delete_description': 'Every revision of the edit timeline, along with its rendered final cut and exported Jianying drafts, moves to the project trash and is kept for 30 days. You can restore it from the project trash under Project Settings → Project files during that time. The script and the videos of each unit are not affected.',
+  'edit_view_delete_description': 'All revisions and exported files for this edit timeline move to the project trash. You can restore them within 30 days from the project trash under Project Settings → Project files. The script and the videos of each unit are not affected.',
   'edit_view_delete_confirm': 'Delete',
   'edit_view_delete_failed': "Couldn't delete: {{message}}",
   'edit_transition_dissolve': 'Dissolve',
