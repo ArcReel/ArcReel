@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
+import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GridGeneration } from "@/types/generation/grid";
 import { ApiRequestError } from "@/api/errors";
 import { errMsg } from "@/utils/async";
@@ -60,8 +61,15 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
   const grids = reviewableGrids(useEpisodeGrids(), shot, fingerprint);
   const [open, setOpen] = useState<GridGeneration | null>(null);
   const [busy, setBusy] = useState(false);
+  const active = useActiveResourceIds("grid", location.project);
   if (!grids.length && !open) return null;
+  const generating = (grid: GridGeneration) => {
+    if (!isResourceBusy("grid", location.project, grid.id)) return false;
+    useAppStore.getState().pushToast(t("grid_regenerate_busy"), "info");
+    return true;
+  };
   const split = async (grid: GridGeneration, digest: string) => {
+    if (busy || generating(grid)) return;
     setBusy(true);
     try {
       const result = await API.splitGrid(location.project, grid.id, { expectedSha256: digest });
@@ -92,12 +100,12 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
               {t("shots_grid_members", { ids: grid.scene_ids.join(t("shots_id_separator")) })}
               {grids.length > 1 ? ` ${t("shots_grid_created", { time: new Date(grid.created_at).toLocaleString() })}` : ""}
             </p>
-            <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => setOpen(grid)}>{t("shots_grid_review")}</Button>
+            <Button size="sm" variant="outline" disabled={disabled || busy || active.has(grid.id)} onClick={() => { if (!generating(grid)) setOpen(grid); }}>{t("shots_grid_review")}</Button>
           </li>
         ))}
       </ul>
       {open && (
-        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled} busy={busy}
+        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled || active.has(open.id)} busy={busy}
           close={() => setOpen(null)} split={(digest) => void split(open, digest)} />
       )}
     </div>

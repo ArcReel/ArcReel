@@ -3,6 +3,7 @@ import { API } from "@/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
+import { selectWorkflowEpisodeTaskSignal, useTasksStore } from "@/stores/tasks-store";
 import { reportNonAbortError } from "@/utils/async";
 import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
 
@@ -25,14 +26,18 @@ export type EstimateState = { status: "loading" } | { status: "ready"; estimate:
 /** 与付费按钮、批量清单共用 POST generation/estimate；价格未知照常显示，不阻止批准。 */
 export function useGenerationEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
   const project = useProjectsStore((s) => s.currentProjectName);
-  // 工作区更新时立即撤下旧估算，连续写入合并后再按原审批范围重算。
   const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
   const config = useAppStore((s) => s.capabilitiesRevision);
-  const settledRevision = useDebouncedValue(revision);
+  // 失败或取消可能只释放任务占用，不改项目快照。任务阶段变化与项目写入合并后按原请求重算。
+  const taskSignal = useTasksStore((s) =>
+    project && request ? selectWorkflowEpisodeTaskSignal(s, project, request.episode_id ?? null) : "",
+  );
+  const liveSignal = `${revision}::${taskSignal}`;
+  const settledSignal = useDebouncedValue(liveSignal);
   const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const key = `${project}::${revision}::${config}::${JSON.stringify(request)}`;
+  const key = `${project}::${liveSignal}::${config}::${JSON.stringify(request)}`;
   useEffect(() => {
-    if (!project || !request || revision !== settledRevision) return;
+    if (!project || !request || liveSignal !== settledSignal) return;
     const controller = new AbortController();
     API.estimateGeneration(project, request, { signal: controller.signal })
       .then((estimate) => {
@@ -43,7 +48,7 @@ export function useGenerationEstimate(request: GenerationEstimateRequest | null 
         if (!controller.signal.aborted) setEntry({ key, state: { status: "failed" } });
       });
     return () => controller.abort();
-  }, [key, request, project, revision, settledRevision]);
+  }, [key, request, project, liveSignal, settledSignal]);
   if (!project || !request) return null;
   return entry?.key === key ? entry.state : { status: "loading" };
 }
