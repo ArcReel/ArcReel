@@ -57,11 +57,12 @@ describe("MigrationReportNotice", () => {
   it("refreshes the status instead of hiding when the report on disk has changed", async () => {
     vi.spyOn(API, "acknowledgeMigrationReport").mockResolvedValue({ success: true, acknowledged: false });
     const refreshProject = vi.fn().mockResolvedValue("success");
-    useProjectsStore.setState({ refreshProject });
+    useProjectsStore.setState({ currentProjectName: "demo", refreshProject });
     render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "关闭升级提示" }));
+    await user.click(screen.getByRole("button", { name: "本次升级调整了 3 项内容" }));
+    await user.click(await screen.findByRole("button", { name: "知道了，不再提示" }));
 
     expect(refreshProject).toHaveBeenCalledWith("demo", undefined);
     expect(screen.getByRole("button", { name: "本次升级调整了 3 项内容" })).toBeInTheDocument();
@@ -72,8 +73,11 @@ describe("MigrationReportNotice", () => {
     render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "关闭升级提示" }));
+    await user.click(screen.getByRole("button", { name: "本次升级调整了 3 项内容" }));
+    await user.click(await screen.findByRole("button", { name: "知道了，不再提示" }));
 
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "本次升级调整了 3 项内容" })).toBeInTheDocument();
     expect(useAppStore.getState().toast?.text).toBe("没能关闭升级提示：磁盘已满");
   });

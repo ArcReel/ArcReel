@@ -218,7 +218,8 @@ def migration_report_path(project_dir: Path) -> Path:
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 新恢复的记录可能在同一秒内扩充报告，旧确认只能匹配用户看到的那一份。
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _merge_adjustments(
@@ -320,6 +321,10 @@ def write_migration_report(project_dir: Path, report: MigrationReport) -> None:
     ]
     if len(kept) != len(report.skipped):
         report = report.model_copy(update={"skipped": kept})
+    _persist_report(project_dir, report)
+
+
+def _persist_report(project_dir: Path, report: MigrationReport) -> None:
     payload = json.dumps(report.model_dump(), ensure_ascii=False, indent=2).encode("utf-8")
     atomic_write_bytes(migration_report_path(project_dir), payload)
 
@@ -392,12 +397,13 @@ def acknowledge_migration_report(project_dir: Path, *, migrated_at: str | None =
     otherwise come back on the next read while the caller reports success.
     """
 
-    report = load_migration_report(project_dir)
-    if report is None or report.acknowledged_at is not None:
+    report = visible_migration_report(project_dir)
+    if report is None:
         return False
     if migrated_at is not None and report.migrated_at != migrated_at:
         return False
-    write_migration_report(project_dir, report.model_copy(update={"acknowledged_at": _utc_now()}))
+    # 报告生成时已筛过跳过项，确认时不再遍历各集脚本。
+    _persist_report(project_dir, report.model_copy(update={"acknowledged_at": _utc_now()}))
     return True
 
 

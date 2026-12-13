@@ -1,6 +1,6 @@
 
 import type { VoiceConsistencyTier } from "@/types/providers/provider";
-import type { NarrationDelivery } from "@/types/workflow";
+import type { NarrationDelivery, WorkflowMigrationReport } from "@/types/workflow";
 import type { GenerationRoute } from "@/utils/generation-mode";
 
 export interface ProjectOverview {
@@ -104,6 +104,7 @@ export interface WorkspaceSummary extends Omit<ProjectStatus, "episodes_summary"
 export interface WorkspaceResponse {
   project: ProjectData;
   summary: WorkspaceSummary;
+  migration_report?: WorkflowMigrationReport;
   asset_fingerprints?: Record<string, number>;
 }
 

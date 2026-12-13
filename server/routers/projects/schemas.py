@@ -15,6 +15,7 @@ from lib.episode.episode_target_duration import (
     MIN_EPISODE_TARGET_DURATION,
     is_valid_episode_target_duration,
 )
+from lib.project.project_migration_report import MigrationReport
 from lib.project.project_summary import (
     EpisodeProductionStatus,
     EpisodeScriptStatus,
@@ -201,6 +202,7 @@ class WorkspaceResponse(BaseModel):
     project: dict[str, Any]
     summary: WorkspaceSummary
     asset_fingerprints: dict[str, int]
+    migration_report: MigrationReport | None = None
 
 
 class InsertScriptItemRequest(BaseModel):

@@ -4,6 +4,7 @@ import type {
   ProjectData,
   ProjectEventSnapshotPayload,
   ProjectSummary,
+  WorkflowMigrationReport,
 } from "@/types";
 
 export type RefreshProjectResult = "success" | "failed" | "cancelled";
@@ -59,6 +60,7 @@ export interface ProjectsState {
 
   currentProjectName: string | null;
   currentProjectData: ProjectData | null;
+  migrationReport: WorkflowMigrationReport | null;
   previewAssets: Record<string, ArtifactCount> | null;
   currentScripts: Record<string, EpisodeScript>;
   activeEpisodeScript: ActiveEpisodeScriptState;

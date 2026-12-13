@@ -10,6 +10,7 @@ import asyncio
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import emit_project_change_hint, project_change_source
@@ -62,4 +63,6 @@ async def acknowledge_report(name: str, body: AcknowledgeReportRequest, _user: C
 def _acknowledge(pm: ProjectManager, name: str, migrated_at: str) -> bool:
     if not pm.project_exists(name):
         raise NotFoundError("project_not_found", name=name)
-    return acknowledge_migration_report(pm.get_project_path(name), migrated_at=migrated_at)
+    project_dir = pm.get_project_path(name)
+    with project_metadata_lock(project_dir, journal=False):
+        return acknowledge_migration_report(project_dir, migrated_at=migrated_at)

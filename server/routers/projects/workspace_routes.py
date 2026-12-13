@@ -27,6 +27,7 @@ from lib.infra.async_thread import (
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.pending_items import PendingItem, PendingItemsReader
 from lib.project.project_manager import get_project_manager
+from lib.project.project_migration_report import visible_migration_report
 from lib.project.project_summary import ProjectSummary, ProjectSummaryRequestError, ProjectSummaryService
 from server.http.auth import CurrentUser
 from server.http.dependencies import ProjectReads, require_project_migration_ok
@@ -214,12 +215,14 @@ async def get_workspace(
         except ProjectSummaryRequestError as exc:
             raise BadRequestError("request_invalid") from exc
         summarized = perf_counter()
-        fingerprints = compute_asset_fingerprints(manager.get_project_path(name), media_paths)
+        project_dir = manager.get_project_path(name)
+        fingerprints = compute_asset_fingerprints(project_dir, media_paths)
         scanned = perf_counter()
         return (
             project,
             WorkspaceSummary.model_validate(summary, from_attributes=True),
             fingerprints,
+            visible_migration_report(project_dir),
             summarized - start,
             scanned - summarized,
         )
@@ -235,7 +238,7 @@ async def get_workspace(
         None if episodes is None else tuple(sorted(episodes)),
         include_episodes,
     )
-    project, data, fingerprints, summary_time, fingerprint_time = await coalescer.run(
+    project, data, fingerprints, report, summary_time, fingerprint_time = await coalescer.run(
         key, lambda: run_sync_transaction(read)
     )
 
@@ -246,7 +249,10 @@ async def get_workspace(
             summary["episodes_summary"] = None
         if data.repair_reason:
             summary["repair_reason"] = present_episode_diagnostics(data.repair_reason, project, _t)
-        response = JSONResponse({"project": project, "summary": summary, "asset_fingerprints": fingerprints})
+        payload = {"project": project, "summary": summary, "asset_fingerprints": fingerprints}
+        if report is not None:
+            payload["migration_report"] = report.model_dump(mode="json")
+        response = JSONResponse(payload)
         logger.info(
             "workspace %s summary=%.4fs fingerprints=%.4fs serialization=%.4fs",
             name,
