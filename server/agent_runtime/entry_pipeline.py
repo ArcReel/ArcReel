@@ -330,7 +330,7 @@ class SessionEntryPipeline:
     async def append_user_entry(self, entry: dict[str, Any], *, client_key: str | None = None) -> bool:
         """排队消息被 Agent 接纳：写入用户条目并广播，条目排在此前已产生的输出之后。
 
-        写入并广播后返回 True。失败时记日志，交由接纳方对账。
+        仅在同一条目写入并广播后返回 True。失败时记日志，交由接纳方对账。
         """
         session_id = self._session_id_provider()
         if not session_id:
@@ -341,6 +341,8 @@ class SessionEntryPipeline:
             )
         except Exception:
             logger.exception("用户条目写入事件日志失败 session_id=%s entry_uuid=%s", session_id, entry.get("uuid"))
+            return False
+        if authoritative.get("uuid") != entry.get("uuid"):
             return False
         self._broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
         return True

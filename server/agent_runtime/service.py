@@ -1421,11 +1421,17 @@ class AssistantService:
                 await asyncio.gather(history, stopping, return_exceptions=True)
             if stopped.is_set():
                 return
+            # Subscription starts before the history read. Queued frames buffered
+            # in that interval can predate a user entry already replayed below.
+            replayed_users: set[str] = set()
             for entry in history.result():
                 if stopped.is_set():
                     return
+                if entry.get("type") == "user" and entry.get("uuid"):
+                    replayed_users.add(entry["uuid"])
                 last_seq = max(last_seq, self._entry_seq(entry))
                 yield self._entry_sse_event(entry)
+            del history
 
             if stopped.is_set():
                 return
@@ -1514,6 +1520,7 @@ class AssistantService:
                     if isinstance(entry, dict):
                         seq = self._entry_seq(entry)
                         if seq > last_seq:
+                            replayed_users.clear()
                             last_seq = seq
                             yield self._entry_sse_event(entry)
                     continue
@@ -1526,8 +1533,11 @@ class AssistantService:
                     if message.get("op") == "remove":
                         yield self._sse_event("queue_remove", {"session_id": session_id, "id": message["id"]})
                     elif message.get("op") == "reorder":
-                        yield self._sse_event("queue", {"session_id": session_id, "messages": message.get("messages")})
-                    else:
+                        messages = message["messages"]
+                        if replayed_users:
+                            messages = [item for item in messages if item["id"] not in replayed_users]
+                        yield self._sse_event("queue", {"session_id": session_id, "messages": messages})
+                    elif message["message"]["id"] not in replayed_users:
                         yield self._sse_event(
                             "queue_upsert", {"session_id": session_id, "message": message.get("message")}
                         )

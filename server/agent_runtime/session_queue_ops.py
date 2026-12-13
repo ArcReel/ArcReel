@@ -199,7 +199,7 @@ class SessionQueueOps:
                     except SQLAlchemyError, OSError:
                         logger.debug("persisting session title failed session_id=%s", session_id, exc_info=True)
 
-            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(managed):
+            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(session_id):
                 row = await self._host.inputs.enqueue(session_id, entry, client_key)
                 message = payload(row)
                 managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": message})
@@ -247,7 +247,7 @@ class SessionQueueOps:
             accepted = self._host._unrecorded_wakeups.get(session_id, {}).get(client_key)
             if accepted:
                 return InputReceipt(message_uuid=accepted.cli_uuid, accepted_by_engine=True)
-            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(managed):
+            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(session_id):
                 return InputReceipt(message_uuid="", accepted_by_engine=False)
 
             cli_uuid = str(uuid4())
@@ -306,43 +306,37 @@ class SessionQueueOps:
         )
         return "accepted"
 
-    async def _undelivered_inputs(self, managed: ManagedSession) -> list[SessionInput]:
-        # A recorded command awaiting cleanup must not hold up the next turn.
-        rows = await self._host.active_inputs(managed.session_id)
-        logged = {cmd for cmd, msg in managed.accepted_pending_log.items() if msg.logged}
-        return [row for row in rows if row.command_id not in logged]
+    async def _undelivered_inputs(self, sid: str) -> list[SessionInput]:
+        # Unknown deliveries stay visible. Only unrecorded, active inputs hold up the next turn.
+        return [row for row in await self._host.inputs.unrecorded(sid) if row.state != "unknown"]
 
     async def reconcile_inputs(self, session_id: str | None, *, owner: ManagedSession | None = None) -> None:
         """Only a confirmed input enters the log. A transport write alone is ambiguous."""
-        for row in await self._host.inputs.unsettled(session_id):
-            sid = row.session_id
-            assert row.command_id
+        managed = owner or (self._host.sessions.get(session_id) if session_id else None)
+        rows = await self._host.inputs.unsettled(session_id)
+        if managed and managed.accepted_pending_log:
+            # Both flush and reconciliation assign seqs in receipt order, even for reverse send-now.
+            order = {cmd: i for i, cmd in enumerate(managed.accepted_pending_log)}
+            rows.sort(key=lambda item: order.get(item[0].command_id or "", len(order)))
+        for row, recorded in rows:
+            sid, command = row.session_id, row.command_id
+            assert command
             # Another handle can already be delivering under the same session ID during teardown.
-            if owner is not None and row.command_id not in owner.sent_message_entries:
+            if owner is not None and command not in owner.sent_message_entries:
                 continue
-            recorded = await self._host.event_log_store.find_by_client_key(sid, row.client_key)
             if not recorded and (
-                self._host.input_accepted(row, owner=owner) or await self._host.inputs.has_task_receipt(row)
+                self._host.input_accepted(row, owner=managed) or await self._host.inputs.has_task_receipt(row)
             ):
                 recorded, _ = await self._host.event_log_store.append_user_entry(
                     sid, row.entry, client_key=row.client_key
                 )
                 self._host.broadcast_external_entry(sid, recorded)
-            state: Literal["recorded", "unknown"] = (
-                "recorded" if recorded and recorded.get("uuid") == row.id else "unknown"
-            )
-            managed = owner or self._host.sessions.get(sid)
-            pending = managed and managed.accepted_pending_log.get(row.command_id)
-            try:
-                await self._host.inputs.settle(sid, row.command_id, state)
-            except SQLAlchemyError, OSError:
-                if state != "recorded" or not pending:
-                    raise
-                pending.logged = True
-                logger.warning("已入日志的消息仍待清理 session_id=%s", sid, exc_info=True)
-                continue
-            if managed and pending:
-                managed.accepted_pending_log.pop(row.command_id, None)
+            if recorded and recorded.get("uuid") == row.id:
+                await self._host.clear_recorded(sid, command, row.id, managed)
+            else:
+                await self._host.inputs.settle(sid, command, "unknown")
+                if managed:
+                    managed.accepted_pending_log.pop(command, None)
         if session_id:
             await self._host.publish_queue(session_id)
 
@@ -371,7 +365,7 @@ class SessionQueueOps:
         while self._host.sessions.get(sid) is managed and not self._host.streams_stopped.is_set():
             if managed.status == "running" or managed.attention():
                 return
-            rows = await self._undelivered_inputs(managed)
+            rows = await self._undelivered_inputs(sid)
             if not rows or any(row.state != "queued" for row in rows):
                 return
             try:
