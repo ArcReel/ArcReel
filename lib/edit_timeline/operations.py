@@ -62,8 +62,8 @@ _AFTER = Field(description="放到这个剪辑片段之后；null 表示放到�
 
 
 class TrimSpec(_Operation):
-    source_in: FiniteFloat = Field(description="入点，秒，从该视频单元 current 视频的开头算起")
-    source_out: FiniteFloat = Field(description="出点，秒，须大于入点且不超过视频时长")
+    source_in: FiniteFloat = Field(description="入点，秒，从源素材的开头算起")
+    source_out: FiniteFloat = Field(description="出点，秒，须大于入点且不超过视频或静图的时长")
 
 
 class TransitionSpec(_Operation):
@@ -235,33 +235,13 @@ class _Batch:
         if updated != self.clips[position]:
             self.clips[position] = self._touch(index, updated)
 
-    def _current_video(self, index: int, clip_id: str | None, unit_id: str) -> tuple[int, int]:
-        """截取所依据的 current 视频：（版本号, 时长微秒）。"""
-        media = self.sources.media.get(unit_id)
-        if self.sources.unit(unit_id) is None or media is None:
-            raise _invalid(
-                index,
-                f"视频单元 {unit_id} 已从脚本删除，不能截取",
-                clip_id=clip_id,
-                field="trim",
-                allowed="引用脚本中现有视频单元的片段",
-            )
-        if media.video_version is None or media.video_duration_us is None:
-            raise _invalid(
-                index,
-                f"视频单元 {unit_id} 还没有可用视频，不能截取",
-                clip_id=clip_id,
-                field="trim",
-                allowed="视频单元已有可用视频的片段",
-            )
-        return media.video_version, media.video_duration_us
-
     def _trim(self, index: int, clip_id: str | None, unit_id: str, spec: TrimSpec | None) -> ClipTrim:
-        if spec is None and unit_id in self.sources.media:
-            return self.sources.whole_range(unit_id)
-        if spec is None:
+        if unit_id not in self.sources.media:
             raise _invalid(index, "镜头已删除", clip_id=clip_id, field="trim", allowed="脚本中的镜头")
-        version, whole_us = self._current_video(index, clip_id, unit_id)
+        full = self.sources.whole_range(unit_id)
+        if spec is None:
+            return full
+        version, whole_us = full.basis_version, full.out_us
         whole = microseconds_to_seconds(whole_us)
         in_range = 0 <= spec.source_in < spec.source_out <= whole + 0.001
         in_us = seconds_to_microseconds(spec.source_in) if in_range else 0
@@ -274,7 +254,7 @@ class _Batch:
         if not in_range or out_us > whole_us or out_us - in_us < MIN_TRIM_MICROSECONDS:
             raise _invalid(
                 index,
-                f"入出点 {spec.source_in}–{spec.source_out} 秒超出范围，current 视频（版本 {version}）"
+                f"入出点 {spec.source_in}–{spec.source_out} 秒超出范围，镜头 {unit_id} 可用区间"
                 f"共 {whole} 秒；合法范围：{allowed}",
                 clip_id=clip_id,
                 field="trim",

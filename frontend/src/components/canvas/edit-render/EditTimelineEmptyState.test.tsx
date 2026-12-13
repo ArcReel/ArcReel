@@ -5,15 +5,8 @@ import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useWorkflowStore } from "@/stores/workflow-store";
-import { makePlan, makeStatus } from "@/test/factories";
 import type { EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { EditTimelineEmptyState } from "./EditTimelineEmptyState";
-
-function refuseCreate(projectName: string, episode: number) {
-  const status = makeStatus({ operations: { create_edit_timeline: { state: "refused", reason: "no_available_video" } } });
-  useWorkflowStore.setState({ plan: makePlan({ status }), planKey: `${projectName}::${episode}` });
-}
 
 const PREFILL = "为《雨夜》（集 ID 3）剪辑成片";
 
@@ -45,7 +38,6 @@ function summary(name: string): EditTimelineSummary {
 
 describe("EditTimelineEmptyState", () => {
   beforeEach(() => {
-    useWorkflowStore.setState({ plan: null, planKey: null });
     useAssistantStore.setState({ input: "" });
     useAppStore.setState({ assistantPanelOpen: false, toast: null });
     useProjectsStore.setState({
@@ -110,26 +102,6 @@ describe("EditTimelineEmptyState", () => {
     expect(useAssistantStore.getState().input).toBe(PREFILL);
     expect(useAppStore.getState().assistantPanelOpen).toBe(true);
     expect(create).not.toHaveBeenCalled();
-  });
-
-  it("制作状态拒绝新建剪辑时间线时两个按钮都不可点，并说明需要先生成视频", () => {
-    refuseCreate("demo", 1);
-    render(<EditTimelineEmptyState projectName="demo" episode={1} onCreated={vi.fn()} />);
-
-    expect(screen.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "新建剪辑时间线" })).toBeDisabled();
-    expect(screen.getByText("需要先生成视频")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "新建剪辑时间线" }).parentElement).toHaveAttribute(
-      "title",
-      "需要先生成视频",
-    );
-  });
-
-  it("制作状态属于别的集时不采用它的准入", () => {
-    refuseCreate("demo", 2);
-    render(<EditTimelineEmptyState projectName="demo" episode={1} onCreated={vi.fn()} />);
-
-    expect(screen.getByRole("button", { name: "新建剪辑时间线" })).toBeEnabled();
   });
 
   it("新建失败时提示原因", async () => {

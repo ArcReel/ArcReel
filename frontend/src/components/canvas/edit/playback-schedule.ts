@@ -1,5 +1,5 @@
 
-import type { EditClip, EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
+import type { EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
 
 export interface PlaybackSegment {
   clipId: string;
@@ -10,6 +10,9 @@ export interface PlaybackSegment {
   sourceOut: number;
   sourceVolume: number;
   videoVersion: number | null;
+  videoPath?: string;
+  imagePath?: string;
+  gapStart?: number;
   hasVideo: boolean;
   fadeIn: number;
   fadeOut: number;
@@ -42,39 +45,24 @@ function round(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
-export function trimApplies(clip: EditClip): boolean {
-  return clip.trim !== null && clip.video_version !== null && clip.trim.basis_version === clip.video_version;
-}
-
-function segmentOf(clip: EditClip, providerAudio: boolean): PlaybackSegment {
-  const hasVideo = clip.status === "ready";
-  const sourceIn = hasVideo && trimApplies(clip) && clip.trim ? clip.trim.source_in : 0;
-  const pictureLength = hasVideo ? Math.max(0, clip.duration - clip.hold) : 0;
-  return {
-    clipId: clip.id,
-    unitId: clip.unit_id,
-    start: clip.start,
-    end: round(clip.start + clip.duration),
-    sourceIn,
-    sourceOut: round(sourceIn + pictureLength),
-    sourceVolume: providerAudio ? clip.source_volume : 0,
-    videoVersion: clip.video_version,
-    hasVideo,
-    fadeIn: 0,
-    fadeOut: 0,
-  };
-}
-
 export function buildPlaybackPlan(readout: EditTimelineReadout, media: EditTimelinePreviewMedia | null): PlaybackPlan {
-  const providerAudio = new Map((media?.units ?? []).map((unit) => [unit.unit_id, unit.provider_audio]));
-  const clips = readout.clips.filter((clip) => clip.status !== "unit_deleted" && clip.duration > 0);
-  const segments = clips.map((clip) => segmentOf(clip, providerAudio.get(clip.unit_id) !== false));
-  clips.forEach((clip, index) => {
-    const next = segments[index + 1];
-    if (!clip.transition_to_next || !next) return;
-    const half = round(clip.transition_to_next.duration / 2);
-    segments[index].fadeOut = half;
-    next.fadeIn = half;
+  const slots = new Map(media?.schedule.clips.map((slot) => [slot.clip_id, slot]));
+  const segments = readout.clips.filter((clip) => clip.duration > 0).map((clip) => {
+    const slot = slots.get(clip.id);
+    const shortened = clip.status === "video_short" && slot && slot.missing_us < slot.source_duration_us;
+    const hasVideo = Boolean((clip.status === "ready" || shortened) && (!slot || (slot.video_version === clip.video_version && !slot.is_image)));
+    const sourceIn = slot ? slot.source_in_us / 1e6 : clip.trim?.source_in ?? 0;
+    return {
+      clipId: clip.id, unitId: clip.unit_id,
+      start: slot ? slot.start_us / 1e6 : clip.start,
+      end: slot ? (slot.start_us + slot.source_duration_us + slot.hold_us) / 1e6 : round(clip.start + clip.duration),
+      sourceIn,
+      sourceOut: slot ? (slot.source_in_us + slot.source_duration_us - (slot.missing_us ?? 0)) / 1e6 : clip.trim?.source_out ?? (hasVideo ? round(clip.duration - clip.hold) : 0),
+      gapStart: shortened ? (slot.start_us + slot.source_duration_us - slot.missing_us) / 1e6 : undefined,
+      sourceVolume: slot?.volume ?? clip.source_volume,
+      videoVersion: clip.video_version, videoPath: slot?.video_path, imagePath: slot?.is_image ? slot.video_path : undefined,
+      hasVideo, fadeIn: (slot?.fade_in_us ?? 0) / 1e6, fadeOut: (slot?.fade_out_us ?? 0) / 1e6,
+    };
   });
   return { segments, duration: readout.duration };
 }

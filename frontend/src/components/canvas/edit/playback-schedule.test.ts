@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { EditClip, EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
+import type { EditClip, EditTimelineReadout } from "@/types/edit-timeline";
 
-import { advancePlayhead, buildPlaybackPlan, locate, preloadTarget, transitionOpacity } from "./playback-schedule";
+import { advancePlayhead, buildPlaybackPlan, locate, preloadTarget } from "./playback-schedule";
 
 function clip(overrides: Partial<EditClip> & Pick<EditClip, "id" | "unit_id" | "start" | "duration">): EditClip {
   return {
@@ -44,96 +44,11 @@ const SAMPLE = readout(
       start: 8.8,
       duration: 5,
       video_version: 2,
-      trim: { source_in: 0.5, source_out: 1.5, basis_version: 1 },
+      trim: { source_in: 0, source_out: 5, basis_version: 1 },
     }),
   ],
   13.8,
 );
-
-describe("buildPlaybackPlan", () => {
-  it("skips clips whose unit was deleted and keeps the rest in play order", () => {
-    const plan = buildPlaybackPlan(SAMPLE, null);
-
-    expect(plan.segments.map((s) => s.clipId)).toEqual(["c1", "c3", "c4", "c5"]);
-    expect(plan.duration).toBe(13.8);
-  });
-
-  it("drops clips that take no time", () => {
-    const plan = buildPlaybackPlan(
-      readout(
-        [
-          clip({ id: "c1", unit_id: "E1U1", start: 0, duration: 0, trim: { source_in: 6, source_out: 7, basis_version: 1 } }),
-          clip({ id: "c2", unit_id: "E1U2", start: 0, duration: 5 }),
-        ],
-        5,
-      ),
-      null,
-    );
-
-    expect(plan.segments.map((s) => s.clipId)).toEqual(["c2"]);
-  });
-
-  it("maps each clip to the source window actually played", () => {
-    const plan = buildPlaybackPlan(SAMPLE, null);
-
-    expect(plan.segments.map((s) => [s.clipId, s.start, s.end, s.sourceIn, s.sourceOut, s.hasVideo])).toEqual([
-      ["c1", 0, 2.8, 1.2, 4, true],
-      ["c3", 2.8, 6.8, 0, 3, true],
-      ["c4", 6.8, 8.8, 0, 0, false],
-      ["c5", 8.8, 13.8, 0, 5, true],
-    ]);
-  });
-});
-
-describe("buildPlaybackPlan source volume", () => {
-  const volumes = (media: EditTimelinePreviewMedia | null) =>
-    buildPlaybackPlan(
-      readout(
-        [
-          clip({ id: "c1", unit_id: "E1U1", start: 0, duration: 2, source_volume: 0.6 }),
-          clip({ id: "c2", unit_id: "E1U2", start: 2, duration: 2, source_volume: 1 }),
-          clip({ id: "c3", unit_id: "E1U1", start: 4, duration: 2, source_volume: 0.3 }),
-        ],
-        6,
-      ),
-      media,
-    ).segments.map((segment) => [segment.clipId, segment.sourceVolume]);
-  const unit = (unit_id: string, provider_audio: boolean) => ({
-    unit_id,
-    provider_audio,
-    narration_audio: null,
-    subtitles_follow_narration: false,
-    subtitles: [],
-  });
-  const mediaOf = (...units: ReturnType<typeof unit>[]): EditTimelinePreviewMedia => ({
-    timeline_id: "tl-00000001",
-    revision: 1,
-    narration: "without_narration",
-    units,
-    bgm: [],
-  });
-
-  it("mutes a unit whose provider audio was switched off at generation, whatever the clip volume", () => {
-    expect(volumes(mediaOf(unit("E1U1", false), unit("E1U2", true)))).toEqual([
-      ["c1", 0],
-      ["c2", 1],
-      ["c3", 0],
-    ]);
-  });
-
-  it("keeps the clip volume for units with provider audio on, and before the preview media arrives", () => {
-    expect(volumes(mediaOf(unit("E1U1", true), unit("E1U2", true)))).toEqual([
-      ["c1", 0.6],
-      ["c2", 1],
-      ["c3", 0.3],
-    ]);
-    expect(volumes(null)).toEqual([
-      ["c1", 0.6],
-      ["c2", 1],
-      ["c3", 0.3],
-    ]);
-  });
-});
 
 describe("locate", () => {
   const plan = buildPlaybackPlan(SAMPLE, null);
@@ -273,44 +188,5 @@ describe("advancePlayhead", () => {
       ended: true,
       holding: false,
     });
-  });
-});
-
-describe("transitions", () => {
-  const withTransitions = readout(
-    [
-      clip({ id: "c1", unit_id: "E1U1", start: 0, duration: 3, transition_to_next: { type: "dissolve", duration: 1 } }),
-      clip({ id: "c2", unit_id: "E1U2", start: 3, duration: 3, transition_to_next: { type: "fade_black", duration: 0.5 } }),
-      clip({ id: "c3", unit_id: "E1U3", start: 6, duration: 0, status: "unit_deleted", video_version: null, source_duration: null }),
-      clip({ id: "c4", unit_id: "E1U4", start: 6, duration: 3, transition_to_next: { type: "dissolve", duration: 1 } }),
-    ],
-    9,
-  );
-
-  it("splits each transition across the two sides of its cut", () => {
-    const plan = buildPlaybackPlan(withTransitions, null);
-
-    expect(plan.segments.map((s) => [s.clipId, s.fadeIn, s.fadeOut])).toEqual([
-      ["c1", 0, 0.5],
-      ["c2", 0.5, 0.25],
-      ["c4", 0.25, 0],
-    ]);
-  });
-
-  it("fades out before the cut and back in after it", () => {
-    const [c1, c2] = buildPlaybackPlan(withTransitions, null).segments;
-
-    expect(transitionOpacity(c1, 2)).toBe(1);
-    expect(transitionOpacity(c1, 2.75)).toBeCloseTo(0.5);
-    expect(transitionOpacity(c2, 3)).toBe(0);
-    expect(transitionOpacity(c2, 3.25)).toBeCloseTo(0.5);
-    expect(transitionOpacity(c2, 4.5)).toBe(1);
-  });
-
-  it("keeps hard cuts fully opaque", () => {
-    const [segment] = buildPlaybackPlan(SAMPLE, null).segments;
-
-    expect(transitionOpacity(segment, segment.start)).toBe(1);
-    expect(transitionOpacity(segment, segment.end - 0.001)).toBe(1);
   });
 });

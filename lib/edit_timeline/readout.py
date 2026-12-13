@@ -131,6 +131,7 @@ class ClipView(_View):
     duration: float
     video_version: int | None
     source_duration: float | None
+    missing: float | None
     trim: TrimView | None
     source_volume: float
     hold: float
@@ -178,6 +179,7 @@ def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int) -> ClipVi
     media = sources.media.get(clip.unit_id)
     status: ClipStatus = "ready"
     narration = None
+    missing = None
     if unit is None or media is None:
         status = "unit_deleted"
     else:
@@ -189,6 +191,7 @@ def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int) -> ClipVi
             status = "video_unreadable"
         elif media.video_duration_us < clip.trim.out_us:
             status = "video_short"
+            missing = microseconds_to_seconds(clip.trim.missing_us(media.video_duration_us))
         if clip.carries_narration and unit.speech_mode is SpeechMode.NARRATOR_VOICEOVER:
             end_us = start_us + media.narration_duration_us if media.narration_duration_us is not None else None
             narration = NarrationView(
@@ -203,6 +206,7 @@ def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int) -> ClipVi
         start=microseconds_to_seconds(start_us),
         duration=microseconds_to_seconds(clip.duration_us),
         video_version=media.video_version if media is not None else None,
+        missing=missing,
         source_duration=(
             microseconds_to_seconds(media.video_duration_us)
             if media is not None and media.video_version is not None and media.video_duration_us is not None
@@ -239,9 +243,11 @@ def _structural_issues(clips: list[ClipView], sources: EpisodeSources) -> list[T
     for clip in clips:
         if clip.status != "ready":
             params = {}
-            if clip.status == "video_short" and clip.trim and clip.source_duration is not None:
-                missing = round(clip.trim.source_out - max(clip.trim.source_in, clip.source_duration), 3)
-                params = {"missing": missing, "start": round(clip.start + clip.duration - clip.hold - missing, 3)}
+            if clip.missing is not None:
+                params = {
+                    "missing": clip.missing,
+                    "start": round(clip.start + clip.duration - clip.hold - clip.missing, 3),
+                }
             issues.append(timeline_issue(IssueCode(clip.status), clip_ids=(clip.id,), unit_id=clip.unit_id, **params))
         if clip.status == "unit_deleted":
             continue

@@ -67,7 +67,6 @@ const clips = Array.from({ length: 36 }, (_, index) => {
 });
 const totalDuration = cursor;
 
-const ISSUE_PARAMS = { basis_version: 1, current_version: 2 };
 const readout = {
   timeline: { id: TIMELINE_ID, name: timelineNames[5], episode: 1 },
   revision: 6,
@@ -79,16 +78,6 @@ const readout = {
     { id: "b2", bgm_id: "bgm-0002", name: "箭楼钟声", start: 60, end: totalDuration, source_in: 0, source_out: totalDuration - 60, volume: 0.25, fade_in: 1, fade_out: 4 },
   ],
   issues: [
-    ...clips
-      .filter((clip) => clip.trim)
-      .map((clip) => ({
-        code: "trim_ignored",
-        severity: "info",
-        applies_to: "all",
-        clip_ids: [clip.id],
-        unit_id: clip.unit_id,
-        params: ISSUE_PARAMS,
-      })),
     ...[7, 21].map((index) => ({
       code: "video_missing",
       severity: "warning",
@@ -112,23 +101,23 @@ const previewMedia = {
   timeline_id: TIMELINE_ID,
   revision: 6,
   narration: "without_narration",
-  units: clips.map((clip, index) => ({
-    unit_id: clip.unit_id,
-    provider_audio: false,
-    narration_audio: null,
-    subtitles_follow_narration: false,
-    subtitles: [
-      {
-        start: 0,
-        duration: clip.duration,
-        text: index % 2 === 0 ? "夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过。" : "风把旗子吹得猎猎作响。",
-      },
-    ],
-  })),
-  bgm: [
-    { bgm_id: "bgm-0001", path: "bgm/bgm-0001.mp3", gain: 1 },
-    { bgm_id: "bgm-0002", path: "bgm/bgm-0002.mp3", gain: 1 },
-  ],
+  schedule: {
+    duration_us: totalDuration * 1e6,
+    clips: clips.map((clip) => ({
+      clip_id: clip.id, unit_id: clip.unit_id, video_version: clip.video_version,
+      start_us: clip.start * 1e6, source_duration_us: clip.duration * 1e6,
+      source_in_us: (clip.trim?.source_in ?? 0) * 1e6, hold_us: 0, missing_us: 0, volume: 0, fade_in_us: 0, fade_out_us: 0,
+    })),
+    narrations: [],
+    subtitles: clips.map((clip, index) => ({
+      clip_id: clip.id, start_us: clip.start * 1e6, duration_us: clip.duration * 1e6,
+      text: index % 2 === 0 ? "夜色压低了城墙的轮廓，巡夜人提着灯从箭楼下走过。" : "风把旗子吹得猎猎作响。",
+    })),
+    bgm: readout.bgm.map((b) => ({
+      clip_id: b.id, audio_path: `bgm/${b.bgm_id}.mp3`, volume: b.volume, start_us: b.start * 1e6,
+      duration_us: (b.end - b.start) * 1e6, source_in_us: 0, fade_in_us: b.fade_in * 1e6, fade_out_us: b.fade_out * 1e6,
+    })),
+  },
 };
 
 function finalCut(status: "current" | "stale" | "missing", narration = "without_narration") {

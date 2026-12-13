@@ -2,7 +2,7 @@
 import type { EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
 import type { PreviewAspect } from "@/utils/preview-aspect";
 
-import type { PlaybackPlan } from "./playback-schedule";
+
 
 export interface AudioPlacement {
   id: string;
@@ -69,98 +69,22 @@ export function narrationSpans(readout: EditTimelineReadout, ttsNarration: boole
   return spans.map((span, index) => ({ ...span, lane: lanes[index] }));
 }
 
-function unitMediaOf(media: EditTimelinePreviewMedia | null) {
-  return new Map((media?.units ?? []).map((unit) => [unit.unit_id, unit]));
-}
-
-export function narrationPlacements(
-  readout: EditTimelineReadout,
-  media: EditTimelinePreviewMedia | null,
-): AudioPlacement[] {
-  const units = unitMediaOf(media);
-  return readout.clips.flatMap((clip) => {
-    const narration = clip.narration;
-    if (clip.status === "unit_deleted" || !narration || narration.end === null) return [];
-    if (!units.get(clip.unit_id)?.narration_audio) return [];
-    const end = Math.min(narration.end, readout.duration);
-    if (end <= narration.start) return [];
-    return [
-      {
-        id: `narration-${clip.id}`,
-        kind: "narration" as const,
-        sourceId: clip.unit_id,
-        start: narration.start,
-        end,
-        sourceIn: 0,
-        volume: 1,
-        fadeIn: 0,
-        fadeOut: 0,
-      },
-    ];
-  });
-}
-
-export function bgmPlacements(
-  readout: EditTimelineReadout,
-  media: EditTimelinePreviewMedia | null,
-): AudioPlacement[] {
-  const gains = new Map((media?.bgm ?? []).map((item) => [item.bgm_id, item.gain]));
-  return readout.bgm.flatMap((item) => {
-    if (item.end <= item.start) return [];
-    return [
-      {
-        id: `bgm-${item.id}`,
-        kind: "bgm" as const,
-        sourceId: item.bgm_id,
-        name: item.name,
-        start: item.start,
-        end: item.end,
-        sourceIn: item.source_in,
-        volume: round(item.volume * (gains.get(item.bgm_id) ?? 1)),
-        fadeIn: item.fade_in,
-        fadeOut: item.fade_out,
-      },
-    ];
-  });
-}
-
-export function placeSubtitles(
-  readout: EditTimelineReadout,
-  plan: PlaybackPlan,
-  media: EditTimelinePreviewMedia | null,
-): PlacedSubtitle[] {
-  const units = unitMediaOf(media);
-  const clips = new Map(readout.clips.map((clip) => [clip.id, clip]));
-  const placed: PlacedSubtitle[] = [];
-  for (const segment of plan.segments) {
-    const unit = units.get(segment.unitId);
-    const clip = clips.get(segment.clipId);
-    if (!segment.hasVideo || !unit || !clip) continue;
-    if (unit.subtitles_follow_narration) {
-      if (!clip.carries_narration) continue;
-      for (const cue of unit.subtitles) {
-        placed.push({ start: round(segment.start + cue.start), end: round(segment.start + cue.start + cue.duration), text: cue.text });
-      }
-      continue;
-    }
-    for (const cue of unit.subtitles) {
-      const start = Math.max(cue.start, segment.sourceIn);
-      const end = Math.min(cue.start + cue.duration, segment.sourceOut);
-      if (end > start) {
-        placed.push({
-          start: round(segment.start + start - segment.sourceIn),
-          end: round(segment.start + end - segment.sourceIn),
-          text: cue.text,
-        });
-      }
-    }
-  }
-  placed.sort((a, b) => a.start - b.start);
-  return placed.flatMap((item, index) => {
-    const limit = index + 1 < placed.length ? placed[index + 1].start : plan.duration;
-    const end = Math.min(item.end, limit, plan.duration);
-    return end > item.start ? [{ ...item, end }] : [];
-  });
+export function audioPlacements(readout: EditTimelineReadout, media: EditTimelinePreviewMedia | null): AudioPlacement[] {
+  if (!media) return [];
+  const names = new Map(readout.bgm.map((item) => [item.id, item.name]));
+  return [
+    ...media.schedule.narrations.map((item) => ({
+      id: `narration-${item.clip_id}`, kind: "narration" as const, sourceId: item.audio_path,
+      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
+      sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
+    })),
+    ...media.schedule.bgm.map((item) => ({
+      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path, name: names.get(item.clip_id),
+      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
+      sourceIn: item.source_in_us / 1e6, volume: item.volume,
+      fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,
+    })),
+  ];
 }
 
 export function subtitleAt(subtitles: readonly PlacedSubtitle[], t: number): PlacedSubtitle | null {

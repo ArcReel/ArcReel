@@ -77,6 +77,7 @@ async def _report(service: EditTimelineService, pm: ProjectManager, timeline_id:
 def _assert_not_reconnected(report: dict[str, Any]) -> None:
     print("REPORT", report)
     assert report["new_id"] != "E1U3", f"编号被复用: {report}"
+    assert report["c3_duration"] == 0.3
     assert report["c3_status"] == "unit_deleted", f"旧片段接到了新单元上: {report}"
 
 

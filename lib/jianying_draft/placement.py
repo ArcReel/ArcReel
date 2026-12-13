@@ -89,6 +89,7 @@ class PlacedClip:
     video_version: int | None = None
     fade_in_us: int = 0
     fade_out_us: int = 0
+    missing_us: int = 0
     media_duration_us: int = 0
     is_image: bool = False
     content_version_id: str | None = None
@@ -227,6 +228,7 @@ def place_timeline(
             source_in_us=source_in,
             source_duration_us=source_out - source_in,
             volume=0 if unit.is_image else clip.source_volume * unit.source_gain,
+            missing_us=0 if unit.is_image else clip.trim.missing_us(unit.video_duration_us),
             media_duration_us=unit.video_duration_us,
             is_image=unit.is_image,
             video_version=unit.video_version,

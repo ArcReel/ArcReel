@@ -23,12 +23,12 @@ export interface EditTimelineSummary extends EditTimelineRef {
   update_summary: string;
 }
 
-export type EditClipStatus = "ready" | "video_missing" | "unit_deleted";
+export type EditClipStatus = "ready" | "video_missing" | "unit_deleted" | "video_short" | "range_unknown" | "video_unreadable";
 
 export interface EditClipTrim {
   source_in: number;
   source_out: number;
-  basis_version: number;
+  basis_version: number | null;
 }
 
 export interface EditClipTransition {
@@ -49,6 +49,7 @@ export interface EditClip {
   duration: number;
   video_version: number | null;
   source_duration: number | null;
+  missing?: number | null;
   trim: EditClipTrim | null;
   source_volume: number;
   hold: number;
@@ -72,7 +73,9 @@ export interface EditBgmClip {
 }
 
 export type EditTimelineIssueCode =
-  | "trim_ignored"
+  | "video_short"
+  | "range_unknown"
+  | "video_unreadable"
   | "unit_deleted"
   | "unit_unused"
   | "video_missing"
@@ -106,13 +109,13 @@ type Trim = Pick<EditClipTrim, "source_in" | "source_out">;
 type Music = Partial<Pick<EditBgmClip, "start" | "source_in" | "source_out" | "volume" | "fade_in" | "fade_out">>;
 
 export type TimelineOperation =
-  | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: EditClipTransition | null }
+  | { op: "insert"; unit_id: string; after: string | null; source_volume?: number; trim?: Trim | null; hold?: number; transition_to_next?: PanelTransition | null }
   | { op: "delete" | "delete_bgm" | "place_narration"; clip: string }
   | { op: "move"; clip: string; after: string | null }
   | { op: "set_trim"; clip: string; trim: Trim | null }
   | { op: "set_hold"; clip: string; hold: number }
   | { op: "set_volume"; clip: string; volume: number }
-  | { op: "set_transition"; clip: string; transition: EditClipTransition | null }
+  | { op: "set_transition"; clip: string; transition: PanelTransition | null }
   | ({ op: "insert_bgm"; bgm_id: string; start: number } & Music)
   | ({ op: "set_bgm"; clip: string } & Music);
 
@@ -135,37 +138,49 @@ export interface EpisodeEditOverview {
   stale_final_cuts: EditTimelineRef[];
 }
 
-export interface EditPreviewCue {
-  start: number;
-  duration: number;
-  text: string;
-}
+export const EDIT_TRANSITIONS = ["dissolve", "fade_black", "fade_white"] as const;
+type PanelTransition = { type: (typeof EDIT_TRANSITIONS)[number]; duration: number };
 
-export interface EditPreviewNarrationAudio {
-  path: string;
-  version: number;
-}
-
-export interface EditPreviewUnitMedia {
-  unit_id: string;
-  provider_audio: boolean;
-  narration_audio: EditPreviewNarrationAudio | null;
-  subtitles_follow_narration: boolean;
-  subtitles: EditPreviewCue[];
-}
-
-export interface EditPreviewBgm {
-  bgm_id: string;
-  path: string;
-  gain: number;
+interface PlacedAudio {
+  clip_id: string;
+  start_us: number;
+  duration_us: number;
+  audio_path: string;
 }
 
 export interface EditTimelinePreviewMedia {
   timeline_id: string;
   revision: number;
   narration: TimelineNarration;
-  units: EditPreviewUnitMedia[];
-  bgm: EditPreviewBgm[];
+  schedule: {
+    duration_us: number;
+    clips: {
+      clip_id: string;
+      unit_id: string;
+      video_path: string;
+      video_version: number | null;
+      content_version_id: string | null;
+      is_image: boolean;
+      media_duration_us: number;
+      missing_us: number;
+      start_us: number;
+      source_in_us: number;
+      source_duration_us: number;
+      volume: number;
+      hold_us: number;
+      transition_to_next: { type: string; duration_us: number } | null;
+      fade_in_us: number;
+      fade_out_us: number;
+    }[];
+    narrations: PlacedAudio[];
+    subtitles: { clip_id: string; start_us: number; duration_us: number; text: string }[];
+    bgm: (PlacedAudio & {
+      source_in_us: number;
+      volume: number;
+      fade_in_us: number;
+      fade_out_us: number;
+    })[];
+  };
 }
 
 export interface ProjectBgm {

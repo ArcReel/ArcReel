@@ -22,6 +22,7 @@ from lib.generation.generation_result import GenerationAction, decode_generation
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.project.project_manager import ProjectManager
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
+from server.services.presentation.timeline_preview import TimelinePreviewService
 from server.services.presentation.timeline_units import TimelineUnitMaterials
 from server.services.tasks.render_tasks import execute_render_task
 from tests.integration.server.services.presentation.timeline_render_support import (
@@ -68,6 +69,15 @@ async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_s
 ) -> None:
     pm, project_path = setup_project(tmp_path)
     timeline_id = await edited_timeline(pm)
+    preview = await TimelinePreviewService(pm).media("demo", timeline_id)
+    assert [(c.clip_id, c.start_us, c.source_in_us) for c in preview.schedule.clips] == [
+        ("c1", 0, 500_000),
+        ("c2", 1_500_000, 0),
+    ]
+    assert [(s.clip_id, s.start_us, s.end_us) for s in preview.schedule.subtitles] == [
+        ("c1", 0, 1_200_000),
+        ("c2", 1_500_000, 3_000_000),
+    ]
     render_dir = project_path / "renders" / "episode_1" / timeline_id
 
     def check_paths() -> None:

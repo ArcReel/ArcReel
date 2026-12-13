@@ -103,6 +103,10 @@ class ClipTrim(_Frozen):
     out_us: Microseconds
     basis_version: int | None = Field(default=None, ge=1, strict=True)
 
+    def missing_us(self, available: int) -> int:
+        """只计入出点内的缺口。入点已在片尾之后时，整段源区间都缺失。"""
+        return max(0, self.out_us - max(self.in_us, available))
+
     @model_validator(mode="after")
     def _out_after_in(self) -> ClipTrim:
         if self.out_us <= self.in_us:
