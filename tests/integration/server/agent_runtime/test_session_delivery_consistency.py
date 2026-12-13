@@ -178,8 +178,8 @@ async def test_failed_write_is_repaired_without_resending_accepted_input(convers
     assert len(first.handle.sent_messages) == 2
 
 
-@pytest.mark.parametrize("close", [False, True])
-async def test_reconciliation_keeps_receipt_order_before_any_output(conversation, close):
+@pytest.mark.parametrize("recover_at", ["idle", "close", "after_close"])
+async def test_reconciliation_keeps_receipt_order_before_any_output(conversation, recover_at):
     sid, first, service, _, factory = conversation
     manager = service.session_manager
     a, b = [
@@ -189,8 +189,13 @@ async def test_reconciliation_keeps_receipt_order_before_any_output(conversation
     await reject_user_writes(factory)
     for message in (b, a):
         await service.send_queued_message_now("demo", sid, message["id"])
+    if recover_at == "after_close":
+        await manager.close_session(sid)
+        assert await service.event_log_store.list_after(sid, 0) == []
     await change_db(factory, "DROP TRIGGER fail_user")
-    if close:
+    if recover_at == "after_close":
+        await manager.reconcile_inputs()
+    elif recover_at == "close":
         await manager.close_session(sid)
     else:
         async with manager.stream_messages(sid) as stream:
@@ -200,7 +205,7 @@ async def test_reconciliation_keeps_receipt_order_before_any_output(conversation
 
 
 async def test_repaired_user_entry_survives_queue_cleanup_failure_before_draft(conversation):
-    sid, first, service, _, factory = conversation
+    sid, first, service, driver, factory = conversation
     manager = service.session_manager
     queued = (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["queued_message"]
     await reject_user_writes(factory)
@@ -228,12 +233,19 @@ async def test_repaired_user_entry_survives_queue_cleanup_failure_before_draft(c
         assert await service.event_log_store.list_after(sid, 0) == [user, reply]
         assert (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["entry"] == user
 
-        await change_db(factory, "DROP TRIGGER fail_cleanup")
         await service.send_or_create("demo", "after", session_id=sid)
-        assert [m["content"] for m in first.handle.sent_messages] == ["first", "queued", "after"]
         finish_turn(first)
         await wait_message(stream, "runtime_status", status="completed")
+
+    await manager.close_session(sid)
+    await service.send_or_create("demo", "reopen", session_id=sid)
+    assert (await service.send_or_create("demo", "queued", session_id=sid, client_key="once"))["entry"] == user
+    sent = [m["content"] for handle in driver.handles for m in handle.sent_messages]
+    assert sent == ["first", "queued", "after", "reopen"]
     assert await manager.get_queued_messages_snapshot(sid) == []
+    await change_db(factory, "DROP TRIGGER fail_cleanup")
+    await manager.reconcile_inputs(sid)
+    assert await manager.inputs.find(sid, "once") is None
 
 
 @pytest.mark.parametrize("queued", [False, True])

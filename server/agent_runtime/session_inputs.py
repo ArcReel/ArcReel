@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select, update
 
-from lib.db.models.session import SessionInput
+from lib.db.models.session import AgentSession, SessionInput
 from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.infra.async_thread import settle_transaction
@@ -57,7 +57,11 @@ class SessionInputs:
 
     async def enqueue(self, sid: str, entry: dict[str, Any], key: str | None) -> SessionInput:
         async with self._factory() as db, db.begin():
-            last = await db.scalar(select(func.max(SessionInput.position)).filter_by(session_id=sid))
+            last = await db.scalar(
+                select(func.max(SessionInput.position))
+                .filter_by(session_id=sid)
+                .where(SessionInput.state != "accepted")
+            )
             row = SessionInput(
                 id=entry["uuid"], session_id=sid, client_key=key or str(uuid4()), entry=entry, position=(last or 0) + 1
             )
@@ -126,6 +130,23 @@ class SessionInputs:
         async with self._factory() as db, db.begin():
             if state == "recorded":
                 await db.execute(delete(SessionInput).filter_by(session_id=sid, command_id=command))
+            elif state == "accepted":
+                # Accepted rows can no longer be edited. Persist receipt order with the
+                # state so a fresh handle can replay them even if the log was unavailable.
+                # Serialize even the first receipt per session. SQLite locks the writer at UPDATE.
+                if db.get_bind().dialect.name == "postgresql":
+                    await db.execute(select(AgentSession.id).filter_by(sdk_session_id=sid).with_for_update())
+                next_position = (
+                    select(func.coalesce(func.max(SessionInput.position), 0) + 1)
+                    .filter_by(session_id=sid, state="accepted")
+                    .scalar_subquery()
+                )
+                await db.execute(
+                    update(SessionInput)
+                    .filter_by(session_id=sid, command_id=command)
+                    .where(SessionInput.state != "accepted")
+                    .values(state=state, position=next_position)
+                )
             else:
                 await db.execute(
                     update(SessionInput)
@@ -134,7 +155,11 @@ class SessionInputs:
                 )
 
     async def unsettled(self, sid: str | None) -> list[tuple[SessionInput, dict[str, Any] | None]]:
-        query = self._with_history().where(SessionInput.state != "queued")
+        query = (
+            self._with_history()
+            .where(SessionInput.state != "queued")
+            .order_by(SessionInput.session_id, SessionInput.position, SessionInput.id)
+        )
         if sid is not None:
             query = query.where(SessionInput.session_id == sid)
         async with self._factory() as db:
