@@ -8,6 +8,9 @@ import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
 /** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
 export const SKIP_REASON_KEYS: Record<string, string> = {
   generating: "dashboard:storyboard_batch_skip.generating",
+  unsplit: "dashboard:storyboard_batch_skip.unsplit",
+  video_duration_not_supported: "dashboard:storyboard_batch_skip.video_duration_not_supported",
+  image_reference_images_exceeded: "dashboard:storyboard_batch_skip.image_reference_images_exceeded",
   reuse: "dashboard:agent_approval_target_reuse",
   asset_description_required: "assets:sheet_description_required",
   derivative_description_required: "assets:sheet_description_required",
