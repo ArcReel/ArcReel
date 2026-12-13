@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
+import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { TaskFailureListener } from "@/components/layout/TaskFailureListener";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
@@ -18,6 +19,9 @@ import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
 import { StudioAgentContext, StudioContext, STUDIO_STAGE_COLUMNS, type StudioContextValue } from "./studio-context";
 import { buildStudioPath, parseStudioLocation, resolveStudioFocus, type StudioLocation } from "./studio-location";
+import { useStudioChanges } from "./useStudioChanges";
+import { useBatchNotifications } from "./useBatchNotifications";
+import { useOpenNotification } from "./useOpenNotification";
 import { useStudioStore } from "./studio-store";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
@@ -88,7 +92,6 @@ function StudioProject({
   const live = !isDemoProject(project);
   useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
   useTaskRefresh(live ? project : null, live);
-  useProjectEventsSSE(live ? project : null);
   const agent = useAssistantSession(live ? project : null, { selectSession: false });
 
   const enterProject = useStudioStore((s) => s.enterProject);
@@ -139,10 +142,16 @@ function StudioProject({
     },
     [firstEpisode, go, href, location],
   );
-  const returnToOrigin = useCallback(() => {
+  const openNotification = useOpenNotification(location, openFocus);
+  const markChanges = useStudioChanges(location);
+  const terminal = useBatchNotifications(live ? project : null, openNotification, markChanges);
+  useProjectEventsSSE(live ? project : null, markChanges, terminal);
+
+  const confirmLeave = useConfirmLeave();
+  const returnToOrigin = useCallback(() => confirmLeave(() => {
     const point = useStudioStore.getState().popReturnPoint();
     if (point) navigate(point.href);
-  }, [navigate]);
+  }), [confirmLeave, navigate]);
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
@@ -186,13 +195,14 @@ function StudioProject({
       layout,
       go,
       openFocus,
+      openNotification,
       canReturn: returnStack.length > 0,
       returnToOrigin,
       dismissReturn,
       openSession,
       closeAgent,
     }),
-    [closeAgent, dismissReturn, go, layout, location, openFocus, openSession, returnStack.length, returnToOrigin],
+    [closeAgent, dismissReturn, go, layout, location, openFocus, openNotification, openSession, returnStack.length, returnToOrigin],
   );
 
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);
@@ -204,7 +214,7 @@ function StudioProject({
   return (
     <StudioContext.Provider value={value}>
       <StudioAgentContext.Provider value={agent}>
-      {live ? <TaskFailureListener projectName={project} /> : null}
+      {live ? <TaskFailureListener projectName={project} batchesHandled /> : null}
       {rootRedirect ? <Redirect to={rootRedirect} replace /> : null}
       <div
         data-testid="studio-shell"

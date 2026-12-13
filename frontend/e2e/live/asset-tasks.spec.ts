@@ -268,6 +268,11 @@ test("batch settlement sends a notification after task results fall off the rece
   const before = await recentIds(request, project);
   for (const id of ids) expect(before).not.toContain(id);
   await page.getByRole("button", { name: /^1 第一集/ }).click();
+  const studio = await page.context().newPage();
+  const original = `/app/studio/${project}/episodes/1/shots`;
+  const subscribed = studio.waitForResponse((r) => r.url().endsWith("/events/stream"));
+  await studio.goto(original);
+  await subscribed;
   await release(request, ids, "failure");
   const recent = await recentIds(request, project);
   for (const id of ids) expect(recent).not.toContain(id);
@@ -276,4 +281,14 @@ test("batch settlement sends a notification after task results fall off the rece
   const notifications = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "工作区通知" }) });
   await expect(notifications.getByText("设定图批量生成结束：0 张已生成，2 张失败")).toHaveCount(1);
   await expect(notifications.getByRole("listitem")).toHaveCount(1);
+
+  await studio.getByRole("button", { name: "工作区通知，未读 1 条" }).click();
+  const result = studio.getByRole("dialog", { name: "工作区通知" });
+  await expect(result.getByRole("listitem")).toHaveCount(1);
+  await expect(result).toContainText("失败 2");
+  expect(new URL(studio.url()).pathname).toBe(original);
+  await result.getByRole("button", { name: "查看" }).click();
+  await expect(studio.getByRole("button", { name: /角色[甲乙]/, pressed: true })).toBeVisible();
+  await studio.getByRole("button", { name: "返回原处" }).click();
+  await expect(studio).toHaveURL(original);
 });

@@ -1,6 +1,11 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
+  studio_target_gone: "Объект больше не существует.",
+  studio_task_complete: "Задача выполнена",
+  studio_batch_counts: "Успешно {{ok}} · Ошибок {{failed}} · Отменено {{cancelled}} · Не отправлено {{blocked}}",
+  studio_generation: "Генерация",
+  studio_grid_complete: "Общее изображение готово к проверке и разделению.",
   source_body: "Сценарий",
   source_episode: "Текст эпизода",
   source_compare: "Сравнить",

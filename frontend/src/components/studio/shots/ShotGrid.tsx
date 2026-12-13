@@ -18,6 +18,7 @@ import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio } from "../studio-context";
+import { useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
 import { isDirty, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
@@ -42,13 +43,16 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
     return read.shots.filter((shot) => chosen.has(shot.id)).map((shot) => shot.id);
   }, [read.shots, view.picked]);
   const reference = read.kind === "video_units";
+  const scrollKey = `shots.grid:${location.episode}`;
+  const scroll = useStudioScrollMemory<HTMLDivElement>(scrollKey);
+  const [restoring] = useState(() => !!useStudioStore.getState().pendingScroll[scrollKey]);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     heading.current?.focus({ preventScroll: true });
     // 长集打开时把当前镜头滚进视野，不必从顶部找起。
     const shot = new URLSearchParams(window.location.search).get("shot");
-    if (shot) heading.current?.closest("section")?.querySelector(`ul [data-shot-id="${CSS.escape(shot)}"]`)?.scrollIntoView({ block: "nearest" });
+    if (shot && !restoring) heading.current?.closest("section")?.querySelector(`ul [data-shot-id="${CSS.escape(shot)}"]`)?.scrollIntoView({ block: "nearest" });
     return () => {
       // 焦点随网格一起消失时（落回 body）才接管：落到胶片条上的当前镜头，没有则回到打开网格的位置。
       requestAnimationFrame(() => {
@@ -58,7 +62,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
         (tile ?? (opener?.isConnected ? opener : null))?.focus({ preventScroll: true });
       });
     };
-  }, []);
+  }, [restoring]);
 
   const toggle = (id: string) => {
     const next = new Set(picked);
@@ -95,7 +99,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           <X aria-hidden />
         </Button>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-y-auto p-3">
+      <div ref={scroll} className="relative min-h-0 flex-1 overflow-y-auto p-3">
         {visible.length === 0 ? <p className="text-sm text-muted-foreground">{t("shots_no_results")}</p> : (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
             {visible.map((shot) => {

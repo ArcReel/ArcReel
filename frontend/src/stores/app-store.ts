@@ -81,7 +81,7 @@ interface AppState {
   pushNotification: (
     text: string,
     tone?: Toast["tone"],
-    options?: { target?: WorkspaceNotification["target"] },
+    options?: { target?: WorkspaceNotification["target"]; action?: ToastAction; silent?: boolean },
   ) => string;
   updateNotificationText: (id: string, text: string) => void;
   workspaceNotifications: WorkspaceNotification[];
@@ -184,7 +184,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pushNotification: (text, tone = "info", options) => {
     const note = buildWorkspaceNotification({ text, tone, target: options?.target ?? null });
     set((s) => ({
-      toast: { id: note.id, text, tone },
+      toast: options?.silent ? s.toast : { id: note.id, text, tone, action: options?.action },
       workspaceNotifications: [note, ...s.workspaceNotifications].slice(0, MAX_WORKSPACE_NOTIFICATIONS),
     }));
     return note.id;

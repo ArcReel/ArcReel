@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import i18n from "@/i18n";
 import type { ProjectData, TaskItem } from "@/types";
-import { buildTaskFailureTarget, describeTaskFailure } from "@/utils/tasks/task-target";
+import { buildTaskTarget, describeTaskFailure } from "@/utils/tasks/task-target";
 
 function makeTask(overrides: Partial<TaskItem>): TaskItem {
   return {
@@ -47,24 +47,24 @@ const SCRIPTS = {
 const describeFailure = (tf: TFunction, task: TaskItem, data: ProjectData | null = null) =>
   describeTaskFailure(tf, task, data, SCRIPTS);
 
-describe("buildTaskFailureTarget", () => {
+describe("buildTaskTarget", () => {
   it.each(["character", "scene", "prop", "product"])("keeps the %s identity for generation and edits", (type) => {
     for (const task_type of [type, "image_edit"]) {
       const task = makeTask({ task_type, resource_type: type, resource_id: "Hero" });
-      expect(buildTaskFailureTarget(task, null)).toEqual({ kind: "asset", asset_type: type, asset_id: "Hero" });
+      expect(buildTaskTarget(task, null)).toEqual({ kind: "asset", asset_type: type, asset_id: "Hero" });
     }
   });
 
   it("prefers the task's original episode and shot even when the file binding has changed", () => {
     const task = makeTask({ task_type: "reference_video", episode: 3, item_id: "E3U7", position: 2 });
-    expect(buildTaskFailureTarget(task, projectData)).toEqual({ kind: "shot", episode_id: 3, shot_id: "E3U7" });
+    expect(buildTaskTarget(task, projectData)).toEqual({ kind: "shot", episode_id: 3, shot_id: "E3U7" });
   });
 
   it("resolves legacy file bindings without guessing a missing episode", () => {
     const task = makeTask({ task_type: "image_edit", resource_type: "storyboard", script_file: "scripts/ep1.json" });
-    expect(buildTaskFailureTarget(task, projectData)).toEqual({ kind: "shot", episode_id: 1, shot_id: "E1S01" });
-    expect(buildTaskFailureTarget(task, null)).toBeNull();
-    expect(buildTaskFailureTarget(makeTask({ task_type: "grid" }), projectData)).toEqual({ kind: "episode", episode_id: 1 });
+    expect(buildTaskTarget(task, projectData)).toEqual({ kind: "shot", episode_id: 1, shot_id: "E1S01" });
+    expect(buildTaskTarget(task, null)).toBeNull();
+    expect(buildTaskTarget(makeTask({ task_type: "grid" }), projectData)).toEqual({ kind: "episode", episode_id: 1 });
   });
 });
 

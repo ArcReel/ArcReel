@@ -434,7 +434,7 @@ export function ScriptEditor({
                 items.map((shot, i) => {
                   const id = identity(shot, kind);
                   return (
-                    <article key={id} className="space-y-2 border-t border-border pt-3">
+                    <article key={id} data-shot-id={id} className="space-y-2 border-t border-border pt-3">
                       <button
                         type="button"
                         onClick={() => void begin(null, shot)}

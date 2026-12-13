@@ -190,6 +190,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
           return (
             <button
               key={episode.episode}
+              data-episode={episode.episode}
               type="button"
               aria-current={isCurrent ? "true" : undefined}
               aria-label={label}

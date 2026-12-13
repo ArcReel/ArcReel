@@ -366,3 +366,31 @@ html[data-studio-glass]::view-transition-new(studio-agent) {
 @keyframes sg-morph-fade-in {
     from { opacity: 0; }
 }
+
+/* 外来改动沿对象内缘高亮，不改布局或占用焦点环。 */
+html[data-studio-glass] [data-change-pulse] {
+    outline: 3px solid var(--primary);
+    outline-offset: -3px;
+}
+html[data-studio-glass]:not([data-sg-motion="reduce"]) [data-change-pulse] {
+    animation: sg-change 1.5s ease-in-out 2 both;
+}
+@keyframes sg-change {
+    0%, 100% { outline-color: transparent; }
+    50% { outline-color: var(--primary); }
+}
+html[data-studio-glass] [data-change-dot] {
+    position: relative;
+}
+html[data-studio-glass] [data-change-dot]::after {
+    content: "";
+    position: absolute;
+    top: .25rem;
+    left: .25rem;
+    width: .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 0 2px var(--background);
+    pointer-events: none;
+}

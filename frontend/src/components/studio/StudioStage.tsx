@@ -81,7 +81,7 @@ export function StudioWorkArea() {
           ) : null}
           {location.stage === "assets" ? mount.stage() : (
             <>
-              <main data-testid="studio-stage" className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+              <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
                 {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
               </main>
               {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}

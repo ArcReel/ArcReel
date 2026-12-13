@@ -1,6 +1,11 @@
 import type enDashboard from "@/i18n/en/dashboard";
 
 export default {
+  studio_target_gone: "Mục này không còn tồn tại.",
+  studio_task_complete: "Đã hoàn tất tác vụ",
+  studio_batch_counts: "Thành công {{ok}} · Thất bại {{failed}} · Đã hủy {{cancelled}} · Chưa gửi {{blocked}}",
+  studio_generation: "Tạo nội dung",
+  studio_grid_complete: "Ảnh lưới đã sẵn sàng để xem và tách.",
   source_body: "Kịch bản",
   source_episode: "Bản gốc của tập",
   source_compare: "Đối chiếu",

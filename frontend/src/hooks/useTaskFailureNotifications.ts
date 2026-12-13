@@ -6,7 +6,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { onNextLocationSnapshot, useItemLocationsStore } from "@/stores/item-locations-store";
 import { suppressedAssetSheetTaskIds, useAssetSheetBatchStore } from "@/stores/asset-sheet-batch-store";
-import { episodeNumberFromTaskResource, buildTaskFailureTarget, describeTaskFailure } from "@/utils/tasks/task-target";
+import { episodeNumberFromTaskResource, buildTaskTarget, describeTaskFailure } from "@/utils/tasks/task-target";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/utils/prompt-authoring-partial";
 import type { TaskItem, TaskStatus } from "@/types";
 
-export function useTaskFailureNotifications(projectName?: string | null): void {
+export function useTaskFailureNotifications(projectName?: string | null, batchesHandled = false): void {
   const { t } = useTranslation(["dashboard", "errors"]);
   const tRef = useRef(t);
   useEffect(() => {
@@ -55,7 +55,7 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
     const currentScripts = useProjectsStore.getState().currentScripts;
     const pending = new Map<string, TaskItem>();
     for (const tk of tasks) {
-      if (tk.project_name !== projectName) continue;
+      if (tk.project_name !== projectName || (batchesHandled && tk.batch_id)) continue;
       const before = prev.get(tk.task_id);
       const isNew = before === undefined ? seeded : before !== tk.status;
       const notify = isNew && !suppressed.has(tk.task_id);
@@ -102,7 +102,7 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
         const text = describeTaskFailure(tRef.current, tk, projectDataRef.current, currentScripts, locations);
         if (text) {
           const id = useAppStore.getState().pushNotification(text, "error", {
-            target: buildTaskFailureTarget(tk, projectDataRef.current),
+            target: buildTaskTarget(tk, projectDataRef.current),
           });
           if (needsLookup) pending.set(id, tk);
         }
@@ -133,5 +133,5 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
       };
       void locate();
     }
-  }, [tasks, connected, projectName]);
+  }, [tasks, connected, projectName, batchesHandled]);
 }

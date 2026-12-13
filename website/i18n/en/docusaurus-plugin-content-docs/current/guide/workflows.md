@@ -413,6 +413,10 @@ Click **All shots** to open the episode grid. Click **Select** before checking m
 
 When the current shot is outside the filter results, the inspector is read-only. Choose **Go to first result**, or **Keep editing** to clear the filter.
 
+When an Agent, a background task, an external MCP client, or another window changes a shot or asset on screen, its border pulses twice over about three seconds. With reduced motion enabled, the border stays highlighted briefly. Dots on the filmstrip, episode list, or stage tabs indicate off-screen changes. Saving in the current window refreshes the content without a highlight.
+
+Workspace Notifications shows one result when a generation batch ends. Two submissions each get a result even if they share a task. Choose **View** to open the affected item, then **Back to where I was** to restore your position, filters, and checked items. A completed video may be available only in version history. Grid images still need review and splitting.
+
 #### Current, Stale, and Missing Artifacts {#artifact-currency}
 
 ArcReel determines an artifact's state from the direct inputs used to generate it:

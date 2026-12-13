@@ -87,7 +87,7 @@ function AssetGroup({ type, project, rows, selected, readOnly }: {
           return (
             <li key={asset.name} className="min-w-0">
               <button type="button" ref={asset.name === selected ? reveal : undefined}
-                aria-pressed={asset.name === selected} aria-label={asset.name} title={asset.name}
+                data-asset={`${type}/${asset.name}`} aria-pressed={asset.name === selected} aria-label={asset.name} title={asset.name}
                 onClick={() => select(asset.name)}
                 className="bg-card flex size-full flex-col overflow-hidden rounded-xl border border-border text-left outline-none transition-colors hover:border-primary/60 focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary">
                 <span className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-muted">
@@ -169,7 +169,7 @@ export function AssetStage() {
           episode={location.episode} onClose={() => setBatch(false)} />}
       </main>
       {selected && (
-        <aside data-testid="studio-inspector" aria-label={t("dashboard:studio_inspector")}
+        <aside data-asset={`${type}/${selected.asset_id}`} data-testid="studio-inspector" aria-label={t("dashboard:studio_inspector")}
           data-studio-drawer={overlay ? "inspector" : undefined}
           style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
           className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden",
