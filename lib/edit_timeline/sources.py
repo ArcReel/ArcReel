@@ -17,6 +17,7 @@ from lib.project.resource_paths import resource_relative_path
 from lib.project.source_language import project_source_language
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.speech.narration_config import USE_TTS, project_narration_delivery
+from lib.speech.speech_artifact_provenance import project_subtitle_utterances
 from lib.speech.speech_composition import SpeechMode, admit_script_unit
 from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_override
 
@@ -25,13 +26,14 @@ from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_
 class ScriptUnit:
     """脚本里的一个视频单元及其发声归属；归属判不出（混合发声、待重新规划）时为 None。
 
-    ``subtitle_text`` 是该单元台词与画外音的原文，字幕草稿由它切分而来。
+    ``subtitle_text`` 是该单元台词与画外音的原文，``subtitle_sentences`` 是由它切分出的字幕原句（逐条改字按原句匹配）。
     """
 
     unit_id: str
     speech_mode: SpeechMode | None
     scripted_duration_us: int
     subtitle_text: str = ""
+    subtitle_sentences: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +142,11 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
                 speech_mode=admission.mode,
                 scripted_duration_us=seconds_to_microseconds(duration),
                 subtitle_text="\n".join(utterance.text for utterance in admission.preparation.utterances),
+                subtitle_sentences=(
+                    tuple(cue.text for cue in project_subtitle_utterances(admission.preparation))
+                    if admission.mode is not None and not admission.preparation.problems
+                    else ()
+                ),
             )
         )
     return EpisodeScriptUnits(episode=episode, kind=kind, units=tuple(units))

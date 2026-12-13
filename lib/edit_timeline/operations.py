@@ -7,6 +7,8 @@
 ``transition_to_next``），需要时在同一批里随后重新设置。旁白承载片段被删除时，旁白改挂到该
 视频单元剩下的第一个片段上；旁白落点把旁白改挂到同一视频单元的指定片段上。
 
+字幕改字只存为这条剪法的覆盖文字，按「镜头 + 原句」匹配，不改台词、不触发配音；``text`` 为 null 撤销覆盖。
+
 BGM 片段按绝对起点摆放，与主轨的增删移动互不影响。整批应用后检查本批改动过的 BGM 片段：起点落在时间线内、
 淡入淡出容得下，且同一时刻只有一首。超出时间线末尾的部分不在这里拒绝，渲染时截断（见 :mod:`lib.edit_timeline.bgm`）。
 """
@@ -24,11 +26,13 @@ from lib.edit_timeline.model import (
     DEFAULT_BGM_FADE_MICROSECONDS,
     DEFAULT_BGM_VOLUME,
     DEFAULT_SOURCE_VOLUME,
+    SUBTITLE_TEXT_MAX_LENGTH,
     VOICEOVER_SOURCE_VOLUME,
     BgmClip,
     ClipTrim,
     EditClip,
     EditTimelineContent,
+    SubtitleOverride,
     Transition,
     TransitionType,
     clip_number,
@@ -159,6 +163,15 @@ class DeleteBgm(_Operation):
     clip: str = _BGM_CLIP
 
 
+class SetSubtitle(_Operation):
+    op: Literal["set_subtitle"]
+    unit_id: str = Field(min_length=1, description="字幕所属的视频单元 ID")
+    source: str = Field(min_length=1, description="要改的那句字幕原文：该视频单元台词或旁白按句切分后的整句")
+    text: str | None = Field(
+        description=f"显示文字，1–{SUBTITLE_TEXT_MAX_LENGTH} 字；null 撤销覆盖、恢复原句。只改字幕，不改台词、不重新配音"
+    )
+
+
 type TimelineOperation = Annotated[
     InsertClip
     | DeleteClip
@@ -170,7 +183,8 @@ type TimelineOperation = Annotated[
     | PlaceNarration
     | InsertBgm
     | SetBgm
-    | DeleteBgm,
+    | DeleteBgm
+    | SetSubtitle,
     Field(discriminator="op"),
 ]
 
@@ -203,6 +217,9 @@ class _Batch:
     ) -> None:
         self.clips: list[EditClip] = list(content.clips)
         self.bgm: list[BgmClip] = list(content.bgm)
+        self.subtitles: dict[tuple[str, str], SubtitleOverride] = {
+            (item.unit_id, item.source): item for item in content.subtitle_overrides
+        }
         self.next_clip_number = next_clip_number
         self.next_bgm_number = next_bgm_number
         self.sources = sources
@@ -353,6 +370,39 @@ class _Batch:
                 self._set_bgm(index, operation)
             case DeleteBgm(clip=clip_id):
                 self._touch_bgm(index, self.bgm.pop(self._bgm_position(index, clip_id)))
+            case SetSubtitle():
+                self._set_subtitle(index, operation)
+
+    def _set_subtitle(self, index: int, operation: SetSubtitle) -> None:
+        unit = self.sources.unit(operation.unit_id)
+        if unit is None:
+            raise _invalid(
+                index,
+                f"视频单元 {operation.unit_id} 不在本集脚本里",
+                field="unit_id",
+                allowed="本集脚本中的视频单元 ID",
+            )
+        if operation.source not in unit.subtitle_sentences:
+            sentences = " / ".join(unit.subtitle_sentences) or "（该镜头没有字幕）"
+            raise _invalid(
+                index,
+                f"「{operation.source}」不是视频单元 {unit.unit_id} 当前的字幕原句",
+                field="source",
+                allowed=sentences,
+            )
+        key = (unit.unit_id, operation.source)
+        text = None if operation.text is None else operation.text.strip()
+        if text is None or text == operation.source:
+            self.subtitles.pop(key, None)
+            return
+        if not text or len(text) > SUBTITLE_TEXT_MAX_LENGTH:
+            raise _invalid(
+                index,
+                f"字幕文字须为 1–{SUBTITLE_TEXT_MAX_LENGTH} 字",
+                field="text",
+                allowed=f"1–{SUBTITLE_TEXT_MAX_LENGTH} 字，或 null 撤销",
+            )
+        self.subtitles[key] = SubtitleOverride(unit_id=unit.unit_id, source=operation.source, text=text)
 
     def _insert(self, index: int, operation: InsertClip) -> None:
         unit = self.sources.unit(operation.unit_id)
@@ -615,7 +665,11 @@ def apply_operations(
     batch.check_transition_windows()
     batch.check_bgm()
     return AppliedBatch(
-        content=EditTimelineContent(clips=tuple(batch.clips), bgm=tuple(sorted(batch.bgm, key=_bgm_order))),
+        content=EditTimelineContent(
+            clips=tuple(batch.clips),
+            bgm=tuple(sorted(batch.bgm, key=_bgm_order)),
+            subtitle_overrides=tuple(batch.subtitles[key] for key in sorted(batch.subtitles)),
+        ),
         next_clip_number=batch.next_clip_number,
         next_bgm_number=batch.next_bgm_number,
         targets=frozenset(batch.targets),
@@ -657,6 +711,7 @@ __all__ = [
     "PlaceNarration",
     "SetBgm",
     "SetHold",
+    "SetSubtitle",
     "SetTransition",
     "SetTrim",
     "SetVolume",

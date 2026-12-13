@@ -164,6 +164,15 @@ class TimelineIdentity(_View):
     episode: int
 
 
+class SubtitleOverrideView(_View):
+    """字幕逐条改字；``active`` 为 False 表示台词已改，原句不再出现，覆盖不再生效。"""
+
+    unit_id: str
+    source: str
+    text: str
+    active: bool
+
+
 class EditTimelineReadout(_View):
     timeline: TimelineIdentity
     revision: int
@@ -171,6 +180,7 @@ class EditTimelineReadout(_View):
     duration: float
     clips: tuple[ClipView, ...]
     bgm: tuple[BgmView, ...]
+    subtitle_overrides: tuple[SubtitleOverrideView, ...]
     issues: tuple[TimelineIssue, ...]
 
 
@@ -400,6 +410,15 @@ def project_readout(
         duration=microseconds_to_seconds(cursor_us),
         clips=tuple(clips),
         bgm=bgm,
+        subtitle_overrides=tuple(
+            SubtitleOverrideView(
+                unit_id=item.unit_id,
+                source=item.source,
+                text=item.text,
+                active=(unit := sources.unit(item.unit_id)) is not None and item.source in unit.subtitle_sentences,
+            )
+            for item in revision.content.subtitle_overrides
+        ),
         issues=(
             *_structural_issues(clips, sources),
             *_narration_issues(placed, sources, cursor_us),

@@ -153,6 +153,20 @@ class BgmClip(_Frozen):
         return self
 
 
+SUBTITLE_TEXT_MAX_LENGTH = 200
+
+
+class SubtitleOverride(_Frozen):
+    """字幕逐条改字：只替换这条剪法里该镜头一句字幕的显示文字，不改台词，也不触发配音。
+
+    按「镜头 + 原句」匹配；台词改动后原句不再出现，覆盖随之不再生效。
+    """
+
+    unit_id: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SUBTITLE_TEXT_MAX_LENGTH)]
+
+
 @dataclass(frozen=True, slots=True)
 class ClipSlot:
     clip: EditClip
@@ -168,6 +182,8 @@ class EditTimelineContent(_Frozen):
 
     clips: tuple[EditClip, ...] = ()
     bgm: tuple[BgmClip, ...] = ()
+    subtitle_overrides: tuple[SubtitleOverride, ...] = Field(default=(), exclude_if=lambda value: not value)
+    """没有改字时不写出，未改字的修订与旧版逐字节一致。"""
 
     def slots(self) -> Iterator[ClipSlot]:
         """按修订累计切点，素材换版、缺失和转场均不移动切点。"""
@@ -184,7 +200,17 @@ class EditTimelineContent(_Frozen):
         bgm_ids = [clip.id for clip in self.bgm]
         if len(set(bgm_ids)) != len(bgm_ids):
             raise ValueError("bgm clip ids must be unique")
+        keys = [(item.unit_id, item.source) for item in self.subtitle_overrides]
+        if len(set(keys)) != len(keys):
+            raise ValueError("subtitle overrides must be unique per unit and source sentence")
         return self
+
+    def subtitle_text(self, unit_id: str, source: str) -> str:
+        """这条剪法里该镜头一句字幕实际显示的文字。"""
+        return next(
+            (item.text for item in self.subtitle_overrides if item.unit_id == unit_id and item.source == source),
+            source,
+        )
 
     @model_validator(mode="after")
     def _one_narration_carrier_per_unit(self) -> EditTimelineContent:
@@ -247,6 +273,7 @@ __all__ = [
     "DEFAULT_SOURCE_VOLUME",
     "EDIT_TIMELINE_DOCUMENT_SCHEMA",
     "MICROSECONDS_PER_SECOND",
+    "SUBTITLE_TEXT_MAX_LENGTH",
     "TIMELINE_ID_PATTERN",
     "TIMELINE_NAME_MAX_LENGTH",
     "VOICEOVER_SOURCE_VOLUME",
@@ -258,6 +285,7 @@ __all__ = [
     "EditTimelineContent",
     "EditTimelineDocument",
     "RevisionAuthor",
+    "SubtitleOverride",
     "TimelineName",
     "TimelineRevision",
     "Transition",
