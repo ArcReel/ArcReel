@@ -41,6 +41,7 @@ from lib.project.project_migration_guard import assert_project_migration_ok
 if TYPE_CHECKING:
     from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
     from lib.config.resolver import ConfigResolver, ProviderModel, VideoGenerationType
+    from lib.script.reference_video.execution_checkpoint import VideoSubmissionCheckpoint
     from lib.script.reference_video.request_projection import ReferenceUnitRequestProjection
 
 logger = logging.getLogger(__name__)
@@ -364,13 +365,16 @@ def _request_model_settings(project: dict, resolved: ProviderModel, media_type: 
 claimed_media_task: ContextVar[dict[str, Any] | None] = ContextVar("claimed_media_task", default=None)
 
 
-def _updated_request_payload(task: dict[str, Any], project: dict, model: ProviderModel) -> dict[str, Any] | None:
-    """复用执行快照，仅模型或设置变化时写回，保留原请求内容摘要。"""
-    previous = task["_request_identity"]
+def _updated_request_payload(
+    task_id: str, project: dict, model: ProviderModel, basis: str | None
+) -> dict[str, Any] | None:
+    """只按本次认领实际冻结的输入和模型更新，直接执行与结果取回不改队列。"""
+    task = claimed_media_task.get()
+    if not task or task.get("task_id") != task_id or "_request_identity" not in task:
+        return None
     settings = _request_model_settings(project, model, task["media_type"])
-    _, _, _, basis = previous
     identity = [model.provider_id, model.model_id, settings, basis]
-    if identity == previous:
+    if identity == task["_request_identity"]:
         return None
     return {**task["payload"], "_request_identity": identity}
 
@@ -622,10 +626,22 @@ class GenerationQueue:
                 **(payload or {}),
                 "_request_identity": [provider_id, model, settings, basis],
             }
-        requested_facts = dedupe_extractor(payload)
+
+        def _request_facts(data: dict[str, Any] | None) -> dict[str, Any]:
+            facts = dedupe_extractor(data)
+            # 有剧本依据时，执行器从剧本取正文和时长。保留种子、服务档位等实际请求选项。
+            if basis is not None:
+                if task_type == "video":
+                    facts = without_video_execution_identity(facts)
+                    facts.pop("duration_seconds", None)
+                if task_type in ("video", "storyboard", "tts"):
+                    facts.pop("prompt", None)
+            return facts
+
+        requested_facts = _request_facts(payload)
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
-            if dedupe_extractor(existing_payload) != requested_facts:
+            if _request_facts(existing_payload) != requested_facts:
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 
         if task_type == "image_edit" and resource_type is None:
@@ -973,24 +989,25 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             await repo.persist_provider_job_id(task_id, job_id, endpoint=endpoint, base_url=base_url)
 
-    async def refresh_request_model(self, task: dict[str, Any], project: dict, model: ProviderModel) -> None:
-        if payload := _updated_request_payload(task, project, model):
+    async def refresh_running_request(
+        self, task_id: str | None, project: dict, model: ProviderModel, basis: str | None
+    ) -> None:
+        if task_id is not None and (payload := _updated_request_payload(task_id, project, model, basis)):
             async with self._task_repo() as repo:
-                await repo.update_running_request_identity(task["task_id"], payload)
+                await repo.update_running_request_identity(task_id, payload)
 
     async def persist_execution_checkpoint(
-        self, task_id: str, checkpoint: dict[str, Any], provider_id: str, *, project: dict
+        self, checkpoint: VideoSubmissionCheckpoint, *, project: dict, request_basis: str
     ) -> None:
         from lib.config.resolver import ProviderModel
 
-        # 视频以赢得提交权的检查点为准，避免并发执行者先写入另一份模型身份。
-        task = claimed_media_task.get()
-        payload = None
-        if task and task.get("task_id") == task_id and "_request_identity" in task:
-            model = ProviderModel(provider_id, checkpoint["provider_model_id"])
-            payload = _updated_request_payload(task, project, model)
+        # 只有赢得提交权的检查点才能同时更新在途请求，取回结果时不再投影项目。
+        model = ProviderModel(checkpoint.provider_id, checkpoint.provider_model_id)
+        payload = _updated_request_payload(checkpoint.task_id, project, model, request_basis)
         async with self._task_repo() as repo:
-            await repo.persist_execution_checkpoint(task_id, checkpoint, provider_id, payload=payload)
+            await repo.persist_execution_checkpoint(
+                checkpoint.task_id, checkpoint.to_dict(), checkpoint.provider_id, payload=payload
+            )
 
     async def persist_execution_provider_id(self, task_id: str, provider_id: str) -> None:
         async with self._task_repo() as repo:

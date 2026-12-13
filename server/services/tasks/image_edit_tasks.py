@@ -468,6 +468,7 @@ async def execute_image_edit_task(
                 artifact_path=canonical_rel,
                 prompt=instruction,
                 aspect_ratio=aspect_ratio,
+                request_basis=frozen_references.visual_references[0].content_digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
                 before_submit=_before_submit,

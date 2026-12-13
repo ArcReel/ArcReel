@@ -14,7 +14,7 @@ from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.asset_library.generation_inputs import ProviderAssetLinkUnavailableError, ReferenceAssetChoice
 from lib.config.resolver import ProviderModel
 from lib.db.models.asset_library import ProviderAssetLink
-from lib.generation.generation_queue import DispatchProviderChanged
+from lib.generation.generation_queue import ActiveTaskRequestConflict, DispatchProviderChanged, GenerationQueue
 from lib.generation.media_generator import MediaGenerator
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -28,10 +28,12 @@ from lib.script.reference_video.request_projection import (
 )
 from server.services.tasks import reference_video_tasks as rvt
 from server.services.tasks.generation_context import GenerationContext, VideoLaneResult
+from server.services.tasks.generation_tasks import execute_generation_task
 from tests.factories import make_display_names, make_video_request_facts
 from tests.fakes import (
     FakeConfigResolver,
     use_generation_context,
+    use_generation_queue,
     use_project_manager,
     use_video_thumbnail_extractor,
     write_backend_output,
@@ -233,15 +235,13 @@ def _seed_voice_characters(proj_dir: Path, *, include_lisi: bool = True) -> None
         (refs_audio / "李四.mp3").write_bytes(b"ID3")
 
 
-@pytest.mark.parametrize("task_id", ["task-real-e2e", None], ids=["queued", "direct"])
+@pytest.mark.parametrize("queued", [True, False], ids=["queued", "direct"])
 async def test_execute_reference_video_task_uses_real_media_generator_and_committer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_id: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_db_factory, queued: bool
 ):
     """端到端真实路径（覆盖队列执行与无 task_id 直接执行）：真实 ProjectManager + MediaGenerator +
     VideoArtifactCommitter + VersionManager + ArtifactManifest + SQLite checkpoint；只替换最外层 VideoBackend.generate。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    if task_id is not None:
-        await _seed_running_ref_tasks(task_id)
+    pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
     captured_requests: list = []
 
     class _FakeVideoBackend:
@@ -289,15 +289,40 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
     real_gen.versions = VersionManager(proj_dir)
     real_gen.ledger = _FakeLedger()
 
-    _wire_context(monkeypatch, real_gen, stub_committer=False)
+    if queued:
+        queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+        use_generation_queue(monkeypatch, queue)
+        mutate_project_json(proj_dir, lambda p: p.update(video_provider_r2v=f"ark/{_FakeVideoBackend.model}"))
+        _wire_context(monkeypatch, real_gen, stub_committer=False, supported_durations=(4, 8, 12))
 
-    result = await rvt.execute_reference_video_task(
-        "demo",
-        "E1U1",
-        {"script_file": "scripts/episode_1.json"},
-        user_id="u1",
-        task_id=task_id,
-    )
+        async def submit():
+            return await queue.enqueue_task(
+                project_name="demo",
+                task_type="reference_video",
+                media_type="video",
+                user_id="u1",
+                resource_id="E1U1",
+                script_file="episode_1.json",
+                payload={"reference_request_options": {"confirmed_request_duration_seconds": 8}},
+            )
+
+        task_id = (await submit())["task_id"]
+        # 改稿后按 5 秒计划申请 8 秒。重提比较原稿，即便另一个计划也会落到 8 秒档。
+        mutate_script_json(proj_dir, lambda s: s["video_units"][0].update(duration_seconds=5))
+        task = await queue.claim_next_task("video")
+        result = await execute_generation_task(task, claimed_provider_id="ark")
+        repeated = await submit()
+        assert repeated["deduped"]
+        assert repeated["task_id"] == task_id
+        mutate_script_json(proj_dir, lambda s: s["video_units"][0].update(duration_seconds=6))
+        with pytest.raises(ActiveTaskRequestConflict):
+            await submit()
+    else:
+        task_id = None
+        _wire_context(monkeypatch, real_gen, stub_committer=False)
+        result = await rvt.execute_reference_video_task(
+            "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
+        )
 
     assert len(captured_requests) == 1
     if task_id is not None:
@@ -324,7 +349,7 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         assert raw_checkpoint is not None
         assert provider_id == "ark"
         checkpoint = ReferenceSubmissionCheckpoint.from_json(raw_checkpoint)
-        assert checkpoint.duration_seconds == 3
+        assert checkpoint.duration_seconds == 8
         assert not (proj_dir / ".arcreel" / "tasks" / task_id / "provider_media").exists()
 
 

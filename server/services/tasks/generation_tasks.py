@@ -60,6 +60,7 @@ from lib.generation.generation_queue import (
     without_video_execution_identity,
 )
 from lib.generation.render_lane import is_render_task_type
+from lib.generation.request_identity import video_request_basis
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
@@ -540,6 +541,7 @@ async def execute_storyboard_task(
                 artifact_path=artifact_path,
                 prompt=frozen.prompt,
                 aspect_ratio=inputs.generation_input.canvas_ratio,
+                request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
                 before_submit=_assert_claims_usable,
@@ -657,6 +659,9 @@ async def execute_tts_task(
     generator = ctx.generator
     parent_version = await asyncio.to_thread(generator.versions.get_current_version, "audio", resource_id)
     basis = build_narration_audio_basis(preparation) if preparation is not None else None
+    await get_generation_queue().refresh_running_request(
+        task_id, project, ctx.audio.provider_model, basis.digest if basis else None
+    )
 
     audio_rel = resource_relative_path("audio", resource_id)
     duration_seconds: float | None = None
@@ -938,6 +943,7 @@ async def execute_character_voice_sample_task(
     ensure_dispatch_provider(claimed_provider_id, ctx.audio.provider_model.provider_id)
     generator = ctx.generator
 
+    await get_generation_queue().refresh_running_request(task_id, project, ctx.audio.provider_model, None)
     sample_id = voice_sample_resource_id(character_name, task_id)
     _, version = await generator.generate_audio_async(
         text=text.strip(),
@@ -1006,17 +1012,20 @@ async def execute_video_task(
         _items, _id_field, _, _, _ = get_storyboard_items(_script)
         _resolved = find_storyboard_item(_items, _id_field, resource_id)
         _item = _resolved[0] if _resolved else {}
+        _kind = resolve_script_kind(_script)
         return (
             _project,
             _project_path,
             _item,
             resolve_content_mode(_script, _project),
-            resolve_script_kind(_script),
-            _script,
+            _kind,
             _script_input,
+            video_request_basis(_project_path, _project, _item, _kind, resource_id) if task_id is not None else None,
         )
 
-    project, project_path, item, content_mode, script_kind, _script, script_input = await run_sync_transaction(_load)
+    project, project_path, item, content_mode, script_kind, script_input, request_basis = await run_sync_transaction(
+        _load
+    )
     if is_pending_authoring(item):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=resource_id)
     current_prompt = item.get("video_prompt") if isinstance(item, dict) else None
@@ -1141,6 +1150,7 @@ async def execute_video_task(
     checkpoint_hook: Callable[[], Awaitable[Mapping[str, object] | None]] | None = _admit_before_submit
     staged_media: tuple[StagedProviderMedia, ...] = ()
     if task_id is not None:
+        assert request_basis is not None
         artifact_speech_preparation = admit_script_unit(script_kind, item).preparation
         artifact_speech = await asyncio.to_thread(
             freeze_video_speech_facts,
@@ -1268,10 +1278,7 @@ async def execute_video_task(
                 await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
-                    task_id,
-                    checkpoint.to_dict(),
-                    checkpoint.provider_id,
-                    project=project,
+                    checkpoint, project=project, request_basis=request_basis
                 )
                 return checkpoint_version_metadata(checkpoint)
 
@@ -1788,6 +1795,9 @@ async def execute_grid_task(
             async def _before_submit() -> None:
                 await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
 
+            await get_generation_queue().refresh_running_request(
+                task_id, project, ctx.image.provider_model, grid_basis.digest
+            )
             async with formal_commit(project_name):
                 await generator.generate_image_async(
                     prompt=prompt_text,
