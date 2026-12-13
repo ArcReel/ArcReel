@@ -34,6 +34,7 @@ export const ENQUEUE_METHODS = [
   "regenerateGrid",
   "renderFinalCut",
   "submitAssetSheetBatch",
+  "submitGeneration",
   "submitStoryboardBatch",
 ];
 
