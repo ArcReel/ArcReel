@@ -327,22 +327,23 @@ class SessionEntryPipeline:
             if entry.get("type") == ENTRY_TYPE_ASSISTANT and self.draft.clear_for_message(entry.get("message_id")):
                 break
 
-    async def append_user_entry(self, entry: dict[str, Any], *, client_key: str | None = None) -> None:
+    async def append_user_entry(self, entry: dict[str, Any], *, client_key: str | None = None) -> bool:
         """排队消息被 Agent 接纳：写入用户条目并广播，条目排在此前已产生的输出之后。
 
-        失败只记日志不打断会话——时间线的修复手段是重放重建。
+        写入并广播后返回 True。失败时记日志，交由接纳方对账。
         """
         session_id = self._session_id_provider()
         if not session_id:
-            return
+            return False
         try:
             authoritative, _created = await self._retrying(
                 lambda: self._store.append_user_entry(session_id, entry, client_key=client_key)
             )
         except Exception:
             logger.exception("用户条目写入事件日志失败 session_id=%s entry_uuid=%s", session_id, entry.get("uuid"))
-            return
+            return False
         self._broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
+        return True
 
     async def append_interrupt(self) -> list[dict[str, Any]]:
         """中断动作的直接写入点（终态路径：SDK 回显不再经 inbox 到达时补写）。

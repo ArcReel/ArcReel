@@ -51,6 +51,7 @@ class InFlightInput:
     cli_uuid: str
     client_key: str
     wakeup: bool = False
+    logged: bool = False
 
     @property
     def id(self) -> str:
