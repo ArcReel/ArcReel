@@ -582,7 +582,14 @@ class GenerationQueue:
     async def assert_project_migration_ok(self, project_name: str) -> None:
         await asyncio.to_thread(assert_project_migration_ok, project_name, self._project_manager)
 
-    def _render_reference(self, project_name: str, payload: dict[str, Any], task_id: str, *, release: bool) -> None:
+    async def render_enqueue_absent(self, task_id: str) -> bool:
+        """只核查已退出入队会话的失败项。取得原事务的锁后重新查询，不能沿用先前的空结果。"""
+        async with self._task_repo() as repo:
+            return await repo.try_lock_render_enqueue(task_id) and await repo.get(task_id) is None
+
+    def _render_reference(
+        self, project_name: str, payload: dict[str, Any], task_id: str, *, action: Literal["pin", "release", "defer"]
+    ) -> None:
         from lib.edit_timeline.store import EditTimelineStore
         from lib.project.project_manager import get_project_manager
 
@@ -593,8 +600,10 @@ class GenerationQueue:
         store = EditTimelineStore(projects, project_name)
         with store.locked_timeline(timeline_id) as document:
             history = store.revisions(document)
-            if release:
+            if action == "release":
                 history.release(revision, task_id)
+            elif action == "defer":
+                history.mark_failed_enqueue(revision, task_id)
             else:
                 store.read_revision(document, revision)
                 history.pin(revision, task_id)
@@ -616,7 +625,7 @@ class GenerationQueue:
         for project, task_id, payload in repo.finished_renders:
             try:
                 await run_noninterruptible_async(
-                    asyncio.to_thread(self._render_reference, project, payload, task_id, release=True)
+                    asyncio.to_thread(self._render_reference, project, payload, task_id, action="release")
                 )
             except Exception:
                 logger.exception("无法释放渲染任务引用 task_id=%s", task_id)
@@ -745,9 +754,11 @@ class GenerationQueue:
 
         pinned_task: str | None = None
 
-        async def _pin_render(_session, new_task_id: str) -> None:
+        async def _pin_render(session, new_task_id: str) -> None:
             nonlocal pinned_task
-            await asyncio.to_thread(self._render_reference, project_name, payload or {}, new_task_id, release=False)
+            if not await TaskRepository(session).try_lock_render_enqueue(new_task_id):
+                raise RuntimeError("render enqueue lock unavailable")
+            await run_sync_transaction(self._render_reference, project_name, payload or {}, new_task_id, action="pin")
             pinned_task = new_task_id
 
         guard = _guard_asset if asset is not None else None
@@ -783,10 +794,17 @@ class GenerationQueue:
             try:
                 return await _enqueue()
             except BaseException:
-                if pinned_task is not None and await self.get_task(pinned_task) is None:
-                    await asyncio.to_thread(
-                        self._render_reference, project_name, payload or {}, pinned_task, release=True
-                    )
+                if pinned_task is not None:
+                    try:
+                        await run_sync_transaction(
+                            self._render_reference, project_name, payload or {}, pinned_task, action="defer"
+                        )
+                        if await self.render_enqueue_absent(pinned_task):
+                            await run_sync_transaction(
+                                self._render_reference, project_name, payload or {}, pinned_task, action="release"
+                            )
+                    except Exception:
+                        logger.warning("未能核对入队失败的渲染引用 task_id=%s", pinned_task, exc_info=True)
                 raise
 
         if is_render_task_type(task_type):

@@ -193,6 +193,14 @@ class TaskRepository(BaseRepository):
             unit_id = invalid or unit_ids[0]
             raise ValueError(f"batch '{batch_id}' does not own unit '{unit_id}' in project '{project_name}'")
 
+    async def try_lock_render_enqueue(self, task_id: str) -> bool:
+        """PG 客户端断线后 COMMIT 仍可能在服务端进行。按任务串行化提交与缺失核查。"""
+        if self.session.get_bind().dialect.name == "sqlite":
+            # SQLite 提交在本地连接上执行，失败补偿只在会话退出后开始。
+            return True
+        key = int.from_bytes(uuid.UUID(hex=task_id).bytes[:8], signed=True)
+        return bool(await self.session.scalar(select(func.pg_try_advisory_xact_lock(key))))
+
     async def enqueue(
         self,
         *,

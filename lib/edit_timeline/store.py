@@ -168,6 +168,14 @@ class EditTimelineStore:
             history = RevisionStore(self._project_dir, "timeline", timeline_id)
             yield {task: item.number for item in history.history() for task in item.task_ids}
 
+    def render_pin_snapshot(self, timeline_id: str) -> tuple[dict[str, int], set[str]]:
+        with self._timeline_lock(timeline_id):
+            entries = RevisionStore(self._project_dir, "timeline", timeline_id).history()
+            return (
+                {task: item.number for item in entries for task in item.task_ids},
+                {task for item in entries for task in item.failed_enqueues},
+            )
+
     def release_finished(self, timeline_id: str, finished: dict[str, int]) -> None:
         # 查询队列时已放开文件锁。保留其间新增的引用，跳过已由正常终态处理释放的任务。
         with self.locked_render_pins(timeline_id) as pins:
