@@ -8,9 +8,19 @@ export interface DisplayItem {
   streaming: boolean;
 }
 
+export function isTodoList(value: unknown): value is TodoItem[] {
+  return Array.isArray(value) && value.every((item: unknown) =>
+    typeof item === "object" && item !== null &&
+    "content" in item && typeof item.content === "string" &&
+    "activeForm" in item && typeof item.activeForm === "string" &&
+    "status" in item &&
+    (item.status === "pending" || item.status === "in_progress" || item.status === "completed"),
+  );
+}
+
 /** 计划（TodoWrite）跟随消息流，只保留最新的一版；更早的版本整块不显示。 */
 export function isPlanBlock(block: ContentBlock): block is ContentBlock & { input: { todos: TodoItem[] } } {
-  return block.type === "tool_use" && block.name === "TodoWrite" && block.is_error !== true && Array.isArray(block.input?.todos);
+  return block.type === "tool_use" && block.name === "TodoWrite" && block.is_error !== true && isTodoList(block.input?.todos);
 }
 
 function latestPlan(composed: Turn[]): ContentBlock | null {
