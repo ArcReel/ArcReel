@@ -159,6 +159,8 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
     if (kind === "move") session.select({ kind: "clip", id });
     if (kind.startsWith("bgm")) session.select({ kind: "bgm", id });
     if (!editable) return;
+    // 部分浏览器点击原生按钮时不会自动聚焦，后续按键应落在刚选中的块上。
+    if (event.currentTarget instanceof HTMLButtonElement) event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, pointer: event.pointerId };
     gestureRef.current = next;
@@ -206,8 +208,14 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
       event.preventDefault();
       return;
     }
-    if (gestureRef.current || !editable || event.target !== event.currentTarget) return;
-    if ((event.key === "Delete" || event.key === "Backspace") && selected && selected.kind !== "subtitle") {
+    if (gestureRef.current || !editable || event.repeat || !selected || selected.kind === "subtitle") return;
+    // 时间尺把焦点留在轨道上。Tab 只移动焦点，激活片段或音乐后才能对它执行快捷键。
+    if (event.target !== event.currentTarget) {
+      if (!(event.target instanceof HTMLButtonElement)) return;
+      const id = selected.kind === "clip" ? event.target.dataset.clipId : event.target.dataset.bgmId;
+      if (id !== selected.id) return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       void session.commit(t("edit_summary_delete", { clip: selected.id }), [
         selected.kind === "clip" ? { op: "delete", clip: selected.id } : { op: "delete_bgm", clip: selected.id },
