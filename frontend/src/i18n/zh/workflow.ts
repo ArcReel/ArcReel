@@ -258,7 +258,6 @@ export default {
   'action_start_blank_script': '从空白开始写正式脚本',
   'action_provide_episode_source': '补充本集原文',
   'action_add_script_items': '添加分镜',
-  'action_reset_episode_planning': '从头重新规划分集，让改动后的原文进入排布',
   'action_plan_episodes': '规划分集',
   'action_draft_selling_points': '提炼卖点',
   'action_prepare_script_plan': '为这一集准备脚本规划',

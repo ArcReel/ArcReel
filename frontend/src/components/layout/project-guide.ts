@@ -138,15 +138,6 @@ export function projectNextGuide(
         alternatives,
         episodeId: null,
       };
-    case "reset_episode_planning":
-      return {
-        title: t("dashboard:guide_replan_title"),
-        detail: t("dashboard:guide_replan_detail"),
-        instruction: false,
-        primary: [agent(t("dashboard:guide_prefill_replan"))],
-        alternatives,
-        episodeId: null,
-      };
     case "collect_project_input":
       return {
         title: t("dashboard:guide_upload_title"),

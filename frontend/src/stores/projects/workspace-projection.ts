@@ -133,7 +133,6 @@ export function needsFullWorkspaceFallback(res: WorkspaceResponse, prior: Projec
     if (
       !entry ||
       normalizeScriptFile(entry.script_file) !== normalizeScriptFile(row.script_file) ||
-      entry.ledger_status !== row.ledger_status ||
       entry.stale_script_plan_revision !== row.stale_script_plan_revision ||
       entry.stale_script_plan_rebuilt_revision !== row.stale_script_plan_rebuilt_revision
     ) {

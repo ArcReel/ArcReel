@@ -256,7 +256,6 @@ export default {
   'action_start_blank_script': 'start the formal script from blank',
   'action_provide_episode_source': "add this episode's source text",
   'action_add_script_items': 'add shots',
-  'action_reset_episode_planning': 'replan episodes from the beginning so the changed source text is covered',
   'action_plan_episodes': 'plan the episodes',
   'action_draft_selling_points': 'draft the selling points',
   'action_prepare_script_plan': 'prepare the script plan for this episode',

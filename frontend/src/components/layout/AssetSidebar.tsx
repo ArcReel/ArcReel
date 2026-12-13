@@ -241,7 +241,6 @@ export function AssetSidebar({ collapsed, onCollapsedChange }: AssetSidebarProps
               <SidebarEpisodeList
                 episodes={episodes}
                 shown={filteredEps}
-                wholeSourceFiles={currentProjectData?.whole_source_files ?? []}
                 activeEp={activeEp}
                 route={route}
                 reorderable={!search}

@@ -10,11 +10,10 @@ function episode(id: number, title: string, overrides: Partial<EpisodeMeta> = {}
   return { episode: id, title, script_file: `scripts/episode_${id}.json`, ...overrides } as EpisodeMeta;
 }
 
-const FILES = [{ source_file: "source/novel.txt" }];
 const EPISODES = [
   episode(1, "番外"),
-  episode(2, "第二章", { source_origin: "whole_source", source_range: { source_file: "source/novel.txt", start: 0 } }),
-  episode(3, "第三章", { source_origin: "whole_source", source_range: { source_file: "source/novel.txt", start: 500 } }),
+  episode(2, "第二章", { source_origin: "own" }),
+  episode(3, "第三章", { source_origin: "own" }),
 ] as EpisodeMeta[];
 
 function renderList(onMove = vi.fn(() => Promise.resolve())) {
@@ -22,7 +21,6 @@ function renderList(onMove = vi.fn(() => Promise.resolve())) {
     <SidebarEpisodeList
       episodes={EPISODES}
       shown={EPISODES.map((ep, index) => ({ ep, position: index + 1 }))}
-      wholeSourceFiles={FILES}
       activeEp={null}
       route="storyboard"
       reorderable
@@ -53,17 +51,6 @@ describe("SidebarEpisodeList", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("refuses to drop a cut episode out of source order", async () => {
-    const onMove = renderList();
-
-    await pickUp("第三章");
-    await userEvent.keyboard("{ArrowUp}");
-    await userEvent.keyboard(" ");
-
-    expect(await screen.findByText(/「第三章」不能移到这里/)).toBeInTheDocument();
-    expect(onMove).not.toHaveBeenCalled();
   });
 
   it("accepts no further move from the menu or the keyboard until the pending move is saved", async () => {

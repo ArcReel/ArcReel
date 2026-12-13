@@ -478,9 +478,9 @@ describe("API", () => {
       vi.stubGlobal("fetch", fetchMock);
       const file = new File(["hello"], "a.txt", { type: "text/plain" });
 
-      await API.uploadFile("my project", "source", file, "x y", { role: "whole_source", onConflict: "rename", insertAt: 0 });
+      await API.uploadFile("my project", "source", file, "x y", { role: "whole_source", onConflict: "rename" });
       expect(fetchMock.mock.calls[0][0]).toBe(
-        "/api/v1/projects/my%20project/upload/source?name=x%20y&on_conflict=rename&role=whole_source&insert_at=0",
+        "/api/v1/projects/my%20project/upload/source?name=x%20y&on_conflict=rename&role=whole_source",
       );
       expect((fetchMock.mock.calls[0][1] as RequestInit).body).toBeInstanceOf(FormData);
 

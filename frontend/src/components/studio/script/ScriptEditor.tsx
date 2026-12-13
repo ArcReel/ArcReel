@@ -5,9 +5,10 @@ import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptEditOperation } from "@/api/types";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { EpisodeSourceView, WholeBook } from "./EpisodeSourceView";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -88,8 +89,10 @@ export function ScriptEditor({
   const [draft, setDraft] = useState<Draft>();
   const [review, setReview] = useState<EpisodeScriptSnapshot>();
   const [history, setHistory] = useState(false);
-  const [source, setSource] = useState<{ text: string; create: (selection: string) => Promise<void> }>();
-  const [excerpt, setExcerpt] = useState("");
+  const confirmLeave = useConfirmLeave();
+  const ad = useStudioProject()?.content_mode === "ad";
+  const [view, setView] = useState<"body" | "episode" | "compare" | "book">("body");
+  const [source, setSource] = useState<{create: (selection: string) => Promise<void>}>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
@@ -127,7 +130,7 @@ export function ScriptEditor({
     }
     if (!base || !path) return;
     setSource(undefined);
-    setExcerpt("");
+    setView("body");
     setDraft({ base, file: path, kind, original, after, parts: [original ?? blank(kind, selection)] });
   }
 
@@ -226,24 +229,26 @@ export function ScriptEditor({
     setNotice("");
   }
 
-  async function pickSource() {
-    setBusy(true);
-    setNotice("");
-    try {
-      const text = await episodesApi.getSourceContent(project, `episode_${episode}.txt`);
-      // 选段期间列表不可见，保留打开原文时的末镜与修订。
-      setSource({ text, create: (selection) => begin(at(items.length - 1), undefined, selection) });
-    } catch {
-      setNotice(t("script_source_error"));
-    } finally {
-      setBusy(false);
+  function changeView(next: typeof view) {
+    if (view === next) return;
+    function switchView() {
+      setNotice("");
+      setRemove(undefined);
+      setView(next);
+      if (next === "episode" || next === "compare") {
+        // 原文和对照共用同一份原文草稿。新镜的脚本基线与末镜锚点冻结在打开时。
+        if (!source) setSource({create: selection => begin(at(items.length - 1), undefined, selection)});
+      } else setSource(undefined);
     }
+    if (source && (next === "episode" || next === "compare")) switchView();
+    else confirmLeave(switchView);
   }
 
-  function askAgent() {
+  function askAgent(selection?: string) {
     const assistant = useAssistantStore.getState();
     if (!location.session) assistant.setIsDraftSession(true);
-    if (!assistant.input) assistant.setInput(t("script_request", { episode }));
+    const request = [t("script_request", { episode }), selection && t("source_handoff"), selection];
+    assistant.setInput([assistant.input, ...request].filter(Boolean).join("\n"));
     openFocus({ kind: "session", session_id: location.session ?? "new" });
   }
 
@@ -251,6 +256,17 @@ export function ScriptEditor({
   return (
     <div className="min-h-0 flex-1 relative overflow-y-auto px-4 pb-6">
       <fieldset disabled={busy} className="mx-auto min-w-0 max-w-4xl space-y-4 py-3">
+        {!draft && !history && meta && <nav className="flex flex-wrap items-center gap-1 border-b pb-2">
+          <ButtonGroup>
+          {(["body", "episode", "compare"] as const).map(next =>
+            <Button key={next} size="sm"
+              variant={next === view ? "secondary" : "ghost"} aria-pressed={next === view}
+              disabled={(next === "episode" || next === "compare") && !canEdit}
+              onClick={() => changeView(next)}>{t(`source_${next}`)}</Button>
+          )}
+          </ButtonGroup>
+          {!ad && <Button size="sm" variant={view === "book" ? "secondary" : "ghost"} aria-pressed={view === "book"} onClick={() => changeView("book")}>{t("source_book")}</Button>}
+        </nav>}
         {notice && (
           <p role="alert" className="rounded-lg bg-muted p-3 text-sm wrap-anywhere">
             {notice}
@@ -324,33 +340,11 @@ export function ScriptEditor({
             </Button>
             <ScriptHistory file={file} kind={kind} commit={commit} />
           </>
-        ) : source !== undefined ? (
-          <>
-            <label className="grid gap-2 text-sm">
-              {t("script_select")}
-              <Textarea
-                readOnly
-                className="min-h-64"
-                value={source.text}
-                onSelect={(event) => {
-                  const box = event.currentTarget;
-                  setExcerpt(box.value.slice(box.selectionStart, box.selectionEnd));
-                }}
-              />
-            </label>
-            <Button disabled={!excerpt.trim() || !canEdit} onClick={() => void source.create(excerpt)}>
-              {t("script_from_source")}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setSource(undefined);
-                setExcerpt("");
-              }}
-            >
-              {t("common:cancel")}
-            </Button>
-          </>
+        ) : view === "book" ? (
+          <WholeBook/>
+        ) : source ? (
+          <EpisodeSourceView episode={episode} items={items} kind={kind} compare={view === "compare"}
+            create={canEdit ? source.create : undefined} askAgent={askAgent} allowNavigation={allowNavigation}/>
         ) : (
           canEdit && (
             <>
@@ -359,12 +353,7 @@ export function ScriptEditor({
                   <Plus />
                   {t(items.length ? "script_add" : "script_first")}
                 </Button>
-                {(meta.source_range || (meta.source_origin && meta.source_origin !== "none")) && (
-                  <Button variant="outline" onClick={() => void pickSource()}>
-                    {t("script_from_source")}
-                  </Button>
-                )}
-                <Button variant="outline" onClick={askAgent}>
+                <Button variant="outline" onClick={() => askAgent()}>
                   {t("script_agent")}
                 </Button>
                 {revision && (

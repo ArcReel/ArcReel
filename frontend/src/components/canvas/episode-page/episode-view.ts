@@ -1,6 +1,6 @@
 import { hasEpisodeDraft } from "@/utils/episode-display";
 import { EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
-import type { EpisodeMeta, ProjectData } from "@/types";
+import type { ProjectData } from "@/types";
 import type { EpisodeScript } from "@/types/projects/script";
 import type { GenerationRoute } from "@/utils/generation-mode";
 
@@ -30,20 +30,6 @@ export function showsEpisodeSource(
 ): boolean {
   const meta = projectData?.episodes?.find((entry) => entry.episode === episode);
   return meta !== undefined && !script && !hasEpisodeDraft(meta) && projectData?.content_mode !== "ad" && !demo;
-}
-
-export function episodeSourceOrigin(meta: EpisodeMeta | undefined): NonNullable<EpisodeMeta["source_origin"]> {
-  return meta?.source_origin ?? (meta?.source_range ? "whole_source" : "none");
-}
-
-export function canViewEpisodeSource(
-  projectData: ProjectData | null,
-  episode: number,
-  script: EpisodeScript | null,
-  demo: boolean,
-): boolean {
-  const meta = projectData?.episodes?.find((entry) => entry.episode === episode);
-  return meta !== undefined && Boolean(script) && episodeSourceOrigin(meta) !== "none" && projectData?.content_mode !== "ad" && !demo;
 }
 
 export interface EpisodeViewTab {

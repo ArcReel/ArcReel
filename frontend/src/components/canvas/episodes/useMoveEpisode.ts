@@ -14,12 +14,8 @@ export function useMoveEpisode(projectName: string | null) {
     async (episode: number, after: number | null) => {
       const project = useProjectsStore.getState().currentProjectData;
       if (!projectName || !project) return;
-      const check = episodeMoveCheck(project.episodes, project.whole_source_files ?? [], episode, after);
+      const check = episodeMoveCheck(project.episodes, episode, after);
       if (check === "noop") return;
-      if (check === "locked") {
-        useAppStore.getState().pushToast(t("episode_move_cut_locked"), "error");
-        return;
-      }
       try {
         await API.moveEpisode(projectName, episode, after);
         await refreshAfterWrite(projectName, t);

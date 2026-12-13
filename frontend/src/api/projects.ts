@@ -47,7 +47,6 @@ import type {
   TimelineNarration,
 } from "@/types/edit-timeline";
 import type {
-  SourceFileChangeResponse,
   SourceKind,
 } from "@/types/projects/episodes-view";
 import i18n from "@/i18n";
@@ -572,21 +571,17 @@ export const projectsApi = {
     options: {
       onConflict?: "fail" | "replace" | "rename";
       role?: "whole_source" | "episode";
-      insertAt?: number;
       sourceKind?: SourceKind;
-      revision?: string;
       signal?: AbortSignal;
     } = {}
   ): Promise<{
     success: boolean;
     path?: string;
-    status?: SourceFileChangeResponse["status"];
-    impact?: SourceFileChangeResponse["impact"];
-    revision?: string;
     url?: string;
     filename?: string;
     episode?: number;
     normalized?: boolean;
+    overview_error?: string;
     original_kept?: boolean;
     original_filename?: string;
     used_encoding?: string | null;
@@ -603,14 +598,8 @@ export const projectsApi = {
     if (uploadType === "source" && options.role) {
       qsParts.push(`role=${encodeURIComponent(options.role)}`);
     }
-    if (uploadType === "source" && options.insertAt !== undefined) {
-      qsParts.push(`insert_at=${options.insertAt}`);
-    }
     if (uploadType === "source" && options.sourceKind) {
       qsParts.push(`source_kind=${options.sourceKind}`);
-    }
-    if (uploadType === "source" && options.revision) {
-      qsParts.push(`revision=${encodeURIComponent(options.revision)}`);
     }
     const qs = qsParts.join("&");
     const url = `/projects/${encodeURIComponent(projectName)}/upload/${uploadType}${qs ? "?" + qs : ""}`;
@@ -643,13 +632,11 @@ export const projectsApi = {
     return (await response.json()) as {
       success: boolean;
       path?: string;
-      status?: SourceFileChangeResponse["status"];
-      impact?: SourceFileChangeResponse["impact"];
-      revision?: string;
       url: string;
       filename?: string;
       normalized?: boolean;
-      original_kept?: boolean;
+      overview_error?: string;
+    original_kept?: boolean;
       original_filename?: string;
       used_encoding?: string | null;
       chapter_count?: number;

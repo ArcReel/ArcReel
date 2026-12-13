@@ -332,7 +332,6 @@ export default {
   'action_start_blank_script': 'начните готовый сценарий с пустого листа',
   'action_provide_episode_source': 'добавьте исходный текст этой серии',
   'action_add_script_items': 'добавьте кадры',
-  'action_reset_episode_planning': 'перепланируйте серии с начала, чтобы изменённый исходный текст вошёл в план',
   'action_plan_episodes': 'спланируйте серии',
   'action_draft_selling_points': 'составьте список преимуществ',
   'action_prepare_script_plan': 'подготовьте план сценария для этой серии',

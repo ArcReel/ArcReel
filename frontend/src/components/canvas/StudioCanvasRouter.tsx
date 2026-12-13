@@ -21,7 +21,6 @@ import { useActiveResourceIds } from "@/stores/tasks-store";
 import { TimelineCanvas } from "./timeline/TimelineCanvas";
 import { OverviewCanvas } from "./overview/OverviewCanvas";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
-import { EpisodesView } from "./episodes/EpisodesView";
 import { CharactersPage } from "./lorebook/CharactersPage";
 import { ScenesPage } from "./lorebook/ScenesPage";
 import { PropsPage } from "./lorebook/PropsPage";
@@ -414,11 +413,7 @@ export function StudioCanvasRouter() {
       </Route>
 
       <Route path={`/${WORKSPACE_ROUTE_EPISODES}`}>
-        {demoMode || currentProjectData?.content_mode === "ad" ? (
-          <Redirect to="/" />
-        ) : (
-          <EpisodesView key={currentProjectName} projectName={currentProjectName} />
-        )}
+        <Redirect to="/" />
       </Route>
 
       <Route path={`/${WORKSPACE_ROUTE_CHARACTERS}`}>
