@@ -74,8 +74,8 @@ const readout = {
   duration: totalDuration,
   clips,
   bgm: [
-    { id: "b1", bgm_id: "bgm-0001", name: "雨夜·城墙下的风声（循环版）", start: 0, end: 60, source_in: 0, source_out: 60, volume: 0.3, fade_in: 2, fade_out: 3 },
-    { id: "b2", bgm_id: "bgm-0002", name: "箭楼钟声", start: 60, end: totalDuration, source_in: 0, source_out: totalDuration - 60, volume: 0.25, fade_in: 1, fade_out: 4 },
+    { id: "b1", bgm_id: "bgm-0001", name: "雨夜·城墙下的风声（循环版）", source_duration: 60, start: 0, end: 60, source_in: 0, source_out: 60, volume: 0.3, fade_in: 2, fade_out: 3 },
+    { id: "b2", bgm_id: "bgm-0002", name: "箭楼钟声", source_duration: totalDuration - 60, start: 60, end: totalDuration, source_in: 0, source_out: totalDuration - 60, volume: 0.25, fade_in: 1, fade_out: 4 },
   ],
   issues: [
     ...[7, 21].map((index) => ({
@@ -161,7 +161,7 @@ const TIMELINE: ApiOverrides = {
   ...workspaceOverride({}, { scripts: EDIT_SCRIPTS }),
   "GET /api/v1/projects/demo/edit-timelines?episode=1": { status: 200, body: { timelines } },
   [`GET ${TIMELINE_BASE}`]: { status: 200, body: readout },
-  [`GET ${TIMELINE_BASE}/preview-media`]: { status: 200, body: previewMedia },
+  [`GET ${TIMELINE_BASE}/preview-media?revision=${readout.revision}`]: { status: 200, body: previewMedia },
   ...videoMissing(0),
   ...videoMissing(1),
   "GET /api/v1/files/demo/bgm/bgm-0001.mp3": { status: 404, body: { detail: "页面级套件不回放媒体" } },

@@ -118,8 +118,7 @@ async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
         service,
         timeline_id,
         changed.revision,
-        {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0, "source_out": 0.75}},
-        {"op": "insert", "unit_id": "E1U2", "after": "c2", "trim": {"source_in": 0.75, "source_out": 1.5}},
+        {"op": "split", "clip": "c2", "source_at": 0.75},
     )
     media = await preview.media("demo", timeline_id)
     assert [line[:3] for line in _lines(media) if line[0] == "c5"][-1] == ("c5", 2, "等一下。")
@@ -159,3 +158,53 @@ async def test_unknown_source_sentence_lists_the_unit_sentences(
     assert caught.value.code == "operation_invalid"
     assert (caught.value.params["field"], caught.value.params["allowed"]) == ("source", "0: 你好")
     assert (await service.read("demo", created.timeline.id)).revision == created.revision
+
+
+@pytest.mark.parametrize("same_batch", [True, False])
+async def test_adjacent_insert_does_not_copy_subtitles(service: EditTimelineService, same_batch: bool) -> None:
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    timeline_id = created.timeline.id
+    trim = {"op": "set_trim", "clip": "c1", "trim": {"source_in": 0, "source_out": 2}}
+    insert = {"op": "insert", "unit_id": "E1U1", "after": "c1", "trim": {"source_in": 2, "source_out": 4}}
+    changed = await _edit(service, timeline_id, created.revision, _subtitle("c1", "你好", "您好"))
+    if same_batch:
+        await _edit(service, timeline_id, changed.revision, trim, insert)
+    else:
+        trimmed = await _edit(service, timeline_id, changed.revision, trim)
+        await _edit(service, timeline_id, trimmed.revision, insert)
+    detail = await service.read("demo", timeline_id)
+    assert [(clip.id, clip.subtitles[0].text) for clip in detail.clips[:2]] == [("c1", "您好"), ("c4", "你好")]
+
+
+async def test_revoke_inactive_override_only_by_saved_source(pm: ProjectManager, service: EditTimelineService) -> None:
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    timeline_id = created.timeline.id
+    changed = await _edit(service, timeline_id, created.revision, _subtitle("c2", "风起了", "起风了"))
+    _voiceover(pm, "{下雨了}")
+    for source, text in (("风起了", "大风"), ("下雨了", None)):
+        with pytest.raises(EditTimelineError) as error:
+            await _edit(service, timeline_id, changed.revision, _subtitle("c2", source, text, 0))
+        assert error.value.params["field"] == "source"
+    await _edit(service, timeline_id, changed.revision, _subtitle("c2", "风起了", None, 0))
+    _voiceover(pm, "{风起了}")
+    detail = await service.read("demo", timeline_id)
+    assert not detail.subtitle_overrides
+    assert detail.clips[1].subtitles[0].text == "风起了"
+
+
+@pytest.mark.parametrize(("source", "text", "affected"), [("A", "😀", "c2"), ("😀", "A", "c4")])
+async def test_missing_glyphs_follow_visible_subtitles_per_clip(
+    pm: ProjectManager, service: EditTimelineService, source: str, text: str, affected: str
+) -> None:
+    _voiceover(pm, "{" + source + "}")
+    created = await service.create_from_script("demo", episode=1, name="初剪", author=AUTHOR)
+    await _edit(
+        service,
+        created.timeline.id,
+        created.revision,
+        {"op": "insert", "unit_id": "E1U2", "after": "c2"},
+        _subtitle("c2", source, text),
+    )
+    detail = await service.read("demo", created.timeline.id)
+    issues = [issue for issue in detail.issues if issue.code == "subtitle_missing_glyphs"]
+    assert [(issue.clip_ids, issue.params["characters"]) for issue in issues] == [((affected,), "😀")]

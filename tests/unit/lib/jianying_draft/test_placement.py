@@ -39,6 +39,21 @@ def _clip(clip_id: str, unit_id: str, **fields: object) -> EditClip:
     return EditClip.model_validate({"id": clip_id, "unit_id": unit_id, "source_volume": 1.0, **fields})
 
 
+def test_preview_does_not_apply_transitions_across_a_clip_without_a_known_range() -> None:
+    fade = {"type": "dissolve", "duration_us": 400_000}
+    content = EditTimelineContent(
+        clips=(
+            _clip("c1", "U1", transition_to_next=fade),
+            _clip("c2", "U2", trim=None, transition_to_next=fade),
+            _clip("c3", "U1"),
+        )
+    )
+
+    first, last = place_timeline(content, {"U1": _unit("U1")}, allow_gaps=True).clips
+    assert (first.clip_id, first.transition_to_next, first.fade_out_us) == ("c1", None, 0)
+    assert (last.clip_id, last.start_us, last.fade_in_us) == ("c3", 2 * S, 0)
+
+
 def test_narration_starts_at_its_carrying_clip_keeps_its_overlap_and_is_cut_at_the_end() -> None:
     content = EditTimelineContent(
         clips=(

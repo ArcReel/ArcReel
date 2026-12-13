@@ -162,13 +162,9 @@ def place_timeline(
     overrides = content.subtitle_index()
     cursor = 0
     incoming = 0
-    for slot in content.slots():
+    for index, slot in enumerate(content.slots()):
         clip = slot.clip
         cursor = slot.start_us + slot.duration_us
-        transition = clip.transition_to_next if clip is not content.clips[-1] else None
-        fade_in = incoming
-        fade_out = transition.duration_us // 2 if transition else 0
-        incoming = transition.duration_us - fade_out if transition else 0
         unit = units.get(clip.unit_id)
         if unit is None or clip.trim is None or (not unit.is_image and clip.trim.out_us > unit.video_duration_us):
             if not allow_gaps:
@@ -177,6 +173,12 @@ def place_timeline(
                 continue
             if unit is None:
                 unit = UnitMaterial(clip.unit_id, "", None, 0, 0, ())
+        # 转场只属于原来的相邻两段。区间未知的片段不参与摆放，两侧都不施加转场。
+        following = content.clips[index + 1] if index + 1 < len(content.clips) else None
+        transition = clip.transition_to_next if following and following.trim is not None else None
+        fade_in = incoming
+        fade_out = transition.duration_us // 2 if transition else 0
+        incoming = transition.duration_us - fade_out if transition else 0
         source_in, source_out = clip.trim.in_us, clip.trim.out_us
         placed = PlacedClip(
             clip_id=clip.id,

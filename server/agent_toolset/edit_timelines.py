@@ -27,7 +27,7 @@ GET_TIMELINE = ToolDeclaration(
     name="get_timeline",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取指定或最新修订完整 clips（subtitles[] 只列当前可见字幕的 index / source / text，裁切后 index 沿用镜头内从 0 起的原序号）/ bgm / issues 与 revision、"
+        "只读查询剪辑时间线信息：view=list 列出时间线（可按 episode 筛选）、view=detail 读取指定或最新修订完整 clips（subtitles[] 只列当前可见字幕的 index / source / text，裁切后 index 沿用镜头内从 0 起的原序号）/ subtitle_overrides（含失效改字）/ bgm / issues 与 revision、"
         "view=revisions 查看修订历史、view=bgm 列出项目已上传 BGM。"
     ),
     request_model=GetTimelineRequest,
@@ -100,8 +100,10 @@ EDIT_TIMELINE = ToolDeclaration(
         ToolRisk.DESTRUCTIVE if item.op in {"delete", "delete_bgm"} else ToolRisk.EDIT for item in req.operations
     ),
     description=(
-        "按 base_revision 原子执行一批片段/BGM/字幕操作（insert/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration、*_bgm 与 set_subtitle），"
-        "提交为新修订。任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；只接受最新基线，revision_conflict 时用 get_timeline(view=detail) 重读，再重新规划整批操作。"
+        "按 base_revision 原子执行一批片段/BGM/字幕操作（insert/split/delete/move/set_trim/set_volume/set_hold/set_transition/place_narration、*_bgm 与 set_subtitle），"
+        "提交为新修订。split 按源素材秒数 source_at 分割 clip，后段继承字幕改字，普通 insert 不继承。"
+        "撤销失效改字时按 subtitle_overrides 的 clip、index、source 提交 set_subtitle，text 传 null。"
+        "任一操作非法整批不落盘并返回 operation_invalid（带 operation_index 与 allowed）；只接受最新基线，revision_conflict 时用 get_timeline(view=detail) 重读，再重新规划整批操作。"
     ),
     request_model=EditTimelineRequest,
     migration=BLOCKED,

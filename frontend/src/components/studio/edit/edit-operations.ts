@@ -14,28 +14,10 @@ export function canSplit(clip: EditClip, at: number): boolean {
   return offset >= MIN_PICTURE && offset <= clip.trim.source_out - clip.trim.source_in - MIN_PICTURE;
 }
 
-/**
- * 在 at 处把片段一分为二，作为一批原子操作提交：前半段截到切点，后半段以同一镜头插在它之后，
- * 接过原有的定格、出点、音量与到下一片段的转场，总时长不变。
- */
+/** 将时间线上的播放位置换算为源素材切点，由服务端一次分割并继承字幕、定格和转场。 */
 export function splitOperations(clip: EditClip, at: number): TimelineOperation[] {
-  const trim = clip.trim;
-  if (!trim || !canSplit(clip, at)) return [];
-  const cut = roundMs(trim.source_in + (at - clip.start));
-  return [
-    { op: "set_trim", clip: clip.id, trim: { source_in: trim.source_in, source_out: cut } },
-    ...(clip.hold > 0 ? [{ op: "set_hold" as const, clip: clip.id, hold: 0 }] : []),
-    ...(clip.transition_to_next ? [{ op: "set_transition" as const, clip: clip.id, transition: null }] : []),
-    {
-      op: "insert",
-      unit_id: clip.unit_id,
-      after: clip.id,
-      source_volume: clip.source_volume,
-      trim: { source_in: cut, source_out: trim.source_out },
-      hold: clip.hold,
-      transition_to_next: clip.transition_to_next,
-    },
-  ];
+  if (!clip.trim || !canSplit(clip, at)) return [];
+  return [{ op: "split", clip: clip.id, source_at: roundMs(clip.trim.source_in + (at - clip.start)) }];
 }
 
 /** 片段在当前素材上可用的出点上限：素材实际长度；视频过短时拖动出点即收回到这里。 */

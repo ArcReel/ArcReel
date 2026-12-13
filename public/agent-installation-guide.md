@@ -26,6 +26,8 @@ MCP 端点：
 
 核对 `tools/list` 中的工具注解和描述。只读、编辑、付费生成和删除覆盖由宿主分别授权。升级时重新核对视频预检与提交、时间线改名与删除的规则，不要把旧工具的许可复制给新工具。
 
+在 `edit_timeline` 中用 `split` 分割片段，`source_at` 从源素材开头计秒。后半段保留字幕改字。用 `insert` 复用同一镜头时，新片段使用原句。
+
 补片时用 `estimate_generation` 核对每个片段的缺口和每个镜头的估算。调用 `submit_generation` 时，传回所读的 `revision` 和已确认的 `unit_ids`。省略镜头列表会按提交时的全部缺片镜头处理。
 
 当 `list_projects` 返回结构化的 `projects` 列表，且宿主 MCP 与工作区配置均指向同一连接时，即表示接入完成（空列表同样有效）。后续的创作请求由 `video-workflow` 提供工作流指引。

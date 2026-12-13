@@ -26,7 +26,11 @@ function fitZoom(width: number, duration: number): number {
   });
   return fits;
 }
-const MIN_BLOCK = 14;
+// 宽度只决定能否摆下两个手柄。短片段可用键盘选择或放大编辑，不挤动后续切点。
+const HANDLE_THRESHOLD = 16;
+function blockWidth(width: number) {
+  return width < HANDLE_THRESHOLD ? Math.max(width, 2) : width - 2;
+}
 const CLICK_SLOP = 4;
 const MIN_BGM = 1;
 
@@ -50,20 +54,30 @@ function trimmed(clip: EditClip, kind: GestureKind, delta: number) {
   const trim = clip.trim;
   if (!trim) return null;
   const limit = sourceLimit(clip) ?? trim.source_out;
+  if (limit < MIN_PICTURE) return null;
+  // 换短版后旧入点也可能已越界。只有作者拖动手柄时才重设这段区间。
+  const start = Math.round((limit - trim.source_in) * 1e6) >= MIN_PICTURE * 1e6 ? trim.source_in : 0;
+  const end = clamp(trim.source_out, MIN_PICTURE, limit);
   if (kind === "trim-in") {
-    return { source_in: roundMs(clamp(trim.source_in + delta, 0, trim.source_out - MIN_PICTURE)), source_out: trim.source_out };
+    return { source_in: clamp(roundMs(start + delta), 0, end - MIN_PICTURE), source_out: end };
   }
-  return { source_in: trim.source_in, source_out: roundMs(clamp(trim.source_out + delta, trim.source_in + MIN_PICTURE, limit)) };
+  return { source_in: start, source_out: clamp(roundMs(trim.source_out + delta), start + MIN_PICTURE, limit) };
 }
 
 function bgmMoved(item: EditBgmClip, kind: GestureKind, delta: number, duration: number) {
-  const length = item.source_out - item.source_in;
-  if (kind === "bgm-move") return { start: roundMs(clamp(item.start + delta, 0, Math.max(duration - 0.001, 0))) };
-  if (kind === "bgm-in") {
-    const shift = clamp(delta, -Math.min(item.source_in, item.start), length - MIN_BGM);
-    return { start: roundMs(item.start + shift), source_in: roundMs(item.source_in + shift) };
+  if (kind === "bgm-move") {
+    const start = clamp(roundMs(item.start + delta), 0, Math.max(duration - 0.001, 0));
+    return start === item.start ? null : { start };
   }
-  return { source_out: roundMs(clamp(item.source_out + delta, item.source_in + MIN_BGM, item.source_out + 3600)) };
+  const limit = item.source_duration;
+  if (limit === null || limit <= MIN_BGM) return null;
+  if (kind === "bgm-in") {
+    const sourceIn = clamp(roundMs(item.source_in + delta), Math.max(0, item.source_in - item.start), item.source_out - MIN_BGM);
+    if (sourceIn === item.source_in) return null;
+    return { start: Math.max(0, item.start + (sourceIn - item.source_in)), source_in: sourceIn };
+  }
+  const sourceOut = clamp(roundMs(item.source_out + delta), item.source_in + MIN_BGM, limit);
+  return sourceOut === item.source_out ? null : { source_out: sourceOut };
 }
 
 function moveDestination(gesture: Gesture) {
@@ -100,7 +114,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const pps = ZOOMS[zoom];
   const selected = session.selection;
 
-  const missing = useMemo(() => new Map(media?.schedule.clips.map((clip) => [clip.clip_id, clip.missing_us / 1e6])), [media]);
+  const missing = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip.missing_us / 1e6])), [media]);
 
   // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
   const draggedClip = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out") ? readout.clips.find((clip) => clip.id === gesture.id) : null;
@@ -108,18 +122,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const trimShift = draggedClip?.trim && trimPreview
     ? trimPreview.source_out - trimPreview.source_in - (draggedClip.trim.source_out - draggedClip.trim.source_in)
     : 0;
-  // 占时为 0 或过短的片段（如未知区间）按最小宽度依次排开，避免叠在同一处无法点选；其后片段随之右移。
-  const nudge = useMemo(() => {
-    const offsets = new Map<string, number>();
-    let extra = 0;
-    for (const clip of readout.clips) {
-      offsets.set(clip.id, extra);
-      extra += Math.max(MIN_BLOCK - clip.duration * pps, 0);
-    }
-    return { offsets, total: extra };
-  }, [pps, readout.clips]);
-  const nudgeTotal = nudge.total;
-  const totalWidth = Math.max(duration + Math.max(trimShift, 0) + 4, 10) * pps + nudgeTotal;
+  const totalWidth = Math.max(duration + Math.max(trimShift, 0) + 4, 10) * pps;
 
   const moveTarget = gesture && moveDestination(gesture);
 
@@ -145,8 +148,9 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
       }
     } else {
       const item = readout.bgm.find((bgm) => bgm.id === done.id);
-      if (item && Math.abs(delta) > 0.001) {
-        operations = [{ op: "set_bgm", clip: item.id, ...bgmMoved(item, done.kind, delta, readout.duration) }];
+      const patch = item && bgmMoved(item, done.kind, delta, readout.duration);
+      if (item && patch) {
+        operations = [{ op: "set_bgm", clip: item.id, ...patch }];
         summary = t("edit_summary_bgm", { clip: item.id });
       }
     }
@@ -286,8 +290,8 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                 <ClipBlock
                   key={clip.id}
                   clip={clip}
-                  left={(clip.start + shift) * pps + (nudge.offsets.get(clip.id) ?? 0) + (moving ? gesture.dx : 0)}
-                  width={Math.max(width, MIN_BLOCK)}
+                  left={(clip.start + shift) * pps + (moving ? gesture.dx : 0)}
+                  width={width}
                   missing={missing.get(clip.id) ?? 0}
                   pps={pps}
                   selected={selected?.kind === "clip" && selected.id === clip.id}
@@ -304,7 +308,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
             {moveTarget ? <span aria-hidden className="absolute inset-y-0 left-(--x) w-0.5 bg-primary" style={{ "--x": `${moveTarget.x}px` } as CSSProperties} /> : null}
           </Lane>
           <Lane label={t("edit_view_track_narration")} className="h-7">
-            {media?.schedule.narrations.map((item) => (
+            {media.schedule.narrations.map((item) => (
               <TrackItem
                 key={`n-${item.clip_id}`}
                 left={(item.start_us / 1e6) * pps}
@@ -319,7 +323,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
             ))}
           </Lane>
           <Lane label={t("edit_view_track_subtitles")} className="h-7">
-            {media?.schedule.subtitles.map((item) => {
+            {media.schedule.subtitles.map((item) => {
               const source = item.source_text ?? item.text;
               const isSelected = selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence;
               return (
@@ -348,7 +352,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                   key={item.id}
                   item={item}
                   left={start * pps}
-                  width={Math.max((end - start) * pps, MIN_BLOCK)}
+                  width={(end - start) * pps}
                   selected={selected?.kind === "bgm" && selected.id === item.id}
                   editable={editable}
                   onActivate={() => session.select({ kind: "bgm", id: item.id })}
@@ -419,7 +423,7 @@ function ClipBlock({
 }) {
   const { t } = useTranslation("dashboard");
   const problem = clip.status !== "ready";
-  const trimmable = editable && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
+  const trimmable = editable && width >= HANDLE_THRESHOLD && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
   const badge = width >= BADGE_MIN_WIDTH ? clip.transition_to_next?.type : undefined;
   return (
     <button
@@ -433,12 +437,14 @@ function ClipBlock({
       {...handlers}
       className={cn(
         "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
+        width === 0 && "z-sticky h-3 min-w-3",
         problem ? "border-dashed border-warn bg-muted text-foreground" : "border-black/30 bg-unit-clip",
         selected && "ring-2 ring-foreground",
+        "focus-visible:z-sticky",
         moving && "z-sticky opacity-80 shadow-overlay",
         editable ? "cursor-grab" : "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${width - 2}px`, "--unit-hue": unitHue(clip.unit_id) } as CSSProperties}
+      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id) } as CSSProperties}
     >
       <span className="pointer-events-none flex h-full flex-col justify-between p-1 leading-tight">
         <span className="flex min-w-0 items-start gap-1">
@@ -517,14 +523,15 @@ function BgmBlock({
       onPointerDown={onBody}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-accent px-1.5 text-xs",
+        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-accent text-xs",
         selected && "ring-2 ring-foreground",
+        "focus-visible:z-sticky",
         editable ? "cursor-grab" : "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${width - 2}px` } as CSSProperties}
+      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
     >
-      <span className="pointer-events-none min-w-0 truncate">{item.name ?? item.bgm_id}</span>
-      {editable ? (
+      <span className="pointer-events-none min-w-0 truncate px-1.5">{item.name ?? item.bgm_id}</span>
+      {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
         <>
           <span aria-hidden onPointerDown={onTrimIn} {...handlers} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
           <span aria-hidden onPointerDown={onTrimOut} {...handlers} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
@@ -561,6 +568,7 @@ function TrackItem({
       className={cn(
         "absolute inset-y-1 left-(--x) w-(--w) truncate rounded-xs border border-border px-1 text-left text-xs leading-4",
         selected && "ring-2 ring-foreground",
+        "focus-visible:z-sticky",
         className,
       )}
       style={{ "--x": `${left}px`, "--w": `${Math.max(width - 1, 4)}px` } as CSSProperties}

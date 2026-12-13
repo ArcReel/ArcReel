@@ -24,7 +24,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
    - **看画面**：首轮以审片报告为准；追问少量片段时直接用 `mcp__arcreel__inspect_video_units` 看联系表判断（`BLACK` / `FREEZE` 为疑似缺陷需看图确认，`CUT` 为镜头切换点）。
    - **节奏**：入出点贴着 `CUT` 切点帧或前一帧定；截去片头/片尾坏段时坏段 `end` 作候选入点、`start` 作候选出点。
    - **衔接与声音**：可按 `segment_break` 设转场；按要求调原声音量；配乐按「配 BGM」执行；旁白越界/相撞按「旁白放不下时」执行。
-   - **版本**：同一镜头在所有剪法中都使用当前选中的视频。换版后各片段保留原入出点和占时，新视频过短时标出缺口。本集仅此一条时间线时可用 `mcp__arcreel__restore_resource_version({"resource_type": "video", "resource_id": ..., "version": ...})` 直接切换（不收费）。若 `get_timeline(view="list", episode=...)` 显示本集还存在其他时间线，先核查引用该单元的其他时间线并告知影响，获用户明确同意后再切换。切换后重读受影响的时间线，逐段核对缺口。
+   - **版本**：同一镜头在所有剪法中都使用当前选中的视频。换版后各片段保留原入出点和占时，新视频过短时标出缺口。本集仅此一条时间线时可用 `mcp__arcreel__restore_resource_version({"resource_type": "video", "resource_id": ..., "version": ...})` 直接切换（不收费）。若 `get_timeline(view="list", episode=...)` 显示本集还存在其他时间线，先核查引用该单元的其他时间线并告知影响，获用户明确同意后再切换。切换后重读受影响的时间线，逐段核对缺口。如果报告 `video_unreadable`，先核对当前版本号与还原条件。经授权后用同一工具选回该版本，补测缺失的时长，再重读。仍无法读取时保留原件，告知用户。
    - **待创作者决定**：不可用素材需重生成或需改写画外音的项，留到第 5 步勾选清单。
 
    完成标准：本轮每条可执行要求均落到具体操作，不可执行要求记下原因。
@@ -82,9 +82,11 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 
 1. 用 `mcp__arcreel__get_timeline({"view": "detail", ...})` 读当前修订，在 `clips[]` 里找到要改的片段；它的 `subtitles[]` 只列当前剪法中实际出现的字幕。直接取每句的 `index`（镜头内第几句，从 0 起）、`source`（原句）和 `text`（当前显示文字）。裁切后仍沿用镜头内的序号，例如只剩第三句时也用 `index: 2`。
 2. 在 `edit_timeline` 里提交 `{"op": "set_subtitle", "clip": "<片段 ID>", "index": <index>, "source": "<原句>", "text": "<新文字>"}`；`text: null` 恢复原句。只改这一个片段上的这一句：同一镜头里重复的句子、同一镜头在其他片段里的复用都不受影响。
-3. 原句在镜头里只出现一次时可省略 `index`；重复时省略会返回 `operation_invalid`（`field: "index"`，`allowed` 列出各句序号），对照当前片段的 `subtitles[]` 补上 `index` 重提。原句对不上（台词已改）同样被拒，重读 detail 后再定位。
+3. 原句在镜头里只出现一次时可省略 `index`；重复时省略会返回 `operation_invalid`（`field: "index"`，`allowed` 列出各句序号），对照当前片段的 `subtitles[]` 补上 `index` 重提。新增或改写时，原句对不上会被拒绝，重读 detail 后再定位。
 
-分割出的后半段沿用前段的改字；删除片段时它的改字一并移除。原句变动或被裁掉时，`subtitle_overrides[].active` 为 false。恢复原句和显示区间后，改字重新生效。
+原句变动或被裁掉时，`subtitle_overrides[].active` 为 false。要撤销这条改字，取该记录的 `clip`、`index` 和 `source`，用 `set_subtitle` 提交 `text: null`。保留的改字会在原句和显示区间恢复后重新生效。
+
+分割用 `{"op": "split", "clip": "c1", "source_at": 2.5}`。`source_at` 从源素材开头计秒，切点两侧各留至少 0.1 秒画面。后半段沿用原片段的改字。单独用 `insert` 复用镜头时，新片段从原句开始。删除片段会一并移除它的改字。
 
 ## 配 BGM
 

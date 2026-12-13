@@ -329,7 +329,7 @@ describe("EditTimelineView", () => {
     vi.spyOn(API, "getEditTimeline").mockResolvedValue({
       ...INITIAL_CUT,
       bgm: [
-        { id: "b1", bgm_id: "bgm-0009", name: null, start: 0, end: 7.8, source_in: 0, source_out: 30, volume: 1, fade_in: 0, fade_out: 0 },
+        { id: "b1", bgm_id: "bgm-0009", name: null, source_duration: null, start: 0, end: 7.8, source_in: 0, source_out: 30, volume: 1, fade_in: 0, fade_out: 0 },
       ],
       issues: [
         {
@@ -381,15 +381,25 @@ describe("EditTimelineView", () => {
     });
     const read = vi.spyOn(API, "getEditTimeline").mockResolvedValue(INITIAL_CUT);
 
+    const media: EditTimelinePreviewMedia = {
+      timeline_id: INITIAL_CUT.timeline.id, revision: 3, narration: "with_narration",
+      schedule: {
+        duration_us: 7800000, clips: [], bgm: [], narrations: [],
+        subtitles: [{ clip_id: "c1", start_us: 0, duration_us: 1000000, text: "原来的字幕", sentence: 0 }],
+      },
+    };
+    const preview = vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue(media);
     renderView();
-    await screen.findByTestId("edit-clip-c3");
+    expect(await screen.findByTestId("edit-player-subtitle")).toHaveTextContent("原来的字幕");
 
+    preview.mockResolvedValue({ ...media, revision: 4 });
     read.mockRejectedValue(new Error("probe failed"));
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 1 } }));
 
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     await act(async () => {});
     expect(screen.getByTestId("edit-clip-c3")).toBeInTheDocument();
+    expect(screen.getByTestId("edit-player-subtitle")).toHaveTextContent("原来的字幕");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -529,7 +539,7 @@ describe("EditTimelineView", () => {
         INITIAL_CUT.clips[2],
       ],
       bgm: [
-        { id: "b1", bgm_id: "bgm-0001", name: "雨夜", start: 0, end: 7.8, source_in: 0, source_out: 30, volume: 0.25, fade_in: 1, fade_out: 1 },
+        { id: "b1", bgm_id: "bgm-0001", name: "雨夜", source_duration: 30, start: 0, end: 7.8, source_in: 0, source_out: 30, volume: 0.25, fade_in: 1, fade_out: 1 },
       ],
     };
     const media: EditTimelinePreviewMedia = {
