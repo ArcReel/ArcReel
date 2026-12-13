@@ -3,6 +3,7 @@ import type { SummaryFormat, ToolInput } from "./work-label-types";
 
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;
 
+const episode: Summarize = (i, f) => f.episode(i.episode_id);
 const videoTargets: Summarize = (i, f) => f.items(f.record(i.target).ids) || f.script(i.script);
 const generation: Summarize = (i, f) =>
   f.join(
@@ -16,7 +17,7 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   list_projects: () => "",
   create_project: (i, f) => f.text(i.title) || f.text(i.name),
   upload_source: (i, f) => f.text(i.filename),
-  edit_source_text: (i, f) => f.episode(i.episode_id),
+  edit_source_text: episode,
   get_model_capabilities: (i, f) => f.enumLabel("media_type", i.media_type),
   get_prompt_preview: (i, f) => f.item(i.target_id) || f.script(i.script),
   get_generation_batch: () => "",
@@ -77,7 +78,9 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   retry_project_migration: () => "",
   patch_episode_script: (i, f) => f.join(f.script(i.script), f.count("tool_summary_operations", i.operations)),
   plan_episodes: () => "",
-  get_episode_source: (i, f) => f.episode(i.episode_id),
+  get_episode_source: episode,
+  write_script: episode,
+  redo_script: episode,
   manage_episode: (i, f) => f.join(f.enumLabel("episode_action", i.action), f.episode(i.episode_id), f.quote(i.title)),
   delete_project_file: (i, f) => f.path(i.path),
   list_trash_records: () => "",

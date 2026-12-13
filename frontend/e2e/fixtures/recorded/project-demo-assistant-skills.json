@@ -54,7 +54,7 @@
       },
       {
         "name": "video-workflow",
-        "description": "编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情演绎、旁白/解说、广告）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。",
+        "description": "编排 ArcReel 视频项目的端到端制作工作流（覆盖剧情、旁白、广告）。当用户要求新建或继续项目、推进下一步、查看进度、拆集或走完制作流程时使用；仅执行单项资产、分镜或剪辑操作时直接用对应专项 skill。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.agents/skills/video-workflow/SKILL.md",
         "icon": "clapperboard"
