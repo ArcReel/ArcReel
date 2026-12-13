@@ -199,11 +199,20 @@ If generation fails, expand the error and task details. When a finished video ca
 
 ### 7.1 Edit and render the final cut {#compose-final-video}
 
-Switch to **Edit** at the top of the episode page. Ask the Agent for a cut or create a timeline from the script. Initial assembly uses the measured duration of each selected video. For shots without video, the storyboard image takes the duration in the script. If no duration is set, ArcReel estimates it from speech and reading speed. If there is too little information, enter a positive whole number of seconds for the indicated shot in the script.
+Switch to the **Edit** stage at the top of the workbench. An episode can have several edit timelines, each an independent cut. Switch between them with the drop-down in the stage header, or click **+** to create one from the current script without changing the existing cuts. You can also ask the Agent for a cut. Initial assembly uses the measured duration of each selected video. For shots without video, the storyboard image takes the duration in the script. If no duration is set, ArcReel estimates it from speech and reading speed. If there is too little information, enter a positive whole number of seconds for the indicated shot in the script.
 
-The timeline keeps clip order, durations, and source in and out points. Reordering the storyboard leaves the cut intact. New shots appear only in the media library. A deleted shot leaves a gap in place. If a replacement video is too short, the issue list shows how many seconds each affected clip lacks. Select a longer version or ask the Agent to adjust the in and out points.
+The timeline keeps clip order, durations, and source in and out points. Reordering the storyboard leaves the cut intact. New shots appear only in the media bin. A deleted shot leaves a gap in place. If a replacement video is too short, the issue list shows how many seconds each affected clip lacks. Select a longer version or adjust the in and out points. Clips from older versions whose original duration is unknown appear as dashed blocks. Select one and set its in and out points in the inspector to restore it.
 
-Select a video clip, adjust the **original audio** slider on the right, and click **Save**. If the Agent saves the same timeline first, the page keeps your draft and shows the latest revision number and volume. Check the changes, click **Reviewed, keep draft**, then click **Save**. To use the latest volume instead, click **Discard changes**.
+Below the stage are four tracks for video, narration, subtitles, and music. Edit them directly:
+
+- Click a shot in the media bin on the left to insert it after the selected clip, or at the end when nothing is selected.
+- Drag a clip to reorder it, or drag its edges to change the in and out points. Dragging only previews the change locally and saves once when you release. Press Esc to cancel without saving.
+- Move the playhead into a clip and press S, or click **Split** in the inspector. Press Delete to remove the selected item.
+- Set the original audio volume, hold duration, and transition to the next clip in the inspector on the right.
+
+Click a subtitle line on the subtitle track to rewrite the text shown in this cut. The change is saved only in the current edit timeline. The script dialogue stays the same and no voiceover is generated again. Click **Restore original** to undo it. Subtitle style applies to the whole video and cannot be set per line. The final cut, animatic, and Jianying draft use the rewritten text. Earlier revisions still show the original line.
+
+If another window or the Agent saves the same edit timeline first, your change is not submitted. The page keeps it as a draft and shows the latest revision number and change summary. Check it, then click **Redo on latest revision** or **Discard changes**. While a draft exists or a save is in progress, **Export** is unavailable and an open export panel closes, so an earlier revision is never exported or used to fill gaps. Changes to other cuts only add a dot to the cut drop-down.
 
 In **Edit**, select a timeline, save your changes, and click **Export**. Check the timeline name and revision before choosing a format.
 
@@ -219,7 +228,7 @@ Each combination of **Final cut** options is saved separately.
 - **Narration version**: available only to TTS voiceover projects, defaulting to **With narration**. A narration longer than its clip is mixed in at its full length; it is not shortened, later narrations are not shifted, and the issue list reports the overlap. Whatever runs past the end of the final cut is cut off.
 - **Burn in subtitles**: checked by default. Subtitles are drawn into the video frames and cannot be turned off during playback; the font is the bundled Source Han Sans. When subtitles contain characters this font lacks, the issue list names those characters.
 
-For background music, click the upload button next to the BGM track name in the edit view and upload MP3, WAV, or M4A audio (up to 100 MB). ArcReel measures the loudness once during upload and brings every BGM to the same loudness level; near-silent audio cannot be uploaded. BGM belongs to the whole project, so edit timelines in every episode can use it. After uploading, ask the Agent in the chat to place the BGM on the edit timeline; when the BGM is shorter than the timeline, the Agent places another section after it. Only one BGM plays at a time; any part past the end of the edit timeline is cut off with a 1-second fade-out at the cut. Both the final cut and the Jianying draft mix in the BGM. Uploaded BGM cannot be deleted from the page yet.
+For background music, click the upload button next to **Music** in the media bin and upload MP3, WAV, or M4A audio (up to 100 MB). ArcReel measures the loudness once during upload and brings every BGM to the same loudness level; near-silent audio cannot be uploaded. BGM belongs to the whole project, so edit timelines in every episode can use it. Click a track in the media bin to place it at the playhead. Drag it on the music track to move it, or drag its edges to trim it. Adjust its start, in and out points, volume, and fades in the inspector, or delete the placement. You can also ask the Agent to place BGM; when the BGM is shorter than the timeline, the Agent places another section after it. Only one BGM plays at a time; any part past the end of the edit timeline is cut off with a 1-second fade-out at the cut. Both the final cut and the Jianying draft mix in the BGM. Uploaded BGM files cannot be deleted from the page yet.
 
 Before exporting, check the following items.
 
@@ -230,7 +239,7 @@ Before exporting, check the following items.
 - whether background music is needed;
 - whether adjacent clips need transitions.
 
-Transitions in the preview may differ from the exported video. When you select a clip with a transition, its details remind you to check the exported video for the final effect.
+In the inspector, choose **Dissolve**, **Fade through black**, or **Fade through white** between a clip and the next one. Other transitions from earlier versions are kept and exported but cannot be newly selected. The preview fades the picture out and in around the cut. Fade through black matches the export. Dissolve and fade through white pass through black in the preview, so check the exported video for the final effect.
 
 ### 7.2 Export a Jianying draft {#export-jianying-draft}
 
