@@ -7,7 +7,9 @@
 ``transition_to_next``），需要时在同一批里随后重新设置。旁白承载片段被删除时，旁白改挂到该
 视频单元剩下的第一个片段上；旁白落点把旁白改挂到同一视频单元的指定片段上。
 
-字幕改字只存为这条剪法的覆盖文字，按「镜头 + 原句」匹配，不改台词、不触发配音；``text`` 为 null 撤销覆盖。
+字幕改字只存为这条剪法的覆盖文字，按「片段 + 该镜头第几句」定位，不改台词、不触发配音；``text`` 为 null 撤销覆盖。
+省略 ``index`` 时原句须在该镜头里只出现一次，重复的句子必须指明第几句，不会一次改掉多句。分割出的后半段
+（同一镜头、紧接前段且入点等于前段出点）沿用前段的改字；删除片段时它的改字一并移除。
 
 BGM 片段按绝对起点摆放，与主轨的增删移动互不影响。整批应用后检查本批改动过的 BGM 片段：起点落在时间线内、
 淡入淡出容得下，且同一时刻只有一首。超出时间线末尾的部分不在这里拒绝，渲染时截断（见 :mod:`lib.edit_timeline.bgm`）。
@@ -165,8 +167,13 @@ class DeleteBgm(_Operation):
 
 class SetSubtitle(_Operation):
     op: Literal["set_subtitle"]
-    unit_id: str = Field(min_length=1, description="字幕所属的视频单元 ID")
-    source: str = Field(min_length=1, description="要改的那句字幕原文：该视频单元台词或旁白按句切分后的整句")
+    clip: str = Field(description="字幕所在的剪辑片段 ID（get_timeline(view=detail) 的 clips[].id）")
+    index: int | None = Field(
+        default=None,
+        ge=0,
+        description="该片段镜头的第几句字幕（clips[].subtitles[].index，从 0 起）；原句在镜头里重复时必填",
+    )
+    source: str = Field(min_length=1, description="这句字幕的原句（clips[].subtitles[].source），用于确认没有改错句")
     text: str | None = Field(
         description=f"显示文字，1–{SUBTITLE_TEXT_MAX_LENGTH} 字；null 撤销覆盖、恢复原句。只改字幕，不改台词、不重新配音"
     )
@@ -217,8 +224,8 @@ class _Batch:
     ) -> None:
         self.clips: list[EditClip] = list(content.clips)
         self.bgm: list[BgmClip] = list(content.bgm)
-        self.subtitles: dict[tuple[str, str], SubtitleOverride] = {
-            (item.unit_id, item.source): item for item in content.subtitle_overrides
+        self.subtitles: dict[tuple[str, int], SubtitleOverride] = {
+            (item.clip, item.index): item for item in content.subtitle_overrides
         }
         self.next_clip_number = next_clip_number
         self.next_bgm_number = next_bgm_number
@@ -374,35 +381,60 @@ class _Batch:
                 self._set_subtitle(index, operation)
 
     def _set_subtitle(self, index: int, operation: SetSubtitle) -> None:
-        unit = self.sources.unit(operation.unit_id)
-        if unit is None:
-            raise _invalid(
-                index,
-                f"视频单元 {operation.unit_id} 不在本集脚本里",
-                field="unit_id",
-                allowed="本集脚本中的视频单元 ID",
+        clip = self.clips[self._position(index, operation.clip)]
+        unit = self.sources.unit(clip.unit_id)
+        sentences = unit.subtitle_sentences if unit is not None else ()
+        listing = " / ".join(f"{at}: {sentence}" for at, sentence in enumerate(sentences)) or "（该镜头没有字幕）"
+        if operation.index is None:
+            matches = [at for at, sentence in enumerate(sentences) if sentence == operation.source]
+            if len(matches) > 1:
+                raise _invalid(
+                    index,
+                    f"「{operation.source}」在片段 {clip.id} 的镜头里出现 {len(matches)} 次，用 index 指明改第几句",
+                    clip_id=clip.id,
+                    field="index",
+                    allowed=listing,
+                )
+            at = matches[0] if matches else None
+        else:
+            at = (
+                operation.index
+                if operation.index < len(sentences) and sentences[operation.index] == operation.source
+                else None
             )
-        if operation.source not in unit.subtitle_sentences:
-            sentences = " / ".join(unit.subtitle_sentences) or "（该镜头没有字幕）"
+        if at is None:
             raise _invalid(
                 index,
-                f"「{operation.source}」不是视频单元 {unit.unit_id} 当前的字幕原句",
+                f"「{operation.source}」不是片段 {clip.id}（视频单元 {clip.unit_id}）当前的字幕原句"
+                + ("" if operation.index is None else f"第 {operation.index} 句"),
+                clip_id=clip.id,
                 field="source",
-                allowed=sentences,
+                allowed=listing,
             )
-        key = (unit.unit_id, operation.source)
         text = None if operation.text is None else operation.text.strip()
         if text is None or text == operation.source:
-            self.subtitles.pop(key, None)
+            self.subtitles.pop((clip.id, at), None)
             return
         if not text or len(text) > SUBTITLE_TEXT_MAX_LENGTH:
             raise _invalid(
                 index,
                 f"字幕文字须为 1–{SUBTITLE_TEXT_MAX_LENGTH} 字",
+                clip_id=clip.id,
                 field="text",
                 allowed=f"1–{SUBTITLE_TEXT_MAX_LENGTH} 字，或 null 撤销",
             )
-        self.subtitles[key] = SubtitleOverride(unit_id=unit.unit_id, source=operation.source, text=text)
+        self.subtitles[(clip.id, at)] = SubtitleOverride(clip=clip.id, index=at, source=operation.source, text=text)
+
+    def _inherit_split_subtitles(self, position: int) -> None:
+        """分割出的后半段（同一镜头、紧接前段、入点等于前段出点）沿用前段的改字。"""
+        if position == 0:
+            return
+        before, clip = self.clips[position - 1], self.clips[position]
+        if before.unit_id != clip.unit_id or not before.trim or not clip.trim or clip.trim.in_us != before.trim.out_us:
+            return
+        for (owner, at), item in list(self.subtitles.items()):
+            if owner == before.id:
+                self.subtitles[(clip.id, at)] = item.model_copy(update={"clip": clip.id})
 
     def _insert(self, index: int, operation: InsertClip) -> None:
         unit = self.sources.unit(operation.unit_id)
@@ -431,6 +463,7 @@ class _Batch:
         position = self._insertion_point(index, operation.after)
         self.clips.insert(position, self._touch(index, clip))
         self.next_clip_number += 1
+        self._inherit_split_subtitles(position)
         self._require_next(index, position, clip.transition_to_next)
         self._reset_broken_cuts(index, before)
 
@@ -664,11 +697,13 @@ def apply_operations(
             deleted.add(operation.clip)
     batch.check_transition_windows()
     batch.check_bgm()
+    # 片段删除后它的改字不再有显示的地方，一并移除
+    remaining = {clip.id for clip in batch.clips}
     return AppliedBatch(
         content=EditTimelineContent(
             clips=tuple(batch.clips),
             bgm=tuple(sorted(batch.bgm, key=_bgm_order)),
-            subtitle_overrides=tuple(batch.subtitles[key] for key in sorted(batch.subtitles)),
+            subtitle_overrides=tuple(batch.subtitles[key] for key in sorted(batch.subtitles) if key[0] in remaining),
         ),
         next_clip_number=batch.next_clip_number,
         next_bgm_number=batch.next_bgm_number,

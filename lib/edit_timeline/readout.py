@@ -117,11 +117,23 @@ class NarrationView(_View):
     end: float | None
 
 
+class SubtitleLineView(_View):
+    """片段镜头的一句字幕：``index`` 是镜头内第几句（从 0 起），``text`` 是这条剪法实际显示的文字。
+
+    逐条改字用片段 ID 加 ``index`` 定位，``source`` 作为原句核对；不需要按时间或切点推算。
+    """
+
+    index: int
+    source: str
+    text: str
+
+
 class ClipView(_View):
     """剪辑片段的读取形态。
 
     缺片、换短或已删镜头仍保留原区间，旧稿无法还原的区间标为 range_unknown。
     ``source_duration`` 是 current 视频的全长，没有可用视频或时长探测不出时为 None。
+    ``subtitles`` 列出该镜头的全部字幕原句及本片段的显示文字；跟随旁白时只在承载旁白的片段上显示。
     """
 
     id: str
@@ -139,6 +151,7 @@ class ClipView(_View):
     narration: NarrationView | None
     reason: str | None
     transition_to_next: TransitionView | None
+    subtitles: tuple[SubtitleLineView, ...] = ()
 
 
 class BgmView(_View):
@@ -165,8 +178,10 @@ class TimelineIdentity(_View):
 
 
 class SubtitleOverrideView(_View):
-    """字幕逐条改字；``active`` 为 False 表示台词已改，原句不再出现，覆盖不再生效。"""
+    """字幕逐条改字；``active`` 为 False 表示台词已改，该位置不再是这句原句，覆盖不再生效。"""
 
+    clip: str
+    index: int
     unit_id: str
     source: str
     text: str
@@ -184,7 +199,7 @@ class EditTimelineReadout(_View):
     issues: tuple[TimelineIssue, ...]
 
 
-def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int) -> ClipView:
+def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int, content: EditTimelineContent) -> ClipView:
     unit = sources.unit(clip.unit_id)
     media = sources.media.get(clip.unit_id)
     status: ClipStatus = "ready"
@@ -243,6 +258,10 @@ def _clip_view(clip: EditClip, sources: EpisodeSources, start_us: int) -> ClipVi
             )
             if clip.transition_to_next is not None
             else None
+        ),
+        subtitles=tuple(
+            SubtitleLineView(index=at, source=sentence, text=content.subtitle_text(clip.id, at, sentence))
+            for at, sentence in enumerate(unit.subtitle_sentences if unit is not None else ())
         ),
     )
 
@@ -384,7 +403,8 @@ def project_readout(
     document: EditTimelineDocument, revision: TimelineRevision, sources: EpisodeSources
 ) -> EditTimelineReadout:
     placed = list(revision.content.slots())
-    clips = [_clip_view(item.clip, sources, item.start_us) for item in placed]
+    clips = [_clip_view(item.clip, sources, item.start_us, revision.content) for item in placed]
+    units = {clip.id: clip.unit_id for clip in revision.content.clips}
     cursor_us = placed[-1].start_us + placed[-1].duration_us if placed else 0
     placements = {placed.clip_id: placed for placed in place_bgm(revision.content.bgm, cursor_us)}
     bgm = tuple(
@@ -412,10 +432,14 @@ def project_readout(
         bgm=bgm,
         subtitle_overrides=tuple(
             SubtitleOverrideView(
-                unit_id=item.unit_id,
+                clip=item.clip,
+                index=item.index,
+                unit_id=units.get(item.clip, ""),
                 source=item.source,
                 text=item.text,
-                active=(unit := sources.unit(item.unit_id)) is not None and item.source in unit.subtitle_sentences,
+                active=(unit := sources.unit(units.get(item.clip, ""))) is not None
+                and item.index < len(unit.subtitle_sentences)
+                and unit.subtitle_sentences[item.index] == item.source,
             )
             for item in revision.content.subtitle_overrides
         ),

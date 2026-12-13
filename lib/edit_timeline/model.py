@@ -157,12 +157,15 @@ SUBTITLE_TEXT_MAX_LENGTH = 200
 
 
 class SubtitleOverride(_Frozen):
-    """字幕逐条改字：只替换这条剪法里该镜头一句字幕的显示文字，不改台词，也不触发配音。
+    """字幕逐条改字：只替换这条剪法里一个片段上一句字幕的显示文字，不改台词，也不触发配音。
 
-    按「镜头 + 原句」匹配；台词改动后原句不再出现，覆盖随之不再生效。
+    按「片段 ID + 该片段镜头的第几句」定位，与片段排在哪、切点在哪无关；同一镜头里重复的句子、
+    同一镜头在多个片段里的复用各自独立。``source`` 记下改字时的原句：台词改动后该位置不再是这句，
+    覆盖随之不再生效，不会套到别的句子上。
     """
 
-    unit_id: str = Field(min_length=1)
+    clip: str = Field(pattern=CLIP_ID_PATTERN)
+    index: int = Field(ge=0)
     source: str = Field(min_length=1)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SUBTITLE_TEXT_MAX_LENGTH)]
 
@@ -200,15 +203,19 @@ class EditTimelineContent(_Frozen):
         bgm_ids = [clip.id for clip in self.bgm]
         if len(set(bgm_ids)) != len(bgm_ids):
             raise ValueError("bgm clip ids must be unique")
-        keys = [(item.unit_id, item.source) for item in self.subtitle_overrides]
+        keys = [(item.clip, item.index) for item in self.subtitle_overrides]
         if len(set(keys)) != len(keys):
-            raise ValueError("subtitle overrides must be unique per unit and source sentence")
+            raise ValueError("subtitle overrides must be unique per clip and sentence index")
         return self
 
-    def subtitle_text(self, unit_id: str, source: str) -> str:
-        """这条剪法里该镜头一句字幕实际显示的文字。"""
+    def subtitle_text(self, clip_id: str, index: int, source: str) -> str:
+        """片段上第 index 句字幕实际显示的文字；该位置已不是改字时的原句时显示原句。"""
         return next(
-            (item.text for item in self.subtitle_overrides if item.unit_id == unit_id and item.source == source),
+            (
+                item.text
+                for item in self.subtitle_overrides
+                if item.clip == clip_id and item.index == index and item.source == source
+            ),
             source,
         )
 
