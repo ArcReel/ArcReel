@@ -35,11 +35,11 @@ export function quotedCostText(item: GenerationEstimate["skipped"][number]) {
 }
 
 /** 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底。 */
-export function skipReasonText(reason: string): string {
+export function skipReasonText(reason: string, fallback = "workflow:problem_fallback_unknown"): string {
   const key = SKIP_REASON_KEYS[reason];
   return key
     ? i18n.t(key)
-    : i18n.t(`workflow:problem_${reason}`, { defaultValue: i18n.t("workflow:problem_fallback_unknown") });
+    : i18n.t(`workflow:problem_${reason}`, { defaultValue: i18n.t(fallback) });
 }
 
 /** 逐目标回执：只有带真实任务号的 submitted / existing 才算任务，冲突与无任务号的项不算本次新建。 */

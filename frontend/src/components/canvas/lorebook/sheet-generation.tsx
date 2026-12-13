@@ -5,12 +5,12 @@ import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { SKIP_REASON_KEYS, useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { AssetSheetStatusRow, GenerationEstimateRequest, GenerationMember, GenerationTarget } from "@/types";
 import { errMsg } from "@/utils/async";
-import { memberReceiptText } from "@/components/shared/generation/generation-text";
+import { memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { rejectIfAssetBusy } from "./assetBusyGuard";
 import { useTrackWrite } from "./useAssetWrites";
@@ -42,10 +42,7 @@ export function sheetPrice(rows: GenerationTarget[]) {
 }
 
 export function sheetReason(reason: string) {
-  const key = SKIP_REASON_KEYS[reason];
-  return key ? i18n.t(key) : i18n.t(`workflow:problem_${reason}`, {
-    defaultValue: i18n.t("assets:sheet_batch_skip.unavailable"),
-  });
+  return skipReasonText(reason, "assets:sheet_batch_skip.unavailable");
 }
 
 export function receiptText(member: GenerationMember) {
