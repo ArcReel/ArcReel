@@ -26,6 +26,7 @@ from lib.backends.ark_shared import (
 )
 from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
+    classify_video_download_errors,
     download_video,
     poll_with_retry,
     read_video_image_slots,
@@ -41,7 +42,7 @@ from lib.backends.external_image_inputs import (
     UrlImageInputMixin,
     external_image_url_session,
 )
-from lib.backends.http_status_errors import ProviderRejectedError, raise_for_status_redacted
+from lib.backends.http_status_errors import ArtifactDownloadError, ProviderRejectedError, raise_for_status_redacted
 from lib.backends.provider_assets import (
     REFERENCE_IMAGE_ROLE,
     InferenceCredentialRef,
@@ -347,7 +348,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         """
         try:
             return await self._poll_until_done(job_id, request)
-        except ProviderInputImageRejectedError:
+        except ProviderInputImageRejectedError, ArtifactDownloadError:
             raise
         except Exception as exc:
             if _is_ark_not_found(exc):
@@ -550,7 +551,8 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             )
 
         video_url = result["content"]["video_url"]
-        await self._download_video_with_retry(video_url, request.output_path)
+        with classify_video_download_errors():
+            await self._download_video_with_retry(video_url, request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,

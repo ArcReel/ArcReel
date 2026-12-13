@@ -27,6 +27,7 @@ from lib.backends.backend_runtime import (
     ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
     ProviderJobIdPersistenceMixin,
     ReferenceImageData,
+    classify_video_download_errors,
     faststart_video_artifact,
     is_retryable_http_status,
     poll_with_retry,
@@ -370,12 +371,13 @@ class GeminiVideoBackend(
             )
             return
         deadline = time.monotonic() + ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
-        await with_artifact_retry(
-            lambda: run_sync_transaction(self._download_video, video_ref, output_path, deadline=deadline),
-            label="Gemini",
-            retry_if=_should_retry_gemini_download,
-            max_wait=ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
-        )
+        with classify_video_download_errors():
+            await with_artifact_retry(
+                lambda: run_sync_transaction(self._download_video, video_ref, output_path, deadline=deadline),
+                label="Gemini",
+                retry_if=_should_retry_gemini_download,
+                max_wait=ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
+            )
 
     def _download_video(self, video_ref, output_path: Path, *, deadline: float) -> None:
         """下载视频到本地文件 — 提取自 GeminiClient。

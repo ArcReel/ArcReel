@@ -6,7 +6,7 @@ from pathlib import Path
 from types import EllipsisType
 from typing import ClassVar
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.aspect_size import VIDEO_TIER_SHORT_EDGE, parse_aspect_ratio, resolution_to_short_edge
@@ -22,6 +22,7 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
+    classify_video_download_errors,
     faststart_video_artifact,
     poll_with_retry,
     read_video_images,
@@ -297,7 +298,9 @@ class OpenAIVideoBackend(
     async def _download_and_build_result(
         self, client: AsyncOpenAI, final, request: VideoGenerationRequest, kwargs: dict
     ) -> VideoGenerationResult:
-        content = await self._download_content_with_retry(client, final.id)
+        # 兼容网关的 /content 可能暂回 400。保持单次 GET 失败即停，允许手动续取原任务。
+        with classify_video_download_errors(BadRequestError):
+            content = await self._download_content_with_retry(client, final.id)
 
         def _write():
             request.output_path.parent.mkdir(parents=True, exist_ok=True)

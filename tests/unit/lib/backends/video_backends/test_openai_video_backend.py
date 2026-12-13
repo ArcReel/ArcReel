@@ -12,6 +12,7 @@ from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
     VideoGenerationRequest,
 )
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
@@ -175,22 +176,23 @@ class TestDownloadRetriesAndCancellation:
         assert create.call_count == 1
         assert content.call_count == 3
 
-    async def test_content_download_401_fails_immediately(self, tmp_path: Path):
-        output_path = tmp_path / "output.mp4"
+    @pytest.mark.parametrize(
+        ("status", "attempts", "error"),
+        [(503, 10, ArtifactDownloadError), (400, 1, ArtifactDownloadError), (401, 1, AuthenticationError)],
+    )
+    async def test_completed_video_download_failure(
+        self, tmp_path: Path, status: int, attempts: int, error: type[Exception]
+    ):
+        request = VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4", duration_seconds=8)
         with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            router.get(f"{_BASE}/videos/vid_123").respond(200, json=_video_json("vid_123", "completed", seconds="8"))
-            content = router.get(f"{_BASE}/videos/vid_123/content").respond(
-                401, json={"error": {"message": "Invalid API key"}}
-            )
+            create, _, content = _wire_completed(router)
+            content.respond(status, text="unavailable")
+            with pytest.raises(error):
+                await _backend().generate(request)
 
-            with pytest.raises(AuthenticationError):
-                await _backend().generate(
-                    VideoGenerationRequest(prompt="test", output_path=output_path, duration_seconds=8)
-                )
-
-        assert content.call_count == 1
-        assert not output_path.exists()
+        assert create.call_count == 1
+        assert content.call_count == attempts
+        assert not request.output_path.exists()
 
     async def test_download_write_settles_through_cancellation(self, tmp_path: Path):
         gate = WriteGate()
