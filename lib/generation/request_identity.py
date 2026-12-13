@@ -23,7 +23,7 @@ from lib.artifacts.visual_artifact_provenance import (
     visual_file_digest,
 )
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, split_derivative_artifact_id
-from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_types import ASSET_SPECS, normalize_asset_bucket
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.script.script_editor import resolve_items
@@ -129,7 +129,7 @@ def video_request_components(
     path: Path, project: dict, item: dict, kind: str, resource_id: str
 ) -> VideoBasisComponents:
     """按读取的原稿比较计划时长、音色和完整引用，供应商的档位和裁剪只影响实发请求。"""
-    speakers = tuple(project.get("characters") or {})
+    speakers = tuple(normalize_asset_bucket(project.get("characters")))
     audio = character_voice_binding(project) == "reference_audio"
     shape = VideoExecutionShape(
         voice_style_speakers=() if audio else speakers,
