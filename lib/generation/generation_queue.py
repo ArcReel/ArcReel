@@ -15,11 +15,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
+import portalocker
+
 from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
+from lib.db.repositories.task_repo import TaskCommitGuard, TaskNotCancellableError, TaskRepository
 from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
 from lib.generation.generation_admission import generation_admission_lock
 from lib.generation.generation_batch import (
@@ -650,6 +652,7 @@ class GenerationQueue:
         batch_id: str | None = None,
         batch_unit_id: str | None = None,
         batch_unit_ids: tuple[str, ...] = (),
+        commit_guard: TaskCommitGuard | None = None,
     ) -> dict[str, Any]:
         await self.assert_project_migration_ok(project_name)
 
@@ -770,6 +773,7 @@ class GenerationQueue:
                     batch_id=batch_id,
                     batch_unit_id=batch_unit_id,
                     batch_unit_ids=batch_unit_ids,
+                    commit_guard=commit_guard,
                     new_task_guard=guard,
                     dedupe_guard=_guard_deduped,
                 )
@@ -791,6 +795,17 @@ class GenerationQueue:
             async with asset_admission_locks(project_name, asset):
                 await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
                 result = await _enqueue()
+        elif commit_guard is not None and task_type in {"video", "reference_video"} and script_file:
+            while True:
+                try:
+                    async with generation_admission_lock(
+                        project_name=project_name, script_file=script_file, resource_id=resource_id
+                    ):
+                        result = await _enqueue()
+                    break
+                except portalocker.AlreadyLocked:
+                    # 文件写入方也可能需要业务库或镜头锁。退出会话回滚、释放镜头锁后再重试。
+                    await asyncio.sleep(0.05)
         elif task_type in {"tts", "video", "reference_video", "storyboard", "image_edit"} and script_file:
             async with generation_admission_lock(
                 project_name=project_name,

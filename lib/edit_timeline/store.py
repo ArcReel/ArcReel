@@ -150,15 +150,15 @@ class EditTimelineStore:
             yield
 
     @contextmanager
-    def _timeline_lock(self, timeline_id: str) -> Generator[None]:
+    def _timeline_lock(self, timeline_id: str, *, blocking: bool = True) -> Generator[None]:
         if not is_timeline_id(timeline_id):
             raise EditTimelineError("timeline_not_found", "剪辑时间线不存在", timeline_id=timeline_id)
-        with self._projects.file_lock(self._root / timeline_id):
+        with self._projects.file_lock(self._root / timeline_id, blocking=blocking):
             yield
 
     @contextmanager
-    def locked_timeline(self, timeline_id: str) -> Generator[EditTimelineDocument]:
-        with self._timeline_lock(timeline_id):
+    def locked_timeline(self, timeline_id: str, *, blocking: bool = True) -> Generator[EditTimelineDocument]:
+        with self._timeline_lock(timeline_id, blocking=blocking):
             yield self.find(timeline_id)
 
     @contextmanager

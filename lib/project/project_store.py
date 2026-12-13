@@ -570,7 +570,7 @@ class ProjectStore(AgentProfileSync):
                 handle.close()
 
     @contextmanager
-    def file_lock(self, path: Path):
+    def file_lock(self, path: Path, *, blocking: bool = True):
         """通过隐藏 lock file 获取任意文件的排他锁，公开供跨模块共享同一把互斥。
 
         lock 文件命名为 `.{basename}.lock`（以 `.` 开头），位于该文件所在目录，
@@ -581,6 +581,14 @@ class ProjectStore(AgentProfileSync):
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = path.parent / f".{path.name}.lock"
+        if not blocking:
+            with lock_path.open("a+b") as handle:
+                portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                try:
+                    yield
+                finally:
+                    portalocker.unlock(handle)
+            return
         lock_path.touch(exist_ok=True)
         with portalocker.Lock(lock_path, flags=portalocker.LOCK_EX):
             yield

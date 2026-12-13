@@ -3,6 +3,7 @@
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection
+from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -21,9 +22,12 @@ from lib.db.repositories.base import BaseRepository, rowcount
 from lib.episode.episode_ids import parse_episode_resource_id
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
+from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
 
 logger = logging.getLogger(__name__)
+
+type TaskCommitGuard = Callable[[str], AbstractContextManager[None]]
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
 ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
@@ -208,6 +212,7 @@ class TaskRepository(BaseRepository):
         batch_id: str | None = None,
         batch_unit_id: str | None = None,
         batch_unit_ids: tuple[str, ...] = (),
+        commit_guard: TaskCommitGuard | None = None,
         new_task_guard: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
         dedupe_guard: Callable[[dict[str, Any], str], None] | None = None,
     ) -> dict[str, Any]:
@@ -299,7 +304,17 @@ class TaskRepository(BaseRepository):
             )
             await self.session.flush()
 
-        await self.session.commit()
+        if commit_guard is None:
+            await self.session.commit()
+        else:
+            # 任务和成员都已 flush。工作线程内核验并持锁至提交完成，事件循环只执行本事务的 commit。
+            bridge = EventLoopBridge.capture()
+
+            def guarded_commit() -> None:
+                with commit_guard(resource_id):
+                    bridge.run(self.session.commit())
+
+            await run_sync_transaction(guarded_commit)
 
         return {
             "task_id": task_id,
