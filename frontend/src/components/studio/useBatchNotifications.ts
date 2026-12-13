@@ -44,7 +44,7 @@ export function useBatchNotifications(
     // 同一任务可能同时出现在 SSE 和刷新快照中。读取失败或仍在提交时保留待查项。
     const observed = new Map<string, "handled" | "unmatched">();
     // 终态或快照可能早于刷新后的 grid_ready，读批次期间仍可补入原始事件。
-    const pending = new Map<string, ProjectChange[]>();
+    const pending = new Map<string, { changes?: ProjectChange[] }>();
     const retry = new Set<string>();
     let running = false;
 
@@ -94,10 +94,10 @@ export function useBatchNotifications(
       const state = useProjectsStore.getState();
       if (!state.currentProjectData || state.currentProjectName !== projectName) return;
       running = true;
-      const ids = [...pending.keys()].slice(0, 200);
+      const queried = new Map([...pending].slice(0, 200));
       let batches: BatchProgress[];
       try {
-        batches = await API.batchesForTasks(projectName, ids, signal);
+        batches = await API.batchesForTasks(projectName, [...queried.keys()], signal);
       } catch {
         // 与现有任务轮询共用重试时机。
         return;
@@ -109,8 +109,8 @@ export function useBatchNotifications(
       if (document.hidden || current.currentProjectName !== projectName || !current.currentProjectData) {
         return;
       }
+      for (const id of queried.keys()) retry.delete(id);
       const grids: FocusTarget[] = [];
-      const queried = new Set(ids);
       for (const batch of batches) {
         for (const m of batch.members) {
           if (!queried.has(m.task.task_id)) continue;
@@ -132,23 +132,28 @@ export function useBatchNotifications(
         }
         announce(batch, current.currentProjectData);
       }
-      for (const id of ids) {
+      for (const [id, entry] of queried) {
+        // 查询开始后收到的新回执可能属于另一批，留给下一次查询。
+        if (pending.get(id) !== entry) continue;
         if (!observed.has(id)) observed.set(id, "unmatched");
-        markUnmatched(id, pending.get(id));
+        markUnmatched(id, entry.changes);
         pending.delete(id);
       }
       if (grids.length) mark(grids.map((target) => ({ target, entity_type: "grid", action: "grid_ready" })));
       if (pending.size) void flush();
     }
 
+    const recheck = (id: string) => {
+      pending.set(id, { changes: pending.get(id)?.changes });
+    };
     const observe = (id: string) => {
-      if (!retry.delete(id) && observed.has(id)) return;
-      if (!pending.has(id)) pending.set(id, []);
+      if (!pending.has(id) && (!observed.has(id) || retry.has(id))) recheck(id);
     };
     enqueue.current = (ids, gridReady) => {
       for (const id of ids) {
         observe(id);
-        if (gridReady && pending.has(id)) pending.set(id, gridReady);
+        const entry = pending.get(id);
+        if (gridReady && entry) entry.changes = gridReady;
         else markUnmatched(id, gridReady);
       }
       void flush();
@@ -161,11 +166,11 @@ export function useBatchNotifications(
     const unsubscribe = useTasksStore.subscribe((next, prev) => {
       if (next.refreshScope?.projectName !== projectName || next.refreshScope !== prev.refreshScope) return;
       const before = pending.size;
-      if (next.terminalSubmissions !== prev.terminalSubmissions) next.terminalSubmissions.forEach(observe);
-      // 取消响应、按 ID 补读也能结束任务，不能只等最近页更新。
+      if (next.terminalSubmissions !== prev.terminalSubmissions) next.terminalSubmissions.forEach(recheck);
+      // 复用回执仍为运行中时，任务退出活动表才确认结束，此时早先的批次查询可能已过期。
       if (next.rowsById !== prev.rowsById) {
         for (const id of prev.activeTaskIds) {
-          if (!next.activeTaskIds.has(id) && prev.rowsById.get(id)?.project_name === projectName) observe(id);
+          if (!next.activeTaskIds.has(id) && prev.rowsById.get(id)?.project_name === projectName) recheck(id);
         }
       }
       const snapshot = next.connected && next.recentTaskIds !== prev.recentTaskIds;
