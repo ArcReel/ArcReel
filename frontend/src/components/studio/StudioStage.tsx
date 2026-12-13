@@ -1,25 +1,28 @@
-import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { cn } from "cn";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
-import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
-import { listEpisodeItems } from "@/utils/episode-item";
 import { useStudio, useStudioProject } from "./studio-context";
-import { buildStudioPath, type StudioStage } from "./studio-location";
-import { useStudioScrollMemory, useStudioStore } from "./studio-store";
+import type { StudioStage } from "./studio-location";
+import { useStudioStore } from "./studio-store";
 import { StudioFailureCanvas } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
+import { ScriptStatus, StageHeader } from "./StageHeader";
 import { WholeBook } from "./script/EpisodeSourceView";
 import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
+import { useEpisodeScript } from "./shots/episode-shots";
+import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
+import { ShotsStage } from "./shots/ShotsStage";
 
 /**
  * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
  *
  * 挂载位（下游票替换对应组件即可，壳层、列宽与导航不变）：
  * - STAGE_MOUNTS[stage].stage      舞台（脚本 C2/C5、资产 D3、分镜 D4/D5、剪辑 E3）
- * - STAGE_MOUNTS[stage].inspector  检查器内容。资产详情与网格一起挂载，展开或收起 Agent 时保留编辑草稿。
+ * - STAGE_MOUNTS[stage].inspector  检查器内容，自行安排滚动区与底部固定区（InspectorScroll 为只需滚动的内容）。
+ *                                  资产详情与网格一起挂载；分镜草稿存在检查器之外，展开或收起 Agent 时保留。
+ * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
  * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
  * - ProjectSettingsMount           项目设置（G5）
@@ -27,15 +30,24 @@ import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
 interface StageMount {
   stage: () => ReactNode;
   inspector: () => ReactNode;
+  title?: () => ReactNode;
   bin?: () => ReactNode;
 }
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
-  script: { stage: () => <ScriptStage />, inspector: () => <ScriptInspector /> },
+  script: { stage: () => <ScriptStage />, inspector: () => <InspectorScroll><ScriptInspector /></InspectorScroll> },
   assets: { stage: () => <AssetStage />, inspector: () => null },
-  shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector /> },
-  edit: { stage: () => <EditStage />, inspector: () => <PendingNote name="studio_inspector" />, bin: () => <EditBin /> },
+  shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
+  edit: {
+    stage: () => <EditStage />,
+    inspector: () => <InspectorScroll><PendingNote name="studio_inspector" /></InspectorScroll>,
+    bin: () => <EditBin />,
+  },
 };
+
+function InspectorScroll({ children }: { children: ReactNode }) {
+  return <div className="relative min-h-0 flex-1 overflow-y-auto p-3">{children}</div>;
+}
 
 export function StudioWorkArea() {
   const { t } = useTranslation("dashboard");
@@ -72,22 +84,22 @@ export function StudioWorkArea() {
               <main data-testid="studio-stage" className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
                 {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
               </main>
-              {inspectorVisible ? <Inspector>{mount.inspector()}</Inspector> : null}
+              {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
             </>
           )}
         </div>
       )}
-      {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay>{mount.inspector()}</InspectorOverlay> : null}
+      {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
     </div>
   );
 }
 
-function InspectorHeader({ closable }: { closable: boolean }) {
+function InspectorHeader({ closable, title }: { closable: boolean; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   return (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("studio_inspector")}</h2>
+      {title ?? <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("studio_inspector")}</h2>}
       {closable ? (
         <Button
           variant="ghost"
@@ -103,7 +115,7 @@ function InspectorHeader({ closable }: { closable: boolean }) {
   );
 }
 
-function Inspector({ children }: { children: ReactNode }) {
+function Inspector({ children, title }: { children: ReactNode; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
   return (
@@ -112,14 +124,14 @@ function Inspector({ children }: { children: ReactNode }) {
       data-testid="studio-inspector"
       className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"
     >
-      <InspectorHeader closable={layout.inspectorDocked} />
-      <div className="min-h-0 flex-1 relative overflow-y-auto p-3">{children}</div>
+      <InspectorHeader closable={layout.inspectorDocked} title={title} />
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
   );
 }
 
 /** 视口 < 1180：检查器覆盖在舞台右侧，打开时不推开其他栏。 */
-function InspectorOverlay({ children }: { children: ReactNode }) {
+function InspectorOverlay({ children, title }: { children: ReactNode; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
   const open = useStudioStore((s) => s.inspectorDrawerOpen);
@@ -133,8 +145,8 @@ function InspectorOverlay({ children }: { children: ReactNode }) {
       style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
       className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-sticky flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
     >
-      <InspectorHeader closable />
-      <div className="min-h-0 flex-1 relative overflow-y-auto p-3">{children}</div>
+      <InspectorHeader closable title={title} />
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
   );
 }
@@ -142,16 +154,6 @@ function InspectorOverlay({ children }: { children: ReactNode }) {
 function PendingNote({ name }: { name: string }) {
   const { t } = useTranslation("dashboard");
   return <p className="text-sm text-muted-foreground">{t("studio_mount_pending", { name: t(name) })}</p>;
-}
-
-function StageHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
-      <div data-studio-mount="history" className="empty:hidden" />
-      {children}
-    </div>
-  );
 }
 
 function NoEpisodeStage() {
@@ -169,61 +171,9 @@ function NoEpisodeStage() {
   );
 }
 
-type EpisodeShots = { shots: ReturnType<typeof listEpisodeItems> } & (
-  | { status: "loading" | "missing" | "ready" }
-  | { status: "error"; retry: () => void }
-);
-
-/** 只读当前集投影，用户明确重试时才重新请求绑定的脚本。 */
-function useEpisodeShots(): EpisodeShots {
-  const { location } = useStudio();
-  const project = useStudioProject();
-  const episode = project?.episodes.find((entry) => entry.episode === location.episode);
-  const file = normalizeScriptFile(episode?.script_file);
-  const script = useProjectsStore((s) => (file ? s.currentScripts[file] : undefined));
-  const activeStatus = useProjectsStore(({ activeEpisodeScript: active }) => {
-    if (active.projectName !== location.project || active.episode !== location.episode) return null;
-    return active.scriptFile === null || active.scriptFile === file ? active.status : null;
-  });
-  const shots = useMemo(() => listEpisodeItems(script), [script]);
-  if (!project || (!project.status && episode && episode.script_status === undefined)) {
-    return { status: "loading", shots: [] };
-  }
-  // 无稿时，投影加载器会清空活动脚本，不会再发起脚本请求。
-  if (!episode || !file || !shouldLoadEpisodeScript(episode)) {
-    return { status: "missing", shots: [] };
-  }
-  if (activeStatus === "missing") return { status: "missing", shots: [] };
-  if (activeStatus === "error") {
-    return {
-      status: "error",
-      shots: [],
-      retry: () => void useProjectsStore.getState().loadEpisodeScript(location.project, episode.episode, file),
-    };
-  }
-  if (!script || script.episode !== location.episode) return { status: "loading", shots: [] };
-  return { status: "ready", shots };
-}
-
-function ScriptStatus(result: EpisodeShots) {
-  const { t } = useTranslation("dashboard");
-  const { status, shots } = result;
-  if (status === "error") {
-    return (
-      <div className="flex items-center gap-2">
-        <span role="alert" className="text-sm text-destructive">{t("studio_script_load_failed")}</span>
-        <Button variant="outline" size="sm" onClick={result.retry}>{t("common:retry")}</Button>
-      </div>
-    );
-  }
-  if (status === "loading") return <p className="text-sm text-muted-foreground">{t("studio_script_loading")}</p>;
-  if (status === "missing") return <p className="text-sm text-muted-foreground">{t("studio_script_missing")}</p>;
-  return <p className="text-sm text-muted-foreground tabular-nums">{t("studio_shots_count", { count: shots.length })}</p>;
-}
-
 function ScriptStage() {
   const { t } = useTranslation("dashboard");
-  const result = useEpisodeShots();
+  const result = useEpisodeScript();
   const { location } = useStudio();
   return (
     <>
@@ -231,70 +181,6 @@ function ScriptStage() {
         <ScriptStatus {...result} />
       </StageHeader>
       {location.episode !== null && <ScriptEditor key={JSON.stringify([location.project,location.episode])} episode={location.episode} status={result.status}/>}
-    </>
-  );
-}
-
-function ShotsStage() {
-  const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
-  const result = useEpisodeShots();
-  const { status, shots } = result;
-  const scrollKey = `shots.list:${location.episode}`;
-  const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? scrollKey : null);
-  const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
-  const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
-  const revealShot = useCallback((button: HTMLButtonElement | null) => {
-    const store = useStudioStore.getState();
-    if (!button || store.pendingShotHref !== buildStudioPath(location)) return;
-    // 返回时脚本可能仍在加载。新目标就绪后，旧位置不能再覆盖此次定位。
-    store.consumePendingScroll(scrollKey);
-    store.setPendingShotHref(null);
-    button.scrollIntoView({ block: "nearest" });
-  }, [location, scrollKey]);
-  return (
-    <>
-      <StageHeader title={t("studio_stage_shots")}>
-        <ScriptStatus {...result} />
-      </StageHeader>
-      {status === "missing" || status === "error" || (status === "ready" && !shots.length) ? (
-        <StudioFailureCanvas scriptOnly />
-      ) : null}
-      <div ref={scrollRef} data-testid="studio-shot-list" className="min-h-0 flex-1 relative overflow-y-auto p-3">
-        {status === "ready" ? (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
-            {shots.map((shot) => (
-              <li key={shot.id}>
-                <button
-                  ref={pendingShotHref && shot.id === selected ? revealShot : undefined}
-                  type="button"
-                  aria-pressed={shot.id === selected}
-                  onClick={() => go({ ...location, selection: { kind: "shot", shot_id: shot.id } })}
-                  className={cn(
-                    "surface-raised flex w-full flex-col gap-1 p-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    shot.id === selected && "ring-2 ring-primary",
-                  )}
-                >
-                  <span className="font-mono text-xs font-semibold">{shot.id}</span>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">{shot.excerpt}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-function ShotInspector() {
-  const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
-  if (location.selection?.kind !== "shot") return <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p>;
-  return (
-    <>
-      <p className="mb-2 font-mono text-sm font-semibold">{t("studio_shot_title", { id: location.selection.shot_id })}</p>
-      <PendingNote name="studio_inspector" />
     </>
   );
 }

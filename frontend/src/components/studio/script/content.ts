@@ -46,6 +46,13 @@ export function rows(script: EpisodeScript | undefined, kind: Kind): Shot[] {
   return (script as Partial<Record<Kind, Shot[]>> | undefined)?.[kind] ?? [];
 }
 
+/** 相对原稿实际改动的字段；改了又改回不算改动。 */
+export function changedFields(original: Shot, part: Shot): Shot {
+  return Object.fromEntries(
+    Object.entries(part).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key])),
+  );
+}
+
 export function identity(shot: Shot, kind: Kind) {
   return String(shot[shapes[kind].id]);
 }

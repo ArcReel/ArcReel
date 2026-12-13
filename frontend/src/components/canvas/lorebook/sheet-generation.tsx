@@ -10,6 +10,7 @@ import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { AssetSheetStatusRow, GenerationEstimateRequest, GenerationMember, GenerationTarget } from "@/types";
 import { errMsg } from "@/utils/async";
+import { memberReceiptText } from "@/components/shared/generation/generation-text";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { rejectIfAssetBusy } from "./assetBusyGuard";
 import { useTrackWrite } from "./useAssetWrites";
@@ -48,10 +49,7 @@ export function sheetReason(reason: string) {
 }
 
 export function receiptText(member: GenerationMember) {
-  if (member.receipt === "conflict") return i18n.t("workflow:problem_generation_active_task_conflict");
-  if (member.receipt === "existing" && member.task_id) return i18n.t("assets:sheet_existing");
-  if (member.receipt === "submitted" && member.task_id) return i18n.t("assets:sheet_queued");
-  return member.problem ? sheetReason(member.problem.code) : i18n.t("assets:sheet_not_submitted");
+  return memberReceiptText(member, sheetReason);
 }
 
 export function useSheetGeneration(project: string, id: string, force: boolean, enabled: boolean) {
