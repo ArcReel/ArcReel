@@ -19,7 +19,7 @@
       },
       {
         "name": "generate-assets",
-        "description": "为项目的角色、场景、道具、商品及角色衍生生成或整理资产图，涵盖状态查询、提示词预览、版本回滚、衍生管理、本地全局资产库复用与审图检查点。当用户要求生成/重画/编辑资产图、管理角色衍生或跨项目复用本地全局资产时使用。",
+        "description": "为项目的角色、场景、道具、商品及角色造型生成或整理设定图，涵盖状态查询、提示词预览、版本回滚、造型管理、本地全局资产库复用与审图检查点。当用户要求生成、重画、编辑或沿用设定图、管理角色造型或跨项目复用本地全局资产时使用。",
         "scope": "agent",
         "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-assets/SKILL.md",
         "icon": "users"
