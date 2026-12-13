@@ -135,6 +135,7 @@ class TestProjectManager:
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo")
+        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
         _write(pm.get_project_path("demo") / "source" / "1.txt", "source body")
         captured: dict[str, object] = {}
         original_create = TextGenerator.create
@@ -313,6 +314,7 @@ class TestProjectManager:
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo")
+        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
         _write(pm.get_project_path("demo") / "source" / "1.txt", source)
         response = {"synopsis": source, "genre": "", "theme": "", "world_setting": "", "language": lang}
         generator = FakeTextGenerator(json.dumps(response))
@@ -333,6 +335,7 @@ class TestProjectManager:
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo")
+        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
         _write(pm.get_project_path("demo") / "source" / "1.txt", "The last train leaves at dawn.")
 
         def choose_vietnamese():
@@ -371,6 +374,7 @@ class TestProjectManager:
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo")
+        pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/1.txt"}]))
         _write(pm.get_project_path("demo") / "source" / "1.txt", "source body")
 
         async def _fake_create_backend(*args, **kwargs):
@@ -389,14 +393,14 @@ class TestProjectManager:
             ("drama", ("screenplay", "screenplay"), "screenplay"),
             ("drama", ("novel", "screenplay"), "novel"),
             ("drama", (None, None), "novel"),
-            ("narration", ("screenplay", "screenplay"), "novel"),
+            ("narration", ("screenplay", "screenplay"), "screenplay"),
         ],
     )
     @pytest.mark.asyncio
     async def test_generate_overview_routes_prompt_by_source_kinds(
         self, tmp_path, monkeypatch, content_mode, kinds, expected
     ):
-        """剧情演绎全部源文都是剧本时 overview 走「提取优先」分支；混合、缺省或非剧情演绎按小说口径。"""
+        """所有创作类型按原文类型生成设定。混合、缺省时按小说处理。"""
         from lib.prompts.prompt_builders_script import build_overview_prompt
 
         pm = ProjectManager(tmp_path / "projects")
@@ -434,6 +438,7 @@ async def test_generate_overview_raises_on_non_utf8_source(tmp_path):
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo")
     bad = pm.get_project_path("demo") / "source" / "broken.txt"
+    pm.update_project("demo", lambda p: p.update(whole_source_files=[{"source_file": "source/broken.txt"}]))
     bad.write_bytes(random.Random(42).randbytes(4000))
 
     with pytest.raises(SourceDecodeError) as exc_info:

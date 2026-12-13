@@ -10,12 +10,9 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
-from lib.episode.episode_sources import discover_sources
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
-from lib.project.source_revision import SourceScope, compute_source_revision
 from tests.factories import register_project_sources
 
 
@@ -35,12 +32,8 @@ def make_project(
     return pm, pm.get_project_path("demo")
 
 
-def write_source(pm: ProjectManager, project_path: Path, text: str = "原文") -> str:
+def write_source(pm: ProjectManager, project_path: Path, text: str = "原文") -> None:
     register_project_sources(pm, "demo", whole_source={"novel.txt": text})
-    scope = SourceScope(kind="all")
-    revision = compute_source_revision(project_path, pm.load_project("demo"), scope).revision
-    assert revision is not None
-    return revision
 
 
 def write_artifact(project_path: Path, relative_path: str) -> None:
@@ -173,7 +166,6 @@ def episodes_with_media(pm: ProjectManager, project_path: Path, count: int) -> N
             {"episode": episode, "script_file": f"scripts/episode_{episode}.json", "ledger_status": "planned"}
             for episode in range(1, count + 1)
         ]
-        project[SOURCE_FINGERPRINTS_KEY] = compute_source_fingerprints(discover_sources(project_path, project))
 
     pm.update_project("demo", _plan)
     for episode in range(1, count + 1):

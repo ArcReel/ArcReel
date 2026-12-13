@@ -28,7 +28,7 @@ import portalocker
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
-from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
+from lib.episode.source_text import SOURCE_TEXT_SUFFIXES
 from lib.infra.api_errors import ConflictError, NotFoundError
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.infra.project_write_journal import active_journal, project_operation, track_write

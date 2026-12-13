@@ -22,8 +22,6 @@ from lib.artifacts.artifact_manifest import (
     get_manifest_read_cache,
 )
 from lib.artifacts.version_manager import VersionManager
-from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
-from lib.episode.episode_sources import discover_sources
 from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
@@ -47,7 +45,6 @@ def _plan_one_episode(pm: ProjectManager, project_path: Path, source_text: str) 
         project["episodes"] = [
             {"episode": 1, "script_file": "scripts/episode_1.json", "ledger_status": "planned"},
         ]
-        project[SOURCE_FINGERPRINTS_KEY] = compute_source_fingerprints(discover_sources(project_path, project))
 
     pm.update_project("demo", _plan)
 

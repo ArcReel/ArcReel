@@ -10,8 +10,8 @@ from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from lib.episode.episode_ledger import is_derived_episode_name
 from lib.episode.episode_sources import whole_source_files
+from lib.episode.source_text import is_episode_filename
 from lib.infra.api_errors import ConflictError
 from lib.project import project_trash
 from lib.project.project_change_hints import emit_project_change_hint
@@ -59,7 +59,7 @@ def take_source_file(project_dir: Path, staged: Path, obj: Mapping[str, Any]) ->
             raw_rels = [f"{_RAW_DIR}/{name}{PurePosixPath(item).suffix}" for item in raw]
             if (
                 text_rel not in registered
-                and not is_derived_episode_name(f"{name}{suffix}")
+                and not is_episode_filename(f"{name}{suffix}")
                 and all(landing.free(target) for target in [text_rel, *raw_rels])
             ):
                 break

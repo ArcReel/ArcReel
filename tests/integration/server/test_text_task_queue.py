@@ -259,7 +259,7 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
         async def create(cls, _project_path):
             return cls()
 
-        async def plan(self, instructions=None, gap=None):
+        async def plan(self, instructions=None):
             assert instructions == "按章节"
             return PlanResult(
                 episodes=[
@@ -268,7 +268,6 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
                         title="第一集",
                         hook="悬念",
                         reading_units=800,
-                        ledger_status="planned",
                         first_sentence="第一句。",
                         last_sentence="最后一句。",
                     )
@@ -282,7 +281,7 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
     assert result["episodes"][0]["last_sentence"] == "最后一句。"
 
     class FailingPlanner(Planner):
-        async def plan(self, instructions=None, gap=None):
+        async def plan(self, instructions=None):
             raise EpisodePlanningError("invalid source window")
 
     with pytest.raises(RuntimeError) as raised:
@@ -347,12 +346,15 @@ async def test_cancel_during_started_episode_plan_commit_leaves_member_running_t
                 model="fake-model",
             )
 
+    from contextlib import contextmanager
+
     class BlockingProjectManager(ProjectManager):
-        def update_project(self, *args, **kwargs):
-            result = super().update_project(*args, **kwargs)
+        @contextmanager
+        def locked_source_registration(self, *args, **kwargs):
+            with super().locked_source_registration(*args, **kwargs) as registration:
+                yield registration
             started.set()
             release.wait()
-            return result
 
     async def create_planner(_cls, path):
         def _build() -> EpisodePlanner:

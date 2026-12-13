@@ -106,7 +106,6 @@ from server.routers.assets import (
 from server.routers.episodes import (
     episode_management,
     episode_planning,
-    episodes_view,
 )
 from server.routers.generation import (
     end_frames,
@@ -498,7 +497,6 @@ app.include_router(
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["项目回收站"],
 )
-app.include_router(episodes_view.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["分集视图"])
 app.include_router(
     episode_management.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["集管理"]
 )

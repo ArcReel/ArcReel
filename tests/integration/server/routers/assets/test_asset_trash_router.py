@@ -116,8 +116,7 @@ def test_deleting_an_asset_moves_its_sheet_and_history_into_one_record(asset_cli
 def test_a_source_file_with_a_backslash_in_its_name_does_not_block_deletion_or_restore(
     asset_client, asset_pm, asset_dir
 ):
-    created = asset_client.put("/api/v1/projects/demo/source/第一卷%5C序章.txt", content="原文".encode())
-    assert created.status_code == 200, created.text
+    (asset_dir / "source/第一卷\\序章.txt").write_text("原文", encoding="utf-8")
     _create(asset_client, "阿岚")
 
     assert asset_client.delete(f"{CHARACTERS}/阿岚").status_code == 200

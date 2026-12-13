@@ -13,6 +13,7 @@ from lib.infra.json_io import atomic_write_json, load_json
 from lib.infra.project_write_journal import track_write
 from lib.project.project_migration_report import MigrationAdjustment, MigrationSkippedArtifact
 from lib.project.project_migrations.backups import ensure_versioned_backup, set_aside_as_kept_copy
+from lib.project.project_migrations.v22_sources import prepare_episode_sources
 from lib.script.item_ids import max_item_number, raise_item_id_high_water, stored_item_id_high_water
 
 type Apply = Callable[[], None]
@@ -94,11 +95,6 @@ def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
             atomic_write_json(path, script)
 
     return apply if changes else None
-
-
-def prepare_episode_sources(upgrade: Upgrade) -> Apply | None:
-    """C3：在移除账本前核对原文、切片与归属。"""
-    return None
 
 
 def prepare_ads(upgrade: Upgrade) -> Apply | None:

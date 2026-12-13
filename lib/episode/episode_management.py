@@ -1,19 +1,13 @@
-"""集管理：新建、调序与删除一集（ADR 0004）。
-
-- **新建**（:func:`create_episode`）：分配新集 ID，插在指定的一集之后，缺省放在播出顺序末尾。标题留空时界面按播出位置
-  显示「第 N 集」；带原文时是自带原文的集，否则是无原文的集。
-- **调序**（:func:`move_episode`）：自带原文与无原文的集可以放到任意位置，包括两个切出集之间；落进整本源文的切出集
-  之间恒按源文位置排列，违背这一顺序的移动被拒。
-"""
+"""新建分集与调整播出顺序。"""
 
 from typing import TYPE_CHECKING, Any
 
 from lib.episode.episode_ids import allocate_episode_ids
-from lib.episode.episode_ledger import normalize_source_text, parse_positive_episode_num
 from lib.episode.episode_paths import episode_script_relpath
 from lib.episode.episode_source_commands import write_episode_source_file
-from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin, cut_episode_placements, discover_sources
+from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
 from lib.episode.source_kinds import SourceKind, record_episode_kind
+from lib.episode.source_text import normalize_source_text, parse_positive_episode_num
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -57,7 +51,7 @@ def create_episode(
 ) -> int:
     """新建一集，返回新集 ID。``after`` 是插在哪一集之后，None 时放在播出顺序末尾。
 
-    ``source_text`` 去掉首尾空白后非空时写成集原文，这一集是自带原文的集，剧情演绎项目记 ``source_kind``
+    ``source_text`` 去掉首尾空白后非空时写成集原文，这一集是自带原文的集，同时记 ``source_kind``
     （缺省为小说）；否则是无原文的集，没有类型。
     """
     text = normalize_source_text(source_text) if source_text is not None else ""
@@ -87,8 +81,7 @@ def create_episode(
 
 
 def move_episode(pm: ProjectManager, project_name: str, episode: int, *, after: int | None) -> None:
-    """把这一集移到 ``after`` 之后，``after`` 为 None 时移到最前。落位的切出集之间须保持源文顺序。"""
-    project_dir = pm.get_project_path(project_name)
+    """把这一集移到指定集之后。after 为 None 时移到最前。"""
 
     def _mutate(project: dict[str, Any]) -> None:
         entries = list(_ledger(project))
@@ -98,14 +91,6 @@ def move_episode(pm: ProjectManager, project_name: str, episode: int, *, after: 
         moving = entries.pop(_index_of(entries, episode))
         insert_at = 0 if after is None else _index_of(entries, after) + 1
         entries.insert(insert_at, moving)
-        placements = cut_episode_placements(project, discover_sources(project_dir, project))
-        positions = [
-            placements[num].position
-            for entry in entries
-            if (num := parse_positive_episode_num(entry.get("episode"))) is not None and num in placements
-        ]
-        if positions != sorted(positions):
-            raise EpisodeManagementError("cut_order_locked", "切出集之间按源文位置排列，不能调换它们的先后")
         project["episodes"] = entries
 
     pm.update_project(project_name, _mutate)

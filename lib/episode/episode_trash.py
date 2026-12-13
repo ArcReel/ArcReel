@@ -1,6 +1,6 @@
 """恢复删除的集（ADR 0024）：沿用原集 ID，一律作为自带原文的集排到播出顺序末尾。
 
-删除前的集原文成为这一集的源文：切自整本源文的集不再占用原范围，那段原文保持未切分。没有集原文的集仍是无原文的集。
+删除与恢复本集不改变整本的切分进度。没有集原文的集仍是无原文的集。
 剧本、剪辑时间线与成片、宫格、媒体按原路径加回；版本历史与产物清单的登记取自迁移后的临时项目，
 产物照常按产物时效判定，删除之后输入变过的读为过期。
 
@@ -48,7 +48,7 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
     }
     source = episode_source_path(staged, number)
     own = source.is_file() and not source.is_symlink()
-    restored = {key: value for key, value in entry.items() if key != "source_range"}
+    restored = dict(entry)
     restored[SOURCE_ORIGIN_FIELD] = (SourceOrigin.OWN if own else SourceOrigin.NONE).value
     kind = entry_source_kind(staged_project, entry)
     if not own:
@@ -67,11 +67,11 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         adjusted = [item for item in report.adjusted if item.episode == number] if report else []
         originals = []
         for item in adjusted:
-            if item.code != "prompt_original_preserved":
+            if item.code not in {"prompt_original_preserved", "source_original_preserved"}:
                 continue
             if not (
                 item.file
-                and item.file.startswith("scripts/")
+                and item.file.startswith("source/" if item.code == "source_original_preserved" else "scripts/")
                 and item.file in content.files
                 and item.backup
                 and is_kept_copy_for(item.backup, item.file, 22)

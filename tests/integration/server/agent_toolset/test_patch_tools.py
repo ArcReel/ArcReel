@@ -405,3 +405,30 @@ class TestPatchProject:
         )
         assert out.problem is not None
         assert "李白" not in ctx.pm.load_project("demo").get("characters", {})
+
+
+async def test_episode_source_conflicts_across_web_and_mcp(ctx, monkeypatch):
+    url = "/api/v1/projects/demo/episodes/1/source"
+    with build_projects_client(monkeypatch, ctx.pm) as web:
+        async with session_mcp_client(
+            project_name="demo", data_root=ctx.data_root, permissions=SessionPermissions(prompt=allow_once)
+        ) as agent:
+
+            async def call(name, **fields):
+                response = await agent.call_tool(name, {"episode_id": 1, **fields})
+                return json.loads([c.text for c in response.content if isinstance(c, types.TextContent)][-1])
+
+            base = web.get(url).json()["revision"]
+            saved = web.put(url, json={"revision": base, "text": "春。夏。", "source_kind": "screenplay"}).json()
+            read = (await call("get_episode_source"))["source"]
+            assert read["source_kind"] == "screenplay"
+            assert read["revision"] == saved["revision"]
+            patch = [{"old_text": "春", "new_text": "秋"}]
+            assert web.put(url, json={"revision": read["revision"], "text": "春。冬。"}).is_success
+            rejected = await call("edit_source_text", revision=read["revision"], replacements=patch)
+            assert "episode_source_conflict" in json.dumps(rejected)
+            current = web.get(url).json()
+            assert current["text"] == "春。冬。"
+            await call("edit_source_text", revision=current["revision"], replacements=patch)
+            assert web.put(url, json={"revision": current["revision"], "text": "旧稿"}).status_code == 409
+            assert web.get(url).json()["text"] == "秋。冬。"

@@ -175,6 +175,7 @@ class TestProjectsRouter:
             "ready",
             lambda p: p.update(scenes={"Castle": {"description": "c"}}, props={"Map": {"description": "m"}}),
         )
+        pm.update_project("ready", lambda p: p.update(whole_source_files=[{"source_file": "source/novel.txt"}]))
         (ready_dir / "source" / "novel.txt").write_text("一段正文。", encoding="utf-8")
         create_real_project(pm, "empty-source")
         nfd_cafe = unicodedata.normalize("NFD", "Café")
