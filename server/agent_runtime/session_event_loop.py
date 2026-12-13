@@ -116,6 +116,18 @@ class SessionEventLoop:
             await self.handle_command_lifecycle(managed, frame)
             return
 
+        resolved_status = None
+        if msg_type == "result":
+            resolved_status = resolve_result_status(frame, interrupt_requested=managed.interrupt_requested)
+            frame = {**frame, "session_status": resolved_status}
+            managed.turn_result = frame
+            managed.interrupt_requested = False
+            if resolved_status == "interrupted":
+                # Withdraw this turn’s approvals before any I/O. Children only share the parent’s inbox.
+                for pending in managed.pending_approvals.values():
+                    if not pending.request.delegated_session_id:
+                        pending.decision_future.cancel()
+
         # Retry before the next output takes a seq or opens a draft, not on every token.
         if managed.accepted_pending_log:
             event = frame.get("event")
@@ -149,13 +161,9 @@ class SessionEventLoop:
             managed.usage_meter.observe(frame)
             if managed.context_usage_tracker.observe_message(frame):
                 await self.update_context_usage_from_turn(managed)
-        elif msg_type == "result":
+        elif resolved_status is not None:
             model_usage = frame.get("model_usage")
             managed.context_usage_tracker.observe_result_model_usage(model_usage)
-            resolved_status = resolve_result_status(frame, interrupt_requested=managed.interrupt_requested)
-            frame = {**frame, "session_status": resolved_status}
-            managed.turn_result = frame
-            managed.interrupt_requested = False
             await self.record_turn_usage(managed, resolved_status, model_usage=model_usage)
             await self.update_context_usage_from_turn(managed)
 

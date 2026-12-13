@@ -11,6 +11,7 @@ from sqlalchemy import text
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
@@ -72,6 +73,25 @@ async def reject_user_writes(factory):
         "CREATE TRIGGER fail_user BEFORE INSERT ON agent_session_event_log WHEN NEW.entry_type = 'user' "
         "BEGIN SELECT RAISE(ABORT, 'rejected user entry'); END",
     )
+
+
+async def test_interrupted_turn_withdraws_outstanding_engine_approval(conversation):
+    sid, first, service, _, _ = conversation
+    manager = service.session_manager
+    request = ApprovalRequest(approval_id="old", session_id=sid, category="edit", tool_name="Edit")
+    async with manager.stream_messages(sid) as stream, asyncio.TaskGroup() as requests:
+        first.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        # Native requests run independently of the turn and can outlive the interrupt RPC.
+        requests.create_task(first.request_approval(request))
+        await wait_message(stream, "approval")
+        await service.interrupt_session(sid)
+        assert await manager.get_pending_approvals_snapshot(sid)
+        first.emit({"type": "result", "subtype": "interrupted"})
+        first.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        await wait_message(stream, "approval_resolved", approval_id="old", decision="cancelled")
+        await wait_message(stream, "runtime_status", status="interrupted")
+    with pytest.raises(FileNotFoundError):
+        await service.respond_approval(sid, "old", ApprovalResolution(decision="allow_session"))
 
 
 async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversation):
