@@ -262,7 +262,7 @@ class SessionManager:
 
     async def active_inputs(self, session_id: str) -> list[SessionInput]:
         """Unknown deliveries remain visible for reconciliation but no longer hold the queue."""
-        return [row for row in await self.inputs.pending(session_id) if row.state != "unknown"]
+        return [row for row in await self.inputs.unrecorded(session_id) if row.state != "unknown"]
 
     def input_accepted(self, row: SessionInput, *, owner: ManagedSession | None = None) -> bool:
         managed = owner or self.sessions.get(row.session_id)

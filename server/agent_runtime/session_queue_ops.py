@@ -199,7 +199,7 @@ class SessionQueueOps:
                     except SQLAlchemyError, OSError:
                         logger.debug("persisting session title failed session_id=%s", session_id, exc_info=True)
 
-            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(session_id):
+            if managed.status == "running" or managed.attention() or await self._host.active_inputs(session_id):
                 row = await self._host.inputs.enqueue(session_id, entry, client_key)
                 message = payload(row)
                 managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": message})
@@ -247,7 +247,7 @@ class SessionQueueOps:
             accepted = self._host._unrecorded_wakeups.get(session_id, {}).get(client_key)
             if accepted:
                 return InputReceipt(message_uuid=accepted.cli_uuid, accepted_by_engine=True)
-            if managed.status == "running" or managed.attention() or await self._undelivered_inputs(session_id):
+            if managed.status == "running" or managed.attention() or await self._host.active_inputs(session_id):
                 return InputReceipt(message_uuid="", accepted_by_engine=False)
 
             cli_uuid = str(uuid4())
@@ -306,10 +306,6 @@ class SessionQueueOps:
         )
         return "accepted"
 
-    async def _undelivered_inputs(self, sid: str) -> list[SessionInput]:
-        # Unknown deliveries stay visible. Only unrecorded, active inputs hold up the next turn.
-        return [row for row in await self._host.inputs.unrecorded(sid) if row.state != "unknown"]
-
     async def reconcile_inputs(self, session_id: str | None, *, owner: ManagedSession | None = None) -> None:
         """Only a confirmed input enters the log. A transport write alone is ambiguous."""
         managed = owner or (self._host.sessions.get(session_id) if session_id else None)
@@ -365,7 +361,7 @@ class SessionQueueOps:
         while self._host.sessions.get(sid) is managed and not self._host.streams_stopped.is_set():
             if managed.status == "running" or managed.attention():
                 return
-            rows = await self._undelivered_inputs(sid)
+            rows = await self._host.active_inputs(sid)
             if not rows or any(row.state != "queued" for row in rows):
                 return
             try:
