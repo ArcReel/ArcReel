@@ -38,9 +38,11 @@ from lib.edit_timeline.readout import (
 )
 from lib.edit_timeline.sources import (
     EpisodeSources,
+    PendingMedia,
     episode_sources,
     load_episode_script_units,
     load_episode_sources,
+    prepare_remote_media,
 )
 from lib.edit_timeline.store import EditTimelineStore
 from lib.generation.render_lane import is_render_task_type
@@ -266,15 +268,19 @@ class EditTimelineService:
         return EditTimelineStore(self._projects, project_name)
 
     def _create_from_script_sync(
-        self, project_name: str, episode: int, name: str, author: RevisionAuthor
-    ) -> EditTimelineDocument:
+        self, project_name: str, episode: int, name: str, author: RevisionAuthor, pending: PendingMedia | None
+    ) -> EditTimelineReadout | None:
         store = self._store(project_name)
-        script = load_episode_script_units(self._projects, project_name, episode)
-        content = mechanical_content(
-            episode_sources(self._projects, project_name, script, {u.unit_id for u in script.units})
-        )
-        with store.locked_episode(episode):
+        root = self._projects.get_project_path(project_name)
+        with store.locked_episode(episode), project_metadata_lock(root, journal=False):
             _ensure_name_free(store, episode, name)
+            # 取回期间允许换版和改稿。只按锁内重读的脚本和版本冻结，不在这里探测。
+            script = load_episode_script_units(self._projects, project_name, episode)
+            ids = {u.unit_id for u in script.units}
+            sources = episode_sources(self._projects, project_name, script, ids, pending=pending)
+            if pending:
+                return None
+            content = mechanical_content(sources)
             document = _new_document(
                 episode,
                 name,
@@ -284,7 +290,7 @@ class EditTimelineService:
                 next_clip_number=len(content.clips) + 1,
             )
             store.write(document)
-        return document
+        return project_readout(document, document.latest, sources)
 
     async def create_from_script(
         self,
@@ -296,8 +302,14 @@ class EditTimelineService:
     ) -> EditTimelineReadout:
         """按当前脚本机械新建一条剪辑时间线，返回它的第一个修订的读取结果。"""
         normalized = _normalized_name(name)
-        document = await run_sync_transaction(self._create_from_script_sync, project_name, episode, normalized, author)
-        return await self._readout(project_name, document, document.latest)
+        pending: PendingMedia = {}
+        create = self._create_from_script_sync
+        result = await run_sync_transaction(create, project_name, episode, normalized, author, pending)
+        if result is None:
+            await prepare_remote_media(self._projects, project_name, pending)
+            result = await run_sync_transaction(create, project_name, episode, normalized, author, None)
+            assert result is not None
+        return result
 
     def _copy_sync(
         self,

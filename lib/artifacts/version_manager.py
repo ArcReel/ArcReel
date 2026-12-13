@@ -23,7 +23,7 @@ import portalocker
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
-from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, record_media, version_media
+from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, VersionMedia, record_media, version_media
 from lib.generation.generation_admission import generation_admission_lock_sync
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.content_digest import sha256_file
@@ -75,7 +75,7 @@ class UnmanagedSnapshotPathError(BadRequestError):
         super().__init__("version_snapshot_path_unmanaged", resource_type=resource_type)
 
 
-def _content_version_of(resource_type: str, resource_id: str, record: Mapping[str, Any]) -> ContentVersion:
+def content_version_of(resource_type: str, resource_id: str, record: Mapping[str, Any]) -> ContentVersion:
     """把一条版本记录读成内容版本；``file`` 须已由调用方确认是受管快照路径。"""
 
     content_version_id = record.get(CONTENT_VERSION_ID)
@@ -99,7 +99,7 @@ def verify_version_snapshot(resource_type: str, resource_id: str, record: Mappin
     ``VersionManager.ensure_content_version`` records it for one of them once it is referenced.
     """
 
-    verify_content(_content_version_of(resource_type, resource_id, record), snapshot)
+    verify_content(content_version_of(resource_type, resource_id, record), snapshot)
 
 
 def _new_version_record(
@@ -137,6 +137,12 @@ def _new_version_record(
         record_media(record, source, measured_audio=measured_audio)
     record[_PREVIOUS_CURRENT_VERSION] = previous_current_version
     return record
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedMedia:
+    content: ContentVersion
+    media: VersionMedia | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1651,6 +1657,43 @@ class VersionManager:
                 self._save_versions(data)
                 record_project_activity(self.project_path)
 
+    def prepare_media(self, content: ContentVersion, *, retry: bool = False) -> PreparedMedia | None:
+        """只测已核验的不可变快照。测量在版本写锁和还原事务之前完成。"""
+        kind, key = content.material.resource_type, content.material.resource_id
+        if self.sqlite.is_enabled():
+            records = self.sqlite.selected_resources([(kind, key)], proof_version=content.version)
+            history = records.get(kind, {}).get(key, {})
+        else:
+            history = self.get_versions(kind, key)
+        record = next((r for r in history.get("versions", []) if r["version"] == content.version), None)
+        if not record or content_version_of(kind, key, record) != content:
+            raise NotFoundError("version_not_found", version=content.version)
+        if not retry and MEDIA_INFO in record:
+            return None
+        self._resolve_snapshot(kind, record)
+        media = version_media(record)
+        if media is None and content.id and content.digest:
+            path = LocalMaterialStorage(self.project_path).open(content)
+            record_media(record, path)
+            media = version_media(record)
+        return PreparedMedia(content, media)
+
+    def backfill_remote_media(self, content: ContentVersion) -> None:
+        """回取后仅补写该版本，不随 current 移动。失败留空，选回该版本时可显式重测。"""
+        prepared = self.prepare_media(content)
+        if prepared is None:
+            return
+        kind, key = content.material.resource_type, content.material.resource_id
+        with self._lock:
+            data = self._resources([(kind, key)])
+            for record in data.get(kind, {}).get(key, {}).get("versions", []):
+                if record.get("version") != content.version:
+                    continue
+                if MEDIA_INFO not in record and content_version_of(kind, key, record) == content:
+                    record[MEDIA_INFO] = prepared.media.model_dump() if prepared.media else None
+                    self._save_versions(data)
+                return
+
     def restore_version(
         self,
         resource_type: str,
@@ -1659,6 +1702,7 @@ class VersionManager:
         current_file: Path,
         *,
         on_restore: Callable[[dict[str, Any]], None] | None = None,
+        prepared: PreparedMedia | None = None,
     ) -> dict:
         """
         切换到指定版本
@@ -1696,9 +1740,13 @@ class VersionManager:
                 raise NotFoundError("version_not_found", version=version)
 
             self._resolve_snapshot(resource_type, target_version)
-            target_file = LocalMaterialStorage(self.project_path).open(
-                _content_version_of(resource_type, resource_id, target_version)
-            )
+            content = content_version_of(resource_type, resource_id, target_version)
+            if prepared is not None:
+                if prepared.content != content:
+                    raise NotFoundError("version_not_found", version=version)
+                if prepared.media is not None and version_media(target_version) is None:
+                    target_version[MEDIA_INFO] = prepared.media.model_dump()
+            target_file = LocalMaterialStorage(self.project_path).open(content)
 
             versions_snapshot = self._legacy_snapshot()
             current_backup: Path | None = None
@@ -1807,7 +1855,7 @@ class VersionManager:
                 changed = True
             if changed:
                 self._save_versions(data)
-            return _content_version_of(resource_type, resource_id, record)
+            return content_version_of(resource_type, resource_id, record)
 
     def find_content_version(self, resource_type: str, content_version_id: str) -> ContentVersion | None:
         """按内容版本身份查找它此刻的版本记录；资源改名会移动快照并改写记录，身份不变。
@@ -1830,7 +1878,7 @@ class VersionManager:
             for record in records if isinstance(records, list) else ():
                 if isinstance(record, dict) and record.get(CONTENT_VERSION_ID) == content_version_id:
                     self._resolve_snapshot(resource_type, record)
-                    return _content_version_of(resource_type, resource_id, record)
+                    return content_version_of(resource_type, resource_id, record)
         return None
 
     def commit_sheet_keep(

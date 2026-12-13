@@ -667,16 +667,27 @@ async def ensure_content_version_file(
     content_version: ContentVersion,
     *,
     session_factory: AsyncSessionFactory | None = None,
+    missing_media: bool = False,
 ) -> Path:
     """返回内容版本校验过的本地文件（版本快照位置）；远端内容版本的工作文件不在时先取回。
+
+    已知版本缺实测值时传入 ``missing_media``，即使此前已通过普通文件接口取回快照也能补测。
 
     Raises:
         MaterialConnectionUnavailableError, MaterialFetchFailedError: 远端取回失败。
         FileNotFoundError, VersionSnapshotCorruptedError: 同 :meth:`LocalMaterialStorage.open`。
     """
+    from lib.artifacts.version_manager import VersionManager
+    from lib.artifacts.version_media import MEDIA_KINDS
+
     project_path = Path(project_path)
     if content_version.stored is not None:
-        await ensure_work_file(project_path, content_version.locator.path, session_factory=session_factory)
+        fetched = await ensure_work_file(project_path, content_version.locator.path, session_factory=session_factory)
+        if (fetched or missing_media) and content_version.material.resource_type in MEDIA_KINDS:
+            path = project_path / content_version.locator.path
+            async with _fetch_lock(path):
+                with hold_work_file(path):
+                    await run_sync_transaction(VersionManager(project_path).backfill_remote_media, content_version)
     return await asyncio.to_thread(LocalMaterialStorage(project_path).open, content_version)
 
 

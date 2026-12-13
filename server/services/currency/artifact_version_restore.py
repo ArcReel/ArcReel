@@ -18,7 +18,7 @@ from lib.artifacts.artifact_version_provenance import (
     parse_typed_media_version_target,
     uploaded_video_version_basis,
 )
-from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.version_manager import PreparedMedia, VersionManager
 from lib.infra.api_errors import NotFoundError
 from lib.infra.content_digest import sha256_file
 from lib.project.project_manager import ProjectManager, resolve_episode_script_binding
@@ -104,6 +104,7 @@ def restore_typed_media_version(
     current_file: Path,
     artifact_path: str,
     target: TypedMediaRestoreTarget | UploadedVideoRestoreTarget | None = None,
+    prepared: PreparedMedia | None = None,
 ) -> dict[str, Any]:
     """Restore the selected media, script, version pointer and Manifest together."""
 
@@ -163,6 +164,7 @@ def restore_typed_media_version(
                 version,
                 current_file,
                 on_restore=_register,
+                prepared=prepared,
             )
         )
 
