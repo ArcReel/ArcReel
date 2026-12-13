@@ -1,25 +1,10 @@
-"""分集规划服务：读源文窗口 → 调项目配置的文本模型 → 写分集账本并派生集文件。
-
-plan() 从账本推导的规划起点（按源文位置排在最后的切出集的结尾，见
-:func:`lib.episode.episode_sources.planning_start`）起取一个源文窗口，由文本模型一次规划出窗口内所有
-剧情弧完整的集（标题/钩子/切分锚点；drama 另含分集大纲），schema 强约束 + 锚点存在性/唯一性/连续性
-机械校验，失败自动重试并附上一轮失败原因。整本源文的文件先后取项目登记的清单顺序。自带原文与无原文的
-集不占用整本源文，也不挡规划；新切出的集紧接在最后一个切出集之后，账本里还没有切出集时排在末尾。
-窗口内找不到剧情弧完整的切分点时，模型返回空列表，这一批以 :class:`NoCutPointError` 报错。
-
-写入阶段在同一把项目锁内完成：写账本 + 写本批新集的集文件（其他集的集文件不动）+ 清理余文文件 + 同步源文
-快照。窗口固定取
-:data:`PLANNING_WINDOW_CHARS`，每批集数由文本模型实际生效的输出上限推导（见 :func:`episodes_per_batch`），
-二者都不是创作者参数，项目设置不能覆盖。新提交的集 ID 若在磁盘上已有下游产物
-（历史残留），标 stale 而非直接覆盖状态，产物不删除。
-"""
+"""按窗口请求文本模型提出切分点，校验后在项目锁内追加新集。"""
 
 import asyncio
 import json
 import logging
-import statistics
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -35,38 +20,12 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_generator import TextGenerator
 from lib.episode.episode_excerpts import edge_sentences
-from lib.episode.episode_ids import allocate_episode_ids, episode_id_high_water
-from lib.episode.episode_ledger import (
-    SOURCE_FINGERPRINTS_KEY,
-    SourceDoc,
-    SourceSpan,
-    compute_source_fingerprints,
-    has_downstream_products,
-    mismatched_source_fingerprints,
-    normalize_source_text,
-    parse_episode_num,
-    parse_source_range,
-)
-from lib.episode.episode_paths import episode_script_relpath, episode_source_path
-from lib.episode.episode_sources import (
-    SOURCE_ORIGIN_FIELD,
-    EpisodeFileArchives,
-    SourceOrigin,
-    cut_episode_placements,
-    cut_insert_index,
-    discover_sources,
-    is_cut_episode,
-    legacy_cut_episode_ids,
-    planning_start,
-    span_text,
-    sync_source_snapshots,
-    unsplit_range_ending_at,
-    whole_source_files,
-)
-from lib.episode.episode_target_volume import EpisodeTargetVolume, resolve_episode_target_volume
+from lib.episode.episode_source_commands import EpisodeSourceError, cut_episodes, remainder
+from lib.episode.episode_sources import discover_sources, remaining_sources
+from lib.episode.episode_target_volume import resolve_episode_target_volume
 from lib.episode.source_kinds import DEFAULT_SOURCE_KIND, whole_source_file_kind
-from lib.infra.async_thread import run_sync_transaction
-from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.episode.source_text import normalize_source_text
+from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
 from lib.infra.text_utils import strip_json_code_fences
 from lib.project.project_manager import ProjectManager
@@ -140,23 +99,8 @@ class EpisodePlanSummary:
     title: str
     hook: str
     reading_units: int
-    ledger_status: str
     first_sentence: str
     last_sentence: str
-
-
-@dataclass
-class LedgerStats:
-    """全账本体量分布快照（机械现算，不做「多小算畸小」之类的阈值判断）。
-
-    语义判断（是否与用户结构性偏好如「一章一集」「共 32 集」有出入）留给主 Agent 做——
-    这里只报分布事实。
-    """
-
-    total_episodes: int
-    smallest: list[tuple[int, int]]
-    median_units: int | None
-    target_volume: EpisodeTargetVolume | None
 
 
 @dataclass
@@ -164,9 +108,7 @@ class PlanResult:
     episodes: list[EpisodePlanSummary]
     cursor: dict[str, Any] | None
     source_exhausted: bool = False
-    stale_episodes: list[int] = field(default_factory=list)
     total_planned: int = 0
-    ledger_stats: LedgerStats | None = None
 
 
 @dataclass
@@ -176,26 +118,6 @@ class _PlanningProgress:
     planned_count: int
     remaining_units: int
     window_units: int
-
-
-@dataclass(frozen=True)
-class CandidateEpisodeSummary:
-    """候选集摘要：尚未分配集 ID。"""
-
-    title: str
-    hook: str
-    reading_units: int
-    first_sentence: str
-    last_sentence: str
-
-
-@dataclass
-class CandidatePlanResult:
-    """候选生成一批的结果：本批追加的候选集、候选是否已覆盖到整本源文结尾，以及候选的集数。"""
-
-    episodes: list[CandidateEpisodeSummary]
-    source_exhausted: bool
-    total: int
 
 
 @dataclass(frozen=True)
@@ -389,57 +311,6 @@ def _resolve_boundaries(
     return ends
 
 
-def _ledger_entry_from_draft(
-    draft_ep: NarrationEpisodeDraft,
-    *,
-    num: int,
-    source_rel: str,
-    start: int,
-    end: int,
-    status: str,
-) -> dict[str, Any]:
-    """把单集草稿物化为账本条目。"""
-    entry: dict[str, Any] = {
-        "episode": num,
-        "title": draft_ep.title,
-        "script_file": episode_script_relpath(num),
-        SOURCE_ORIGIN_FIELD: SourceOrigin.WHOLE_SOURCE.value,
-        "source_range": {"source_file": source_rel, "start": start, "end": end},
-        "hook": draft_ep.hook,
-        "ledger_status": status,
-    }
-    if isinstance(draft_ep, DramaEpisodeDraft):
-        entry["outline"] = {
-            "story_beats": list(draft_ep.story_beats),
-            "next_episode_teaser": draft_ep.next_episode_teaser,
-        }
-    return entry
-
-
-_REPLAN_FROM_FIRST = "在「分集」视图选中第一个切出集，选「从这一集开始重新规划」；或由 Agent 调用 reset_episode_planning（不带 episode_id）"
-
-
-def _source_changed_error(paths: list[str]) -> EpisodePlanningError:
-    """构造源文已变动的拒绝错误：指名变动文件并指路全量重置。"""
-    return EpisodePlanningError(
-        f"源文件已被修改或移除：{'、'.join(paths)}。账本坐标绑定的是修改前的原文内容，继续规划会静默切出"
-        f"错误内容；需要从第一个切出集起重新规划：{_REPLAN_FROM_FIRST}。"
-    )
-
-
-def _missing_source_range_error(nums: list[int]) -> EpisodePlanningError:
-    """构造账本有旧拆分流程存量集的拒绝错误：指名集 ID 并指路全量重置。"""
-    listed = "、".join(str(num) for num in nums[:_MISSING_RANGE_LISTED_LIMIT])
-    if len(nums) > _MISSING_RANGE_LISTED_LIMIT:
-        listed += f" 等 {len(nums)} 集"
-    return EpisodePlanningError(
-        f"账本中集 ID 为 {listed} 的切出集没有原文范围记录（source_range），无法据此续接规划——它们由旧拆分"
-        "流程切出，物理集文件就是它们的最终记录，既无法重造也无法确定下一批的起点。这些集照常可以做脚本"
-        f"规划；确需重新切分时才从第一个切出集起重新规划：{_REPLAN_FROM_FIRST}（这些集的集文件会改名留底、"
-        "下游产物不删）。"
-    )
-
-
 class EpisodePlanner:
     """分集规划器。``generator`` 为 None 时仅可构造，调用 plan() 会报错。
 
@@ -473,195 +344,54 @@ class EpisodePlanner:
         instructions: str | None = None,
         *,
         on_more_to_plan: Callable[[], Awaitable[None]] | None = None,
-        gap: tuple[str, int] | None = None,
     ) -> PlanResult:
-        """规划下一批集：从账本推导的规划起点取窗口，产出剧情弧完整的集并提交账本。
+        def snapshot():
+            with self.pm.locked_source_mutation(self.project_name):
+                project = self.pm.load_project(self.project_name)
+                docs = discover_sources(self.project_path, project)
+                return project, remainder(project, docs), remaining_sources(project, docs)
 
-        当前源文件已无剩余有效内容时按整本源文清单的顺序推进到下一个文件；
-        ``source_exhausted=True`` 表示全部源文件都已规划完毕。
-
-        ``on_more_to_plan`` 在本批之后整本源文还有待规划的原文时调用一次：窗口不含整本源文的结尾时，
-        在请求模型之前调用；含结尾时，在模型给出的本批没有规划到结尾（如被每批集数上限截断）时调用。
-        源文已全部规划完毕、或本批报错时不调用。
-
-        ``gap`` 是一段未切分原文的终点 ``(源文件, 偏移)``：只规划以它为终点的那段未切分原文（删除切出集等留下的空段），
-        起点是同一文件里前面最近的切出集的结尾，终点之后不再规划；新集按源文位置插入，不替换任何集。
-        ``source_exhausted=True`` 此时表示这段原文已全部规划完毕。
-
-        ``instructions`` 是可选的用户分集附加指令（如按章节对齐切分），strip 后为空视同未传；
-        非空则原样注入规划 prompt 的中性「附加指令」分节，遵循强度由附加指令正文自行表达。规划按窗口
-        分多批、附加指令不持久化，调用方须在每批 plan 调用都重复带上。
-
-        新提交的集号若在磁盘上已有下游产物（剧本/媒体，见
-        :func:`lib.episode.episode_ledger.has_downstream_products`），说明该集实际已被消费过
-        （典型场景：先 ``reset_episode_planning`` 部分重置到更早集号、再带新 ``instructions``
-        重新规划，新布局与原消费范围重叠）；这类集提交时直接标 ``stale``（产物不删除），
-        随 ``PlanResult.stale_episodes`` 返回，不再需要额外确认——重置阶段已完成过一次
-        已消费集确认。
-        """
-        planning_instructions = (instructions or "").strip() or None
-
-        def snapshot() -> tuple[dict, list[SourceDoc], dict[str, str]]:
-            project = self.pm.load_project(self.project_name)
-            self._check_source_ranges(project)
-            sources = discover_sources(self.project_path, project)
-            self._check_source_fingerprints(project, sources=sources)
-            return project, sources, compute_source_fingerprints(sources)
-
-        project, pre_call_sources, used_fingerprints = await asyncio.to_thread(snapshot)
-        source_order = [doc.rel_path for doc in pre_call_sources]
-
-        start_ref = (
-            self._effective_start(project, pre_call_sources)
-            if gap is None
-            else _gap_start(project, pre_call_sources, gap)
-        )
-        source_rel, start = start_ref
-        text = next(doc.text for doc in pre_call_sources if doc.rel_path == source_rel)
-        if start > len(text):
-            raise EpisodePlanningError(f"规划起点越界：{source_rel} 长度 {len(text)}，起点 {start}；请检查账本")
-        limit = len(text) if gap is None else gap[1]
-        while not text[start:limit].strip():
-            next_rel = None if gap is not None else _next_source_rel(source_order, source_rel)
-            if next_rel is None:
-                project = await self._backfill_source_fingerprints_if_missing(
-                    project,
-                    used_fingerprints=used_fingerprints,
-                )
-                return PlanResult(
-                    episodes=[],
-                    cursor={"source_file": source_rel, "offset": start},
-                    source_exhausted=True,
-                    total_planned=_count_planned_episodes(project),
-                    ledger_stats=await asyncio.to_thread(self._compute_ledger_stats, project),
-                )
-            source_rel, start = next_rel, 0
-            text = next(doc.text for doc in pre_call_sources if doc.rel_path == source_rel)
-            limit = len(text)
-        later_units = (
-            sum(
-                count_reading_units(doc.text, project_source_language(project))
-                for doc in pre_call_sources[source_order.index(source_rel) + 1 :]
-            )
-            if planning_instructions and gap is None
-            else 0
-        )
-        context_entries = (
-            _context_entries(project) if gap is None else _gap_context_entries(project, pre_call_sources, start_ref)
-        )
-        pre_call_sources = []
-
-        window = _Window(
-            source_rel=source_rel,
-            text=text,
-            start=start,
-            limit=limit,
-            reaches_end=gap is not None or _next_source_rel(source_order, source_rel) is None,
-            followed_by_episode=gap is not None,
-        )
+        project, current, remaining = await asyncio.to_thread(snapshot)
+        entries = project.get("episodes") or []
+        if not current:
+            return PlanResult([], project.get("split_position"), True, len(entries))
+        language = project_source_language(project)
+        window = _Window(current.source_file, current.text, 0, len(current.text), len(remaining) == 1)
         drafts, ends = await self._draft_window(
             project,
             window,
-            context_entries=context_entries,
-            instructions=planning_instructions,
-            planned_count=_count_planned_episodes(project),
-            later_units=later_units,
+            context_entries=entries[-_CONTEXT_EPISODES_LIMIT:],
+            instructions=(instructions or "").strip() or None,
+            planned_count=len(entries),
+            later_units=sum(count_reading_units(doc.text, language) for doc in remaining[1:]) if instructions else 0,
             on_more_to_plan=on_more_to_plan,
         )
-        language = project_source_language(project)
-        window_is_final = window.is_final(self.window_chars)
-
-        summaries: list[EpisodePlanSummary] = []
-        committed: dict[str, Any] = {"stale": []}
-        next_num = episode_id_high_water(project) + 1
-        protected_ids = list(range(next_num, next_num + len(drafts)))
-
-        def _commit(p: dict) -> None:
-            self._check_source_ranges(p)
-            current_sources = discover_sources(self.project_path, p)
-            self._check_source_fingerprints(p, sources=current_sources)
-            locked_start = (
-                self._effective_start(p, current_sources) if gap is None else _gap_start(p, current_sources, gap)
+        cuts = []
+        for draft, end in zip(drafts, ends, strict=True):
+            metadata: dict[str, Any] = {"title": draft.title, "hook": draft.hook}
+            if isinstance(draft, DramaEpisodeDraft):
+                metadata["outline"] = {
+                    "story_beats": draft.story_beats,
+                    "next_episode_teaser": draft.next_episode_teaser,
+                }
+            cuts.append((end, metadata))
+        try:
+            ids, cursor, exhausted, total = await run_noninterruptible_sync(
+                cut_episodes, self.pm, self.project_name, current.revision, cuts
             )
-            if locked_start != start_ref:
-                raise PlanningConflictError("规划期间账本进度被并发修改，本次结果作废；请重新调用规划")
-            current_fingerprints = compute_source_fingerprints(current_sources)
-            changed = sorted(rel for rel, fp in used_fingerprints.items() if current_fingerprints.get(rel) != fp)
-            if changed:
-                raise _source_changed_error(changed)
-            episodes_list = [e for e in (p.get("episodes") or []) if e is not None]
-            if gap is None:
-                insert_at = next(
-                    (
-                        index + 1
-                        for index in range(len(episodes_list) - 1, -1, -1)
-                        if isinstance(episodes_list[index], Mapping) and is_cut_episode(episodes_list[index])
-                    ),
-                    len(episodes_list),
+        except EpisodeSourceError as exc:
+            raise PlanningConflictError("分集进度已被并发修改或原文不可写，请重新读取。") from exc
+        summaries = []
+        start = 0
+        for number, draft, end in zip(ids, drafts, ends, strict=True):
+            segment = current.text[start:end]
+            summaries.append(
+                EpisodePlanSummary(
+                    number, draft.title, draft.hook, count_reading_units(segment, language), *edge_sentences(segment)
                 )
-            else:
-                file_index = next(i for i, doc in enumerate(current_sources) if doc.rel_path == source_rel)
-                insert_at = cut_insert_index(
-                    episodes_list, cut_episode_placements(p, current_sources), (file_index, start)
-                )
-            new_entries: list[dict[str, Any]] = []
-            new_ids = allocate_episode_ids(p, len(drafts))
-            if new_ids != protected_ids:
-                raise PlanningConflictError("规划期间有并发写入分配了新的集 ID，本次结果作废；请重新调用规划")
-            prev = start
-            for num, draft_ep, rel_end in zip(new_ids, drafts, ends, strict=True):
-                abs_end = start + rel_end
-                entry = _ledger_entry_from_draft(
-                    draft_ep, num=num, source_rel=source_rel, start=prev, end=abs_end, status="planned"
-                )
-                if has_downstream_products(self.project_path, num, entry):
-                    entry["ledger_status"] = "stale"
-                    committed["stale"].append(num)
-                new_entries.append(entry)
-                segment = text[prev:abs_end]
-                first_sentence, last_sentence = edge_sentences(segment)
-                summaries.append(
-                    EpisodePlanSummary(
-                        episode=num,
-                        title=draft_ep.title,
-                        hook=draft_ep.hook,
-                        reading_units=count_reading_units(segment, language),
-                        ledger_status=entry["ledger_status"],
-                        first_sentence=first_sentence,
-                        last_sentence=last_sentence,
-                    )
-                )
-                prev = abs_end
-            p["episodes"] = [*episodes_list[:insert_at], *new_entries, *episodes_list[insert_at:]]
-            p[SOURCE_FINGERPRINTS_KEY] = current_fingerprints
-            text_cache = {source_rel: text}
-            self._write_new_episode_files(p, text_cache, new_ids=frozenset(new_ids), archives=archives)
-            sync_source_snapshots(self.project_path, p, text_cache)
-            committed["cursor"] = {"source_file": source_rel, "offset": start + ends[-1]}
-            committed["exhausted"] = (
-                window_is_final
-                and not text[start + ends[-1] : limit].strip()
-                and (gap is not None or _next_source_rel(source_order, source_rel) is None)
             )
-
-        formal_paths = [episode_source_path(self.project_path, num) for num in protected_ids]
-        formal_paths.append(self.project_path / "source" / "_remaining.txt")
-        archives = EpisodeFileArchives(
-            self.project_path,
-            protected_ids,
-            formal_paths,
-            source_files=whole_source_files(project),
-        )
-        final_project = await self._update_project(_commit, formal_paths=archives.prepare_protected_paths)
-        exhausted = bool(committed["exhausted"])
-        return PlanResult(
-            episodes=summaries,
-            cursor=committed["cursor"],
-            source_exhausted=exhausted,
-            stale_episodes=list(committed["stale"]),
-            total_planned=_count_planned_episodes(final_project),
-            ledger_stats=await asyncio.to_thread(self._compute_ledger_stats, final_project) if exhausted else None,
-        )
+            start = end
+        return PlanResult(summaries, cursor, exhausted, total)
 
     async def _draft_window(
         self,
@@ -807,255 +537,6 @@ class EpisodePlanner:
             issues = summarize_validation_error(exc, model=draft_model)
             logger.warning("分集规划 schema 校验失败 fields=%s response_chars=%d", issues, len(response_text))
             raise _DraftRejected([f"输出不符合 schema：{issues}"]) from exc
-
-    @staticmethod
-    def _effective_start(project: Mapping[str, Any], sources: list[SourceDoc]) -> tuple[str, int]:
-        """下一批规划起点：由账本推导，见 :func:`lib.episode.episode_sources.planning_start`。"""
-        start = planning_start(project, sources)
-        if start is None:
-            raise EpisodePlanningError("整本源文还没有文件，请先上传小说原文")
-        return start
-
-    @staticmethod
-    def _span_files(order: list[str], span: SourceSpan) -> list[str]:
-        """原文范围经过的文件，按整本源文顺序；起止文件不在清单里时只给起止两个文件。"""
-        if span.source_file in order and span.end_file in order:
-            return order[order.index(span.source_file) : order.index(span.end_file) + 1]
-        return list(dict.fromkeys((span.source_file, span.end_file)))
-
-    def _load_normalized_source(self, rel: str) -> str:
-        try:
-            path = safe_join(self.project_path, rel, allow_base=True)
-        except PathTraversalError as exc:
-            raise EpisodePlanningError(f"源文件路径越出项目目录：{rel}") from exc
-        if not path.is_file():
-            raise EpisodePlanningError(f"源文件不存在：{rel}")
-        try:
-            return normalize_source_text(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError) as exc:
-            raise EpisodePlanningError(f"源文件读取失败：{rel}: {exc}") from exc
-
-    def _check_source_fingerprints(self, project: Mapping[str, Any], *, sources: list[SourceDoc] | None = None) -> None:
-        """比对账本记录的源文指纹与当前源文，不一致（含记录文件已消失）即拒绝规划。
-
-        存量项目无记录 / 新源文件尚未记录时不比对（首次 plan 只补记不报错）。``sources`` 由
-        调用方传入以复用已读取的源文快照，缺省时现读一次。
-        """
-        docs = sources if sources is not None else discover_sources(self.project_path, project)
-        mismatched = mismatched_source_fingerprints(project.get(SOURCE_FINGERPRINTS_KEY), docs)
-        if mismatched:
-            raise _source_changed_error(mismatched)
-
-    @staticmethod
-    def _check_source_ranges(project: Mapping[str, Any]) -> None:
-        """账本存在没有位置记录的切出集即拒绝规划（旧拆分流程遗留，指路全量重置）。
-
-        没有 ``source_range`` 的切出集既无法重造派生文件、也无法证明其覆盖的原文范围，
-        续接规划只会与它重叠或遗漏。消费链路（剧本 / 媒体 / 状态 / 导出）不受影响；
-        自带原文与无原文的集不占用整本源文，不在此列。
-        """
-        missing = legacy_cut_episode_ids(project)
-        if missing:
-            raise _missing_source_range_error(missing)
-
-    async def _backfill_source_fingerprints_if_missing(
-        self,
-        project: Mapping[str, Any],
-        *,
-        used_fingerprints: dict[str, str],
-    ) -> dict:
-        """存量项目在 ``source_exhausted`` 早退路径上补记指纹：该路径不经过 ``plan()`` 的
-        提交闭包，若跳过会让「首次 plan 补记指纹」对源文已规划完的存量项目失效——后续等长
-        编辑旧正文都因无基线可比而放行。已有指纹的项目直接原样返回，不重复计算。
-
-        ``used_fingerprints`` 是本次 plan() 调用锁外读入的源文摘要基线（入口快照 + 循环
-        中途新发现的源文件）：锁内复核与常规提交路径同一套逃生口——若 plan() 保存快照后、
-        本闭包读取前源文被改动，直接把变更内容登记为基线会让这次变更永久失去可比对象，
-        须先拒绝。
-        """
-        if project.get(SOURCE_FINGERPRINTS_KEY) is not None:
-            return dict(project)
-
-        def _commit(p: dict) -> None:
-            current_sources = discover_sources(self.project_path, p)
-            self._check_source_fingerprints(p, sources=current_sources)
-            current_fingerprints = compute_source_fingerprints(current_sources)
-            changed = sorted(rel for rel, fp in used_fingerprints.items() if current_fingerprints.get(rel) != fp)
-            if changed:
-                raise _source_changed_error(changed)
-            p[SOURCE_FINGERPRINTS_KEY] = current_fingerprints
-
-        return await self._update_project(_commit)
-
-    async def _update_project(
-        self,
-        mutate: Callable[[dict], None],
-        *,
-        formal_paths: tuple[Path, ...] | Callable[[], list[Path]] = (),
-    ) -> dict:
-        return await run_sync_transaction(
-            self.pm.update_project,
-            self.project_name,
-            mutate,
-            formal_paths=formal_paths,
-        )
-
-    def _write_new_episode_files(
-        self,
-        project: Mapping[str, Any],
-        text_cache: dict[str, str],
-        *,
-        new_ids: frozenset[int],
-        archives: EpisodeFileArchives,
-    ) -> None:
-        """写本次新规划的集的派生集文件，其他集的集文件不动。
-
-        新集 ID 上已有的同名文件不在账本里，不是任何一集的原文，先改名留底，再写新集的派生文件。余文文件
-        ``_remaining.txt`` 不是源文，也不记录规划进度，一并清理。
-
-        两阶段执行：先校验并构建写入计划，全部通过后再统一落盘——原文范围非法或源文不可读时在校验阶段抛错中止
-        提交（账本写回随之回滚，集文件未动）。
-        """
-        source_dir = self.project_path / "source"
-        if source_dir.is_symlink():
-            raise EpisodePlanningError("source/ 不能是符号链接，拒绝派生集文件")
-        writes: list[tuple[Path, str]] = []
-        order = whole_source_files(project)
-        for entry in project.get("episodes") or []:
-            if not isinstance(entry, dict):
-                continue
-            num = parse_episode_num(entry.get("episode"))
-            if num is None or num not in new_ids:
-                continue
-            span = parse_source_range(entry)
-            if span is None:
-                raise EpisodePlanningError(f"集（id={num}）原文范围记录非法，无法写入集文件，提交已中止")
-            for rel in self._span_files(order, span):
-                if rel not in text_cache:
-                    try:
-                        text_cache[rel] = self._load_normalized_source(rel)
-                    except EpisodePlanningError as exc:
-                        raise EpisodePlanningError(f"集（id={num}）集文件写入失败，提交已中止：{exc}") from exc
-            content = span_text(text_cache, order, span)
-            if content is None:
-                raise EpisodePlanningError(
-                    f"集（id={num}）原文范围越界（{span.source_file} start={span.start}，{span.end_file} end={span.end}），"
-                    "无法写入集文件，提交已中止"
-                )
-            writes.append((episode_source_path(self.project_path, num), content))
-        source_dir.mkdir(exist_ok=True)
-        archives.apply()
-        for episode_path, content in writes:
-            episode_path.write_text(content, encoding="utf-8", newline="\n")
-        remaining = source_dir / "_remaining.txt"
-        if remaining.is_file():
-            try:
-                remaining.unlink()  # hard-delete: derived -- 未切分原文的派生文件，可由分集账本重新生成
-            except OSError as exc:
-                logger.warning("余文文件清理失败（不阻断提交）：%s: %s", remaining, exc)
-
-    def _compute_ledger_stats(self, project: Mapping[str, Any]) -> LedgerStats:
-        """账本现算全局体量分布：累计集数、最小 5 集、体量中位数（供偏差核对用）。
-
-        读原文按 source_range 切片计体量。无位置记录或原文读取失败的条目跳过，
-        不阻断整体统计（核对材料本身是尽力而为、非提交前置校验）。
-        """
-        language = project_source_language(project)
-        text_cache: dict[str, str] = {}
-        order = whole_source_files(project)
-        units_by_episode: dict[int, int] = {}
-        for entry in project.get("episodes") or []:
-            if not isinstance(entry, dict):
-                continue
-            num = parse_episode_num(entry.get("episode"))
-            if num is None:
-                continue
-            span = parse_source_range(entry)
-            if span is None:
-                continue
-            try:
-                for rel in self._span_files(order, span):
-                    if rel not in text_cache:
-                        text_cache[rel] = self._load_normalized_source(rel)
-            except EpisodePlanningError:
-                continue
-            text = span_text(text_cache, order, span)
-            if text is None:
-                continue
-            units_by_episode[num] = count_reading_units(text, language)
-
-        ordered = sorted(units_by_episode.items(), key=lambda pair: (pair[1], pair[0]))
-        values = sorted(units_by_episode.values())
-        return LedgerStats(
-            total_episodes=_count_planned_episodes(project),
-            smallest=ordered[:5],
-            median_units=round(statistics.median(values)) if values else None,
-            target_volume=resolve_episode_target_volume(project, language=language),
-        )
-
-
-def _next_source_rel(source_order: list[str], rel: str) -> str | None:
-    """整本源文清单中 ``rel`` 之后的下一个文件；``rel`` 不在清单或已是最后一个时返回 None。"""
-    try:
-        index = source_order.index(rel)
-    except ValueError:
-        return None
-    return source_order[index + 1] if index + 1 < len(source_order) else None
-
-
-def _gap_start(project: Mapping[str, Any], sources: list[SourceDoc], gap: tuple[str, int]) -> tuple[str, int]:
-    """以 ``gap`` 为终点的那段未切分原文的起点；它已不是未切分的原文时拒绝。"""
-    rel, end = gap
-    index = next((i for i, doc in enumerate(sources) if doc.rel_path == rel), None)
-    if index is None:
-        raise EpisodePlanningError(f"整本源文里没有这个可读的文件：{rel}")
-    if not 0 < end <= len(sources[index].text):
-        raise EpisodePlanningError(f"未切分原文的终点越界：{rel} 长度 {len(sources[index].text)}，终点 {end}")
-    found = unsplit_range_ending_at(cut_episode_placements(project, sources), file_index=index, end=end)
-    if found is None:
-        raise EpisodePlanningError("这段原文已经切成集，不再是未切分的原文；请刷新后重试")
-    return rel, found[0]
-
-
-def _gap_context_entries(
-    project: Mapping[str, Any], sources: list[SourceDoc], start_ref: tuple[str, int]
-) -> list[dict[str, Any]]:
-    """规划空段时的续写上下文：按源文位置排在空段之前的末尾若干个切出集。"""
-    placements = cut_episode_placements(project, sources)
-    index = next(i for i, doc in enumerate(sources) if doc.rel_path == start_ref[0])
-    before = sorted((p for p in placements.values() if p.position < (index, start_ref[1])), key=lambda p: p.position)
-    by_id = {
-        parse_episode_num(entry.get("episode")): entry
-        for entry in project.get("episodes") or []
-        if isinstance(entry, dict)
-    }
-    return [by_id[p.episode] for p in before[-_CONTEXT_EPISODES_LIMIT:] if p.episode in by_id]
-
-
-def _count_planned_episodes(project: Mapping[str, Any]) -> int:
-    """账本现算已切出的集数（含全部 ledger_status），供全局进度提示使用；其他来源的集不计。"""
-    return sum(
-        1
-        for entry in (project.get("episodes") or [])
-        if isinstance(entry, dict) and parse_episode_num(entry.get("episode")) is not None and is_cut_episode(entry)
-    )
-
-
-def _context_entries(project: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """已规划末尾若干集的 标题+钩子，作为续写连贯性上下文。
-
-    只取有位置记录的切出集：其他来源的集与没有 source_range 的旧拆分存量集不是本机制规划出来的，
-    它们的标题/钩子未必出自同一套分集口径，不拿来当续写基准。
-    """
-    anchored = [
-        entry
-        for entry in project.get("episodes") or []
-        if isinstance(entry, dict)
-        and parse_episode_num(entry.get("episode")) is not None
-        and is_cut_episode(entry)
-        and isinstance(entry.get("source_range"), Mapping)
-    ]
-    return anchored[-_CONTEXT_EPISODES_LIMIT:]
 
 
 def _build_planning_prompt(

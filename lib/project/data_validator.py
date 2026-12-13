@@ -18,17 +18,10 @@ from pydantic import ValidationError
 
 from arcreel_market_core.validation_messages import MessageJoin, MessagePart, MessageRef, ValidationMessage
 from lib.agent.profile_manifest import VALID_CONTENT_MODES as _VALID_CONTENT_MODES
-from lib.episode.episode_ledger import (
-    LEDGER_STATUSES,
-    EpisodeOutline,
-    SourceRange,
-    parse_positive_episode_num,
-)
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     SOURCE_ORIGINS,
     WHOLE_SOURCE_FILES_KEY,
-    SourceOrigin,
     is_whole_source_file_path,
 )
 from lib.episode.episode_target_duration import (
@@ -38,6 +31,10 @@ from lib.episode.episode_target_duration import (
     is_valid_episode_target_duration,
 )
 from lib.episode.source_kinds import SOURCE_KIND_FIELD, SOURCE_KINDS, is_source_kind
+from lib.episode.source_text import (
+    EpisodeOutline,
+    parse_positive_episode_num,
+)
 from lib.infra.json_io import load_json_or_none
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.validation_messages import ValidationResult
@@ -102,7 +99,7 @@ def _allowed(values: Iterable[str]) -> str:
 def _pydantic_error_summary(exc: ValidationError) -> MessageJoin:
     """把 ValidationError 压成 ``字段: 原因`` 摘要片段，供 errors 列表内嵌。
 
-    自定义校验器把失败原因以翻译键抛出（见 ``lib.episode.episode_ledger``），这里还原成
+    自定义校验器把失败原因以翻译键抛出（见 ``lib.episode.source_text``），这里还原成
     ``MessageRef`` 让原因跟随请求语言；Pydantic 内置报错无可翻译结构，原样并入。
     """
     parts: list[MessagePart] = []
@@ -292,19 +289,7 @@ class DataValidator:
         return resolved_path
 
     @staticmethod
-    def _validate_episode_ledger_fields(episode: dict[str, Any], prefix: str, errors: list[ValidationMessage]) -> None:
-        """分集账本字段的形状校验（全部可缺失 = 该集无位置记录），形状真相源复用 lib.episode.episode_ledger 模型。
-
-        ``ledger_status`` 只校验类型：它是咨询性的消费状态，位置真相在 ``source_range``。
-        当前状态集之外的取值按「无状态」容忍不报错——存量 project.json 可能留有历史版本
-        写入的、现已废弃的状态值，为此把老项目整体判成损坏得不偿失。
-        """
-        ledger_status = episode.get("ledger_status")
-        if ledger_status is not None and not isinstance(ledger_status, str):
-            errors.append(_m("val_ledger_status_type", prefix=prefix, value=repr(ledger_status)))
-        elif isinstance(ledger_status, str) and ledger_status not in LEDGER_STATUSES:
-            logger.debug("%s: ledger_status 取值 %r 不在当前状态集内，按无状态处理", prefix, ledger_status)
-
+    def _validate_episode_fields(episode: dict[str, Any], prefix: str, errors: list[ValidationMessage]) -> None:
         source_origin = episode.get(SOURCE_ORIGIN_FIELD)
         if source_origin is not None and source_origin not in SOURCE_ORIGINS:
             errors.append(
@@ -317,17 +302,6 @@ class DataValidator:
             )
 
         _validate_source_kind(episode, prefix, errors)
-
-        source_range = episode.get("source_range")
-        if source_range is not None and source_origin in (SourceOrigin.OWN.value, SourceOrigin.NONE.value):
-            errors.append(_m("val_source_range_requires_whole_source", prefix=prefix))
-        if source_range is not None:
-            try:
-                SourceRange.model_validate(source_range)
-            except ValidationError as exc:
-                errors.append(
-                    _m("val_field_invalid", field=f"{prefix}: source_range", detail=_pydantic_error_summary(exc))
-                )
 
         hook = episode.get("hook")
         if hook is not None and not isinstance(hook, str):
@@ -480,7 +454,7 @@ class DataValidator:
                 elif not isinstance(script_file, str):
                     errors.append(_m("val_field_must_be_string", field=f"{prefix}: script_file"))
 
-                self._validate_episode_ledger_fields(episode, prefix, errors)
+                self._validate_episode_fields(episode, prefix, errors)
 
         whole_source = project.get(WHOLE_SOURCE_FILES_KEY)
         if whole_source is not None:

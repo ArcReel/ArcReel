@@ -15,7 +15,6 @@ from server.services.episodes.planning import (
     PlanningChain,
     clear_stopped_planning_window,
     execute_plan_episodes,
-    planning_gap,
 )
 from server.services.episodes.text_task_queue import (
     TEXT_BATCH_SERVICES,
@@ -44,7 +43,7 @@ async def execute_queued_text_task(
         scope = ProjectScope(project_name=str(task["project_name"]), data_root=DataRootLayout.current().root)
         services = services or Services.defaults(await asyncio.to_thread(ProjectManager, scope.data_root))
     task_type = task["task_type"]
-    if task_type != TEXT_EPISODE_PLAN or "replan" in payload:
+    if task_type != TEXT_EPISODE_PLAN or "replan" in payload or "gap" in payload:
         raise ValueError(f"unsupported text task_type: {task_type}")
     try:
         outcome = await execute_plan_episodes(
@@ -53,7 +52,6 @@ async def execute_queued_text_task(
             services,
             planner_cls=planner_cls,
             chain=PlanningChain(task=task, services=services) if payload.get("continue_to_end") else None,
-            gap=planning_gap(payload.get("gap")),
         )
     finally:
         clear_stopped_planning_window(str(task["task_id"]))

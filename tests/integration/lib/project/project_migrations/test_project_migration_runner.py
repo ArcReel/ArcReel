@@ -363,7 +363,10 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         prompt = {"action": "Wave", "dialogue": [{"speaker": "Lin", "line": line} for line in lines]}
         scene = {"scene_id": "E1S1", "video_prompt": prompt}
         script.write_text(json.dumps({"episode": 1, "content_mode": "drama", "scenes": [scene]}))
-        inputs = [root / "project.json", draft, script]
+        orphan = root / "source/snapshots/note.txt"
+        orphan.parent.mkdir(parents=True, exist_ok=True)
+        orphan.write_text("失去归属的旧原文")
+        inputs = [root / "project.json", draft, script, orphan]
         original = [path.read_bytes() for path in inputs]
         replace = os.replace
 
@@ -394,7 +397,13 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         assert project["episodes"] == [{"episode": 1, "item_id_high_water": max(17, highest)}]
         report = visible_migration_report(root)
         assert report
-        assert [item.file for item in report.adjusted] == [draft.relative_to(root).as_posix()]
+        assert {item.file for item in report.adjusted} == {
+            draft.relative_to(root).as_posix(),
+            orphan.relative_to(root).as_posix(),
+        }
+        [backup] = [item.backup for item in report.adjusted if item.file == "source/snapshots/note.txt"]
+        assert backup
+        assert (root / backup).read_bytes() == original[-1]
 
 
 @pytest.mark.invariant
@@ -434,7 +443,10 @@ def _restore_v22_episode(tmp_projects: Path, script: str, conflict: bool):
     assert json.loads((root / "project.json").read_bytes())["episodes"][0]["item_id_high_water"] == 9
     report = visible_migration_report(root)
     assert report
-    assert {item.file for item in report.adjusted} == {draft, script}
+    assert {item.file for item in report.adjusted} == {draft, script, "source/episode_2.txt"}
+    [source] = [item for item in report.adjusted if item.code == "source_original_preserved"]
+    assert source.backup
+    assert (root / source.backup).read_bytes() == b"text"
     [kept] = [item for item in report.adjusted if item.code == "prompt_original_preserved"]
     assert kept.backup
     assert (root / kept.backup).read_bytes() == deleted
@@ -523,3 +535,60 @@ def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_origina
     assert report.adjusted[0].code == "prompt_original_preserved"
     assert (root / report.adjusted[0].backup).read_bytes() == original
     assert not migrate_project_dir(root)
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(edited=st.booleans(), proof=st.booleans(), tail=st.sampled_from(["终", "🌱", "До свидания"]))
+def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_ranges(edited, proof, tail):
+    import hashlib
+
+    with TemporaryDirectory() as tmp:
+        a, b = "source/a.txt", "source/b.txt"
+        texts = {a: "前半", b: "后" + tail}
+        fingerprints = {k: hashlib.sha256(text.encode()).hexdigest() for k, text in texts.items()}
+        if not proof:
+            fingerprints.pop(a)
+        root = _write_project(
+            Path(tmp),
+            "demo",
+            {
+                "schema_version": 22,
+                "whole_source_files": [{"source_file": a, "source_kind": "screenplay"}, {"source_file": b}],
+                "source_fingerprints": fingerprints,
+                "episodes": [
+                    {
+                        "episode": 1,
+                        "source_origin": "whole_source",
+                        "ledger_status": "planned",
+                        "source_range": {"source_file": a, "start": 1, "end_file": b, "end": 1},
+                    }
+                ],
+            },
+        )
+        SQLiteHistory(root).create({})
+        (root / "source").mkdir()
+        for rel, text in texts.items():
+            (root / rel).write_text(text)
+        source = root / "source/episode_1.txt"
+        if edited:
+            source.write_text("本集手改")
+        (root / "source/episode_01.txt").write_text("另一份")
+        assert migrate_project_dir(root)
+        assert not migrate_project_dir(root)
+        project = json.loads((root / "project.json").read_bytes())
+        assert project["split_position"] == {"source_file": b, "offset": 1}
+        episode = project["episodes"][0]
+        assert "source_range" not in episode
+        assert "ledger_status" not in episode
+        if edited or proof:
+            assert episode["source_kind"] == "screenplay"
+            assert source.read_text() == ("本集手改" if edited else "半后")
+        else:
+            assert not source.exists()
+        report = visible_migration_report(root)
+        assert report
+        kept = {(root / item.backup).read_text() for item in report.adjusted if item.backup}
+        assert "另一份" in kept
+        if edited:
+            assert "本集手改" in kept

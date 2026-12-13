@@ -1,43 +1,33 @@
-"""登记集原文与整本源文文件的服务命令。
-
-- 整本源文：上传或新建的源文件接在清单末尾（:func:`register_whole_source_file`）；删除时移出清单。
-- 逐集原文：每个文件登记为播出顺序末尾的一集自带原文的集，分配新集 ID（:func:`add_own_source_episode`）。
-- 集页填写：无原文的集填上原文后转为自带原文的集；自带原文的集改写原文；切出集的集文件是派生物，
-  不经这里改写（:func:`set_episode_source_text`）。
-- 源文件类型：剧情演绎项目登记原文时一并记类型，缺省为小说；整本源文文件的类型可以单独改
-  （:func:`set_whole_source_file_kind`）。改类型不改源文指纹，也不动账本。
-
-写源文与改 ``project.json`` 在同一把项目锁内完成（``ProjectManager.locked_source_registration``）。
-"""
+"""本集原文的读取、写入和整本原文的追加。"""
 
 from contextlib import ExitStack
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.episode.episode_ids import allocate_episode_ids
-from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES, normalize_source_text, parse_positive_episode_num
-from lib.episode.episode_paths import episode_script_relpath, episode_source_path, episode_source_relpath
+from lib.episode.episode_paths import episode_script_relpath, episode_source_path
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     SourceOrigin,
-    append_whole_source_file,
     archive_episode_file_path,
-    changed_outside_service,
     discover_sources,
     episode_source_origin,
-    is_episode_source_file,
     is_whole_source_file_path,
-    remove_whole_source_file,
+    remaining_sources,
     whole_source_files,
 )
 from lib.episode.source_kinds import (
     SourceKind,
+    entry_source_kind,
     record_episode_kind,
-    record_whole_source_file_kind,
-    source_kind_applies,
     whole_source_file_kind,
 )
-from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.episode.source_text import SourceDoc, normalize_source_text, parse_positive_episode_num
+from lib.infra.content_digest import canonical_json_digest
+from lib.infra.json_io import atomic_write_bytes
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -51,42 +41,11 @@ class EpisodeSourceError(ValueError):
         self.code = code
 
 
-def register_whole_source_file(
-    project: dict[str, Any], rel: str, *, index: int | None = None, source_kind: SourceKind | None = None
-) -> bool:
-    """把直接位于 ``source/`` 下的源文件登记进整本源文，返回是否新增。
-
-    ``index`` 是登记后文件在清单里的下标，缺省时接在末尾。已登记、不是源文文件名（点 / 下划线前缀、
-    扩展名不是 .txt / .md），或是账本里某一集的集文件时不登记。剧情演绎项目新登记的文件记
-    ``source_kind``，缺省为小说；已登记的文件类型不变。
-    """
-    if not is_whole_source_file_path(rel) or is_episode_source_file(project, rel):
-        return False
-    added = append_whole_source_file(project, rel, index=index)
-    if added:
-        record_whole_source_file_kind(project, rel, source_kind)
-    return added
-
-
-def unregister_source_file(project: dict[str, Any], rel: str) -> None:
-    """删除源文件前的登记处置：移出整本源文清单；是自带原文的集的集文件时，该集转为无原文。
-
-    切出集的集文件由分集规划派生，拒绝删除。
-    """
-    raw_episodes = project.get("episodes")
-    owners = [
-        entry
-        for entry in (raw_episodes if isinstance(raw_episodes, list) else [])
-        if isinstance(entry, dict)
-        and (episode := parse_positive_episode_num(entry.get("episode"))) is not None
-        and episode_source_relpath(episode) == rel
-    ]
-    if any(episode_source_origin(entry) is SourceOrigin.WHOLE_SOURCE for entry in owners):
-        raise EpisodeSourceError("episode_source_derived", f"{rel} 是切出集的集文件，由分集规划派生，不能直接删除")
-    remove_whole_source_file(project, rel)
-    for entry in owners:
-        if episode_source_origin(entry) is SourceOrigin.OWN:
-            entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
+def register_whole_source_file(project: dict, rel: str, *, source_kind: SourceKind | None = None) -> None:
+    if not is_whole_source_file_path(rel):
+        raise EpisodeSourceError("source_name_reserved", "文件名无效")
+    if rel not in whole_source_files(project):
+        project.setdefault("whole_source_files", []).append({"source_file": rel, "source_kind": source_kind or "novel"})
 
 
 def _restore_file(path: Path, content: bytes | None) -> None:
@@ -94,7 +53,7 @@ def _restore_file(path: Path, content: bytes | None) -> None:
     if content is None:
         path.unlink(missing_ok=True)  # hard-delete: rollback -- 撤销时移除事务前不存在的文件
     else:
-        path.write_bytes(content)
+        atomic_write_bytes(path, content, journal=False)
 
 
 def write_episode_source_file(
@@ -112,7 +71,7 @@ def write_episode_source_file(
     elif path.exists():
         previous = path.read_bytes()
     undo.callback(_restore_file, path, previous)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    atomic_write_bytes(path, text.encode("utf-8"))
 
 
 def _require_text(text: str) -> str:
@@ -133,9 +92,11 @@ def add_own_source_episode(
 ) -> int:
     """在 ``locked_source_registration`` 块内登记一集自带原文的集：分配新集 ID、写集文件、接在播出顺序末尾。
 
-    盘上与新集 ID 同名、没有登记的 ``episode_N.txt`` 先改名留底，不被覆盖。剧情演绎项目的条目记
+    盘上与新集 ID 同名、没有登记的 ``episode_N.txt`` 先改名留底，不被覆盖。新集记
     ``source_kind``，缺省为小说。返回新集 ID。
     """
+    if project.get("content_mode") == "ad":
+        raise EpisodeSourceError("episode_manage_ad_episode_locked", "广告项目只有一集")
     normalized = _require_text(text)
     (episode,) = allocate_episode_ids(project, 1)
     write_episode_source_file(project_dir, episode, normalized, archive_existing=True, undo=undo)
@@ -153,161 +114,144 @@ def add_own_source_episode(
     return episode
 
 
+class SourceReplacement(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    old_text: str = Field(min_length=1, description="必须在当前本集原文中恰好出现一次")
+    new_text: str
+
+
+class SourceEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    revision: str = Field(min_length=1, description="get_episode_source 实际读到的 revision，冲突时重新读取")
+    text: str | None = None
+    replacements: list[SourceReplacement] | None = Field(default=None, min_length=1)
+    source_kind: SourceKind | None = None
+
+    @model_validator(mode="after")
+    def check_change(self):
+        if self.text is not None and self.replacements is not None:
+            raise ValueError("text 与 replacements 不能同时提供")
+        if self.text is None and not self.replacements and not self.source_kind:
+            raise ValueError("请提供原文、局部替换或原文类型")
+        return self
+
+
+def claim_story(project: dict) -> bool:
+    """首次导入在项目锁内领取一次生成机会，已有设定不得覆盖。"""
+    if project.get("story_initialized") or project.get("overview") or project.get("content_mode") == "ad":
+        return False
+    project["story_initialized"] = True
+    return not whole_source_files(project) and not any(
+        episode_source_origin(e) is SourceOrigin.OWN for e in project.get("episodes", [])
+    )
+
+
+class EpisodeSource(BaseModel):
+    first_import: bool = Field(default=False, exclude=True)
+    episode_id: int
+    text: str
+    source_kind: SourceKind
+    revision: str
+
+
+def _entry(project: dict, episode: int) -> dict:
+    for entry in project.get("episodes", []):
+        if parse_positive_episode_num(entry.get("episode")) == episode:
+            return entry
+    raise EpisodeSourceError("episode_not_found", "找不到这一集")
+
+
+def episode_source_snapshot(root: Path, project: dict, episode: int) -> EpisodeSource:
+    """在调用方的项目锁内读同一份原文与基线。未写过的原文也有基线。"""
+    entry = _entry(project, episode)
+    path = episode_source_path(root, episode)
+    if path.is_symlink():
+        raise EpisodeSourceError("episode_source_symlink", "原文文件是符号链接")
+    text = ""
+    if episode_source_origin(entry) is SourceOrigin.OWN:
+        text = normalize_source_text(path.read_text(encoding="utf-8"))
+    kind = entry_source_kind(project, entry) or "novel"
+    revision = entry.get("source_revision") or canonical_json_digest([episode, text, kind])
+    return EpisodeSource(episode_id=episode, text=text, source_kind=kind, revision=revision)
+
+
+def read_episode_source(pm: ProjectManager, name: str, episode: int) -> EpisodeSource:
+    with pm.locked_source_mutation(name) as folder:
+        return episode_source_snapshot(folder.parent, pm.load_project(name), episode)
+
+
 def set_episode_source_text(
-    pm: ProjectManager,
-    project_name: str,
-    episode: int,
-    text: str,
-    *,
-    source_kind: SourceKind | None = None,
-) -> SourceOrigin:
-    """集页填写或改写本集原文：写集文件，无原文的集转为自带原文的集。
-
-    切出集的集文件由账本派生，改动要走分集规划，这里拒绝。无原文的集在盘上恰有同名文件时，那份文件不是
-    本集原文，先改名留底再写。剧情演绎项目同时记 ``source_kind``：缺省时保留已有类型，没有记录时记小说。
-    """
-    normalized = _require_text(text)
-    project_dir = pm.get_project_path(project_name)
-    with pm.locked_source_registration(project_name) as (_source_dir, project, undo):
-        raw_episodes = project.get("episodes")
-        entry = next(
-            (
-                item
-                for item in (raw_episodes if isinstance(raw_episodes, list) else [])
-                if isinstance(item, dict) and parse_positive_episode_num(item.get("episode")) == episode
-            ),
-            None,
+    pm: ProjectManager, name: str, episode: int, edit: SourceEdit, *, importing: bool = False
+) -> EpisodeSource:
+    with pm.locked_source_registration(name) as (folder, project, undo):
+        current = episode_source_snapshot(folder.parent, project, episode)
+        if edit.revision != current.revision:
+            raise EpisodeSourceError("episode_source_conflict", "本集原文已更新。请重新读取并核对修改。")
+        text = current.text if edit.text is None else edit.text
+        for replacement in edit.replacements or ():
+            old = normalize_source_text(replacement.old_text)
+            if text.find(old) < 0 or text.find(old) != text.rfind(old):
+                raise EpisodeSourceError("episode_source_match", "替换片段须在原文中恰好出现一次。")
+            text = text.replace(old, replacement.new_text, 1)
+        text = _require_text(text)
+        kind = edit.source_kind or current.source_kind
+        if (text, kind) == (current.text, current.source_kind):
+            return current
+        entry = _entry(project, episode)
+        if text != current.text:
+            write_episode_source_file(folder.parent, episode, text, archive_existing=not current.text, undo=undo)
+        first = importing and claim_story(project)
+        entry.update(source_origin="own", source_kind=kind, source_revision=uuid4().hex)
+        return EpisodeSource(
+            first_import=first, episode_id=episode, text=text, source_kind=kind, revision=entry["source_revision"]
         )
-        if entry is None:
-            raise EpisodeSourceError("episode_not_found", f"集（id={episode}）不在账本中")
-        origin = episode_source_origin(entry)
-        if origin is SourceOrigin.WHOLE_SOURCE:
-            raise EpisodeSourceError(
-                "episode_source_derived",
-                f"集（id={episode}）切自整本源文，集原文由分集规划派生，不能直接改写",
+
+
+class Remainder(BaseModel):
+    source_file: str
+    offset: int
+    text: str
+    source_kind: SourceKind
+    revision: str
+
+
+def remainder(project: dict, docs: list[SourceDoc]) -> Remainder | None:
+    remaining = remaining_sources(project, docs)
+    if not remaining:
+        return None
+    doc = remaining[0]
+    offset = next(len(item.text) for item in docs if item.rel_path == doc.rel_path) - len(doc.text)
+    kind = whole_source_file_kind(project, doc.rel_path) or "novel"
+    revision = canonical_json_digest([doc.rel_path, offset, doc.text, kind])
+    return Remainder(source_file=doc.rel_path, offset=offset, text=doc.text, source_kind=kind, revision=revision)
+
+
+def read_remainder(pm: ProjectManager, name: str) -> Remainder | None:
+    with pm.locked_source_mutation(name) as folder:
+        project = pm.load_project(name)
+        return remainder(project, discover_sources(folder.parent, project))
+
+
+def cut_episodes(
+    pm: ProjectManager, name: str, revision: str, cuts: list[tuple[int, dict]]
+) -> tuple[list[int], dict, bool, int]:
+    """手动或模型切分同一余段。终点按 Unicode 码点计数，相对于余段开头。"""
+    with pm.locked_source_registration(name) as (folder, project, undo):
+        docs = discover_sources(folder.parent, project)
+        current = remainder(project, docs)
+        if not current or revision != current.revision:
+            raise EpisodeSourceError("episode_source_conflict", "切分进度已更新，请重新读取余段。")
+        start = 0
+        ids = []
+        for end, metadata in cuts:
+            if not start < end <= len(current.text):
+                raise EpisodeSourceError("episode_source_match", "请选择待切原文中的终点。")
+            number = add_own_source_episode(
+                folder.parent, project, current.text[start:end], undo=undo, source_kind=current.source_kind
             )
-        write_episode_source_file(
-            project_dir, episode, normalized, archive_existing=origin is SourceOrigin.NONE, undo=undo
-        )
-        entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.OWN.value
-        record_episode_kind(project, entry, source_kind)
-    return SourceOrigin.OWN
-
-
-def _unregistered_source_path(project_dir: Path, project: dict[str, Any], filename: str) -> Path:
-    """``source/`` 下一个没有登记的文本文件；文件名不合法、不存在或已登记时拒绝。"""
-    path = PurePosixPath(filename)
-    rel = f"source/{filename}"
-    if (
-        len(path.parts) != 1
-        or filename in {".", ".."}
-        or filename.startswith(".")
-        or "\\" in filename
-        or path.suffix.lower() not in SOURCE_TEXT_SUFFIXES
-    ):
-        raise EpisodeSourceError("source_file_not_found", f"没有这个源文件：{filename}")
-    try:
-        # Windows 上 "C:x.txt" 这类带盘符的单段名会拼到项目外，交给 safe_join 判越界
-        safe_join(project_dir / "source", filename)
-    except PathTraversalError as exc:
-        raise EpisodeSourceError("source_file_not_found", f"没有这个源文件：{filename}") from exc
-    source_path = project_dir / "source" / filename
-    if source_path.is_symlink() or not source_path.is_file():
-        raise EpisodeSourceError("source_file_not_found", f"没有这个源文件：{filename}")
-    if rel in whole_source_files(project) or is_episode_source_file(project, rel):
-        raise EpisodeSourceError("source_file_registered", f"源文件已经登记过：{filename}")
-    return source_path
-
-
-def _read_source_bytes(path: Path) -> tuple[bytes, str]:
-    """读源文件的原始字节与 UTF-8 文本；读不出或不是 UTF-8 时拒绝。"""
-    try:
-        raw = path.read_bytes()
-        return raw, raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise EpisodeSourceError("source_file_unreadable", f"源文件不是可读的 UTF-8 文本：{path.name}") from exc
-
-
-def adopt_source_file_as_whole_source(pm: ProjectManager, project_name: str, filename: str) -> None:
-    """把 ``source/`` 下没有登记的文件加入整本源文，接在清单末尾。"""
-    project_dir = pm.get_project_path(project_name)
-    with pm.locked_source_registration(project_name) as (_source_dir, project, _undo):
-        path = _unregistered_source_path(project_dir, project, filename)
-        rel = f"source/{filename}"
-        if not is_whole_source_file_path(rel):
-            raise EpisodeSourceError("source_name_not_whole_source", f"这个文件名不能用作整本源文：{filename}")
-        _read_source_bytes(path)
-        append_whole_source_file(project, rel)
-        record_whole_source_file_kind(project, rel, None)
-
-
-def adopt_source_file_as_episode(pm: ProjectManager, project_name: str, filename: str, episode: int | None) -> int:
-    """把 ``source/`` 下没有登记的文件用作一集的原文，返回这一集的集 ID。
-
-    ``episode`` 为 None 时登记为播出顺序末尾的一集新的自带原文的集；否则填给这一集，这一集须是无原文的集。
-    文件内容写进集文件后，原文件删除；登记没有写回时，集文件撤销、原文件按原字节放回。
-    """
-    project_dir = pm.get_project_path(project_name)
-    with pm.locked_source_registration(project_name) as (_source_dir, project, undo):
-        path = _unregistered_source_path(project_dir, project, filename)
-        original, decoded = _read_source_bytes(path)
-        text = _require_text(decoded)
-        entry: dict[str, Any] | None = None
-        if episode is not None:
-            raw_episodes = project.get("episodes")
-            entry = next(
-                (
-                    item
-                    for item in (raw_episodes if isinstance(raw_episodes, list) else [])
-                    if isinstance(item, dict) and parse_positive_episode_num(item.get("episode")) == episode
-                ),
-                None,
-            )
-            if entry is None:
-                raise EpisodeSourceError("episode_not_found", f"集（id={episode}）不在账本中")
-            if episode_source_origin(entry) is not SourceOrigin.NONE:
-                raise EpisodeSourceError("episode_source_present", f"集（id={episode}）已经有原文")
-        path.unlink()  # hard-delete: derived -- 源文件作为集原文采纳：全文按 NFC 与统一换行写入该集的原文文件，文本不丢，等同移动
-        undo.callback(_restore_file, path, original)
-        if entry is None or episode is None:
-            return add_own_source_episode(project_dir, project, text, undo=undo)
-        write_episode_source_file(project_dir, episode, text, archive_existing=True, undo=undo)
-        entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.OWN.value
-        record_episode_kind(project, entry, None)
-        return episode
-
-
-def set_whole_source_file_kind(pm: ProjectManager, project_name: str, filename: str, source_kind: SourceKind) -> bool:
-    """改整本源文文件 ``source/<filename>`` 的类型。
-
-    只改清单项上的记录，不改源文指纹，也不动账本。文件在服务之外被改动过、还没有更新分集账本时拒绝。返回是否有修改。只有剧情演绎项目有类型。
-    """
-    project_dir = pm.get_project_path(project_name)
-    rel = f"source/{filename}"
-    with pm.locked_source_registration(project_name) as (_source_dir, project, _undo):
-        if not source_kind_applies(project):
-            raise EpisodeSourceError("source_kind_not_applicable", "只有剧情演绎项目有源文件类型")
-        if rel not in whole_source_files(project):
-            raise EpisodeSourceError("source_file_not_found", f"整本源文里没有这个文件：{filename}")
-        if whole_source_file_kind(project, rel) == source_kind:
-            return False
-        if any(
-            doc.rel_path == rel and changed_outside_service(project_dir, project, doc)
-            for doc in discover_sources(project_dir, project)
-        ):
-            raise EpisodeSourceError("source_changed_outside", f"源文件在服务之外被改动过：{filename}")
-        record_whole_source_file_kind(project, rel, source_kind)
-    return True
-
-
-__all__ = [
-    "EpisodeSourceError",
-    "add_own_source_episode",
-    "adopt_source_file_as_episode",
-    "adopt_source_file_as_whole_source",
-    "register_whole_source_file",
-    "set_episode_source_text",
-    "set_whole_source_file_kind",
-    "unregister_source_file",
-    "write_episode_source_file",
-]
+            project["episodes"][-1].update(metadata)
+            ids.append(number)
+            start = end
+        cursor = {"source_file": current.source_file, "offset": current.offset + start}
+        project["split_position"] = cursor
+        return ids, cursor, not remaining_sources(project, docs), len(project["episodes"])

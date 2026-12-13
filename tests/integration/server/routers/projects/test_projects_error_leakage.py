@@ -48,7 +48,10 @@ def _patch_text_generator(monkeypatch, *, create_error: Exception | None = None,
 
 
 def _seed_project_with_source(pm: ProjectManager, name: str = "ready") -> None:
-    project_dir = create_real_project(pm, name)
+    project_dir = create_real_project(
+        pm, name, episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "title": "1"}]
+    )
+    pm.update_project(name, lambda p: p.update(whole_source_files=[{"source_file": "source/novel.txt"}]))
     (project_dir / "source" / "novel.txt").write_text("一段小说正文。", encoding="utf-8")
 
 
@@ -57,19 +60,24 @@ class TestProjectDomainErrorMapping:
 
     def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
-        create_real_project(pm, "leaky")
+        create_real_project(
+            pm, "leaky", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "title": "1"}]
+        )
         _patch_text_generator(
             monkeypatch,
             gen_error=RuntimeError("open failed: /Users/secret/projects/leaky/source/novel.txt"),
         )
         with build_projects_client(monkeypatch, pm) as client:
-            resp = client.post(
-                "/api/v1/projects/leaky/source",
-                data={"content": "正文", "generate_overview": "true"},
+            resp = client.put(
+                "/api/v1/projects/leaky/episodes/1/source",
+                json={
+                    "text": "正文",
+                    "revision": client.get("/api/v1/projects/leaky/episodes/1/source").json()["revision"],
+                },
             )
             assert resp.status_code == 200
             payload = resp.json()
-            assert payload["success"] is True
+            assert payload["text"] == "正文"
             assert payload["overview"] is None
             assert "/Users" not in resp.text
             assert "/var" not in resp.text
@@ -78,15 +86,20 @@ class TestProjectDomainErrorMapping:
 
     def test_set_project_source_overview_model_not_in_catalog_guides_reselect(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
-        create_real_project(pm, "retired-upload")
+        create_real_project(
+            pm, "retired-upload", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "title": "1"}]
+        )
         _patch_text_generator(
             monkeypatch,
             create_error=ModelNotInCatalogError(provider_id="ark", model_id="old-text", media_type="text"),
         )
         with build_projects_client(monkeypatch, pm) as client:
-            resp = client.post(
-                "/api/v1/projects/retired-upload/source",
-                data={"content": "正文", "generate_overview": "true"},
+            resp = client.put(
+                "/api/v1/projects/retired-upload/episodes/1/source",
+                json={
+                    "text": "正文",
+                    "revision": client.get("/api/v1/projects/retired-upload/episodes/1/source").json()["revision"],
+                },
             )
             assert resp.status_code == 200
             payload = resp.json()
@@ -126,6 +139,7 @@ class TestProjectDomainErrorMapping:
     def test_unsupported_reasoning_guidance_on_overview_and_source_upload(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         _seed_project_with_source(pm, "ready")
+        create_real_project(pm, "first", episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
         _patch_text_generator(
             monkeypatch,
             gen_error=UnsupportedReasoningEffortError(
@@ -134,9 +148,12 @@ class TestProjectDomainErrorMapping:
         )
         with build_projects_client(monkeypatch, pm) as client:
             response = client.post("/api/v1/projects/ready/generate-overview", headers={"Accept-Language": "en"})
-            uploaded = client.post(
-                "/api/v1/projects/ready/source",
-                data={"content": "正文", "generate_overview": "true"},
+            uploaded = client.put(
+                "/api/v1/projects/first/episodes/1/source",
+                json={
+                    "text": "正文",
+                    "revision": client.get("/api/v1/projects/first/episodes/1/source").json()["revision"],
+                },
                 headers={"Accept-Language": "en"},
             )
         assert response.status_code == 422

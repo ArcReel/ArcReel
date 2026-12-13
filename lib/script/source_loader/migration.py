@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
+from lib.episode.source_text import SOURCE_TEXT_SUFFIXES
 
 from .errors import SourceDecodeError
 from .txt import decode_txt

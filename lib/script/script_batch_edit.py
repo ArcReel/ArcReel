@@ -26,9 +26,9 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
 )
-from lib.episode.episode_ledger import normalize_source_text
 from lib.episode.episode_paths import episode_script_filename, episode_source_relpath
-from lib.episode.episode_sources import SourceOrigin, discover_sources, episode_entry, episode_source_origin
+from lib.episode.episode_sources import SourceOrigin, episode_entry, episode_source_origin
+from lib.episode.source_text import normalize_source_text
 from lib.infra.path_safety import try_safe_join
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import (
@@ -888,12 +888,7 @@ def _source_text_problems(
 
 
 def _anchor_sources(project_dir: Path, project: Mapping[str, Any], episode: int | None) -> list[str]:
-    """对应原文的比对源文。
-
-    账本记录本集有原文、且集文件 ``source/episode_N.txt`` 可读且非空时只认它，与拆分工具生成对应原文时
-    读的是同一份；本集无原文、集文件缺失或集号未知时回落到整本源文（命中任一份即可），项目也没有源文时
-    返回空列表。无原文的集不读盘上与它同名的文件。
-    """
+    """摘录只匹配本集原文。"""
     entry = None if episode is None else episode_entry(project, episode)
     episode_source = (
         None
@@ -907,7 +902,7 @@ def _anchor_sources(project_dir: Path, project: Mapping[str, Any], episode: int 
             text = ""
         if text.strip():
             return [text]
-    return [doc.text for doc in discover_sources(project_dir, project)]
+    return []
 
 
 def _register_assets(project: dict, script: dict, changed: list[str]) -> list[dict[str, Any]]:

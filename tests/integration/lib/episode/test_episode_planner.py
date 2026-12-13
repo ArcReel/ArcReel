@@ -5,22 +5,18 @@
 """
 
 import asyncio
-import hashlib
 import json
-import re
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY
 from lib.episode.episode_planner import (
     EpisodePlanner,
     EpisodePlanningError,
     PlanningConflictError,
 )
-from lib.episode.episode_sources import discover_sources, planning_start, source_snapshot_path
 from tests.fakes import FakeTextGenerator
 
 SOURCE = (
@@ -217,7 +213,7 @@ class TestPlan:
             assert token not in caplog.text
         assert [s.title for s in result.episodes] == ["山村少年"]
 
-    async def test_plan_writes_ledger_derives_files_and_advances_cursor(self, tmp_path: Path):
+    async def test_plan_writes_independent_episodes_and_advances_cursor(self, tmp_path: Path):
         project_dir = _write_project(tmp_path)
         fake = _fake_generator(
             [
@@ -238,23 +234,12 @@ class TestPlan:
         assert [e["episode"] for e in eps] == [1, 2]
         assert eps[0]["title"] == "古玉藏诀"
         assert eps[0]["hook"] == "玉中剑诀来历成谜"
-        assert eps[0]["ledger_status"] == "planned"
-        assert eps[0]["source_range"] == {"source_file": "source/novel.txt", "start": 0, "end": _end_of(ANCHOR_EP1)}
-        assert eps[1]["source_range"] == {
-            "source_file": "source/novel.txt",
-            "start": _end_of(ANCHOR_EP1),
-            "end": _end_of(ANCHOR_EP2),
-        }
-        assert eps[0]["source_origin"] == "whole_source"
-        assert "planning_cursor" not in project
-        assert result.cursor == {"source_file": "source/novel.txt", "offset": _end_of(ANCHOR_EP2)}
-        assert planning_start(project, discover_sources(project_dir, project)) == (
-            "source/novel.txt",
-            _end_of(ANCHOR_EP2),
+        assert eps[0]["source_origin"] == "own"
+        assert (
+            project["split_position"]
+            == result.cursor
+            == {"source_file": "source/novel.txt", "offset": _end_of(ANCHOR_EP2)}
         )
-        snapshot = source_snapshot_path(project_dir, "source/novel.txt")
-        assert snapshot.read_text(encoding="utf-8") == SOURCE
-
         ep1 = (project_dir / "source" / "episode_1.txt").read_text(encoding="utf-8")
         ep2 = (project_dir / "source" / "episode_2.txt").read_text(encoding="utf-8")
         assert ep1 == SOURCE[: _end_of(ANCHOR_EP1)]
@@ -263,8 +248,6 @@ class TestPlan:
         assert [s.episode for s in result.episodes] == [1, 2]
         assert result.episodes[0].title == "古玉藏诀"
         assert result.episodes[0].hook == "玉中剑诀来历成谜"
-        assert result.episodes[0].ledger_status == "planned"
-        assert result.stale_episodes == []
         assert result.episodes[0].reading_units > 0
         assert result.source_exhausted is False
 
@@ -395,7 +378,6 @@ class TestPlan:
         assert len(fake.requests) == 1
         end = source.index(matched_sub) + len(matched_sub)
         eps = _load_project(project_dir)["episodes"]
-        assert eps[0]["source_range"] == {"source_file": "source/novel.txt", "start": 0, "end": end}
         if content_mode == "drama":
             assert eps[0]["outline"]["story_beats"] == ["辞别师父", "城门遇袭"]
         assert (project_dir / "source" / "episode_1.txt").read_text(encoding="utf-8") == source[:end]
@@ -440,7 +422,7 @@ class TestPlan:
         class _ConcurrentCommitGenerator(FakeTextGenerator):
             async def generate(self, request, project_name=None, *, require_complete: bool = False):
                 def _commit_concurrently(project: dict) -> None:
-                    project["episodes"] = [_entry(1, 0, _end_of(ANCHOR_EP1))]
+                    project["split_position"] = {"source_file": "source/novel.txt", "offset": _end_of(ANCHOR_EP1)}
 
                 after_concurrent_commit.append(await _rewrite_project_elsewhere(project_dir, _commit_concurrently))
                 return await super().generate(request, project_name, require_complete=require_complete)
@@ -453,29 +435,6 @@ class TestPlan:
             await EpisodePlanner(project_dir, generator=fake).plan()
 
         assert (project_dir / "project.json").read_text(encoding="utf-8") == after_concurrent_commit[0]
-        assert not list((project_dir / "source").glob("episode_*.txt"))
-
-    async def test_plan_raises_planning_conflict_when_episode_ids_are_allocated_during_call(self, tmp_path: Path):
-        """请求在途时另一写方分配过集 ID（账本与进度不变、历史最高号前移）：整批作废，不写出未受保护的派生文件。"""
-        project_dir = _write_project(tmp_path)
-        after_concurrent_write: list[str] = []
-
-        class _ConcurrentAllocationGenerator(FakeTextGenerator):
-            async def generate(self, request, project_name=None, *, require_complete: bool = False):
-                def _allocate_concurrently(project: dict) -> None:
-                    project["episode_id_high_water"] = 5
-
-                after_concurrent_write.append(await _rewrite_project_elsewhere(project_dir, _allocate_concurrently))
-                return await super().generate(request, project_name, require_complete=require_complete)
-
-        fake = _ConcurrentAllocationGenerator(
-            _plan_response([{"title": "古玉藏诀", "hook": "玉中剑诀来历成谜", "end_anchor": ANCHOR_EP1}])
-        )
-
-        with pytest.raises(PlanningConflictError, match="并发"):
-            await EpisodePlanner(project_dir, generator=fake).plan()
-
-        assert (project_dir / "project.json").read_text(encoding="utf-8") == after_concurrent_write[0]
         assert not list((project_dir / "source").glob("episode_*.txt"))
 
     async def test_truncation_halves_prompt_and_commit_limit_within_one_window(self, tmp_path, caplog):
@@ -535,12 +494,6 @@ class TestPlan:
         eps = _load_project(project_dir)["episodes"]
         assert [e["title"] for e in eps] == ["山村少年", "下山"]
         assert eps[0]["hook"] == "古玉剑诀来历成谜"
-        assert eps[0]["source_range"] == {"source_file": "source/novel.txt", "start": 0, "end": _end_of(ANCHOR_EP1)}
-        assert eps[1]["source_range"] == {
-            "source_file": "source/novel.txt",
-            "start": _end_of(ANCHOR_EP1),
-            "end": _end_of(ANCHOR_EP2),
-        }
         assert eps[0]["outline"] == {"story_beats": ["山村习武", "后山得玉"], "next_episode_teaser": "下集李恒下山"}
 
     async def test_each_whole_source_file_is_planned_by_its_own_source_kind(self, tmp_path: Path):
@@ -572,7 +525,7 @@ class TestPlan:
         assert first.cursor == {"source_file": "source/novel.txt", "offset": len(SOURCE)}
         assert second.source_exhausted is True
         eps = _load_project(project_dir)["episodes"]
-        assert [e["source_range"]["source_file"] for e in eps] == ["source/novel.txt", "source/novel2.txt"]
+        assert [e["source_kind"] for e in eps] == ["novel", "screenplay"]
 
     @pytest.mark.parametrize(
         ("content_mode", "source_kind", "project_language", "output_language"),
@@ -605,208 +558,3 @@ class TestPlan:
             source_kind=source_kind,
             output_language=output_language,
         )
-
-
-def _entry(
-    num: int,
-    start: int,
-    end: int,
-    *,
-    status: str = "planned",
-    title: str | None = None,
-    source_file: str = "source/novel.txt",
-) -> dict:
-    return {
-        "episode": num,
-        "title": title or f"第{num}集",
-        "script_file": f"scripts/episode_{num}.json",
-        "source_range": {"source_file": source_file, "start": start, "end": end},
-        "source_origin": "whole_source",
-        "hook": f"钩子{num}",
-        "ledger_status": status,
-    }
-
-
-def _planned_three(tmp_path: Path, *, statuses: tuple[str, str, str] = ("planned", "planned", "planned")) -> Path:
-    """已规划 3 集（覆盖全文）的项目：[0,a) [a,b) [b,文末)，规划起点推导在文末。"""
-    a, b = _end_of(ANCHOR_EP1), _end_of(ANCHOR_EP2)
-    project_dir = _write_project(
-        tmp_path,
-        episodes=[
-            _entry(1, 0, a, status=statuses[0]),
-            _entry(2, a, b, status=statuses[1]),
-            _entry(3, b, len(SOURCE), status=statuses[2]),
-        ],
-    )
-    for num, (s, e) in enumerate([(0, a), (a, b), (b, len(SOURCE))], start=1):
-        (project_dir / "source" / f"episode_{num}.txt").write_text(SOURCE[s:e], encoding="utf-8")
-    return project_dir
-
-
-SOURCE2 = "第二部 上界风云。李恒踏入上界，灵气扑面而来。他在坊市结识了云岚宗弟子苏沐。两人结伴前往宗门，途中遭遇兽潮。"
-
-ANCHOR2_MID = "云岚宗弟子苏沐。"
-
-
-class TestSourceFingerprintGate:
-    """plan 提交路径记录源文指纹、入口比对拒绝已改动的源文。"""
-
-    async def test_plan_rejects_when_recorded_fingerprint_mismatches(self, tmp_path: Path):
-        stale_fp = hashlib.sha256("旧版本原文内容".encode()).hexdigest()
-        project_dir = _write_project(tmp_path, extra={SOURCE_FINGERPRINTS_KEY: {"source/novel.txt": stale_fp}})
-        planner = EpisodePlanner(project_dir, generator=_fake_generator([]))
-
-        with pytest.raises(EpisodePlanningError, match=re.escape("source/novel.txt")) as exc_info:
-            await planner.plan()
-
-        assert "reset_episode_planning" in str(exc_info.value)
-
-    async def test_plan_rejects_when_source_changes_between_snapshot_and_exhausted_backfill(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """存量项目已规划到全部源文末尾：入口快照之后、耗尽补记闭包读取之前源文被改动，
-        补记必须与入口快照比对拒绝，不能把变更后的内容直接登记为可信基线。"""
-        project_dir = _write_project(tmp_path, episodes=[_entry(1, 0, len(SOURCE))])
-        source_path = project_dir / "source" / "novel.txt"
-        call_count = 0
-
-        def _mutating_discover_sources(project_path: Path, project: dict):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 2:
-                source_path.write_text("耗尽补记窗口期间被换掉的原文。", encoding="utf-8")
-            return discover_sources(project_path, project)
-
-        monkeypatch.setattr("lib.episode.episode_planner.discover_sources", _mutating_discover_sources)
-        planner = EpisodePlanner(project_dir, generator=_fake_generator([]))
-
-        with pytest.raises(EpisodePlanningError, match=re.escape("source/novel.txt")):
-            await planner.plan()
-
-        project = _load_project(project_dir)
-        assert SOURCE_FINGERPRINTS_KEY not in project
-
-    async def test_plan_rejects_when_later_source_file_changes_during_model_call(self, tmp_path: Path):
-        """前一个文件已规划完、本批取自清单中后一个文件：该文件在模型调用期间被改动，提交复核拒绝。"""
-        project_dir = _write_project(
-            tmp_path,
-            episodes=[_entry(1, 0, len(SOURCE))],
-            whole_source=("novel.txt", "novel2.txt"),
-        )
-        novel2_path = project_dir / "source" / "novel2.txt"
-        novel2_path.write_text(SOURCE2, encoding="utf-8")
-
-        class _MutatingGenerator(FakeTextGenerator):
-            async def generate(self, request, project_name=None, *, require_complete: bool = False):
-                await asyncio.to_thread(novel2_path.write_text, "新源文件在模型调用期间被换掉。", encoding="utf-8")
-                return await super().generate(request, project_name, require_complete=require_complete)
-
-        fake = _MutatingGenerator(_plan_response([{"title": "t3", "hook": "h3", "end_anchor": ANCHOR2_MID}]))
-        planner = EpisodePlanner(project_dir, generator=fake)
-
-        with pytest.raises(EpisodePlanningError, match=re.escape("source/novel2.txt")):
-            await planner.plan()
-
-        project = _load_project(project_dir)
-        assert len(project.get("episodes") or []) == 1
-        assert SOURCE_FINGERPRINTS_KEY not in project
-
-
-class TestEpisodeFileWrites:
-    """提交只写本批新集的集文件，其他集的集文件不动。"""
-
-    async def test_a_symlinked_file_on_the_new_episode_id_is_archived_not_followed(self, tmp_path: Path):
-        project_dir = _write_project(tmp_path, episodes=[])
-        outside = tmp_path / "outside.txt"
-        outside.write_text("外部文件", encoding="utf-8")
-        (project_dir / "source" / "episode_1.txt").symlink_to(outside)
-        fake = _fake_generator([_plan_response(_THREE_EPISODE_DRAFT)])
-
-        await EpisodePlanner(project_dir, generator=fake).plan()
-
-        assert outside.read_text(encoding="utf-8") == "外部文件"
-        assert (project_dir / "source" / "episode_1.txt").read_text(encoding="utf-8") == SOURCE[: _end_of(ANCHOR_EP1)]
-
-
-class TestPlanGap:
-    """规划这段未切分的原文：删掉中间一个切出集留下的空段，以空段结尾为终点，不替换任何集。"""
-
-    @staticmethod
-    def _gap_project(tmp_path: Path) -> Path:
-        """第 1、3 集在，中间第 2 集被删，[a, b) 是空段；第 9 集是自带原文的集，排在两集之间。"""
-        a, b = _end_of(ANCHOR_EP1), _end_of(ANCHOR_EP2)
-        own = {"episode": 9, "title": "番外", "script_file": "scripts/episode_9.json", "source_origin": "own"}
-        project_dir = _write_project(
-            tmp_path,
-            episodes=[_entry(1, 0, a), own, _entry(3, b, len(SOURCE))],
-            extra={"episode_id_high_water": 9},
-        )
-        (project_dir / "source" / "episode_1.txt").write_text(SOURCE[:a], encoding="utf-8")
-        (project_dir / "source" / "episode_3.txt").write_text(SOURCE[b:], encoding="utf-8")
-        (project_dir / "source" / "episode_9.txt").write_text("番外原文。", encoding="utf-8")
-        return project_dir
-
-    async def test_gap_is_planned_up_to_its_end_and_inserted_by_source_position(self, tmp_path: Path):
-        project_dir = self._gap_project(tmp_path)
-        a, b = _end_of(ANCHOR_EP1), _end_of(ANCHOR_EP2)
-        fake = _fake_generator(
-            [
-                _plan_response(
-                    [
-                        {"title": "辞别", "hook": "钩", "end_anchor": "踏上去往青云城的路。"},
-                        {"title": "遇袭", "hook": "钩", "end_anchor": ANCHOR_EP2},
-                    ]
-                )
-            ]
-        )
-        more = []
-
-        async def _more() -> None:
-            more.append(True)
-
-        result = await EpisodePlanner(project_dir, generator=fake).plan(
-            gap=("source/novel.txt", b), on_more_to_plan=_more
-        )
-
-        eps = _load_project(project_dir)["episodes"]
-        assert [e["episode"] for e in eps] == [1, 10, 11, 9, 3]
-        mid = _end_of("踏上去往青云城的路。")
-        assert eps[1]["source_range"] == {"source_file": "source/novel.txt", "start": a, "end": mid}
-        assert eps[2]["source_range"] == {"source_file": "source/novel.txt", "start": mid, "end": b}
-        assert (project_dir / "source" / "episode_11.txt").read_text(encoding="utf-8") == SOURCE[mid:b]
-        assert eps[4] == _entry(3, b, len(SOURCE))
-        assert result.source_exhausted is True
-        assert more == []
-        prompt = fake.requests[0].prompt
-        assert SOURCE[a:b] in prompt
-        assert SOURCE[b:] not in prompt
-        assert "之后紧接着已经规划好的下一集" in prompt
-
-    async def test_gap_that_is_no_longer_unsplit_is_rejected(self, tmp_path: Path):
-        project_dir = _planned_three(tmp_path)
-        before = (project_dir / "project.json").read_text(encoding="utf-8")
-        fake = _fake_generator([])
-
-        with pytest.raises(EpisodePlanningError):
-            await EpisodePlanner(project_dir, generator=fake).plan(gap=("source/novel.txt", _end_of(ANCHOR_EP2) - 2))
-
-        assert fake.requests == []
-        assert (project_dir / "project.json").read_text(encoding="utf-8") == before
-
-    async def test_a_large_gap_queues_the_next_window(self, tmp_path: Path):
-        project_dir = self._gap_project(tmp_path)
-        b = _end_of(ANCHOR_EP2)
-        fake = _fake_generator(
-            [_plan_response([{"title": "辞别", "hook": "钩", "end_anchor": "踏上去往青云城的路。"}])]
-        )
-        more = []
-
-        async def _more() -> None:
-            more.append(True)
-
-        planner = EpisodePlanner(project_dir, generator=fake, window_chars=30)
-        result = await planner.plan(gap=("source/novel.txt", b), on_more_to_plan=_more)
-
-        assert more == [True]
-        assert result.source_exhausted is False
-        assert [e["episode"] for e in _load_project(project_dir)["episodes"]] == [1, 10, 9, 3]

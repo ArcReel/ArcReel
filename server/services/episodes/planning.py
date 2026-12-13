@@ -18,7 +18,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.episode.episode_deletion import EpisodeDeletionResult, render_episode_deletion_text
 from lib.episode.episode_deletion import delete_episode as delete_episode_entry
-from lib.episode.episode_ids import describe_episode_for_agent, episode_position
+from lib.episode.episode_ids import episode_position
 from lib.episode.episode_management import EpisodeManagementError
 from lib.episode.episode_management import create_episode as create_episode_entry
 from lib.episode.episode_management import move_episode as move_episode_entry
@@ -27,14 +27,9 @@ from lib.episode.episode_planner import (
     EPISODE_PLANNING_SLOT,
     EPISODE_PLANNING_SLOTS,
     EpisodePlanner,
-    LedgerStats,
     NoCutPointError,
-    PlanResult,
 )
-from lib.episode.episode_reset import EpisodeResetError, ResetConfirmationRequired
-from lib.episode.episode_reset import reset_episode_planning as reset_episode_planning_service
 from lib.episode.episode_source_commands import EpisodeSourceError
-from lib.episode.episode_sources import first_cut_episode_id
 from lib.episode.source_kinds import SourceKind
 from lib.generation.generation_result import GenerationAction
 from lib.i18n import _ as i18n_message
@@ -105,32 +100,6 @@ class PlanEpisodesResult(ToolMessage):
     cursor: dict[str, Any] | None
     source_exhausted: bool
     total_planned: int
-    ledger_stats: dict[str, Any] | None
-
-
-class ResetEpisodePlanningRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    episode_id: PositiveEpisode | SkipJsonSchema[None] = Field(
-        default=None,
-        description=(
-            "从哪个切出集起重置（集 ID）；省略或给播出顺序中第一个切出集为全量重置，其他切出集为部分重置（保留播出顺序中它之前的集）"
-        ),
-    )
-    confirm_consumed: bool = Field(
-        default=False,
-        strict=True,
-        description="已向用户说明波及的已消费集并获确认后置 true；首次调用不传，由工具先返回受影响清单",
-    )
-
-
-class ResetEpisodePlanningResult(ToolMessage):
-    confirmation_required: bool
-    removed_episodes: list[int] = Field(default_factory=list)
-    deleted_files: list[str] = Field(default_factory=list)
-    archived_files: list[str] | list[tuple[str, str]] = Field(default_factory=list)
-    consumed_episodes: list[int] = Field(default_factory=list)
-    retired_episodes: list[int] = Field(default_factory=list)
 
 
 class PatchEpisodeMetaRequest(BaseModel):
@@ -165,67 +134,6 @@ class PatchEpisodeMetaResult(ToolMessage):
 class StopEpisodePlanningResult:
     cancelled: list[str]
     running: list[str]
-
-
-def _ledger_stats_payload(stats: LedgerStats | None) -> dict[str, Any] | None:
-    if stats is None:
-        return None
-    volume = stats.target_volume
-    return {
-        "total_episodes": stats.total_episodes,
-        "smallest": stats.smallest,
-        "median_units": stats.median_units,
-        "target_units": volume.units if volume is not None else None,
-        "target_units_source": volume.source if volume is not None else None,
-        "target_seconds": volume.seconds if volume is not None else None,
-    }
-
-
-def _render_ledger_stats(stats: LedgerStats, project: Mapping[str, Any]) -> list[str]:
-    lines = [f"累计总集数：{stats.total_episodes}"]
-    if stats.smallest:
-        smallest = "、".join(
-            f"{describe_episode_for_agent(project, num)}（约 {units}）" for num, units in stats.smallest
-        )
-        lines.append(f"体量最小的几集：{smallest}")
-    if stats.median_units is not None:
-        lines.append(f"全账本体量中位数：约 {stats.median_units}")
-    if (volume := stats.target_volume) is not None:
-        derived = f"（按单集目标时长 {volume.seconds} 秒折算）" if volume.source == "duration" else ""
-        lines.append(f"每集目标体量设置：约 {volume.units}{derived}")
-    lines.append("若用户给过总集数、按章节对齐等结构性偏好，请对照以上分布核实，有偏差须向用户明确说明。")
-    return lines
-
-
-def _format_plan(result: PlanResult, project: Mapping[str, Any], *, gap: bool = False) -> str:
-    done = "这段未切分的原文已全部规划完毕" if gap else "源文已全部规划完毕"
-    if not result.episodes and result.source_exhausted:
-        lines = [f"{done}，没有可规划的新内容。"]
-        if result.ledger_stats is not None:
-            lines += _render_ledger_stats(result.ledger_stats, project)
-        return "\n".join(lines)
-    lines = [f"✅ 已规划 {len(result.episodes)} 集："]
-    for episode in result.episodes:
-        status_note = "（stale，需重做下游产物）" if episode.ledger_status == "stale" else ""
-        lines.append(
-            f"- {describe_episode_for_agent(project, episode.episode)}{status_note}"
-            f"｜体量约 {episode.reading_units}｜钩子：{episode.hook}"
-        )
-        lines.append(f"  首句：{episode.first_sentence}")
-        lines.append(f"  尾句：{episode.last_sentence}")
-    if result.source_exhausted:
-        lines.append(f"{done}。")
-    elif result.cursor:
-        lines.append(f"下一批规划起点：{result.cursor.get('source_file')} 偏移 {result.cursor.get('offset')}")
-    if result.ledger_stats is not None:
-        lines += _render_ledger_stats(result.ledger_stats, project)
-    else:
-        lines.append(f"累计已规划 {result.total_planned} 集。")
-    lines.append(
-        "请把以上摘要（含每集首句与尾句原文）展示给用户做批级审阅；需要调整时先调用 reset_episode_planning 退回到"
-        "最早受影响的集，再带 instructions 重新调用本工具。"
-    )
-    return "\n".join(lines)
 
 
 @dataclass(slots=True)
@@ -289,7 +197,6 @@ async def execute_plan_episodes(
     *,
     planner_cls: type[EpisodePlanner] = EpisodePlanner,
     chain: PlanningChain | None = None,
-    gap: tuple[str, int] | None = None,
 ) -> ToolOutcome[Any]:
     if problem := await migration_gate(scope, services):
         return ToolOutcome(problem=problem)
@@ -299,10 +206,10 @@ async def execute_plan_episodes(
                 await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
             )
             if chain is None:
-                result = await planner.plan(instructions=request.value.instructions, gap=gap)
+                result = await planner.plan(instructions=request.value.instructions)
             else:
                 result = await planner.plan(
-                    instructions=request.value.instructions, on_more_to_plan=chain.queue_next_window, gap=gap
+                    instructions=request.value.instructions, on_more_to_plan=chain.queue_next_window
                 )
         except TextOutputTruncatedError as exc:
             outcome: ToolOutcome[Any] = ToolOutcome(problem=truncation_problem(exc))
@@ -328,7 +235,8 @@ async def execute_plan_episodes(
         else:
             project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
             value = PlanEpisodesResult(
-                message=_format_plan(result, project, gap=gap is not None),
+                message=f"本批切出 {len(result.episodes)} 集。"
+                + ("整本已切完。" if result.source_exhausted else "可以继续切分。"),
                 episodes=[
                     {
                         "episode_id": episode.episode,
@@ -336,7 +244,6 @@ async def execute_plan_episodes(
                         "title": episode.title,
                         "hook": episode.hook,
                         "reading_units": episode.reading_units,
-                        "ledger_status": episode.ledger_status,
                         "first_sentence": episode.first_sentence,
                         "last_sentence": episode.last_sentence,
                     }
@@ -345,7 +252,6 @@ async def execute_plan_episodes(
                 cursor=result.cursor,
                 source_exhausted=result.source_exhausted,
                 total_planned=result.total_planned,
-                ledger_stats=_ledger_stats_payload(result.ledger_stats),
             )
             outcome = ToolOutcome(value=value)
         if chain is not None:
@@ -387,15 +293,11 @@ async def start_episode_planning(
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
-    *,
-    gap: tuple[str, int] | None = None,
 ) -> ToolOutcome[Any]:
     """「AI 规划分集」：从规划起点逐窗规划到整本源文结尾，每一窗是一个排队的文本任务。"""
     if problem := await migration_gate(scope, services):
         return ToolOutcome(problem=problem)
     payload: dict[str, Any] = {**request.value.model_dump(mode="json"), "continue_to_end": True}
-    if gap is not None:
-        payload["gap"] = {"source_file": gap[0], "end": gap[1]}
     return await submit_text_task(
         task_type=TEXT_EPISODE_PLAN,
         operation="plan_episodes",
@@ -407,16 +309,6 @@ async def start_episode_planning(
         conflict_resource_ids=EPISODE_PLANNING_SLOTS,
         result_adapter=PlanEpisodesResult.model_validate,
     )
-
-
-def planning_gap(raw: object) -> tuple[str, int] | None:
-    """任务载荷里的空段终点；缺省或形状不对时按整本规划处理。"""
-    if not isinstance(raw, Mapping):
-        return None
-    source_file, end = raw.get("source_file"), raw.get("end")
-    if isinstance(source_file, str) and isinstance(end, int) and not isinstance(end, bool):
-        return source_file, end
-    return None
 
 
 async def stop_episode_planning(
@@ -453,98 +345,6 @@ async def stop_episode_planning(
         if not new_running:
             break
     return StopEpisodePlanningResult(cancelled=cancelled, running=running)
-
-
-async def reset_episode_planning(
-    request: ToolRequest[ResetEpisodePlanningRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[ResetEpisodePlanningResult]:
-    if problem := await migration_gate(scope, services):
-        return ToolOutcome(problem=problem)
-    value = request.value
-    project_before = await asyncio.to_thread(services.projects.load_project, scope.project_name)
-    try:
-        result = await run_sync_transaction(
-            lambda: reset_episode_planning_service(
-                services.projects.get_project_path(scope.project_name),
-                episode_id=value.episode_id,
-                confirm_consumed=value.confirm_consumed,
-            )
-        )
-    except (EpisodeResetError, FileNotFoundError) as exc:
-        return ToolOutcome(problem=ToolProblem("episode_reset_failed", f"❌ 分集规划重置失败：{exc}"))
-    except Exception as exc:
-        return ToolOutcome(problem=unexpected_problem("reset_episode_planning", exc))
-
-    def _episodes(ids: list[int]) -> str:
-        return "、".join(describe_episode_for_agent(project_before, episode_id) for episode_id in ids)
-
-    partial = value.episode_id is not None and value.episode_id != first_cut_episode_id(project_before)
-    start = describe_episode_for_agent(project_before, value.episode_id) if value.episode_id is not None else ""
-    retired_note = "转为无原文的集并标 stale（原文已重新规划），移到播出顺序末尾，剧本、媒体等产物与产物登记都保留"
-    if isinstance(result, ResetConfirmationRequired):
-        scope_note = (
-            f"从 {start} 起的切出集退回未规划，播出顺序中它之前的集保留不动"
-            if partial
-            else "全部切出集退回未规划，接续规划从整本源文开头读起"
-        )
-        lines = [f"⚠️ 本次重置波及已有产物的集，尚未执行任何改动。确认后{scope_note}："]
-        if result.retired_episodes:
-            lines.append(f"- {_episodes(result.retired_episodes)}：{retired_note}")
-        if result.removed_episodes:
-            lines.append(f"- {_episodes(result.removed_episodes)}：还没有产物，移出账本")
-        if result.deleted_files:
-            lines.append(f"- 删除可按原文范围重造的集文件：{'、'.join(result.deleted_files)}")
-        if result.archived_files:
-            lines.append(f"- 没有原文范围记录的集文件改名留底：{'、'.join(result.archived_files)}")
-        lines.append("请把以上清单如实告知用户；用户确认后带 confirm_consumed=true 重新调用。")
-        return ToolOutcome(
-            value=ResetEpisodePlanningResult(
-                message="\n".join(lines),
-                confirmation_required=True,
-                archived_files=result.archived_files,
-                consumed_episodes=result.consumed_episodes,
-                removed_episodes=result.removed_episodes,
-                deleted_files=result.deleted_files,
-                retired_episodes=result.retired_episodes,
-            )
-        )
-
-    count = len(result.removed_episodes) + len(result.retired_episodes)
-    if partial:
-        lines = [
-            f"✅ 已部分重置分集规划：从 {start} 起的 {count} 个切出集退回未规划，"
-            "接续规划从保留段最后一个切出集的结尾读起。"
-        ]
-    else:
-        lines = [f"✅ 已全量重置分集规划：{count} 个切出集退回未规划，下次规划从整本源文开头读起。"]
-    if result.retired_episodes:
-        lines.append(f"{_episodes(result.retired_episodes)} {retired_note}。")
-    if result.removed_episodes:
-        lines.append(f"{_episodes(result.removed_episodes)} 还没有产物，已移出账本。")
-    if result.deleted_files:
-        lines.append(f"已删除可重造的派生集文件 {len(result.deleted_files)} 个。")
-    if result.archived_files:
-        archived = "、".join(f"{src} → {dst}" for src, dst in result.archived_files)
-        lines.append(f"无原文范围记录的集文件已改名留底（内容保留）：{archived}")
-    lines.append(
-        "请调用 plan_episodes 继续规划；新规划的集分配新的集 ID，不复用被清除的集 ID。"
-        if partial
-        else "自带原文与无原文的集保留不动，请调用 plan_episodes 从头重新规划；新规划的集分配新的集 ID，不复用被清除的集 ID。"
-    )
-    return ToolOutcome(
-        value=ResetEpisodePlanningResult(
-            message="\n".join(lines),
-            confirmation_required=False,
-            removed_episodes=result.removed_episodes,
-            deleted_files=result.deleted_files,
-            archived_files=result.archived_files,
-            consumed_episodes=result.consumed_episodes,
-            retired_episodes=result.retired_episodes,
-        )
-    )
 
 
 EpisodeManageAction = Literal["create", "delete", "move", "start_blank_script"]
@@ -819,16 +619,12 @@ __all__ = [
     "PlanEpisodesRequest",
     "PlanEpisodesResult",
     "PlanningChain",
-    "ResetEpisodePlanningRequest",
-    "ResetEpisodePlanningResult",
     "StopEpisodePlanningResult",
     "clear_stopped_planning_window",
     "execute_plan_episodes",
     "manage_episode",
     "patch_episode_meta",
     "plan_episodes",
-    "planning_gap",
-    "reset_episode_planning",
     "start_episode_planning",
     "stop_episode_planning",
 ]

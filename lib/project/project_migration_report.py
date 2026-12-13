@@ -99,6 +99,8 @@ MigrationAdjustmentCode = Literal[
     "episode_source_alias_preserved",
     "history_conflict_preserved",
     "retired_draft_trashed",
+    "source_original_preserved",
+    "source_unresolved",
     "prompt_original_preserved",
     "script_plan_discarded",
     "draft_name_conflict_resolved",

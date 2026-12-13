@@ -217,8 +217,8 @@ class TestDerivativeReferences:
         assert any("不存在于 project.json 的角色" in error for error in result.errors)
 
 
-class TestEpisodeLedgerFields:
-    """分集账本字段：全部可缺失（该集无位置记录），存在时按 lib.episode.episode_ledger 模型校验形状。"""
+class TestEpisodeFields:
+    """分集账本字段：全部可缺失（该集无位置记录），存在时按 lib.episode.source_text 模型校验形状。"""
 
     def _validate(self, tmp_path, episode_entry=None, whole_source_files="__absent__"):
         payload = _project_payload()
@@ -231,20 +231,6 @@ class TestEpisodeLedgerFields:
 
     def _entry(self, **ledger_fields):
         return {"episode": 1, "title": "开端", "script_file": "scripts/episode_1.json", **ledger_fields}
-
-    def test_malformed_source_range_rejected(self, tmp_path):
-        result = self._validate(
-            tmp_path,
-            self._entry(source_range={"source_file": "source/novel.txt", "start": 100, "end": 1}),
-        )
-        assert any("source_range" in e for e in result.errors)
-
-    def test_escaping_source_file_rejected(self, tmp_path):
-        result = self._validate(
-            tmp_path,
-            self._entry(source_range={"source_file": "../outside.txt", "start": 0, "end": 1}),
-        )
-        assert any("source_range" in e for e in result.errors)
 
     @pytest.mark.parametrize(
         "item",

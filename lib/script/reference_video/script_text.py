@@ -10,7 +10,7 @@ def _normalize_for_anchor(text: str) -> str:
     """Unicode NFC 归一后把连续空白折叠为单个空格，只消除编码与空白差异，不删除空白本身。
 
     模型复制原文时换行与
-    缩进的还原不可靠，但删字改字必须被抓住。NFC 与 ``lib.episode.episode_ledger.normalize_source_text``
+    缩进的还原不可靠，但删字改字必须被抓住。NFC 与 ``lib.episode.source_text.normalize_source_text``
     定义的源文坐标系一致——带组合附加符的语种（如 vi）源文可能以 NFD 落盘、模型回写 NFC，
     纯编码形式差异不该被判成改写。
     """

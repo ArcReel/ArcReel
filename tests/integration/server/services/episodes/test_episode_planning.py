@@ -383,9 +383,7 @@ async def test_a_running_web_planning_refuses_another_planning_request(
     assert agent.problem.code == "generation_active_task_conflict"
 
 
-async def test_the_gap_left_by_a_deleted_middle_episode_is_planned_back(
-    planning, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_deleting_an_episode_never_rewinds_the_split_position(planning, monkeypatch: pytest.MonkeyPatch) -> None:
     projects, services, session_factory = planning
     _use_generator(monkeypatch, _Generator())
     await start_episode_planning(ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services)
@@ -399,16 +397,3 @@ async def test_the_gap_left_by_a_deleted_middle_episode_is_planned_back(
     assert again.problem is None
     await _wait_until_idle(session_factory)
     assert _titles(projects) == ["第1集", "第3集"]
-
-    gap_end = middle["source_range"]["end"]
-    outcome = await start_episode_planning(
-        ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services, gap=("source/novel.txt", gap_end)
-    )
-
-    assert outcome.problem is None
-    tasks = await _wait_until_idle(session_factory)
-    episodes = projects.load_project("planning")["episodes"]
-    assert [episode["title"] for episode in episodes] == ["第1集", "第2集", "第3集"]
-    assert episodes[1]["source_range"] == middle["source_range"]
-    assert episodes[1]["episode"] > middle["episode"]
-    assert "这段未切分的原文已全部规划完毕" in json.dumps(tasks[-1].result_json or {}, ensure_ascii=False)

@@ -4,8 +4,7 @@
 （:func:`render_episode_deletion_text`），Web 确认框只呈现这份文本。创作者确认后带上预览的 ``revision`` 重新调用；
 锁内复核出的清单与预览不一致时退回确认，不写入。
 
-- 切出集删除后，它的原文范围变回未切分的原文：删的是按源文位置最后一个切出集时，接续规划的起点随之回退；
-  删的是中间一集时留下空段，一键规划不回填空段。
+- 删除或恢复一集都不回退整本的续切位置。
 - 集原文、正式脚本、条目媒体与版本历史、宫格联合图、配音字幕呈现、剪辑时间线与成片
   一起成为一条删除记录（:func:`episode_content`），恢复见 :mod:`lib.episode.episode_trash`。
   集 ID 不回收，历史最高号不回退；任务与调用记录作为历史保留。
@@ -36,18 +35,10 @@ from lib.episode.episode_ids import (
     episode_ids_in_names,
     item_id_episode,
 )
-from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_management import EpisodeManagementError
 from lib.episode.episode_paths import episode_source_path
-from lib.episode.episode_sources import (
-    SourceOrigin,
-    cut_episode_placements,
-    discover_sources,
-    episode_source_origin,
-    source_snapshot_path,
-    sync_source_snapshots,
-    whole_source_files,
-)
+from lib.episode.episode_sources import SourceOrigin, episode_source_origin
+from lib.episode.source_text import parse_positive_episode_num
 from lib.infra.json_io import load_json_or_none
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
 from lib.material.project_media import list_unversioned_media_locators
@@ -91,9 +82,7 @@ class EpisodeDeletionImpact:
     grid_count: int
     edit_timeline_count: int
     final_cut_count: int
-    cut_before: int | None
-    cut_after: int | None
-    placed: bool
+    source_revision: str | None
 
     @property
     def has_products(self) -> bool:
@@ -211,17 +200,6 @@ def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episo
         except OSError, UnicodeDecodeError:
             text = ""
         source_units = count_reading_units(text, _language(project))
-    cut_before = cut_after = None
-    placed = False
-    if origin is SourceOrigin.WHOLE_SOURCE:
-        placements = cut_episode_placements(project, discover_sources(project_dir, project))
-        own = placements.get(episode)
-        if own is not None:
-            placed = True
-            ordered = sorted(placements.values(), key=lambda p: p.position)
-            index = ordered.index(own)
-            cut_before = ordered[index - 1].episode if index > 0 else None
-            cut_after = ordered[index + 1].episode if index + 1 < len(ordered) else None
     script = _script_path(project_dir, project, episode)
     counts = _script_media_counts(script)
     return EpisodeDeletionImpact(
@@ -236,9 +214,7 @@ def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episo
         grid_count=len(_grid_records(project_dir, episode)),
         edit_timeline_count=_count_files(project_dir / "edit_timelines" / f"episode_{episode}"),
         final_cut_count=_count_files(project_dir / "renders" / f"episode_{episode}", skip_suffix=".render.json"),
-        cut_before=cut_before,
-        cut_after=cut_after,
-        placed=placed,
+        source_revision=entry.get("source_revision"),
     )
 
 
@@ -367,7 +343,6 @@ def delete_episode(
             media_locators=content.media_locators,
         )
         try:
-            sync_source_snapshots(project_dir, committed["project"], {})
             VersionManager(project_dir).detach_resources(
                 (resource_type, resource_id)
                 for resource_type, bucket in content.versions.items()
@@ -391,7 +366,6 @@ def delete_episode(
 
     formal_paths = [
         VersionManager(project_dir).versions_file,
-        *(source_snapshot_path(project_dir, rel) for rel in whole_source_files(project)),
     ]
     try:
         pm.update_project(project_name, _mutate, on_commit=_on_commit, formal_paths=formal_paths)
@@ -482,14 +456,6 @@ def render_episode_deletion_text(
             lines.append(translate("episode_delete_history"))
         no_source = data["origin"] == SourceOrigin.NONE.value
         lines.append(translate("episode_delete_restore_no_source" if no_source else "episode_delete_restore"))
-    if data["origin"] == SourceOrigin.WHOLE_SOURCE.value and data["placed"]:
-        before, after = data["cut_before"], data["cut_after"]
-        if after is None:
-            lines.append(translate("episode_delete_cut_tail"))
-        elif before is None:
-            lines.append(translate("episode_delete_cut_gap_first", after=name(after)))
-        else:
-            lines.append(translate("episode_delete_cut_gap_between", before=name(before), after=name(after)))
     return "\n".join(lines) if not data["recoverable"] else "".join(lines)
 
 

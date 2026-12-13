@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lib.artifacts.formal_write import project_metadata_lock
-from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_paths import episode_drafts_dir
+from lib.episode.source_text import parse_positive_episode_num
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.infra.json_io import atomic_write_json
 from lib.infra.path_safety import try_safe_join

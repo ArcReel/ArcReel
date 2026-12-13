@@ -179,9 +179,7 @@ def build(
     from lib.artifacts.artifact_registration import register_current_artifact
     from lib.edit_timeline.model import RevisionAuthor
     from lib.edit_timeline.service import EditTimelineService
-    from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
     from lib.episode.episode_source_commands import register_whole_source_file
-    from lib.episode.episode_sources import discover_sources
     from lib.infra.json_io import atomic_write_json
     from lib.project.project_manager import ProjectManager
 
@@ -224,16 +222,12 @@ def build(
                 "episode": n,
                 "title": f"第{n}集",
                 "script_file": f"scripts/episode_{n}.json",
-                "ledger_status": "consumed",
-                "source_range": {
-                    "source_file": "source/novel.txt",
-                    "start": per * (n - 1),
-                    "end": per * n if n < episodes else len(novel),
-                },
+                "source_origin": "own",
+                "source_kind": "novel",
             }
             for n in range(1, episodes + 1)
         ]
-        project[SOURCE_FINGERPRINTS_KEY] = compute_source_fingerprints(discover_sources(path, project))
+        project["split_position"] = {"source_file": "source/novel.txt", "offset": len(novel)}
 
     pm.update_project(PROJECT, _plan)
     for (kind, _folder, _key), names in buckets.items():
@@ -243,7 +237,9 @@ def build(
     chars, scenes, props = (list(names) for names in buckets.values())
     t0 = time.perf_counter()
     for n in range(1, episodes + 1):
-        (path / "source" / f"episode_{n}.txt").write_text(novel[per * (n - 1) : per * n], encoding="utf-8")
+        (path / "source" / f"episode_{n}.txt").write_text(
+            novel[per * (n - 1) : per * n if n < episodes else len(novel)], encoding="utf-8"
+        )
         video_units = []
         filmed: dict[str, str] = {}
         for u in range(1, units + 1):

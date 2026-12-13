@@ -210,68 +210,6 @@ async def test_upload_source_cleans_temporary_file_when_write_fails(tmp_path: Pa
     assert not tracked["path"].exists()
 
 
-async def test_reset_episode_planning_settles_real_write_before_propagating_cancellation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """取消 reset_episode_planning 时，已进入真实落盘阶段的事务必须写完再传播 CancelledError。"""
-    from server.services.episodes.planning import ResetEpisodePlanningRequest, reset_episode_planning
-    from tests.factories import register_project_sources
-
-    services = _services(tmp_path)
-    services.projects.create_project("demo")
-    services.projects.create_project_metadata("demo", "Demo")
-    register_project_sources(services.projects, "demo", whole_source={"novel.txt": "第一章。\n"})
-    project_path = services.projects.get_project_path("demo")
-    (project_path / "source" / "episode_1.txt").write_text("第一章。\n", encoding="utf-8")
-    project = services.projects.load_project("demo")
-    project["episodes"] = [
-        {
-            "episode": 1,
-            "title": "EP1",
-            "script_file": "scripts/episode_1.json",
-            "source_origin": "whole_source",
-            "source_range": {"source_file": "source/novel.txt", "start": 0, "end": len("第一章。\n")},
-            "ledger_status": "planned",
-        }
-    ]
-    services.projects.save_project("demo", project)
-    scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
-    caller = CallerContext(user_id="test", source="mcp")
-
-    import lib.project.project_store as project_store_module
-
-    started = threading.Event()
-    release = threading.Event()
-    finished = threading.Event()
-    orig_write = project_store_module.atomic_write_json
-
-    def _pausing_write(path: Path, data: Any) -> None:
-        if path.name == "project.json" and not started.is_set():
-            started.set()
-            release.wait(timeout=10)
-            orig_write(path, data)
-            finished.set()
-            return
-        orig_write(path, data)
-
-    monkeypatch.setattr(project_store_module, "atomic_write_json", _pausing_write)
-    task = asyncio.create_task(
-        reset_episode_planning(ToolRequest(ResetEpisodePlanningRequest()), scope, caller, services)
-    )
-    try:
-        assert await asyncio.to_thread(started.wait, 10)
-        task.cancel()
-        await asyncio.sleep(0)
-        assert not task.done()
-    finally:
-        release.set()
-        results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
-
-    assert isinstance(results[0], asyncio.CancelledError)
-    assert finished.is_set()
-    assert services.projects.load_project("demo")["episodes"] == []
-
-
 async def test_rename_asset_settles_real_write_before_propagating_cancellation(
     tmp_path: Path, file_db_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

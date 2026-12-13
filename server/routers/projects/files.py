@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
@@ -27,27 +27,10 @@ from lib.backends.http_status_errors import TextWaitTimeout
 from lib.bgm.library import BGM_DIR, BGM_EXTENSIONS, BGM_MAX_BYTES, BgmTrack
 from lib.bgm.service import BgmError, BgmLibraryService
 from lib.config.resolver import NoAvailableProviderError, VisionCapabilityError
-from lib.episode.episode_ledger import is_derived_episode_name
-from lib.episode.episode_paths import (
-    episode_source_relpath,
-)
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
-    add_own_source_episode,
-    register_whole_source_file,
-    unregister_source_file,
-)
-from lib.episode.episode_sources import whole_source_files
-from lib.episode.source_file_changes import (
-    SourceFileChangeError,
-    SourceFileChangeOutcome,
-    delete_whole_source_file,
-    edit_whole_source_file,
-    insert_whole_source_file,
-    replace_whole_source_file,
 )
 from lib.episode.source_kinds import SourceKind
-from lib.episode.source_trash import trash_source_file
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
@@ -91,10 +74,8 @@ from lib.script.source_loader import (
     ConflictError,
     CorruptFileError,
     FileSizeExceededError,
-    NormalizeResult,
     OnConflict,
     SourceDecodeError,
-    SourceLoader,
     UnsupportedFormatError,
 )
 from lib.speech.audio_utils import (
@@ -103,17 +84,12 @@ from lib.speech.audio_utils import (
     AUDIO_REFERENCE_MIN_SECONDS,
     probe_audio_duration_seconds,
 )
-from server.http.dependencies import require_project_migration_ok
-from server.http.i18n import Translator
+from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
 from server.routers.projects._file_responses import cached_file_response, guess_media_type
-from server.routers.projects._source_file_changes import (
-    ensure_no_displaced_tasks,
-    source_file_change_http_error,
-    source_file_change_payload,
-)
-from server.routers.projects._source_uploads import extract_uploaded_source_text, source_loader_http_error
+from server.routers.projects._source_uploads import initial_overview, source_loader_http_error
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+from server.services.project.source_import import import_source
 from server.services.project.style_reference import (
     PUBLIC_ROOT_MEDIA_STEM as PUBLIC_ROOT_MEDIA_STEM,
 )
@@ -478,13 +454,12 @@ async def upload_file(
     project_name: str,
     upload_type: str,
     _t: Translator,
+    names: DisplayNamesCatalog,
     file: UploadFile = File(...),
     name: str | None = None,
     on_conflict: OnConflict = "fail",
     role: SourceUploadRole = "whole_source",
-    insert_at: Annotated[int | None, Query(ge=0)] = None,
     source_kind: SourceKind | None = None,
-    revision: str | None = None,
 ):
     """
     上传文件
@@ -498,11 +473,7 @@ async def upload_file(
         on_conflict: source 类型独有 — fail / replace / rename
         role: source 类型独有 — whole_source 登记为整本源文的文件，接在清单末尾；episode 登记为
             播出顺序末尾的一集自带原文的集
-        insert_at: role=whole_source 独有 — 登记后文件在整本源文清单里的下标，缺省或超出末尾时接在末尾
-        source_kind: source 类型独有 — 剧情演绎项目这份原文的源文件类型，缺省为小说；其他创作类型忽略
-        revision: role=whole_source 独有 — 确认过的受影响集清单的版本。插入处落在一个跨文件的集内部，或
-            on_conflict=replace 覆盖已登记的整本源文文件时，有受影响的集而它缺省或已过时，不写入，返回
-            ``status=confirmation_required`` 与受影响集清单
+        source_kind: 原文类型，与创作类型无关
     """
     spec = UPLOAD_SPECS.get(upload_type)
     if spec is None:
@@ -527,17 +498,13 @@ async def upload_file(
         await asyncio.to_thread(assert_project_migration_ok, project_name)
 
     if upload_type == "source":
-        if role == "episode":
-            return await _handle_episode_source_upload(
-                project_name=project_name, file=file, source_kind=source_kind, _t=_t
-            )
         return await _handle_source_upload(
+            role=role,
+            names=names,
             project_name=project_name,
             file=file,
             on_conflict=on_conflict,
-            insert_at=insert_at,
             source_kind=source_kind,
-            revision=revision,
             _t=_t,
         )
 
@@ -822,113 +789,33 @@ async def _handle_source_upload(
     project_name: str,
     file: UploadFile,
     on_conflict: OnConflict,
-    insert_at: int | None,
+    role: SourceUploadRole,
+    names: DisplayNamesCatalog,
     source_kind: SourceKind | None,
-    revision: str | None,
     _t: Translator,
 ):
-    """Source 分支：通过 SourceLoader 规范化为 UTF-8 .txt，并按需备份原始字节，登记为整本源文的文件。
-
-    插入整本源文与覆盖已登记的整本源文文件都经 :mod:`lib.episode.source_file_changes`，重映射触及它的切出集。
-    """
     original_filename = _require_filename(file, _t)
-    normalized_name = f"{Path(original_filename).stem}.txt"
-    if is_derived_episode_name(normalized_name):
-        raise HTTPException(status_code=400, detail=_t("source_name_reserved"))
+    manager = get_project_manager()
 
-    try:
-        manager = get_project_manager()
-        project_dir = await asyncio.to_thread(manager.get_project_path, project_name)
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=project_name) from exc
-
-    project = await asyncio.to_thread(manager.load_project, project_name)
-    if on_conflict == "replace" and f"source/{normalized_name}" in whole_source_files(project):
-        text = await asyncio.to_thread(extract_uploaded_source_text, file, _t)
-
-        def _replace() -> SourceFileChangeOutcome:
-            with project_change_source("webui"):
-                return replace_whole_source_file(
-                    manager, project_name, normalized_name, text, source_kind=source_kind, revision=revision
-                )
-
-        try:
-            await ensure_no_displaced_tasks(
-                project_name,
-                revision,
-                lambda: replace_whole_source_file(
-                    manager,
-                    project_name,
-                    normalized_name,
-                    text,
-                    source_kind=source_kind,
-                    revision=revision,
-                    dry_run=True,
-                ),
-                _t,
-            )
-            outcome = await run_sync_transaction(_replace)
-        except SourceFileChangeError as exc:
-            raise source_file_change_http_error(exc, _t) from exc
-        payload = source_file_change_payload(outcome, project, _t)
-        if not outcome.applied:
-            return {"success": False, **payload}
-        relative_path = f"source/{normalized_name}"
-        return {
-            "success": True,
-            **payload,
-            "filename": normalized_name,
-            "path": relative_path,
-            "url": f"/api/v1/files/{project_name}/{relative_path}",
-            "normalized": True,
-            "original_kept": False,
-            "original_filename": original_filename,
-        }
-
-    loaded: dict[str, NormalizeResult] = {}
-
-    def _sync() -> SourceFileChangeOutcome:
-        with tempfile.NamedTemporaryFile(suffix=Path(original_filename).suffix, delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-        try:
-            with tmp_path.open("wb") as out:
+    def _sync():
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "upload"
+            with path.open("wb") as out:
                 shutil.copyfileobj(file.file, out)
-
-            def _write(source_dir: Path, undo: ExitStack) -> str:
-                if on_conflict == "replace":
-                    trash_source_file(project_dir, f"source/{normalized_name}", undo)
-                result = SourceLoader.load(
-                    tmp_path,
-                    source_dir,
-                    original_filename=original_filename,
-                    on_conflict=on_conflict,
-                )
-                # hard-delete: rollback -- 源文件写入失败时撤销本次写入
-                undo.callback(result.normalized_path.unlink, missing_ok=True)
-                if result.raw_path is not None:
-                    # hard-delete: rollback -- 源文件写入失败时撤销本次写入
-                    undo.callback(result.raw_path.unlink, missing_ok=True)
-                loaded["result"] = result
-                return f"source/{result.normalized_path.name}"
-
-            with project_change_source("webui"):
-                outcome, _rel = insert_whole_source_file(
-                    manager, project_name, _write, index=insert_at, source_kind=source_kind, revision=revision
-                )
-            return outcome
-        finally:
-            tmp_path.unlink(missing_ok=True)  # hard-delete: temp -- 上传临时文件
+            return import_source(manager, project_name, path, original_filename, source_kind, on_conflict, role)
 
     try:
-        outcome = await run_sync_transaction(_sync)
+        with project_change_source("webui"):
+            result, first = await run_sync_transaction(_sync)
+            if first:
+                result.update(await initial_overview(manager, project_name, _t, names))
+        return {"success": True, **result}
     except FileNotFoundError as exc:
-        if await asyncio.to_thread(project_dir.exists):
-            raise
         raise NotFoundError("project_not_found", name=project_name) from exc
     except (UnsupportedFormatError, FileSizeExceededError, SourceDecodeError, CorruptFileError) as exc:
         raise source_loader_http_error(exc, _t) from exc
-    except SourceFileChangeError as exc:
-        raise source_file_change_http_error(exc, _t) from exc
+    except EpisodeSourceError as exc:
+        raise episode_source_http_error(exc, _t) from exc
     except ConflictError as exc:
         raise HTTPException(
             status_code=409,
@@ -942,84 +829,6 @@ async def _handle_source_upload(
                 ),
             },
         ) from exc
-
-    payload = source_file_change_payload(outcome, project, _t)
-    if not outcome.applied:
-        return {"success": False, **payload}
-    result = loaded["result"]
-    relative_path = f"source/{result.normalized_path.name}"
-    return {
-        "success": True,
-        **payload,
-        "filename": result.normalized_path.name,
-        "path": relative_path,
-        "url": f"/api/v1/files/{project_name}/{relative_path}",
-        "normalized": True,
-        "original_kept": result.raw_path is not None,
-        "original_filename": result.original_filename,
-        "used_encoding": result.used_encoding,
-        "chapter_count": result.chapter_count,
-    }
-
-
-async def _handle_episode_source_upload(
-    *, project_name: str, file: UploadFile, source_kind: SourceKind | None, _t: Translator
-):
-    """逐集原文：规范化为文本，登记为播出顺序末尾的一集自带原文的集。"""
-    original_filename = _require_filename(file, _t)
-
-    try:
-        manager = get_project_manager()
-        project_dir = await asyncio.to_thread(manager.get_project_path, project_name)
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=project_name) from exc
-
-    def _sync() -> int:
-        with tempfile.NamedTemporaryFile(suffix=Path(original_filename).suffix, delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-        try:
-            with tmp_path.open("wb") as out:
-                shutil.copyfileobj(file.file, out)
-            extracted = SourceLoader.extract(tmp_path, original_filename=original_filename)
-        finally:
-            tmp_path.unlink(missing_ok=True)  # hard-delete: temp -- 上传临时文件
-        with project_change_source("webui"), manager.locked_source_registration(project_name) as (_dir, project, undo):
-            return add_own_source_episode(project_dir, project, extracted.text, undo=undo, source_kind=source_kind)
-
-    try:
-        episode = await run_sync_transaction(_sync)
-    except UnsupportedFormatError as exc:
-        raise HTTPException(status_code=400, detail=_t("source_unsupported_format", ext=exc.ext)) from exc
-    except FileSizeExceededError as exc:
-        raise HTTPException(
-            status_code=413,
-            detail=_t(
-                "source_too_large",
-                filename=exc.filename,
-                size_mb=round(exc.size_bytes / 1024 / 1024, 1),
-                limit_mb=round(exc.limit_bytes / 1024 / 1024, 1),
-            ),
-        ) from exc
-    except SourceDecodeError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=_t("source_decode_failed", filename=exc.filename, tried=", ".join(exc.tried_encodings)),
-        ) from exc
-    except CorruptFileError as exc:
-        raise HTTPException(
-            status_code=422, detail=_t("source_corrupt_file", filename=exc.filename, reason=exc.reason)
-        ) from exc
-    except EpisodeSourceError as exc:
-        raise episode_source_http_error(exc, _t) from exc
-
-    relative_path = episode_source_relpath(episode)
-    return {
-        "success": True,
-        "episode": episode,
-        "filename": Path(relative_path).name,
-        "path": relative_path,
-        "original_filename": original_filename,
-    }
 
 
 @router.get("/projects/{project_name}/files")
@@ -1096,127 +905,6 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
         raise NotFoundError("project_not_found", name=project_name) from exc
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=400, detail=_t("invalid_encoding")) from exc
-
-
-async def _ensure_no_displaced_tasks_for_whole_source(
-    project_name: str,
-    filename: str,
-    revision: str | None,
-    preview: Callable[[ProjectManager], SourceFileChangeOutcome],
-    _t: Translator,
-) -> None:
-    """``source/<filename>`` 是已登记的整本源文文件时，执行前拦要移除或转为无原文的集的在途任务。"""
-    if revision is None:
-        return
-    manager = get_project_manager()
-    project = await asyncio.to_thread(manager.load_project, project_name)
-    if f"source/{filename}" in whole_source_files(project):
-        await ensure_no_displaced_tasks(project_name, revision, lambda: preview(manager), _t)
-
-
-@router.put("/projects/{project_name}/source/{filename}", dependencies=[Depends(require_project_migration_ok)])
-async def update_source_file(
-    project_name: str,
-    filename: str,
-    _t: Translator,
-    content: str = Body(..., media_type="text/plain"),
-    revision: str | None = None,
-):
-    """更新或创建 source 文件；新建的文件登记为整本源文的文件，接在清单末尾。
-
-    已登记的整本源文文件按编辑处理（:func:`lib.episode.source_file_changes.edit_whole_source_file`）：有受影响的集而
-    ``revision`` 缺省或已过时时不写入，返回 ``status=confirmation_required`` 与受影响集清单。
-    ``episode_N.txt`` 是集原文文件名，这里拒绝：集原文经集页填写，切出集的集原文由分集规划派生。
-    """
-    if is_derived_episode_name(filename):
-        raise HTTPException(status_code=400, detail=_t("source_name_reserved"))
-    try:
-        await _ensure_no_displaced_tasks_for_whole_source(
-            project_name,
-            filename,
-            revision,
-            lambda manager: edit_whole_source_file(
-                manager, project_name, filename, content, revision=revision, dry_run=True
-            ),
-            _t,
-        )
-
-        def _sync():
-            manager = get_project_manager()
-            project_dir = manager.get_project_path(project_name)
-            project = manager.load_project(project_name)
-            if f"source/{filename}" in whole_source_files(project):
-                outcome = edit_whole_source_file(manager, project_name, filename, content, revision=revision)
-                payload = source_file_change_payload(outcome, project, _t)
-                return {"success": outcome.applied, **payload, "path": f"source/{filename}"}
-
-            with manager.locked_source_registration(project_name) as (_source_dir, project, _undo):
-                try:
-                    source_path = safe_join(project_dir, "source", filename)
-                except PathTraversalError as exc:
-                    raise HTTPException(status_code=403, detail=_t("forbidden_access")) from exc
-
-                created = not source_path.exists()
-                source_path.write_text(content, encoding="utf-8")
-                rel = f"source/{filename}"
-                if created:
-                    register_whole_source_file(project, rel)
-            return {"success": True, "path": f"source/{filename}"}
-
-        with project_change_source("webui"):
-            return await run_sync_transaction(_sync)
-
-    except SourceFileChangeError as exc:
-        raise source_file_change_http_error(exc, _t) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=project_name) from exc
-
-
-@router.delete("/projects/{project_name}/source/{filename}", dependencies=[Depends(require_project_migration_ok)])
-async def delete_source_file(project_name: str, filename: str, _t: Translator, revision: str | None = None):
-    """删除 source 文件，并撤销它的登记：移出整本源文；是自带原文的集的集文件时，该集转为无原文。
-
-    已登记的整本源文文件按删除处理（:func:`lib.episode.source_file_changes.delete_whole_source_file`）：有受影响的
-    集而 ``revision`` 缺省或已过时时不删除，返回 ``status=confirmation_required`` 与受影响集清单。
-    切出集的集文件由分集规划派生，这里拒绝删除。
-    """
-    try:
-        await _ensure_no_displaced_tasks_for_whole_source(
-            project_name,
-            filename,
-            revision,
-            lambda manager: delete_whole_source_file(manager, project_name, filename, revision=revision, dry_run=True),
-            _t,
-        )
-
-        def _sync():
-            manager = get_project_manager()
-            project_dir = manager.get_project_path(project_name)
-            project = manager.load_project(project_name)
-            if f"source/{filename}" in whole_source_files(project):
-                outcome = delete_whole_source_file(manager, project_name, filename, revision=revision)
-                return {"success": outcome.applied, **source_file_change_payload(outcome, project, _t)}
-
-            with manager.locked_source_registration(project_name) as (_source_dir, project, undo):
-                try:
-                    source_path = safe_join(project_dir, "source", filename)
-                except PathTraversalError as exc:
-                    raise HTTPException(status_code=403, detail=_t("forbidden_access")) from exc
-                if not source_path.exists():
-                    raise HTTPException(status_code=404, detail=_t("file_not_found", path=filename))
-                unregister_source_file(project, f"source/{filename}")
-                trash_source_file(project_dir, f"source/{filename}", undo)
-            return {"success": True}
-
-        with project_change_source("webui"):
-            return await run_sync_transaction(_sync)
-
-    except SourceFileChangeError as exc:
-        raise source_file_change_http_error(exc, _t) from exc
-    except EpisodeSourceError as exc:
-        raise episode_source_http_error(exc, _t, filename=filename) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=project_name) from exc
 
 
 @router.post("/projects/{project_name}/style-image")

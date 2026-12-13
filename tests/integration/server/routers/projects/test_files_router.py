@@ -119,16 +119,6 @@ class TestFilesRouter:
             assert get_source.status_code == 200
             assert get_source.text == "hello"
 
-            update_source = client.put(
-                "/api/v1/projects/demo/source/chapter.txt",
-                content="updated",
-                headers={"content-type": "text/plain"},
-            )
-            assert update_source.status_code == 200
-
-            delete_source = client.delete("/api/v1/projects/demo/source/chapter.txt")
-            assert delete_source.status_code == 200
-
             missing = client.get("/api/v1/projects/demo/source/missing.txt")
             assert missing.status_code == 404
 
@@ -181,10 +171,6 @@ class TestFilesRouter:
                     "/api/v1/projects/demo/upload/source?role=episode",
                     files={"file": ("ep.txt", "一集原文", "text/plain")},
                 ),
-                client.put(
-                    "/api/v1/projects/demo/source/new.txt", content="新文件", headers={"content-type": "text/plain"}
-                ),
-                client.delete("/api/v1/projects/demo/source/novel.txt"),
             ]
 
         for resp in responses:
@@ -192,109 +178,6 @@ class TestFilesRouter:
             assert resp.json()["detail"].startswith(refusal)
         assert pm.load_project("demo") == before
         assert sorted(path.name for path in source_dir.iterdir() if path.is_file()) == ["novel.txt"]
-
-    def test_delete_source_keeps_the_file_when_the_ledger_cannot_be_written(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        source_dir = pm.get_project_path("demo") / "source"
-        (source_dir / "novel.txt").write_bytes("整本源文\r\n第二行".encode())
-        pm.update_project(
-            "demo", lambda project: project.update(whole_source_files=[{"source_file": "source/novel.txt"}])
-        )
-        project_file = pm.get_project_path("demo") / "project.json"
-        fail_project_json_write(monkeypatch, project_file)
-
-        with client:
-            resp = client.delete("/api/v1/projects/demo/source/novel.txt")
-
-        assert resp.status_code == 500
-        assert (source_dir / "novel.txt").read_bytes() == "整本源文\r\n第二行".encode()
-        assert pm.load_project("demo")["whole_source_files"] == [{"source_file": "source/novel.txt"}]
-
-    def test_registered_whole_source_writes_go_through_the_remap(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        source_dir = pm.get_project_path("demo") / "source"
-        (source_dir / "a.txt").write_text("甲乙丙丁", encoding="utf-8")
-        (source_dir / "b.txt").write_text("戊己庚辛", encoding="utf-8")
-        (source_dir / "episode_1.txt").write_text("丙丁戊己", encoding="utf-8")
-        crossing = {
-            "episode": 1,
-            "title": "",
-            "script_file": "scripts/episode_1.json",
-            "source_origin": "whole_source",
-            "source_range": {"source_file": "source/a.txt", "start": 2, "end_file": "source/b.txt", "end": 2},
-            "ledger_status": "planned",
-        }
-        pm.update_project(
-            "demo",
-            lambda project: project.update(
-                whole_source_files=[{"source_file": "source/a.txt"}, {"source_file": "source/b.txt"}],
-                episodes=[crossing],
-                episode_id_high_water=1,
-            ),
-        )
-
-        with client:
-            inserted = client.post(
-                "/api/v1/projects/demo/upload/source?insert_at=1", files={"file": ("插.txt", "插叙", "text/plain")}
-            )
-            written_before_confirm = (source_dir / "插.txt").exists()
-            confirmed = client.post(
-                f"/api/v1/projects/demo/upload/source?insert_at=1&revision={inserted.json()['revision']}",
-                files={"file": ("插.txt", "插叙", "text/plain")},
-            )
-            put = client.put(
-                "/api/v1/projects/demo/source/b.txt", content="戊己庚辛壬", headers={"content-type": "text/plain"}
-            )
-            deleted = client.delete("/api/v1/projects/demo/source/a.txt")
-
-        assert (inserted.json()["status"], inserted.json()["success"]) == ("confirmation_required", False)
-        assert inserted.json()["impact"]["changed_without_products"] == [1]
-        assert written_before_confirm is False
-        assert (confirmed.json()["status"], confirmed.json()["filename"]) == ("applied", "插.txt")
-        assert (source_dir / "episode_1.txt").read_text(encoding="utf-8") == "丙丁插叙戊己"
-        assert put.json()["status"] == "applied"
-        assert (deleted.status_code, deleted.json()["status"]) == (200, "confirmation_required")
-        assert (source_dir / "a.txt").exists()
-
-    def test_deleting_a_whole_source_file_is_refused_while_a_removed_episode_has_active_tasks(
-        self,
-        tmp_path,
-        monkeypatch,
-        active_episode_tasks,
-    ):
-        client, pm = _client(monkeypatch, tmp_path)
-        source_dir = pm.get_project_path("demo") / "source"
-        (source_dir / "a.txt").write_text("甲乙丙丁", encoding="utf-8")
-        pm.update_project(
-            "demo",
-            lambda project: project.update(
-                whole_source_files=[{"source_file": "source/a.txt"}],
-                episodes=[
-                    {
-                        "episode": 1,
-                        "title": "",
-                        "script_file": "scripts/episode_1.json",
-                        "source_origin": "whole_source",
-                        "source_range": {"source_file": "source/a.txt", "start": 0, "end": 4},
-                        "ledger_status": "planned",
-                    }
-                ],
-                episode_id_high_water=1,
-            ),
-        )
-
-        active_episode_tasks["queued"] = [
-            {"resource_id": "script_plan", "script_file": None, "payload": {"episode": 1}}
-        ]
-
-        with client:
-            preview = client.delete("/api/v1/projects/demo/source/a.txt")
-            refused = client.delete(f"/api/v1/projects/demo/source/a.txt?revision={preview.json()['revision']}")
-
-        assert preview.json()["impact"]["removed"] == [1]
-        assert refused.status_code == 409
-        assert (source_dir / "a.txt").exists()
-        assert [entry["episode"] for entry in pm.load_project("demo")["episodes"]] == [1]
 
     def test_source_upload_race_project_deleted_reports_project_not_found(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
@@ -305,7 +188,7 @@ class TestFilesRouter:
                 shutil.rmtree(tmp_path / "projects" / "demo")
                 raise FileNotFoundError("/server/projects/demo/source gone")
 
-        monkeypatch.setattr(files, "SourceLoader", _RaceLoader)
+        monkeypatch.setattr("server.services.project.source_import.SourceLoader", _RaceLoader)
         with client:
             resp = client.post(
                 "/api/v1/projects/demo/upload/source",

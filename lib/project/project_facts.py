@@ -11,8 +11,8 @@ from lib.artifacts.artifact_activation import ArtifactComparer
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.store import EditTimelineStore
-from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_paths import episode_source_relpath
+from lib.episode.source_text import parse_positive_episode_num
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
 from lib.script.script_models import get_generated_assets
@@ -109,16 +109,6 @@ class ProjectFactsReader:
                 )
                 continue
             seen.add(number)
-            ledger_status = entry.get("ledger_status")
-            if ledger_status is not None and not isinstance(ledger_status, str):
-                issues.append(
-                    WorkflowBlocker(
-                        code="invalid_ledger_status",
-                        path=f"episodes[{index}].ledger_status",
-                        reason="ledger_status must be a string",
-                    )
-                )
-                continue
             parsed.append((number, entry))
         return parsed
 

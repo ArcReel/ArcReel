@@ -15,7 +15,6 @@ from lib.episode.episode_target_duration import (
     MIN_EPISODE_TARGET_DURATION,
     is_valid_episode_target_duration,
 )
-from lib.episode.source_kinds import SourceKind
 from lib.project.project_summary import (
     EpisodeProductionStatus,
     EpisodeScriptStatus,
@@ -255,11 +254,6 @@ class UpdateEpisodeRequest(BaseModel):
     title: str
 
 
-class UpdateEpisodeSourceRequest(BaseModel):
-    text: str
-    source_kind: SourceKind | None = None
-
-
 __all__ = [
     "CreateProjectRequest",
     "EpisodePatch",
@@ -268,7 +262,6 @@ __all__ = [
     "PatchDuration",
     "RegisteredCount",
     "UpdateEpisodeRequest",
-    "UpdateEpisodeSourceRequest",
     "UpdateOverviewRequest",
     "UpdateProjectRequest",
     "UpdateSceneRequest",

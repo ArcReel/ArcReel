@@ -24,14 +24,15 @@ from pydantic import BaseModel, Field
 from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.episode.episode_ids import raise_episode_id_high_water
-from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
-from lib.episode.episode_paths import episode_script_relpath
+from lib.episode.episode_paths import episode_script_relpath, episode_source_relpath
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     WHOLE_SOURCE_FILES_KEY,
     SourceOrigin,
+    episode_source_origin,
     record_source_remaining,
     source_planning_inputs,
+    whole_source_files,
 )
 from lib.episode.episode_target_duration import (
     EPISODE_TARGET_DURATION_FIELD,
@@ -1007,28 +1008,22 @@ class ProjectStore(AgentProfileSync):
 
     _LEGACY_ASSET_FIELDS = frozenset({"type", "importance"})
 
-    def _read_source_files(self, project_name: str, max_chars: int = 50000) -> str:
-        """
-        读取项目 source 目录下的所有 UTF-8 文本文件内容。
-
-        非 UTF-8 文件会抛 SourceDecodeError —— 上传路径已统一规范化为 UTF-8，
-        启动迁移已修历史项目；这里若仍遇到非 UTF-8，说明用户绕过 API 直接拷贝
-        文件，需显式报错而非"源目录为空"误导。
-        """
+    def _read_source_files(self, project_name: str, project: dict, max_chars: int = 50000) -> str:
+        """有分集原文时只读本集文件。切分前读已导入的整本，避免混入升级副本。"""
         from lib.script.source_loader.errors import SourceDecodeError
 
         project_dir = self.get_project_path(project_name)
-        source_dir = project_dir / "source"
-
-        if not source_dir.exists():
-            return ""
-
+        files = [
+            episode_source_relpath(entry["episode"])
+            for entry in project.get("episodes", [])
+            if episode_source_origin(entry) is SourceOrigin.OWN
+        ] or whole_source_files(project)
         contents = []
         total_chars = 0
-        for file_path in sorted(source_dir.glob("*")):
-            if not (file_path.is_file() and file_path.suffix.lower() in SOURCE_TEXT_SUFFIXES):
+        for rel in files:
+            file_path = project_dir / rel
+            if not file_path.is_file() or file_path.is_symlink():
                 continue
-
             raw = file_path.read_bytes()
             try:
                 content = raw.decode("utf-8")
@@ -1048,7 +1043,7 @@ class ProjectStore(AgentProfileSync):
 
         return "\n\n".join(contents)
 
-    async def generate_overview(self, project_name: str) -> dict:
+    async def generate_overview(self, project_name: str, *, initial: bool = False) -> dict:
         """
         使用 Gemini API 异步生成项目概述
 
@@ -1063,8 +1058,12 @@ class ProjectStore(AgentProfileSync):
         from lib.backends.text_generator import TextGenerator
         from lib.prompts.prompt_builders_script import build_overview_prompt
 
-        project_data = await asyncio.to_thread(self.load_project, project_name)
-        source_content = await asyncio.to_thread(self._read_source_files, project_name)
+        def snapshot():
+            with self.locked_source_mutation(project_name):
+                project = self.load_project(project_name)
+                return project, self._read_source_files(project_name, project)
+
+        project_data, source_content = await asyncio.to_thread(snapshot)
         if not source_content:
             raise EmptySourceError("source 目录为空，无法生成概述")
 
@@ -1090,11 +1089,15 @@ class ProjectStore(AgentProfileSync):
         overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
         def _mutate(project: dict) -> None:
+            if initial and project.get("overview"):
+                return
             project["overview"] = overview_dict
             if target_language is None and project_source_language(project) is None:
                 project["source_language"] = overview_dict["language"]
 
-        await run_sync_transaction(self.update_project, project_name, _mutate)
+        from lib.infra.async_thread import run_noninterruptible_sync
+
+        await run_noninterruptible_sync(self.update_project, project_name, _mutate)
 
         logger.info("项目概述已生成并保存")
         return overview_dict

@@ -7,33 +7,17 @@ import pytest
 
 from lib.episode.episode_deletion import (
     EpisodeDeletionConfirmationRequired,
-    EpisodeDeletionResult,
     delete_episode,
 )
-from lib.episode.episode_layout import build_episode_layout
 from lib.episode.episode_management import (
     EpisodeManagementError,
     create_episode,
-    move_episode,
 )
-from lib.episode.episode_sources import discover_sources, planning_start
 from lib.project.project_manager import ProjectManager
 
 A = "第一章。少年下山。遇见老人。第二章。城里起火。人群四散。第三章。夜雨。"
 CH2 = A.index("第二章")
 CH3 = A.index("第三章")
-
-
-def _cut(episode: int, start: int, end: int, **fields) -> dict:
-    return {
-        "episode": episode,
-        "title": f"集{episode}",
-        "script_file": f"scripts/episode_{episode}.json",
-        "source_origin": "whole_source",
-        "source_range": {"source_file": "source/a.txt", "start": start, "end": end},
-        "ledger_status": "planned",
-        **fields,
-    }
 
 
 def _own(episode: int) -> dict:
@@ -70,11 +54,7 @@ def _project_dir(tmp_path: Path, episodes: list[dict], *, high_water: int | None
     }
     (project_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     for entry in episodes:
-        source_range = entry.get("source_range")
-        if source_range:
-            text = A[source_range["start"] : source_range["end"]]
-            (project_dir / "source" / f"episode_{entry['episode']}.txt").write_text(text, encoding="utf-8")
-        elif entry.get("source_origin") == "own":
+        if entry.get("source_origin") == "own":
             (project_dir / "source" / f"episode_{entry['episode']}.txt").write_text("番外原文。", encoding="utf-8")
     return project_dir
 
@@ -97,7 +77,7 @@ def _entry(project_dir: Path, episode: int) -> dict:
 
 class TestCreate:
     def test_new_episode_goes_to_the_end_by_default_with_a_fresh_id(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, 0, CH2), _own(2)], high_water=7)
+        project_dir = _project_dir(tmp_path, [_own(1), _own(2)], high_water=7)
 
         episode = create_episode(_pm(project_dir), "demo")
 
@@ -132,18 +112,6 @@ class TestCreate:
         assert _load(project_dir) == before
 
 
-class TestMove:
-    def test_cut_episodes_cannot_break_source_order(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, 0, CH2), _cut(2, CH2, CH3), _own(3)])
-        before = _load(project_dir)
-
-        with pytest.raises(EpisodeManagementError) as exc:
-            move_episode(_pm(project_dir), "demo", 1, after=2)
-
-        assert exc.value.code == "cut_order_locked"
-        assert _load(project_dir) == before
-
-
 def _give_script(project_dir: Path, episode: int, *, storyboards: int = 0) -> None:
     (project_dir / "scripts").mkdir(exist_ok=True)
     (project_dir / "storyboards").mkdir(exist_ok=True)
@@ -157,41 +125,7 @@ def _give_script(project_dir: Path, episode: int, *, storyboards: int = 0) -> No
     (project_dir / "scripts" / f"episode_{episode}.json").write_text(json.dumps(script), encoding="utf-8")
 
 
-def _confirm_delete(project_dir: Path, episode: int):
-    preview = delete_episode(_pm(project_dir), "demo", episode)
-    assert isinstance(preview, EpisodeDeletionConfirmationRequired)
-    return preview.impact, delete_episode(_pm(project_dir), "demo", episode, revision=preview.impact.revision)
-
-
 class TestDelete:
-    def test_deleting_the_last_cut_episode_moves_the_planning_start_back(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, 0, CH2), _cut(2, CH2, CH3)])
-
-        impact, result = _confirm_delete(project_dir, 2)
-
-        assert impact.recoverable is True
-        assert isinstance(result, EpisodeDeletionResult)
-        assert _order(project_dir) == [1]
-        assert not (project_dir / "source" / "episode_2.txt").exists()
-        project = _load(project_dir)
-        assert project["episode_id_high_water"] == 2
-        assert planning_start(project, discover_sources(project_dir, project)) == ("source/a.txt", CH2)
-
-    def test_deleting_a_middle_cut_episode_leaves_a_gap(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, 0, CH2), _cut(2, CH2, CH3), _cut(3, CH3, len(A))])
-
-        _confirm_delete(project_dir, 2)
-
-        project = _load(project_dir)
-        assert planning_start(project, discover_sources(project_dir, project)) == ("source/a.txt", len(A))
-        gaps = [
-            (segment.start, segment.end)
-            for file in build_episode_layout(project_dir, project).files
-            for segment in file.segments
-            if segment.kind == "unsplit" and segment.gap
-        ]
-        assert gaps == [(CH2, CH3)]
-
     def test_a_stale_confirmation_writes_nothing(self, tmp_path: Path):
         project_dir = _project_dir(tmp_path, [_own(1), _own(2)])
         preview = delete_episode(_pm(project_dir), "demo", 2)

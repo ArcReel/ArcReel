@@ -6,7 +6,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from lib.episode.episode_layout import build_episode_layout
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -25,9 +24,8 @@ def _cut(episode: int, start: int, end: int) -> dict:
         "episode": episode,
         "title": "",
         "script_file": f"scripts/episode_{episode}.json",
-        "source_origin": "whole_source",
+        "source_origin": "own",
         "source_range": {"source_file": "source/novel.txt", "start": start, "end": end},
-        "ledger_status": "planned",
     }
 
 
@@ -35,19 +33,22 @@ def _client(monkeypatch, tmp_path: Path, episodes: list[dict]) -> tuple[TestClie
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    for entry in episodes:
+        rng = entry.pop("source_range")
+        (pm.get_project_path("demo") / "source" / f"episode_{entry['episode']}.txt").write_text(
+            NOVEL[rng["start"] : rng["end"]], encoding="utf-8"
+        )
     pm.update_project(
         "demo",
         lambda project: project.update(
             whole_source_files=[{"source_file": "source/novel.txt"}],
             episodes=episodes,
+            split_position={"source_file": "source/novel.txt", "offset": 10},
             episode_id_high_water=max([e["episode"] for e in episodes], default=0),
         ),
     )
     source_dir = pm.get_project_path("demo") / "source"
     (source_dir / "novel.txt").write_text(NOVEL, encoding="utf-8")
-    for entry in episodes:
-        rng = entry["source_range"]
-        (source_dir / f"episode_{entry['episode']}.txt").write_text(NOVEL[rng["start"] : rng["end"]], encoding="utf-8")
     monkeypatch.setattr(episode_management, "get_project_manager", lambda: pm)
     monkeypatch.setattr(trash_router, "get_project_manager", lambda: pm)
     app = FastAPI()
@@ -62,7 +63,7 @@ def _order(pm: ProjectManager) -> list[int]:
     return [entry["episode"] for entry in pm.load_project("demo")["episodes"]]
 
 
-def test_create_inserts_after_the_given_episode_and_move_keeps_source_order(tmp_path, monkeypatch):
+def test_move_is_independent_of_split_order(tmp_path, monkeypatch):
     client, pm = _client(monkeypatch, tmp_path, [_cut(1, 0, 5), _cut(2, 5, 10)])
 
     with client:
@@ -72,10 +73,9 @@ def test_create_inserts_after_the_given_episode_and_move_keeps_source_order(tmp_
 
     assert created.status_code == 201
     assert created.json()["episode"] == 3
-    assert locked.status_code == 409
-    assert locked.json()["detail"] == zh_errors.MESSAGES["episode_manage_cut_order_locked"]
+    assert locked.status_code == 200
     assert moved.status_code == 200
-    assert _order(pm) == [3, 1, 2]
+    assert _order(pm) == [3, 2, 1]
 
 
 def test_delete_returns_the_loss_text_first_then_deletes_with_its_revision(tmp_path, monkeypatch):
@@ -87,8 +87,8 @@ def test_delete_returns_the_loss_text_first_then_deletes_with_its_revision(tmp_p
         deleted = client.post("/api/v1/projects/demo/episodes/2/delete", json={"revision": body["impact"]["revision"]})
 
     assert body["status"] == "confirmation_required"
-    assert body["impact"]["recoverable"] is True
-    assert body["impact"]["text"].startswith("「第 2 集」还没有产物。")
+    assert body["impact"]["recoverable"] is False
+    assert body["impact"]["source_units"] > 0
     assert _order(pm) == [1]
     assert deleted.json()["status"] == "deleted"
 
@@ -110,9 +110,7 @@ def test_a_restored_cut_episode_comes_back_at_the_end_with_its_range_text_as_its
     assert "source_range" not in entry
     assert (source_dir / "episode_1.txt").read_text(encoding="utf-8") == NOVEL[0:5]
     assert (source_dir / "novel.txt").read_text(encoding="utf-8") == NOVEL
-    layout = build_episode_layout(pm.get_project_path("demo"), pm.load_project("demo"))
-    unsplit = [(seg.start, seg.end) for file in layout.files for seg in file.segments if seg.kind == "unsplit"]
-    assert unsplit[0] == (0, 5)
+    assert pm.load_project("demo")["split_position"]["offset"] == 10
 
 
 def test_unknown_episode_is_not_found(tmp_path, monkeypatch):
