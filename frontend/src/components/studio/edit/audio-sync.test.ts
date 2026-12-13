@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { stubMediaElementPlayback } from "@/test/media-element";
+import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
+import { usePreviewPlayer } from "./usePreviewPlayer";
 
 import {
   AUDIO_LOOKAHEAD,
@@ -6,6 +13,7 @@ import {
   DRIFT_RESEEK,
   MAX_RATE_NUDGE,
   STALL_GRACE_MS,
+  audioPlacements,
   audioPreload,
   mediaWaiting,
   placementGain,
@@ -125,7 +133,7 @@ describe("syncAudio", () => {
       play: false,
       seekTo: null,
       playbackRate: 1,
-      volume: 1,
+      volume: 0,
     });
     expect(syncAudio(NARRATION, 6, false, pausedAt(1.2))).toMatchObject({ play: false, seekTo: 2 });
   });
@@ -145,7 +153,7 @@ describe("syncAudio", () => {
   it("holds audio that ran out before its placement ends instead of replaying it from the start", () => {
     const ended = { currentTime: 4.98, paused: true, seeking: false, ended: true };
 
-    expect(syncAudio(NARRATION, 8.99, true, ended)).toEqual({ play: false, seekTo: null, playbackRate: 1, volume: 1 });
+    expect(syncAudio(NARRATION, 8.99, true, ended)).toEqual({ play: false, seekTo: null, playbackRate: 1, volume: 0 });
     expect(syncAudio(NARRATION, 6, true, ended)).toMatchObject({ play: true, seekTo: 2 });
   });
 
@@ -198,5 +206,56 @@ describe("trackStall", () => {
   it("clears as soon as the media has data again", () => {
     expect(trackStall(1000, false, 5000)).toEqual({ since: null, stalled: false });
     expect(trackStall(null, true, 6000)).toEqual({ since: 6000, stalled: false });
+  });
+});
+
+describe("preview audio", () => {
+  function voice(clip: number, start: number, source = clip) {
+    return {
+      clip_id: `c${clip}`, audio_path: `versions/audio/U${source}_v1_orig.wav`,
+      start_us: start * 1e6, duration_us: 4e6,
+    };
+  }
+
+  function renderPreview(narrations: ReturnType<typeof voice>[]) {
+    stubMediaElementPlayback();
+    const audio = vi.spyOn(globalThis, "Audio");
+    const url = (item: AudioPlacement) => item.sourceId;
+    const media: EditTimelinePreviewMedia = {
+      timeline_id: "tl-00000001", revision: 1, narration: "with_narration",
+      schedule: { duration_us: 120e6, clips: [], narrations, subtitles: [], bgm: [] },
+    };
+    const { result, rerender, unmount } = renderHook(
+      (view) => usePreviewPlayer(view, () => null, audioPlacements(view), url),
+      { initialProps: media },
+    );
+    return {
+      elements: audio.mock.instances,
+      seek: (at: number) => act(() => result.current.seek(at)),
+      revise: (items: typeof narrations) => rerender({ ...media, revision: 2, schedule: { ...media.schedule, narrations: items } }),
+      unmount,
+    };
+  }
+
+  it("reuses a snapshot across revisions and keeps independent playheads for overlapping voices", () => {
+    const { elements, seek, revise, unmount } = renderPreview([voice(1, 0), voice(2, 20, 1)]);
+    expect(elements).toHaveLength(1);
+    revise(Array.from({ length: 6 }, (_, i) => voice(i + 3, i / 2, 1)));
+    expect(elements).toHaveLength(1);
+    seek(3);
+    expect(elements.map((element) => element.currentTime).sort()).toEqual([0.5, 1, 1.5, 2, 2.5, 3]);
+    seek(10);
+    expect(elements.filter((element) => element.hasAttribute("src")).length).toBeLessThanOrEqual(4);
+    unmount();
+    expect(elements.every((element) => !element.hasAttribute("src"))).toBe(true);
+  });
+
+  it("evicts the least recently used buffer before loading a fifth distant source", () => {
+    const { elements, seek, unmount } = renderPreview(Array.from({ length: 5 }, (_, i) => voice(i + 1, i * 20)));
+    for (const at of [20, 40, 60, 0, 80]) seek(at);
+    expect(elements[0]).toHaveAttribute("src", "versions/audio/U1_v1_orig.wav");
+    expect(elements[1]).not.toHaveAttribute("src");
+    expect(elements.filter((element) => element.hasAttribute("src"))).toHaveLength(4);
+    unmount();
   });
 });

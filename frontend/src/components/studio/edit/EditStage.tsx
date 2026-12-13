@@ -219,7 +219,7 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
         aria-label={t("edit_view_player_aria")}
         data-testid="edit-preview"
         className={cn(
-          "@container-size relative overflow-hidden rounded-lg bg-black",
+          "@container-size relative overflow-hidden rounded-lg surface-media",
           aspect === "9:16" ? "aspect-[9/16] w-[min(100cqw,calc(100cqh*9/16))]" : "aspect-video w-[min(100cqw,calc(100cqh*16/9))]",
         )}
       >
@@ -233,7 +233,7 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
           />
         ) : null}
         {gap ? (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">{t("edit_view_stage_gap")}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
         ) : null}
         {subtitle ? (
           <p
@@ -252,11 +252,11 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
         ) : null}
         {clip ? (
           <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5 text-xs">
-            <span className="max-w-full truncate rounded-sm bg-black/60 px-1.5 py-0.5 text-white tabular-nums">
+            <span className="max-w-full truncate rounded-sm surface-media px-1.5 py-0.5 tabular-nums">
               {clip.id} · {clip.unit_id}
             </span>
             {clip.status !== "ready" ? (
-              <span className="inline-flex items-center gap-1 rounded-sm bg-warn px-1.5 py-0.5 text-black">
+              <span className="inline-flex items-center gap-1 rounded-sm bg-card px-1.5 py-0.5 text-warn">
                 <AlertTriangle aria-hidden className="size-3" />
                 {t(`edit_clip_status_${clip.status}`)}
               </span>
@@ -264,13 +264,13 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
           </div>
         ) : null}
         {buffering ? (
-          <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-sm bg-black/60 px-1.5 py-0.5 text-xs text-white">
+          <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-sm surface-media px-1.5 py-0.5 text-xs">
             <Loader2 aria-hidden className="size-3 animate-spin" />
             {t("edit_view_buffering")}
           </span>
         ) : null}
         {session.saving ? (
-          <span role="status" className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-sm bg-black/60 px-1.5 py-0.5 text-xs text-white">
+          <span role="status" className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-sm surface-media px-1.5 py-0.5 text-xs">
             {t("edit_saving")}
           </span>
         ) : null}

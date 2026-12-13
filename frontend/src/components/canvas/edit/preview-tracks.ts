@@ -1,6 +1,6 @@
 
 import type { EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
-import type { AudioPlacement } from "@/components/studio/edit/audio-sync";
+import { audioPlacements as scheduledAudio, type AudioPlacement } from "@/components/studio/edit/audio-sync";
 
 export type { AudioPlacement };
 export { subtitleLayout } from "@/components/studio/edit/subtitle-layout";
@@ -54,21 +54,8 @@ export function narrationSpans(readout: EditTimelineReadout, ttsNarration: boole
 }
 
 export function audioPlacements(readout: EditTimelineReadout, media: EditTimelinePreviewMedia | null): AudioPlacement[] {
-  if (!media) return [];
   const names = new Map(readout.bgm.map((item) => [item.id, item.name]));
-  return [
-    ...media.schedule.narrations.map((item) => ({
-      id: `narration-${item.clip_id}`, kind: "narration" as const, sourceId: item.audio_path,
-      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
-      sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
-    })),
-    ...media.schedule.bgm.map((item) => ({
-      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path, name: names.get(item.clip_id),
-      start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
-      sourceIn: item.source_in_us / 1e6, volume: item.volume,
-      fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,
-    })),
-  ];
+  return scheduledAudio(media, names);
 }
 
 export function subtitleAt(subtitles: readonly PlacedSubtitle[], t: number): PlacedSubtitle | null {

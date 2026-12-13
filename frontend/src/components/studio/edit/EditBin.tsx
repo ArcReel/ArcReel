@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Music, Plus, Upload } from "lucide-react";
 import { API } from "@/api";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectBgm } from "@/types/edit-timeline";
@@ -49,7 +50,7 @@ function ShotList({ narrow }: { narrow: boolean }) {
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const after = useInsertPoint();
   const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput;
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
   const insert = (unitId: string) =>
     void session.commit(t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after }]);
   if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
@@ -114,7 +115,7 @@ function BgmLibrary() {
     return () => controller.abort();
   }, [session.project, reload]);
   const duration = session.view?.readout.duration ?? 0;
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || duration <= 0;
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput || duration <= 0;
   const place = (track: ProjectBgm) => {
     const at = Math.min(session.playhead(), Math.max(duration - 0.001, 0));
     void session.commit(t("edit_summary_bgm_insert", { name: track.name }), [{ op: "insert_bgm", bgm_id: track.id, start: Number(at.toFixed(3)) }]);
@@ -124,8 +125,9 @@ function BgmLibrary() {
     setMessage(null);
     try {
       const result = await API.uploadBgm(session.project, file);
-      setMessage(t("edit_bgm_uploaded", { name: result.bgm.name }));
+      const refreshed = await refreshAfterWrite(session.project, t, { scope: { episodes: [session.episode] } });
       setReload((n) => n + 1);
+      if (refreshed === "success") setMessage(t("edit_bgm_uploaded", { name: result.bgm.name }));
     } catch (error) {
       setMessage(t("edit_view_bgm_upload_failed", { message: errMsg(error) }));
     } finally {

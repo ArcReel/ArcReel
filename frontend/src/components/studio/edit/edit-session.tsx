@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
@@ -21,10 +22,10 @@ import { parseStudioLocation } from "../studio-location";
  * 剪辑阶段唯一的编辑状态：本集时间线列表、地址选中的时间线、它的正式修订与按同一修订排好的预览安排，
  * 以及在途提交与提交失败后保留的草稿。素材库、舞台、检查器与导出入口都从这里取同一份状态。
  *
- * - 手势在组件内本地试排，结束时调用 commit() 一次性提交整批操作，基线是当前读到的修订。
+ * - 手势在组件内本地试排，结束时调用 commit() 一次性提交整批操作，基线是手势开始时读到的修订。
  * - 提交被拒（基线过期）或结果不明时，整批操作留作草稿并重读最新版；不自动重提，由作者选择在最新版上重做或放弃。
  * - 其他窗口、Agent 或换版引起的变化按本集的实体修订重读，不改变选中项，也不覆盖草稿。
- * - 检查器里尚未保存的输入（字幕改字）登记在 {@link INSPECTOR_SCOPE} 的离开拦截里：换选中项先询问，
+ * - 检查器里尚未保存的输入（字幕、秒数和音量）登记在 {@link INSPECTOR_SCOPE} 的离开拦截里：换选中项先询问，
  *   路由离开（换剪法、换阶段）经全局拦截询问；未保存期间导出与补片拿不到修订。
  */
 const INSPECTOR_SCOPE = "edit-inspector";
@@ -34,6 +35,14 @@ export type EditSelection =
   | { kind: "bgm"; id: string }
   /** 一句字幕：片段 ID 加镜头内第几句，与时间和切点无关。 */
   | { kind: "subtitle"; clipId: string; index: number; source: string };
+
+interface NumericInput {
+  field: string;
+  text: string;
+  /** 输入期间即使别处删掉片段或改变转场，也用这份读回来显示和构造操作。 */
+  readout: EditTimelineReadout;
+  change: { summary: string; operation: TimelineOperation } | null;
+}
 
 interface SubtitleInput {
   key: string;
@@ -76,7 +85,7 @@ export interface EditSession {
   notice: string | null;
   dismissNotice: () => void;
   readOnly: boolean;
-  commit: (summary: string, operations: TimelineOperation[]) => Promise<boolean>;
+  commit: (summary: string, operations: TimelineOperation[], baseline?: EditTimelineReadout) => Promise<boolean>;
   /** 已按最新改动通知读到列表与读回（冲突时不早于报告的最新修订），才能在其上重做草稿。 */
   canRedo: boolean;
   redoDraft: () => Promise<boolean>;
@@ -87,12 +96,14 @@ export interface EditSession {
   /** 轨道上有拖动中的本地试排；松手提交或取消后复位。 */
   setTrial: (active: boolean) => void;
   /** 检查器里有尚未保存的输入；期间不开始拖动，也不交出导出修订。 */
+  numericInput: NumericInput | null;
+  setNumericInput: (input: NumericInput | null) => void;
+  saveNumeric: () => Promise<boolean>;
   subtitleInput: SubtitleInput | null;
   typeSubtitle: (source: string, text: string | null) => void;
   saveSubtitle: () => Promise<boolean>;
   /** 可交给导出与补片的正式修订：已读回、预览安排同修订、无试排、未保存输入、在途提交与草稿时才有值。 */
   exportRevision: number | null;
-  exportBlocked: boolean;
   /** 舞台播放器的当前时刻（秒）；素材库按它摆放 BGM，检查器按它分割。只在事件处理中读取。 */
   playhead: () => number;
   /** 舞台播放器回报当前时刻，卸载时回报 0。 */
@@ -194,9 +205,13 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const timeline = resolved ?? null;
   const timelineId = timeline?.id ?? null;
 
+  // 从空列表新建时，SSE 可能先于写后刷新返回。此时只更新列表，定位交给创建请求。
+  const creatingFrom = useRef<typeof location | null>(null);
+  useLayoutEffect(() => () => { creatingFrom.current = null; }, [location]);
+
   // 默认选中与失效的 ?tl= 都以替换历史的方式写回地址，导出与补片读取的就是地址里的这条。
   useEffect(() => {
-    if (!timelineId || routed?.timeline_id === timelineId) return;
+    if (!timelineId || routed?.timeline_id === timelineId || creatingFrom.current === location) return;
     go({ ...location, selection: { kind: "timeline", timeline_id: timelineId } }, { replace: true });
   }, [go, location, routed?.timeline_id, timelineId]);
 
@@ -225,9 +240,10 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const savingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [trial, setTrial] = useState(false);
-  // 检查器在窄窗抽屉关闭时会卸载。输入和开始改字时的修订由剪辑会话保留。
-  const [input, setInput] = useState<SubtitleInput | null>(null);
-  const subtitleInput = input?.key === viewKey ? input : null;
+  // 检查器在窄窗抽屉关闭时会卸载。输入和开始修改时的修订由剪辑会话保留。
+  const [input, setInput] = useState<SubtitleInput | NumericInput | null>(null);
+  const subtitleInput = input && "clip" in input && input.key === viewKey ? input : null;
+  const numericInput = input && "field" in input && input.readout.timeline.id === timelineId ? input : null;
   const readOnly = isDemoProject(project);
   const playheadTime = useRef(0);
   const playhead = useCallback(() => playheadTime.current, []);
@@ -278,11 +294,11 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   );
 
   const commit = useCallback(
-    (summary: string, operations: TimelineOperation[]) => {
-      if (!current || draft || subtitleInput || readOnly || !operations.length) return Promise.resolve(false);
-      return submit(current.readout.revision, summary, operations);
+    (summary: string, operations: TimelineOperation[], baseline = current?.readout) => {
+      if (!baseline || baseline.timeline.id !== timelineId || draft || input || readOnly || !operations.length) return Promise.resolve(false);
+      return submit(baseline.revision, summary, operations);
     },
-    [current, draft, readOnly, submit, subtitleInput],
+    [current, draft, input, readOnly, submit, timelineId],
   );
   // 列表与读回都按最近一次改动通知重读成功，彼此修订一致才算读到最新版。
   const settled = list?.refresh === refreshKey && view?.refresh === refreshKey && !listError && !viewError &&
@@ -310,6 +326,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     save: redoDraft,
     discard: discardDraft,
     title: t("edit_draft_leave_title"),
+    saveLabel: t("edit_draft_redo"),
     allowNavigation,
   });
 
@@ -336,13 +353,22 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       { op: "set_subtitle", clip, index, source, text: text.trim() },
     ]);
   }, [draft, readOnly, submit, subtitleInput, t]);
+  const saveNumeric = useCallback(() => {
+    if (!numericInput || draft || readOnly) return Promise.resolve(false);
+    const { readout, change } = numericInput;
+    if (!change) {
+      setInput(null);
+      return Promise.resolve(true);
+    }
+    return submit(readout.revision, change.summary, [change.operation]);
+  }, [draft, numericInput, readOnly, submit]);
   useLeaveGuard({
     scope: INSPECTOR_SCOPE,
-    dirty: !!subtitleInput,
+    dirty: !!subtitleInput || !!numericInput,
     saving,
-    save: saveSubtitle,
+    save: numericInput ? saveNumeric : saveSubtitle,
     discard: () => setInput(null),
-    title: t("edit_subtitle_leave_title"),
+    title: t(numericInput ? "edit_draft_leave_title" : "edit_subtitle_leave_title"),
   });
   const confirmLeave = useConfirmLeave();
   const select = useCallback(
@@ -367,16 +393,25 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   );
   const createTimeline = useCallback(
     async (name: string) => {
+      creatingFrom.current = location;
+      let created;
       try {
-        const created = await API.createEditTimeline(project, episode, name);
-        setManual((n) => n + 1);
-        go({ ...location, selection: { kind: "timeline", timeline_id: created.timeline.id } });
-        return null;
+        created = await API.createEditTimeline(project, episode, name);
       } catch (error) {
+        if (creatingFrom.current === location) creatingFrom.current = null;
         return errMsg(error);
       }
+      const refreshed = await refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
+      // 创建已落盘，即使工作台刷新失败也要重读列表并关闭弹窗，避免重复创建。
+      setManual((n) => n + 1);
+      if (creatingFrom.current !== location) return null;
+      if (routedId) creatingFrom.current = null;
+      if (refreshed === "success") {
+        go({ ...location, selection: { kind: "timeline", timeline_id: created.timeline.id } });
+      }
+      return null;
     },
-    [episode, go, location, project],
+    [episode, go, location, project, routedId, t],
   );
 
   const status: EditSession["status"] =
@@ -386,7 +421,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
           : current ? "ready" : "loading";
   // 读到最新版、彼此修订一致，且没有在途提交与草稿，才把修订交给导出与补片。
   const exportRevision =
-    status === "ready" && settled && current && timeline && !trial && !subtitleInput && !saving && !draft &&
+    status === "ready" && settled && current && timeline && !trial && !input && !saving && !draft &&
     current.media?.revision === current.readout.revision
       ? current.readout.revision
       : null;
@@ -415,15 +450,17 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       switchTimeline,
       createTimeline,
       exportRevision,
-      exportBlocked: exportRevision === null,
       playhead,
       setPlayhead,
       setTrial,
+      numericInput,
+      setNumericInput: setInput,
+      saveNumeric,
       subtitleInput,
       typeSubtitle,
       saveSubtitle,
     }),
-    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, playhead, project, readOnly, redoDraft, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, viewError],
+    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, exportRevision, listError, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, viewError],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }

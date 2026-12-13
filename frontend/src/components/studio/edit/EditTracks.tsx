@@ -32,6 +32,8 @@ const MIN_BGM = 1;
 
 type GestureKind = "move" | "trim-in" | "trim-out" | "bgm-move" | "bgm-in" | "bgm-out";
 interface Gesture {
+  view: EditView;
+  zoom: number;
   kind: GestureKind;
   id: string;
   originX: number;
@@ -64,10 +66,21 @@ function bgmMoved(item: EditBgmClip, kind: GestureKind, delta: number, duration:
   return { source_out: roundMs(clamp(item.source_out + delta, item.source_in + MIN_BGM, item.source_out + 3600)) };
 }
 
+function moveDestination(gesture: Gesture) {
+  const { readout } = gesture.view;
+  const pps = ZOOMS[gesture.zoom];
+  if (gesture.kind !== "move") return null;
+  const others = readout.clips.filter((clip) => clip.id !== gesture.id);
+  const dragged = readout.clips.find((clip) => clip.id === gesture.id);
+  if (!dragged) return null;
+  const center = (dragged.start + dragged.duration / 2) * pps + gesture.dx;
+  const gap = others.filter((clip) => (clip.start + clip.duration / 2) * pps < center).length;
+  return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
+}
+
 export function EditTracks({ view, player }: { view: EditView; player: PreviewPlayer }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
-  const { readout, media } = view;
   // 首次挂载时按轨道区宽度自适应；作者手动缩放后以手动档为准。
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
@@ -78,10 +91,12 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  // 试排和松手都按手势开始时的顺序、区间和像素比例计算。SSE 重读仍在后台进行。
+  const { readout, media } = gesture?.view ?? view;
   // 检查器有未保存输入时只换选中项（先询问保存或放弃），不开始拖动或快捷键编辑。
-  const editable = !session.readOnly && !session.saving && !session.draft && !session.subtitleInput;
+  const editable = !session.readOnly && !session.saving && !session.draft && !session.subtitleInput && !session.numericInput;
   const duration = readout.duration;
-  const zoom = manualZoom ?? fitZoom(trackWidth, duration);
+  const zoom = gesture?.zoom ?? manualZoom ?? fitZoom(trackWidth, duration);
   const pps = ZOOMS[zoom];
   const selected = session.selection;
 
@@ -106,18 +121,12 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const nudgeTotal = nudge.total;
   const totalWidth = Math.max(duration + Math.max(trimShift, 0) + 4, 10) * pps + nudgeTotal;
 
-  const moveTarget = useMemo(() => {
-    if (!gesture || gesture.kind !== "move") return null;
-    const others = readout.clips.filter((clip) => clip.id !== gesture.id);
-    const dragged = readout.clips.find((clip) => clip.id === gesture.id);
-    if (!dragged) return null;
-    const center = (dragged.start + dragged.duration / 2) * pps + gesture.dx;
-    const gap = others.filter((clip) => (clip.start + clip.duration / 2) * pps < center).length;
-    return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
-  }, [gesture, pps, readout.clips]);
+  const moveTarget = gesture && moveDestination(gesture);
 
   const finish = async (done: Gesture) => {
-    const delta = done.dx / pps;
+    const { readout } = done.view;
+    const delta = done.dx / ZOOMS[done.zoom];
+    const moveTarget = moveDestination(done);
     let summary = "";
     let operations: TimelineOperation[] = [];
     if (done.kind === "move" && moveTarget) {
@@ -137,21 +146,21 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
     } else {
       const item = readout.bgm.find((bgm) => bgm.id === done.id);
       if (item && Math.abs(delta) > 0.001) {
-        operations = [{ op: "set_bgm", clip: item.id, ...bgmMoved(item, done.kind, delta, duration) }];
+        operations = [{ op: "set_bgm", clip: item.id, ...bgmMoved(item, done.kind, delta, readout.duration) }];
         summary = t("edit_summary_bgm", { clip: item.id });
       }
     }
-    if (operations.length) await session.commit(summary, operations);
+    if (operations.length) await session.commit(summary, operations, readout);
   };
 
   const begin = (kind: GestureKind, id: string) => (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || gestureRef.current) return;
     event.stopPropagation();
     if (kind === "move") session.select({ kind: "clip", id });
     if (kind.startsWith("bgm")) session.select({ kind: "bgm", id });
     if (!editable) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const next = { kind, id, originX: event.clientX, dx: 0, pointer: event.pointerId };
+    const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, pointer: event.pointerId };
     gestureRef.current = next;
     setGesture(next);
     session.setTrial(true);
@@ -175,7 +184,8 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
       if (clip) player.seek(clip.start);
     }
   };
-  const cancel = () => {
+  const cancel = (event?: PointerEvent<HTMLElement>) => {
+    if (event && event.pointerId !== gestureRef.current?.pointer) return;
     gestureRef.current = null;
     setGesture(null);
     session.setTrial(false);
@@ -196,7 +206,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
       event.preventDefault();
       return;
     }
-    if (!editable || event.target !== event.currentTarget) return;
+    if (gestureRef.current || !editable || event.target !== event.currentTarget) return;
     if ((event.key === "Delete" || event.key === "Backspace") && selected && selected.kind !== "subtitle") {
       event.preventDefault();
       void session.commit(t("edit_summary_delete", { clip: selected.id }), [

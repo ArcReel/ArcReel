@@ -208,7 +208,7 @@ Below the stage are four tracks for video, narration, subtitles, and music. Edit
 - Click a shot in the media bin on the left to insert it after the selected clip, or at the end when nothing is selected.
 - Drag a clip to reorder it, or drag its edges to change the in and out points. Dragging only previews the change locally and saves once when you release. Press Esc to cancel without saving.
 - Move the playhead into a clip and press S, or click **Split** in the inspector. Press Delete to remove the selected item.
-- Set the original audio volume, hold duration, and transition to the next clip in the inspector on the right.
+- Set the original audio volume, hold duration, and transition to the next clip in the inspector on the right. After typing a time or adjusting the volume with the arrow keys, press Enter or move focus away to save. Press Esc to cancel. Dragging the volume slider saves when you release it.
 
 Click a subtitle line on the subtitle track to rewrite the text shown in this cut. The change applies only to the selected line. A repeated line in the same shot and the same shot reused elsewhere are not affected. When you split a clip, the second half keeps the rewritten text. If you trim a line out of a clip, its rewrite reappears when you extend the clip to include it again. When you delete a clip, its rewrites are removed too. The change is saved only in the current edit timeline. The script dialogue stays the same and no voiceover is generated again. Click **Restore original** to undo it. If the script dialogue changes later, the old rewrite no longer applies and the subtitle shows the new dialogue. Subtitle style applies to the whole video and cannot be set per line. The final cut, animatic, and Jianying draft use the rewritten text. Earlier revisions still show the original line.
 
@@ -247,7 +247,7 @@ In the inspector, choose **Dissolve**, **Fade through black**, or **Fade through
 
 To refine the edit in Jianying, click **Export** and select **Jianying draft**. See the [Jianying Draft Export guide](./jianying-export.md) for detailed steps.
 
-To move the whole project, export a backup from project settings.
+To move a project, export a backup from project settings. The project ZIP includes timelines and their revision history but excludes files you can export again. To keep the exact files you delivered, download and save them separately.
 
 ## 8. First Project Completion Checklist {#first-project-checklist}
 

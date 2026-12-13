@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,8 +20,9 @@ export function EditInspector() {
   const session = useEditSession();
   const { view, selection } = session;
   if (!view) return <p className="text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
-  const clip = selection?.kind === "clip" ? view.readout.clips.find((item) => item.id === selection.id) : undefined;
-  const bgm = selection?.kind === "bgm" ? view.readout.bgm.find((item) => item.id === selection.id) : undefined;
+  const readout = session.numericInput?.readout ?? view.readout;
+  const clip = selection?.kind === "clip" ? readout.clips.find((item) => item.id === selection.id) : undefined;
+  const bgm = selection?.kind === "bgm" ? readout.bgm.find((item) => item.id === selection.id) : undefined;
   if (clip) return <ClipFields key={clip.id} clip={clip} session={session} />;
   if (bgm) return <BgmFields key={bgm.id} item={bgm} session={session} />;
   if (selection?.kind === "subtitle") {
@@ -57,22 +58,47 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** 秒数输入：失焦或回车时与原值不同才提交。 */
-function SecondsInput({ value, label, disabled, min, max, onCommit }: {
+interface NumericField {
+  field: string;
   value: number;
   label: string;
   disabled: boolean;
-  min?: number;
-  max?: number;
-  onCommit: (value: number) => void;
-}) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const commit = () => {
-    if (typed === null) return;
-    const next = Number(typed);
-    setTyped(null);
-    if (Number.isFinite(next) && roundMs(next) !== roundMs(value)) onCommit(roundMs(next));
+  prepare: (value: number) => { summary: string; operation: TimelineOperation };
+}
+
+/** 秒数和音量共用一次输入。检查器切到抽屉时会卸载，原始读回和待提交操作一起交给会话。 */
+function useNumericField({ field, value, prepare }: NumericField, percent = false) {
+  const { numericInput, setNumericInput, saveNumeric, view } = useEditSession();
+  const active = numericInput?.field === field ? numericInput : null;
+  const original = percent ? Math.round(value * 100) : roundMs(value);
+  const change = (text: string) => {
+    if (!view) return;
+    const next = roundMs(Number(text));
+    setNumericInput({
+      field, text, readout: active?.readout ?? view.readout,
+      change: text && Number.isFinite(next) && next !== original ? prepare(percent ? next / 100 : next) : null,
+    });
   };
+  const commit = () => { if (active) void saveNumeric(); };
+  // 换选中项或后退时，离开确认框会移走焦点。此时只由确认框决定保存还是放弃。
+  const onBlur = () => {
+    if (!document.querySelector('[role="alertdialog"]')) commit();
+  };
+  const cancel = () => { if (active) setNumericInput(null); };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") commit();
+    if (active && event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+    }
+  };
+  return { text: active?.text, change, commit, cancel, onBlur, onKeyDown, blocked: !!numericInput && !active };
+}
+
+/** 秒数输入：失焦或回车时与原值不同才提交。 */
+function SecondsInput(props: NumericField & { min?: number; max?: number }) {
+  const { value, label, disabled, min, max } = props;
+  const input = useNumericField(props);
   return (
     <Input
       type="number"
@@ -81,27 +107,20 @@ function SecondsInput({ value, label, disabled, min, max, onCommit }: {
       min={min}
       max={max}
       aria-label={label}
-      disabled={disabled}
-      value={typed ?? formatSeconds(value)}
-      onChange={(event) => setTyped(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") commit();
-      }}
+      disabled={disabled || input.blocked}
+      value={input.text ?? formatSeconds(value)}
+      onChange={(event) => input.change(event.target.value)}
+      onBlur={input.onBlur}
+      onKeyDown={input.onKeyDown}
       className="h-7 w-24 text-xs tabular-nums"
     />
   );
 }
 
 /** 0–100% 滑杆：拖动或方向键只改显示，松手、回车或失焦时提交一次。 */
-function PercentSlider({ value, label, disabled, onCommit }: { value: number; label: string; disabled: boolean; onCommit: (value: number) => void }) {
-  const [moved, setMoved] = useState<number | null>(null);
-  const local = moved ?? Math.round(value * 100);
-  const commit = () => {
-    if (moved === null) return;
-    setMoved(null);
-    if (moved !== Math.round(value * 100)) onCommit(moved / 100);
-  };
+function PercentSlider(props: NumericField) {
+  const input = useNumericField(props, true);
+  const local = input.text ?? Math.round(props.value * 100);
   return (
     <>
       <input
@@ -109,14 +128,16 @@ function PercentSlider({ value, label, disabled, onCommit }: { value: number; la
         min={0}
         max={100}
         value={local}
-        aria-label={label}
-        disabled={disabled}
-        onChange={(event) => setMoved(event.currentTarget.valueAsNumber)}
-        onPointerUp={commit}
-        onKeyUp={(event) => {
-          if (event.key === "Enter") commit();
+        aria-label={props.label}
+        disabled={props.disabled || input.blocked}
+        onPointerDown={(event) => {
+          if (event.button === 0) input.change(event.currentTarget.value);
         }}
-        onBlur={commit}
+        onChange={(event) => input.change(event.currentTarget.value)}
+        onPointerUp={input.commit}
+        onPointerCancel={input.cancel}
+        onKeyDown={input.onKeyDown}
+        onBlur={input.onBlur}
         className="min-w-0 flex-1 accent-primary"
       />
       <span className="w-10 text-right text-xs tabular-nums">{local}%</span>
@@ -127,7 +148,7 @@ function PercentSlider({ value, label, disabled, onCommit }: { value: number; la
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session);
-  const readout = session.view!.readout;
+  const readout = session.numericInput?.readout ?? session.view!.readout;
   const commit = (summary: string, operations: TimelineOperation[]) => void session.commit(summary, operations);
   const trim = clip.trim;
   const deleted = clip.status === "unit_deleted";
@@ -138,10 +159,10 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   const legacy = transition && !(EDIT_TRANSITIONS as readonly string[]).includes(transition.type) ? transition.type : null;
   const choices = ["none", ...EDIT_TRANSITIONS, ...(legacy ? [legacy] : [])];
   const carrier = readout.clips.find((item) => item.unit_id === clip.unit_id && item.carries_narration);
-  const setTrim = (source_in: number, source_out: number) =>
-    commit(t("edit_summary_trim", { clip: clip.id, in: formatSeconds(source_in), out: formatSeconds(source_out) }), [
-      { op: "set_trim", clip: clip.id, trim: { source_in, source_out } },
-    ]);
+  const setTrim = (source_in: number, source_out: number) => ({
+    summary: t("edit_summary_trim", { clip: clip.id, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
+    operation: { op: "set_trim" as const, clip: clip.id, trim: { source_in, source_out } },
+  });
   return (
     <div className="flex flex-col gap-3" data-testid="edit-clip-inspector">
       <div>
@@ -156,20 +177,22 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
         <>
           <Field label={t("edit_field_in")}>
             <SecondsInput
+              field="in"
               label={t("edit_field_in")}
               value={trim?.source_in ?? 0}
               min={0}
               disabled={!canEdit}
-              onCommit={(next) => setTrim(next, trim?.source_out ?? Math.max(next + 1, limit ?? next + 1))}
+              prepare={(next) => setTrim(next, trim?.source_out ?? Math.max(next + 1, limit ?? next + 1))}
             />
           </Field>
           <Field label={t("edit_field_out")}>
             <SecondsInput
+              field="out"
               label={t("edit_field_out")}
               value={trim?.source_out ?? limit ?? 0}
               max={limit}
               disabled={!canEdit}
-              onCommit={(next) => setTrim(trim?.source_in ?? 0, next)}
+              prepare={(next) => setTrim(trim?.source_in ?? 0, next)}
             />
             {limit !== undefined ? <span className="text-xs text-muted-foreground">{t("edit_view_source_length", { duration: formatSeconds(limit) })}</span> : null}
           </Field>
@@ -177,20 +200,28 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
       )}
       <Field label={t("edit_view_field_hold")}>
         <SecondsInput
+          field="hold"
           label={t("edit_view_field_hold")}
           value={clip.hold}
           min={0}
           max={10}
           disabled={!canEdit}
-          onCommit={(hold) => commit(t("edit_summary_hold", { clip: clip.id, hold: formatSeconds(hold) }), [{ op: "set_hold", clip: clip.id, hold }])}
+          prepare={(hold) => ({
+            summary: t("edit_summary_hold", { clip: clip.id, hold: formatSeconds(hold) }),
+            operation: { op: "set_hold", clip: clip.id, hold },
+          })}
         />
       </Field>
       <Field label={t("edit_field_volume")}>
         <PercentSlider
+          field="volume"
           label={t("edit_field_volume")}
           value={clip.source_volume}
           disabled={!canEdit}
-          onCommit={(volume) => commit(t("edit_volume_summary", { clip: clip.id, volume: Math.round(volume * 100) }), [{ op: "set_volume", clip: clip.id, volume }])}
+          prepare={(volume) => ({
+            summary: t("edit_volume_summary", { clip: clip.id, volume: Math.round(volume * 100) }),
+            operation: { op: "set_volume", clip: clip.id, volume },
+          })}
         />
       </Field>
       {last ? null : (
@@ -223,16 +254,16 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           </Select>
           {transition && !legacy ? (
             <SecondsInput
+              field="transition_duration"
               label={t("edit_field_transition_duration")}
               value={transition.duration}
               min={0.1}
               max={2}
               disabled={!canEdit}
-              onCommit={(duration) =>
-                commit(t("edit_summary_transition", { clip: clip.id }), [
-                  { op: "set_transition", clip: clip.id, transition: { type: transition.type as (typeof EDIT_TRANSITIONS)[number], duration } },
-                ])
-              }
+              prepare={(duration) => ({
+                summary: t("edit_summary_transition", { clip: clip.id }),
+                operation: { op: "set_transition", clip: clip.id, transition: { type: transition.type as (typeof EDIT_TRANSITIONS)[number], duration } },
+              })}
             />
           ) : null}
         </Field>
@@ -280,28 +311,30 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
 function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession }) {
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session);
-  const set = (patch: Omit<Extract<TimelineOperation, { op: "set_bgm" }>, "op" | "clip">) =>
-    void session.commit(t("edit_summary_bgm", { clip: item.id }), [{ op: "set_bgm", clip: item.id, ...patch }]);
+  const set = (patch: Omit<Extract<TimelineOperation, { op: "set_bgm" }>, "op" | "clip">) => ({
+    summary: t("edit_summary_bgm", { clip: item.id }),
+    operation: { op: "set_bgm" as const, clip: item.id, ...patch },
+  });
   return (
     <div className="flex flex-col gap-3" data-testid="edit-bgm-inspector">
       <p className="text-sm font-medium">{item.id} · {item.name ?? item.bgm_id}</p>
       <Field label={t("edit_field_start")}>
-        <SecondsInput label={t("edit_field_start")} value={item.start} min={0} disabled={!canEdit} onCommit={(start) => set({ start })} />
+        <SecondsInput field="start" label={t("edit_field_start")} value={item.start} min={0} disabled={!canEdit} prepare={(start) => set({ start })} />
       </Field>
       <Field label={t("edit_field_in")}>
-        <SecondsInput label={t("edit_field_in")} value={item.source_in} min={0} disabled={!canEdit} onCommit={(source_in) => set({ source_in })} />
+        <SecondsInput field="in" label={t("edit_field_in")} value={item.source_in} min={0} disabled={!canEdit} prepare={(source_in) => set({ source_in })} />
       </Field>
       <Field label={t("edit_field_out")}>
-        <SecondsInput label={t("edit_field_out")} value={item.source_out} min={0} disabled={!canEdit} onCommit={(source_out) => set({ source_out })} />
+        <SecondsInput field="out" label={t("edit_field_out")} value={item.source_out} min={0} disabled={!canEdit} prepare={(source_out) => set({ source_out })} />
       </Field>
       <Field label={t("edit_field_volume")}>
-        <PercentSlider label={t("edit_field_volume")} value={item.volume} disabled={!canEdit} onCommit={(volume) => set({ volume })} />
+        <PercentSlider field="volume" label={t("edit_field_volume")} value={item.volume} disabled={!canEdit} prepare={(volume) => set({ volume })} />
       </Field>
       <Field label={t("edit_field_fade_in")}>
-        <SecondsInput label={t("edit_field_fade_in")} value={item.fade_in} min={0} disabled={!canEdit} onCommit={(fade_in) => set({ fade_in })} />
+        <SecondsInput field="fade_in" label={t("edit_field_fade_in")} value={item.fade_in} min={0} disabled={!canEdit} prepare={(fade_in) => set({ fade_in })} />
       </Field>
       <Field label={t("edit_field_fade_out")}>
-        <SecondsInput label={t("edit_field_fade_out")} value={item.fade_out} min={0} disabled={!canEdit} onCommit={(fade_out) => set({ fade_out })} />
+        <SecondsInput field="fade_out" label={t("edit_field_fade_out")} value={item.fade_out} min={0} disabled={!canEdit} prepare={(fade_out) => set({ fade_out })} />
       </Field>
       <Button
         size="sm"

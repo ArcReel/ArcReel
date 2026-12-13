@@ -65,6 +65,17 @@ async def test_override_follows_the_revision_without_touching_the_script(
     reverted = await _edit(service, timeline_id, written.revision, _subtitle("c1", "你好", None))
     assert first(await preview.media("demo", timeline_id, revision=reverted.revision)) == [("c1", 0, "你好", None)]
 
+    restored = await service.restore(
+        "demo", timeline_id, base_revision=reverted.revision, revision=written.revision, author=AUTHOR
+    )
+    original = await service.restore(
+        "demo", timeline_id, base_revision=restored.revision, revision=created.revision, author=AUTHOR
+    )
+    assert [(clip.id, clip.subtitles[0].text) for clip in original.clips] == [("c1", "你好")]
+    assert [(clip.id, clip.subtitles[0].text) for clip in restored.clips] == [("c1", "您好")]
+    history = await service.list_revisions("demo", timeline_id)
+    assert [item.changed_clip_ids for item in history.revisions[1:]] == [("c1",)] * 4
+
 
 async def test_only_the_selected_sentence_changes_among_repeats_reuse_and_split(
     pm: ProjectManager, service: EditTimelineService, install_video: Callable[[str, float], None]
