@@ -459,7 +459,6 @@ MESSAGES = {
     "ad_no_default_duration": "Dự án quảng cáo/video ngắn không hỗ trợ thời lượng mặc định; thời lượng cảnh quay được lên kế hoạch theo tổng thời lượng mục tiêu",
     "ad_no_episode_target_duration": "Dự án quảng cáo/video ngắn không hỗ trợ thời lượng mục tiêu mỗi tập; tổng thời lượng được lên kế hoạch theo tổng thời lượng mục tiêu",
     "ad_grid_not_supported": "Dự án quảng cáo/video ngắn không hỗ trợ tạo video từ phân cảnh đa lưới",
-    "grid_storyboard_not_enabled": "Dự án chưa bật phân cảnh đa lưới",
     "ad_target_duration_required": "Dự án quảng cáo/video ngắn bắt buộc phải có tổng thời lượng mục tiêu (số giây nguyên dương)",
     "project_deleted": "Đã chuyển dự án '{name}' vào dự án đã xóa. Bạn có thể khôi phục trong 30 ngày",
     "scene_updated": "Đã cập nhật cảnh '{scene_id}'",

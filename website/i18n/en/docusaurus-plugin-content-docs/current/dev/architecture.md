@@ -111,10 +111,10 @@ Projects reference material identities. Material storage holds the bytes, and ea
 
 Web uses the project endpoints `POST generation/estimate` and `POST generation/submit`. The corresponding MCP tools are `estimate_generation` and `submit_generation`. Both accept the same request. Set `action` to `asset`, `storyboard`, or `video` and choose a `scope`.
 
-- For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`. An asset `batch` without named targets covers the whole project; pass `asset_type` to cover only that category.
+- For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`. A storyboard `batch` can pass `storyboard_method: "grid"` to generate composite grids that are split after review. An asset `batch` without named targets covers the whole project; pass `asset_type` to cover only that category.
 - For `export`, pass `action: video` and a `timeline_id`. The server lists `gaps` per clip and counts each shot once for estimation and submission.
 
-The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote.
+The read-only estimate returns eligible `targets` (with `kind: "new" | "redo"` for storyboards and videos), `calls` grouping the new upstream calls, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Individual shots can override `image_model` or `video_model` (reference video units support `video_model` only) and inherit project defaults when unset; estimation, admission, and execution all read the same fields, and submission reads current inputs and models again with no quote required.
 
 For asset batches, pass `episode_id` to limit the list to script references. Each row carries `shots` and `depends_on`. Targets include `billing_mode` and a per-row `estimated_cost` when priced. Send the same episode and only the selected `unit_ids` to submit. The server rechecks references, existing images and jobs. A missing dependency does not add an unselected task.
 

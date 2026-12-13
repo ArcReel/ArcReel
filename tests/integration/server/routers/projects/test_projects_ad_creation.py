@@ -65,7 +65,6 @@ class TestProjectsRouter:
         [
             ({"name": "ad-a", "content_mode": "ad", "default_duration": 8}, 400),
             ({"name": "ad-etd", "content_mode": "ad", "episode_target_duration": 120}, 400),
-            ({"name": "ad-b", "content_mode": "ad", "grid_storyboard": True}, 400),
             ({"name": "ad-c", "content_mode": "ad", "target_duration": 0}, 422),
             ({"name": "n-a", "content_mode": "narration", "target_duration": 60}, 400),
             ({"name": "n-b", "content_mode": "narration", "brief": "x"}, 400),
@@ -99,7 +98,6 @@ class TestProjectsRouter:
                 {"default_duration": None},
                 {"episode_target_duration": 120},
                 {"episode_target_duration": None},
-                {"grid_storyboard": True},
                 {"target_duration": None},
             ):
                 assert client.patch("/api/v1/projects/ad-ready", json=bad_patch).status_code == 400

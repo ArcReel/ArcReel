@@ -870,6 +870,12 @@ async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
     )
     segments = _default_segments()
     segments[0].update(duration_seconds=8, end_frame_image="end_frames/scene_E1S01.png")
+    segments[1].update(duration_seconds=5, generated_assets={"storyboard_image": "storyboards/scene_E1S02.png"})
+    segments[2].update(
+        duration_seconds=5,
+        video_model="gemini-vertex/veo-3.1-generate-001",
+        generated_assets={"storyboard_image": "storyboards/scene_E1S03.png"},
+    )
     pm, project_dir = _seed_project(
         tmp_path,
         project_updates={"video_provider_i2v": "gemini-vertex/veo-3.1-generate-001"},
@@ -884,8 +890,18 @@ async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
             "/api/v1/projects/demo/generate/video/E1S01",
             json={"script_file": "episode_1.json", "prompt": "转身", "duration_seconds": submitted_duration},
         )
+        inherited = await client.post(
+            "/api/v1/projects/demo/generate/video/E1S02",
+            json={"script_file": "episode_1.json", "prompt": "转身"},
+        )
+        overridden = await client.post(
+            "/api/v1/projects/demo/generate/video/E1S03",
+            json={"script_file": "episode_1.json", "prompt": "转身"},
+        )
     assert response.status_code == 422, response.text
     assert "首尾帧" in response.json()["detail"]
+    assert inherited.status_code == 422, inherited.text
+    assert overridden.status_code == 422, overridden.text
     assert (await queue.list_tasks(project_name="demo"))["items"] == []
     assert len(http_mock.calls) == 0
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 8

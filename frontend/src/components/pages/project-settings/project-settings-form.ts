@@ -40,7 +40,6 @@ export type ProjectStyle =
 
 export interface ProjectSettingsForm {
   aspectRatio: string;
-  gridStoryboard: boolean;
   speechRate: number | null;
   episodeTargetDuration: number | null;
   adTargetDuration: number | null;
@@ -55,7 +54,7 @@ export interface ProjectSettingsForm {
 }
 
 export const FORM_TAB_FIELDS = {
-  basics: ["aspectRatio", "gridStoryboard", "speechRate", "episodeTargetDuration", "adTargetDuration"],
+  basics: ["aspectRatio", "speechRate", "episodeTargetDuration", "adTargetDuration"],
   style: ["style"],
   models: ["models"],
   voice: ["narration", "voiceBinding"],
@@ -82,7 +81,6 @@ function sameFields(a: ProjectSettingsForm, b: ProjectSettingsForm, fields: read
 
 const ALL_FIELDS = Object.keys({
   aspectRatio: 0,
-  gridStoryboard: 0,
   speechRate: 0,
   episodeTargetDuration: 0,
   adTargetDuration: 0,
@@ -177,7 +175,6 @@ export function deriveForm(
 
   return {
     aspectRatio: str(project.aspect_ratio) || "9:16",
-    gridStoryboard: project.grid_storyboard === true,
     speechRate: finiteOrNull(project.speech_rate_units_per_second),
     episodeTargetDuration: finiteOrNull(project.episode_target_duration),
     adTargetDuration: typeof rawTarget === "number" && Number.isInteger(rawTarget) && rawTarget > 0 ? rawTarget : null,
@@ -213,10 +210,6 @@ export function deriveForm(
 export interface ProjectFacts {
   contentMode: string;
   generationRoute: GenerationRoute;
-}
-
-export function gridToggleVisible(facts: ProjectFacts): boolean {
-  return facts.generationRoute === "storyboard" && facts.contentMode !== "ad";
 }
 
 type ProjectPatch = Partial<ProjectData> & { clear_style_image?: boolean };
@@ -271,7 +264,6 @@ function fullProjectPatch(
     text_reasoning_effort_simple: models.textReasoningEffortSimple || null,
     text_reasoning_effort_complex: models.textReasoningEffortComplex || null,
     aspect_ratio: value.aspectRatio || undefined,
-    ...(gridToggleVisible(facts) ? { grid_storyboard: value.gridStoryboard } : {}),
     ...(facts.contentMode === "ad"
       ? value.adTargetDuration !== null
         ? { target_duration: value.adTargetDuration }

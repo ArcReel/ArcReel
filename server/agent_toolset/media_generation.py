@@ -162,7 +162,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
     name="estimate_generation",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
-    description="只读估算单项、批量或时间线缺失视频。返回可执行目标、跳过原因、分币种金额和未知数量。不会提交任务。",
+    description="只读估算单项、批量或时间线缺失视频。分镜图和视频按镜头列出新生成或重做、跳过原因和本次调用分组，按币种合计费用，另列未知数量。不会提交任务。",
     request_model=GenerationRequest,
     domain_key="generation_estimate",
     handler=estimate_generation,
@@ -171,7 +171,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
 
 SUBMIT_GENERATION = generation_tool(
     name="submit_generation",
-    description="按当前输入提交设定图、分镜图、视频或时间线补片。按目标返回任务和提交回执。force 只用于点名重做。",
+    description="按当前输入提交设定图、分镜图、视频或时间线补片。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
     handler=submit_generation,
 )

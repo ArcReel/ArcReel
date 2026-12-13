@@ -73,7 +73,6 @@ def _setup_grid_env(
     project_name: str = "demo",
     content_mode: str = "narration",
     generation_mode: str = "storyboard",
-    grid_storyboard: bool = True,
     aspect_ratio: str = "9:16",
     style: str = "anime",
     style_description: str = "赛璐璐平涂，高对比描边",
@@ -89,7 +88,6 @@ def _setup_grid_env(
     extras: dict = {
         "style_description": style_description,
         "generation_mode": generation_mode,
-        "grid_storyboard": grid_storyboard,
     }
     pm.create_project_metadata(project_name, "Demo", style, content_mode, aspect_ratio=aspect_ratio, extras=extras)
     script_payload = _narration_script() if script is None else script
@@ -182,15 +180,14 @@ def _create_grid(
 
 
 @pytest.mark.parametrize(
-    ("content_mode", "generation_mode", "grid_storyboard", "expect_detail"),
+    ("content_mode", "generation_mode", "expect_detail"),
     [
-        ("narration", "storyboard", False, "grid_storyboard_not_enabled"),
-        ("narration", "reference_video", True, "grid_storyboard_not_enabled"),
-        ("ad", "storyboard", False, None),
+        ("narration", "reference_video", "video_route_is_reference_video"),
+        ("ad", "storyboard", None),
     ],
 )
-def test_grid_routes_rejected_when_grid_disabled_or_ad_project(
-    monkeypatch, tmp_path, bound_db_factory, content_mode, generation_mode, grid_storyboard, expect_detail
+def test_grid_routes_rejected_for_reference_video_or_ad_project(
+    monkeypatch, tmp_path, bound_db_factory, content_mode, generation_mode, expect_detail
 ):
     _, project_path, queue, client = _setup_grid_env(
         monkeypatch,
@@ -198,7 +195,6 @@ def test_grid_routes_rejected_when_grid_disabled_or_ad_project(
         bound_db_factory,
         content_mode=content_mode,
         generation_mode=generation_mode,
-        grid_storyboard=grid_storyboard,
     )
     grid = _create_grid(project_path)
     with client:
@@ -438,10 +434,11 @@ def test_generate_grid_resubmitted_while_in_flight_reuses_pending_grid_and_dedup
 ):
     _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     with client:
-        first = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        payload = {"script_file": "episode_1.json", "scene_ids": ["E1S01", "E1S03"]}
+        first = client.post("/api/v1/projects/demo/generate/grid/1", json=payload)
         second = client.post(
             "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json", "scene_ids": ["E1S01", "E1S02", "E1S03", "E1S04"]},
+            json=payload,
         )
 
     assert first.status_code == second.status_code == 200, second.text
@@ -450,7 +447,9 @@ def test_generate_grid_resubmitted_while_in_flight_reuses_pending_grid_and_dedup
     assert second.json()["grid_ids"] == first.json()["grid_ids"]
     assert second.json()["task_ids"] == first.json()["task_ids"]
     assert len(_list_tasks(queue)) == 1
-    assert [g.id for g in GridManager(project_path).list_all()] == first.json()["grid_ids"]
+    [grid] = GridManager(project_path).list_all()
+    assert [grid.id] == first.json()["grid_ids"]
+    assert grid.scene_ids == ["E1S01", "E1S03"]
 
 
 def test_generate_grid_refuses_a_batch_overlapping_another_in_flight_grid(monkeypatch, tmp_path, bound_db_factory):

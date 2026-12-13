@@ -79,7 +79,7 @@ defineRegionScenarios("新建项目向导", [
       const frame = await dialog.boundingBox();
       const cancel = await dialog.getByRole("button", { name: "取消" }).boundingBox();
       const next = await nextButton(page).boundingBox();
-      await dialog.getByRole("switch", { name: "多宫格分镜" }).scrollIntoViewIfNeeded();
+      await dialog.getByRole("radio", { name: /参考生视频/ }).scrollIntoViewIfNeeded();
 
       for (const step of ["风格与节奏"]) {
         await goNext(page);

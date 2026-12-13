@@ -974,12 +974,6 @@ class ProjectStore(AgentProfileSync):
         generation_mode = project.setdefault("generation_mode", _DEFAULT_GENERATION_MODE)
         if not isinstance(generation_mode, str) or generation_mode not in VALID_GENERATION_MODES:
             raise ValueError(f"generation_mode 值无效: {generation_mode!r}，必须是 {sorted(VALID_GENERATION_MODES)}")
-        grid_storyboard = project.setdefault("grid_storyboard", False)
-        if not isinstance(grid_storyboard, bool):
-            raise ValueError(f"grid_storyboard 必须是布尔值，当前为 {grid_storyboard!r}")
-        if resolved_mode == "ad" and grid_storyboard:
-            raise ValueError("广告/短片项目不支持宫格分镜（grid_storyboard）")
-
         from lib.artifacts.version_manager import VersionManager
 
         versions = VersionManager(self.get_project_path(project_name))

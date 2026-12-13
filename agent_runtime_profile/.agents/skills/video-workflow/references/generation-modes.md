@@ -2,14 +2,14 @@
 
 `project.json` 的 `content_mode`（`narration` / `drama` / `ad`）决定创作类型，`generation_mode`（`storyboard` / `reference_video`）决定生成模式。两项在项目创建后锁定，不可更改、单集不可覆盖。
 
-`grid_storyboard` 只是 `storyboard` 模式下分镜图的装配方式开关（单图 vs 多宫格联合图），不是第三种生成模式；旁白/解说与剧情演绎项目可经 `mcp__arcreel__patch_project({"settings": {"grid_storyboard": true|false}})` 或 Web 设置页切换（广告/短片项目不开放宫格装配）。
+多宫格分镜只是 `storyboard` 模式下批量出图时的一种出图方式（单图 vs 多宫格联合图），不是第三种生成模式，也不再作为项目开关；旁白/解说与剧情演绎项目可在批量出图时选用（广告/短片项目不开放宫格装配）。
 
 ## 正式脚本结构
 
 | `generation_mode` | `content_mode` | 数据主结构 | 视觉参考来源 |
 | --- | --- | --- | --- |
-| `storyboard` | `narration` | `segments[]` | 每分镜一张分镜图作起始帧（`grid_storyboard=true` 时为宫格切块） |
-| `storyboard` | `drama` | `scenes[]` | 每分镜一张分镜图作起始帧（`grid_storyboard=true` 时为宫格切块） |
+| `storyboard` | `narration` | `segments[]` | 每分镜一张分镜图作起始帧（批量出图可选多宫格联合图再切分） |
+| `storyboard` | `drama` | `scenes[]` | 每分镜一张分镜图作起始帧（批量出图可选多宫格联合图再切分） |
 | `reference_video` | `narration` / `drama` | `video_units[]` | 角色 / 场景 / 道具资产图（无图时用原图）直接作为 `reference_images` |
 | `storyboard` | `ad` | `shots[]` | 每分镜一张分镜图作起始帧（含商品参考注入） |
 | `reference_video` | `ad` | `video_units[]` | 正文 `@[名称]` 引用的商品与其他资产图 |

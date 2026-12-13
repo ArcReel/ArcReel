@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lib.artifacts.artifact_activation import (
     register_current_resource_artifact,
@@ -75,7 +75,7 @@ router = APIRouter(prefix="/projects/{project_name}", tags=["grids"])
 
 class GenerateGridRequest(BaseModel):
     script_file: str
-    scene_ids: list[str] | None = None
+    scene_ids: list[str] | None = Field(default=None, min_length=1)
 
 
 class GenerateGridResponse(BaseModel):
@@ -121,7 +121,7 @@ async def generate_grid(
     """提交宫格联合图生成任务到队列，立即返回 grid_ids、task_ids 与两者的逐项映射。
 
     不传 scene_ids 时缺失即生成：只为仍缺分镜图的分组出图，联合图已就绪而未切分落格的宫格
-    跳过（``unsplit_grid_ids``）；传 scene_ids 时重生成包含这些分镜的宫格。同一组分镜的宫格
+    跳过（``unsplit_grid_ids``）；传 scene_ids 时只为选中的镜头生成联合图。同一组分镜的宫格
     正在生成时沿用在途记录，入队去重、不重复计费。任务只产出联合图，切分落格由用户审阅后另行发起。
 
     规划与落地见 :mod:`server.services.grid.grid_submission`；准入是整批的，任一分镜受阻即
@@ -143,7 +143,7 @@ async def generate_grid(
             script=script,
             script_file=req.script_file,
             episode=episode,
-            scene_ids=req.scene_ids or None,
+            scene_ids=req.scene_ids,
             section=section,
             active_grid_tasks=queue_active_grid_tasks(
                 queue, project_name=project_name, script_file=req.script_file, user_id=user.id

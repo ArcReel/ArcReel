@@ -53,7 +53,7 @@ from lib.generation.video_request_facts import (
     VideoRequestFacts,
     VideoRequestFactsError,
     VideoRequestFactsFailure,
-    end_frame_duration_failure,
+    storyboard_duration_failure,
 )
 from lib.prompts.prompt_utils import (
     render_storyboard_video_prompt,
@@ -73,6 +73,7 @@ from lib.script.reference_video.request_projection import (
     resolve_reference_assets,
 )
 from lib.script.script_models import get_generated_assets, is_pending_authoring
+from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
@@ -603,7 +604,7 @@ async def admit_reference_video_batch(
     """
 
     resolver = config_resolver or ConfigResolver(async_session_factory)
-    request_facts_lookup = configured_reference_request_facts(project, resolver)
+    lookups = {}
     asset_links = configured_asset_link_check(project_path=project_path, resolver=resolver)
     unit_ids = [str(unit.get("unit_id") or "") for unit in units if str(unit.get("unit_id") or "")]
     conflicts = (
@@ -678,9 +679,13 @@ async def admit_reference_video_batch(
             expansion = await asyncio.to_thread(ReferenceExpansionCache, project, project_path)
         unit_options = request_options_for_unit(request_options, unit_id, confirmed_request_durations)
         try:
+            model = unit.get("video_model")
+            effective = shot_project(project, unit)
+            if model not in lookups:
+                lookups[model] = configured_reference_request_facts(effective, resolver)
             projection = await project_reference_unit_request(
-                request_facts_lookup=request_facts_lookup,
-                project=project,
+                request_facts_lookup=lookups[model],
+                project=effective,
                 script=script,
                 unit=unit,
                 project_path=project_path,
@@ -851,7 +856,7 @@ async def admit_storyboard_video_batch(
             unit_facts
             if isinstance(unit_facts, VideoRequestFactsFailure)
             else (
-                end_frame_duration_failure(unit_facts, duration) if isinstance(unit_facts, VideoRequestFacts) else None
+                storyboard_duration_failure(unit_facts, duration) if isinstance(unit_facts, VideoRequestFacts) else None
             )
         )
         problems = (_facts_failure_problem(failure, resource_id),) if failure is not None else ()

@@ -101,6 +101,7 @@ MigrationAdjustmentCode = Literal[
     "retired_draft_trashed",
     "source_original_preserved",
     "source_unresolved",
+    "grid_per_batch",
     "prompt_original_preserved",
     "script_plan_discarded",
     "draft_name_conflict_resolved",

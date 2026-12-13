@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from arcreel_market_core.video_backend_contract import VideoAudioFacts, VideoCapabilityError
+from arcreel_market_core.video_backend_contract import VideoAudioFacts
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
     ArtifactInputClaim,
@@ -65,8 +65,8 @@ from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
     audio_switch_conflict,
-    end_frame_duration_failure,
     require_video_request_facts,
+    storyboard_duration_failure,
 )
 from lib.generation.video_result import build_video_task_result
 from lib.infra.api_errors import ConflictError
@@ -108,6 +108,7 @@ from lib.script.reference_video.execution_checkpoint import (
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
+from lib.script.shot_models import image_project, shot_project
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
@@ -163,37 +164,6 @@ from server.services.tasks.reference_video_tasks import execute_reference_video_
 from server.services.tasks.render_tasks import execute_render_task
 
 logger = logging.getLogger(__name__)
-
-
-def assert_duration_supported(duration: int | float | str, supported_durations: list[int]) -> None:
-    """执行层能力守卫：duration 必须落在已解析 model 的 supported_durations 内。
-
-    这是 `duration ↔ supported_durations` 唯一的权威校验家——provider 在执行时才解析
-    （见 ADR 0015），故能力校验只能坐在 provider 解析之后。``supported_durations`` 为空只在
-    时长由端点固定时出现（ADR 0014），此时放行：能力解析不出已在取事实时阻断。
-
-    duration 可能来自外部配置（payload / project.json），故安全解析字符串 / 浮点：
-    可解析为整数秒（如 ``"6"`` / ``6.0``）的归一化后比较；非整数秒（如 ``4.5``）一律
-    视为非法而**拒绝**，不做截断式归一化（截断会把本应拒绝的非法值静默修正）。
-
-    校验失败抛 :class:`VideoCapabilityError`（带稳定 code），与 ImageCapabilityError 对称——
-    Worker 按 code + params 落 task.error_message，文案由读侧 Translator 渲染。
-    """
-    if not supported_durations:
-        return
-    try:
-        numeric = float(duration)
-    except (TypeError, ValueError) as exc:
-        raise VideoCapabilityError("video_duration_invalid", duration=duration) from exc
-    if not numeric.is_integer():
-        raise VideoCapabilityError("video_duration_invalid", duration=duration)
-    seconds = int(numeric)
-    if seconds not in supported_durations:
-        raise VideoCapabilityError(
-            "video_duration_not_supported",
-            duration=seconds,
-            supported=", ".join(str(d) for d in supported_durations),
-        )
 
 
 def _episode_from_script(script: dict[str, Any] | None) -> int | None:
@@ -465,7 +435,7 @@ async def execute_storyboard_task(
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
         return _StoryboardImageInputs(
-            project=_project,
+            project=image_project(_project, _script, [resource_id]),
             project_path=_project_path,
             currency_resolver=_currency_resolver,
             script_claim=_script_input.claim,
@@ -1026,6 +996,7 @@ async def execute_video_task(
     project, project_path, item, content_mode, script_kind, script_input, request_basis = await run_sync_transaction(
         _load
     )
+    project = shot_project(project, item)
     if is_pending_authoring(item):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=resource_id)
     current_prompt = item.get("video_prompt") if isinstance(item, dict) else None
@@ -1057,7 +1028,6 @@ async def execute_video_task(
         raise VideoRequestFactsError(conflict)
     requested_generate_audio = request_facts.requested_generate_audio
     model_name = ctx.video.backend_model
-    supported_durations = list(request_facts.allowed_durations)
     resolution = request_facts.resolution
 
     artifact_episode = script_input.episode
@@ -1135,9 +1105,8 @@ async def execute_video_task(
 
     if not isinstance(duration_seconds, (int, str)) or isinstance(duration_seconds, bool):
         raise ValueError("video request duration must be an integer or integer string")
-    if (failure := end_frame_duration_failure(request_facts, duration_seconds)) is not None:
+    if (failure := storyboard_duration_failure(request_facts, duration_seconds)) is not None:
         raise VideoRequestFactsError(failure)
-    assert_duration_supported(duration_seconds, supported_durations)
     duration_seconds = int(float(duration_seconds))
 
     provider_start_image = storyboard_file
@@ -1682,6 +1651,7 @@ async def execute_grid_task(
         if missing_members:
             raise ValueError(f"grid scenes are no longer present in the bound script: {missing_members}")
 
+        project = image_project(project, script, grid.scene_ids)
         from lib.script.grid.models import ReferenceImage
 
         grid_input = await asyncio.to_thread(

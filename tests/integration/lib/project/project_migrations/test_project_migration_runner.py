@@ -355,7 +355,7 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
     filename, items, field, letter = plan
     with TemporaryDirectory() as tmp:
         entry = {"episode": 1, "item_id_high_water": 17, "stale_script_plan_revision": "old"}
-        root = _write_project(Path(tmp), "demo", {"schema_version": 22, "episodes": [entry]})
+        root = _write_project(Path(tmp), "demo", {"schema_version": 22, "episodes": [entry], "grid_storyboard": True})
         SQLiteHistory(root).create({})
         draft = root / "drafts/episode_1" / filename
         draft.parent.mkdir(parents=True)
@@ -396,10 +396,12 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         assert all(line not in upgraded["video_prompt"] for line in lines)
         project = json.loads((root / "project.json").read_bytes())
         assert project["schema_version"] == 23
+        assert "grid_storyboard" not in project
         assert project["episodes"] == [{"episode": 1, "item_id_high_water": max(17, highest)}]
         report = visible_migration_report(root)
         assert report
         assert {item.file for item in report.adjusted} == {
+            "project.json",
             draft.relative_to(root).as_posix(),
             orphan.relative_to(root).as_posix(),
         }

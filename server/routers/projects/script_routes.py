@@ -48,6 +48,8 @@ _SHOT_UPDATABLE_FIELDS = (
     "voiceover_text",
     "utterances",
     "duration_seconds",
+    "image_model",
+    "video_model",
     "image_prompt",
     "video_prompt",
     "characters_in_shot",
@@ -368,6 +370,8 @@ async def update_scene(
 ):
     allowed = {
         "duration_seconds",
+        "image_model",
+        "video_model",
         "image_prompt",
         "video_prompt",
         "characters_in_scene",

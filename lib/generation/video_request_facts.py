@@ -565,3 +565,24 @@ def end_frame_duration_failure(facts: VideoRequestFacts, duration: object) -> Vi
         (("duration", int(seconds)), ("supported", ", ".join(str(d) for d in facts.allowed_durations))),
         action="fix_input",
     )
+
+
+def storyboard_duration_failure(facts: VideoRequestFacts, duration: object) -> VideoRequestFactsFailure | None:
+    """按本镜实际模型、分辨率和尾帧检查秒数，保留尾帧特有的修复指引。"""
+    if duration is None or not facts.allowed_durations:
+        return None
+    if failure := end_frame_duration_failure(facts, duration):
+        return failure
+    try:
+        seconds = float(duration) if isinstance(duration, int | float | str) else None
+    except ValueError:
+        seconds = None
+    if seconds is None or not seconds.is_integer() or isinstance(duration, bool):
+        return VideoRequestFactsFailure("video_duration_invalid", (("duration", duration),), action="fix_input")
+    if int(seconds) not in facts.allowed_durations:
+        return VideoRequestFactsFailure(
+            "video_duration_not_supported",
+            (("duration", int(seconds)), ("supported", ", ".join(map(str, facts.allowed_durations)))),
+            action="fix_input",
+        )
+    return None

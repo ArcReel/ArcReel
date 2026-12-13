@@ -140,8 +140,15 @@ def prepare_ads(upgrade: Upgrade) -> Apply | None:
 
 
 def prepare_grids(upgrade: Upgrade) -> Apply | None:
-    """D2：宫格开关及出图方式。"""
-    return None
+    """联合图和已切分的分镜图原样保留，出图方式由每批请求指定。"""
+    if "grid_storyboard" not in upgrade.original:
+        return None
+
+    def apply() -> None:
+        if upgrade.project.pop("grid_storyboard"):
+            upgrade.adjusted.append(MigrationAdjustment(code="grid_per_batch", file="project.json"))
+
+    return apply
 
 
 def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:

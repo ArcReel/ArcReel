@@ -282,6 +282,8 @@ async def estimate_image_batch_cost(
     project: dict[str, Any],
     lanes: Sequence[ImageLane],
     *,
+    grid: bool = False,
+    reference_count: int | None = None,
     aspect_ratio: str,
     resolver: ConfigResolver,
     session_factory: AsyncSessionFactory,
@@ -300,7 +302,13 @@ async def estimate_image_batch_cost(
     unpriced = 0
     for lane, count in counts.items():
         quotes[lane] = quote = await _quote_image_lane(
-            project, lane, aspect_ratio=aspect_ratio, resolver=resolver, session_factory=session_factory
+            project,
+            lane,
+            aspect_ratio=aspect_ratio,
+            resolver=resolver,
+            session_factory=session_factory,
+            grid=grid,
+            reference_count=reference_count,
         )
         if quote is None:
             unpriced += count
@@ -313,6 +321,8 @@ async def _quote_image_lane(
     project: dict[str, Any],
     lane: ImageLane,
     *,
+    grid: bool,
+    reference_count: int | None,
     aspect_ratio: str,
     resolver: ConfigResolver,
     session_factory: AsyncSessionFactory,
@@ -327,6 +337,10 @@ async def _quote_image_lane(
             resolved, default_resolution = await ImageRuntime(r).read_identity(project, lane)
             provider, model = resolved.provider_id, resolved.model_id or ""
             resolution = project_resolution(project, provider, model) or default_resolution
+            if grid:
+                from lib.script.grid.grid_resolution import grid_image_size
+
+                resolution = grid_image_size(resolution, provider, model)
         async with session_factory() as session:
             if await resolve_provider_billing_mode(session, provider) == "subscription":
                 return (0.0, "")
@@ -337,7 +351,7 @@ async def _quote_image_lane(
                 multiplier=await get_provider_multiplier(session, provider),
                 image_size=resolution,
                 aspect_ratio=aspect_ratio,
-                reference_count=0 if lane == "t2i" else None,
+                reference_count=0 if lane == "t2i" else reference_count,
                 stored_quality=project_image_quality(project, provider, model),
             )
     except ValueError, SQLAlchemyError:

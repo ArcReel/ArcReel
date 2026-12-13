@@ -260,8 +260,6 @@ async def create_project(
                     raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
                 if req.episode_target_duration is not None:
                     raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
-                if req.grid_storyboard:
-                    raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))
             else:
                 if req.target_duration is not None:
                     raise HTTPException(status_code=400, detail=_t("ad_only_field", field="target_duration"))
@@ -289,7 +287,6 @@ async def create_project(
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
             extras["generation_mode"] = req.generation_mode
-            extras["grid_storyboard"] = req.grid_storyboard
             if speech_rate is not None:
                 extras[SPEECH_RATE_FIELD] = speech_rate
             try:

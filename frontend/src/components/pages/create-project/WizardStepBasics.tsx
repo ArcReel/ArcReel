@@ -4,7 +4,6 @@ import { cn } from "cn";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { GenerationRouteCards } from "@/components/shared/model-config/GenerationRouteCards";
-import { GridStoryboardBar } from "@/components/shared/model-config/GridStoryboardBar";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import { WizardSection } from "./WizardSection";
 
@@ -16,7 +15,6 @@ export interface WizardBasicsValue {
   contentMode: ContentMode | null;
   aspectRatio: "9:16" | "16:9";
   generationRoute: GenerationRoute | null;
-  gridStoryboard: boolean;
 }
 
 const CONTENT_MODES: readonly { mode: ContentMode; labelKey: string; descKey: string }[] = [
@@ -77,7 +75,7 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
                 value={mode}
                 checked={value.contentMode === mode}
                 onChange={() =>
-                  onChange({ ...value, contentMode: mode, gridStoryboard: mode === "ad" ? false : value.gridStoryboard })
+                  onChange({ ...value, contentMode: mode })
                 }
                 className="sr-only"
               />
@@ -127,17 +125,9 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
           onChange({
             ...value,
             generationRoute: next,
-            gridStoryboard: next === "storyboard" ? value.gridStoryboard : false,
           })
         }
-      >
-        {value.generationRoute === "storyboard" && value.contentMode !== "ad" ? (
-          <GridStoryboardBar
-            checked={value.gridStoryboard}
-            onToggle={(next) => onChange({ ...value, gridStoryboard: next })}
-          />
-        ) : null}
-      </GenerationRouteCards>
+      />
     </div>
   );
 }

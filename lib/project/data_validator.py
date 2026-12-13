@@ -344,9 +344,6 @@ class DataValidator:
         if project.get(EPISODE_TARGET_DURATION_FIELD) is not None:
             errors.append(_m("val_ad_no_episode_target_duration"))
 
-        if project.get("grid_storyboard") is True:
-            errors.append(_m("val_ad_no_grid_storyboard"))
-
         episodes = project.get("episodes")
         if not isinstance(episodes, list) or (
             len(episodes) != 1 or not isinstance(episodes[0], dict) or episodes[0].get("episode") != 1
@@ -379,10 +376,6 @@ class DataValidator:
             errors.append(
                 _m("val_generation_mode_invalid", value=generation_mode, allowed=_allowed(self.VALID_GENERATION_MODES))
             )
-
-        grid_storyboard = project.get("grid_storyboard")
-        if grid_storyboard is not None and not isinstance(grid_storyboard, bool):
-            errors.append(_m("val_field_type_bool", field="grid_storyboard"))
 
         speech_rate = project.get(SPEECH_RATE_FIELD)
         if speech_rate is not None:

@@ -140,6 +140,8 @@ export interface NarrationSegment {
   characters_in_segment: string[];
   scenes?: string[];
   props?: string[];
+  image_model?: string | null;
+  video_model?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   note?: string;
@@ -155,6 +157,8 @@ export interface DramaScene {
   characters_in_scene: string[];
   scenes?: string[];
   props?: string[];
+  image_model?: string | null;
+  video_model?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   utterances?: Utterance[];
@@ -211,6 +215,8 @@ export interface AdShot {
   scenes?: string[];
   props?: string[];
   products_in_shot?: string[];
+  image_model?: string | null;
+  video_model?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   note?: string;

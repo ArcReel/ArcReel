@@ -64,7 +64,7 @@ type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
 
 /** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
 export type GenerationEstimateRequest =
-  | (GenerationSelection & { action: "storyboard"; episode_id: number })
+  | (GenerationSelection & { action: "storyboard"; episode_id: number; storyboard_method?: "single" | "grid" })
   | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
   | (GenerationSelection & { action: "asset"; episode_id?: number; asset_type?: never })
   | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })
@@ -72,6 +72,7 @@ export type GenerationEstimateRequest =
 
 export interface GenerationTarget {
   unit_id: string;
+  kind?: "new" | "redo";
   shots?: string[];
   depends_on?: string | null;
   estimated_cost?: CostBreakdown | null;
@@ -80,8 +81,10 @@ export interface GenerationTarget {
 
 export interface GenerationEstimate {
   targets: GenerationTarget[];
+  calls?: { unit_ids: string[] }[];
   skipped: (GenerationTarget & {
     reason: string;
+    grid_id?: string;
     /** 需要另行确认档位时附带的报价，不计入本次合计。 */
     request_duration_seconds?: number;
   })[];

@@ -6,11 +6,10 @@ import { DurationTierPicker } from "@/components/shared/model-config/DurationTie
 import { EpisodeTargetDurationField } from "@/components/shared/model-config/EpisodeTargetDurationField";
 import { RouteLockBadge } from "@/components/shared/model-config/GenerationRouteCards";
 import { ROUTE_META } from "@/components/shared/model-config/generation-route-meta";
-import { GridStoryboardBar } from "@/components/shared/model-config/GridStoryboardBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
 import { SpeechRateField } from "@/components/shared/model-config/SpeechRateField";
 
-import { gridToggleVisible, type ProjectFacts, type ProjectSettingsForm } from "./project-settings-form";
+import { type ProjectFacts, type ProjectSettingsForm } from "./project-settings-form";
 import { SettingsBlock, TabHeader } from "./SettingsBlock";
 
 const ASPECT_RATIOS = [
@@ -71,12 +70,6 @@ export function BasicsTab({ value, savedValue, onChange, facts }: BasicsTabProps
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">{t(route.descKey)}</p>
         </div>
-        {gridToggleVisible(facts) && (
-          <GridStoryboardBar
-            checked={value.gridStoryboard}
-            onToggle={(next) => onChange((prev) => ({ ...prev, gridStoryboard: next }))}
-          />
-        )}
       </SettingsBlock>
 
       <SettingsBlock title={t("project_settings_pacing_title")}>

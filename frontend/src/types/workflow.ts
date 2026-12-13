@@ -208,6 +208,7 @@ export type WorkflowMigrationAdjustmentCode =
   | "history_conflict_preserved"
   | "source_original_preserved"
   | "source_unresolved"
+  | "grid_per_batch"
   | "prompt_original_preserved"
   | "script_plan_discarded"
   | "retired_draft_trashed"

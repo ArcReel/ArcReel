@@ -14,7 +14,7 @@ description: 查询多宫格能力与联合图清单、生成或重绘宫格联�
 
 ## 前置条件与能力查询
 
-- 项目须为 `storyboard` 且 `grid_storyboard=true`；可通过 `mcp__arcreel__patch_project({"settings": {"grid_storyboard": true}})` 开关（切换不影响已有分镜图，按新方式重画须显式带 ID）。
+- 项目须为 `storyboard` 的旁白/解说或剧情演绎项目（多宫格是批量出图方式，无需开启项目开关）。
 - 提交前调用 `mcp__arcreel__get_model_capabilities({"media_type": "grid", "episode": 1, "script": "episode_1.json"})` 与 `{"media_type": "image"}`，核对 `large_grid_allowed`、`max_cell_count`、`image.i2i.max_reference_images` 与各分组 `reference_inputs`；超限时减少该组出场资产、拆分组或换用上限更高的模型。
 
 ## 工具调用
