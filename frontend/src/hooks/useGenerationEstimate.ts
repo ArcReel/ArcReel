@@ -9,6 +9,7 @@ import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
 export const SKIP_REASON_KEYS: Record<string, string> = {
   generating: "dashboard:storyboard_batch_skip.generating",
   unsplit: "dashboard:storyboard_batch_skip.unsplit",
+  unsaved: "dashboard:storyboard_batch_skip.unsaved",
   video_duration_not_supported: "dashboard:storyboard_batch_skip.video_duration_not_supported",
   image_reference_images_exceeded: "dashboard:storyboard_batch_skip.image_reference_images_exceeded",
   reuse: "dashboard:agent_approval_target_reuse",

@@ -27,10 +27,10 @@ import {
   type EpisodeScriptRead,
   type ShotFacts,
 } from "./episode-shots";
-import { discardShotDraft, isDirty, saveShotDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
+import { discardShotDraft, isDirty, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotFilterControls } from "./ShotFilter";
 import { ShotGrid } from "./ShotGrid";
-import { ShotViewer } from "./ShotViewer";
+import { ShotViewer, useVersions } from "./ShotViewer";
 
 const STRIP_KEY = "arcreel_studio_strip_size";
 const STRIP_SIZES = ["auto", "s", "m", "l"] as const;
@@ -127,6 +127,11 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
     [location],
   );
   useLeaveGuard({ dirty: isDirty(draft), saving: !!draft?.saving, save, discard, allowNavigation });
+  // 写入后刷新失败的草稿：别处刷新读到写入后的修订时撤掉。
+  const revision = read.revision;
+  useEffect(() => {
+    if (target) settleWrittenDraft(target, revision);
+  }, [target, revision, draft?.written]);
 }
 
 function ShotPreview({ read }: { read: EpisodeScriptRead }) {
@@ -138,6 +143,9 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const media = view.preview === "video" ? shot?.video : shot?.image;
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
+  // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
+  const history = useVersions(location.project, "videos", view.preview === "video" && shot && !shot.video ? shot.id : null);
+  const unselected = history?.[0];
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex shrink-0 items-center gap-2">
@@ -163,13 +171,18 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           <video key={url} src={url} controls playsInline className="size-full object-contain" />
         ) : url ? (
           <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />
+        ) : unselected ? (
+          <div className="space-y-2 p-4 text-center text-sm">
+            <p>{t("shots_video_unselected", { version: unselected.version })}</p>
+            <Button size="sm" variant="outline" onClick={() => updateView({ viewing: true })}>{t("shots_video_history")}</Button>
+          </div>
         ) : (
           <p className="line-clamp-6 max-w-prose p-4 text-sm text-muted-foreground wrap-anywhere">
             {t(view.preview === "video" ? "shots_no_video" : "shots_no_image")}
             {shot.excerpt ? ` · ${shot.excerpt}` : ""}
           </p>
         )}
-        {shot && (shot.image || shot.video) && (
+        {shot && (shot.image || shot.video || unselected) && (
           <Button size="sm" variant="secondary" className="glass-surface absolute top-2 right-2"
             aria-label={t("shots_view_short")} title={t("shots_view_short")} onClick={() => updateView({ viewing: true })}>
             <Expand aria-hidden />

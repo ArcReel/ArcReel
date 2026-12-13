@@ -18,7 +18,9 @@ import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio, useStudioProject } from "../studio-context";
-import { matchesShot, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
+import { isDirty, shotDraftKey, useShotDrafts } from "./shot-draft";
+import { reviewableGrids, useEpisodeGrids } from "./ShotGridSplit";
 import { ShotFilterControls } from "./ShotFilter";
 
 type BatchAction = "storyboard" | "video";
@@ -141,15 +143,22 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           </ul>
         )}
       </div>
-      {batchable && view.selecting && <BatchBar picked={pickedIds} />}
+      {batchable && view.selecting && <BatchBar picked={pickedIds} shots={read.shots} />}
     </section>
   );
 }
 
-function BatchBar({ picked }: { picked: string[] }) {
+function BatchBar({ picked: chosen, shots }: { picked: string[]; shots: ShotFacts[] }) {
   const { t } = useTranslation("dashboard");
   const { location, openFocus } = useStudio();
   const episode = location.episode!;
+  // 有未保存输入的镜头不进估算与提交，避免按旧稿计费；其余镜头照常。
+  const unsavedKey = useShotDrafts((s) =>
+    chosen.filter((id) => isDirty(s.drafts[shotDraftKey({ project: location.project, episode, id })])).join("\n"));
+  const unsaved = useMemo(() => (unsavedKey ? unsavedKey.split("\n") : []), [unsavedKey]);
+  const picked = useMemo(() => chosen.filter((id) => !unsaved.includes(id)), [chosen, unsaved]);
+  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
+  const grids = useEpisodeGrids();
   const [action, setAction] = useState<BatchAction>("storyboard");
   const [redo, setRedo] = useState(false);
   const [grid, setGrid] = useState(false);
@@ -165,7 +174,20 @@ function BatchBar({ picked }: { picked: string[] }) {
       : { ...base, action };
   }, [action, episode, grid, picked, redo]);
   const state = useGenerationEstimate(request);
-  const estimate = state?.status === "ready" ? state.estimate : null;
+  const priced = state?.status === "ready" ? state.estimate : null;
+  const estimate: GenerationEstimate | null = unsaved.length
+    ? {
+        ...(priced ?? { targets: [], estimated_cost: null, unpriced_count: 0 }),
+        skipped: [...unsaved.map((id) => ({ unit_id: id, reason: "unsaved" })), ...(priced?.skipped ?? [])],
+      }
+    : priced;
+  // 逐张会为这些镜头计费，而它们已有可先审阅切分的联合图（切分不另计费）。只提示，不改作者选的方式。
+  const splittable = action === "storyboard" && !grid && priced
+    ? priced.targets.map((row) => row.unit_id).filter((id) => {
+        const shot = shots.find((item) => item.id === id);
+        return !!shot && reviewableGrids(grids, shot, fingerprint).length > 0;
+      })
+    : [];
   const shown = receipt?.key === key ? receipt.result : undefined;
   const counts = estimate && {
     fresh: estimate.targets.filter((row) => row.kind !== "redo").length,
@@ -227,11 +249,16 @@ function BatchBar({ picked }: { picked: string[] }) {
       {shown ? <BatchReceipt result={shown} /> : (
         <>
           <p data-testid="shot-batch-summary" className="tabular-nums" aria-live="polite">
-            {!picked.length ? t("shots_batch_pick") : !counts ? t("agent_approval_estimate_loading") : t("shots_batch_counts", {
-              picked: picked.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
+            {!chosen.length ? t("shots_batch_pick") : !counts || (picked.length && !priced) ? t("agent_approval_estimate_loading") : t("shots_batch_counts", {
+              picked: chosen.length, fresh: counts.fresh, redone: counts.redone, skipped: counts.skipped,
             })}
             {counts && counts.calls > 0 && action === "storyboard" && grid ? ` · ${t("shots_batch_calls", { count: counts.calls })}` : ""}
           </p>
+          {splittable.length > 0 && (
+            <p data-testid="shot-batch-grid-hint" className="text-xs text-muted-foreground wrap-anywhere">
+              {t("shots_batch_grid_hint", { ids: splittable.join(t("shots_id_separator")) })}
+            </p>
+          )}
           {estimate && estimate.skipped.length > 0 && (
             <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer">{t("shots_batch_skipped", { count: estimate.skipped.length })}</summary>

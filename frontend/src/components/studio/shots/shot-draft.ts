@@ -10,7 +10,8 @@ import { changedFields, identity, rows, splitShot, type Kind, type Shot } from "
 
 /**
  * 检查器的单镜草稿。按「项目 / 集 / 镜号」保存在壳层之外：跨 1180、开合 Agent 或抽屉让检查器重挂时草稿不丢。
- * 草稿记下首次修改时读到的修订与原稿，保存时只提交相对原稿改动的字段；同镜被别处改过时服务端拒绝，草稿保留待作者核对。
+ * 草稿记下首次修改时读到的修订与原稿，只留相对原稿真正改动的字段；改回原样即撤掉草稿，不再挡住后续刷新。
+ * 保存与拆镜共用 `saving`：在途期间不再接受输入或重复提交。写入成功但刷新失败时保留 `written`，按草稿显示已写内容并提供重读。
  */
 export interface ShotTarget {
   project: string;
@@ -25,6 +26,8 @@ export interface ShotDraft {
   original: Shot;
   patch: Shot;
   saving?: boolean;
+  /** 写入已生效但写后刷新失败：记下写入后的修订，读到该修订后草稿自动撤掉。 */
+  written?: number;
   notice?: string;
   /** 保存被拒后读到的最新修订与该镜现状；镜头已删除时为 null。 */
   conflict?: { revision: number; current: Shot | null };
@@ -51,14 +54,16 @@ export function shotDraftKey(target: Pick<ShotTarget, "project" | "episode" | "i
 }
 
 export function isDirty(draft: ShotDraft | undefined) {
-  return !!draft && Object.keys(changedFields(draft.original, { ...draft.original, ...draft.patch })).length > 0;
+  return !!draft && draft.written === undefined && Object.keys(draft.patch).length > 0;
 }
 
-/** 首次修改时冻结基准修订与原稿，之后只累积改动。 */
+/** 首次修改时冻结基准修订与原稿；之后只保留与原稿不同的字段，全部改回时撤掉草稿。 */
 export function editShotDraft(target: ShotTarget, original: Shot, revision: number, patch: Shot) {
   const key = shotDraftKey(target);
   const draft = useShotDrafts.getState().drafts[key] ?? { base: revision, original, patch: {} };
-  useShotDrafts.getState().put(key, { ...draft, notice: undefined, patch: { ...draft.patch, ...patch } });
+  if (draft.saving || draft.written !== undefined) return;
+  const next = changedFields(draft.original, { ...draft.patch, ...patch });
+  useShotDrafts.getState().put(key, Object.keys(next).length ? { ...draft, notice: undefined, patch: next } : undefined);
 }
 
 export function discardShotDraft(target: Pick<ShotTarget, "project" | "episode" | "id">) {
@@ -71,36 +76,35 @@ export function adoptLatest(target: ShotTarget) {
   const draft = useShotDrafts.getState().drafts[key];
   if (!draft?.conflict?.current) return;
   const { revision, current } = draft.conflict;
-  useShotDrafts.getState().put(key, { base: revision, original: current, patch: draft.patch });
+  // 以现状为新原稿，只留下自己与现状仍不同的输入；别人改过、自己没动的字段沿用现状。
+  const patch = changedFields(current, draft.patch);
+  useShotDrafts.getState().put(key, Object.keys(patch).length ? { base: revision, original: current, patch } : undefined);
 }
 
-/** 别处的写入没有碰到本次要改的字段（排序、生成落盘、改其他镜）时，按最新修订重放同一组字段即可。 */
-function untouched(current: Shot | null, original: Shot | undefined, fields: Record<string, unknown>) {
-  if (!current || !original) return false;
-  return Object.keys(fields).every((field) => JSON.stringify(current[field] ?? null) === JSON.stringify(original[field] ?? null));
-}
-
-async function commit(target: ShotTarget, base: number, operation: ScriptEditOperation, rebased = false): Promise<boolean> {
+/**
+ * 没有草稿时（如直接拆镜）也登记在途状态，检查器与离开拦截按同一份状态禁用。
+ * 服务端判定修订冲突时不自动换修订重提（ADR 0004）：保留草稿与现状，由作者确认「采用最新版」后再提交实际差集。
+ */
+async function commit(target: ShotTarget, draft: ShotDraft, operation: ScriptEditOperation): Promise<boolean> {
   const key = shotDraftKey(target);
   const store = useShotDrafts.getState();
-  const draft = store.drafts[key];
-  if (draft?.saving && !rebased) return false;
-  if (draft) store.put(key, { ...draft, saving: true, notice: undefined });
+  const existing = store.drafts[key];
+  if (existing?.saving || existing?.written !== undefined) return false;
+  store.put(key, { ...draft, saving: true, notice: undefined, conflict: undefined });
   try {
     const result = await episodesApi.editScriptBatch(target.project, {
       episode: target.episode,
       expected_script_file: target.file,
-      expected_revision: base,
+      expected_revision: draft.base,
       operations: [operation],
     });
-    // 写入已生效：先清草稿，刷新失败也不能让作者重提同一批操作。
-    discardShotDraft(target);
-    await refreshAfterWrite(target.project, i18n.t, { scope: { episodes: [target.episode], assets: true } });
+    // 写入已生效：草稿不能再被提交；刷新成功才撤掉草稿并报告成功，失败时保留已写内容待重读。
+    useShotDrafts.getState().put(key, { ...draft, saving: false, written: result.revision });
     if (result.warnings?.length) {
       const ids = [...new Set(result.warnings.map((w) => w.unit_id ?? w.name).filter(Boolean))];
       useAppStore.getState().pushToast(i18n.t("dashboard:script_warning", { ids: ids.join(", ") }), "info");
     }
-    return true;
+    return reloadShotDraft(target);
   } catch (error) {
     const latest = useShotDrafts.getState().drafts[key];
     if (error instanceof ScriptEditCommandError && error.result.problems.some((p) => p.code === "revision_conflict")) {
@@ -110,10 +114,7 @@ async function commit(target: ShotTarget, base: number, operation: ScriptEditOpe
       const current = snapshot
         ? (rows(snapshot.script, target.kind).find((row) => identity(row, target.kind) === target.id) ?? null)
         : null;
-      if (!rebased && snapshot && operation.op === "update" && untouched(current, latest?.original, operation.fields)) {
-        return commit(target, snapshot.revision, operation, true);
-      }
-      if (latest) {
+      if (latest && isDirty(latest)) {
         useShotDrafts.getState().put(key, {
           ...latest,
           saving: false,
@@ -121,31 +122,51 @@ async function commit(target: ShotTarget, base: number, operation: ScriptEditOpe
           conflict: snapshot ? { revision: snapshot.revision, current } : undefined,
         });
       } else {
+        discardShotDraft(target);
         useAppStore.getState().pushToast(notice, "warning");
         await refreshAfterWrite(target.project, i18n.t, { scope: { episodes: [target.episode] } });
       }
       return false;
     }
-    if (latest) useShotDrafts.getState().put(key, { ...latest, saving: false, notice: errMsg(error) });
-    else useAppStore.getState().pushToast(errMsg(error), "error");
+    if (latest && isDirty(latest)) useShotDrafts.getState().put(key, { ...latest, saving: false, notice: errMsg(error) });
+    else {
+      discardShotDraft(target);
+      useAppStore.getState().pushToast(errMsg(error), "error");
+    }
     return false;
   }
+}
+
+/** 写后刷新：成功才撤掉草稿并返回 true；失败时草稿留在 `written` 状态，提示可重读，离开拦截不放行。 */
+export async function reloadShotDraft(target: ShotTarget): Promise<boolean> {
+  const key = shotDraftKey(target);
+  const result = await refreshAfterWrite(target.project, i18n.t, { scope: { episodes: [target.episode], assets: true } });
+  const draft = useShotDrafts.getState().drafts[key];
+  if (result === "success") {
+    if (draft?.written !== undefined) discardShotDraft(target);
+    return true;
+  }
+  if (draft?.written !== undefined) useShotDrafts.getState().put(key, { ...draft, notice: i18n.t("common:write_refresh_failed") });
+  return false;
+}
+
+/** 读到写入后的修订（别处刷新成功）时撤掉 `written` 草稿。 */
+export function settleWrittenDraft(target: ShotTarget, revision: number | null) {
+  const draft = useShotDrafts.getState().drafts[shotDraftKey(target)];
+  if (draft?.written !== undefined && revision !== null && revision >= draft.written) discardShotDraft(target);
 }
 
 /** 保存当前草稿；无改动直接丢弃。返回 false 时原因写在草稿上，输入保留。 */
 export async function saveShotDraft(target: ShotTarget): Promise<boolean> {
   const draft = useShotDrafts.getState().drafts[shotDraftKey(target)];
   if (!draft) return true;
-  const fields = changedFields(draft.original, { ...draft.original, ...draft.patch });
-  if (!Object.keys(fields).length) {
-    discardShotDraft(target);
-    return true;
-  }
-  return commit(target, draft.base, { op: "update", id: target.id, fields });
+  if (draft.saving) return false;
+  if (draft.written !== undefined) return reloadShotDraft(target);
+  return commit(target, draft, { op: "update", id: target.id, fields: draft.patch });
 }
 
 /** 拆成两镜：带上未保存的修改一起提交，首段沿用原镜号，新镜号由服务端分配。 */
 export function splitShotDraft(target: ShotTarget, value: Shot, revision: number) {
-  const draft = useShotDrafts.getState().drafts[shotDraftKey(target)];
-  return commit(target, draft?.base ?? revision, { op: "split", id: target.id, parts: splitShot(value, target.kind) });
+  const draft = useShotDrafts.getState().drafts[shotDraftKey(target)] ?? { base: revision, original: value, patch: {} };
+  return commit(target, draft, { op: "split", id: target.id, parts: splitShot(value, target.kind) });
 }
