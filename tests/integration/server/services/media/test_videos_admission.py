@@ -121,9 +121,16 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
     async with session_mcp_client(
         project_name=ctx.project_name, data_root=ctx.data_root, services_factory=lambda _: ctx.services
     ) as session:
-        pending = await session.call_tool(
-            "submit_generation", {"scope": "single", "action": "video", "episode_id": 1, "unit_ids": ["E1U1"]}
+        request = {"scope": "single", "action": "video", "episode_id": 1, "unit_ids": ["E1U1"]}
+        quote = await session.call_tool("estimate_generation", request)
+        assert not (ctx.project_path / "reference_videos").exists()
+        assert quote.structured_content["targets"] == []
+        assert quote.structured_content["skipped"][0]["request_duration_seconds"] == 8
+        confirmed = await session.call_tool(
+            "estimate_generation", {**request, "confirmed_request_durations": {"E1U1": 8}}
         )
+        assert confirmed.structured_content["targets"] == [{"unit_id": "E1U1"}]
+        pending = await session.call_tool("submit_generation", request)
     assert not pending.is_error
     assert pending.structured_content["batch_admission"]["decision"] == "confirmation_required"
     assert pending.structured_content["generation_batch"]["members"][0]["task_id"] is None

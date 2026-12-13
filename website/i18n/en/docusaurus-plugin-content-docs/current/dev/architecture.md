@@ -112,7 +112,9 @@ Web uses the project endpoints `POST generation/estimate` and `POST generation/s
 - For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`. An asset `batch` without named targets covers the whole project; pass `asset_type` to cover only that category.
 - For `export`, pass `action: video` and a `timeline_id`. The server lists `gaps` per clip and counts each shot once for estimation and submission.
 
-The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote. When a video moves to another duration tier, the creator confirms the requested seconds in `confirmed_request_durations`.
+The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote.
+
+For reference videos, shots that need a different duration tier appear in `skipped` until the creator confirms the change. Each entry lists the proposed duration in `request_duration_seconds` and a separate estimate excluded from the total. After confirmation, pass the durations by shot ID in `confirmed_request_durations`. If the whole batch uses the same tier, you can set `confirmed_request_duration_seconds` for the batch. Per-shot values take precedence.
 
 Submission immediately returns `generation_batch.batch_id` and a receipt for each target in `members[].receipt`. Both `submitted` and `existing` include a task row. If a queued or running task for the same target has different inputs, `conflict` indicates that no new task was submitted. The existing task ID is in `problem.params.task_id`. Once the task finishes, the creator can regenerate the output.
 

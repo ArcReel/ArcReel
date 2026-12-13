@@ -45,6 +45,7 @@ class VideoUnitQuote:
     request_duration_seconds: int | None = None
     cost: Mapping[str, object] | None = None
     problems: tuple[GenerationProblem, ...] = ()
+    confirmation_required: bool = False
 
     @property
     def priced_cost(self) -> tuple[float, str] | None:
@@ -236,6 +237,7 @@ def quote_sheet(
                 request_duration_seconds=request_duration,
                 cost=cost,
                 problems=problems,
+                confirmation_required=ticket.confirmation_only,
             )
         )
     return VideoQuoteSheet(units=tuple(units))

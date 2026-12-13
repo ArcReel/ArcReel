@@ -14,7 +14,7 @@ import type {
   SessionStatus,
   TimelineEntry,
 } from "@/types";
-import { ALL_PERMISSION_MODES } from "@/types";
+import { ALL_PERMISSION_MODES, GENERATION_ASSET_TYPES } from "@/types";
 import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
 import { tryParseJson } from "@/utils/json";
 import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
@@ -339,6 +339,41 @@ export function getPendingQuestionFromEvent(payload: Record<string, unknown>): P
   };
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
+  if (!isRecord(value)) return false;
+  const {
+    scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, force, asset_type: asset,
+    confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
+  } = value;
+  if (Object.keys(extra).length || (force !== undefined && typeof force !== "boolean")) return false;
+  if (episode !== undefined && !isPositiveInteger(episode)) return false;
+  if (ids !== undefined) {
+    if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && id.trim())) return false;
+  } else if (force) return false;
+
+  if (duration !== undefined && (action !== "video" || !isPositiveInteger(duration))) return false;
+  if (durations !== undefined) {
+    if (action !== "video" || !isRecord(durations) || !Object.values(durations).every(isPositiveInteger)) return false;
+  }
+  if (asset !== undefined) {
+    if (action !== "asset" || episode || ids || !GENERATION_ASSET_TYPES.some((type) => type === asset)) return false;
+  }
+  if (scope === "export") {
+    return action === "video" && !episode && !ids && typeof timeline === "string" && timeline.length > 0;
+  }
+  if (timeline !== undefined || (scope !== "batch" && scope !== "single")) return false;
+  if (scope === "single" && ids?.length !== 1) return false;
+  return action === "asset" || ((action === "storyboard" || action === "video") && episode !== undefined);
+}
+
 export function getPendingApprovalFromEvent(payload: Record<string, unknown>): PendingApproval | null {
   if (typeof payload.approval_id !== "string" || typeof payload.tool_name !== "string") {
     return null;
@@ -360,10 +395,7 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
     decision_reason: typeof payload.decision_reason === "string" ? payload.decision_reason : null,
     tool_use_id: typeof payload.tool_use_id === "string" ? payload.tool_use_id : null,
     created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
-    estimate_request:
-      payload.estimate_request && typeof payload.estimate_request === "object"
-        ? (payload.estimate_request as GenerationEstimateRequest)
-        : null,
+    estimate_request: isEstimateRequest(payload.estimate_request) ? payload.estimate_request : null,
   };
 }
 

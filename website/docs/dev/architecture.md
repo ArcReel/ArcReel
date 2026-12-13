@@ -112,7 +112,9 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 - 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
 - 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
 
-估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。视频跨档时，创作者确认的是 `confirmed_request_durations` 中的申请秒数。
+估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。
+
+参考生视频需要调整到模型支持的时长档位时，未确认的镜头列在 `skipped` 中。`request_duration_seconds` 是建议的档位秒数，该镜头的估算金额单独列出，不计入本次合计。创作者确认后，按镜号传入 `confirmed_request_durations`。整批使用同一档位时也可以传 `confirmed_request_duration_seconds`，单镜设置优先。
 
 提交后立即返回 `generation_batch.batch_id` 和逐目标回执 `members[].receipt`。新建（`submitted`）和复用在途任务（`existing`）都附带任务行。同一目标有不同输入的在途任务时，`conflict` 表示本次未提交，`problem.params.task_id` 指向已有任务。任务结束后可以主动重做。
 

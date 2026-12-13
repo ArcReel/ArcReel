@@ -551,6 +551,15 @@ def _build_terminal_payload(
     )
 
 
+def _public_blocked_item(item: GenerationItemResult) -> GenerationItemResult:
+    # 文件系统诊断可能含宿主机路径。成员和终态结果共用同一份可公开的问题说明。
+    problem = item.problem
+    if problem is None or problem.code != GenerationProblemCode.ARTIFACT_STATE_UNAVAILABLE:
+        return item
+    public_problem = problem.model_copy(update={"detail": translate_default(problem.code)})
+    return item.model_copy(update={"problem": public_problem})
+
+
 def build_generation_batch_read_model(
     batch: dict[str, Any],
     memberships: list[dict[str, Any]],
@@ -561,7 +570,7 @@ def build_generation_batch_read_model(
     blocked_entries = [GenerationBatchBlockedItem.model_validate(item) for item in batch["blocked"]]
     validate_blocked_items(snapshot, blocked_entries)
     blocked_snapshots = {entry.item.unit_id: entry for entry in blocked_entries}
-    blocked = {unit_id: entry.item for unit_id, entry in blocked_snapshots.items()}
+    blocked = {unit_id: _public_blocked_item(entry.item) for unit_id, entry in blocked_snapshots.items()}
     tasks = {str(item["unit_id"]): item for item in memberships}
     raw_state = batch.get("submission_state", "submitted")
     submission_state: GenerationBatchSubmissionState = "submitting" if raw_state == "submitting" else "submitted"
@@ -576,7 +585,7 @@ def build_generation_batch_read_model(
                     unit_id=unit_id,
                     status="blocked",
                     receipt="blocked",
-                    problem=entry.item.problem,
+                    problem=blocked[unit_id].problem,
                     admission=entry.admission,
                 )
             )

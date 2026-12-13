@@ -321,7 +321,7 @@ def _preview_outcome(
         storyboard_durations=storyboard_durations,
         storyboard_costs=storyboard_costs,
     )
-    return ToolOutcome(value={"video_quote": sheet.to_payload(), "summary": sheet.summary(log)})
+    return ToolOutcome(value={"video_quote": sheet, "summary": sheet.summary(log)})
 
 
 def confirmation_lines(admission: BatchAdmission) -> list[str]:
@@ -537,7 +537,6 @@ async def _generate_reference_units(
 
         project_dir = call.project_path
         output_dir = project_dir / "reference_videos"
-        output_dir.mkdir(parents=True, exist_ok=True)
 
         already_done: list[str] = []
         manifest_blocked: list[str] = []
@@ -1336,6 +1335,18 @@ async def preview_video_generation(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
+    result = await preview_video_quote(request, scope, caller, services)
+    if not isinstance(result.value, dict) or "video_quote" not in result.value:
+        return result
+    return ToolOutcome(value={**result.value, "video_quote": result.value["video_quote"].to_payload()})
+
+
+async def preview_video_quote(
+    request: ToolRequest[GenerateVideosRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[GenerationToolValue]:
     return await _run_video_generation(
         request.value, _VideoCall(scope=scope, caller=caller, services=services, preview=True)
     )
@@ -1377,5 +1388,6 @@ __all__ = [
     "SceneTarget",
     "SelectedTarget",
     "preview_video_generation",
+    "preview_video_quote",
     "submit_video_generation",
 ]

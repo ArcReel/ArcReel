@@ -173,12 +173,16 @@ export async function enqueueEpisodeNarration(
 ): Promise<EnqueueResult> {
   const res = await API.generateEpisodeNarrationAudio(projectName, scriptFile);
   markResourcesByTaskId(projectName, "tts", "tts", res.task_ids_by_segment);
-  notifyEnqueued(
-    res.deduped,
-    res.task_ids.length > 0
-      ? i18n.t("dashboard:narration_batch_submitted_toast", { count: res.task_ids.length })
-      : i18n.t("dashboard:narration_batch_none_missing_toast"),
-  );
+  if (!res.success) {
+    useAppStore.getState().pushToast(res.message, "error");
+  } else {
+    notifyEnqueued(
+      res.deduped,
+      res.task_ids.length > 0
+        ? i18n.t("dashboard:narration_batch_submitted_toast", { count: res.task_ids.length })
+        : i18n.t("dashboard:narration_batch_none_missing_toast"),
+    );
+  }
   return { taskIds: res.task_ids, deduped: res.deduped };
 }
 
@@ -287,7 +291,7 @@ export async function enqueueGrid(
     manyTaskIds,
   );
   markResourcesByTaskId(projectName, "grid", "grid", res.task_ids_by_grid);
-  if (res.blocked?.length) useAppStore.getState().pushToast(res.message, "error");
+  if (!res.success || res.blocked?.length) useAppStore.getState().pushToast(res.message, "error");
   else notifyEnqueued(res.deduped, res.message);
   return { taskIds: res.task_ids, deduped: res.deduped };
 }

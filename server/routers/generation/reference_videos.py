@@ -26,6 +26,7 @@ from lib.generation.generation_queue_client import (
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationProblemCode,
+    GenerationResultBuilder,
     GenerationSelection,
     GenerationSelectionMode,
     normalize_requested_ids,
@@ -704,16 +705,20 @@ async def generate_units_batch(
             **(spec.payload or {}),
             "reference_request_options": options.to_payload(),
         }
-    batch = await submit_web_tasks(get_generation_queue(), project_name, user.id, specs)
+    builder = GenerationResultBuilder(admission.operation, admission.selection)
+    for state in selection.skipped:
+        builder.skip(state)
+    admission.record_blocked_units(builder)
+    batch = await submit_web_tasks(get_generation_queue(), project_name, user.id, specs, preflight=builder.build())
     payload["generation_batch"] = batch
     payload["enqueue_failures"] = [
         {"unit_id": m.unit_id, "problem": {**m.problem.model_dump(exclude={"detail"}), "message": _t(m.problem.code)}}
         for m in batch.members
-        if m.problem
+        if m.problem and m.receipt != "blocked"
     ]
     payload["task_ids"] = [m.task_id for m in batch.members if m.task_id]
     payload["task_ids_by_unit"] = {m.unit_id: m.task_id for m in batch.members if m.task_id}
-    payload["deduped"] = bool(batch.members) and all(m.deduped for m in batch.members)
+    payload["deduped"] = bool(payload["task_ids"]) and all(m.deduped for m in batch.members if m.receipt != "blocked")
     return payload
 
 

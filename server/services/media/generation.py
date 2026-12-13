@@ -11,6 +11,7 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ImageBucketCapabilityError
 from lib.edit_timeline.errors import EditTimelineError, edit_timeline_message
 from lib.edit_timeline.service import EditTimelineService
+from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationBatchResult,
@@ -35,13 +36,14 @@ from server.services.admission.storyboard_batch import (
     StoryboardImageBatchPlan,
     load_storyboard_image_batch_plan,
 )
+from server.services.admission.video_quote import VideoQuoteOutcome, VideoQuoteSheet
 from server.services.assets.asset_sheets import AssetType
 from server.services.media.batch_submission import GenerationToolValue, submit_media_generation
 from server.services.media.videos import (
     AllTarget,
     GenerateVideosRequest,
     SelectedTarget,
-    preview_video_generation,
+    preview_video_quote,
     submit_video_generation,
 )
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
@@ -60,6 +62,7 @@ class GenerationRequest(BaseModel):
     timeline_id: str | None = Field(default=None, min_length=1)
     force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
     asset_type: AssetType | None = Field(default=None, description="只补这一类设定图；省略则覆盖全部类型")
+    confirmed_request_duration_seconds: PositiveInt | None = None
     confirmed_request_durations: dict[str, PositiveInt] | None = None
 
     @model_validator(mode="after")
@@ -76,7 +79,9 @@ class GenerationRequest(BaseModel):
             raise ValueError("select an episode for storyboard or video generation")
         if self.force and not ids:
             raise ValueError("force requires explicit unit IDs")
-        if self.action != "video" and self.confirmed_request_durations is not None:
+        if self.action != "video" and (
+            self.confirmed_request_durations is not None or self.confirmed_request_duration_seconds is not None
+        ):
             raise ValueError("duration applies only to video")
         if self.asset_type is not None and (self.action != "asset" or self.episode_id is not None or ids):
             raise ValueError("asset_type selects one asset category across the project")
@@ -120,7 +125,16 @@ def generation_request_for_tool(name: str, arguments: dict[str, object]) -> Gene
             target = arguments.get("target")
             ids = _ids(target.get("ids")) if isinstance(target, dict) else None
             force = bool(arguments.get("force")) and ids is not None
-            return GenerationRequest.model_validate(_scoped("video", ids, episode_id=episode_id, force=force))
+            return GenerationRequest.model_validate(
+                _scoped(
+                    "video",
+                    ids,
+                    episode_id=episode_id,
+                    force=force,
+                    confirmed_request_duration_seconds=arguments.get("confirmed_request_duration_seconds"),
+                    confirmed_request_durations=arguments.get("confirmed_request_durations"),
+                )
+            )
     except ValueError:
         return None
     return None
@@ -284,11 +298,15 @@ async def _videos(
         script=entry["script_file"].removeprefix("scripts/"),
         target=SelectedTarget(scope="selected", ids=list(dict.fromkeys(ids))) if ids else AllTarget(scope="all"),
         force=args.force,
+        confirmed_request_duration_seconds=args.confirmed_request_duration_seconds,
         confirmed_request_durations=args.confirmed_request_durations,
     )
     if not preview:
         outcome = await submit_video_generation(ToolRequest(request), scope, caller, services)
         if isinstance(outcome.value, dict) and "generation_result" in outcome.value:
+            # 等待器已提交过这一批，即使整批复用也保留原批次和终态。
+            if outcome.value.get("batch_id"):
+                return outcome
             batch = await _empty_batch(scope, caller, services, outcome.value["generation_result"])
             if admission := outcome.value.get("batch_admission"):
                 # 跨档待确认与拒绝都会产生受阻回执，保留准入结论供宿主区分。
@@ -301,21 +319,34 @@ async def _videos(
                 )
             return batch
         return outcome
-    result = await preview_video_generation(ToolRequest(request), scope, caller, services)
-    if not isinstance(result.value, dict):
+    result = await preview_video_quote(ToolRequest(request), scope, caller, services)
+    if not isinstance(result.value, dict) or "video_quote" not in result.value:
         return result
-    sheet = result.value["video_quote"]
+    sheet: VideoQuoteSheet = result.value["video_quote"]
+    # 专用报价单计入确认后的费用，统一估算只合计本次能提交的目标。
+    ready = VideoQuoteSheet(tuple(unit for unit in sheet.units if not unit.confirmation_required))
+    skipped = []
+    for unit in sheet.units:
+        if unit.confirmation_required:
+            price = unit.priced_cost
+            skipped.append(
+                {
+                    "unit_id": unit.unit_id,
+                    "reason": DURATION_CONFIRMATION_CODE,
+                    "request_duration_seconds": unit.request_duration_seconds,
+                    "estimated_cost": {price[1]: price[0]} if price else None,
+                    "billing_mode": unit.cost.get("billing_mode") if unit.cost else None,
+                }
+            )
+        elif unit.outcome != VideoQuoteOutcome.GENERATE:
+            skipped.append({"unit_id": unit.unit_id, "reason": unit.problems[0].code if unit.problems else "reuse"})
     return ToolOutcome(
         value={
-            "targets": [{"unit_id": row["unit_id"]} for row in sheet["units"] if row["outcome"] == "generate"],
-            "skipped": [
-                {"unit_id": row["unit_id"], "reason": row["problems"][0]["code"] if row["problems"] else "reuse"}
-                for row in sheet["units"]
-                if row["outcome"] != "generate"
-            ],
-            "estimated_cost": sheet["estimated_total"] or None,
-            "unpriced_count": sheet["unpriced_count"],
-            "confirmed_request_durations": sheet["confirmed_request_durations"],
+            "targets": [{"unit_id": u.unit_id} for u in ready.units if u.outcome == VideoQuoteOutcome.GENERATE],
+            "skipped": skipped,
+            "estimated_cost": ready.estimated_total or None,
+            "unpriced_count": ready.unpriced_count,
+            "confirmed_request_durations": sheet.confirmed_request_durations,
             "gaps": gaps,
         }
     )
