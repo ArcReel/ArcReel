@@ -121,6 +121,8 @@ async function commit(target: ShotTarget, draft: ShotDraft, operation: ScriptEdi
           notice,
           conflict: snapshot ? { revision: snapshot.revision, current } : undefined,
         });
+        // 草稿冻结了原稿与修订，刷新只更新底下的读模型：之后放弃或采用后无差异时，检查器显示的就是最新稿。
+        await refreshAfterWrite(target.project, i18n.t, { scope: { episodes: [target.episode] } });
       } else {
         discardShotDraft(target);
         useAppStore.getState().pushToast(notice, "warning");
