@@ -13,7 +13,7 @@ from lib.backends.builtin_endpoints import get_provider_endpoints
 from lib.backends.image_capabilities import builtin_image_snapshot_from_view
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
 from lib.catalog import query as catalog
-from lib.catalog.errors import ModelDiscontinuedError
+from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError, NoAvailableProviderError, ProviderModel
 from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
 from lib.custom_provider.capabilities import custom_image_snapshot_from_entry
@@ -184,7 +184,7 @@ async def _custom_image_spec(
         raise ValueError(f"自定义供应商 {provider_id} 不存在")
     endpoint_repo = CustomEndpointRepository(session)
     if selected.model_id:
-        row = await repo.get_model_by_ids(db_id, selected.model_id)
+        row = await repo.get_model_by_ids(db_id, selected.model_id, media_type="image")
         if row is not None:
             try:
                 endpoint = await resolve_endpoint_spec(row.endpoint, endpoint_repo.get)
@@ -203,6 +203,8 @@ async def _custom_image_spec(
                             model_id=selected.model_id,
                         )
                     return spec
+        # 只有未指定型号时才能用供应商默认值，失效的显式选择不能换模型计费。
+        raise ModelNotInCatalogError(provider_id=provider_id, model_id=selected.model_id, media_type="image")
     default_row = await resolve_default_model(
         session,
         provider_id=provider_id,
