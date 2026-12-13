@@ -1,8 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { CornerUpLeft, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
+import { MigrationReportNotice } from "@/components/layout/MigrationReportNotice";
 import { WorkspaceNotifications } from "@/components/layout/WorkspaceNotificationsDrawer";
 import { Button } from "@/components/ui/button";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_STAGES, switchStage } from "./studio-location";
 import { StudioNextStep } from "./StudioPendingItems";
@@ -19,6 +21,7 @@ export function StudioTopBar() {
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
   const episodes = useStudioProject()?.episodes ?? NO_EPISODES;
+  const report = useProjectsStore((s) => s.currentProjectName === location.project ? s.migrationReport : null);
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   const episode = episodes.find((entry) => entry.episode === location.episode);
@@ -37,7 +40,17 @@ export function StudioTopBar() {
       data-testid="studio-topbar"
       className="glass-surface flex h-12 shrink-0 items-center gap-2 rounded-xl px-2"
     >
-      <h2 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">{heading}</h2>
+      <div className="@container/header flex min-w-0 flex-1 items-center gap-1">
+        <h2 className="min-w-0 truncate px-1 text-sm font-semibold">{heading}</h2>
+        {report && (
+          <MigrationReportNotice
+            key={`${location.project}:${report.migrated_at}`}
+            projectName={location.project}
+            report={report}
+            episodes={episodes}
+          />
+        )}
+      </div>
       {location.view === "workbench" && location.episode !== null ? (
         <nav aria-label={t("studio_stages")} className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
           {STUDIO_STAGES.map((stage) => {

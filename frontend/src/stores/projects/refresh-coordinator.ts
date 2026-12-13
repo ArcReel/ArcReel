@@ -21,7 +21,7 @@ export type CommitCurrentProjectFn = (
   fingerprints: Record<string, number> | undefined,
   scope: ProjectRefreshScope | undefined,
   rotateOnChange: boolean,
-  previewAssets?: Record<string, ArtifactCount> | null,
+  projection?: { previewAssets?: Record<string, ArtifactCount>; migrationReport?: WorkspaceResponse["migration_report"] },
 ) => void;
 
 export interface WorkspaceRefreshCoordinator {
@@ -149,7 +149,9 @@ export function createWorkspaceRefreshCoordinator(deps: {
           const fingerprints = partial
             ? { ...get().assetFingerprints, ...res.asset_fingerprints }
             : res.asset_fingerprints;
-          commitCurrentProject(curName, merged, undefined, fingerprints, curScope, false);
+          commitCurrentProject(curName, merged, undefined, fingerprints, curScope, false, {
+            migrationReport: res.migration_report,
+          });
           result = await reconcileActiveEpisode(curName, merged, wasInitialLoad, curScope, reportError);
           if (result === "cancelled") result = "script-cancelled";
           if (curKeys.length > 0 && !signal.aborted) {
@@ -214,7 +216,9 @@ export function createWorkspaceRefreshCoordinator(deps: {
       }
       const merged = mergeWorkspaceProject(response, state.currentProjectData);
       const fingerprints = { ...state.assetFingerprints, ...response.asset_fingerprints };
-      commitCurrentProject(projectName, merged, undefined, fingerprints, { episodes: [episode] }, false);
+      commitCurrentProject(projectName, merged, undefined, fingerprints, { episodes: [episode] }, false, {
+        migrationReport: response.migration_report,
+      });
       return "success";
     } catch (error) {
       if (signal.aborted) return "cancelled";
@@ -246,7 +250,7 @@ export function createWorkspaceRefreshCoordinator(deps: {
         fingerprints,
         { projectWide: false },
         false,
-        response.summary.assets,
+        { previewAssets: response.summary.assets, migrationReport: response.migration_report },
       );
       return "success";
     } catch (error) {

@@ -13,7 +13,6 @@ from lib.project.project_migration_report import (
     extend_migration_report,
     load_migration_report,
     merge_skipped,
-    migration_report_path,
     visible_migration_report,
     write_migration_report,
 )
@@ -105,12 +104,6 @@ def test_new_items_make_an_acknowledged_report_visible_again(tmp_path: Path) -> 
 
 def test_acknowledging_the_report_shown_before_new_items_were_added_leaves_them_visible(tmp_path: Path) -> None:
     _write(tmp_path, adjusted=[_PLACEHOLDER])
-    shown = visible_migration_report(tmp_path)
-    assert shown is not None
-    report_path = migration_report_path(tmp_path)
-    stored = json.loads(report_path.read_text(encoding="utf-8"))
-    stored["migrated_at"] = "2000-01-01T00:00:00Z"
-    report_path.write_text(json.dumps(stored), encoding="utf-8")
     shown = visible_migration_report(tmp_path)
     assert shown is not None
 

@@ -1,9 +1,8 @@
 import { create } from "zustand";
 import { registerDiagnosticItemLocator } from "@/api/errors";
-import type { ArtifactCount, EpisodeScript, ProjectData } from "@/types";
 import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
 import { useItemLocationsStore } from "./item-locations-store";
-import { createWorkspaceRefreshCoordinator } from "./projects/refresh-coordinator";
+import { createWorkspaceRefreshCoordinator, type CommitCurrentProjectFn } from "./projects/refresh-coordinator";
 import { createEpisodeScriptLoader } from "./projects/script-loader";
 import {
   IDLE_ACTIVE_SCRIPT,
@@ -29,14 +28,8 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
     subscribe: store.subscribe,
   });
 
-  const commitCurrentProject = (
-    name: string | null,
-    data: ProjectData | null,
-    scripts: Record<string, EpisodeScript> | undefined,
-    fingerprints: Record<string, number> | undefined,
-    scope: ProjectRefreshScope | undefined,
-    rotateOnChange: boolean,
-    previewAssets?: Record<string, ArtifactCount> | null,
+  const commitCurrentProject: CommitCurrentProjectFn = (
+    name, data, scripts, fingerprints, scope, rotateOnChange, projection,
   ) => {
     const prevName = get().currentProjectName;
     const projectChanged = name !== prevName;
@@ -55,8 +48,8 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
     if (name === null || data === null || Boolean(data.status)) {
       refreshCoordinator.rotatePreviewScope();
     }
-    set((s) =>
-      buildCommitProjectPatch(s, {
+    set((s) => ({
+      ...buildCommitProjectPatch(s, {
         name,
         data,
         scripts,
@@ -64,9 +57,10 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
         scope,
         projectChanged,
         scriptGeneration: scriptLoader.getGeneration(),
-        previewAssets,
+        previewAssets: projection?.previewAssets,
       }),
-    );
+      migrationReport: projection ? projection.migrationReport ?? null : projectChanged || !data ? null : s.migrationReport,
+    }));
   };
 
   const refreshCoordinator = createWorkspaceRefreshCoordinator({
@@ -81,6 +75,7 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
     projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,
+    migrationReport: null,
     previewAssets: null,
     currentScripts: {},
     activeEpisodeScript: IDLE_ACTIVE_SCRIPT,

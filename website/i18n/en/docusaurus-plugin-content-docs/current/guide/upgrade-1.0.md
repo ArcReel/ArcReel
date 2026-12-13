@@ -7,7 +7,9 @@ sidebar_position: 10
 
 # 1.0.0 Upgrade and Migration Guide {#upgrade-1-0}
 
-ArcReel upgrades **`v0.40.0`** projects directly from schema `v22` to `v23`. **Unconfirmed script plan drafts are discarded.** Save any text you need from those drafts in the old version and [back up the data root and database](../ops/deployment.md#backup-and-restore). Review [what changes in your projects](#project-upgrade) before upgrading.
+ArcReel 1.0.0 supports a direct upgrade from **`v0.40.0`**, moving projects from schema `v22` to `v23`. Intermediate development builds (`:edge`) are outside this compatibility guarantee.
+
+**The upgrade discards unconfirmed script plans and converts structured prompts to plain text.** To keep material from a plan, generate and check the formal script in the old version or save the text separately. If you edited the script by hand, save a copy before regenerating it. [Back up the data root and database](../ops/deployment.md#backup-and-restore) first, then [review the upgrade report](#project-upgrade) after upgrading.
 
 ## 1. Compatibility Baseline and Preparation {#before-upgrade}
 
@@ -51,25 +53,42 @@ If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit 
 
 ### 1.3 Pre-Upgrade Checklist {#pre-upgrade-checklist}
 
-1. Back up the full data root (`projects/`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
+1. Back up the entire data root (the directory specified by `ARCREEL_DATA_DIR`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
 2. Confirm that your deployment has already run `v0.40.0`, the database is at `v0.40.0` (`e9a1c3f4d812`) or a newer known revision, and all existing projects are on project schema `v22` with no pending migration failures.
 3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
 4. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
 
 ### 1.4 Project Content and Upgrade Report {#project-upgrade}
 
-Startup, ZIP import, and restoration of a deleted project use the same upgrade rules.
+Startup, project import, and restoration of deleted projects follow the same upgrade rules. Restoring a legacy episode from project trash can add items to the report.
 
-- **Formal scripts** keep your manual edits. An old plan never overwrites a script. If an episode only has a plan, it keeps its source text and no script is generated.
-- The upgrade keeps each episode’s existing source and rebuilds a missing one only from a verified original passage. Check the upgrade report for copies of ambiguous or conflicting files and for episodes whose source could not be recovered.
-- If you replaced a book after splitting it, the upgrade uses a verified snapshot to resume splitting and keeps the replacement separately. Books whose names conflict with episode sources are renamed without changing their order. If the report flags an unverified split position, [check the remaining text](#recover-split) first.
-- In an ad, a nonempty brief becomes the sole episode’s source. If it differs from an existing source, the report gives the location of the preserved original. The upgrade never infers a missing brief from voiceover copy. Product photos and formal scripts are retained.
-- The upgrade removes the project-wide grid setting and keeps existing composites and storyboard images. If grids were enabled, the upgrade report lists this change under “Changed”. Choose **Grid composite** for each batch that needs it in **Storyboard**.
-- Existing **shot numbers** and the highest number issued are preserved. Reference-video shots keep IDs such as `E1U4`. Timelines, media, and version history carry over. Each timeline revision is stored separately under its original number. Imported revisions are kept permanently. Existing clip notes remain readable. When moving to a new machine, choose a full archive to include past versions.
-- Existing in and out points carry over. For clips that used a full video, the upgrade adds those points only when it can identify the original video. If the original duration is unknown, the report lists the timeline, revision, and clips. The original records are preserved. Check the footage and set the in and out points before using those clips.
-- The upgrade converts image and video prompts to **plain text** using the previous formatting. Edit visuals and motion in the prompt and character speech in the dialogue list. Preview and generation add the lines automatically. Narration uses the original passage, and ads use the voiceover copy. Reference videos still take speech and asset references from the unit text. If an old prompt conflicts with an edited dialogue list, the upgrade keeps the list and reports where to find a copy of the original.
+#### Review the report and retrieve originals {#review-report}
 
-The upgrade report lists discarded unconfirmed drafts under “Changed”. Review the report before confirming a ZIP import. After import, use the relative paths shown in the report to find the preserved originals in the imported project directory. Canceling leaves the original ZIP intact. If an upgrade stops midway, keep the project directory, follow [Project Schema Migrations](../ops/deployment.md#project-schema-migrations), and restart the service. The project moves to `v23` only after every conversion succeeds.
+- **After startup or project restoration**, open the project and select **Upgrade report** in the top bar. In narrow spaces, look for a document icon and a count. **Close** or Esc keeps the notice. **Got it, don't show again** acknowledges only the current report. The button disappears when there is nothing left to review.
+- **When importing a ZIP**, review any changes and copy paths in the preview. Canceling leaves the original ZIP intact. Once you confirm the import, Studio does not show the same notice again.
+- **To retrieve a copy**, follow the backup path under **Changed**, relative to the project folder. For example, look for `source/episode_1.txt.kept.v22-1`. **Not carried over** lists files left in place but unregistered. Administrators can review `.migration_report.json` in the project folder. Copy the files outside the project to inspect them, then save edits through Studio.
+
+#### Check scripts, sources, and media {#check-content}
+
+| Content | What to check after upgrading |
+| --- | --- |
+| Formal scripts | Manual edits are preserved. An old plan never overwrites a script. An episode with only a plan keeps its source without generating a script. The report lists discarded unconfirmed plans. |
+| Episode sources | Each episode has its own source. Existing files take priority. Even when a passage spans several files, a missing source is rebuilt only from a verified passage. Check the report for ambiguous, conflicting, or unrecoverable sources. |
+| Books | If a book changed after splitting, ArcReel resumes from a verified snapshot and saves the replacement separately. Conflicting book filenames change without reordering the files. If the position is uncertain, [check the remaining text](#recover-split) first. |
+| Prompts and dialogue | Image and video prompts become plain text with the original formatting. Edit drama dialogue in the dialogue list. Preview and generation add the lines automatically. Narration uses the original passage, ads use the voiceover copy, and reference videos take speech and references from the shot text. If an old prompt conflicts with edited dialogue, the list wins. Use the report to retrieve the old script. |
+| Ads and grids | A nonempty brief becomes the sole episode’s source. A conflicting source is saved separately. ArcReel never infers a missing brief from voiceover copy. Products and original photos remain in Assets. The project-wide grid switch is removed. Composites, split images, and shots awaiting splitting remain available. Choose **Grid composite** per batch in **Storyboard**. |
+| Shots and media | Shot IDs, the highest number issued, media, and version history carry over. Reference-video shots keep IDs such as `E1U4`. Check references and selected media by shot ID. |
+| Editing | Each timeline revision is stored separately under its original number. Migrated revisions are retained permanently. Existing clip notes remain readable. In and out points carry over. Full-length clips get new in and out points only when the original video can be identified. Clips with unknown durations retain their original records. Use the timeline, revision, and clip IDs in the report to verify the footage before setting those points. |
+
+#### Check jobs submitted before the upgrade {#queued-jobs}
+
+Queued legacy jobs for drama, narration, and reference-video script planning, episode replanning, splitting by a legacy range, and whole-episode script generation end with a failure record before execution. Check saved work before resuming splitting or writing. For video jobs already submitted to a provider, ArcReel only checks and retrieves the original result. If an interruption left no provider job ID, check the result and charges with the provider before resubmitting.
+
+#### Backups, interruptions, and rollback {#rollback}
+
+- When moving to another instance, choose a **full backup** to keep media history. **Current version only** trims media history by asset type. Both scopes preserve timeline revisions and exclude deliverables in `renders/`. Project trash is also excluded. Download original deliverables such as final cuts and Jianying drafts separately. Check for missing media before exporting again.
+- If the upgrade stops, keep the project directory and original backup. Follow [Project Schema Migrations](../ops/deployment.md#project-schema-migrations) and restart the service. If an import never created the project, retry with the original ZIP. Check whether a project or file has already been restored before retrying a restore.
+- To return to `v0.40.0`, stop the service and restore the full data root, database, and supporting storage from the same pre-upgrade snapshot. Save newer work separately first. Project ZIPs and individual migration backups cannot restore the entire instance. Do not open upgraded projects against a downgraded database or edit version numbers by hand.
 
 #### Recover an unverified split position {#recover-split}
 
