@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import time_machine
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
@@ -18,7 +19,11 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import migrate_project_dir, run_project_migrations
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.project_summary import ProjectSummaryService
-from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
+from server.services.project.project_archive import (
+    ARCHIVE_MANIFEST_NAME,
+    ProjectArchiveService,
+    ProjectArchiveValidationError,
+)
 
 pytestmark = pytest.mark.released_archive
 
@@ -238,11 +243,22 @@ def test_v040_exported_zip_archive_imports_losslessly(tmp_path: Path) -> None:
     expected_media = _snapshot_media_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
     expected_versions = _snapshot_version_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
     manager = ProjectManager(tmp_path)
-    imported = ProjectArchiveService(manager).import_project_archive(_EXPORT_ARCHIVE, confirm_report=True)
+    service = ProjectArchiveService(manager)
+    with time_machine.travel("2026-12-01T00:00:00Z", tick=False) as clock:
+        with pytest.raises(ProjectArchiveValidationError) as preview:
+            service.import_project_archive(_EXPORT_ARCHIVE)
+        assert preview.value.status_code == 409
+        assert manager.list_projects() == []
+        copies = {row["file"]: row["backup"] for row in preview.value.extra["migration_report"]["adjusted"]}
+        clock.shift(3)
+        imported = service.import_project_archive(_EXPORT_ARCHIVE, confirm_report=True)
     root = manager.get_project_path(imported.project_name)
 
     _assert_complete_project_state(root, expected_media, expected_versions)
     assert not migrate_project_dir(root)
+    with zipfile.ZipFile(_EXPORT_ARCHIVE) as zf:
+        for source in ("source/episode_1.txt", "source/episode_2.txt"):
+            assert (root / copies[source]).read_bytes() == zf.read(f"golden-v040/{source}")
 
 
 def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) -> None:

@@ -35,6 +35,7 @@ from lib.project.project_migration_report import (
     extend_migration_report,
     visible_migration_report,
 )
+from lib.project.project_migrations.backups import archive_kept_copy_names
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_schema import (
     parse_supported_project_schema_version,
@@ -194,7 +195,8 @@ class ProjectArchiveService(ProjectArchiveExporter):
                             source = staging_dir / "versions/versions.json"
                             SQLiteHistory(staging_dir).create(SQLiteHistory.read_exchange(source))
                             source.unlink()  # hard-delete: temp -- exchange payload in import staging
-                        migrate_project_dir(staging_dir)
+                        with archive_kept_copy_names():
+                            migrate_project_dir(staging_dir)
                     except Exception as exc:
                         self._raise_migration_validation_error(diagnostics, exc)
                     self._repair_unit_mentions_tree(staging_dir, diagnostics)
