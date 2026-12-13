@@ -162,7 +162,8 @@ async def test_control_cancel_removes_only_matching_pending_interaction(cli_runt
     assert responses == ["a" if cancel_question else "q"]
 
 
-async def test_closed_stdin_before_write_allows_same_client_key_retry(cli_runtime) -> None:
+@pytest.mark.parametrize("fail_drain", [False, True])
+async def test_idle_send_broadcasts_only_the_retained_entry_on_same_key_retry(cli_runtime, fail_drain) -> None:
     manager, processes = cli_runtime
     sid = await manager.send_new_session("demo", "first")
     proc = processes[0]
@@ -173,17 +174,31 @@ async def test_closed_stdin_before_write_allows_same_client_key_retry(cli_runtim
         async for item in stream:
             if isinstance(item, LiveMessage) and item.message.get("status") == "completed":
                 break
-    status = await manager.get_status(sid)
-    proc.stdin.is_closing.side_effect = lambda: True
-    try:
+        status = await manager.get_status(sid)
+        proc.stdin.is_closing.side_effect = lambda: True
         with pytest.raises(EngineConnectionError):
             await manager.send_message(sid, "retry me", meta=meta, client_key="same")
-    finally:
         proc.stdin.is_closing.side_effect = lambda: False
-    assert await manager.find_accepted_message(sid, "same") is None
-    assert await manager.get_status(sid) == status
-    await manager.send_message(sid, "retry me", meta=meta, client_key="same")
-    assert proc.written[-1]["message"]["content"] == "retry me"
+        assert await manager.find_accepted_message(sid, "same") is None
+        assert await manager.get_status(sid) == status
+
+        if fail_drain:
+            proc.stdin.drain.side_effect = BrokenPipeError("drain failed")
+            with pytest.raises(BrokenPipeError, match="drain failed"):
+                await manager.send_message(sid, "retry me", meta=meta, client_key="same")
+            proc.stdin.drain.side_effect = None
+        accepted = await manager.send_message(sid, "retry me", meta=meta, client_key="same")
+        assert [f["message"]["content"] for f in proc.written if f["type"] == "user"] == ["first", "retry me"]
+        proc.emit(type="system", subtype="session_state_changed", state="running")
+        proc.emit(type="system", subtype="session_state_changed", state="idle")
+        entries = []
+        async for item in stream:
+            if isinstance(item, LiveMessage):
+                if item.message.get("type") == "log_entry":
+                    entries.append(item.message["entry"])
+                if item.message.get("status") == "completed":
+                    break
+        assert entries == [accepted["entry"]]
 
 
 async def test_priority_is_sent_once_and_confirmed_only_by_cli(cli_runtime):

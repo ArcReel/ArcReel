@@ -216,7 +216,9 @@ class SessionQueueOps:
                 await self._host.event_log_store.retract_unsent_entry(session_id, authoritative["seq"])
                 raise
             except BaseException:
+                # The write may have reached the engine. Keep live subscribers in sync with the retained log entry.
                 managed.sent_message_entries[cli_uuid] = str(entry["uuid"])
+                managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
                 managed.enter_running()
                 await self._host.persist_status(session_id, "running")
                 raise
