@@ -68,6 +68,38 @@ async def _enqueue(queue: GenerationQueue, batch_id: str, unit_id: str) -> dict:
     )
 
 
+async def test_commit_skip_preserves_preflight_skips_and_other_submissions(batch_queue: GenerationQueue) -> None:
+    from lib.generation.generation_queue_client import TargetNoLongerMissing, TaskSpec, submit_generation_batch
+    from lib.generation.generation_result import GenerationSkippedItem
+
+    def filled(_unit_id: str):
+        raise TargetNoLongerMissing
+
+    reused = GenerationSkippedItem(unit_id="E1S03", artifact_path="videos/E1S03.mp4")
+    snapshot = _snapshot("E1S01", "E1S02").model_copy(update={"skipped": [reused]})
+    specs = [
+        TaskSpec.from_request(
+            task_type="video", media_type="video", resource_id=key, script_file="episode_1.json", prompt="推近"
+        )
+        for key in ("E1S01", "E1S02")
+    ]
+    specs[0].commit_guard = filled
+    batch, _, _ = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_videos",
+        requested=snapshot,
+        blocked=[],
+        specs=specs,
+        source="webui",
+        queue=batch_queue,
+    )
+    reread = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch.batch_id)
+    assert [(m.unit_id, m.receipt) for m in reread.members] == [("E1S02", "submitted")]
+    prior, resolved = reread.model_dump()["skipped"]
+    assert prior == reused.model_dump()
+    assert (resolved["unit_id"], resolved["reason"]) == ("E1S01", "no_longer_missing")
+
+
 async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
     batch_queue: GenerationQueue,
 ) -> None:

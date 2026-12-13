@@ -134,6 +134,7 @@ function ExportGaps({ view, close, disabled, checkSelection }: {
   const gaps = new Map(estimate?.gaps?.map((row) => [row.clip_id, row]));
   const reasons = new Map(estimate?.skipped.map((row) => [row.unit_id, row.reason]));
   const batch = receipt?.result.generation_batch;
+  for (const row of batch?.skipped ?? []) reasons.set(row.unit_id, row.reason ?? "reuse");
   const members = new Map(batch?.members.map((row) => [row.unit_id, row]));
   const tasks = useTasksStore((s) => s.rowsById);
   const active = useActiveResourceIds(resource, project);
@@ -166,8 +167,11 @@ function ExportGaps({ view, close, disabled, checkSelection }: {
     })) return;
     const durations = request.confirmed_request_durations;
     const confirmed = durations && Object.fromEntries(unit_ids.filter((unit) => durations[unit]).map((unit) => [unit, durations[unit]]));
-    void submit({ ...request, unit_ids, confirmed_request_durations: confirmed }, (result) => ({ result, estimate }), ({ result }) => ({
-      text: result.generation_batch.members.map((m) => m.unit_id + " · " + memberReceiptText(m)).join("\n"),
+    void submit({ ...request, unit_ids, confirmed_request_durations: confirmed }, (result) => ({ result, estimate }), ({ result: { generation_batch } }) => ({
+      text: [
+        ...generation_batch.members.map((m) => m.unit_id + " · " + memberReceiptText(m)),
+        ...generation_batch.skipped.map((row) => row.unit_id + " · " + skipReasonText(row.reason ?? "reuse")),
+      ].join("\n"),
       target: { kind: "shot", episode_id: episode, shot_id: unit_ids[0] },
     }));
   };

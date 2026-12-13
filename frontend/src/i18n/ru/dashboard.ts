@@ -799,6 +799,7 @@ export default {
   "export_changed": "Монтаж изменился. Откройте экспорт заново.",
   "export_create": "Экспортировать {{format}}",
   "export_running": "Идёт экспорт…",
+  "export_skip_resolved": "Пропущено, при отправке видео для кадра уже не требовалось",
   "export_gaps": "Не хватает фрагментов {{missing}} · Можно создать {{ready}}",
   "export_generate": "Создать кадров {{shots}} · {{price}}",
   "export_short": "Ожидается {{seconds}} с до точки выхода {{end}} с. Измените границы.",

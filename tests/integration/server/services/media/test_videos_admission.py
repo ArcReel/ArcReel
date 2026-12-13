@@ -1,23 +1,34 @@
 """视频准入、逐目标提交和调用方隔离。"""
 
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from lib.db.models.user import User
+from lib.edit_timeline import EditTimelineService, RevisionAuthor
+from lib.generation.generation_queue import GenerationQueue
+from lib.infra.async_thread import run_sync_transaction
 from server.services.runtime import ToolOutcome
 from tests.factories import make_video_request_facts
-from tests.fakes import use_reference_projection
+from tests.fakes import bind_session_factory, use_reference_projection
 from tests.integration.server.agent_tool_support import (
     ToolHarness,
+    fake_caps_resolver,
     fake_reference_projection,
     reference_video_script,
+    run_declared_tool,
     run_generate_videos,
     session_mcp_client,
     use_reference_route,
 )
+from tests.invariant_profiles import io_property_settings
 
 
 @pytest.fixture(autouse=True)
@@ -58,8 +69,6 @@ async def test_video_batch_submits_free_targets_while_reporting_occupied_targets
     async with concurrent_session_factory() as session:
         session.add(User(id="tenant-user", username="tenant-user"))
         await session.commit()
-    from dataclasses import replace
-
     fake_ctx.caller = replace(fake_ctx.caller, user_id="tenant-user", batch_waiter=None)
     other_user = await fake_ctx.queue.enqueue_task(
         project_name="demo",
@@ -174,8 +183,6 @@ async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queu
     ],
 )
 async def test_one_unusable_target_does_not_withhold_the_other_video(fake_ctx: ToolHarness, changes, code):
-    from dataclasses import replace
-
     fake_ctx.caller = replace(fake_ctx.caller, batch_waiter=None)
     image = "storyboards/scene_E1S02.png"
     fake_ctx.pm.script_payload["segments"].append(
@@ -296,14 +303,29 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
     enqueue.assert_not_awaited()
 
 
+def _select_remote_and_evict(root: Path, unit_id: str) -> None:
+    from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.material.storage import ObjectLocator
+    from lib.project.resource_paths import resource_relative_path
+    from tests.factories import add_typed_video_version
+
+    history = SQLiteHistory(root)
+    if not history.is_enabled():
+        history.create({})
+    add_typed_video_version(root, "videos", unit_id)
+    records = history.resources([("videos", unit_id)])
+    record = records["videos"][unit_id]["versions"][-1]
+    record["storage"] = ObjectLocator(1, "bucket", "video.mp4").to_record()
+    history.save(records)
+    (root / record["file"]).unlink()
+    (root / resource_relative_path("videos", unit_id)).unlink()
+
+
 @pytest.mark.parametrize("phase", ["sources", "enqueue", "remote"])
 async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, phase):
-    from dataclasses import replace
-
-    from lib.edit_timeline import EditTimelineService, RevisionAuthor, service
+    from lib.edit_timeline import service
     from lib.edit_timeline.operations import DeleteClip
     from lib.project.project_manager import ProjectManager
-    from tests.integration.server.agent_tool_support import run_declared_tool
 
     fake_ctx.pm.mirror_to_disk()
     fake_ctx.pm = ProjectManager(fake_ctx.data_root)
@@ -313,31 +335,12 @@ async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, pha
     view = await timelines.create_from_script("demo", episode=1, name="初剪", author=author)
     owner, method = (service, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
     original = getattr(owner, method)
-
-    def select_remote():
-        from lib.artifacts.sqlite_history import SQLiteHistory
-        from lib.material.storage import ObjectLocator
-        from lib.project.resource_paths import resource_relative_path
-        from tests.factories import add_typed_video_version
-
-        root = fake_ctx.pm.get_project_path("demo")
-        history = SQLiteHistory(root)
-        if not history.is_enabled():
-            history.create({})
-        add_typed_video_version(root, "videos", "E1S01")
-        records = history.resources([("videos", "E1S01")])
-        record = records["videos"]["E1S01"]["versions"][-1]
-        record["storage"] = ObjectLocator(1, "bucket", "video.mp4").to_record()
-        history.save(records)
-        (root / record["file"]).unlink()
-        (root / resource_relative_path("videos", "E1S01")).unlink()
+    project_path = fake_ctx.project_path
 
     async def resolve_gap(*args, **kwargs):
         monkeypatch.setattr(owner, method, original)
         if phase == "remote":
-            from lib.infra.async_thread import run_sync_transaction
-
-            await run_sync_transaction(select_remote)
+            await run_sync_transaction(_select_remote_and_evict, project_path, "E1S01")
             return await original(*args, **kwargs)
         await timelines.edit(
             "demo",
@@ -359,6 +362,86 @@ async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, pha
     if phase == "remote":
         assert outcome.problem is None
         assert outcome.value.counts.failed == 0
+        assert outcome.value.done
+        assert outcome.value.members == []
+        batch = outcome.value.model_dump()
+        assert [(item["unit_id"], item["reason"]) for item in batch["skipped"]] == [("E1S01", "no_longer_missing")]
+        assert batch["generation_result"]["skipped"] == batch["skipped"]
+        assert batch["terminal_payload"]["generation_result"]["skipped"] == batch["skipped"]
     else:
         assert outcome.problem is not None
         assert outcome.problem.code == "edit_timeline_revision_conflict"
+
+
+_EXPORT_UNITS = ("E1S01", "E1S02", "E1S03")
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    confirmed=st.lists(st.sampled_from(_EXPORT_UNITS), min_size=1, max_size=4),
+    remote=st.sampled_from(_EXPORT_UNITS),
+    stale=st.booleans(),
+)
+@example(confirmed=["E1S01", "E1S02", "E1S02"], remote="E1S01", stale=False)
+@example(confirmed=["E1S01"], remote="E1S01", stale=False)
+@example(confirmed=["E1S02"], remote="E1S01", stale=True)
+async def test_export_queues_only_confirmed_missing_videos_at_the_current_revision(
+    example_database, confirmed, remote, stale
+):
+    from lib.edit_timeline.operations import SetHold
+    from tests.integration.server.services.tasks.generation_tasks_support import (
+        seed_current_storyboard,
+        seed_real_task_project,
+    )
+
+    with TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:
+        root = Path(directory)
+        segments = [
+            {"segment_id": key, "novel_text": "风起", "video_prompt": "推近", "duration_seconds": 4}
+            for key in _EXPORT_UNITS
+        ]
+        pm, path = seed_real_task_project(
+            root, script={"episode": 1, "content_mode": "narration", "segments": segments}
+        )
+        for key in _EXPORT_UNITS:
+            (path / f"storyboards/scene_{key}.png").write_bytes(b"png")
+            seed_current_storyboard(path, key)
+        async with example_database(root / "queue.db") as sessions:
+            bind_session_factory(patch, sessions)
+            queue = GenerationQueue(session_factory=sessions, project_manager=pm)
+            ctx = ToolHarness("demo", root, pm, queue=queue, config_resolver=fake_caps_resolver())
+            ctx.caller = replace(ctx.caller, batch_waiter=None)
+            timelines = EditTimelineService(pm, queue=queue)
+            author = RevisionAuthor(kind="creator", user_id="default")
+            view = await timelines.create_from_script("demo", episode=1, name="初剪", author=author)
+            if stale:
+                await timelines.edit(
+                    "demo",
+                    view.timeline.id,
+                    base_revision=1,
+                    summary="延长定格",
+                    operations=[SetHold(op="set_hold", clip="c1", hold=1)],
+                    author=author,
+                )
+            _select_remote_and_evict(path, remote)
+            outcome = await run_declared_tool(
+                "submit_generation",
+                ctx,
+                {
+                    "scope": "export",
+                    "action": "video",
+                    "timeline_id": view.timeline.id,
+                    "revision": 1,
+                    "unit_ids": confirmed,
+                },
+            )
+            tasks = (await queue.list_tasks(project_name="demo"))["items"]
+            expected = [] if stale else sorted(set(confirmed) - {remote})
+            assert sorted(task["resource_id"] for task in tasks) == expected
+            if stale:
+                assert outcome.problem is not None
+                assert outcome.problem.code == "edit_timeline_revision_conflict"
+            else:
+                assert outcome.problem is None
+                assert sorted(m.unit_id for m in outcome.value.members) == expected
