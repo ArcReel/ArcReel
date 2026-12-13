@@ -1,6 +1,7 @@
 """集管理的服务命令：新建、调序与删除，在真实的临时项目目录上只经公开命令验证账本与盘上文件。"""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from lib.episode.episode_management import (
     EpisodeManagementError,
     create_episode,
 )
+from lib.episode.episode_source_commands import SourceEdit, read_episode_source, set_episode_source_text
 from lib.project.project_manager import ProjectManager
 
 A = "第一章。少年下山。遇见老人。第二章。城里起火。人群四散。第三章。夜雨。"
@@ -73,6 +75,24 @@ def _order(project_dir: Path) -> list[int]:
 
 def _entry(project_dir: Path, episode: int) -> dict:
     return next(entry for entry in _load(project_dir)["episodes"] if entry["episode"] == episode)
+
+
+def test_edit_restores_previous_source_when_disk_stays_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = _project_dir(tmp_path, [_own(1)])
+    pm = _pm(root)
+    source = root / "source/episode_1.txt"
+    old = read_episode_source(pm, "demo", 1)
+    fsync = os.fsync
+
+    def sync(fd: int) -> None:
+        if source.exists() and source.read_text(encoding="utf-8") == "短":
+            raise OSError("disk full")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync)
+    with pytest.raises(OSError, match="disk full"):
+        set_episode_source_text(pm, "demo", 1, SourceEdit(revision=old.revision, text="短"))
+    assert read_episode_source(pm, "demo", 1) == old
 
 
 class TestCreate:

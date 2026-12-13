@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 
 import { useTranslation } from "react-i18next";
+import { Link } from "wouter";
 import { studioProjectPath } from "@/components/studio/studio-location";
 import { useCostStore } from "@/stores/cost-store";
 import { useOverviewGenerateStore } from "@/stores/overview-generate-store";
@@ -58,7 +59,7 @@ export function OverviewCanvas({ projectName, projectData, readOnly = false }: O
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto p-6 [scrollbar-gutter:stable] @3xl/canvas:p-8">
       {showWelcome ? (
-        <a href={studioProjectPath(projectName)}>{t("studio_stage_script")}</a>
+        <Link href={`~${studioProjectPath(projectName)}`}>{t("studio_stage_script")}</Link>
       ) : (
         <div className="flex w-full max-w-190 shrink-0 flex-col gap-6">
           <div className="flex flex-col gap-3">

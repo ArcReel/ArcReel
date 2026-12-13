@@ -283,6 +283,8 @@ def _resolve_boundaries(
             )
             ordering_valid = False
             continue
+        if ordering_valid and not window[pos:end].strip():
+            reasons.append(f"第 {idx} 集只有空白，请调整 end_anchor，确保每集都包含正文。")
         ends.append(end)
         pos = end
     if reasons:
@@ -337,15 +339,20 @@ class EpisodePlanner:
         if not current:
             return PlanResult([], project.get("split_position"), True, len(entries))
         language = project_source_language(project)
+        window_is_final = len(current.text) <= self.window_chars * 1.2
+        reaches_end = window_is_final and len(remaining) == 1
+        if on_more_to_plan is not None and not reaches_end:
+            await on_more_to_plan()
         drafts, ends = await self._draft_window(
             project,
             current,
-            last_file=len(remaining) == 1,
+            window_is_final=window_is_final,
             context_entries=entries[-_CONTEXT_EPISODES_LIMIT:],
             instructions=(instructions or "").strip() or None,
             planned_count=len(entries),
-            later_units=sum(count_reading_units(doc.text, language) for doc in remaining[1:]) if instructions else 0,
-            on_more_to_plan=on_more_to_plan,
+            later_units=sum(count_reading_units(doc.text, language) for doc in remaining[1:] if doc is not None)
+            if instructions
+            else 0,
         )
         cuts = []
         for draft, end in zip(drafts, ends, strict=True):
@@ -361,7 +368,12 @@ class EpisodePlanner:
                 cut_episodes, self.pm, self.project_name, current.revision, cuts
             )
         except EpisodeSourceError as exc:
+            if exc.code == "whole_source_unavailable":
+                raise
             raise PlanningConflictError("分集进度已被并发修改或原文不可写，请重新读取。") from exc
+        # 等待模型期间可能又追加了文件。尚未预排下一窗时，以锁内提交后的余段为准。
+        if on_more_to_plan is not None and reaches_end and not exhausted:
+            await on_more_to_plan()
         summaries = []
         start = 0
         for number, draft, end in zip(ids, drafts, ends, strict=True):
@@ -379,26 +391,21 @@ class EpisodePlanner:
         project: Mapping[str, Any],
         current: Remainder,
         *,
-        last_file: bool,
+        window_is_final: bool,
         context_entries: list[dict[str, Any]],
         instructions: str | None,
         planned_count: int,
         later_units: int,
-        on_more_to_plan: Callable[[], Awaitable[None]] | None,
     ) -> tuple[list[NarrationEpisodeDraft], list[int]]:
         """取窗口、请求模型并校验，返回本批的集草稿与各集在窗口内的结尾偏移。
 
-        窗口内找不到剧情弧完整的切分点时抛 :class:`NoCutPointError`。``on_more_to_plan`` 的调用时机见 :meth:`plan`。
+        窗口内找不到剧情弧完整的切分点时抛 :class:`NoCutPointError`。
         """
         if self.generator is None:
             raise RuntimeError("TextGenerator 未初始化，请使用 EpisodePlanner.create() 工厂方法")
         content_mode = "drama" if project.get("content_mode") == "drama" else "narration"
         max_episodes = episodes_per_batch(self.generator.planning_output_budget, content_mode)
-        window_is_final = len(current.text) <= self.window_chars * 1.2
         window_text = current.text if window_is_final else current.text[: self.window_chars]
-        window_reaches_end = window_is_final and last_file
-        if on_more_to_plan is not None and not window_reaches_end:
-            await on_more_to_plan()
         draft_model: type[NarrationPlanDraft | DramaPlanDraft] = (
             DramaPlanDraft if content_mode == "drama" else NarrationPlanDraft
         )
@@ -434,8 +441,6 @@ class EpisodePlanner:
         )
         if not drafts:
             raise NoCutPointError(source_file=current.source_file, offset=current.offset)
-        if on_more_to_plan is not None and window_reaches_end and window_text[ends[-1] :].strip():
-            await on_more_to_plan()
         return drafts, ends
 
     async def _request_validated_drafts(

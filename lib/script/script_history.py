@@ -32,6 +32,7 @@ class WritingProgress:
     count: int
     redo: bool = False
     create: bool = False
+    completed_source_digest: str | None = None
 
 
 @dataclass

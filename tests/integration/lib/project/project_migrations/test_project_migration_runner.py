@@ -10,10 +10,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.episode.episode_source_commands import read_remainder
+from lib.episode.episode_sources import whole_source_files
 from lib.i18n import _ as translate_key
 from lib.infra.api_errors import ConflictError
 from lib.project import project_trash
@@ -566,22 +568,32 @@ def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_origina
 
 @pytest.mark.invariant
 @io_property_settings()
-@given(edited=st.booleans(), proof=st.booleans(), tail=st.sampled_from(["终", "🌱", "До свидания"]))
-def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_ranges(edited, proof, tail):
+@given(
+    edited=st.booleans(),
+    proof=st.booleans(),
+    tail=st.sampled_from(["终", "🌱", "До свидания"]),
+    b=st.sampled_from(["source/b.txt", "source/Episode_2.TXT"]),
+    version=st.sampled_from(["live", "snapshot", "unknown"]),
+)
+@example(False, True, "终", "source/Episode_2.TXT", "live")
+@example(True, True, "终", "source/b.txt", "snapshot")
+@example(True, True, "终", "source/b.txt", "unknown")
+def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_ranges(edited, proof, tail, b, version):
     import hashlib
 
     with TemporaryDirectory() as tmp:
-        a, b = "source/a.txt", "source/b.txt"
+        a = "source/a.txt"
         texts = {a: "前半", b: "后" + tail}
         fingerprints = {k: hashlib.sha256(text.encode()).hexdigest() for k, text in texts.items()}
         if not proof:
             fingerprints.pop(a)
+        pm = ProjectManager(Path(tmp))
         root = _write_project(
-            Path(tmp),
+            pm.projects_dir,
             "demo",
             {
                 "schema_version": 22,
-                "whole_source_files": [{"source_file": a, "source_kind": "screenplay"}, {"source_file": b}],
+                "whole_source_files": [{"source_file": rel, "source_kind": "screenplay"} for rel in texts],
                 "source_fingerprints": fingerprints,
                 "episodes": [
                     {
@@ -597,6 +609,12 @@ def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_r
         (root / "source").mkdir()
         for rel, text in texts.items():
             (root / rel).write_text(text)
+        if version == "snapshot":
+            snapshots = root / "source/snapshots"
+            snapshots.mkdir()
+            (snapshots / Path(b).name).write_text(texts[b])
+        if version != "live":
+            (root / b).write_bytes(b"XXX\r\n" + texts[b].encode())
         source = root / "source/episode_1.txt"
         if edited:
             source.write_text("本集手改")
@@ -604,18 +622,33 @@ def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_r
         assert migrate_project_dir(root)
         assert not migrate_project_dir(root)
         project = json.loads((root / "project.json").read_bytes())
-        assert project["split_position"] == {"source_file": b, "offset": 1}
+        first, last = whole_source_files(project)
+        assert first == a
+        left = read_remainder(pm, "demo")
+        if version == "unknown":
+            assert left is None
+            assert not project["source_remaining"]
+        else:
+            assert left
+            assert (left.offset, left.text, left.source_kind) == (1, tail, "screenplay")
+            assert project["split_position"] == {"source_file": last, "offset": 1}
         episode = project["episodes"][0]
         assert "source_range" not in episode
         assert "ledger_status" not in episode
-        if edited or proof:
+        if edited or (proof and version != "unknown"):
             assert episode["source_kind"] == "screenplay"
             assert source.read_text() == ("本集手改" if edited else "半后")
         else:
             assert not source.exists()
         report = visible_migration_report(root)
         assert report
-        kept = {(root / item.backup).read_text() for item in report.adjusted if item.backup}
-        assert "另一份" in kept
+        kept = {(root / item.backup).read_bytes() for item in report.adjusted if item.backup}
+        assert "另一份".encode() in kept
+        if version != "live":
+            assert b"XXX\r\n" + texts[b].encode() in kept
+        if version == "unknown":
+            assert any(
+                item.code == "source_unresolved" and item.episode is None and item.file == b for item in report.adjusted
+            )
         if edited:
-            assert "本集手改" in kept
+            assert "本集手改".encode() in kept

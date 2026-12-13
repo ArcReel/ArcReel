@@ -104,40 +104,38 @@ _THINK_CLOSE = "</think>"
 
 
 class StreamingBodyCounter:
-    """Count answer characters while a leading inline reasoning block arrives in fragments."""
+    """逐片识别正文，让进度计数和消费回调使用同一段文本。"""
 
     def __init__(self) -> None:
         self.state = "prefix"
         self.fragment = ""
-        self.leading_spaces = 0
 
-    def consume(self, text: str) -> tuple[int, bool]:
+    def consume(self, text: str) -> tuple[str, bool]:
         if self.state == "body":
-            return len(text), False
+            return text, False
         value = self.fragment + text
         self.fragment = ""
         if self.state == "prefix":
             trimmed = value.lstrip()
-            self.leading_spaces += len(value) - len(trimmed)
             if len(trimmed) < len(_THINK_OPEN) and _THINK_OPEN.startswith(trimmed):
-                self.fragment = trimmed
-                return 0, False
+                self.fragment = value
+                return "", False
             if not trimmed.startswith(_THINK_OPEN):
                 self.state = "body"
-                return self.leading_spaces + len(trimmed), False
+                return value, False
             self.state = "thinking"
             value = trimmed[len(_THINK_OPEN) :]
         if self.state == "thinking":
             end = value.find(_THINK_CLOSE)
             if end < 0:
                 self.fragment = value[-(len(_THINK_CLOSE) - 1) :]
-                return 0, True
+                return "", True
             value = value[end + len(_THINK_CLOSE) :]
             self.state = "after"
         body = value.lstrip()
         if body:
             self.state = "body"
-        return len(body), not body
+        return body, not body
 
 
 def strip_leading_think_block(text: str) -> str:

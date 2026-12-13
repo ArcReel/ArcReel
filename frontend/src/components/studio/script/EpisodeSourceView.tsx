@@ -14,8 +14,11 @@ import type { EpisodeSource, SourceKind, WholeSource } from "@/types/projects/ep
 import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
+import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 import { useStudio, useStudioProject } from "../studio-context";
 import { identity, textFor, type Kind, type Shot } from "./content";
+
+const AGENT_PASSAGE_LIMIT = 500;
 
 interface SourceProps {
   episode: number;
@@ -78,6 +81,8 @@ export function EpisodeSourceView(props: SourceProps) {
   const [busy, setBusy] = useState(false);
   const { message, setMessage, stale, finish } = useSourceFeedback(project);
   const textChanged = !!base && text !== base.text;
+  const conflictingText = latest && textChanged && latest.text !== base?.text && latest.text !== text;
+  const longPassage = episodeSourceCharCount(selection) > AGENT_PASSAGE_LIMIT;
   const kindChanged = !!base && sourceKind !== base.source_kind;
   const editingText = textChanged || !!patch;
   const dirty = editingText || kindChanged;
@@ -108,8 +113,9 @@ export function EpisodeSourceView(props: SourceProps) {
     };
   }, [project, episode, setMessage]);
 
-  async function save() {
-    if (!base || busy || stale || latest || !dirty) return false;
+  // 只有核对区的替换操作可以提交最新修订。普通保存和离开拦截仍使用原基线。
+  async function save(reviewed?: EpisodeSource) {
+    if (!base || busy || stale || latest !== reviewed || !dirty) return false;
     if (!text.trim()) {
       setMessage(t("episode_workspace_source_blank"));
       return false;
@@ -118,7 +124,7 @@ export function EpisodeSourceView(props: SourceProps) {
     setBusy(true);
     try {
       const saved = await episodesApi.updateEpisodeSource(project, episode, {
-        revision: base.revision,
+        revision: (reviewed ?? base).revision,
         source_kind: kindChanged ? sourceKind : undefined,
         text: textChanged ? text : undefined,
         replacements: patch ? [patch] : undefined,
@@ -187,20 +193,27 @@ export function EpisodeSourceView(props: SourceProps) {
             {t("source_review")} · {t(latest.source_kind === "novel" ? "source_kind_novel" : "source_kind_screenplay")}
             <Textarea readOnly value={latest.text} />
           </label>
+          {conflictingText && <p className="text-sm">{t("source_reconcile")}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setBase(latest);
-                if (!textChanged) setText(latest.text);
-                if (!kindChanged) setKind(latest.source_kind);
-                select("");
-                setLatest(undefined);
-                setMessage("");
-              }}
-            >
-              {t("source_adopt")}
-            </Button>
+            {conflictingText ? (
+              <Button variant="destructive" disabled={!text.trim()} onClick={() => void save(latest)}>
+                {t("source_overwrite")}{storyPrice}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setBase(latest);
+                  if (!textChanged) setText(latest.text);
+                  if (!kindChanged) setKind(latest.source_kind);
+                  select("");
+                  setLatest(undefined);
+                  setMessage("");
+                }}
+              >
+                {t("source_adopt")}
+              </Button>
+            )}
             <Button
               variant="ghost"
               onClick={() => {
@@ -301,7 +314,7 @@ export function EpisodeSourceView(props: SourceProps) {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={dirty || !selection.trim()}
+                    disabled={dirty || !selection.trim() || longPassage}
                     onClick={() => askAgent(selection)}
                   >
                     {t("script_agent")}
@@ -314,6 +327,11 @@ export function EpisodeSourceView(props: SourceProps) {
                   >
                     {t("source_replace")}
                   </Button>
+                  {longPassage && (
+                    <p role="status" className="basis-full text-sm text-muted-foreground">
+                      {t("source_agent_limit", { limit: AGENT_PASSAGE_LIMIT })}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -327,7 +345,7 @@ export function EpisodeSourceView(props: SourceProps) {
                     <article key={id} className="space-y-1 border-b pb-3 text-sm wrap-anywhere">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong>{id}</strong>
-                        {start < 0 ? (
+                        {start < 0 || text.indexOf(excerpt, start + 1) !== -1 ? (
                           <span className="text-muted-foreground">{t("source_unlinked")}</span>
                         ) : (
                           <Button size="sm" variant="ghost" onClick={() => locate(excerpt, start)}>

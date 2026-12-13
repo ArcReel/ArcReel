@@ -286,7 +286,12 @@ Episode planning and script writing show the current phase and elapsed time. Aft
 
 In Studio’s Script view, save the episode source and select **Generate script**. You only need a text model. Each complete shot appears in the script with its visual prompts.
 
+If another window also changed the text, compare your draft with the latest version in **Episode source**. Copy anything you want to keep into the draft before replacing the latest text. Only the draft will remain. If you changed just the source type, you can keep the latest text.
+
+**Compare** shows **Not linked yet** when a passage is missing or occurs more than once. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
+
 - After an interruption, select **Continue writing**. ArcReel discards partial shots and fills gaps from the last completed shot. If the episode source has changed, writing pauses so you can check the source against the script.
+- After writing finishes, append source text and select **Continue writing** to add the new passage. Deleted shots stay deleted. For existing shots, ArcReel fills only blank visual prompts when the excerpt matches the source. You can undo this new run separately.
 - To replace the whole episode, select **Redo script** and confirm **Replace script**. When the first new shot is ready, the old shots and their media move to the trash.
 - **Undo generation** also undoes any continuations. Edits to other shots stay in place. If someone has since edited the same shot, Studio reports a conflict.
 

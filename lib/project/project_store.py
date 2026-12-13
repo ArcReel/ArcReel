@@ -83,6 +83,10 @@ class EmptySourceError(ValueError):
     """source 目录为空，无法生成概述；与「无可用文本供应商」等配置错误区分，避免路由层误判用户操作。"""
 
 
+class OverviewInputsChangedError(RuntimeError):
+    """首次生成故事设定期间，模型所用的项目输入已改变。"""
+
+
 class ProjectOverview(BaseModel):
     """项目概述数据模型，用于 Gemini Structured Outputs"""
 
@@ -1061,26 +1065,29 @@ class ProjectStore(AgentProfileSync):
         return "\n\n".join(contents)
 
     async def generate_overview(self, project_name: str, *, initial: bool = False) -> dict:
-        """
-        使用 Gemini API 异步生成项目概述
+        """生成故事设定，返回提交时实际保存的设定。
 
-        Args:
-            project_name: 项目名称
-
-        Returns:
-            生成的 overview 字典，包含 synopsis, genre, theme, world_setting, generated_at
+        首次导入时优先保留已有设定。若尚无设定且模型输入已变化，
+        抛出 OverviewInputsChangedError，不写入过期设定或推断语言。
         """
         from lib.backends.providers import CallPurpose
         from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
         from lib.backends.text_generator import TextGenerator
         from lib.prompts.prompt_builders_script import build_overview_prompt
 
+        def inputs(project: dict):
+            return (
+                self._read_source_files(project_name, project),
+                project_overview_source_kind(project),
+                project_source_language(project),
+            )
+
         def snapshot():
             with self.locked_source_mutation(project_name):
-                project = self.load_project(project_name)
-                return project, self._read_source_files(project_name, project)
+                return inputs(self.load_project(project_name))
 
-        project_data, source_content = await asyncio.to_thread(snapshot)
+        baseline = await asyncio.to_thread(snapshot)
+        source_content, source_kind, target_language = baseline
         if not source_content:
             raise EmptySourceError("source 目录为空，无法生成概述")
 
@@ -1088,8 +1095,6 @@ class ProjectStore(AgentProfileSync):
             TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
         )
 
-        source_kind = project_overview_source_kind(project_data)
-        target_language = project_source_language(project_data)
         prompt = build_overview_prompt(source_content, source_kind=source_kind, target_language=target_language)
 
         result = await generator.generate(
@@ -1106,18 +1111,19 @@ class ProjectStore(AgentProfileSync):
         overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
         def _mutate(project: dict) -> None:
-            if initial and project.get("overview"):
-                return
+            if initial:
+                if project.get("overview"):
+                    return
+                if inputs(project) != baseline:
+                    raise OverviewInputsChangedError
             project["overview"] = overview_dict
             if target_language is None and project_source_language(project) is None:
                 project["source_language"] = overview_dict["language"]
 
         from lib.infra.async_thread import run_noninterruptible_sync
 
-        await run_noninterruptible_sync(self.update_project, project_name, _mutate)
-
-        logger.info("项目概述已生成并保存")
-        return overview_dict
+        saved = await run_noninterruptible_sync(self.update_project, project_name, _mutate)
+        return saved["overview"]
 
 
 def _default_project_manager_factory(data_root: Path) -> ProjectManager:

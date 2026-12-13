@@ -32,10 +32,16 @@ from lib.script.source_loader import (
 )
 from lib.speech.narration_config import POST_PRODUCTION, NarrationConfigError, NarrationDelivery
 from server.services.project.narration_settings import NarrationSettingsInput, new_project_narration_fields
-from server.services.project.source_import import SourceUploadRole, generate_initial_overview, import_source
+from server.services.project.source_import import (
+    SourceUploadRole,
+    generate_initial_overview,
+    import_source,
+    validate_source_filename,
+)
 from server.services.runtime import (
     CallerContext,
     NoArguments,
+    PositiveEpisode,
     ProjectScope,
     Services,
     ToolOutcome,
@@ -123,11 +129,11 @@ class UploadSourceRequest(BaseModel):
 
 class GetEpisodeSourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    episode_id: int = Field(gt=0)
+    episode_id: PositiveEpisode
 
 
 class EditSourceTextRequest(SourceEdit):
-    episode_id: int = Field(gt=0)
+    episode_id: PositiveEpisode
 
 
 def _zh(key: str, **kwargs: Any) -> str:
@@ -243,6 +249,7 @@ async def upload_source(
     def _import():
         if Path(value.filename).suffix.lower() not in {".txt", ".md"}:
             raise UnsupportedFormatError(ext=Path(value.filename).suffix)
+        validate_source_filename(value.filename, value.role)
         with _temporary_source() as path:
             return import_source(
                 services.projects,

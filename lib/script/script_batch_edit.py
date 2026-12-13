@@ -504,6 +504,7 @@ class ScriptBatchEditor:
                             "revision": before_revision + 1,
                             "source_revision": writing.source_revision,
                             "position": writing.position,
+                            "completed_source_digest": writing.completed_source_digest,
                             "written_ids": [*writing.written_ids, *change.changed_ids[-writing.count :]],
                         }
                     if entry := find_episode(project, episode_number):

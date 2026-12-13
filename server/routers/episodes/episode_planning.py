@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.project.project_manager import get_project_manager
+from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
 from server.http.auth import CurrentUser
 from server.http.i18n import Translator
 from server.services.episodes.planning import (
@@ -64,6 +65,10 @@ async def submit_script_writing(project_name: str, req: WriteScriptRequest | Con
     if problem := outcome.problem:
         if problem.code == "generation_active_task_conflict":
             raise ConflictError(problem.code).with_diagnostic(problem.params or {})
+        if problem.code == MIGRATION_FAILURE_CODE:
+            raise UnprocessableError(problem.code, name=project_name, reason=problem.detail).with_diagnostic(
+                problem.detail
+            )
         raise UnprocessableError(problem.code).with_diagnostic(problem.detail)
     return {"batch": json_value(outcome.value)}
 

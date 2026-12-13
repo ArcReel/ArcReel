@@ -134,9 +134,11 @@ async def preview_source(name: str, file: UploadFile, _t: Translator):
 
 
 @router.get("/projects/{name}/whole-source")
-async def whole_source(name: str):
+async def whole_source(name: str, _t: Translator):
     try:
         return await asyncio.to_thread(read_remainder, get_project_manager(), name)
+    except EpisodeSourceError as exc:
+        raise episode_source_http_error(exc, _t) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
 

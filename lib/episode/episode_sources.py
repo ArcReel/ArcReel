@@ -107,19 +107,28 @@ def discover_sources(project_dir: Path, project: Mapping[str, Any]) -> list[Sour
     return docs
 
 
-def remaining_sources(project: Mapping[str, Any], docs: list[SourceDoc]) -> list[SourceDoc]:
-    """只返回可续切的部分。找不到上次的文件时不能静默从头开始。"""
+def remaining_sources(project: Mapping[str, Any], docs: list[SourceDoc]) -> list[SourceDoc | None]:
+    """从游标起跳过空白，遇到读不到的文件以 None 标记中断，不能据此认定已切完。"""
     if project.get("content_mode") == "ad":
         return []
     cursor = project.get("split_position")
-    if cursor:
-        for index, doc in enumerate(docs):
-            if doc.rel_path == cursor["source_file"]:
-                docs = [SourceDoc(doc.rel_path, doc.text[cursor["offset"] :]), *docs[index + 1 :]]
-                break
-        else:
-            return []
-    return [doc for doc in docs if doc.text.strip()]
+    texts = {doc.rel_path: doc.text for doc in docs}
+    if cursor and cursor["source_file"] not in texts:
+        return [None]
+    remaining: list[SourceDoc | None] = []
+    for rel in whole_source_files(project):
+        if cursor and cursor["source_file"] != rel:
+            continue
+        text = texts.get(rel)
+        if text is None:
+            remaining.append(None)
+            break
+        if cursor:
+            text = text[cursor["offset"] :]
+            cursor = None
+        if text.strip():
+            remaining.append(SourceDoc(rel, text))
+    return remaining
 
 
 def source_planning_inputs(project: Mapping[str, Any]) -> str:

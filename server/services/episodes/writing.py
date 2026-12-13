@@ -51,6 +51,10 @@ def _refused(code: str) -> ToolOutcome[Any]:
     return ToolOutcome(problem=ToolProblem(code, _(code), action=GenerationAction.FIX_INPUT))
 
 
+def _source_problem(exc: EpisodeSourceError) -> ToolOutcome[Any]:
+    return _refused("episode_manage_episode_not_found" if exc.code == "episode_not_found" else exc.code)
+
+
 async def write_script[T: WriteScriptRequest](
     request: ToolRequest[T], scope: ProjectScope, caller: CallerContext, services: Services
 ) -> ToolOutcome[Any]:
@@ -60,7 +64,7 @@ async def write_script[T: WriteScriptRequest](
     try:
         source = await asyncio.to_thread(read_episode_source, services.projects, scope.project_name, value.episode_id)
     except EpisodeSourceError as exc:
-        return _refused("episode_manage_episode_not_found" if exc.code == "episode_not_found" else exc.code)
+        return _source_problem(exc)
     if not source.text.strip():
         return _refused("episode_source_empty")
     return await submit_text_task(
@@ -87,6 +91,7 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
         writer = await asyncio.to_thread(
             ScriptWriter, services.projects, scope.project_name, source, task["task_id"], payload.get("base_revision")
         )
+        generator = None
         if writer.gaps:
             if writer.kind == "video_units":
                 lookup = reference_request_facts_lookup(writer.project, services.capabilities)
@@ -101,20 +106,26 @@ async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: S
             generator = await TextGenerator.create(
                 TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
             )
-            # 能力查询和模型初始化期间仍可改原文。发起付费请求前复核，流式写入时仍在锁内校验。
-            current = await asyncio.to_thread(
-                read_episode_source, services.projects, scope.project_name, source.episode_id
-            )
-            if current.revision != source.revision:
-                return _refused("writing_source_changed")
-            await generator.generate(
-                TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),
-                project_name=scope.project_name,
-                require_complete=True,
-            )
+        # 读稿、查能力和初始化模型期间都能改原文。即使没有缺口，也要复核本次检查的版本。
+        current = await asyncio.to_thread(read_episode_source, services.projects, scope.project_name, source.episode_id)
+        if current.revision != source.revision:
+            return _refused("writing_source_changed")
+        if generator is not None:
+            try:
+                await generator.generate(
+                    TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),
+                    project_name=scope.project_name,
+                    require_complete=True,
+                )
+            except TextWaitTimeout:
+                # 终止事件迟到不影响已提交的整稿。只有解析完成而未落盘时仍须报告超时。
+                if not writer.committed_all or writer.buffer.strip():
+                    raise
             if writer.buffer.strip() or writer.gaps:
                 return _refused("writing_invalid")
         return ToolOutcome(value={"written_ids": writer.ids, "generation_id": writer.generation})
+    except EpisodeSourceError as exc:
+        return _source_problem(exc)
     except WritingStopped as exc:
         return _refused(str(exc))
     except TextWaitTimeout as exc:

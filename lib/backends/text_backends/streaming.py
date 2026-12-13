@@ -268,36 +268,47 @@ class _Execution:
         self.received = False
         counter = StreamingBodyCounter()
         self.report(TextProgress("waiting", self.model, self.characters, attempt=attempt))
-        idle_deadline = self.clock.monotonic() + self.limits.idle
-        async with asyncio.timeout(self.limits.idle) as watchdog, aclosing(self.driver(wire)) as events:
-            async for event in events:
+        now = self.clock.monotonic()
+        idle_deadline = now + self.limits.idle
+        async with aclosing(self.driver(wire)) as events:
+            while True:
+                deadline = min(self.deadline, idle_deadline)
+                if now >= self.deadline:
+                    raise TextWaitTimeout()
+                async with asyncio.timeout(deadline - now):
+                    event = await anext(events, None)
+                if event is None:
+                    raise RuntimeError("Text stream closed without a terminal event")
                 self.received = True
                 now = self.clock.monotonic()
                 if isinstance(event, TextGenerationResult):
                     result = self.complete(event)
-                    if now >= min(self.deadline, idle_deadline):
+                    if now >= deadline:
                         raise TextWaitTimeout()
                     return result
-                if now >= min(self.deadline, idle_deadline):
+                if now >= deadline:
                     raise TextWaitTimeout()
                 if not event.text:
                     continue
                 self.last_delta = now
-                idle_deadline = now + self.limits.idle
-                watchdog.reschedule(asyncio.get_running_loop().time() + self.limits.idle)
-                count, thinking = (0, True) if event.thinking else counter.consume(event.text)
-                if count:
+                body, thinking = ("", True) if event.thinking else counter.consume(event.text)
+                if body:
                     if self.first_text is None:
                         self.first_text = now
                     if self.request.on_body:
-                        # 计数器剔除原生推理与跨片段的前导 <think> 块。只交付正文，等待本批提交后再取下一片。
-                        await self.request.on_body(event.text[-count:])
-                    self.characters += count
+                        try:
+                            await self.request.on_body(body)
+                        except TimeoutError as exc:
+                            # 本地写入失败不能按供应商终态迟到处理。
+                            raise RuntimeError("Local text body processing timed out") from exc
+                        # 本地提交结算后再开始空闲等待，整次生成的截止时间不顺延。
+                        now = self.clock.monotonic()
+                    self.characters += len(body)
                     if self.task:
-                        self.task.characters += count
-                if count or thinking:
+                        self.task.characters += len(body)
+                if body or thinking:
                     self.report(TextProgress("receiving", self.model, self.characters, thinking, attempt))
-        raise RuntimeError("Text stream closed without a terminal event")
+                idle_deadline = now + self.limits.idle
 
     async def once(self, wire: TextGenerationRequest) -> TextGenerationResult:
         for attempt in range(1, 4):
