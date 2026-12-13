@@ -246,3 +246,99 @@ test("定格失焦触发保存，读回失败时取消在途的阶段切换，�
   expect(latest.revision).toBe(created.revision + 1);
   expect(latest.clips[0].hold).toBe(0.5);
 });
+
+// 4 秒单声道 PCM，缩到每秒 12px 时音乐块占 48px，修剪到最短 1 秒后只占 12px。
+function musicFile() {
+  const rate = 16000;
+  const buffer = Buffer.alloc(44 + rate * 4 * 2);
+  buffer.write("RIFF");
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(rate, 24);
+  buffer.writeUInt32LE(rate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(buffer.length - 44, 40);
+  for (let i = 0; i < rate * 4; i++) buffer.writeInt16LE(4000 * Math.sin(2 * Math.PI * 440 * i / rate), 44 + i * 2);
+  return { name: "tone.wav", mimeType: "audio/wav", buffer };
+}
+
+test("上传时切到资产，点击通知返回窄栏并打开音乐库一次", async ({ page, request }) => {
+  const name = "live-edit-music-return";
+  const { project, created } = await seed(request, name);
+  await page.setViewportSize({ width: 630, height: 900 });
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  const bin = page.getByTestId("studio-bin");
+  const music = bin.getByRole("button", { name: "音乐" });
+  const assets = page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" });
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${project}/upload/bgm`, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await music.click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传 BGM" }).click();
+  await (await chooser).setFiles(musicFile());
+  await page.keyboard.press("Escape");
+  await assets.click();
+  await expect(bin).toHaveCount(0);
+  release.resolve();
+  await page.getByRole("button", { name: "音乐", exact: true }).click();
+  await expect(page.getByRole("button", { name: /把 tone 放到播放头处/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await assets.click();
+  await expect(bin).toHaveCount(0);
+  await page.goBack();
+  await expect(music).toHaveAttribute("aria-expanded", "false");
+});
+
+for (const kind of ["video", "bgm"] as const) {
+  test(`${kind} 入点拖到手柄消失后仍可在块外取消和松手`, async ({ page, request }) => {
+    const name = `live-edit-trim-${kind}`;
+    const { project, created, timeline } = await seed(request, name);
+    if (kind === "bgm") {
+      const upload = await request.post(`${project}/upload/bgm`, { multipart: { file: musicFile() } });
+      expect(upload.ok(), await upload.text()).toBe(true);
+      const { bgm } = await upload.json() as { bgm: { id: string } };
+      await post(request, `${timeline}/edit`, {
+        base_revision: created.revision, summary: "延长画面并插入音乐",
+        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0 }],
+      });
+    }
+    await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+    const block = page.locator(kind === "video" ? '[data-clip-id="c1"]' : '[data-bgm-id]');
+    const ready = page.locator('[data-studio-mount="export"] button');
+    await expect(ready).toBeEnabled();
+    const zoomOut = page.getByRole("button", { name: "缩小", exact: true });
+    // 48px 占时减去片段间隙后按钮宽 46px。
+    for (let i = 0; i < 4 && (await block.boundingBox())!.width > 46; i++) await zoomOut.click();
+    const box = (await block.boundingBox())!;
+    expect(box.width).toBe(46);
+    let writes = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && new URL(req.url()).pathname === `${timeline}/edit`) writes++;
+    });
+    for (const cancel of [true, false]) {
+      await page.mouse.move(box.x + 4, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 40, box.y - 8);
+      await expect(block).toHaveCSS("width", "12px");
+      await expect(ready).toBeDisabled();
+      if (cancel) await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await expect(ready).toBeEnabled();
+      expect(writes).toBe(cancel ? 0 : 1);
+      await expect(block).toHaveCSS("width", cancel ? "46px" : "12px");
+    }
+    const latest = await (await request.get(timeline)).json() as {
+      clips: { trim: { source_in: number } }[]; bgm: { source_in: number }[];
+    };
+    if (kind === "video") expect(latest.clips[0].trim.source_in).toBe(0.75);
+    else expect(latest.bgm[0].source_in).toBe(3);
+  });
+}

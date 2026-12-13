@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Music, Plus, Upload } from "lucide-react";
 import { useLocation } from "wouter";
+import { useHistoryState } from "wouter/use-browser-location";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
@@ -102,13 +103,22 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
   const session = useEditSession();
   const { location } = useStudio();
   const [, navigate] = useLocation();
+  const musicTarget = useHistoryState<{ openMusicAt?: string } | null>()?.openMusicAt;
+  const href = buildStudioPath(location);
+  const returning = musicTarget === href;
   const [tracks, setTracks] = useState<ProjectBgm[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  // 离开拦截放行后，由目标地址的音乐库消费这一次请求。后退、刷新不会再次打开。
+  if (returning && open !== narrow) setOpen(narrow);
   useEffect(() => {
+    if (returning) navigate(href, { replace: true });
+  }, [href, returning, navigate]);
+  useEffect(() => {
+    if (returning) return;
     const controller = new AbortController();
     API.listProjectBgm(session.project, { signal: controller.signal }).then(
       (result) => setTracks(result.bgm),
@@ -117,7 +127,7 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
       },
     );
     return () => controller.abort();
-  }, [session.project, reload]);
+  }, [session.project, reload, returning]);
   const duration = session.view?.readout.duration ?? 0;
   const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput || duration <= 0;
   const place = (track: ProjectBgm) => {
@@ -134,8 +144,8 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
           action: {
             label: t("edit_bin_music"),
             onClick: () => {
-              setOpen(true);
-              navigate(buildStudioPath({ ...location, session: null, approvalId: null }));
+              const target = buildStudioPath({ ...location, session: null, approvalId: null });
+              navigate(target, { state: { openMusicAt: target } });
             },
           },
         });

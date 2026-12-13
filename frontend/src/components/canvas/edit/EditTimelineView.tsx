@@ -195,8 +195,12 @@ export function EditTimelineView({
   const [previewMedia, setPreviewMedia] = useState<{ timelineId: string; value: EditTimelinePreviewMedia } | null>(
     null,
   );
+  const media = previewMedia?.timelineId === selectedId && previewMedia.value.revision === readout?.value?.revision
+    ? previewMedia.value
+    : null;
+  const keepPreview = readout?.error !== undefined && media !== null;
   useEffect(() => {
-    if (!selectedId || readout?.key !== readoutKey || !readout.value || readout.error !== undefined) return;
+    if (!selectedId || readout?.key !== readoutKey || !readout.value || keepPreview) return;
     const controller = new AbortController();
     API.getEditTimelinePreviewMedia(projectName, selectedId, { signal: controller.signal, revision: readout.value.revision })
       .then((value) => {
@@ -204,7 +208,7 @@ export function EditTimelineView({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [projectName, readout, readoutKey, selectedId]);
+  }, [keepPreview, projectName, readout, readoutKey, selectedId]);
 
   if (list && "error" in list && !timelines) {
     return <LoadFailed message={list.error} onRetry={reload} />;
@@ -273,7 +277,7 @@ export function EditTimelineView({
             key={selected.id}
             projectName={projectName}
             readout={current.value}
-            media={previewMedia?.timelineId === selected.id && previewMedia.value.revision === current.value.revision ? previewMedia.value : null}
+            media={media}
             script={script}
             aspect={aspect}
             ttsNarration={ttsNarration}

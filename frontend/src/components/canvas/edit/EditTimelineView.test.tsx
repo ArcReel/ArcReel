@@ -375,7 +375,7 @@ describe("EditTimelineView", () => {
     expect(screen.getByRole("heading", { name: "问题（0）" })).toBeInTheDocument();
   });
 
-  it("keeps the last preview when a refresh fails", async () => {
+  it.each(["pending", "loaded"])("keeps the %s preview when a refresh fails", async (state) => {
     vi.spyOn(API, "listEditTimelines").mockResolvedValue({
       timelines: [summary("tl-00000002", "初剪", "2026-09-30T10:00:00Z", 3)],
     });
@@ -389,17 +389,19 @@ describe("EditTimelineView", () => {
       },
     };
     const preview = vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue(media);
+    const first = createDeferred<EditTimelinePreviewMedia>();
+    if (state === "pending") preview.mockReturnValueOnce(first.promise);
     renderView();
-    expect(await screen.findByTestId("edit-player-subtitle")).toHaveTextContent("原来的字幕");
+    await screen.findByTestId(state === "pending" ? "edit-clip-c3" : "edit-player-subtitle");
+    if (state === "loaded") preview.mockResolvedValue({ ...media, revision: 4 });
 
-    preview.mockResolvedValue({ ...media, revision: 4 });
     read.mockRejectedValue(new Error("probe failed"));
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 1 } }));
 
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    await act(async () => {});
+    await act(async () => first.resolve(media));
     expect(screen.getByTestId("edit-clip-c3")).toBeInTheDocument();
-    expect(screen.getByTestId("edit-player-subtitle")).toHaveTextContent("原来的字幕");
+    expect(await screen.findByTestId("edit-player-subtitle")).toHaveTextContent("原来的字幕");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
