@@ -39,12 +39,16 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const media: "image" | "video" = view.preview === "video" && hasVideo ? "video" : shot?.image ? "image" : hasVideo ? "video" : "image";
   const unselected = media === "video" && !shot?.video;
   const [zoom, setZoom] = useState<View>(FIT);
-  const [compare, setCompare] = useState<Compare>("off");
+  const [chosen, setCompare] = useState<Compare>("off");
   const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : "videos", shot && !unselected ? shot.id : null);
   const versions = unselected ? videoHistory : mediaVersions;
   const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
   const versionKey = `${shot?.id}:${media}`;
   const ordered = versions ?? [];
+  // 视频只提供单个与并排；从图片的「滑动」切到视频时按并排处理，切回图片恢复滑动。不足两版时只看单个。
+  const modes: Compare[] = media === "video" ? ["off", "side"] : ["off", "side", "slide"];
+  const canCompare = ordered.length > 1;
+  const compare: Compare = !canCompare ? "off" : modes.includes(chosen) ? chosen : "side";
   const current = ordered.find((v) => v.is_current) ?? ordered[0];
   const a = picks.key === versionKey && picks.a !== null ? picks.a : (current?.version ?? null);
   const b = picks.key === versionKey && picks.b !== null ? picks.b : (ordered.find((v) => v.version !== a)?.version ?? null);
@@ -74,7 +78,6 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
   const liveUrl = livePath ? API.getFileUrl(location.project, livePath, fingerprint(livePath)) : null;
   const urlA = compare === "off" ? (liveUrl ?? (unselected ? fileUrl(ordered[0]) : null)) : fileUrl(ordered.find((v) => v.version === a));
   const urlB = fileUrl(ordered.find((v) => v.version === b));
-  const canCompare = ordered.length > 1;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -109,7 +112,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
               </ButtonGroup>
             )}
             <ButtonGroup aria-label={t("shots_viewer_compare")}>
-              {(["off", "side", "slide"] as const).map((mode) => (
+              {modes.map((mode) => (
                 <Button key={mode} size="sm" variant={compare === mode ? "secondary" : "ghost"} aria-pressed={compare === mode}
                   disabled={mode !== "off" && !canCompare} onClick={() => setCompare(mode)}>
                   {t(`shots_viewer_compare_${mode}`)}

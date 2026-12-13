@@ -56,7 +56,13 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
   const { location } = useStudio();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const grids = reviewableGrids(useEpisodeGrids(), shot, fingerprint);
-  const [open, setOpen] = useState<GridGeneration | null>(null);
+  // 打开时连同图片地址一起锁定：对话框里看到的就是确认后要切的那一版。
+  const [opened, setOpened] = useState<{ grid: GridGeneration; src: string | null } | null>(null);
+  const open = opened?.grid ?? null;
+  const setOpen = (grid: GridGeneration | null) => setOpened(grid && {
+    grid,
+    src: grid.grid_image_path ? API.getFileUrl(location.project, grid.grid_image_path, fingerprint(grid.grid_image_path) ?? grid.created_at) : null,
+  });
   const [busy, setBusy] = useState(false);
   if (!grids.length && !open) return null;
   const split = async (grid: GridGeneration) => {
@@ -101,10 +107,8 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
             <DialogHeader><DialogTitle>{t("shots_grid_review")}</DialogTitle></DialogHeader>
             <DialogBody>
               <div className="space-y-3">
-              {open.grid_image_path && (
-                <img className="max-h-[50dvh] w-full rounded-lg bg-muted object-contain"
-                  src={API.getFileUrl(location.project, open.grid_image_path, fingerprint(open.grid_image_path) ?? open.created_at)}
-                  alt={t("shots_grid_pending")} />
+              {opened?.src && (
+                <img className="max-h-[50dvh] w-full rounded-lg bg-muted object-contain" src={opened.src} alt={t("shots_grid_pending")} />
               )}
               <p>{t("shots_grid_split_scope", { count: members.length })}</p>
               <ul className="flex flex-wrap gap-1.5">
