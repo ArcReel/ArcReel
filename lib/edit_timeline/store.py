@@ -55,6 +55,11 @@ def episode_timeline_dir_index(project_dir: Path) -> dict[int, list[Path]]:
     return by_episode
 
 
+def timeline_ids_in(directory: Path) -> list[str]:
+    """按正式文档名列出本集时间线 ID，不计迁移备份。"""
+    return sorted(path.stem for path in directory.glob("*.json") if is_timeline_id(path.stem))
+
+
 def _parse_document(path: Path, read_bytes: Callable[[Path], bytes] = Path.read_bytes) -> EditTimelineDocument:
     try:
         document = EditTimelineDocument.model_validate(json.loads(read_bytes(path).decode("utf-8")))
@@ -116,7 +121,7 @@ class EditTimelineStore:
         return documents
 
     def timeline_ids(self, episode: int) -> list[str]:
-        return sorted(path.stem for path in self._episode_dir(episode).glob("*.json") if is_timeline_id(path.stem))
+        return timeline_ids_in(self._episode_dir(episode))
 
     def has_documents(self, episode: int) -> bool:
         """该集目录下有没有剪辑时间线文件；只看文件名，不解析内容，供只要计数口径的广度视图使用。"""
@@ -276,4 +281,5 @@ __all__ = [
     "episode_timeline_dir_index",
     "episode_timeline_dirs",
     "read_timeline_document",
+    "timeline_ids_in",
 ]
