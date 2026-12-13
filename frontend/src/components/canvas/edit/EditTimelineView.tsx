@@ -21,7 +21,6 @@ import type { PreviewAspect } from "@/utils/preview-aspect";
 
 import { ClipInspector } from "./EditTimelineDetails";
 import { ISSUE_LIST_HEADING_ID, IssueList } from "@/components/studio/edit/EditIssues";
-import { ClipVolume } from "./ClipVolume";
 import { EditTimelineMenu } from "@/components/studio/edit/EditTimelineMenu";
 import { EditTimelinePlayer } from "./EditTimelinePlayer";
 import { EditTimelineTracks } from "./EditTimelineTracks";
@@ -391,7 +390,6 @@ function TimelinePreview({
             thumbnail={selectedClip ? thumbnails.get(selectedClip.unit_id) : undefined}
             positions={positions}
           />
-          <ClipVolume project={projectName} readout={readout} selected={selectedClip} />
         </section>
         <div className="shrink-0 border-t border-border pt-4">
           <IssueList issues={readout.issues} clipIds={clipIds} unitLabel={(unit) => positions.get(unit) ?? null} onSelectClip={setSelectedClipId} />

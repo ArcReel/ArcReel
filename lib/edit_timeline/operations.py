@@ -232,6 +232,8 @@ class _Batch:
         self.sources = sources
         self.targets: set[str] = set()
         self.last_operation: dict[str, int] = {}
+        # 纯改字计入修订，但不参与 last_operation 驱动的转场时间窗校验。
+        self.changed_subtitle_clips: set[str] = set()
 
     def _position(self, index: int, clip_id: str, *, field: str = "clip") -> int:
         if field == "clip":
@@ -413,7 +415,8 @@ class _Batch:
             )
         text = None if operation.text is None else operation.text.strip()
         if text is None or text == operation.source:
-            self.subtitles.pop((clip.id, at), None)
+            if self.subtitles.pop((clip.id, at), None) is not None:
+                self.changed_subtitle_clips.add(clip.id)
             return
         if not text or len(text) > SUBTITLE_TEXT_MAX_LENGTH:
             raise _invalid(
@@ -423,7 +426,10 @@ class _Batch:
                 field="text",
                 allowed=f"1–{SUBTITLE_TEXT_MAX_LENGTH} 字，或 null 撤销",
             )
-        self.subtitles[(clip.id, at)] = SubtitleOverride(clip=clip.id, index=at, source=operation.source, text=text)
+        override = SubtitleOverride(clip=clip.id, index=at, source=operation.source, text=text)
+        if self.subtitles.get((clip.id, at)) != override:
+            self.subtitles[(clip.id, at)] = override
+            self.changed_subtitle_clips.add(clip.id)
 
     def _inherit_split_subtitles(self, position: int) -> None:
         """分割出的后半段（同一镜头、紧接前段、入点等于前段出点）沿用前段的改字。"""
@@ -708,7 +714,7 @@ def apply_operations(
         next_clip_number=batch.next_clip_number,
         next_bgm_number=batch.next_bgm_number,
         targets=frozenset(batch.targets),
-        changed=frozenset(batch.last_operation),
+        changed=frozenset(batch.last_operation) | batch.changed_subtitle_clips,
         deleted=frozenset(deleted),
     )
 
@@ -718,6 +724,8 @@ def restore_changes(before: EditTimelineContent, after: EditTimelineContent) -> 
     old = {clip.id: clip for clip in (*before.clips, *before.bgm)}
     new = {clip.id: clip for clip in (*after.clips, *after.bgm)}
     changed = {key for key, clip in new.items() if old.get(key) != clip}
+    subtitle_changes = set(before.subtitle_overrides) ^ set(after.subtitle_overrides)
+    changed.update(item.clip for item in subtitle_changes if item.clip in new)
     previous = (clip.id for clip in before.clips if clip.id in new)
     current = (clip.id for clip in after.clips if clip.id in old)
     for left, right in zip(previous, current, strict=True):

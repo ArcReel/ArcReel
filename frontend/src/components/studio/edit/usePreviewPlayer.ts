@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
-import { audioPreload, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
+import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
 
 /**
- * 剪辑预览的播放器：原生 <video> 槽池按「资源 + 不可变内容版本」复用，最多保留 POOL_LIMIT 个，按最近使用淘汰。
- *
- * - 只播服务端排好的时间安排（整数微秒换算成秒），不在客户端推算切点。
- * - 出新修订时，安排里仍引用同一内容版本的片段继续用原槽和已缓冲的数据；换版本得到新键、新槽，安排里不再引用的旧槽立即释放。
- * - 换片、跳转、淘汰与卸载时，非当前槽一律暂停并静音；迟到的 play() 结果按代次作废，避免旧槽残音。
+ * 预览只播服务端的时间安排。音视频各缓存 POOL_LIMIT 个槽，按素材版本复用。
+ * 同时出声的音轨各占一个播放头，超出缓存预算的部分只保留到重叠结束。
  */
 export const POOL_LIMIT = 4;
-const DRIFT_RESEEK = 0.25;
 const PRELOAD_AHEAD = 2;
 const FRAME = 1 / 30;
 
@@ -68,12 +64,19 @@ export function fadeOpacity(clip: PreviewClip, t: number): number {
   return Math.min(Math.max(opacity, 0), 1);
 }
 
-interface Slot {
+interface MediaSlot {
   key: string;
+  element: HTMLMediaElement;
+  generation: number;
+}
+
+interface VideoSlot extends MediaSlot {
   element: HTMLVideoElement;
   used: number;
-  /** 每次请求播放或暂停时加一；play() 兑现时代次已变说明它已不该出声。 */
-  generation: number;
+}
+
+interface AudioSlot extends MediaSlot {
+  placementId: string;
 }
 
 export interface PreviewPlayer {
@@ -92,17 +95,85 @@ export interface PreviewPlayer {
   seek: (t: number) => void;
 }
 
-function silence(slot: Slot) {
+function silence(slot: MediaSlot) {
   slot.generation += 1;
-  slot.element.pause();
   slot.element.muted = true;
+  slot.element.pause();
 }
 
-function release(slot: Slot) {
+function start(slot: MediaSlot, onBlocked?: (blocked: boolean) => void) {
+  const { element } = slot;
+  element.muted = false;
+  if (!element.paused) return;
+  const generation = ++slot.generation;
+  void element.play()?.then(
+    () => {
+      // 旧请求兑现时，只有仍被静音的槽才应停下，不能打断新一轮播放。
+      if (slot.generation !== generation && element.muted) element.pause();
+    },
+    (error: unknown) => {
+      if (slot.generation === generation && (error as DOMException)?.name === "NotAllowedError") onBlocked?.(true);
+    },
+  );
+}
+
+function release(slot: MediaSlot) {
   silence(slot);
   slot.element.removeAttribute("src");
   slot.element.load();
   slot.element.remove();
+}
+
+function takeAudioSlot(pool: AudioSlot[], key: string, placementId?: string) {
+  const index = pool.findIndex((slot) => slot.key === key && (placementId === undefined || slot.placementId === placementId));
+  return index < 0 ? null : pool.splice(index, 1)[0];
+}
+
+function createAudioSlot(key: string, placementId: string): AudioSlot {
+  const element = new Audio();
+  element.preload = "auto";
+  element.src = key;
+  return { key, element, generation: 0, placementId };
+}
+
+/** 按起点依次取全部活动段，剩余槽位只预载临近且尚未缓冲的素材。 */
+function alignAudio(
+  pool: AudioSlot[],
+  placements: readonly AudioPlacement[],
+  audioUrl: (placement: AudioPlacement) => string | null,
+  at: number,
+  running: boolean,
+) {
+  // 旁白的 audio_path 是版本快照，BGM 上传后不再改写。项目文件 URL 已包含素材版本。
+  const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
+  for (const placement of placements) {
+    if (placement.end <= at) continue;
+    const upcoming = placement.start > at;
+    if (upcoming && (wanted.length >= POOL_LIMIT || audioPreload(placement, at) === "none")) break;
+    const key = audioUrl(placement);
+    if (!key || (upcoming && wanted.some((item) => item.key === key))) continue;
+    // 先保住仍在用的播放头，避免同源重叠段互相抢占。
+    wanted.push({ placement, key, slot: takeAudioSlot(pool, key, placement.id) });
+  }
+
+  for (const slot of pool) silence(slot);
+  for (const item of wanted) item.slot ??= takeAudioSlot(pool, item.key);
+  // 剩下的闲槽按上次使用顺序排列。在分配新槽前先淘汰最旧的。
+  const excess = Math.max(0, pool.length + wanted.length - POOL_LIMIT);
+  for (const slot of pool.splice(0, excess)) release(slot);
+
+  for (const { placement, key, slot: cached } of wanted) {
+    const slot = cached ?? createAudioSlot(key, placement.id);
+    slot.placementId = placement.id;
+    pool.push(slot);
+    const { element } = slot;
+    const directive = syncAudio(placement, at, running, element);
+    element.volume = directive.volume;
+    element.playbackRate = directive.playbackRate;
+    if (directive.seekTo !== null) element.currentTime = directive.seekTo;
+    if (directive.play) start(slot);
+    else silence(slot);
+  }
 }
 
 export function usePreviewPlayer(
@@ -117,8 +188,8 @@ export function usePreviewPlayer(
   const attachStage = useCallback((node: HTMLDivElement | null) => {
     stageRef.current = node;
   }, []);
-  const pool = useRef(new Map<string, Slot>());
-  const audioPool = useRef(new Map<string, HTMLAudioElement>());
+  const pool = useRef(new Map<string, VideoSlot>());
+  const audioPool = useRef<AudioSlot[]>([]);
   const clock = useRef({ t: 0, playing: false, last: 0, frame: 0 });
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -128,7 +199,7 @@ export function usePreviewPlayer(
   const audioRef = useRef(audio);
   const durationRef = useRef(duration);
 
-  const slotFor = useCallback((clip: PreviewClip, protect: ReadonlySet<string>): Slot | null => {
+  const slotFor = useCallback((clip: PreviewClip, protect: ReadonlySet<string>): VideoSlot | null => {
     if (!clip.key || !clip.url || clip.isImage) return null;
     const existing = pool.current.get(clip.key);
     if (existing) {
@@ -152,7 +223,7 @@ export function usePreviewPlayer(
     element.dataset.slotKey = clip.key;
     element.src = clip.url;
     stage.prepend(element);
-    const slot: Slot = { key: clip.key, element, used: performance.now(), generation: 0 };
+    const slot: VideoSlot = { key: clip.key, element, used: performance.now(), generation: 0 };
     pool.current.set(clip.key, slot);
     return slot;
   }, []);
@@ -185,21 +256,8 @@ export function usePreviewPlayer(
         }
         element.volume = Math.min(Math.max(current.volume * fadeOpacity(current, at), 0), 1);
         const shouldPlay = running && inPicture;
-        if (shouldPlay && element.paused) {
-          const generation = ++active.generation;
-          element.muted = false;
-          void element.play()?.then(
-            () => {
-              if (active.generation !== generation) element.pause();
-            },
-            (error: unknown) => {
-              if ((error as { name?: string } | null)?.name === "NotAllowedError" && active.generation === generation) setBlocked(true);
-            },
-          );
-        } else if (!shouldPlay && !element.paused) {
-          active.generation += 1;
-          element.pause();
-        }
+        if (shouldPlay) start(active, setBlocked);
+        else silence(active);
         waiting = shouldPlay && mediaWaiting({ readyState: element.readyState, seeking: element.seeking, errored: !!element.error, ended: element.ended });
       }
       if (next && next.start - at <= PRELOAD_AHEAD) {
@@ -208,36 +266,7 @@ export function usePreviewPlayer(
           upcoming.element.currentTime = next.sourceIn;
         }
       }
-      const placed = new Set(audioRef.current.map((placement) => placement.id));
-      for (const [id, element] of audioPool.current) {
-        if (placed.has(id)) continue;
-        element.pause();
-        element.removeAttribute("src");
-        audioPool.current.delete(id);
-      }
-      for (const placement of audioRef.current) {
-        const url = audioUrl(placement);
-        if (!url) continue;
-        let element = audioPool.current.get(placement.id);
-        if (!element) {
-          element = new Audio();
-          element.preload = "none";
-          audioPool.current.set(placement.id, element);
-        }
-        const preload = audioPreload(placement, at);
-        if (preload === "auto" && element.getAttribute("src") !== url) element.src = url;
-        const directive = syncAudio(placement, at, running, {
-          currentTime: element.currentTime,
-          paused: element.paused,
-          seeking: element.seeking,
-          ended: element.ended,
-        });
-        element.volume = directive.volume;
-        element.playbackRate = directive.playbackRate;
-        if (directive.seekTo !== null && element.getAttribute("src")) element.currentTime = directive.seekTo;
-        if (directive.play && element.paused && element.getAttribute("src")) void element.play()?.catch(() => {});
-        if (!directive.play && !element.paused) element.pause();
-      }
+      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running);
       return waiting;
     },
     [audioUrl, slotFor],
@@ -302,7 +331,7 @@ export function usePreviewPlayer(
 
   useEffect(() => {
     clipsRef.current = clips;
-    audioRef.current = audio;
+    audioRef.current = [...audio].sort((a, b) => a.start - b.start);
     durationRef.current = duration;
     const state = clock.current;
     if (state.t > duration) state.t = duration;
@@ -313,9 +342,13 @@ export function usePreviewPlayer(
       release(slot);
       pool.current.delete(key);
     }
-    // 新修订或换版后立刻按新安排对齐；不再被引用的槽保持静音，等淘汰。
+    const audioKeys = new Set(audio.map(audioUrl));
+    const sounds = audioPool.current;
+    for (let i = sounds.length - 1; i >= 0; i--) {
+      if (!audioKeys.has(sounds[i].key)) release(sounds.splice(i, 1)[0]);
+    }
     align(state.t, state.playing);
-  }, [align, audio, clips, duration]);
+  }, [align, audio, audioUrl, clips, duration]);
 
   useEffect(() => {
     const slots = pool.current;
@@ -326,12 +359,8 @@ export function usePreviewPlayer(
       state.playing = false;
       for (const slot of slots.values()) release(slot);
       slots.clear();
-      for (const element of sounds.values()) {
-        element.pause();
-        element.removeAttribute("src");
-        element.load();
-      }
-      sounds.clear();
+      for (const slot of sounds) release(slot);
+      sounds.length = 0;
     };
   }, []);
 

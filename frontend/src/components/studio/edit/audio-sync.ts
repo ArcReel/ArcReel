@@ -74,11 +74,11 @@ export function syncAudio(
   }
   const expected = placement.sourceIn + (t - placement.start);
   const drift = element.currentTime - expected;
-  const volume = placementGain(placement, t);
+  const volume = running ? placementGain(placement, t) : 0;
   const outOfSync = Math.abs(drift) > DRIFT_DEADBAND;
   if (element.seeking) return { play: running, seekTo: null, playbackRate: 1, volume };
   if (element.ended && expected >= element.currentTime - DRIFT_DEADBAND) {
-    return { play: false, seekTo: null, playbackRate: 1, volume };
+    return { play: false, seekTo: null, playbackRate: 1, volume: 0 };
   }
   if (!running || element.paused) {
     return { play: running, seekTo: outOfSync ? expected : null, playbackRate: 1, volume };
@@ -111,7 +111,10 @@ export function trackStall(since: number | null, waiting: boolean, now: number):
 }
 
 /** 服务端时间安排里的旁白与 BGM，换算成按秒同步的出声段。 */
-export function audioPlacements(media: EditTimelinePreviewMedia | null): AudioPlacement[] {
+export function audioPlacements(
+  media: EditTimelinePreviewMedia | null,
+  bgmNames?: ReadonlyMap<string, string | null>,
+): AudioPlacement[] {
   if (!media) return [];
   return [
     ...media.schedule.narrations.map((item) => ({
@@ -120,7 +123,7 @@ export function audioPlacements(media: EditTimelinePreviewMedia | null): AudioPl
       sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
     })),
     ...media.schedule.bgm.map((item) => ({
-      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path,
+      id: `bgm-${item.clip_id}`, kind: "bgm" as const, sourceId: item.audio_path, name: bgmNames?.get(item.clip_id),
       start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
       sourceIn: item.source_in_us / 1e6, volume: item.volume,
       fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,

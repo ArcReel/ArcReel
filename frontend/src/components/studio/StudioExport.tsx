@@ -11,13 +11,15 @@ import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/ta
 import type { FocusTarget, GenerationEstimate, GenerationSubmission } from "@/types";
 import type { EditTimelineReadout } from "@/types/edit-timeline";
 import { errMsg } from "@/utils/async";
+import { useEditSession } from "./edit/edit-session";
 import { useStudio, useStudioProject } from "./studio-context";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 import { useBatchReceipt } from "./useBatchReceipt";
 import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./shots/ShotEstimate";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shots/shot-draft";
 
-export function StudioExport({ disabled, revision }: { disabled?: boolean; revision?: number }) {
+export function StudioExport() {
+  const { exportRevision: revision, timeline } = useEditSession();
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { project, episode, selection } = location;
@@ -25,7 +27,7 @@ export function StudioExport({ disabled, revision }: { disabled?: boolean; revis
   const key = JSON.stringify(["export", project, episode, selection, revision]);
   const open = useStudioStore((s) => s.viewState.export === key);
   const close = () => useStudioStore.getState().setViewState("export", null);
-  const blocked = disabled || !episode || !id;
+  const blocked = revision === null || !episode || !id || id !== timeline?.id;
   return (
     <div data-studio-mount="export">
       <Button size="sm" disabled={blocked} onClick={() => useStudioStore.getState().setViewState("export", key)}>
@@ -38,7 +40,7 @@ export function StudioExport({ disabled, revision }: { disabled?: boolean; revis
 }
 
 function ExportSelection({ project, episode, id, revision, close }: {
-  project: string; episode: number; id: string; revision?: number; close: () => void;
+  project: string; episode: number; id: string; revision: number; close: () => void;
 }) {
   const { t } = useTranslation("dashboard");
   const settings = useStudioProject();
@@ -49,7 +51,7 @@ function ExportSelection({ project, episode, id, revision, close }: {
     const controller = new AbortController();
     API.getEditTimeline(project, id, { signal: controller.signal }).then((view) => {
       if (controller.signal.aborted) return;
-      if (view.timeline.episode !== episode || view.timeline.id !== id || (revision && view.revision !== revision)) {
+      if (view.timeline.episode !== episode || view.timeline.id !== id || view.revision !== revision) {
         setError(t("export_changed"));
       } else setRead(view);
     }).catch((err: unknown) => { if (!controller.signal.aborted) setError(errMsg(err)); });

@@ -24,8 +24,7 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   const name = "live-edit-conflict";
   const { project, created, timeline } = await seed(request, name);
 
-  // 断开事件流，让页面停在旧修订上，另一处的保存只能由提交时的基线检查发现
-  await page.route(`**${project}/events/stream*`, (route) => route.abort());
+  const stream = page.waitForResponse((r) => new URL(r.url()).pathname === `${project}/events/stream` && r.ok());
   const posts: number[] = [];
   page.on("response", (response) => {
     if (response.request().method() === "POST" && new URL(response.url()).pathname === `${timeline}/edit`) posts.push(response.status());
@@ -34,14 +33,21 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   const exportButton = page.locator('[data-studio-mount="export"] button');
   await expect(exportButton).toBeEnabled();
 
+  await stream;
+  const hold = page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" });
+  const clip = page.getByTestId("edit-tracks").getByRole("button", { name: "c1" });
+  await hold.fill("0.5");
   await post(request, `${timeline}/edit`, {
-    base_revision: created.revision, summary: "外部调音量", operations: [{ op: "set_volume", clip: "c1", volume: 0.5 }],
+    base_revision: created.revision, summary: "外部修改定格与音量",
+    operations: [{ op: "set_hold", clip: "c1", hold: 0.8 }, { op: "set_volume", clip: "c1", volume: 0.5 }],
   });
+  // SSE 已把片段时长刷新到新版，尚未提交的输入仍以开始修改时的修订为准。
+  await expect(clip).toHaveAccessibleName(/1\.8 秒/);
+  await expect(hold).toHaveValue("0.5");
+  await expect(exportButton).toBeDisabled();
   // 冲突后的列表重读失败：草稿与离开保护仍按原剪法保留，读到最新版之前不能重做
   const list = `**${project}/edit-timelines?*`;
   await page.route(list, (route) => route.fulfill({ status: 503, json: { detail: "controlled failure" } }));
-  const hold = page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" });
-  await hold.fill("0.5");
   await hold.press("Enter");
   await expect(page.getByTestId("edit-draft")).toBeVisible();
   await expect(exportButton).toBeDisabled();

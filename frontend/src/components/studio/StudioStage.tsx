@@ -17,7 +17,7 @@ import { StudioExport } from "./StudioExport";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
 import { EditInspector } from "./edit/EditInspector";
-import { EditSessionProvider, useEditSession } from "./edit/edit-session";
+import { EditSessionProvider } from "./edit/edit-session";
 import { EditStageBody, TimelinePicker } from "./edit/EditStage";
 
 /**
@@ -212,19 +212,13 @@ function ScriptStage() {
   );
 }
 
-/** 导出与补片只拿剪辑状态给出的正式修订；加载、切换、保存、草稿或冲突时禁用并关闭已开的面板。 */
-function EditExport() {
-  const edit = useEditSession();
-  return <StudioExport revision={edit.exportRevision ?? undefined} disabled={edit.exportBlocked} />;
-}
-
 function EditStage() {
   const { t } = useTranslation("dashboard");
   return (
     <>
       <StageHeader title={t("studio_stage_edit")}>
         <TimelinePicker />
-        <EditExport />
+        <StudioExport />
       </StageHeader>
       <EditStageBody />
       <div className="flex max-h-44 shrink-0 flex-col px-3 pb-3 empty:hidden">
