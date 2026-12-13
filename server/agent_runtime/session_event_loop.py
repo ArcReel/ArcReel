@@ -162,7 +162,15 @@ class SessionEventLoop:
         if message.wakeup:
             self._host._unrecorded_wakeups.setdefault(sid, {})[key] = message
         else:
-            await self._host.inputs.settle(sid, command, "accepted")
+            # The receipt is final even if the first write fails. Ignore any late "dropped".
+            managed.awaiting_receipts.pop(command)
+            managed.accepted_pending_log.add(command)
+            try:
+                await self._host.inputs.settle(sid, command, "accepted")
+            except SQLAlchemyError, OSError:
+                logger.warning("已接纳消息状态写入失败，等待对账 session_id=%s", sid, exc_info=True)
+                await self._host.publish_queue(sid)
+                return
         await managed.entry_pipeline.append_user_entry(message.entry, client_key=key)
         recorded = await self._host.event_log_store.find_by_client_key(sid, key)
         if recorded:
@@ -170,10 +178,10 @@ class SessionEventLoop:
                 self._host._unrecorded_wakeups[sid].pop(key, None)
             else:
                 await self._host.inputs.settle(sid, command, "recorded")
-        managed.awaiting_receipts.pop(command, None)
-        if not recorded and not message.wakeup:
-            # The receipt is final. A late "dropped" must not undo acceptance while the log needs repair.
-            managed.needs_input_log_repair = True
+                managed.accepted_pending_log.discard(command)
+        if message.wakeup:
+            managed.awaiting_receipts.pop(command, None)
+        elif not recorded:
             await self._host.publish_queue(sid)
             return
         managed.channel.broadcast({"type": "queued_message", "op": "remove", "id": message.id})
@@ -203,9 +211,9 @@ class SessionEventLoop:
             managed.deferred_idle = False
             managed.engine_turn_open = False
             managed.permissions.active_input_command = None
-            if managed.awaiting_receipts or managed.needs_input_log_repair:
+            if managed.awaiting_receipts or managed.accepted_pending_log:
                 await self._host.reconcile_inputs(managed.session_id)
-                managed.needs_input_log_repair = False
+                managed.accepted_pending_log.clear()
                 for message in managed.awaiting_receipts.values():
                     self._host._notify_wakeup_release(managed.session_id, message)
                 managed.awaiting_receipts.clear()

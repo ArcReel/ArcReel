@@ -104,25 +104,47 @@ async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversat
 
 
 @pytest.mark.parametrize("close", [False, True])
-async def test_failed_log_is_repaired_without_resending_accepted_input(conversation, close):
-    sid, first, service, _, factory = conversation
+@pytest.mark.parametrize("failure", ["accept", "log"])
+async def test_failed_write_is_repaired_without_resending_accepted_input(conversation, close, failure):
+    sid, first, service, driver, factory = conversation
     key = "original-key"
     queued = (await service.send_or_create("demo", "queued", session_id=sid, client_key=key))["queued_message"]
-    await reject_user_writes(factory)
-    manager = service.session_manager
-    await service.send_queued_message_now("demo", sid, queued["id"])
-    with pytest.raises(UnrecordedMessageError):
-        await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
-    await change_db(factory, "DROP TRIGGER fail_user")
-    if close:
-        await manager.close_session(sid)
+    if failure == "accept":
+        await change_db(
+            factory,
+            "CREATE TRIGGER fail_user BEFORE UPDATE OF state ON agent_session_inputs "
+            "WHEN OLD.state = 'delivering' AND NEW.state = 'accepted' AND OLD.client_key = 'original-key' "
+            "BEGIN SELECT RAISE(ABORT, 'rejected acceptance'); END",
+        )
     else:
-        async with manager.stream_messages(sid) as stream:
+        await reject_user_writes(factory)
+    manager = service.session_manager
+    # Exercise an immediate receipt before close and a lifecycle receipt before idle.
+    driver.accept_inputs = close
+    await service.send_queued_message_now("demo", sid, queued["id"])
+    command = first.handle.sent_messages[-1]["message_uuid"]
+    async with manager.stream_messages(sid) as stream:
+        if not close:
+            first.emit({"type": "command_lifecycle", "state": "accepted", "command_uuid": command})
+            update = await wait_message(stream, "queued_message", op="reorder")
+            assert update["messages"] == [{**queued, "state": "accepted"}]
+            first.emit({"type": "command_lifecycle", "state": "dropped", "command_uuid": command})
+        with pytest.raises(UnrecordedMessageError):
+            await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
+        await change_db(factory, "DROP TRIGGER fail_user")
+        if close:
+            await manager.close_session(sid)
+        else:
             finish_turn(first)
+        entry = (await wait_message(stream, "log_entry"))["entry"]
+        await wait_message(stream, "queued_message", op="reorder", messages=[])
+        if not close:
             await wait_message(stream, "runtime_status", status="completed")
     assert await manager.get_queued_messages_snapshot(sid) == []
     replay = await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
-    assert replay["entry"]["uuid"] == queued["id"]
+    assert replay["entry"] == entry
+    assert entry["uuid"] == queued["id"]
+    assert entry["content"] == queued["content"]
     assert len(first.handle.sent_messages) == 2
 
 
@@ -219,13 +241,14 @@ async def test_pending_edits_survive_restart_and_only_the_claimed_revision_runs(
         for change in ({"text": "stale"}, {"delete": True}):
             with pytest.raises(QueuedMessageNotFoundError):
                 await restarted.change_queued_message("demo", sid, wrong["id"], **change)
-        assert [m["content"] for m in driver.handles[-1].sent_messages] == ["correct"]
         await manager.close_session(sid)
         unknown, remaining = await manager.get_queued_messages_snapshot(sid)
         assert unknown["state"] == "unknown"
         assert remaining["id"] == later["id"]
         replay = await restarted.send_or_create("demo", "wrong", session_id=sid, client_key="wrong")
         assert replay["queued_message"] == unknown
+        assert await restarted.event_log_store.find_by_client_key(sid, "wrong") is None
+        assert [m["content"] for handle in driver.handles for m in handle.sent_messages] == ["correct"]
     finally:
         await restarted.shutdown()
         await engine.dispose()

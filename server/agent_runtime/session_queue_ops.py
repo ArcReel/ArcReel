@@ -315,7 +315,9 @@ class SessionQueueOps:
             if owner is not None and row.command_id not in owner.sent_message_entries:
                 continue
             recorded = await self._host.event_log_store.find_by_client_key(sid, row.client_key)
-            if not recorded and (row.state == "accepted" or await self._host.inputs.has_task_receipt(row)):
+            if not recorded and (
+                self._host.input_accepted(row, owner=owner) or await self._host.inputs.has_task_receipt(row)
+            ):
                 recorded, _ = await self._host.event_log_store.append_user_entry(
                     sid, row.entry, client_key=row.client_key
                 )

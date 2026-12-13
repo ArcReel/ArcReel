@@ -705,7 +705,7 @@ class SessionLifecycle:
         self.revoke_mcp_token(managed)
         self._cancel_interactions(managed)
         try:
-            if managed.needs_input_log_repair or any(not msg.wakeup for msg in managed.awaiting_receipts.values()):
+            if managed.accepted_pending_log or any(not msg.wakeup for msg in managed.awaiting_receipts.values()):
                 await self._host.reconcile_inputs(managed.session_id, owner=managed)
         except Exception:
             # Persisted inputs can still be reconciled on startup. Do not abort shutdown of other sessions.
