@@ -29,6 +29,7 @@ export const ENQUEUE_METHODS = [
   "generateStoryboard",
   "generateVideo",
   "planEpisodes",
+  "writeScript",
   "planScript",
   "regenerateGrid",
   "renderFinalCut",

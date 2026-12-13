@@ -403,7 +403,7 @@ export const episodesApi = {
   },
 
   /**
-   * 从整本上次停下的位置逐窗续切。
+   * 根据本集原文写稿。
    * @enqueue
    */
   writeScript(project: string, episode: number, redo?: number): Promise<EpisodePlanningResponse> {
@@ -413,6 +413,10 @@ export const episodesApi = {
     });
   },
 
+  /**
+   * 从整本上次停下的位置逐窗续切。
+   * @enqueue
+   */
   async planEpisodes(
     projectName: string,
     instructions: string | null,
