@@ -103,6 +103,8 @@ export function ScriptEditor({
   const running = useActiveResourceIds("text_script_writing", project).has(slot);
   const latestTask = useLatestTasksByResource(project, "text_script_writing").get(slot);
   const [redo, setRedo] = useState<number>();
+  // 流式写稿提交前没有输出用量，沿用审批卡的缺价提示。
+  const writingPrice = t("agent_approval_estimate_unknown");
   async function write(replace?: number) {
     if (isResourceBusy("text_script_writing", project, slot)) return;
     setRedo(undefined);
@@ -370,6 +372,7 @@ export function ScriptEditor({
               <div className="flex flex-wrap items-center gap-2">
                 <Button disabled={running} onClick={() => void write()}>
                   {t(running ? "writing_active" : items.length ? "writing_continue" : "writing_start")}
+                  {!running && ` · ${writingPrice}`}
                 </Button>
                 <Button variant="outline" onClick={() => void begin(at(items.length - 1))}>
                   <Plus />
@@ -407,7 +410,9 @@ export function ScriptEditor({
               {redo && redo === revision && !running && (
                 <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive p-3 text-sm">
                   <p className="flex-1 basis-full">{t("writing_warning")}</p>
-                  <Button variant="destructive" onClick={() => void write(redo)}>{t("writing_replace")}</Button>
+                  <Button variant="destructive" onClick={() => void write(redo)}>
+                    {t("writing_replace")} · {writingPrice}
+                  </Button>
                   <Button variant="outline" onClick={() => setRedo(undefined)}>{t("common:cancel")}</Button>
                 </div>
               )}
