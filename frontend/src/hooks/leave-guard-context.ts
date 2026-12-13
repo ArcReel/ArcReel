@@ -7,6 +7,7 @@ export interface LeaveGuardOptions {
   save: () => Promise<boolean>;
   discard?: () => void;
   title?: string;
+  saveLabel?: string;
   allowNavigation?: (to: string) => boolean;
 }
 

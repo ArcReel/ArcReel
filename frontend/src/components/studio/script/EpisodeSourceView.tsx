@@ -9,6 +9,7 @@ import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite"
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import type { ProjectData } from "@/types";
 import type { EpisodeSource, SourceKind, WholeSource } from "@/types/projects/episodes-view";
 import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
@@ -29,6 +30,18 @@ interface SourceProps {
 interface Replacement {
   old_text: string;
   new_text: string;
+}
+
+// 与服务端 claim_story 一致，手写原文的集也会占用首次导入机会。
+function willGenerateStory(project: ProjectData | null) {
+  return (
+    !!project &&
+    project.content_mode !== "ad" &&
+    !project.story_initialized &&
+    !Object.keys(project.overview ?? {}).length &&
+    !project.whole_source_files?.length &&
+    !project.episodes.some((episode) => episode.source_origin === "own")
+  );
 }
 
 function useSourceFeedback(project: string) {
@@ -68,6 +81,7 @@ export function EpisodeSourceView(props: SourceProps) {
   const kindChanged = !!base && sourceKind !== base.source_kind;
   const editingText = textChanged || !!patch;
   const dirty = editingText || kindChanged;
+  const storyPrice = !base?.text && willGenerateStory(metadata) ? ` · ${t("agent_approval_estimate_unknown")}` : "";
 
   function load(source: EpisodeSource) {
     setBase(source);
@@ -122,7 +136,14 @@ export function EpisodeSourceView(props: SourceProps) {
     }
   }
 
-  useLeaveGuard({ dirty, saving: busy, save, allowNavigation, discard: () => base && load(base) });
+  useLeaveGuard({
+    dirty,
+    saving: busy,
+    save,
+    saveLabel: t("common:save_and_leave") + storyPrice,
+    allowNavigation,
+    discard: () => base && load(base),
+  });
 
   async function preview(input?: File) {
     if (!input || busy || stale) return;
@@ -217,7 +238,7 @@ export function EpisodeSourceView(props: SourceProps) {
               {t("source_import_file")}
             </Button>
             <Button disabled={!dirty || !!latest || !text.trim()} onClick={() => void save()}>
-              {t("common:save")}
+              {t("common:save")}{storyPrice}
             </Button>
             {dirty && (
               <Button
@@ -231,7 +252,7 @@ export function EpisodeSourceView(props: SourceProps) {
               </Button>
             )}
           </div>
-          {!base.text && metadata?.content_mode !== "ad" && !metadata?.story_initialized && !metadata?.overview && !metadata?.whole_source_files?.length && (
+          {storyPrice && (
             <p className="text-sm text-muted-foreground">{t("source_story")}</p>
           )}
           <div className={compare ? "grid gap-4 @2xl:grid-cols-2" : ""}>
@@ -345,6 +366,8 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
   const file = useRef<HTMLInputElement>(null);
   const files = metadata?.whole_source_files?.length;
   const position = metadata?.split_position;
+  const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
+  const storyPrice = willGenerateStory(metadata) ? modelPrice : "";
   useEffect(() => {
     if (busy || stale) return;
     let active = true;
@@ -411,7 +434,13 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
     });
   }
 
-  useLeaveGuard({ dirty: !!draft, saving: busy, save: () => upload(), discard: () => setDraft("") });
+  useLeaveGuard({
+    dirty: !!draft,
+    saving: busy,
+    save: () => upload(),
+    saveLabel: t("common:save_and_leave") + storyPrice,
+    discard: () => setDraft(""),
+  });
 
   return (
     <fieldset disabled={busy || stale} className="min-w-0 space-y-3">
@@ -464,7 +493,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
               </Button>
             ) : (
               <Button variant="outline" disabled={!!draft || planningBusy} onClick={() => split("assisted")}>
-                {t("source_assist")}
+                {t("source_assist")}{modelPrice}
               </Button>
             )}
           </div>
@@ -474,7 +503,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
       )}
       <details open={!files} className="space-y-3 border-t pt-3">
         <summary className="cursor-pointer font-medium">{t("source_append")}</summary>
-        {!files && !metadata?.story_initialized && !metadata?.overview && <p className="text-sm text-muted-foreground">{t("source_story")}</p>}
+        {storyPrice && <p className="text-sm text-muted-foreground">{t("source_story")}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <SourceKindSelect label={t("source_kind")} value={kind} onChange={setKind} />
           <input
@@ -488,15 +517,15 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
             }}
           />
           <Button variant="outline" disabled={!!draft} onClick={() => file.current?.click()}>
-            {t("source_import_file")}
+            {t("source_import_file")}{storyPrice}
           </Button>
           <Button disabled={!draft.trim()} onClick={() => void upload()}>
-            {t("source_append")}
+            {t("source_append")}{storyPrice}
           </Button>
         </div>
         <Textarea
           aria-label={t("source_append")}
-          placeholder={t("source_drop") + " · " + SOURCE_FILE_FORMATS_LABEL}
+          placeholder={t("source_drop") + storyPrice + " · " + SOURCE_FILE_FORMATS_LABEL}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onDragOver={(event) => event.preventDefault()}

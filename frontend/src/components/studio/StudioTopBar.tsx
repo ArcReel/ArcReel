@@ -63,7 +63,7 @@ export function StudioTopBar() {
       <div className="flex flex-1 items-center justify-end gap-1">
         {canReturn ? (
           <span className="flex items-center gap-0.5" data-testid="studio-return">
-            <Button size="sm" className="hover:bg-primary/90" onClick={returnToOrigin}>
+            <Button size="sm" onClick={returnToOrigin}>
               <CornerUpLeft aria-hidden data-icon="inline-start" />
               {t("studio_return_origin")}
             </Button>

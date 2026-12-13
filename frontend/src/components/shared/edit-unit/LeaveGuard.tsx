@@ -56,14 +56,14 @@ function isPromise(value: unknown): value is Promise<boolean> {
   return typeof (value as Promise<boolean> | undefined)?.then === "function";
 }
 
-export function useLeaveGuard({ scope, dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
+export function useLeaveGuard({ scope, dirty, saving, save, discard, title, saveLabel, allowNavigation }: LeaveGuardOptions): boolean {
   const registry = useContext(LeaveGuardContext);
   const id = useId();
   const [discarding, setDiscarding] = useState(false);
   useEffect(() => {
     if (!registry) return;
-    return registry.register(id, { scope, dirty, saving, save, discard, title, allowNavigation, setDiscarding });
-  }, [registry, id, scope, dirty, saving, save, discard, title, allowNavigation]);
+    return registry.register(id, { scope, dirty, saving, save, discard, title, saveLabel, allowNavigation, setDiscarding });
+  }, [registry, id, scope, dirty, saving, save, discard, title, saveLabel, allowNavigation]);
   return discarding;
 }
 
@@ -180,8 +180,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
         void proceed();
         return;
       }
-      const title = unitIds.length === 1 ? unitsRef.current.get(unitIds[0])?.title : undefined;
-      setRequest({ unitIds, title, proceed, saveLabel: options.saveLabel });
+      const singleUnit = unitIds.length === 1 ? unitsRef.current.get(unitIds[0]) : undefined;
+      setRequest({ unitIds, title: singleUnit?.title, proceed, saveLabel: options.saveLabel ?? singleUnit?.saveLabel });
       setOpen(true);
     },
     [leavingUnits],
