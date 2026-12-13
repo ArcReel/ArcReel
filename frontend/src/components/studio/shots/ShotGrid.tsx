@@ -46,6 +46,9 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     heading.current?.focus({ preventScroll: true });
+    // 长集打开时把当前镜头滚进视野，不必从顶部找起。
+    const shot = new URLSearchParams(window.location.search).get("shot");
+    if (shot) heading.current?.closest("section")?.querySelector(`ul [data-shot-id="${CSS.escape(shot)}"]`)?.scrollIntoView({ block: "nearest" });
     return () => {
       // 焦点随网格一起消失时（落回 body）才接管：落到胶片条上的当前镜头，没有则回到打开网格的位置。
       requestAnimationFrame(() => {

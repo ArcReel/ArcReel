@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand, LayoutGrid } from "lucide-react";
 import { cn } from "cn";
@@ -192,27 +192,45 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
   const filtered = isFiltered(view);
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
   const scrollKey = `shots.strip:${location.episode}`;
-  const remember = useStudioScrollMemory<HTMLDivElement>(visible.length ? scrollKey : null);
+  const ready = visible.length > 0;
   const container = useRef<HTMLDivElement | null>(null);
-  const scrollRef = useCallback((element: HTMLDivElement | null) => {
-    container.current = element;
-    remember(element);
-  }, [remember]);
-  const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
-  // 在网格、查看器或检查器里换镜后，胶片条把选中格滚进视野；定位与返回原处另有各自的滚动。
-  const followed = useRef(selected);
-  useEffect(() => {
-    if (followed.current === selected) return;
-    followed.current = selected;
+  // 选中镜头不在视野时滚进来：深链、刷新后格子就绪时一次，之后每次换镜一次。
+  // 先于滚动记忆运行，返回原处与「查看镜头」定位由各自的滚动接管。
+  const followed = useRef<string | null>(null);
+  useLayoutEffect(() => {
     const box = container.current;
-    if (!selected || !box || useStudioStore.getState().pendingShotHref) return;
+    if (!selected || !ready || !box || followed.current === selected) return;
+    followed.current = selected;
+    const store = useStudioStore.getState();
+    if (store.pendingShotHref || store.pendingScroll[scrollKey]) return;
     const tile = box.querySelector<HTMLElement>(`[data-shot-id="${CSS.escape(selected)}"]`);
     if (!tile) return;
     const outer = box.getBoundingClientRect();
     const inner = tile.getBoundingClientRect();
     if (inner.left >= outer.left && inner.right <= outer.right) return;
     box.scrollTo({ left: box.scrollLeft + inner.left - outer.left - (outer.width - inner.width) / 2 });
-  }, [selected]);
+  }, [selected, ready, scrollKey]);
+  const remember = useStudioScrollMemory<HTMLDivElement>(ready ? scrollKey : null);
+  const scrollRef = useCallback((element: HTMLDivElement | null) => {
+    container.current = element;
+    remember(element);
+  }, [remember]);
+  // 鼠标竖向滚轮也能横滚胶片条；触控板横向手势照常。
+  useEffect(() => {
+    const box = container.current;
+    if (!box || !ready) return;
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || box.scrollWidth <= box.clientWidth) return;
+      const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
+      const room = delta > 0 ? box.scrollWidth - box.clientWidth - box.scrollLeft : box.scrollLeft;
+      if (room <= 0) return;
+      event.preventDefault();
+      box.scrollLeft += delta;
+    };
+    box.addEventListener("wheel", onWheel, { passive: false });
+    return () => box.removeEventListener("wheel", onWheel);
+  }, [ready]);
+  const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
   const effective = size === "auto" ? (layout.stagePx >= 1100 ? "l" : layout.stagePx >= 700 ? "m" : "s") : size;
   const ratio = project?.aspect_ratio === "9:16" ? 9 / 16 : 16 / 9;
   // 排序只在未筛选、非选择态、读到修订时开放，鼠标与键盘一起禁用。
