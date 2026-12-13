@@ -61,6 +61,20 @@ def _make_script(episode: int, payload_size: int) -> dict:
 
 
 class TestSaveScriptConcurrency:
+    def test_model_rename_protects_unreferenced_project_until_commit(self, tmp_path: Path) -> None:
+        pm = ProjectManager(tmp_path)
+        _seed_project(pm, "demo")
+        pm.save_script("demo", _make_script(1, 1), "episode_1.json")
+        root = pm.get_project_path("demo")
+        # 另一写者可以拿到分集锁，但镜头与项目设置落盘共用的项目锁仍由改名事务持有。
+        with (
+            pm.rename_model_references("ark/old", "ark/new"),
+            portalocker.Lock(root / "scripts" / ".episode_1.json.lock", timeout=0),
+            pytest.raises(portalocker.AlreadyLocked),
+            portalocker.Lock(root / ".project.json.lock", timeout=0),
+        ):
+            pytest.fail("模型提交前仍可写入旧引用")
+
     def test_removed_entry_media_cleanup_keeps_script_writers_locked_out(self, tmp_path: Path, monkeypatch) -> None:
         pm = ProjectManager(tmp_path)
         _seed_project(pm, "demo")

@@ -875,22 +875,28 @@ class ProjectScriptStore(ProjectStore):
 
     @contextmanager
     def _script_cascade_locks(self, project_name: str) -> Generator[list[str]]:
+        with self._locked_project_scripts(project_name) as locks:
+            yield list(locks)
+
+    @contextmanager
+    def _locked_project_scripts(self, project_name: str) -> Generator[dict[str, ExitStack]]:
         """按文件名依次锁住正式脚本，再锁项目。取锁期间脚本集合变化时重试。"""
         project_dir = self.get_project_path(project_name)
         assert_project_dir_schema_compatible(project_dir, project_name=project_name)
         while True:
             with ExitStack() as stack:
-                script_files = self._canonical_episode_scripts(project_name)
-                for filename in script_files:
-                    stack.enter_context(self._script_lock(project_name, filename))
+                locks: dict[str, ExitStack] = {}
+                for filename in self._canonical_episode_scripts(project_name):
+                    locks[filename] = stack.enter_context(ExitStack())
+                    locks[filename].enter_context(self._script_lock(project_name, filename))
                 stack.enter_context(self._project_lock(project_name))
-                if script_files == self._canonical_episode_scripts(project_name):
-                    yield script_files
+                if list(locks) == self._canonical_episode_scripts(project_name):
+                    yield locks
                     return
 
     @contextmanager
     def rename_model_references(self, old_ref: str, new_ref: str) -> Generator[None]:
-        """改写当前模型设置和正式稿，保留修改过的项目锁和回滚记录直到供应商模型提交。"""
+        """同步模型设置和正式稿。所有已扫描项目保持写锁，改动可回滚，直到供应商模型提交。"""
         try:
             roots = sorted(self.projects_dir.iterdir())
         except FileNotFoundError:
@@ -913,13 +919,12 @@ class ProjectScriptStore(ProjectStore):
         """每集只新增一次修订，历史快照保留原选择。"""
         root = self.get_project_path(project_name)
         changed: list[str] = []
-        with ExitStack() as rollback:
-            filenames = rollback.enter_context(self._script_cascade_locks(project_name))
-            if not filenames:
+        with self._locked_project_scripts(project_name) as locks, ExitStack() as rollback:
+            if not locks:
                 # glob 会吞掉权限错误，改名前确认确实能枚举脚本目录。
                 with suppress(FileNotFoundError):
                     next((root / "scripts").iterdir(), None)
-            for filename in filenames:
+            for filename, script_lock in locks.items():
                 script, _ = self._read_script_unlocked(project_name, filename)
                 items, _, _ = resolve_items(script)
                 matches = [
@@ -930,6 +935,9 @@ class ProjectScriptStore(ProjectStore):
                     if item.get(field) == old_ref
                 ]
                 if not matches:
+                    # 正式稿与设置落盘都要取项目锁。只有改过的分集需要继续持有分集锁，
+                    # 防止并发编辑读到尚可回滚的改名结果。
+                    script_lock.close()
                     continue
                 before = copy.deepcopy(script)
                 for item, field in matches:
@@ -960,8 +968,6 @@ class ProjectScriptStore(ProjectStore):
                 atomic_write_json(project_file, project)
                 changed.append(self.PROJECT_FILE)
 
-            if not changed:
-                rollback.close()
             yield
 
         if changed:
