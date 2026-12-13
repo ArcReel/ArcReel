@@ -40,7 +40,6 @@ from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
 from lib.project.resource_paths import resource_relative_path
 from lib.script.reference_video.request_projection import (
-    ReferenceRequestFactsLookup,
     ReferenceRequestOptions,
     ReferenceUnitRequestProjection,
     configured_reference_request_facts,
@@ -235,21 +234,35 @@ async def _unit_capabilities(
     project_name: str,
     project: dict,
     units: list[dict],
-    request_facts: ReferenceRequestFactsLookup | None = None,
 ) -> dict[str, dict[str, object]]:
     """逐单元按可用参考图定桶的服务端结论，随单元一起回给画布。"""
     return await reference_unit_capabilities(
         project,
         await _project_path(project_name),
         units,
-        request_facts=request_facts or reference_request_facts_lookup(project),
+        request_facts=reference_request_facts_lookup(project),
     )
 
 
-async def _unit_capability(
-    project_name: str, project: dict, unit: dict, request_facts: ReferenceRequestFactsLookup | None = None
-) -> dict[str, object]:
-    return (await _unit_capabilities(project_name, project, [unit], request_facts))[str(unit.get("unit_id") or "")]
+async def _unit_write_response(
+    project_name: str,
+    project: dict,
+    base_revision: int,
+    result: ScriptBatchEditResult,
+    unit: dict | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"units": result.committed_items, "edit_result": result.model_dump(mode="json")}
+    # 只有锁内合入了其他修订，回执才可能带回别的镜头的新正文。普通移动无需重算能力。
+    if result.before_revision != base_revision:
+        capabilities = await _unit_capabilities(project_name, project, result.committed_items)
+        payload["unit_capabilities"] = capabilities
+    elif unit is not None:
+        capabilities = await _unit_capabilities(project_name, project, [unit])
+    else:
+        return payload
+    if unit is not None:
+        payload.update(unit=unit, unit_capability=capabilities[unit["unit_id"]])
+    return payload
 
 
 @router.get("/episodes/{episode}/units")
@@ -271,7 +284,6 @@ async def add_unit(
     _t: Translator,
 ) -> dict[str, Any]:
     project, _current, script_file = await _read_episode_script(project_name, episode, _t)
-    request_facts = reference_request_facts_lookup(project)
 
     unit = {"text": req.prompt, "duration_seconds": req.duration_seconds, "note": req.note}
     result = await _commit_episode_edit(
@@ -290,12 +302,7 @@ async def add_unit(
     require_script_edit_result(result)
     saved = {"video_units": result.committed_items}
     inserted = _find_unit(saved, result.affected_ids[0], _t)
-    return {
-        "unit": inserted,
-        "units": result.committed_items,
-        "unit_capability": await _unit_capability(project_name, project, inserted, request_facts),
-        "edit_result": result.model_dump(mode="json"),
-    }
+    return await _unit_write_response(project_name, project, req.base_revision, result, inserted)
 
 
 class PatchUnitRequest(BaseModel):
@@ -342,12 +349,7 @@ async def patch_unit(
     require_script_edit_result(result, operation_not_found=True)
     saved = {"video_units": result.committed_items}
     unit = _find_unit(saved, unit_id, _t)
-    return {
-        "unit": unit,
-        "units": result.committed_items,
-        "unit_capability": await _unit_capability(project_name, project, unit),
-        "edit_result": result.model_dump(mode="json"),
-    }
+    return await _unit_write_response(project_name, project, req.base_revision, result, unit)
 
 
 @router.delete("/episodes/{episode}/units/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -382,7 +384,7 @@ async def move_unit(
     _t: Translator,
 ) -> dict[str, Any]:
     """把单元移到 ``after_unit_id`` 之后，按当前剧本 revision 执行 ``move_after``；单元连同产物一起移动。"""
-    _project, _current, script_file = await _read_episode_script(project_name, episode, _t)
+    project, _current, script_file = await _read_episode_script(project_name, episode, _t)
     result = await _commit_episode_edit(
         project_name,
         episode,
@@ -391,8 +393,7 @@ async def move_unit(
         [{"op": "move_after", "id": unit_id, "after_id": req.after_unit_id}],
     )
     require_script_edit_result(result, operation_not_found=req.after_unit_id != unit_id)
-    moved = result.committed_items
-    return {"units": moved, "edit_result": result.model_dump(mode="json")}
+    return await _unit_write_response(project_name, project, req.base_revision, result)
 
 
 @router.get("/episodes/{episode}/units/{unit_id}/duration-precheck")

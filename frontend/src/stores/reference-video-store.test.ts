@@ -65,11 +65,17 @@ describe("reference-video-store", () => {
     vi.spyOn(API, "listReferenceVideoUnits").mockImplementation(
       () => new Promise((resolve) => releases.push((units) => resolve({ units, unit_capabilities: {} }))),
     );
+    useReferenceVideoStore.setState({
+      unitCapabilitiesByEpisode: { "proj::1": { E1U1: makeReferenceUnitCapability("E1U1") } },
+    });
+    const added = makeReferenceUnitCapability("E1U9");
+    const changed = makeReferenceUnitCapability("E1U1", { unregistered_references: ["旅店"] });
     vi.spyOn(API, "addReferenceVideoUnit").mockResolvedValueOnce({
       unit: mkUnit("E1U9"),
-      units: [mkUnit("E1U9"), mkUnit("E1U1", { text: "并发改稿" })],
-      edit_result: { revision: 5 },
-      unit_capability: makeReferenceUnitCapability("E1U9"),
+      units: [mkUnit("E1U9"), mkUnit("E1U1", { text: "@[旅店] 空镜" })],
+      edit_result: { script: "episode_1.json", before_revision: 4, revision: 5 },
+      unit_capability: added,
+      unit_capabilities: { E1U1: changed, E1U9: added },
     });
 
     const load = useReferenceVideoStore.getState().loadUnits("proj", 1);
@@ -78,8 +84,9 @@ describe("reference-video-store", () => {
     await load;
 
     const state = useReferenceVideoStore.getState();
-    expect(state.unitsByEpisode["proj::1"]).toMatchObject([{ unit_id: "E1U9" }, { unit_id: "E1U1", text: "并发改稿" }]);
+    expect(state.unitsByEpisode["proj::1"]).toMatchObject([{ unit_id: "E1U9" }, { unit_id: "E1U1", text: "@[旅店] 空镜" }]);
     expect(state.revisions["proj::1"]).toBe(5);
+    expect(state.unitCapabilitiesByEpisode["proj::1"].E1U1.unregistered_references).toEqual(["旅店"]);
     expect(state.loading).toBe(false);
   });
 
