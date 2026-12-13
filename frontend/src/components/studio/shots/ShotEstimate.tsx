@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimateRequest } from "@/types";
@@ -35,6 +35,18 @@ export function useShotEstimate(selection: GenerationEstimateRequest | null) {
     change: (checked: boolean) => setConfirmation({ key, seconds: checked ? seconds : undefined }),
   };
   return { request, state, tiers };
+}
+
+export function ShotEstimateFailure({ failure }: { failure: Extract<EstimateState, { status: "failed" }> }) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      <span role="status" className="min-w-0 text-destructive wrap-anywhere">
+        {t("cost_estimate_failed", { message: failure.message })}
+      </span>
+      <Button size="xs" variant="outline" onClick={failure.retry}>{t("common:retry")}</Button>
+    </span>
+  );
 }
 
 export function ShotDurationConfirmation({ tiers, snap }: {

@@ -4,7 +4,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { selectWorkflowEpisodeTaskSignal, useTasksStore } from "@/stores/tasks-store";
-import { reportNonAbortError } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 import type { GenerationEstimate, GenerationEstimateRequest } from "@/types";
 
 /** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
@@ -21,7 +21,10 @@ export const SKIP_REASON_KEYS: Record<string, string> = {
   image_default_model_not_set: "dashboard:image_default_model_not_set",
 };
 
-export type EstimateState = { status: "loading" } | { status: "ready"; estimate: GenerationEstimate } | { status: "failed" };
+export type EstimateState =
+  | { status: "loading" }
+  | { status: "ready"; estimate: GenerationEstimate }
+  | { status: "failed"; message: string; retry: () => void };
 
 /** 与付费按钮、批量清单共用 POST generation/estimate；价格未知照常显示，不阻止批准。 */
 export function useGenerationEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
@@ -35,7 +38,8 @@ export function useGenerationEstimate(request: GenerationEstimateRequest | null 
   const liveSignal = `${revision}::${taskSignal}`;
   const settledSignal = useDebouncedValue(liveSignal);
   const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const key = `${project}::${liveSignal}::${config}::${JSON.stringify(request)}`;
+  const [attempt, setAttempt] = useState(0);
+  const key = `${project}::${liveSignal}::${config}::${attempt}::${JSON.stringify(request)}`;
   useEffect(() => {
     if (!project || !request || liveSignal !== settledSignal) return;
     const controller = new AbortController();
@@ -45,7 +49,9 @@ export function useGenerationEstimate(request: GenerationEstimateRequest | null 
       })
       .catch((error: unknown) => {
         reportNonAbortError("generation:estimate", error, controller.signal);
-        if (!controller.signal.aborted) setEntry({ key, state: { status: "failed" } });
+        if (!controller.signal.aborted) {
+          setEntry({ key, state: { status: "failed", message: errMsg(error), retry: () => setAttempt((n) => n + 1) } });
+        }
       });
     return () => controller.abort();
   }, [key, request, project, liveSignal, settledSignal]);
