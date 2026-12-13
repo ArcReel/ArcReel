@@ -146,3 +146,54 @@ async def test_integer_code_status_obeys_retry_rules(code, expected):
     with bind_clock(Clock()), pytest.raises(CodeStatusError):
         await execute_stream(TextGenerationRequest("q"), stream, provider="p", protocol="test", model="m")
     assert len(calls) == expected
+
+
+@pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        ([" \n", "<", '{"shot":1}'], ' \n<{"shot":1}'),
+        ([" \n<thi", "nk>hidden</th", "ink> \n", '{"shot":1}'], '{"shot":1}'),
+    ],
+)
+async def test_body_and_progress_preserve_non_reasoning_prefixes(parts, expected):
+    body, progress = [], []
+
+    async def stream(request):
+        yield TextDelta("private", thinking=True)
+        for part in parts:
+            yield TextDelta(part)
+        yield TextGenerationResult("".join(parts), "p", "m")
+
+    async def receive(text):
+        body.append(text)
+
+    request = TextGenerationRequest("q", on_body=receive, on_progress=progress.append)
+    await execute_stream(request, stream, provider="p", protocol="test", model="m")
+    assert "".join(body) == expected
+    assert progress[-1].characters == len(expected)
+
+
+@pytest.mark.parametrize("terminal_delay", [0, 1])
+async def test_idle_wait_excludes_body_commit_but_limits_terminal_event(terminal_delay):
+    clock = Clock()
+    calls, usage = [], []
+
+    async def stream(request):
+        calls.append(request)
+        yield TextDelta("body")
+        clock.time += terminal_delay
+        yield TextGenerationResult("body", "p", "m", output_tokens=7)
+
+    async def commit(text):
+        clock.time += 2
+
+    request = TextGenerationRequest("q", on_body=commit, on_usage=usage.append)
+    with bind_clock(clock):
+        run = execute_stream(request, stream, provider="p", protocol="test", model="m", limits=WaitLimits(idle=1))
+        if terminal_delay:
+            with pytest.raises(TextWaitTimeout):
+                await run
+        else:
+            assert (await run).text == "body"
+    assert len(calls) == 1
+    assert [tokens.output_tokens for tokens in usage] == [7]

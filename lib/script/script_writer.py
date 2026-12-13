@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from lib.artifacts.artifact_provenance import project_episode_script_prompt_inputs
 from lib.episode.episode_source_commands import EpisodeSource
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.content_digest import canonical_json_digest
 from lib.project.project_manager import ProjectManager
 from lib.project.source_language import project_source_language
 from lib.script.formal_script import formal_script_filename
@@ -74,32 +75,52 @@ class ScriptWriter:
             self.pacing = f"广告目标总时长 {target} 秒，保留镜头已填时长共 {retained} 秒。按剩余时间安排新镜头。"
         self.remove = [PatchRemoveOperation(op="remove", id=row[self.key]) for row in rows] if redo else []
         checkpoint = {} if redo else script.get("metadata", {}).get("writing", {})
-        if checkpoint and checkpoint["source_revision"] != source.revision:
+        position = checkpoint.get("position", 0)
+        if completed_digest := checkpoint.get("completed_source_digest"):
+            # 上一次已收尾。本次独立撤销；原文只追加时，手动删掉的镜头也算已处理。
+            if (
+                source.revision != checkpoint["source_revision"]
+                and canonical_json_digest(source.text[:position]) != completed_digest
+            ):
+                position = 0
+            checkpoint = {}
+        elif checkpoint and checkpoint["source_revision"] != source.revision:
             raise WritingStopped("writing_source_changed")
         self.generation = checkpoint.get("generation_id", task_id)
         self.ids = checkpoint.get("written_ids", [])
-        position = checkpoint.get("position", 0)
-        self.gaps: list[_Gap] = []
-        anchor = self.ids[-1] if self.ids else None
-        if anchor:
-            index = next((i for i, row in enumerate(rows) if row[self.key] == anchor), None)
-            if index is None:
-                raise WritingStopped("writing_conflict")
-            rows = rows[index + 1 :]
-        # 已有手稿只填空白提示词。已对齐的摘录不再发给模型改编。
-        for row in rows if not redo else ():
-            excerpt = (row.get(self.excerpt) or "").strip()
-            start = source.text.find(excerpt, position) if excerpt else -1
-            if start >= 0:
-                if source.text[position:start].strip():
-                    self.gaps.append(_Gap(position, start, anchor))
-                position = start + len(excerpt)
-                if not visual_layer_complete(self.kind, row):
-                    self.gaps.append(_Gap(start, position, anchor, row))
-            anchor = row[self.key]
-        if source.text[position:].strip():
-            self.gaps.append(_Gap(position, len(source.text), anchor))
+        self.gaps = self._plan([] if self.redo else rows, position)
         self.buffer = ""
+        self.committed_all = False
+
+    def _plan(self, rows: list[dict], position: int) -> list[_Gap]:
+        # 末镜被删时退到仍在稿上的最近一镜，原文位置不回退。
+        indices = {row[self.key]: i for i, row in enumerate(rows)}
+        index = next((indices[key] for key in reversed(self.ids) if key in indices), -1)
+        anchor = rows[index][self.key] if index >= 0 else None
+        # 没有锚点时从头逐字对齐手稿，只有 position 以后的原文能成为缺口。
+        cursor = position if anchor else 0
+        text = self.source.text
+        gaps: list[_Gap] = []
+        fills: list[_Gap] = []
+        for i, row in enumerate(rows):
+            excerpt = (row.get(self.excerpt) or "").strip()
+            if excerpt and not visual_layer_complete(self.kind, row):
+                start = text.find(excerpt)
+                if start >= 0:
+                    fills.append(_Gap(start, start + len(excerpt), None, row))
+            if i <= index or position == len(text):
+                continue
+            start = text.find(excerpt, cursor) if excerpt else -1
+            if start >= 0:
+                if text[position:start].strip():
+                    gaps.append(_Gap(position, start, anchor))
+                cursor = start + len(excerpt)
+                position = max(position, cursor)
+            anchor = row[self.key]
+        if text[position:].strip():
+            gaps.append(_Gap(position, len(text), anchor))
+        # 正文处理完再补提示词，避免补写早期镜头倒退原文断点。
+        return gaps + fills
 
     def prompt(self) -> str:
         parts = [{"原文": self.source.text[gap.start : gap.end], "只补一镜": gap.fill is not None} for gap in self.gaps]
@@ -194,6 +215,8 @@ class ScriptWriter:
         return operation, position
 
     def _commit(self, batch: list[ScriptBatchOperation], position: int) -> None:
+        if not self.gaps or self.gaps[0].fill is not None:
+            position = len(self.source.text)
         result = ScriptBatchEditor(self.pm).execute(
             self.name,
             ScriptBatchEditCommand(
@@ -204,7 +227,13 @@ class ScriptWriter:
             ),
             generation_id=self.generation,
             writing=WritingProgress(
-                self.source.revision, position, tuple(self.ids), len(batch), self.redo, create=self.base is None
+                self.source.revision,
+                position,
+                tuple(self.ids),
+                len(batch),
+                self.redo,
+                create=self.base is None,
+                completed_source_digest=canonical_json_digest(self.source.text) if not self.gaps else None,
             ),
         )
         if not result.success:
@@ -212,6 +241,8 @@ class ScriptWriter:
             if code == "episode_source_conflict":
                 raise WritingStopped("writing_source_changed")
             raise WritingStopped("writing_conflict" if code == "revision_conflict" else "writing_invalid")
+        # 解析会先消费缺口。等待写盘时即使被取消，也只以实际提交结果为准。
+        self.committed_all = not self.gaps
         if self.base is None:
             self.base = result.revision
         self.remove.clear()

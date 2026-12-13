@@ -197,6 +197,23 @@ async def test_web_planning_runs_window_by_window_to_the_end(planning, monkeypat
     assert (tasks[-1].result_json or {})["source_exhausted"] is True
 
 
+async def test_web_planning_continues_into_source_appended_during_final_window(planning, monkeypatch):
+    projects, services, session_factory = planning
+    generator = _Generator(hold=True)
+    _use_generator(monkeypatch, generator, window_chars=len("".join(_CHAPTERS)))
+    await start_episode_planning(ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services)
+    await asyncio.wait_for(generator.started.wait(), timeout=5)
+    try:
+        await asyncio.to_thread(register_project_sources, projects, "planning", whole_source={"next.txt": _CHAPTERS[0]})
+    finally:
+        generator.release.set()
+
+    tasks = await _wait_until_idle(session_factory)
+    assert [task.status for task in tasks] == ["succeeded", "succeeded"]
+    assert tasks[1].dependency_task_id == tasks[0].task_id
+    assert _titles(projects) == ["第1集", "第2集", "第3集", "第1集"]
+
+
 async def test_a_final_window_capped_by_the_batch_size_keeps_planning_to_the_end(
     planning, monkeypatch: pytest.MonkeyPatch
 ) -> None:

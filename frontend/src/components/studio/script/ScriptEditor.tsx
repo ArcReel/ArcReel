@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, History, Plus, Trash2 } from "lucide-react";
 import { enqueueScriptWriting } from "@/actions/generation";
@@ -12,6 +13,8 @@ import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/Le
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Button } from "@/components/ui/button";
 import { EpisodeSourceView, WholeBook } from "./EpisodeSourceView";
+import { useAppStore } from "@/stores/app-store";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -93,9 +96,12 @@ export function ScriptEditor({
   const [review, setReview] = useState<EpisodeScriptSnapshot>();
   const [history, setHistory] = useState(false);
   const confirmLeave = useConfirmLeave();
-  const ad = useStudioProject()?.content_mode === "ad";
+  const projectData = useStudioProject();
+  const ad = projectData?.content_mode === "ad";
   const [view, setView] = useState<"body" | "episode" | "compare" | "book">("body");
-  const [source, setSource] = useState<{create: (selection: string) => Promise<void>}>();
+  const source = view === "episode" || view === "compare";
+  const editor = useRef<HTMLDivElement>(null);
+  const [, navigate] = useLocation();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
@@ -109,10 +115,21 @@ export function ScriptEditor({
     if (isResourceBusy("text_script_writing", project, slot)) return;
     setRedo(undefined);
     setNotice("");
+    const returnToScript = () => navigate(buildStudioPath({ ...location, session: null, approvalId: null }));
+    const { pushToast } = useAppStore.getState();
     try {
-      await enqueueScriptWriting(project, episode, replace);
+      const { deduped } = await enqueueScriptWriting({ project, episode, redo: replace });
+      if (!editor.current) {
+        const name = episodeDisplayName(projectData?.episodes ?? [], episode, t);
+        pushToast(deduped ? t("enqueue_deduped_toast") : t("writing_submitted", { name }), "info", {
+          action: { label: t("writing_view_task"), onClick: returnToScript },
+        });
+      } else if (deduped) pushToast(t("enqueue_deduped_toast"), "info");
     } catch (error) {
-      setNotice(errMsg(error));
+      if (editor.current) setNotice(errMsg(error));
+      else pushToast(t("submit_failed", { message: errMsg(error) }), "error", {
+        action: { label: t("script_back"), onClick: returnToScript },
+      });
     }
   }
   const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
@@ -149,7 +166,6 @@ export function ScriptEditor({
       }
     }
     if (!base || !path) return;
-    setSource(undefined);
     setView("body");
     setDraft({ base, file: path, kind, original, after, parts: [original ?? blank(kind, selection)] });
   }
@@ -256,10 +272,6 @@ export function ScriptEditor({
       setRemove(undefined);
       setRedo(undefined);
       setView(next);
-      if (next === "episode" || next === "compare") {
-        // 原文和对照共用同一份原文草稿。新镜的脚本基线与末镜锚点冻结在打开时。
-        if (!source) setSource({create: selection => begin(at(items.length - 1), undefined, selection)});
-      } else setSource(undefined);
     }
     if (source && (next === "episode" || next === "compare")) switchView();
     else confirmLeave(switchView);
@@ -275,14 +287,14 @@ export function ScriptEditor({
 
   const canEdit = !!meta && (status === "missing" || (status === "ready" && !!revision));
   return (
-    <div className="min-h-0 flex-1 relative overflow-y-auto px-4 pb-6">
+    <div ref={editor} className="min-h-0 flex-1 relative overflow-y-auto px-4 pb-6">
       <fieldset disabled={busy} className="mx-auto min-w-0 max-w-4xl space-y-4 py-3">
         {!draft && !history && meta && <nav className="flex flex-wrap items-center gap-1 border-b pb-2">
           <ButtonGroup>
           {(["body", "episode", "compare"] as const).map(next =>
             <Button key={next} size="sm"
               variant={next === view ? "secondary" : "ghost"} aria-pressed={next === view}
-              disabled={(next === "episode" || next === "compare") && !canEdit}
+              disabled={next === "compare" && !canEdit}
               onClick={() => changeView(next)}>{t(`source_${next}`)}</Button>
           )}
           </ButtonGroup>
@@ -364,8 +376,15 @@ export function ScriptEditor({
         ) : view === "book" ? (
           <WholeBook/>
         ) : source ? (
-          <EpisodeSourceView episode={episode} items={items} kind={kind} compare={view === "compare"}
-            create={canEdit ? source.create : undefined} askAgent={askAgent} allowNavigation={allowNavigation}/>
+          <EpisodeSourceView
+            episode={episode}
+            items={items}
+            kind={kind}
+            compare={view === "compare" && canEdit}
+            create={canEdit ? (selection) => begin(at(items.length - 1), undefined, selection) : undefined}
+            askAgent={askAgent}
+            allowNavigation={allowNavigation}
+          />
         ) : (
           canEdit && (
             <>

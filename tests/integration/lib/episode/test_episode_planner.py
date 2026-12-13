@@ -17,6 +17,7 @@ from lib.episode.episode_planner import (
     EpisodePlanningError,
     PlanningConflictError,
 )
+from lib.episode.episode_source_commands import EpisodeSourceError
 from tests.fakes import FakeTextGenerator
 
 SOURCE = (
@@ -495,6 +496,22 @@ class TestPlan:
         assert [e["title"] for e in eps] == ["山村少年", "下山"]
         assert eps[0]["hook"] == "古玉剑诀来历成谜"
         assert eps[0]["outline"] == {"story_beats": ["山村习武", "后山得玉"], "next_episode_teaser": "下集李恒下山"}
+
+    @pytest.mark.parametrize("cursor", ["novel.txt", "missing.txt"])
+    async def test_unreadable_cursor_or_next_file_blocks_planning(self, tmp_path: Path, cursor: str):
+        project_dir = _write_project(
+            tmp_path,
+            whole_source=("novel.txt", "missing.txt", "later.txt"),
+            extra={"split_position": {"source_file": f"source/{cursor}", "offset": len(SOURCE)}},
+        )
+        (project_dir / "source/later.txt").write_text(SOURCE, encoding="utf-8")
+        fake = _fake_generator([_plan_response(_THREE_EPISODE_DRAFT)])
+
+        with pytest.raises(EpisodeSourceError) as error:
+            await EpisodePlanner(project_dir, generator=fake).plan()
+
+        assert error.value.code == "whole_source_unavailable"
+        assert not fake.requests
 
     async def test_each_whole_source_file_is_planned_by_its_own_source_kind(self, tmp_path: Path):
         """剧情演绎里小说文件与剧本文件各按自己的类型规划，一个窗口只取一个文件的原文。"""

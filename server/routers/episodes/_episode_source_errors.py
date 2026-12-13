@@ -8,6 +8,7 @@ from server.http.i18n import Translator
 _STATUS: dict[str, int] = {
     "episode_source_conflict": 409,
     "source_cut_conflict": 409,
+    "whole_source_unavailable": 503,
     "source_file_not_found": 404,
     "episode_not_found": 404,
     "source_name_reserved": 400,

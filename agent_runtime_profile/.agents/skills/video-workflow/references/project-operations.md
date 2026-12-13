@@ -8,7 +8,8 @@
 
 ## 编辑源文
 
-- 导入原文用 `mcp__arcreel__upload_source`。整本选 `role="whole_source"`，已拆好的单集逐集用 `role="episode"`。按原稿选择 `source_kind`（小说 `novel`、剧本 `screenplay`），与项目创作类型无关。首次导入会尝试调用文本模型生成故事设定。若返回 `overview_error`，原文已经保存。
+- 广告项目已有第 1 集。先用 `mcp__arcreel__get_episode_source` 读取 `episode_id=1`，再用 `mcp__arcreel__edit_source_text` 把简报写入该集的 `text`，带上读到的 `source.revision`。
+- 其他项目导入原文用 `mcp__arcreel__upload_source`。整本选 `role="whole_source"`，已拆好的单集逐集用 `role="episode"`。按原稿选择 `source_kind`（小说 `novel`、剧本 `screenplay`），与项目创作类型无关。首次导入会尝试调用文本模型生成故事设定。若返回 `overview_error`，原文已经保存。
 - 写稿、修改或核对摘录时用 `mcp__arcreel__get_episode_source` 读取 `episode_id` 对应的本集原文。把读到的 `source.revision` 传给 `mcp__arcreel__edit_source_text` 的 `revision`。整段改写传 `text`，局部修改传 `replacements`，按顺序用 `new_text` 替换唯一命中的 `old_text`。只改类型时传 `source_kind`。
 - 遇到冲突先保留拟稿，重读本集并核对差异，确认仍适用的改动再提交。正式脚本使用独立的脚本修订号。
 

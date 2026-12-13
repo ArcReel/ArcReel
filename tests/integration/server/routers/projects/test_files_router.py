@@ -1,4 +1,6 @@
+import asyncio
 import dataclasses
+import json
 import os
 import shutil
 import sys
@@ -20,6 +22,13 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.backends.providers import CallPurpose
+from lib.episode.episode_source_commands import (
+    SourceEdit,
+    cut_episodes,
+    read_episode_source,
+    read_remainder,
+    set_episode_source_text,
+)
 from lib.i18n.zh import assets as zh_assets
 from lib.i18n.zh import errors as zh_errors
 from lib.project import project_trash
@@ -32,6 +41,7 @@ from server.routers.projects import files
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import wav_bytes
 from tests.fakes import (
+    FakeTextGenerator,
     fail_project_json_write,
     use_project_manager,
     use_text_generator,
@@ -937,6 +947,53 @@ class TestSourceMultiFormatUpload:
         result = project_trash.restore(project_dir, record.id)
         assert sorted(item.path for item in result.restored) == ["source/old (1).txt", "source/raw/old (1).txt"]
         assert (project_dir / "source/old.txt").read_text(encoding="utf-8") == "新内容"
+
+    def test_replace_cannot_overwrite_a_cut_source_through_an_alias(self, tmp_path, monkeypatch):
+        client, pm = _client(monkeypatch, tmp_path)
+        folder = pm.get_project_path("demo") / "source"
+        with client:
+            assert _upload_source(client, "demo", "Novel.txt", b"chapter").status_code == 200
+            remainder = read_remainder(pm, "demo")
+            assert remainder is not None
+            cut_episodes(pm, "demo", remainder.revision, [(2, {})])
+            alias = folder / "novel.txt"
+            if not alias.exists():
+                alias.hardlink_to(folder / "Novel.txt")
+            response = _upload_source(client, "demo", "novel.md", b"replaced", on_conflict="replace")
+
+        assert response.status_code == 409
+        assert alias.read_bytes() == b"chapter"
+        assert project_trash.list_records(folder.parent) == []
+
+    @pytest.mark.parametrize("manual", [False, True])
+    def test_initial_overview_after_concurrent_source_edit(self, tmp_path, monkeypatch, manual):
+        client, pm = _client(monkeypatch, tmp_path)
+        saved = {"synopsis": "手工设定"} if manual else None
+
+        def edit():
+            current = read_episode_source(pm, "demo", 1)
+            set_episode_source_text(pm, "demo", 1, SourceEdit(revision=current.revision, text="新正文"))
+            if manual:
+                pm.update_project("demo", lambda project: project.update(overview=saved))
+
+        class Generator(FakeTextGenerator):
+            async def generate(self, *args, **kwargs):
+                await asyncio.to_thread(edit)
+                return await super().generate(*args, **kwargs)
+
+        response = {"synopsis": "旧设定", "genre": "", "theme": "", "world_setting": "", "language": "en"}
+        use_text_generator(monkeypatch, Generator(json.dumps(response)).create)
+        with client:
+            upload = client.post("/api/v1/projects/demo/upload/source?role=episode", files={"file": ("ep.txt", b"old")})
+
+        assert upload.status_code == 200
+        assert read_episode_source(pm, "demo", 1).text == "新正文"
+        project = pm.load_project("demo")
+        assert upload.json()["overview"] == project.get("overview") == saved
+        assert upload.json().get("overview_error") == (
+            None if manual else zh_errors.MESSAGES["overview_inputs_changed"]
+        )
+        assert "source_language" not in project
 
     def test_failed_replace_of_an_unregistered_file_keeps_the_old_file(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)

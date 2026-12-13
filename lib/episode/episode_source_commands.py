@@ -1,6 +1,6 @@
 """本集原文的读取、写入和整本原文的追加。"""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -30,6 +30,7 @@ from lib.episode.source_kinds import (
 from lib.episode.source_text import SourceDoc, normalize_source_text, parse_positive_episode_num
 from lib.infra.content_digest import canonical_json_digest
 from lib.infra.json_io import atomic_write_bytes
+from lib.infra.project_write_journal import track_write
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -55,30 +56,24 @@ def register_whole_source_file(project: dict, rel: str, *, source_kind: SourceKi
     files.append({"source_file": rel, "source_kind": source_kind or DEFAULT_SOURCE_KIND})
 
 
-def _restore_file(path: Path, content: bytes | None) -> None:
-    """把 ``path`` 恢复成 ``content``；``content`` 为 None 表示原先没有这个文件。"""
-    if content is None:
-        path.unlink(missing_ok=True)  # hard-delete: rollback -- 撤销时移除事务前不存在的文件
-    else:
-        atomic_write_bytes(path, content, journal=False)
-
-
 def write_episode_source_file(
     project_dir: Path, episode: int, text: str, *, archive_existing: bool, undo: ExitStack
-) -> None:
-    """写集文件，并把撤销登记进 ``undo``。``archive_existing`` 时盘上已有的同名文件不是这一集的原文，先改名留底再写。"""
+) -> Path | None:
+    """同名的未登记文件永久留底。改写本集时返回临时备份，调用方在登记成功后清理。"""
     path = episode_source_path(project_dir, episode)
     if path.is_symlink():
         raise EpisodeSourceError("episode_source_symlink", f"集（id={episode}）的集文件是符号链接，拒绝写入")
-    previous: bytes | None = None
-    if archive_existing and path.exists():
-        archived = archive_episode_file_path(path)
-        path.rename(archived)
-        undo.callback(archived.rename, path)
-    elif path.exists():
-        previous = path.read_bytes()
-    undo.callback(_restore_file, path, previous)
+    backup = None
+    if path.exists():
+        backup = archive_episode_file_path(path)
+        # 改名前记录原件。磁盘满时锁内撤销只需改名，不必重写正文。
+        track_write(path, backup)
+        path.replace(backup)
+        undo.callback(backup.replace, path)
+    else:
+        undo.callback(path.unlink, missing_ok=True)  # hard-delete: rollback -- 撤销新建的集文件
     atomic_write_bytes(path, text.encode("utf-8"))
+    return None if archive_existing else backup
 
 
 def _require_text(text: str) -> str:
@@ -199,19 +194,26 @@ def set_episode_source_text(
             old = normalize_source_text(replacement.old_text)
             if text.find(old) < 0 or text.find(old) != text.rfind(old):
                 raise EpisodeSourceError("episode_source_match", "替换片段须在原文中恰好出现一次。")
-            text = text.replace(old, normalize_source_text(replacement.new_text), 1)
+            text = normalize_source_text(text.replace(old, replacement.new_text, 1))
         text = _require_text(text)
         kind = edit.source_kind or current.source_kind
         if (text, kind) == (current.text, current.source_kind):
             return current
         entry = _entry(project, episode)
+        backup = None
         if text != current.text:
-            write_episode_source_file(folder.parent, episode, text, archive_existing=not current.text, undo=undo)
+            backup = write_episode_source_file(
+                folder.parent, episode, text, archive_existing=not current.text, undo=undo
+            )
         first = importing and claim_story(project)
         entry.update(source_origin="own", source_kind=kind, source_revision=uuid4().hex)
-        return EpisodeSource(
+        result = EpisodeSource(
             first_import=first, episode_id=episode, text=text, source_kind=kind, revision=entry["source_revision"]
         )
+    if backup is not None:
+        with suppress(OSError):
+            backup.unlink()  # hard-delete: temp -- 已提交的原文编辑不保留旧稿
+    return result
 
 
 class Remainder(BaseModel):
@@ -227,6 +229,8 @@ def remainder(project: dict, docs: list[SourceDoc]) -> Remainder | None:
     if not remaining:
         return None
     doc = remaining[0]
+    if doc is None:
+        raise EpisodeSourceError("whole_source_unavailable", "无法读取待切分的整本原文。请检查原文文件后重试。")
     offset = next(len(item.text) for item in docs if item.rel_path == doc.rel_path) - len(doc.text)
     kind = whole_source_file_kind(project, doc.rel_path) or "novel"
     revision = canonical_json_digest([doc.rel_path, offset, doc.text, kind])

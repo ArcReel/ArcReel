@@ -365,6 +365,7 @@ ArcReel 1.0.0 uses project schema **`v23`**. Startup, ZIP import, and restoratio
 **Review migration results**
 
 - The project message about items adjusted during the upgrade opens a read-only migration report. “Adjusted” lists structural changes and kept copies. “Could not import” lists files preserved in place but left unregistered. Archive imports with these adjustments prompt for confirmation before completing; cancel to discard that import.
+- If the report flags an unverified split position, check the preserved source and import only the part that remains to be split.
 - After upgrading from an older release, check the global and project default models. ArcReel preserves the previously used models when it can reconstruct the choices; select a model in Settings if the old choice could not be recovered.
 - Project-level migration backups sit beside modified files and end in `.bak.v<starting-version>-<timestamp>`. Copies kept to resolve conflicts end in `.kept.v<starting-version>-<timestamp>`. Project-level backups cover only files touched by the migration; use your full pre-upgrade backup to restore the entire instance.
 

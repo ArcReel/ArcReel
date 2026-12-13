@@ -221,6 +221,8 @@ async def execute_plan_episodes(
             outcome = ToolOutcome(problem=unsupported_reasoning_effort_problem(exc))
         except ModelNotInCatalogError as exc:
             outcome = ToolOutcome(problem=model_not_in_catalog_problem(exc))
+        except EpisodeSourceError as exc:
+            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
         except NoCutPointError as exc:
             outcome = ToolOutcome(
                 problem=ToolProblem(
