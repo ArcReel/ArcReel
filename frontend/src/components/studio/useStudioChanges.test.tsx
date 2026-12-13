@@ -33,3 +33,29 @@ it("收起检查器后在原地址高亮被遮住的镜头并清除提示点", a
     vi.restoreAllMocks();
   }
 });
+
+it("剪辑舞台只为当前剪法打亮，同集另一条剪法的改动只在选择器留点", async () => {
+  const location = parseStudioLocation("/app/studio/proj/episodes/1/edit", "?tl=a")!;
+  render(<>
+    <button data-testid="edit-timeline-picker">剪法</button>
+    <main data-stage-content="edit">舞台</main>
+  </>);
+  const picker = screen.getByText("剪法");
+  const stage = screen.getByText("舞台");
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+  const original = document.elementFromPoint;
+  document.elementFromPoint = () => stage;
+  try {
+    const { result } = renderHook(() => useStudioChanges(location));
+    const change = (timeline_id: string) => ({ entity_type: "episode", action: "updated", target: { kind: "timeline", episode_id: 1, timeline_id } }) as const;
+    result.current([change("b")]);
+    await waitFor(() => expect(picker).toHaveAttribute("data-change-dot"));
+    expect(stage).not.toHaveAttribute("data-change-pulse");
+    result.current([change("a")]);
+    await waitFor(() => expect(stage).toHaveAttribute("data-change-pulse"));
+    expect(picker).toHaveAttribute("data-change-dot");
+  } finally {
+    document.elementFromPoint = original;
+    vi.restoreAllMocks();
+  }
+});
