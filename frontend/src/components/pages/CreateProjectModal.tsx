@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
+import { studioProjectPath } from "@/components/studio/studio-location";
 import { API } from "@/api";
 import type { ModelSettingEntry } from "@/types";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -222,7 +223,7 @@ export function CreateProjectModal() {
         grid_storyboard: basics.gridStoryboard,
         ...(duration.speechRate !== null ? { speech_rate_units_per_second: duration.speechRate } : {}),
         ...(contentMode === "ad"
-          ? { target_duration: duration.targetDuration ?? undefined }
+          ? { target_duration: duration.targetDuration ?? undefined, brief: basics.brief?.trim() ? basics.brief : undefined }
           : {
               default_duration: models.defaultDuration,
               ...(duration.episodeTargetDuration !== null
@@ -265,7 +266,7 @@ export function CreateProjectModal() {
       }
 
       setShowCreateModal(false);
-      navigate(`/app/projects/${resp.name}`);
+      navigate(isAd ? studioProjectPath(resp.name) : `/app/projects/${resp.name}`);
     } catch (err) {
       useAppStore.getState().pushToast(t("create_project_failed", { message: errMsg(err) }), "error");
       setCreating(false);

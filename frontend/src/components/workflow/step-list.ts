@@ -9,14 +9,13 @@ import type {
   WorkflowPlan,
   WorkflowPlanStep,
 } from "@/types/workflow";
-import { ROUTE_APP_SETTINGS, settingsSectionPath, WORKSPACE_ROUTE_PRODUCTS, episodeEditViewPath } from "@/app-routes";
+import { ROUTE_APP_SETTINGS, settingsSectionPath, episodeEditViewPath } from "@/app-routes";
 import { episodesViewPath } from "@/components/canvas/episodes/episodes-view-model";
 import type { EpisodeSurface } from "@/stores/episode-surface-store";
 import { formatNameList } from "@/utils/list-format";
 
 
 export type StepRowKey =
-  | "brief"
   | "source"
   | "plan"
   | "script"
@@ -36,8 +35,6 @@ export type StepIntent =
   | { type: "open_author_prompts" }
   | { type: "start_blank_script" }
   | { type: "open_script_plan" }
-  | { type: "generate_ad_script" }
-  | { type: "open_ad_script"; regenerate: boolean }
   | { type: "asset_batch"; episodeId: number }
   | { type: "storyboard_batch"; episodeId: number; kind: StoryboardBatchKind }
   | { type: "create_edit_timeline" }
@@ -200,37 +197,7 @@ function buildRows(facts: Facts, ctx: StepListContext): StepRowView[] {
   const rows: StepRowView[] = [];
   const nextType = plan.next_action.type;
 
-  if (facts.isAd) {
-    const present = content.ad_inputs === "present";
-    const notes: StepNote[] = [];
-    if (content.products_without_selling_points.length > 0) {
-      notes.push({
-        key: "selling-points",
-        tone: "info",
-        text: t("workflow:note_products_without_selling_points", {
-          count: content.products_without_selling_points.length,
-          names: formatNameList(content.products_without_selling_points, ctx.lang),
-        }),
-        act: {
-          key: "selling-points",
-          label: t("workflow:act_view_products"),
-          kind: "nav",
-          intent: { type: "route", path: `/${WORKSPACE_ROUTE_PRODUCTS}` },
-        },
-      });
-    }
-    rows.push({
-      key: "brief",
-      title: t("workflow:row_brief"),
-      tone: present ? "done" : "todo",
-      status: present ? t("workflow:status_brief_present") : t("workflow:status_brief_absent"),
-      notes,
-      acts: present
-        ? [{ key: "edit-brief", label: t("workflow:act_edit_brief"), kind: "nav", intent: { type: "route", path: "/" } }]
-        : [],
-      steps: stepsFor(facts, ["project_input", "selling_points"]),
-    });
-  } else {
+  {
     const present = content.episode_source === "present";
     const notes: StepNote[] = [];
     if (content.episode_plan_stale) {
@@ -326,27 +293,14 @@ function buildRows(facts: Facts, ctx: StepListContext): StepRowView[] {
     scriptStatus = t("workflow:status_none");
     scriptTone = "todo";
   }
-  const generateOp = status.operations.generate_script;
-  const scriptActs: StepAct[] =
-    facts.isAd && formal === "present" && operationApplies(generateOp)
-      ? [
-          {
-            key: "regenerate-script",
-            label: t("dashboard:ad_script_regenerate"),
-            kind: "ai",
-            intent: { type: "open_ad_script", regenerate: true },
-            disabledReason: generateOp?.reason === "formal_script_exists" ? null : refusalReason(t, generateOp),
-          },
-        ]
-      : [];
   rows.push({
     key: "script",
     title: t("workflow:row_script"),
     tone: scriptTone,
     status: scriptStatus,
     notes: [],
-    acts: scriptActs,
-    steps: stepsFor(facts, facts.isAd ? ["final_script", "script_structure"] : ["script_structure"]),
+    acts: [],
+    steps: stepsFor(facts, ["script_structure"]),
   });
 
   const pending = content.pending_authoring_ids.length;
@@ -395,7 +349,7 @@ function buildRows(facts: Facts, ctx: StepListContext): StepRowView[] {
     status: promptsStatus,
     notes: promptsNotes,
     acts: promptsActs,
-    steps: stepsFor(facts, facts.isAd ? [] : ["final_script"]),
+    steps: stepsFor(facts, ["final_script"]),
   });
 
   rows.push(assetsRow(facts, ctx));
@@ -585,11 +539,8 @@ function ownerRow(facts: Facts, rows: StepRowView[], action: WorkflowNextAction)
     case "confirm_script_plan":
       return "plan";
     case "provide_episode_source":
-      return facts.isAd ? "script" : "source";
-    case "collect_project_input":
-      return facts.isAd ? "brief" : null;
+      return "source";
     case "start_blank_script":
-    case "generate_script":
     case "add_script_items":
     case "patch_episode_script":
       return "script";
@@ -629,17 +580,6 @@ function agentAct(
   };
 }
 
-function adScriptAct(t: TFunction, disabledReason?: string | null): StepAct {
-  return {
-    key: "ai-generate-script",
-    label: t("dashboard:ad_script_generate"),
-    kind: "ai",
-    emphasis: "secondary",
-    intent: { type: "generate_ad_script" },
-    disabledReason,
-  };
-}
-
 function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): NextStepView | null {
   const { t } = ctx;
   const { plan, content } = facts;
@@ -661,7 +601,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
     hint: null as StepNote | null,
   };
   const alternatives = plan.next_alternatives.flatMap((alt): StepAct[] => {
-    if (alt.type === "provide_episode_source" && !facts.isAd) return [provideSourceAct(t)];
+    if (alt.type === "provide_episode_source") return [provideSourceAct(t)];
     if (alt.type === "start_blank_script") return [blankScriptAct(t)];
     if (alt.type === "create_episode") {
       return [
@@ -711,35 +651,6 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
           },
         ],
       };
-    case "generate_script":
-      return {
-        ...base,
-        detail: t("workflow:next_detail_generate_script"),
-        actionHint: t("workflow:action_hint_ai_and_agent"),
-        instruction: { initial: "", persist: null },
-        primary: [agentAct(t, t("workflow:agent_prefill_generate_script", { episodeRef })), adScriptAct(t)],
-        alternatives,
-      };
-    case "collect_project_input": {
-      const reason = refusalReason(t, plan.status.operations.generate_script) ?? t("workflow:refusal_ad_brief_and_products_missing");
-      return {
-        ...base,
-        title: t("workflow:next_title_generate_script"),
-        detail: t("workflow:next_detail_generate_script"),
-        actionHint: t("workflow:action_hint_ai_and_agent"),
-        primary: [
-          agentAct(t, t("workflow:agent_prefill_generate_script", { episodeRef }), undefined, reason),
-          adScriptAct(t, reason),
-        ],
-        alternatives,
-        hint: {
-          key: "fill-brief",
-          tone: "info",
-          text: t("workflow:hint_fill_brief"),
-          act: { key: "fill-brief", label: t("workflow:act_fill_brief"), kind: "nav", intent: { type: "route", path: "/" } },
-        },
-      };
-    }
     case "add_script_items":
       return {
         ...base,

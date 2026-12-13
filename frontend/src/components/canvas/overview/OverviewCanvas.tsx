@@ -7,8 +7,6 @@ import { useOverviewGenerateStore } from "@/stores/overview-generate-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData, ProjectOverview } from "@/types";
 
-import { AdBrief } from "./AdBrief";
-import { AdProducts } from "./AdProducts";
 import { AssetProgressLine } from "./AssetProgressLine";
 import { CostLine } from "./CostLine";
 import { HandoffTip } from "./HandoffTip";
@@ -54,8 +52,8 @@ export function OverviewCanvas({ projectName, projectData, readOnly = false }: O
 
   const hasWholeSource = (projectData.whole_source_files?.length ?? 0) > 0;
   const emptyProject =
-    !isAd && !hasStorySetting(projectData.overview) && (projectData.episodes?.length ?? 0) === 0 && !hasWholeSource;
-  const showWelcome = !readOnly && !generating && emptyProject;
+    !hasStorySetting(projectData.overview) && (projectData.episodes?.length ?? 0) === 0 && !hasWholeSource;
+  const showWelcome = !readOnly && (isAd || (!generating && emptyProject));
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto p-6 [scrollbar-gutter:stable] @3xl/canvas:p-8">
@@ -70,23 +68,7 @@ export function OverviewCanvas({ projectName, projectData, readOnly = false }: O
               <CostLine projectName={projectName} readOnly={readOnly} />
             </div>
           </div>
-          {isAd ? (
-            <>
-              <AdBrief
-                key={projectName}
-                projectName={projectName}
-                brief={projectData.brief}
-                targetDuration={projectData.target_duration}
-                readOnly={readOnly}
-              />
-              <AdProducts
-                key={`${projectName}:products`}
-                projectName={projectName}
-                products={projectData.products}
-                readOnly={readOnly}
-              />
-            </>
-          ) : (
+          {!isAd && (
             <StorySetting
               key={projectName}
               projectName={projectName}

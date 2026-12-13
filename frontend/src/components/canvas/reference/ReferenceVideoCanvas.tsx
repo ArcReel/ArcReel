@@ -51,11 +51,9 @@ import {
   type ReferenceBatchSkipReason,
 } from "./ReferenceBatchPreviewDialog";
 import { hasReferenceOverflow, referenceBatchOutcome } from "./batch-outcome";
-import { AdScriptButton, AdScriptProgress } from "@/components/canvas/shared/AdScriptDialog";
 import { BatchFillButton, useBatchGap } from "@/components/canvas/episode-page/BatchFillButton";
 import { EpisodeHeaderActions } from "@/components/canvas/episode-page/EpisodeHeaderActions";
 import type { EpisodeCanvasContext } from "@/components/canvas/episode-page/EpisodePage";
-import { NoScriptBlankState } from "@/components/canvas/shared/StartBlankScriptButton";
 import { VoiceLegacyBanner } from "./VoiceLegacyBanner";
 import { computeVoiceLegacyNotice } from "./voice-legacy-notice";
 import { useReferenceDurationGate } from "@/hooks/useReferenceDurationGate";
@@ -935,7 +933,6 @@ export function ReferenceVideoCanvas({
     view === "board" &&
     (voiceLegacyNotice.count > 0 ||
       visiblePartialAuthoring !== null ||
-      (hasScript && !showPreprocess) ||
       Boolean(error));
 
   const renderDurationControl = (unit: ReferenceVideoUnit, edit: EditUnit<string>) => {
@@ -1167,9 +1164,6 @@ export function ReferenceVideoCanvas({
     <div className="flex min-h-0 flex-1 flex-col">
       {view === "board" && (
         <EpisodeHeaderActions>
-          {hasScript && !showPreprocess && (
-            <AdScriptButton projectName={projectName} episode={episode} regenerate />
-          )}
           {hasScript && (
             <PromptAuthoringButton
               projectName={projectName}
@@ -1218,9 +1212,6 @@ export function ReferenceVideoCanvas({
             />
           )}
 
-          {hasScript && !showPreprocess && (
-            <AdScriptProgress projectName={projectName} episode={episode} noScript={false} className="mx-5 my-2" />
-          )}
 
           {error && (
             <p role="alert" className="bg-destructive/10 px-5 py-2 text-xs text-destructive">
@@ -1282,9 +1273,7 @@ export function ReferenceVideoCanvas({
           ) : (
             <>
               <div className="col-start-2 row-start-1 row-end-3 flex min-h-0 flex-col">
-                {!hasScript && !showPreprocess ? (
-                  <NoScriptBlankState projectName={projectName} episode={episode} className="flex-1 text-xs" />
-                ) : hasScript && units.length === 0 ? (
+                {hasScript && units.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground">
                     <p>{t("reference_canvas_empty")}</p>
                     <Button disabled={!revision} onClick={onAdd}>

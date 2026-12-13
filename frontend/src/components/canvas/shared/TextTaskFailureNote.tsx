@@ -7,7 +7,6 @@ import { DefaultModelSettingsLink } from "@/components/shared/model-config/Defau
 import { OutputTruncationHint } from "@/components/shared/task-status/OutputTruncationHint";
 import { TaskFailureDetails } from "@/components/shared/task-status/TaskFailureDetails";
 import { Button } from "@/components/ui/button";
-import { isAdScriptTask } from "@/hooks/useAdScriptEntry";
 import { selectRecentTasks, useTasksStore } from "@/stores/tasks-store";
 import { outputTruncationOf } from "@/utils/tasks/output-truncation";
 
@@ -21,13 +20,9 @@ const FAILURE_KEYS: Record<EpisodeTextTaskKind, string> = {
 export function TextTaskFailureNote({
   projectName,
   episode,
-  isAd = false,
-  hasScript = true,
 }: {
   projectName: string;
   episode: number;
-  isAd?: boolean;
-  hasScript?: boolean;
 }) {
   const { t } = useTranslation(["dashboard", "common", "errors"]);
   const failure = useTasksStore(useShallow((s) => latestEpisodeTextTaskFailure(selectRecentTasks(s), projectName, episode)));
@@ -38,8 +33,6 @@ export function TextTaskFailureNote({
     failure.task.error_code === "text_wait_timeout"
       ? t("errors:text_wait_timeout")
       : (failure.task.error_message ?? t("script_plan_failed_unknown"));
-  const adScript =
-    failure.kind === "text_episode_script" && isAd && (!hasScript || isAdScriptTask(failure.task));
   return (
     <div
       role="alert"
@@ -47,7 +40,7 @@ export function TextTaskFailureNote({
     >
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-        <p className="m-0 text-destructive">{t(adScript ? "ad_script_failed" : FAILURE_KEYS[failure.kind], { reason })}</p>
+        <p className="m-0 text-destructive">{t(FAILURE_KEYS[failure.kind], { reason })}</p>
         {failure.task.error_code === "text_default_model_not_set" ? <DefaultModelSettingsLink /> : null}
         {truncation ? <OutputTruncationHint truncation={truncation} /> : null}
         <TaskFailureDetails

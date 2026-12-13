@@ -4,7 +4,6 @@ import { ListChecks } from "lucide-react";
 import { useLocation } from "wouter";
 import { API } from "@/api";
 import {
-  enqueueAdScript,
   enqueuePromptAuthoring,
   promptAuthoringResourceId,
 } from "@/actions/generation";
@@ -27,7 +26,6 @@ import { promptAuthoringHandoffText } from "@/components/canvas/shared/prompt-au
 import { prefillAssistant } from "@/components/shared/prefill-assistant";
 import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { useAdScriptStore } from "@/stores/ad-script-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEpisodeSurfaceStore } from "@/stores/episode-surface-store";
 import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
@@ -130,7 +128,6 @@ const CLOSES_POPOVER = new Set<StepAct["intent"]["type"]>([
   "agent",
   "open_author_prompts",
   "open_script_plan",
-  "open_ad_script",
   "asset_batch",
   "storyboard_batch",
   "show_surface",
@@ -311,9 +308,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
         case "open_script_plan":
           useScriptPlanStore.getState().open({ projectName, episode: episodeId, replaces: "formal_script" });
           return;
-        case "open_ad_script":
-          useAdScriptStore.getState().open({ projectName, episode: episodeId, regenerate: intent.regenerate });
-          return;
         case "asset_batch":
           setAssetBatchEpisode(intent.episodeId);
           return;
@@ -357,17 +351,6 @@ export function WorkflowPanel({ projectName, episode, onViewUnit, onRegenerate, 
               entry_ids: null,
               rewrite: false,
               instructions: instruction.trim() || null,
-              overwrite_revision: null,
-            });
-            break;
-          case "generate_ad_script":
-            if (isResourceBusy("text_episode_script", projectName, promptAuthoringResourceId(episodeId))) {
-              pushToast(t("dashboard:ad_script_busy"), "error");
-              break;
-            }
-            await enqueueAdScript(projectName, episodeId, {
-              instructions: instruction.trim() || null,
-              regenerate: false,
               overwrite_revision: null,
             });
             break;

@@ -62,8 +62,6 @@ export function makeContent(overrides: Partial<WorkflowContent> = {}): WorkflowC
     episode_count: 1,
     whole_source: "present",
     source_remaining: false,
-    ad_inputs: "not_applicable",
-    products_without_selling_points: [],
     episode_source: "present",
     episode_plan_stale: false,
     expected_stale_script_plan_revision: null,

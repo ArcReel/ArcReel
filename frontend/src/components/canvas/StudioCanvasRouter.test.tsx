@@ -1207,8 +1207,12 @@ describe("StudioCanvasRouter", () => {
     });
 
     vi.spyOn(API, "getWorkspace").mockResolvedValue(
-      makeWorkspaceResponse(makeProjectData({ content_mode: "ad" })),
+      makeWorkspaceResponse(makeProjectData({
+        content_mode: "ad",
+        episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
+      })),
     );
+    vi.spyOn(API, "getScript").mockResolvedValue({ script, revision: 8 });
     const moveSpy = vi.spyOn(API, "moveScriptItem").mockResolvedValue({ success: true });
 
     renderAt("/episodes/1");

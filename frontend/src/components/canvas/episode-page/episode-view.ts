@@ -4,9 +4,9 @@ import type { ProjectData } from "@/types";
 import type { EpisodeScript } from "@/types/projects/script";
 import type { GenerationRoute } from "@/utils/generation-mode";
 
-export const EPISODE_VIEWS = ["setting", "plan", "grid", "board", EPISODE_VIEW_EDIT] as const;
+export const EPISODE_VIEWS = ["plan", "grid", "board", EPISODE_VIEW_EDIT] as const;
 export type EpisodeView = (typeof EPISODE_VIEWS)[number];
-export type CanvasView = Exclude<EpisodeView, "setting" | "edit">;
+export type CanvasView = Exclude<EpisodeView, "edit">;
 
 export interface EpisodeViewFacts {
   isAd: boolean;
@@ -29,7 +29,7 @@ export function showsEpisodeSource(
   demo: boolean,
 ): boolean {
   const meta = projectData?.episodes?.find((entry) => entry.episode === episode);
-  return meta !== undefined && !script && !hasEpisodeDraft(meta) && projectData?.content_mode !== "ad" && !demo;
+  return meta !== undefined && !script && !hasEpisodeDraft(meta) && !demo;
 }
 
 export interface EpisodeViewTab {
@@ -45,7 +45,6 @@ function planAvailable(facts: EpisodeViewFacts): boolean {
 export function episodeViewTabs(facts: EpisodeViewFacts): EpisodeViewTab[] {
   const plan = planAvailable(facts);
   const tabs: EpisodeViewTab[] = [];
-  if (facts.isAd) tabs.push({ view: "setting", disabled: false });
   if (plan) tabs.push({ view: "plan", disabled: false });
   if (facts.grid) tabs.push({ view: "grid", disabled: facts.sourceReview });
   const boardEnabled =
