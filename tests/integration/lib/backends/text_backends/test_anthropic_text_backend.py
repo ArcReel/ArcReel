@@ -343,7 +343,9 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
             assert (row.input_tokens, row.output_tokens) == (None, None)
             assert row.cost_amount == 0.0
             rows = await UsageRepository(session).fetch_summary_rows(filters=UsageFilters(project_name="demo"))
-            assert aggregate_usage(rows).cost == {}
+            summary = aggregate_usage(rows)
+            assert summary.failed == 1
+            assert summary.cost == {}
         return
     assert [p.phase for p in progress][:2] == ["waiting", "receiving"]
     count = 3 if outcome == "fallback_failed" else 1
