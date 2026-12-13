@@ -271,7 +271,10 @@ def build(
         atomic_write_json(path / "scripts" / f"episode_{n}.json", script)
         register_current_artifact(path, ArtifactKey.episode_script(n))
         if len(filmed) == units and (episodes >= 300 or distribution != "mixed"):
-            EditTimelineService(pm)._create_from_script_sync(PROJECT, n, "剪辑", RevisionAuthor(kind="creator"))
+            # 合成项目在写入本地视频之前装配，尚无需要回取的远端版本。
+            EditTimelineService(pm)._create_from_script_sync(
+                PROJECT, n, "剪辑", RevisionAuthor(kind="creator"), pending=None
+            )
         for uid, prompt in filmed.items():
             if episodes >= 300:
                 history[uid] = _large_video(path, uid, video_kb, prompt)
