@@ -14,16 +14,15 @@ import type { PreviewPlayer } from "./usePreviewPlayer";
  * 松手时把整个手势作为一批操作提交一次；Esc 或指针被系统取消时放弃，不落稿。
  */
 const ZOOMS = [12, 24, 48, 96, 192] as const;
-const LABEL_WIDTH = 80;
 /** 片段块窄于此宽度时不显示转场名，转场仍在检查器中可见。 */
 const BADGE_MIN_WIDTH = 64;
 
-/** 让整条时间线（另留 1 秒）放进轨道可见宽度的最大缩放档；宽度未知时取中档。 */
+/** 让整条时间线（另留 1 秒）放进轨道内容区可见宽度的最大缩放档；宽度未知时取中档。 */
 function fitZoom(width: number, duration: number): number {
   if (width <= 0) return 2;
   let fits = 0;
   ZOOMS.forEach((pps, index) => {
-    if ((duration + 1) * pps <= width - LABEL_WIDTH) fits = index;
+    if ((duration + 1) * pps <= width) fits = index;
   });
   return fits;
 }
@@ -72,8 +71,10 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   // 首次挂载时按轨道区宽度自适应；作者手动缩放后以手动档为准。
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
+  // 内容区与标签列同源：可见宽度取滚动容器宽度减去内容区实际偏移（标签列随根字号变化）。
   const measure = useCallback((node: HTMLDivElement | null) => {
-    if (node) setTrackWidth((width) => width || node.clientWidth);
+    const scroller = node?.closest<HTMLElement>('[data-testid="edit-tracks"]');
+    if (node && scroller) setTrackWidth((width) => width || scroller.clientWidth - node.offsetLeft);
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -231,10 +232,11 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
         aria-label={t("edit_tracks_keys")}
         onKeyDown={onKeyDown}
         data-testid="edit-tracks"
-        ref={measure}
         className="focus-ring relative min-h-0 overflow-auto rounded-md border border-border"
       >
-        <div className="relative w-(--tracks-w) pl-20" style={{ "--tracks-w": `${totalWidth + LABEL_WIDTH}px` } as CSSProperties}>
+        {/* 标签列是外层左内边距；各轨内容与播放头共用内层原点，时间 t 落在 t × pps 处。 */}
+        <div className="w-max pl-20">
+        <div ref={measure} className="relative w-(--tracks-w)" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}>
           <Lane className="h-6">
             <div
               data-testid="edit-ruler"
@@ -341,8 +343,9 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
             aria-hidden
             data-testid="edit-playhead"
             className="pointer-events-none absolute inset-y-0 left-(--x) w-px bg-foreground"
-            style={{ "--x": `${64 + player.t * pps}px` } as CSSProperties}
+            style={{ "--x": `${player.t * pps}px` } as CSSProperties}
           />
+        </div>
         </div>
       </div>
     </section>
@@ -413,7 +416,7 @@ function ClipBlock({
       )}
       style={{ "--x": `${left}px`, "--w": `${width - 2}px`, "--unit-hue": unitHue(clip.unit_id) } as CSSProperties}
     >
-      <span className="pointer-events-none flex h-full flex-col justify-between p-1 leading-none">
+      <span className="pointer-events-none flex h-full flex-col justify-between p-1 leading-tight">
         <span className="flex min-w-0 items-start gap-1">
           <b className={cn("truncate", badge && "shrink-0")}>{clip.id}</b>
           {badge ? (
