@@ -14,13 +14,15 @@ from lib.artifacts.generation_input import (
 )
 from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.image_errors import ImageCapabilityError
-from lib.config.resolver import ImageBucketCapabilityError
+from lib.catalog.errors import ModelNotInCatalogError
+from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
 from lib.project.resource_paths import resource_relative_path
 from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.video_runtime.image_resolution import ImageRuntime
 from server.services.tasks.generation_context import ImageLaneRequest, ImageLaneResult, resolve_generation_context
 
 
@@ -48,10 +50,8 @@ async def reference_image_limit(
 
 async def i2i_uses_external_image_url(project: Mapping[str, Any]) -> bool:
     """当前项目 i2i 图像通道在 ``reference_images`` 槽位是否需要外部图片 URL 供给。"""
-    from lib.config.resolver import ConfigResolver
     from lib.db import async_session_factory
     from lib.video_runtime.image_assembly import image_spec_uses_image_url
-    from lib.video_runtime.image_resolution import ImageRuntime
 
     try:
         target = await ImageRuntime(ConfigResolver(async_session_factory)).resolve(dict(project), None, bucket="i2i")
@@ -95,6 +95,24 @@ async def i2i_external_image_supply_problem(project: Mapping[str, Any]) -> Gener
             action=GenerationAction.CONFIGURE_PROVIDER,
         )
     return None
+
+
+async def image_lane_problem(
+    project: dict, lane: Literal["t2i", "i2i"], capabilities: ConfigResolver
+) -> GenerationProblem | None:
+    try:
+        await ImageRuntime(capabilities).read_bucket(project, lane)
+    except (ImageBucketCapabilityError, ModelNotInCatalogError) as exc:
+        return GenerationProblem(
+            code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
+        )
+    except ValueError:
+        return GenerationProblem(
+            code="image_default_model_not_set",
+            detail="请选择可用的图片模型",
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return await i2i_external_image_supply_problem(project) if lane == "i2i" else None
 
 
 def limit_problem(exc: ImageCapabilityError) -> GenerationProblem:
@@ -175,19 +193,17 @@ async def active_storyboard_ids(
     return frozenset(str(task["resource_id"]) for task in tasks if task.get("resource_id"))
 
 
-def check_storyboard_image_limit(
+def storyboard_reference_images(
     project: Mapping[str, Any],
     script: dict[str, Any],
     project_path: Path,
     *,
     episode: int,
     resource_id: str,
-    limit: tuple[int | None, str],
     planned_ids: Set[str] = frozenset(),
     observation: InputObservation | None = None,
-) -> int:
-    """检查预计携带的参考图并返回预计参考图数量；``planned_ids`` 包含在途和本批已放行的分镜。"""
-    maximum, model = limit
+) -> list[VisualReference]:
+    """实有参考图加上在途或本批已放行的前镜，按执行时的装配规则去重。"""
     assembled = storyboard_image_input(
         project,
         script,
@@ -211,6 +227,30 @@ def check_storyboard_image_limit(
                         logical_id=previous_id,
                     )
                 )
-    if maximum is not None:
-        require_reference_image_limit(visuals, maximum, model=model)
+    return visuals
+
+
+def check_storyboard_image_limit(
+    project: Mapping[str, Any],
+    script: dict[str, Any],
+    project_path: Path,
+    *,
+    episode: int,
+    resource_id: str,
+    limit: tuple[int | None, str],
+    planned_ids: Set[str] = frozenset(),
+    observation: InputObservation | None = None,
+) -> int:
+    """检查预计携带的参考图并返回预计参考图数量；``planned_ids`` 包含在途和本批已放行的分镜。"""
+    maximum, model = limit
+    visuals = storyboard_reference_images(
+        project,
+        script,
+        project_path,
+        episode=episode,
+        resource_id=resource_id,
+        planned_ids=planned_ids,
+        observation=observation,
+    )
+    require_reference_image_limit(visuals, maximum, model=model)
     return len(visuals)

@@ -165,6 +165,36 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert all(m["task"]["batch_id"] == batch["batch_id"] for m in batch["members"][:2])
 
 
+@pytest.mark.parametrize("explicit_t2i", [False, True])
+async def test_rejected_predecessor_does_not_supply_a_storyboard_reference(
+    board_client, board_projects, board_queue, explicit_t2i
+):
+    from lib.config.resolver import ConfigResolver
+    from server.agent_toolset.declaration import invoke_declaration
+    from server.agent_toolset.media_generation import GENERATE_STORYBOARDS
+    from server.services.runtime import CallerContext, ProjectScope, Services
+
+    project = board_projects.load_project(PROJECT)
+    first = _segment("E1S05", image_model=project["image_provider_i2i"])
+    second = _segment("E1S06", image_model=project["image_provider_t2i"] if explicit_t2i else None)
+    _write_episode(board_projects, [first, second])
+    args = {"scope": "batch", "action": "storyboard", "episode_id": 1}
+    quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
+    assert quote["skipped"] == [{"unit_id": "E1S05", "reason": "image_capability_missing_t2i"}]
+    assert quote["targets"] == [{"unit_id": "E1S06", "kind": "new"}]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
+
+    outcome = await invoke_declaration(
+        GENERATE_STORYBOARDS,
+        {"script": "episode_1.json"},
+        ProjectScope(PROJECT, board_projects.data_root),
+        CallerContext(DEFAULT_USER_ID, "mcp"),
+        Services(board_projects, ConfigResolver(board_queue.session_factory), board_queue, board_queue.session_factory),
+    )
+    assert outcome.problem is None
+    assert {m.unit_id: m.receipt for m in outcome.value.members} == {"E1S05": "blocked", "E1S06": "submitted"}
+
+
 async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(
     board_client, board_projects, board_queue
 ):

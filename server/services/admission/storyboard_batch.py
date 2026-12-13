@@ -1,7 +1,8 @@
 """读取正式脚本并按生成目标规划分镜图，预检与提交共用。"""
 
+import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.generation_input import project_input_observation
 from lib.backends.image_errors import ImageCapabilityError
+from lib.config.resolver import ConfigResolver
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import (
     TaskSpec,
@@ -31,6 +33,7 @@ from lib.generation.generation_result import (
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
 from lib.prompts.prompt_builders import render_storyboard_image_prompt
+from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
@@ -45,9 +48,11 @@ from server.services.admission.cost_estimation import (
 )
 from server.services.admission.image_references import (
     active_storyboard_ids,
-    check_storyboard_image_limit,
+    image_lane_problem,
     limit_problem,
+    planned_previous_storyboard_ids,
     reference_image_limit,
+    storyboard_reference_images,
 )
 from server.services.admission.reference_admission import reference_admission_problems
 
@@ -166,16 +171,16 @@ class StoryboardImageBatchPlan:
         ]
 
 
-def plan_storyboard_image_batch(
+async def plan_storyboard_image_batch(
     *,
-    project: Mapping[str, Any],
+    project_name: str,
+    project: dict[str, Any],
     script: dict[str, Any],
     script_file: str,
     episode: int,
     resolver: ArtifactCurrencyResolver,
     project_path: Path,
-    image_limit: tuple[int | None, str],
-    model_limits: Mapping[str, tuple[int | None, str]] | None = None,
+    capabilities: ConfigResolver,
     requested_ids: Sequence[str] | None = None,
     active_ids: frozenset[str] = frozenset(),
     missing_only: bool = False,
@@ -184,7 +189,9 @@ def plan_storyboard_image_batch(
 
     items, id_field, *_ = get_storyboard_items(script)
     items_by_id = {str(item[id_field]): item for item in items if item.get(id_field)}
-    selection = select_generation_targets(
+    selected = set(requested_ids) if requested_ids is not None else None
+    selection = await asyncio.to_thread(
+        select_generation_targets,
         candidates=[
             GenerationCandidate(
                 unit_id=unit_id,
@@ -192,6 +199,7 @@ def plan_storyboard_image_batch(
                 artifact_path=get_generated_assets(item).get("storyboard_image"),
             )
             for unit_id, item in items_by_id.items()
+            if selected is None or unit_id in selected
         ],
         requested_ids=requested_ids,
         resolver=resolver,
@@ -204,18 +212,19 @@ def plan_storyboard_image_batch(
     index_by_id = {str(item.get(id_field)): index for index, item in enumerate(items)}
     lanes: dict[str, ImageLane] = {}
     targets: list[GenerationTargetState] = []
-    observation = project_input_observation(project_path)
+    observation = await asyncio.to_thread(project_input_observation, project_path)
+    limits: dict[str | None, tuple[int | None, str]] = {}
+    problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
     planned_ids = set(active_ids)
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
         if missing_only and artifact_is_reusable(state):
             builder.skip(state)
             continue
         item = items_by_id[state.unit_id]
-        reference_problem = next(
+        problem = next(
             iter(reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=state.unit_id)),
             None,
         )
-        problem = reference_problem
         if problem is None:
             try:
                 storyboard_image_prompt(item, style, style_description, id_field)
@@ -227,17 +236,31 @@ def plan_storyboard_image_batch(
                 )
         if problem is None:
             try:
-                count = check_storyboard_image_limit(
+                visuals = await asyncio.to_thread(
+                    storyboard_reference_images,
                     project,
                     script,
                     project_path,
                     episode=episode,
                     resource_id=state.unit_id,
-                    limit=(model_limits or {}).get(item.get("image_model"), image_limit),
                     planned_ids=planned_ids,
                     observation=observation,
                 )
-                lanes[state.unit_id] = "i2i" if count else "t2i"
+                # 以重读脚本里的模型和实际参考图判准入，放行后才能为下一镜预留参考图。
+                model = item.get("image_model")
+                lane: ImageLane = "i2i" if visuals else "t2i"
+                if visuals:
+                    if model not in limits:
+                        limits[model] = await reference_image_limit(
+                            project_name, shot_project(project, item), project_path
+                        )
+                    maximum, name = limits[model]
+                    require_reference_image_limit(visuals, maximum, model=name)
+                if (model, lane) not in problems:
+                    problems[model, lane] = await image_lane_problem(shot_project(project, item), lane, capabilities)
+                problem = problems[model, lane]
+                if problem is None:
+                    lanes[state.unit_id] = lane
             except ImageCapabilityError as exc:
                 problem = limit_problem(exc)
         if problem is not None:
@@ -259,20 +282,9 @@ def plan_storyboard_image_batch(
         targets=tuple(targets),
         preflight=builder.build(),
         lanes=lanes,
-        models={key: item.get("image_model") for key, item in items_by_id.items()},
+        models={key: items_by_id[key].get("image_model") for key in lanes},
         generating=active_ids.intersection(state.unit_id for state in targets),
     )
-
-
-async def shot_image_limits(project_name: str, project: dict, path: Path, script: dict, ids: Sequence[str] | None):
-    items, key, *_ = get_storyboard_items(script)
-    selected = set(ids) if ids is not None else None
-    limits = {}
-    for item in items:
-        model = item.get("image_model")
-        if model and model not in limits and (selected is None or item[key] in selected):
-            limits[model] = await reference_image_limit(project_name, shot_project(project, item), path)
-    return limits
 
 
 async def load_storyboard_image_batch_plan(
@@ -280,18 +292,20 @@ async def load_storyboard_image_batch_plan(
     queue: GenerationQueue,
     *,
     project_name: str,
-    episode_id: int,
+    capabilities: ConfigResolver,
+    loaded: EpisodeStoryboardScript,
     user_id: str,
     unit_ids: list[str] | None = None,
     force: bool = False,
-) -> tuple[EpisodeStoryboardScript, StoryboardImageBatchPlan]:
-    """读取这一集的现状并规划一批分镜图，标出其中已在生成中的目标。"""
+) -> tuple[StoryboardImageBatchPlan, ArtifactCurrencyResolver]:
+    """检查本批和相邻前镜的在途任务，重读脚本后再按当前镜头模型规划。"""
 
-    loaded = await run_sync_transaction(load_episode_storyboard_script, projects, project_name, episode_id)
-    image_limit = await reference_image_limit(project_name, loaded.project, loaded.project_path)
-    model_limits = await shot_image_limits(project_name, loaded.project, loaded.project_path, loaded.script, unit_ids)
-    items, id_field, *_ = get_storyboard_items(loaded.script)
-    resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
+    if unit_ids is None:
+        items, id_field, *_ = get_storyboard_items(loaded.script)
+        resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
+    else:
+        previous = planned_previous_storyboard_ids(loaded.script, unit_ids)
+        resource_ids = list(dict.fromkeys([*unit_ids, *previous]))
     active_ids = await active_storyboard_ids(
         queue,
         project_name=project_name,
@@ -300,24 +314,23 @@ async def load_storyboard_image_batch_plan(
         user_id=user_id,
     )
 
-    def _plan():
-        current = (
-            replace(loaded, script=projects.load_script(project_name, loaded.script_file)) if resource_ids else loaded
-        )
-        resolver = active_artifact_currency_resolver(loaded.project_path, loaded.project)
-        plan = plan_storyboard_image_batch(
-            project=current.project,
-            script=current.script,
-            script_file=current.script_file,
-            episode=current.episode,
-            resolver=resolver,
-            project_path=loaded.project_path,
-            image_limit=image_limit,
-            model_limits=model_limits,
-            active_ids=active_ids,
-            requested_ids=unit_ids,
-            missing_only=not force,
-        )
-        return current, plan
-
-    return await run_sync_transaction(_plan)
+    script = (
+        await run_sync_transaction(projects.load_script, project_name, loaded.script_file)
+        if resource_ids
+        else loaded.script
+    )
+    resolver = await asyncio.to_thread(active_artifact_currency_resolver, loaded.project_path, loaded.project)
+    plan = await plan_storyboard_image_batch(
+        project_name=project_name,
+        project=loaded.project,
+        script=script,
+        script_file=loaded.script_file,
+        episode=loaded.episode,
+        resolver=resolver,
+        project_path=loaded.project_path,
+        capabilities=capabilities,
+        active_ids=active_ids,
+        requested_ids=unit_ids,
+        missing_only=not force,
+    )
+    return plan, resolver
