@@ -165,8 +165,15 @@ async def test_download_substitutes_local_draft_directory_and_jianying_version(t
         ("/Users/me/Movies/JianyingPro Drafts", "6", "/Users/me/Movies/JianyingPro Drafts", "draft_info.json"),
         ("C:\\Users\\me\\JianyingPro Drafts\\", "5", "C:\\Users\\me\\JianyingPro Drafts", "draft_content.json"),
     ):
+        directory = tmp_path / jianying_version
+        directory.mkdir()
         package, name = await service.package_download(
-            "demo", timeline_id, narration="with_narration", draft_root=draft_root, jianying_version=jianying_version
+            "demo",
+            timeline_id,
+            directory=directory,
+            narration="with_narration",
+            draft_root=draft_root,
+            jianying_version=jianying_version,
         )
         try:
             assert name == "01_One_完整版_带旁白"

@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import shutil
 import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from functools import partial
@@ -17,7 +16,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
 
 from lib.artifacts.manifest_types import StoryboardFormat
 from lib.edit_timeline import (
@@ -30,7 +28,7 @@ from lib.edit_timeline import (
     TimelineSummary,
 )
 from lib.edit_timeline.errors import edit_timeline_message
-from lib.final_cut.basis import SubtitleMode
+from lib.final_cut.basis import FinalCutVariant, SubtitleMode
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.overview import EpisodeEditOverview, episode_edit_overview
 from lib.final_cut.service import FinalCutService, FinalCutStatus
@@ -448,6 +446,40 @@ async def read_final_cut(
     return FinalCutStatusResponse(**status.model_dump(), download_url=download_url)
 
 
+def _download_directory(project_name: str, download_token: str, _t: Translator) -> Iterator[Path]:
+    _check_download_token(download_token, project_name, _t)
+    # 请求结束（含发送中断）后再释放快照。
+    with tempfile.TemporaryDirectory(prefix="arcreel-render-") as directory:
+        yield Path(directory)
+
+
+@self_auth_router.get("/projects/{project_name}/edit-timelines/{timeline_id}/final-cut/download")
+async def download_final_cut(
+    project_name: str,
+    timeline_id: str,
+    service: FinalCutServiceDep,
+    directory: Annotated[Path, Depends(_download_directory, scope="request")],
+    narration: DraftNarration,
+    subtitles: SubtitleMode,
+    version: int = Query(ge=1),
+) -> FileResponse:
+    try:
+        result = await run_sync_transaction(
+            service.snapshot,
+            project_name,
+            timeline_id,
+            directory,
+            variant=FinalCutVariant(narration, subtitles),
+            version=version,
+        )
+    except EditTimelineError as exc:
+        raise edit_timeline_api_error(exc) from exc
+    if result is None:
+        raise HTTPException(status_code=404)
+    path, filename = result
+    return FileResponse(path, media_type="video/mp4", filename=filename)
+
+
 class ExportJianyingDraftBody(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -536,19 +568,21 @@ async def download_jianying_draft(
     timeline_id: str,
     _t: Translator,
     service: JianyingDraftServiceDep,
+    directory: Annotated[Path, Depends(_download_directory, scope="request")],
     draft_path: str = Query(..., description="用户本机的剪映草稿目录"),
-    download_token: str = Query(..., description="下载 token"),
+    version: int | None = Query(None, ge=1, description="下载时预期的草稿文件版号"),
     jianying_version: Literal["5", "6"] = Query("6", description="剪映版本：6 表示 6 及以上，5 表示 5.x"),
     narration: DraftNarration | None = Query(None, description="旁白版本；省略时按项目取默认版本"),
 ) -> FileResponse:
     """下载已登记的剪映草稿：本机草稿目录与剪映版本在此代入，过期的草稿照常可下载。"""
-    _check_download_token(download_token, project_name, _t)
     root = _draft_root(draft_path, _t)
     try:
         package, name = await service.package_download(
             project_name,
             timeline_id,
             narration=narration,
+            directory=directory,
+            version=version,
             draft_root=root,
             jianying_version=jianying_version,
             translate=_t,
@@ -557,13 +591,7 @@ async def download_jianying_draft(
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
         raise jianying_draft_api_error(exc) from exc
-    # hard-delete: temp -- 剪映草稿下载包的临时目录
-    return FileResponse(
-        path=str(package),
-        media_type="application/zip",
-        filename=f"{name}.zip",
-        background=BackgroundTask(shutil.rmtree, str(package.parent), ignore_errors=True),
-    )
+    return FileResponse(package, media_type="application/zip", filename=f"{name}.zip")
 
 
 def _check_download_token(download_token: str, project_name: str, _t: Translator) -> None:
@@ -621,13 +649,6 @@ async def export_storyboards(
         },
     )
     return await _submit_render(request, project_name, RENDER_STORYBOARD_TASK_TYPE, user.id, queue)
-
-
-def _download_directory(project_name: str, download_token: str, _t: Translator) -> Iterator[Path]:
-    _check_download_token(download_token, project_name, _t)
-    # 请求结束（含发送中断）后再释放快照。
-    with tempfile.TemporaryDirectory(prefix="arcreel-boards-") as directory:
-        yield Path(directory)
 
 
 @self_auth_router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}/download")

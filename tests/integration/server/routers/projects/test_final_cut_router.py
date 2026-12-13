@@ -107,6 +107,24 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
     assert after.json()["artifact_path"] == submitted.json()["artifact_path"] == rendered.artifact_path
     assert after.json()["download_url"] == f"/api/v1/files/demo/{rendered.artifact_path}?v=1"
 
+    download = f"{url}/download"
+    params = {
+        **clean,
+        "narration": "without_narration",
+        "version": 1,
+        "download_token": create_download_token("testuser", "demo"),
+    }
+    original = (timeline_project.get_project_path("demo") / rendered.artifact_path).read_bytes()
+    assert (await final_cut_client.get(download, params=params)).content == original
+    await FinalCutService(timeline_project).render(
+        "demo", timeline_id, revision=1, narration="without_narration", subtitles="no_subtitles"
+    )
+    assert (await final_cut_client.get(download, params=params)).status_code == 404
+    assert (await final_cut_client.get(url, params=clean)).json()["status"] == "stale"
+    older = await final_cut_client.get(download, params={**params, "version": 2})
+    assert older.status_code == 200
+    assert older.content != original
+
 
 async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narration_needs_tts(
     tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient

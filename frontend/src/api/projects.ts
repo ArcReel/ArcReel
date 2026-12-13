@@ -428,18 +428,29 @@ export const projectsApi = {
     return `${API_BASE}${editTimelinePath(project, timeline)}/storyboards/${kind}/download?${query}`;
   },
 
+  getFinalCutDownloadUrl(
+    project: string, timeline: string, variant: Pick<FinalCutStatus, "narration" | "subtitles">, version: number, token: string,
+  ): string {
+    const query = new URLSearchParams({
+      narration: variant.narration, subtitles: variant.subtitles, version: String(version), download_token: token,
+    });
+    return `${API_BASE}${editTimelinePath(project, timeline)}/final-cut/download?${query}`;
+  },
+
   getJianyingDraftDownloadUrl(
     projectName: string,
     timelineId: string,
     draftPath: string,
     downloadToken: string,
     jianyingVersion: JianyingVersion,
-    narration?: TimelineNarration
+    narration?: TimelineNarration,
+    version?: number,
   ): string {
     const query = new URLSearchParams({
       draft_path: draftPath,
       download_token: downloadToken,
       jianying_version: jianyingVersion,
+      ...(version !== undefined ? { version: String(version) } : {}),
       ...(narration ? { narration } : {}),
     });
     return `${API_BASE}${editTimelinePath(projectName, timelineId)}/jianying-draft/download?${query.toString()}`;

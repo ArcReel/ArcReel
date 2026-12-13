@@ -762,6 +762,7 @@ export default {
   "edit_render_kind_animatic_hint": "Hình phân cảnh kèm lời kể, phụ đề và nhạc có sẵn",
   "export_missing_images": "Bổ sung hình phân cảnh và kiểm tra khoảng cắt ({{units}}).",
   "export_reference": "Dự án video tham chiếu không có hình phân cảnh. Hãy xuất phim hoặc bản nháp Jianying.",
+  "export_file_unavailable": "Không thể tải phiên bản tệp đã chọn. Hãy mở lại mục xuất và kiểm tra phiên bản tệp.",
   "export_changed": "Bản dựng đã thay đổi. Hãy mở lại mục xuất.",
   "export_create": "Xuất {{format}}",
   "export_running": "Đang xuất…",

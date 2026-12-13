@@ -30,11 +30,14 @@ from lib.artifacts.artifact_manifest import (
     ArtifactKey,
     ArtifactKind,
     ArtifactManifest,
+    ArtifactManifestEntry,
+    ArtifactStatus,
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.json_io import atomic_write_json
+from lib.infra.path_safety import safe_join
 from lib.project.project_activity import record_project_activity
 
 RENDERS_DIRNAME = "renders"
@@ -89,6 +92,55 @@ def read_render_record(project_dir: Path, artifact_path: str) -> RenderRecord | 
         )
     except OSError, ValueError, KeyError, TypeError:
         return None
+
+
+def read_render_status(
+    project_dir: Path, key: ArtifactKey, artifact_path: str, basis: ArtifactBasis | None
+) -> tuple[ArtifactStatus, RenderRecord | None]:
+    """在锁外算好依据，锁内从同一次提交读取登记和文件版号。"""
+    expected = ArtifactManifestEntry(artifact_path, basis.digest) if basis else None
+    with project_metadata_lock(project_dir, journal=False):
+        manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_dir))
+        status = manifest.compare_entry(key, artifact_path=artifact_path, expected=expected).status
+        record = (
+            read_render_record(project_dir, artifact_path)
+            if status in (ArtifactStatus.CURRENT, ArtifactStatus.STALE)
+            else None
+        )
+        return status, record
+
+
+def snapshot_render(
+    project_dir: Path,
+    key: ArtifactKey,
+    artifact_path: str,
+    directory: Path,
+    *,
+    version: int | None,
+    revision: int | None = None,
+) -> Path | None:
+    """按已登记的文件版号取快照。只有分镜另记来源修订，旧剪映链接可省略版号。"""
+    with project_metadata_lock(project_dir, journal=False):
+        manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_dir))
+        status = manifest.compare_entry(key, artifact_path=artifact_path, expected=None).status
+        if status not in (ArtifactStatus.CURRENT, ArtifactStatus.STALE):
+            return None
+        if version is not None:
+            record = read_render_record(project_dir, artifact_path)
+            if not record or record.version != version or record.revision != revision:
+                return None
+        source = safe_join(project_dir, artifact_path, require_file=True)
+        target = directory / Path(artifact_path).name
+        try:
+            # 正式文件只以原子替换发布，硬链接保留本次读到的版本。
+            os.link(source, target)
+            return target
+        except OSError:
+            # 跨卷时先固定文件句柄，释放项目锁后再复制大文件。
+            pinned = source.open("rb")
+    with pinned, target.open("xb") as output:
+        shutil.copyfileobj(pinned, output)
+    return target
 
 
 def _replace_and_register(
@@ -214,4 +266,6 @@ __all__ = [
     "creating_render_paths",
     "exceeds_legacy_windows_creation_limit",
     "read_render_record",
+    "read_render_status",
+    "snapshot_render",
 ]
