@@ -163,9 +163,11 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
     if (kind === "move") session.select({ kind: "clip", id });
     if (kind.startsWith("bgm")) session.select({ kind: "bgm", id });
     if (!editable) return;
-    // 部分浏览器点击原生按钮时不会自动聚焦，后续按键应落在刚选中的块上。
-    if (event.currentTarget instanceof HTMLButtonElement) event.currentTarget.focus({ preventScroll: true });
-    event.currentTarget.setPointerCapture(event.pointerId);
+    // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
+    const block = event.currentTarget.closest("button");
+    if (!block) return;
+    block.focus({ preventScroll: true });
+    block.setPointerCapture(event.pointerId);
     const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, pointer: event.pointerId };
     gestureRef.current = next;
     setGesture(next);
@@ -473,14 +475,12 @@ function ClipBlock({
             aria-hidden
             data-handle="in"
             onPointerDown={onTrimIn}
-            {...handlers}
             className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/60"
           />
           <span
             aria-hidden
             data-handle="out"
             onPointerDown={onTrimOut}
-            {...handlers}
             className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/60"
           />
         </>
@@ -533,8 +533,8 @@ function BgmBlock({
       <span className="pointer-events-none min-w-0 truncate px-1.5">{item.name ?? item.bgm_id}</span>
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
         <>
-          <span aria-hidden onPointerDown={onTrimIn} {...handlers} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
-          <span aria-hidden onPointerDown={onTrimOut} {...handlers} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={onTrimIn} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
+          <span aria-hidden onPointerDown={onTrimOut} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
         </>
       ) : null}
     </button>
