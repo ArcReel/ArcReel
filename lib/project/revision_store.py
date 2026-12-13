@@ -46,6 +46,7 @@ class RevisionSummary(BaseModel, frozen=True):
 class RevisionInfo(RevisionSummary, frozen=True):
     clip_count: int | None = None
     task_ids: frozenset[str] = frozenset()
+    failed_enqueues: frozenset[str] = Field(default=frozenset(), exclude_if=lambda value: not value)
     generation_start: int | None = None
     writing_base: int | None = None
 
@@ -243,7 +244,10 @@ class RevisionStore:
         """只用于归档临时副本。保留快照，移除属于原实例的任务引用。"""
         with self._locked() as entries:
             if any(item.task_ids for item in entries):
-                detached = [item.model_copy(update={"task_ids": frozenset()}) for item in entries]
+                detached = [
+                    item.model_copy(update={"task_ids": frozenset(), "failed_enqueues": frozenset()})
+                    for item in entries
+                ]
                 atomic_write_bytes(self._index, _history.dump_json(detached))
 
     def pin(self, number: int, task_id: str) -> None:
@@ -253,9 +257,20 @@ class RevisionStore:
             entries[index] = item.model_copy(update={"task_ids": item.task_ids | {task_id}})
             self._publish(entries)
 
+    def mark_failed_enqueue(self, number: int, task_id: str) -> None:
+        """仅标记仍持有的引用。丢失提交响应时，任务可能已经执行完并释放。"""
+        with self._locked() as entries:
+            for index, item in enumerate(entries):
+                if item.number == number and task_id in item.task_ids:
+                    entries[index] = item.model_copy(update={"failed_enqueues": item.failed_enqueues | {task_id}})
+                    self._publish(entries)
+                    return
+
     def release(self, number: int, task_id: str) -> None:
         with self._locked() as entries:
             index = self._find(entries, number)
             item = entries[index]
-            entries[index] = item.model_copy(update={"task_ids": item.task_ids - {task_id}})
+            entries[index] = item.model_copy(
+                update={"task_ids": item.task_ids - {task_id}, "failed_enqueues": item.failed_enqueues - {task_id}}
+            )
             self._publish(entries)

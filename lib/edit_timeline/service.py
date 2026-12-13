@@ -232,20 +232,16 @@ class EditTimelineService:
         self._queue = queue
 
     async def reconcile_render_pins(self, project_name: str, timeline_id: str) -> None:
-        """终态提交后若索引写入失败，在下次编辑成功或删除前补偿。运行库查询不持文件锁。"""
+        """编辑成功或删除前补偿失败入队与终态释放。运行库查询不持文件锁。"""
         from lib.generation.generation_queue import get_generation_queue
 
-        def snapshot() -> tuple[EditTimelineStore, dict[str, int]]:
-            store = self._store(project_name)
-            with store.locked_render_pins(timeline_id) as pins:
-                return store, pins
-
         try:
-            store, pins = await asyncio.to_thread(snapshot)
+            store = await asyncio.to_thread(self._store, project_name)
+            pins, failed = await asyncio.to_thread(store.render_pin_snapshot, timeline_id)
             if not pins:
                 return
-            tasks = await (self._queue or get_generation_queue()).get_tasks_by_id(list(pins), project_name=project_name)
-            # 新任务在提交前已经固定修订。查不到任务不能作为释放依据。
+            queue = self._queue or get_generation_queue()
+            tasks = await queue.get_tasks_by_id(list(pins), project_name=project_name)
             finished = {
                 task_id: pins[task_id]
                 for task_id, task in tasks.items()
@@ -254,6 +250,10 @@ class EditTimelineService:
                 and task["payload"].get("timeline_id") == timeline_id
                 and task["payload"].get("revision") == pins[task_id]
             }
+            # 新任务在提交前也不可见。只重查快照中已经退出入队流程的失败项。
+            for task_id in failed - tasks.keys():
+                if await queue.render_enqueue_absent(task_id):
+                    finished[task_id] = pins[task_id]
             if finished:
                 await run_sync_transaction(store.release_finished, timeline_id, finished)
         except Exception:
