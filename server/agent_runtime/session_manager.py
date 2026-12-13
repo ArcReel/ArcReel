@@ -280,8 +280,6 @@ class SessionManager:
         try:
             await self.inputs.settle(sid, command, "recorded")
         except SQLAlchemyError, OSError:
-            if pending is None:
-                raise
             logger.warning("已入日志的消息仍待清理 session_id=%s", sid, exc_info=True)
             return
         if managed:
