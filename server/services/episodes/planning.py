@@ -510,16 +510,9 @@ async def manage_episode(
         assert value.episode_id is not None
         episode_id = value.episode_id
         if value.revision is not None and await episode_has_active_tasks(
-            services.queue, scope.project_name, episode_id
+            services.queue, scope.project_name, episode_id, projects=services.projects
         ):
-            return ToolOutcome(
-                problem=ToolProblem(
-                    "episode_tasks_active",
-                    _zh("episode_manage_tasks_active"),
-                    action="wait_or_cancel_tasks",
-                    params={"episode_id": episode_id},
-                )
-            )
+            raise EpisodeManagementError("tasks_active", "本集仍有在途任务")
 
         def _delete() -> tuple[str, dict[str, Any]]:
             outcome = delete_episode_entry(
@@ -559,6 +552,15 @@ async def manage_episode(
             )
         )
     except EpisodeManagementError as exc:
+        if exc.code == "tasks_active":
+            return ToolOutcome(
+                problem=ToolProblem(
+                    "episode_tasks_active",
+                    _zh("episode_manage_tasks_active"),
+                    action="wait_or_cancel_tasks",
+                    params={"episode_id": value.episode_id},
+                )
+            )
         return ToolOutcome(problem=ToolProblem(exc.code, _zh(f"episode_manage_{exc.code}")))
     except EpisodeSourceError as exc:
         return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
