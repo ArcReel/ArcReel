@@ -251,9 +251,9 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const pan = usePan(view, onView);
-  const layer = "col-start-1 row-start-1 flex size-full items-center justify-center";
+  const layer = "absolute inset-0 flex items-center justify-center";
   const image = cn(PANNED, "size-full object-contain select-none");
-  // 两层铺满同一格，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
+  // 两层铺满同一容器，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
   const vars = {
     "--pan-x": `${view.x}px`,
     "--pan-y": `${view.y}px`,
@@ -263,7 +263,7 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
   } as CSSProperties;
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
-      <div {...pan} style={vars} className="relative grid min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing">
+      <div {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing">
         <div className={layer}><img src={b} alt="" draggable={false} className={image} /></div>
         <div className={cn(layer, "[clip-path:inset(0_var(--split-rest)_0_0)]")}>
           <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
