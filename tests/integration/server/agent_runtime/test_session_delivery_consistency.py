@@ -121,29 +121,39 @@ async def test_failed_write_is_repaired_without_resending_accepted_input(convers
     manager = service.session_manager
     # Exercise an immediate receipt before close and a lifecycle receipt before idle.
     driver.accept_inputs = close
-    await service.send_queued_message_now("demo", sid, queued["id"])
-    command = first.handle.sent_messages[-1]["message_uuid"]
     async with manager.stream_messages(sid) as stream:
-        if not close:
+        if close:
+            await service.send_queued_message_now("demo", sid, queued["id"])
+        else:
+            finish_turn(first)
+            await wait_message(stream, "runtime_status", status="running")
+            command = first.handle.sent_messages[-1]["message_uuid"]
             first.emit({"type": "command_lifecycle", "state": "accepted", "command_uuid": command})
-            update = await wait_message(stream, "queued_message", op="reorder")
-            assert update["messages"] == [{**queued, "state": "accepted"}]
             first.emit({"type": "command_lifecycle", "state": "dropped", "command_uuid": command})
-        with pytest.raises(UnrecordedMessageError):
-            await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
-        await change_db(factory, "DROP TRIGGER fail_user")
+        if failure == "log":
+            await wait_message(stream, "queued_message", op="reorder", messages=[{**queued, "state": "accepted"}])
+            with pytest.raises(UnrecordedMessageError):
+                await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
+            await change_db(factory, "DROP TRIGGER fail_user")
         if close:
             await manager.close_session(sid)
         else:
-            finish_turn(first)
+            first.emit({"type": "assistant", "content": [{"type": "text", "text": "done queued"}]})
         entry = (await wait_message(stream, "log_entry"))["entry"]
-        await wait_message(stream, "queued_message", op="reorder", messages=[])
+        assert entry["uuid"] == queued["id"]
+        update = await wait_message(stream, "queued_message")
+        assert update.get("messages") == [] or (update["op"] == "remove" and update["id"] == queued["id"])
+        if failure == "accept":
+            await change_db(factory, "DROP TRIGGER fail_user")
         if not close:
+            reply = (await wait_message(stream, "log_entry"))["entry"]
+            assert reply["type"] == "assistant"
+            assert await service.event_log_store.list_after(sid, 0) == [entry, reply]
+            finish_turn(first)
             await wait_message(stream, "runtime_status", status="completed")
     assert await manager.get_queued_messages_snapshot(sid) == []
     replay = await service.send_or_create("demo", "queued", session_id=sid, client_key=key)
     assert replay["entry"] == entry
-    assert entry["uuid"] == queued["id"]
     assert entry["content"] == queued["content"]
     assert len(first.handle.sent_messages) == 2
 
