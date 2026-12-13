@@ -4,8 +4,9 @@ import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpe
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
-import { workspaceOverride } from "../support/workspace-override.ts";
+import { recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
 
+const { revision: baseRevision } = recordedDemoScript();
 const UNITS_PATH = "/app/projects/demo/episodes/1?view=board";
 const UNITS_API = "/api/v1/projects/demo/reference-videos/episodes/1/units";
 
@@ -65,7 +66,7 @@ function unitsResponse(units: typeof UNITS) {
         })
       : capability(unit.unit_id),
   ]));
-  return { status: 200, body: { units, unit_capabilities: unitCapabilities } };
+  return { status: 200, body: { units, revision: baseRevision, unit_capabilities: unitCapabilities } };
 }
 
 function movedUnits(id: string, afterId: string | null) {
@@ -79,7 +80,10 @@ const API: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
   ...workspaceOverride({ generation_mode: "reference_video" }),
   [`GET ${UNITS_API}`]: unitsResponse(UNITS),
-  [`POST ${UNITS_API}/E1U2/move`]: { status: 200, body: { units: movedUnits("E1U2", null) } },
+  [`POST ${UNITS_API}/E1U2/move`]: {
+    status: 200,
+    body: { units: movedUnits("E1U2", null), edit_result: { revision: baseRevision + 1 } },
+  },
 };
 
 const EDITOR_MIN_HEIGHT = 192;
@@ -178,7 +182,7 @@ defineRegionScenarios("参考视频工作台", [
       await page.keyboard.press("ArrowUp");
       await expect(page.getByText("「视频单元 2」移到第 1 项，共 14 项。")).toBeAttached();
       await page.keyboard.press("Space");
-      expect((await moved).postDataJSON()).toEqual({ after_unit_id: null });
+      expect((await moved).postDataJSON()).toEqual({ after_unit_id: null, base_revision: baseRevision });
       const first = page.getByRole("list", { name: "视频单元" }).getByRole("listitem").first();
       await expect(first.getByText("E1U2", { exact: true })).toBeVisible();
       await expect(first.getByRole("img", { name: /^视频单元 \d+$/ })).toHaveCount(0);
