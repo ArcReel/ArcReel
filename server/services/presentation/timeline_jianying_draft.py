@@ -113,7 +113,7 @@ class JianyingDraftJob:
     async def render(self, output: Path, workspace: Path) -> None:
         """把剪映草稿产物写到 ``output``；定格静帧、草稿目录与素材暂存都放在 ``workspace`` 下。"""
         hold_frames: dict[str, Path] = {}
-        held_clips = [clip for clip in self.placement.clips if clip.hold_us > 0]
+        held_clips = [clip for clip in self.placement.clips if clip.hold_us > 0 and not clip.is_image]
         videos = await asyncio.to_thread(
             lambda: [safe_join(self.project_dir, clip.video_path, require_file=True) for clip in held_clips]
         )
@@ -190,7 +190,7 @@ class TimelineJianyingDraftService:
                 "剪辑时间线有阻断导出的问题：" + "、".join(f"{issue.code}({issue.unit_id})" for issue in blocking),
                 issues=[issue.model_dump(mode="json") for issue in blocking],
             )
-        if not any(clip.status != "unit_deleted" for clip in readout.clips):
+        if not readout.clips:
             raise JianyingDraftError(
                 "jianying_draft_empty", "剪辑时间线没有可导出的剪辑片段", timeline_id=readout.timeline.id
             )
@@ -262,6 +262,10 @@ class TimelineJianyingDraftService:
                 + "、".join(dict.fromkeys(issue.params["bgm_id"] for issue in missing_bgm)),
                 issues=[issue.model_dump(mode="json") for issue in missing_bgm],
             )
+        try:
+            placement = place_timeline(target.content, unit_materials.materials, bgm_sources)
+        except UnitMaterialUnavailableError as exc:
+            raise JianyingDraftError("jianying_draft_blocked", str(exc), unit_id=exc.unit_id) from exc
         return JianyingDraftJob(
             project_dir=project_dir,
             episode=episode,
@@ -273,13 +277,12 @@ class TimelineJianyingDraftService:
                 narration=narration,
                 aspect_ratio=aspect_ratio,
                 units=unit_materials.bases,
-                video_versions={key: material.video_version for key, material in unit_materials.materials.items()},
                 bgm_sources=bgm_sources,
             ),
             timeline_id=timeline_id,
             revision=number,
             narration=narration,
-            placement=place_timeline(target.content, unit_materials.materials, bgm_sources),
+            placement=placement,
             canvas=canvas_size(aspect_ratio),
             warnings=checked.check.warnings,
         )

@@ -103,6 +103,7 @@ MigrationAdjustmentCode = Literal[
     "source_unresolved",
     "grid_per_batch",
     "timeline_revisions_split",
+    "timeline_range_unknown",
     "prompt_original_preserved",
     "script_plan_discarded",
     "draft_name_conflict_resolved",

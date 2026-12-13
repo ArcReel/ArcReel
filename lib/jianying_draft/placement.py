@@ -1,14 +1,4 @@
-"""把剪辑时间线的一个修订摆成片段：纯函数，时间一律是整数微秒。剪映草稿与成片共用这份摆放。
-
-剪辑片段首尾相接排在主视频轨上，截取只对其依据的视频版本有效；定格延长以出点帧静帧接在片段之后。
-转场挂在前一片段上，只保留到下一个参与导出的片段之间的切点：最后一个参与导出的片段上的转场没有效果。
-旁白从承载片段的起点开始；字幕在带旁白的单元上跟随旁白，否则按源素材时间保留、只显示落在入出点之内的部分。
-BGM 按 :func:`lib.edit_timeline.bgm.place_bgm` 摆放，音量是登记时缓存的响度增益乘以片段音量。
-旁白与字幕如实保留彼此的重叠，只把超出时间线末尾的部分截断；剪映草稿用 :func:`stack_tracks` 把重叠的
-分到不同的轨上，成片里重叠的旁白同时响起、字幕交给 libass 推开。
-剪辑视图预览的字幕摆放（frontend/src/components/canvas/edit/preview-tracks.ts ``placeSubtitles``）取同一组字幕，
-同一时刻只显示一条，改动摆放规则时一并修改。
-"""
+"""预览、成片和剪映共用的微秒时间安排。旁白可以跨片段，字幕随旁白或按源区间截取。"""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -16,8 +6,7 @@ from typing import Protocol
 
 from lib.bgm.library import BgmSource
 from lib.edit_timeline.bgm import place_bgm
-from lib.edit_timeline.model import EditClip, EditTimelineContent, Transition
-from lib.edit_timeline.readout import effective_source_range_us
+from lib.edit_timeline.model import EditTimelineContent, Transition
 from lib.jianying_draft.basis import DraftNarration, DraftUnitBasis
 
 
@@ -43,12 +32,14 @@ class UnitMaterial:
 
     unit_id: str
     video_path: str
-    video_version: int
+    video_version: int | None
     video_duration_us: int
     source_gain: float
     subtitles: tuple[UnitCue, ...]
     narration_path: str | None = None
     narration_duration_us: int | None = None
+    is_image: bool = False
+    content_version_id: str | None = None
 
     @property
     def subtitles_follow_narration(self) -> bool:
@@ -95,6 +86,12 @@ class PlacedClip:
     volume: float
     hold_us: int
     transition_to_next: Transition | None = None
+    video_version: int | None = None
+    fade_in_us: int = 0
+    fade_out_us: int = 0
+    media_duration_us: int = 0
+    is_image: bool = False
+    content_version_id: str | None = None
 
     @property
     def source_out_us(self) -> int:
@@ -122,6 +119,7 @@ class PlacedSubtitle:
     start_us: int
     duration_us: int
     text: str
+    clip_id: str
 
     @property
     def end_us(self) -> int:
@@ -151,22 +149,22 @@ class DraftPlacement:
     bgm: tuple[PlacedBgmAudio, ...] = ()
 
 
-def _source_window(clip: EditClip, unit: UnitMaterial) -> tuple[int, int]:
-    """截取后的源素材区间 ``[in, out)``：current 已不是截取所依据的版本时整段使用。"""
-    return effective_source_range_us(clip, unit.video_version, unit.video_duration_us)
-
-
 def _clip_subtitles(clip: PlacedClip, unit: UnitMaterial, *, carries: bool) -> list[PlacedSubtitle]:
     if unit.subtitles_follow_narration:
         if not carries:
             return []
-        return [PlacedSubtitle(clip.start_us + cue.start_us, cue.duration_us, cue.text) for cue in unit.subtitles]
+        return [
+            PlacedSubtitle(clip.start_us + cue.start_us, cue.duration_us, cue.text, clip.clip_id)
+            for cue in unit.subtitles
+        ]
     placed: list[PlacedSubtitle] = []
     for cue in unit.subtitles:
         start = max(cue.start_us, clip.source_in_us)
         end = min(cue.end_us, clip.source_out_us)
         if end > start:
-            placed.append(PlacedSubtitle(clip.start_us + start - clip.source_in_us, end - start, cue.text))
+            placed.append(
+                PlacedSubtitle(clip.start_us + start - clip.source_in_us, end - start, cue.text, clip.clip_id)
+            )
     return placed
 
 
@@ -196,38 +194,52 @@ def place_timeline(
     content: EditTimelineContent,
     units: Mapping[str, UnitMaterial],
     bgm_sources: Mapping[str, BgmSource] | None = None,
+    *,
+    allow_gaps: bool = False,
 ) -> DraftPlacement:
-    """按修订内容摆放片段；``units`` 里没有的视频单元（已从脚本删除）渲染时跳过。
-
-    ``bgm_sources`` 是 BGM 轨所引用的 BGM；不在其中的 BGM 片段不摆放（出片前的检查已拒绝这种时间线）。
-    """
+    """预览允许缺片，空位保留。交付时再次检查实际取到的素材，避免并发换版造成错位。"""
     clips: list[PlacedClip] = []
     narrations: list[PlacedNarration] = []
     subtitles: list[PlacedSubtitle] = []
     cursor = 0
-    for clip in content.clips:
+    incoming = 0
+    for slot in content.slots():
+        clip = slot.clip
+        cursor = slot.start_us + slot.duration_us
+        transition = clip.transition_to_next if clip is not content.clips[-1] else None
+        fade_in = incoming
+        fade_out = transition.duration_us // 2 if transition else 0
+        incoming = transition.duration_us - fade_out if transition else 0
         unit = units.get(clip.unit_id)
-        if unit is None:
-            continue
-        source_in, source_out = _source_window(clip, unit)
+        if unit is None or clip.trim is None or (not unit.is_image and clip.trim.out_us > unit.video_duration_us):
+            if not allow_gaps:
+                raise UnitMaterialUnavailableError(clip.unit_id, f"片段 {clip.id} 缺少可覆盖原区间的素材")
+            if clip.trim is None:
+                continue
+            if unit is None:
+                unit = UnitMaterial(clip.unit_id, "", None, 0, 0, ())
+        source_in, source_out = clip.trim.in_us, clip.trim.out_us
         placed = PlacedClip(
             clip_id=clip.id,
             unit_id=clip.unit_id,
             video_path=unit.video_path,
-            start_us=cursor,
+            start_us=slot.start_us,
             source_in_us=source_in,
             source_duration_us=source_out - source_in,
-            volume=clip.source_volume * unit.source_gain,
+            volume=0 if unit.is_image else clip.source_volume * unit.source_gain,
+            media_duration_us=unit.video_duration_us,
+            is_image=unit.is_image,
+            video_version=unit.video_version,
+            content_version_id=unit.content_version_id,
             hold_us=clip.hold_us,
-            transition_to_next=clip.transition_to_next,
+            transition_to_next=transition,
+            fade_in_us=fade_in,
+            fade_out_us=fade_out,
         )
         clips.append(placed)
         if clip.carries_narration and unit.narration_path is not None and unit.narration_duration_us is not None:
-            narrations.append(PlacedNarration(clip.id, unit.narration_path, cursor, unit.narration_duration_us))
+            narrations.append(PlacedNarration(clip.id, unit.narration_path, slot.start_us, unit.narration_duration_us))
         subtitles.extend(_clip_subtitles(placed, unit, carries=clip.carries_narration))
-        cursor += placed.source_duration_us + placed.hold_us
-    if clips and clips[-1].transition_to_next is not None:
-        clips[-1] = replace(clips[-1], transition_to_next=None)
     sources = bgm_sources or {}
     return DraftPlacement(
         duration_us=cursor,

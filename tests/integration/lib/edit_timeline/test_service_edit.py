@@ -120,7 +120,7 @@ async def test_one_invalid_operation_rejects_the_whole_batch_and_locates_it(
     assert (readout.revision, readout.clips[0].source_volume) == (1, 1.0)
 
 
-async def test_trim_is_voided_after_the_current_video_version_changes(
+async def test_replacement_preserves_cuts_and_reports_only_the_uncovered_range(
     service: EditTimelineService, install_video: InstallMedia
 ) -> None:
     install_video("E1U1", 2.0)
@@ -141,11 +141,13 @@ async def test_trim_is_voided_after_the_current_video_version_changes(
     install_video("E1U1", 3.0)
     readout = await service.read("demo", timeline_id)
 
-    assert [(issue.code, issue.severity, issue.clip_ids) for issue in readout.issues] == [
-        ("trim_ignored", "info", ("c1",))
-    ]
-    assert readout.issues[0].params == {"basis_version": 1, "current_version": 2}
-    assert (readout.clips[0].duration, readout.duration) == (3.0, 5.0)
+    assert readout.issues == ()
+    assert (readout.clips[0].trim, readout.duration) == (clip.trim, 3.25)
+    install_video("E1U1", 1.0)
+    short = await service.read("demo", timeline_id)
+    assert (short.revision, short.duration, short.clips[1].start) == (2, 3.25, 1.25)
+    [gap] = short.issues
+    assert (gap.code, gap.severity, gap.clip_ids, gap.params["missing"]) == ("video_short", "blocking", ("c1",), 0.5)
 
 
 async def test_clips_report_the_full_length_of_their_current_video(

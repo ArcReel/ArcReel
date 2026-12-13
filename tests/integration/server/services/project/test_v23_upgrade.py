@@ -96,6 +96,7 @@ async def test_planning_upgrade(upgraded_v22):
     assert [(a.code, a.episode) for a in report.adjusted] == [
         ("script_plan_discarded", 1),
         ("script_plan_discarded", 2),
+        ("timeline_range_unknown", 1),
         ("timeline_revisions_split", 1),
     ]
 

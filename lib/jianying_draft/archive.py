@@ -195,16 +195,17 @@ def write_jianying_draft(
 
     for clip in placement.clips:
         segments: list[VideoSegment] = []
-        if clip.source_duration_us > 0:
+        duration = clip.source_duration_us + (clip.hold_us if clip.is_image else 0)
+        if duration > 0:
             segments.append(
                 VideoSegment(
                     VideoMaterial(staging.project_file(clip.video_path)),
-                    trange(clip.start_us, clip.source_duration_us),
-                    source_timerange=trange(clip.source_in_us, clip.source_duration_us),
+                    trange(clip.start_us, duration),
+                    source_timerange=trange(0 if clip.is_image else clip.source_in_us, duration),
                     volume=clip.volume,
                 )
             )
-        if clip.hold_us > 0:
+        if clip.hold_us > 0 and not clip.is_image:
             still = staging.bundled_file(hold_frames[clip.clip_id], f"hold_{clip.clip_id}.png")
             segments.append(
                 VideoSegment(

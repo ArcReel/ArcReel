@@ -99,7 +99,6 @@ def build_jianying_draft_basis(
     narration: DraftNarration,
     aspect_ratio: str,
     units: Sequence[DraftUnitBasis],
-    video_versions: Mapping[str, int],
     bgm_sources: Mapping[str, BgmSource] | None = None,
 ) -> ArtifactBasis:
     """``bgm_sources`` 是 BGM 轨所引用的 BGM；修订没有 BGM 时依据不含这一项，形态与没有 BGM 的草稿相同。"""
@@ -113,16 +112,6 @@ def build_jianying_draft_basis(
         "aspect_ratio": aspect_ratio,
         "units": {unit.unit_id: unit.to_input() for unit in units},
     }
-    active_unit_ids = {unit.unit_id for unit in units}
-    invalidated_trims = [
-        clip.id
-        for clip in revision.content.clips
-        if clip.unit_id in active_unit_ids
-        and clip.trim is not None
-        and video_versions.get(clip.unit_id) != clip.trim.basis_version
-    ]
-    if invalidated_trims:
-        inputs["invalidated_trims"] = invalidated_trims
     if revision.content.bgm:
         inputs["bgm"] = bgm_sources_input(revision.content.bgm, bgm_sources or {})
     return ArtifactBasis.build(JIANYING_DRAFT_BASIS_KIND, kind_version=JIANYING_DRAFT_BASIS_VERSION, inputs=inputs)

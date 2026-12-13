@@ -7,6 +7,7 @@ type EditTimelineErrorCode = Literal[
     "project_not_found",
     "episode_not_found",
     "script_invalid",
+    "duration_missing",
     "timeline_not_found",
     "revision_not_found",
     "timeline_name_invalid",
@@ -41,6 +42,7 @@ _MESSAGE_KEYS: dict[str, str] = {
     "revision_unchanged": "edit_timeline_revision_unchanged",
     "timeline_name_conflict": "edit_timeline_name_conflict",
     "timeline_name_invalid": "edit_timeline_name_invalid",
+    "duration_missing": "edit_timeline_duration_missing",
     "script_invalid": "edit_timeline_script_invalid",
     "timeline_invalid": "edit_timeline_invalid",
 }

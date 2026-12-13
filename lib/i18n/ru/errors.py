@@ -727,6 +727,7 @@ MESSAGES = {
     "edit_timeline_name_conflict": "У серии (id={episode}) уже есть монтажный таймлайн с именем «{name}»",
     "edit_timeline_refused": "Не удалось создать монтажный таймлайн: {reason}",
     "edit_timeline_name_invalid": "Отображаемое имя монтажного таймлайна должно содержать от 1 до 40 символов",
+    "edit_timeline_duration_missing": "Укажите в сценарии длительность кадра {unit_id} больше нуля перед добавлением на монтажную шкалу.",
     "edit_timeline_script_invalid": "Сценарий серии (id={episode}) не удаётся разобрать, поэтому монтажный таймлайн по нему не создать",
     "edit_timeline_invalid": "Файл монтажного таймлайна повреждён и не читается: {file}",
     "edit_timeline_revision_conflict": "Текущая ревизия монтажа — {latest_revision}. Проверьте изменения перед сохранением.",

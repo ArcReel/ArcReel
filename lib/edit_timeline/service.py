@@ -37,8 +37,8 @@ from lib.edit_timeline.readout import (
     project_readout,
 )
 from lib.edit_timeline.sources import (
-    EpisodeScriptUnits,
     EpisodeSources,
+    episode_sources,
     load_episode_script_units,
     load_episode_sources,
 )
@@ -134,17 +134,18 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def mechanical_content(script: EpisodeScriptUnits) -> EditTimelineContent:
+def mechanical_content(sources: EpisodeSources) -> EditTimelineContent:
     """按当前脚本顺序排列每个视频单元：整段使用、全部硬切，旁白挂在该单元的第一个片段上。"""
     return EditTimelineContent(
         clips=tuple(
             EditClip(
                 id=f"c{index}",
                 unit_id=unit.unit_id,
+                trim=sources.whole_range(unit.unit_id),
                 source_volume=default_source_volume(unit.speech_mode),
                 carries_narration=True,
             )
-            for index, unit in enumerate(script.units, start=1)
+            for index, unit in enumerate(sources.script.units, start=1)
         )
     )
 
@@ -269,7 +270,9 @@ class EditTimelineService:
     ) -> EditTimelineDocument:
         store = self._store(project_name)
         script = load_episode_script_units(self._projects, project_name, episode)
-        content = mechanical_content(script)
+        content = mechanical_content(
+            episode_sources(self._projects, project_name, script, {u.unit_id for u in script.units})
+        )
         with store.locked_episode(episode):
             _ensure_name_free(store, episode, name)
             document = _new_document(

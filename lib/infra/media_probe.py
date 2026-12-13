@@ -8,6 +8,7 @@ ffmpeg 以 ``-c copy -f framecrc`` 只解复用、不解码地逐包输出时间
 
 import asyncio
 import re
+import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -158,8 +159,38 @@ async def probe_media(
         MediaProbeError: 文件无法解析、没有音视频流，或探测超时。
         OSError: 无法启动 ffmpeg 子进程。
     """
-    args = [
-        await asyncio.to_thread(ffmpeg_executable),
+    args = _probe_args(await asyncio.to_thread(ffmpeg_executable), path)
+    try:
+        result = await run_with_deadline(
+            args,
+            deadline_seconds=deadline_seconds,
+            grace=grace,
+            capture_stdout=True,
+            capture_stderr=True,
+            spawn=spawn,
+        )
+    except SubprocessDeadlineExceeded:
+        raise MediaProbeError(f"媒体探测超时：{path.name}") from None
+    return _probe_result(path, result.returncode, result.stdout, result.stderr)
+
+
+def probe_media_sync(path: Path) -> MediaProbe:
+    """同步版本提交和项目升级在工作线程中使用同一探测命令与解析器。"""
+    try:
+        result = subprocess.run(
+            _probe_args(ffmpeg_executable(), path),
+            capture_output=True,
+            timeout=DEFAULT_PROBE_DEADLINE_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise MediaProbeError(f"媒体探测超时：{path.name}") from None
+    return _probe_result(path, result.returncode, result.stdout, result.stderr)
+
+
+def _probe_args(ffmpeg: str, path: Path) -> list[str]:
+    return [
+        ffmpeg,
         "-hide_banner",
         "-nostdin",
         "-nostats",
@@ -174,23 +205,15 @@ async def probe_media(
         "framecrc",
         "-",
     ]
-    try:
-        result = await run_with_deadline(
-            args,
-            deadline_seconds=deadline_seconds,
-            grace=grace,
-            capture_stdout=True,
-            capture_stderr=True,
-            spawn=spawn,
-        )
-    except SubprocessDeadlineExceeded:
-        raise MediaProbeError(f"媒体探测超时：{path.name}") from None
-    if result.returncode != 0:
+
+
+def _probe_result(path: Path, returncode: int, stdout: bytes, stderr: bytes) -> MediaProbe:
+    if returncode != 0:
         raise MediaProbeError(f"媒体文件无法解析：{path.name}")
-    input_format = _INPUT_FORMAT_RE.search(result.stderr.decode(errors="replace"))
+    input_format = _INPUT_FORMAT_RE.search(stderr.decode(errors="replace"))
     container_formats = frozenset(input_format.group(1).split(",")) if input_format else frozenset()
     try:
-        accumulators = _parse_framecrc(result.stdout.decode(errors="replace"))
+        accumulators = _parse_framecrc(stdout.decode(errors="replace"))
     except (ValueError, ZeroDivisionError) as exc:
         raise MediaProbeError(f"无法解析 ffmpeg 输出：{path.name}") from exc
     return _build_probe(container_formats, accumulators)

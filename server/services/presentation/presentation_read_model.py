@@ -15,6 +15,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.artifact_version_provenance import is_uploaded_video_version, uploaded_video_version_basis
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
+from lib.artifacts.version_media import version_media
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import unprefixed
@@ -24,7 +25,6 @@ from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from lib.project.video_unit_owner import resolve_video_unit_owner
 from lib.script.script_editor import resolve_items
-from lib.speech.audio_utils import probe_existing_media_duration_seconds, probe_existing_video_duration_seconds
 from lib.speech.narration_delivery import (
     POST_PRODUCTION,
     USE_TTS,
@@ -119,13 +119,10 @@ class PresentationReadModelService:
         project_manager: ProjectManager,
         *,
         duration_probe: DurationProbe | None = None,
-        video_duration_probe: DurationProbe = probe_existing_video_duration_seconds,
-        audio_duration_probe: DurationProbe = probe_existing_media_duration_seconds,
         content_digest: ContentDigest = media_content_digest,
     ) -> None:
         self._project_manager = project_manager
-        self._video_duration_probe = duration_probe or video_duration_probe
-        self._audio_duration_probe = duration_probe or audio_duration_probe
+        self._duration_probe = duration_probe
         self._content_digest = content_digest
 
     async def materialize_unit(
@@ -224,7 +221,7 @@ class PresentationReadModelService:
         video_media = await self._materialize_media(
             selected_video,
             currency=video_currency,
-            duration_probe=self._video_duration_probe,
+            video=True,
             content_digest=video_content_digest,
         )
 
@@ -257,7 +254,7 @@ class PresentationReadModelService:
             audio_media = await self._materialize_media(
                 selected_audio,
                 currency=audio_currency,
-                duration_probe=self._audio_duration_probe,
+                video=False,
                 content_digest=audio_content_digest,
             )
 
@@ -608,12 +605,18 @@ class PresentationReadModelService:
         selected: _SelectedVersion,
         *,
         currency: MediaCurrency,
-        duration_probe: DurationProbe,
+        video: bool,
         content_digest: str | None,
     ) -> PresentationMedia:
         if selected.target is None:
             raise PresentationUnavailableError("verified presentation media requires typed provenance")
-        duration = await duration_probe(selected.path)
+        metadata = version_media(selected.record)
+        measured = (metadata.video_us if video else metadata.audio_us) if metadata else None
+        duration = (
+            await self._duration_probe(selected.path)
+            if self._duration_probe
+            else (measured / 1_000_000 if measured else None)
+        )
         if duration is None:
             raise PresentationUnavailableError(f"selected media duration is unavailable: {selected.relative_path}")
         try:

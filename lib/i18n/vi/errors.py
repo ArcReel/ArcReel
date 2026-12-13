@@ -732,6 +732,7 @@ MESSAGES = {
     "edit_timeline_name_conflict": "Tập (id={episode}) đã có dòng thời gian dựng tên '{name}'",
     "edit_timeline_refused": "Không thể tạo dòng thời gian dựng: {reason}",
     "edit_timeline_name_invalid": "Tên dòng thời gian dựng phải dài từ 1 đến 40 ký tự",
+    "edit_timeline_duration_missing": "Hãy nhập thời lượng lớn hơn 0 cho cảnh quay {unit_id} trong kịch bản trước khi thêm vào dòng thời gian.",
     "edit_timeline_script_invalid": "Không phân tích được kịch bản của tập (id={episode}), nên không thể tạo dòng thời gian dựng từ kịch bản",
     "edit_timeline_invalid": "Tệp dòng thời gian dựng bị hỏng, không đọc được: {file}",
     "edit_timeline_revision_conflict": "Dòng thời gian đã cập nhật lên bản sửa {latest_revision}. Hãy xem lại thay đổi trước khi lưu.",
