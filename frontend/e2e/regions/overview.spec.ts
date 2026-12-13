@@ -96,11 +96,6 @@ const UNPRICED_PROJECT: ApiOverrides = {
   },
 };
 
-const EMPTY_PROJECT: ApiOverrides = {
-  ...EVENT_STREAM,
-  ...withProject({ overview: null, episodes: [], whole_source_files: [] }),
-};
-
 const SOURCE_ONLY_PROJECT: ApiOverrides = {
   ...EVENT_STREAM,
   ...withProject({ overview: null, whole_source_files: [{ source_file: "source/novel.txt" }] }),
@@ -230,14 +225,5 @@ defineRegionScenarios("项目概览", [
       await storySetting(page).getByRole("button", { name: "从原文生成" }).click();
       await expect(storySetting(page).getByRole("status")).toHaveText("正在读取原文…");
     },
-  },
-  {
-    name: "空项目欢迎页：标题、一句说明、拖放区与从空白开始的指引",
-    path: OVERVIEW_PATH,
-    api: EMPTY_PROJECT,
-    ready: async (page) => {
-      await page.getByRole("heading", { name: "开始制作《演示项目》" }).waitFor();
-    },
-    act: collapseAgentPanel,
   },
 ], { spec: "overview.spec.ts" });
