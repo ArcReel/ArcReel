@@ -37,6 +37,8 @@ const STRIP_SIZES = ["auto", "s", "m", "l"] as const;
 type StripSize = (typeof STRIP_SIZES)[number];
 /** 缩略图高度（rem），随根字号在 1700、2200 两档自动放大。 */
 const STRIP_REM = { s: 3.5, m: 5, l: 7 } as const;
+/** 竖屏缩略图也要放得下完整镜号。 */
+const STRIP_MIN_W = 4.5;
 
 function readStripSize(): StripSize {
   const value = typeof localStorage === "undefined" ? null : localStorage.getItem(STRIP_KEY);
@@ -263,7 +265,7 @@ function ShotStrip({ read }: { read: EpisodeScriptRead }) {
     requestAnimationFrame(() => list?.querySelector<HTMLButtonElement>(`[data-shot-id="${CSS.escape(next.id)}"]`)?.focus());
   };
 
-  const vars = { "--strip-h": `${STRIP_REM[effective]}rem`, "--strip-w": `${STRIP_REM[effective] * ratio}rem` } as CSSProperties;
+  const vars = { "--strip-h": `${STRIP_REM[effective]}rem`, "--strip-w": `${Math.max(STRIP_REM[effective] * ratio, STRIP_MIN_W)}rem` } as CSSProperties;
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface shrink-0 border-t border-border">
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
@@ -341,7 +343,7 @@ function StripTile({ shot, selected, sortable, thumb, buttonRef, onSelect, onKey
         <span className="truncate px-1.5 py-0.5 font-mono text-xs font-semibold">{shot.id}</span>
       </button>
       {sortable && (
-        <span className="absolute top-0.5 right-0.5">
+        <span className="glass-surface absolute top-0.5 right-0.5 rounded-md">
           <SortableHandle label={t("shots_reorder", { id: shot.id })} />
         </span>
       )}

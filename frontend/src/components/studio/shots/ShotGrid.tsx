@@ -43,18 +43,16 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   // 参考生视频的批量生成由其文稿检查器接入，这里只提供浏览与定位。
   const batchable = project?.generation_mode !== "reference_video" && read.kind !== "video_units";
   const heading = useRef<HTMLHeadingElement>(null);
-  const section = useRef<HTMLElement>(null);
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     heading.current?.focus({ preventScroll: true });
-    const grid = section.current;
     return () => {
-      // 焦点还在网格里时随网格一起消失：落到胶片条上的当前镜头，没有则回到打开网格的位置。
-      if (!grid?.contains(document.activeElement)) return;
+      // 焦点随网格一起消失时（落回 body）才接管：落到胶片条上的当前镜头，没有则回到打开网格的位置。
       requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
         const shot = new URLSearchParams(window.location.search).get("shot");
         const tile = shot ? document.querySelector<HTMLElement>(`[data-testid="shot-strip-scroll"] [data-shot-id="${CSS.escape(shot)}"]`) : null;
-        (tile ?? opener)?.focus({ preventScroll: true });
+        (tile ?? (opener?.isConnected ? opener : null))?.focus({ preventScroll: true });
       });
     };
   }, []);
@@ -68,7 +66,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
   };
 
   return (
-    <section ref={section} data-testid="shot-grid" aria-labelledby="shot-grid-title"
+    <section data-testid="shot-grid" aria-labelledby="shot-grid-title"
       className="surface-island absolute inset-0 z-sticky flex min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <h3 id="shot-grid-title" ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold outline-none">
@@ -187,7 +185,7 @@ function BatchBar({ picked }: { picked: string[] }) {
   };
 
   const handoff = () => {
-    if (!estimate) return;
+    if (!estimate?.targets.length) return;
     const text = handoffText(estimate, { episode, action, redo, grid }, t);
     const assistant = useAssistantStore.getState();
     const session = location.session && location.session !== NEW_SESSION ? location.session : null;
@@ -248,7 +246,7 @@ function BatchBar({ picked }: { picked: string[] }) {
           <Button size="sm" variant="outline" onClick={() => setReceipt(undefined)}>{t("common:close")}</Button>
         ) : (
           <>
-            <Button size="sm" variant="outline" disabled={!estimate || busy} onClick={handoff}>
+            <Button size="sm" variant="outline" disabled={!estimate?.targets.length || busy} onClick={handoff}>
               <Bot aria-hidden />{t("shots_handoff")}
             </Button>
             <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={!estimate?.targets.length || busy}
@@ -293,11 +291,11 @@ function handoffText(
 ) {
   const action = t(scope.action === "storyboard" ? (scope.grid ? "shots_handoff_action_grid" : "shots_handoff_action_storyboard") : "shots_handoff_action_video");
   const mode = t(scope.redo ? "shots_batch_redo" : "shots_batch_missing");
-  const lines = [];
-  if (estimate.targets.length) {
-    lines.push(t("shots_handoff_intro", { episode: scope.episode, action, mode }));
-    lines.push(t("shots_handoff_ready", { ids: estimate.targets.map((row) => row.unit_id).join(t("shots_id_separator")) }));
-  }
+  // 只交接可执行的镜头；没有可执行镜头时按钮不可用。
+  const lines = [
+    t("shots_handoff_intro", { episode: scope.episode, action, mode }),
+    t("shots_handoff_ready", { ids: estimate.targets.map((row) => row.unit_id).join(t("shots_id_separator")) }),
+  ];
   if (estimate.skipped.length) {
     lines.push(t("shots_handoff_skipped"));
     for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: skipReasonText(row.reason) }));

@@ -12,7 +12,7 @@ export function ShotFilterControls({ total, shown }: { total: number; shown: num
   const change = (patch: Partial<typeof view>) => updateView({ ...patch, picked: [] });
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <InputGroup className="h-7 w-40">
+      <InputGroup className="h-7 w-auto max-w-64 min-w-40 flex-1">
         <InputGroupInput data-testid="shot-filter-query" type="search" className="text-xs" value={view.query}
           aria-label={t("shots_filter_query")} placeholder={t("shots_filter_query")}
           onChange={(event) => change({ query: event.target.value })} />

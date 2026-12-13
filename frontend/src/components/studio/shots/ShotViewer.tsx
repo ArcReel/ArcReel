@@ -158,8 +158,10 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
 /** 原始尺寸：按当前适配后的显示宽度换算到图片自身像素。 */
 function actualScale() {
   const image = document.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
-  if (!image || !image.naturalWidth || !image.clientWidth) return 1;
-  return clamp(image.naturalWidth / image.clientWidth);
+  if (!image || !image.naturalWidth || !image.clientWidth || !image.clientHeight) return 1;
+  // 适应窗口时图片按 object-contain 铺满容器，实际显示宽度取两边较紧的一边。
+  const shown = Math.min(image.clientWidth, (image.clientHeight * image.naturalWidth) / image.naturalHeight);
+  return clamp(image.naturalWidth / shown);
 }
 
 function useVersions(project: string, resource: "storyboards" | "videos", id: string | null) {
@@ -240,7 +242,7 @@ function Zoomable({ src, view, onView }: { src: string; view: View; onView: (vie
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
     <div {...pan} style={vars} className="flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
-      <img data-shot-viewer-image src={src} alt="" draggable={false} className={cn(PANNED, "max-h-full max-w-full object-contain select-none")} />
+      <img data-shot-viewer-image src={src} alt="" draggable={false} className={cn(PANNED, "size-full object-contain select-none")} />
     </div>
   );
 }
@@ -250,7 +252,7 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
   const [split, setSplit] = useState(50);
   const pan = usePan(view, onView);
   const layer = "col-start-1 row-start-1 flex size-full items-center justify-center";
-  const image = cn(PANNED, "max-h-full max-w-full object-contain select-none");
+  const image = cn(PANNED, "size-full object-contain select-none");
   // 两层铺满同一格，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
   const vars = {
     "--pan-x": `${view.x}px`,

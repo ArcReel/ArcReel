@@ -61,15 +61,24 @@ export function ShotInspectorTitle() {
   );
 }
 
-let optionsCache: { revision: number; promise: Promise<SystemConfigOptions | null> } | null = null;
+type MediaModelOptions = SystemConfigOptions & { global: { image: string; video: string } };
+let optionsCache: { revision: number; promise: Promise<MediaModelOptions | null> } | null = null;
 
 /** 镜头模型沿用项目设置里的同一份可选模型。 */
 function useMediaModelOptions() {
   const revision = useAppStore((s) => s.capabilitiesRevision);
-  const [options, setOptions] = useState<SystemConfigOptions | null>(null);
+  const [options, setOptions] = useState<MediaModelOptions | null>(null);
   useEffect(() => {
     if (optionsCache?.revision !== revision) {
-      optionsCache = { revision, promise: API.getSystemConfig().then((res) => res.options).catch(() => null) };
+      optionsCache = {
+        revision,
+        promise: API.getSystemConfig()
+          .then((res) => ({
+            ...res.options,
+            global: { image: res.settings.default_image_backend ?? "", video: res.settings.default_video_backend ?? "" },
+          }))
+          .catch(() => null),
+      };
     }
     let live = true;
     void optionsCache.promise.then((value) => {
@@ -153,7 +162,7 @@ export function ShotInspector() {
         </fieldset>
         {dirty && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-auto text-xs text-muted-foreground tabular-nums">#{draft!.base}</span>
+            <span className="mr-auto text-xs text-muted-foreground">{t("common:unsaved_changes")}</span>
             <Button size="sm" variant="ghost" disabled={draft?.saving} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>
             <Button size="sm" disabled={draft?.saving} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
           </div>
@@ -188,12 +197,16 @@ function ShotModels({ kind, value, patch }: { kind: ShotTarget["kind"]; value: S
   if (!options) return null;
   const storyboard = kind !== "video_units" && project?.generation_mode !== "reference_video";
   const chips = [
-    ...(storyboard ? [{ field: "image_model", label: t("shots_image_model"), list: options.image_backends, Icon: ImageIcon }] : []),
-    { field: "video_model", label: t("shots_video_model"), list: options.video_backends, Icon: Film },
+    ...(storyboard
+      ? [{ field: "image_model", label: t("shots_image_model"), list: options.image_backends, Icon: ImageIcon,
+          inherited: project?.image_provider_t2i || project?.image_backend || options.global.image }]
+      : []),
+    { field: "video_model", label: t("shots_video_model"), list: options.video_backends, Icon: Film,
+      inherited: project?.video_backend || options.global.video },
   ] as const;
   return (
     <div className="grid gap-2">
-      {chips.map(({ field, label, list, Icon }) => (
+      {chips.map(({ field, label, list, Icon, inherited }) => (
         <div key={field} className="flex min-w-0 items-center gap-2" title={label}>
           <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <ProviderModelSelect
@@ -205,6 +218,9 @@ function ShotModels({ kind, value, patch }: { kind: ShotTarget["kind"]; value: S
             modelNames={options.model_names}
             allowDefault
             defaultLabel={t("shots_model_inherit")}
+            placeholder={t("shots_model_inherit")}
+            fallbackValue={inherited || undefined}
+            fallbackLabel={t("shots_model_inherit")}
             onChange={(next) => patch({ [field]: next || null })}
           />
         </div>
@@ -252,14 +268,18 @@ function GenerateButton({ action, shot, disabled, dirty }: {
   });
   const estimate = state?.status === "ready" ? state.estimate : null;
   const skipped = estimate && estimate.targets.length === 0 ? estimate.skipped[0] : undefined;
-  const needsModel = action === "video" && (caps.videoModelUnresolved || (!!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)));
+  const needsModel =
+    action === "video"
+      ? caps.videoModelUnresolved || (!!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason))
+      : skipped?.reason === "image_default_model_not_set";
   const label = t(`shots_${action}_${existing ? "redo" : "new"}`);
 
   if (needsModel) {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-          <Clapperboard aria-hidden className="size-4" />{t("shots_needs_video_model")}
+          {action === "video" ? <Clapperboard aria-hidden className="size-4" /> : <ImageIcon aria-hidden className="size-4" />}
+          {t(action === "video" ? "shots_needs_video_model" : "shots_needs_image_model")}
         </span>
         <Button size="sm" variant="outline" onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
           <Settings2 aria-hidden />{t("shots_configure_model")}
@@ -293,7 +313,7 @@ function GenerateButton({ action, shot, disabled, dirty }: {
         onClick={() => void submit()}
       >
         <span>{running ? t("shots_generating") : label}</span>
-        {!running && <span className="tabular-nums">{estimateTotalText(state)}</span>}
+        {!running && !skipped && <span className="tabular-nums">{estimateTotalText(state)}</span>}
       </Button>
       {dirty && !disabled ? (
         <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>
