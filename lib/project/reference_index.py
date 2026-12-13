@@ -26,6 +26,7 @@ from typing import Any
 
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME, MEMORY_DIRNAME
 from lib.artifacts.artifact_manifest import ArtifactKind, ProjectArtifactManifestAdapter
+from lib.artifacts.manifest_types import TIMELINE_ARTIFACT_KINDS
 from lib.bgm.library import PROJECT_BGM_FIELD
 from lib.episode.episode_ids import item_id_episode
 from lib.episode.episode_paths import (
@@ -363,7 +364,7 @@ class ReferenceIndex:
         for key, entry in ProjectArtifactManifestAdapter(project_dir).snapshot_entries().items():
             owner, role = _manifest_owner(key.kind, key.components)
             self._mark(entry.artifact_path, role, owner)
-            if key.kind in {ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT}:
+            if key.kind in TIMELINE_ARTIFACT_KINDS:
                 path = PurePosixPath(entry.artifact_path)
                 self._mark(path.with_name(path.stem + _RENDER_RECORD_SUFFIX).as_posix(), FileRole.DERIVED, owner)
             if key.kind is ArtifactKind.EPISODE_GRID:
@@ -441,6 +442,6 @@ def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tu
         return FileOwner("segment", id=str(components[1]), episode=episode), FileRole.REFERENCED
     if kind is ArtifactKind.EPISODE_GRID:
         return FileOwner("grid", id=str(components[1]), episode=episode), FileRole.REFERENCED
-    if kind in {ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT}:
+    if kind in TIMELINE_ARTIFACT_KINDS:
         return FileOwner("timeline", id=str(components[1]), episode=episode), FileRole.REFERENCED
     return FileOwner("episode", episode=episode), FileRole.REFERENCED

@@ -4,6 +4,7 @@
 行为全部在 lib 层剪辑时间线命令、成片服务与剪映草稿服务里；渲染作为 ``render`` 车道任务入队。
 """
 
+import asyncio
 import shutil
 from collections.abc import Awaitable, Callable
 from functools import partial
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
+from lib.artifacts.manifest_types import StoryboardFormat
 from lib.edit_timeline import (
     EditTimelineError,
     EditTimelineReadout,
@@ -33,6 +35,7 @@ from lib.final_cut.service import FinalCutService, FinalCutStatus
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.infra.api_errors import ApiError
+from lib.infra.path_safety import safe_join
 from lib.jianying_draft.basis import DraftNarration
 from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.results import JianyingDraftStatus
@@ -44,9 +47,11 @@ from server.http.i18n import Translator
 from server.services.media.render_submission import enqueue_render_batch
 from server.services.presentation.edit_timelines import EditTimelineBody, RestoreTimelineBody
 from server.services.presentation.final_cuts import final_cut_download_url
+from server.services.presentation.storyboard_export import StoryboardExport, prepare_export
 from server.services.presentation.timeline_preview import TimelinePreviewMedia, TimelinePreviewService
 from server.services.runtime import CallerContext
 from server.services.tasks.render_tasks import (
+    RENDER_STORYBOARD_TASK_TYPE,
     RenderTaskRequest,
     final_cut_task_request,
     jianying_draft_task_request,
@@ -134,6 +139,7 @@ _FINAL_CUT_STATUS: dict[str, int] = {
     "final_cut_blocked": 409,
     "final_cut_video_version_corrupted": 409,
     "final_cut_narration_version_corrupted": 409,
+    "storyboard_export_missing": 409,
     "final_cut_empty": 422,
     "final_cut_ffmpeg_unavailable": 503,
     "final_cut_path_too_long": 500,
@@ -534,14 +540,7 @@ async def download_jianying_draft(
     narration: DraftNarration | None = Query(None, description="旁白版本；省略时按项目取默认版本"),
 ) -> FileResponse:
     """下载已登记的剪映草稿：本机草稿目录与剪映版本在此代入，过期的草稿照常可下载。"""
-    try:
-        verify_download_token(download_token, project_name)
-    except jwt.ExpiredSignatureError as exc:
-        raise HTTPException(status_code=401, detail=_t("download_expired")) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=403, detail=_t("download_token_mismatch")) from exc
-    except jwt.InvalidTokenError as exc:
-        raise HTTPException(status_code=401, detail=_t("download_token_invalid")) from exc
+    _check_download_token(download_token, project_name, _t)
     root = _draft_root(draft_path, _t)
     try:
         package, name = await service.package_download(
@@ -563,3 +562,71 @@ async def download_jianying_draft(
         filename=f"{name}.zip",
         background=BackgroundTask(shutil.rmtree, str(package.parent), ignore_errors=True),
     )
+
+
+def _check_download_token(download_token: str, project_name: str, _t: Translator) -> None:
+    try:
+        verify_download_token(download_token, project_name)
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(status_code=401, detail=_t("download_expired")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=_t("download_token_mismatch")) from exc
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail=_t("download_token_invalid")) from exc
+
+
+async def _storyboards(
+    project_name: str, timeline_id: str, kind: StoryboardFormat, revision: int | None = None
+) -> StoryboardExport:
+    try:
+        return await prepare_export(get_project_manager(), project_name, timeline_id, revision, kind)
+    except EditTimelineError as exc:
+        raise edit_timeline_api_error(exc) from exc
+
+
+@router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}")
+async def storyboard_status(project_name: str, timeline_id: str, kind: StoryboardFormat) -> dict[str, Any]:
+    export = await _storyboards(project_name, timeline_id, kind)
+    return await asyncio.to_thread(export.status)
+
+
+@router.post("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}", status_code=202)
+async def export_storyboards(
+    project_name: str,
+    timeline_id: str,
+    kind: StoryboardFormat,
+    queue: GenerationQueueDep,
+    user: CurrentUser,
+    revision: int = Query(ge=1),
+) -> RenderSubmission:
+    export = await _storyboards(project_name, timeline_id, kind, revision)
+    try:
+        export.check()
+    except FinalCutError as exc:
+        raise final_cut_api_error(exc) from exc
+    request = RenderTaskRequest(
+        task_type=RENDER_STORYBOARD_TASK_TYPE,
+        resource_id=f"{timeline_id}.{kind}",
+        artifact_key=export.key.encode(),
+        artifact_path=export.path,
+        payload={
+            "timeline_id": timeline_id,
+            "revision": revision,
+            "format": kind.value,
+            "basis_digest": export.basis.digest,
+        },
+    )
+    return await _submit_render(request, project_name, RENDER_STORYBOARD_TASK_TYPE, user.id, queue)
+
+
+@self_auth_router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}/download")
+async def download_storyboards(
+    project_name: str, timeline_id: str, kind: StoryboardFormat, download_token: str, version: int, _t: Translator
+) -> FileResponse:
+    _check_download_token(download_token, project_name, _t)
+    export = await _storyboards(project_name, timeline_id, kind)
+    status = await asyncio.to_thread(export.status)
+    if status["version"] != version:
+        raise HTTPException(status_code=404)
+    path = await asyncio.to_thread(safe_join, export.root, export.path, require_file=True)
+    return FileResponse(path, filename=path.name)

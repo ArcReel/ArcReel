@@ -125,6 +125,9 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
         elif kind == "episode-final-cut":
             self.load_episodes()
             self._plan_final_cut(key)
+        elif kind == "episode-storyboard-export":
+            self.load_episodes()
+            self._plan_storyboard_export(key)
         elif kind == "episode-jianying-draft":
             self.load_episodes()
             self._plan_jianying_draft(key)

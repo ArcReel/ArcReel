@@ -12,8 +12,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from lib.artifacts.artifact_manifest import ArtifactKind, ArtifactManifestEntry, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.artifacts.artifact_registration import forget_timeline_render_artifacts, register_artifact_entries_atomically
+from lib.artifacts.manifest_types import TIMELINE_ARTIFACT_KINDS
 from lib.artifacts.rendered_artifact import timeline_renders_dir
 from lib.edit_timeline.model import TIMELINE_NAME_MAX_LENGTH, EditTimelineDocument
 from lib.edit_timeline.store import (
@@ -31,7 +32,6 @@ from lib.project.trash_restore import Landing, Restoration
 __all__ = ["EDIT_TIMELINE_KIND", "delete_edit_timeline", "take_edit_timeline"]
 
 EDIT_TIMELINE_KIND = "edit_timeline"
-_RENDER_KINDS = frozenset({ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT})
 
 
 def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> project_trash.TrashRecord:
@@ -82,7 +82,7 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
     claims = {
         key: entry
         for key, entry in ProjectArtifactManifestAdapter(staged).snapshot_entries().items()
-        if key.kind in _RENDER_KINDS and key.components[1] == document.id
+        if key.kind in TIMELINE_ARTIFACT_KINDS and key.components[1] == document.id
     }
     store = EditTimelineStore(projects, project_dir.name)
 
