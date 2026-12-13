@@ -120,6 +120,26 @@ it.each([
   expect(marked()).toEqual(final);
 });
 
+it.each(["终态事件", "最近快照"])("旁观窗从%s得知短任务成功时，补齐联合图就绪时尚未关联的批次", async (source) => {
+  const task = { ...grid, status: "succeeded" as const };
+  const first = batch(task, "first", grid.resource_id);
+  const read = createDeferred<BatchProgress[]>();
+  vi.spyOn(API, "batchesForTasks").mockReturnValueOnce(read.promise)
+    .mockResolvedValue([first, batch(task, "second", "E1S1", "E1S2")]);
+  const mark = vi.fn();
+  seedTaskState({ connected: true, tasks: [] });
+  const { result } = renderHook(() => useBatchNotifications("proj", vi.fn(), mark));
+  await act(async () => seedTasks([]));
+  await act(async () => result.current([task.task_id], [{
+    entity_type: "grid", entity_id: grid.resource_id, action: "grid_ready", label: "联合图", important: true,
+  }]));
+  if (source === "终态事件") await act(async () => result.current([task.task_id]));
+  await act(async () => read.resolve([first]));
+  if (source === "最近快照") await act(async () => seedTasks([task]));
+  expect(notifications()).toHaveLength(2);
+  expect(mark.mock.calls.flat(2).map((c) => c.target.shot_id ?? c.target.kind)).toEqual(["episode", "E1S1", "E1S2"]);
+});
+
 it.each(["查询中", "查询后", "查询后仍在运行"])("首批%s收到复用回执，补报新批次和新增镜头", async (order) => {
   const task = { ...grid, status: "succeeded" as const };
   const first = batch(task, "first", grid.resource_id);

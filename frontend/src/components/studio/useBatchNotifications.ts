@@ -45,6 +45,8 @@ export function useBatchNotifications(
     const observed = new Map<string, "handled" | "unmatched">();
     // 终态或快照可能早于刷新后的 grid_ready，读批次期间仍可补入原始事件。
     const pending = new Map<string, { changes?: ProjectChange[] }>();
+    // grid_ready 预读时，另一批可能还没关联到任务。首次终态须重新读取成员。
+    const previewed = new Set<string>();
     const retry = new Set<string>();
     let running = false;
 
@@ -133,7 +135,7 @@ export function useBatchNotifications(
         announce(batch, current.currentProjectData);
       }
       for (const [id, entry] of queried) {
-        // 查询开始后收到的新回执可能属于另一批，留给下一次查询。
+        // 查询开始后收到的终态或新回执可能带来另一批，留给下一次查询。
         if (pending.get(id) !== entry) continue;
         if (!observed.has(id)) observed.set(id, "unmatched");
         markUnmatched(id, entry.changes);
@@ -144,14 +146,17 @@ export function useBatchNotifications(
     }
 
     const recheck = (id: string) => {
+      previewed.delete(id);
       pending.set(id, { changes: pending.get(id)?.changes });
     };
     const observe = (id: string) => {
-      if (!pending.has(id) && (!observed.has(id) || retry.has(id))) recheck(id);
+      if (!pending.has(id) && (!observed.has(id) || retry.has(id))) pending.set(id, {});
     };
     enqueue.current = (ids, gridReady) => {
       for (const id of ids) {
-        observe(id);
+        if (gridReady && !pending.has(id) && !observed.has(id)) previewed.add(id);
+        if (!gridReady && previewed.has(id)) recheck(id);
+        else observe(id);
         const entry = pending.get(id);
         if (gridReady && entry) entry.changes = gridReady;
         else markUnmatched(id, gridReady);
@@ -181,7 +186,8 @@ export function useBatchNotifications(
           const task = next.rowsById.get(id);
           if (!task || task.project_name !== projectName || !isTerminalStatus(task.status)) continue;
           const previous = prev.rowsById.get(id);
-          if (previous && !isTerminalStatus(previous.status)) observe(id);
+          if (previewed.has(id)) recheck(id);
+          else if (previous && !isTerminalStatus(previous.status)) observe(id);
           else if (!hasSnapshot) historical.add(id);
           else if (!previous && task.batch_id && !historical.has(id)) observe(id);
         }
