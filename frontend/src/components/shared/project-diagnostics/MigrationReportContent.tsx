@@ -55,6 +55,8 @@ function adjustmentText(t: TFunction, item: WorkflowMigrationAdjustment, episode
       return item.episode === null
         ? t("dashboard:migration_adjustment_split_unresolved", { file: item.file ?? "" })
         : t("dashboard:migration_adjustment_source_unresolved", { episode });
+    case "grid_per_batch":
+      return t("dashboard:migration_adjustment_grid_per_batch");
     case "prompt_original_preserved":
       return t("dashboard:migration_adjustment_prompt_original_preserved", { file: item.file ?? "" });
     case "script_plan_discarded":

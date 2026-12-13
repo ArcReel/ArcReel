@@ -1,7 +1,7 @@
 """项目创作配置写入的共享校验与事务落盘入口。
 
 Web ``PATCH /api/v1/projects/{name}`` 与 Agent ``patch_project(settings=...)`` 共用同一套
-字段校验、跨字段约束（如广告项目禁止 ``default_duration`` / ``grid_storyboard``）、后端与
+字段校验、跨字段约束（如广告项目禁止 ``default_duration``）、后端与
 文本推理强度校验、TTS 整组覆盖、风格模板解析与旧风格参考图回收逻辑，并在
 ``update_project_reconciling_episode_bindings`` 事务锁内原子提交。
 """
@@ -86,7 +86,6 @@ AGENT_PROJECT_SETTINGS = (
     "aspect_ratio",
     "default_duration",
     "target_duration",
-    "grid_storyboard",
     "video_generate_audio",
     "speech_rate_units_per_second",
     EPISODE_TARGET_UNITS_FIELD,
@@ -139,7 +138,7 @@ def coerce_project_setting_value(key: str, value: Any) -> Any:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"aspect_ratio 必须是非空字符串,收到 {value!r}")
         return value.strip()
-    if key in ("grid_storyboard", "clear_style_image"):
+    if key == "clear_style_image":
         if not isinstance(value, bool):
             raise ValueError(f"{key} 必须是布尔值,收到 {value!r}")
         return value
@@ -373,11 +372,6 @@ def apply_project_settings_patch_sync(
 
         if "aspect_ratio" in fields and patch["aspect_ratio"] is not None:
             project["aspect_ratio"] = patch["aspect_ratio"]
-
-        if "grid_storyboard" in fields:
-            if is_ad and patch["grid_storyboard"]:
-                raise BadRequestError("ad_grid_not_supported")
-            project["grid_storyboard"] = bool(patch["grid_storyboard"])
 
         if "default_duration" in fields:
             if is_ad:

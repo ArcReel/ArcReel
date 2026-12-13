@@ -127,7 +127,7 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
         confirmed = await session.call_tool(
             "estimate_generation", {**request, "confirmed_request_durations": {"E1U1": 8}}
         )
-        assert confirmed.structured_content["targets"] == [{"unit_id": "E1U1"}]
+        assert confirmed.structured_content["targets"] == [{"unit_id": "E1U1", "kind": "new"}]
         pending = await session.call_tool("submit_generation", request)
     assert not pending.is_error
     assert pending.structured_content["batch_admission"]["decision"] == "confirmation_required"

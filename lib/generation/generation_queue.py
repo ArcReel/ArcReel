@@ -37,6 +37,7 @@ from lib.infra.async_thread import run_noninterruptible_async, run_sync_transact
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
+from lib.script.shot_models import image_project, shot_project
 
 if TYPE_CHECKING:
     from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
@@ -386,6 +387,7 @@ async def _derive_execution_model_for_enqueue(
     project_name: str | None,
     projects: ProjectManager | None,
     has_references: bool,
+    script_file: str | None,
     session_factory: Any,
     payload: dict[str, Any] | None,
     task_type: str,
@@ -415,7 +417,23 @@ async def _derive_execution_model_for_enqueue(
 
         project: dict | None = None
         if project_name:
-            project = await asyncio.to_thread(lambda: (projects or get_project_manager()).load_project(project_name))
+
+            def load_project():
+                pm = projects or get_project_manager()
+                current = pm.load_project(project_name)
+                if script_file and resource_id and task_type in ("storyboard", "grid", "video", "reference_video"):
+                    from lib.script.script_editor import resolve_items
+
+                    script = pm.load_script(project_name, script_file)
+                    if task_type == "grid":
+                        ids = (payload or {}).get("scene_ids")
+                        return image_project(current, script, ids) if ids else current
+                    items, key, _ = resolve_items(script)
+                    item = next((entry for entry in items if entry.get(key) == resource_id), None)
+                    return shot_project(current, item) if item is not None else current
+                return current
+
+            project = await asyncio.to_thread(load_project)
 
         resolver = ConfigResolver(session_factory)
         if is_video:
@@ -614,6 +632,7 @@ class GenerationQueue:
                 project_name=project_name,
                 projects=self._project_manager,
                 has_references=has_references,
+                script_file=script_file,
                 session_factory=self.session_factory,
                 payload=payload,
                 task_type=task_type,

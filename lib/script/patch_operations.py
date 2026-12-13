@@ -10,7 +10,10 @@ class PatchUpdateOperation(BaseModel):
 
     op: Literal["update"]
     id: str = Field(min_length=1, description="要修改的条目 id（segment_id / scene_id / shot_id / unit_id）")
-    fields: dict[str, Any] = Field(min_length=1, description="字段名到新值的映射")
+    fields: dict[str, Any] = Field(
+        min_length=1,
+        description="字段名到新值的映射。image_model、video_model 填供应商/模型，null 恢复继承。参考生视频仅支持 video_model",
+    )
 
 
 class PatchInsertOperation(BaseModel):

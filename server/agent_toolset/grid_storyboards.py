@@ -39,7 +39,7 @@ GENERATE_GRID = ToolDeclaration(
     domain_key="generation_result",
     long_task=True,
     description=(
-        "为已开启宫格分镜（grid_storyboard=true）的 storyboard 项目生成宫格联合图（付费；不直接落格分镜图）。"
+        "为旁白或剧情项目选中的镜头生成宫格联合图（付费；不直接落格分镜图）。"
         "list_only=true 只预览分组不入队；整批准入，任一分镜受阻则不建任务。"
         "完成后须经用户在宫格面板确认，再调 split_grids 切分落格。"
     ),

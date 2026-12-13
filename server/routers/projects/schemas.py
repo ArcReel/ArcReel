@@ -96,7 +96,6 @@ class CreateProjectRequest(BaseModel):
     target_duration: int | None = Field(default=None, gt=0)
     brief: str | None = None
     generation_mode: Literal["storyboard", "reference_video"]
-    grid_storyboard: bool = False
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
     video_backend: str | None = None
@@ -148,7 +147,6 @@ class UpdateProjectRequest(BaseModel):
     default_duration: PatchDuration = Field(default=None, gt=0)
     episode_target_duration: PatchDuration = None
     target_duration: PatchDuration = Field(default=None, gt=0)
-    grid_storyboard: bool | None = None
     video_backend: str | None = None
     video_provider_i2v: str | None = None
     video_provider_r2v: str | None = None
@@ -241,6 +239,8 @@ class UpdateSegmentRequest(BaseModel):
     segment_break: bool | None = None
     novel_text: str | None = None
     utterances: list[dict] | None = None
+    image_model: str | None = None
+    video_model: str | None = None
     image_prompt: str | None = None
     video_prompt: str | None = None
     note: str | None = None

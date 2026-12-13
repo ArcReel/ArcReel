@@ -22,7 +22,7 @@ from lib.generation.video_request_facts import (
     VideoRequestCostFacts,
     VideoRequestFacts,
     VideoRequestFactsFailure,
-    end_frame_duration_failure,
+    storyboard_duration_failure,
 )
 from server.services.admission.cost_estimation import quote_video_request
 
@@ -46,6 +46,7 @@ class VideoUnitQuote:
     cost: Mapping[str, object] | None = None
     problems: tuple[GenerationProblem, ...] = ()
     confirmation_required: bool = False
+    redo: bool = False
 
     @property
     def priced_cost(self) -> tuple[float, str] | None:
@@ -259,7 +260,7 @@ async def quote_storyboard_video_units(
     for unit_id, value in durations.items():
         facts = facts_by_unit[unit_id]
         duration = _positive_seconds(value)
-        if not isinstance(facts, VideoRequestFacts) or duration is None or end_frame_duration_failure(facts, duration):
+        if not isinstance(facts, VideoRequestFacts) or duration is None or storyboard_duration_failure(facts, duration):
             costs[unit_id] = None
             continue
         quote = await quote_video_request(

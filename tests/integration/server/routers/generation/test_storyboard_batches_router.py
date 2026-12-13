@@ -142,7 +142,7 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
 
     assert response.status_code == 200
     body = response.json()
-    assert body["targets"] == [{"unit_id": "E1S01"}, {"unit_id": "E1S02"}]
+    assert body["targets"] == [{"unit_id": "E1S01", "kind": "new"}, {"unit_id": "E1S02", "kind": "new"}]
     assert body["skipped"] == [{"unit_id": "E1S03", "reason": "generation_unit_request_invalid"}]
     assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 + 0.2 * 2)}
     assert body["unpriced_count"] == 0
@@ -163,6 +163,46 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
         ("E1S03", "blocked"),
     ]
     assert all(m["task"]["batch_id"] == batch["batch_id"] for m in batch["members"][:2])
+
+
+async def test_grid_charges_once_for_selected_missing_shots_and_reuses_the_same_task(board_client, board_projects):
+    _write_episode(
+        board_projects,
+        [_segment("E1S01"), _with_storyboard(board_projects, "E1S02"), _segment("E1S03"), _segment("E1S04")],
+    )
+    _claim_storyboard(board_projects, "E1S02")
+    args = {
+        "scope": "batch",
+        "action": "storyboard",
+        "episode_id": 1,
+        "storyboard_method": "grid",
+        "unit_ids": ["E1S01", "E1S02", "E1S03"],
+    }
+    quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
+    assert quote["calls"] == [{"unit_ids": ["E1S01", "E1S03"]}]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
+    assert quote["skipped"] == [{"unit_id": "E1S02", "reason": "reuse"}]
+    first = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]["members"]
+    assert [m["unit_id"] for m in first] == ["E1S01", "E1S03"]
+    assert first[0]["task_id"]
+    assert first[0]["task_id"] == first[1]["task_id"]
+    assert (await board_client.post(f"{BASE}/estimate", json=args)).json()["calls"] == []
+    again = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]["members"]
+    assert [(m["receipt"], m["task_id"]) for m in again] == [("existing", first[0]["task_id"])] * 2
+    _write_episode(
+        board_projects,
+        [
+            _segment("E1S01", image_prompt="暴雨夜"),
+            _with_storyboard(board_projects, "E1S02"),
+            _segment("E1S03"),
+            _segment("E1S04"),
+        ],
+    )
+    changed = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]["members"]
+    assert [(m["unit_id"], m["receipt"], m["problem"]["code"], m["problem"]["params"]["task_id"]) for m in changed] == [
+        ("E1S01", "conflict", "generation_active_task_conflict", first[0]["task_id"]),
+        ("E1S03", "conflict", "generation_active_task_conflict", first[0]["task_id"]),
+    ]
 
 
 async def test_video_without_model_is_not_quoted_as_executable(board_client, board_projects):
@@ -257,7 +297,7 @@ async def test_export_counts_repeated_clips_once_and_accepts_unknown_price(
     args = {"scope": "export", "action": "video", "timeline_id": view.timeline.id}
     estimate = (await board_client.post(f"{BASE}/estimate", json=args)).json()
     assert len(estimate["gaps"]) == 2
-    assert estimate["targets"] == [{"unit_id": "E1S01"}], estimate
+    assert estimate["targets"] == [{"unit_id": "E1S01", "kind": "new"}], estimate
     assert estimate["unpriced_count"] == 1
     assert estimate["estimated_cost"] is None
     batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]

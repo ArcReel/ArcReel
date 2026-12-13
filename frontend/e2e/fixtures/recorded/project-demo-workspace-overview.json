@@ -27,7 +27,6 @@
         "updated_at": "2026-01-01T08:00:00.000Z"
       },
       "generation_mode": "storyboard",
-      "grid_storyboard": false,
       "episode_id_high_water": 1,
       "source_remaining": false
     },

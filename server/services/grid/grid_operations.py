@@ -213,7 +213,7 @@ class GenerateGridRequest(BaseModel):
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
     scene_ids: RequestedIds | SkipJsonSchema[None] = Field(
         default=None,
-        description="重生成包含这些分镜的宫格；省略则只为仍缺分镜图的分组出图",
+        description="只为选中的镜头生成联合图；省略则只为仍缺分镜图的分组出图",
     )
     list_only: bool = Field(
         default=False,
@@ -300,7 +300,7 @@ async def generate_grid(
             )
             if request.value.list_only:
                 return ToolOutcome(value=GridPlanPreview(_render_plan(plan)))
-            return await _submit(plan, scope, caller, services)
+            return await submit_grid_plan(plan, scope, caller, services)
     except Exception as exc:
         return tool_error(_OPERATION, exc)
 
@@ -322,7 +322,7 @@ class _CommittedSubmission:
 
 def _commit_submission(
     plan: GridSubmissionPlan, project_name: str, services: Services, caller_source: str
-) -> _CommittedSubmission | ToolOutcome[GridToolValue]:
+) -> _CommittedSubmission | ToolOutcome[GenerationToolValue]:
     """同步部分：观测产物时效、整批受阻时直接给结论，否则落地宫格记录并备好入队任务。
 
     读项目目录、哈希、写宫格记录都是同步文件读写，整体在工作线程里跑。
@@ -429,7 +429,7 @@ def _collect_results(
     successes: Sequence[BatchTaskResult],
     failures: Sequence[BatchTaskResult],
     batch_id: str,
-) -> ToolOutcome[GridToolValue]:
+) -> ToolOutcome[GenerationToolValue]:
     """同步部分：按出图后的宫格记录重新判定产物时效，汇总逐分镜结果。"""
 
     episode = plan.episode
@@ -449,7 +449,8 @@ def _collect_results(
             _fail_scenes(
                 builder,
                 report_ids,
-                problem=problem_from_task_failure(
+                problem=result.enqueue_problem
+                or problem_from_task_failure(
                     sanitize_grid_error_message(result.error),
                     cancelled=result.status == "cancelled",
                     interrupted=result.status == "interrupted",
@@ -495,12 +496,12 @@ def _collect_results(
     )
 
 
-async def _submit(
+async def submit_grid_plan(
     plan: GridSubmissionPlan,
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
-) -> ToolOutcome[GridToolValue]:
+) -> ToolOutcome[GenerationToolValue]:
     committed = await run_sync_transaction(_commit_submission, plan, scope.project_name, services, caller.source)
     if isinstance(committed, ToolOutcome):
         return committed

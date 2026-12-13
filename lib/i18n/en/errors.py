@@ -460,7 +460,6 @@ MESSAGES = {
     "ad_no_default_duration": "Ad/short-video projects do not support a default duration; shot lengths are planned against the target duration",
     "ad_no_episode_target_duration": "Ad/short-video projects do not support an episode target length; the overall length is planned against the target duration",
     "ad_grid_not_supported": "Ad/short-video projects do not support Multi-grid Storyboard to Video",
-    "grid_storyboard_not_enabled": "Multi-grid Storyboard is not enabled for this project",
     "ad_target_duration_required": "Ad/short-video projects require a target duration (positive integer seconds)",
     "project_deleted": "Project '{name}' moved to deleted projects. You can restore it within 30 days",
     "scene_updated": "Scene '{scene_id}' updated",

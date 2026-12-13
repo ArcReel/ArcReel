@@ -111,10 +111,10 @@ flowchart TB
 
 Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。两端共用请求结构。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
 
-- 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
+- 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。分镜图批量可传 `storyboard_method: "grid"` 生成联合图，审阅后再切分。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
 - 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
 
-估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。
+估算只读，返回可执行的 `targets`（分镜图与视频标明 `kind: "new" | "redo"`）、本次新增调用分组 `calls`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。镜头可单独设置 `image_model` 或 `video_model`（参考生视频仅 `video_model`），留空继承项目设置；估算、准入与执行共用同一字段，提交时重新读取当前输入和模型，无需提供报价。
 
 按集补设定图时传入 `episode_id`，只列本集脚本引用的资产。每行附引用镜号 `shots` 和依赖项 `depends_on`。可执行行附 `billing_mode`，有报价时附逐行的 `estimated_cost`。提交时保留集号，`unit_ids` 只传勾选项。服务端重新核对引用、现有图片和任务，缺少依赖时不会自动提交未勾选的任务。
 

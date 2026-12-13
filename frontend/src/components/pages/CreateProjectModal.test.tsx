@@ -159,7 +159,6 @@ describe("CreateProjectModal", () => {
         content_mode: "narration",
         aspect_ratio: "9:16",
         generation_mode: "storyboard",
-        grid_storyboard: false,
         style_template_id: "live_premium_drama",
         video_backend: null,
         default_image_backend: null,

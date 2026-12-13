@@ -431,6 +431,7 @@ class BatchTaskResult:
     task: dict[str, Any] | None = None
     enqueue_interrupted: bool = False
     enqueue_problem: GenerationProblem | None = None
+    batch_unit_ids: tuple[str, ...] = ()
 
 
 def _task_result_from_finished(task: dict[str, Any], resource_id: str, task_id: str) -> BatchTaskResult:
@@ -509,6 +510,7 @@ async def _enqueue_sequentially(
                     task_id="",
                     status="failed",
                     error=f"dependency {spec.dependency_resource_id} failed to enqueue",
+                    batch_unit_ids=spec.batch_unit_ids,
                 )
             )
             failed_resource_ids.add(spec.resource_id)
@@ -556,6 +558,7 @@ async def _enqueue_sequentially(
                     status="failed",
                     error=problem.detail,
                     enqueue_problem=problem,
+                    batch_unit_ids=spec.batch_unit_ids,
                 )
             )
             failed_resource_ids.add(spec.resource_id)
@@ -574,6 +577,7 @@ async def _enqueue_sequentially(
                         detail=detail,
                         action=GenerationAction.WAIT_FOR_TASK,
                     ),
+                    batch_unit_ids=spec.batch_unit_ids,
                 )
             )
             failed_resource_ids.add(spec.resource_id)
@@ -587,6 +591,7 @@ async def _enqueue_sequentially(
                     status="failed",
                     error=str(exc),
                     enqueue_interrupted=stop_on_failure,
+                    batch_unit_ids=spec.batch_unit_ids,
                 )
             )
             failed_resource_ids.add(spec.resource_id)
@@ -598,6 +603,7 @@ async def _enqueue_sequentially(
                         status="failed",
                         error=f"batch enqueue stopped at '{spec.resource_id}'; this target was never queued",
                         enqueue_interrupted=True,
+                        batch_unit_ids=pending.batch_unit_ids,
                     )
                     for pending in specs[index + 1 :]
                 )
@@ -655,11 +661,12 @@ async def save_generation_batch_enqueue_problems(
     failures: list[BatchTaskResult],
     user_id: str,
 ) -> None:
-    enqueue_problems = {
-        failure.resource_id: failure.enqueue_problem or enqueue_problem(None, interrupted=True)
-        for failure in failures
-        if failure.enqueue_problem is not None or failure.enqueue_interrupted
-    }
+    enqueue_problems: dict[str, GenerationProblem] = {}
+    for failure in failures:
+        if failure.enqueue_problem is not None or failure.enqueue_interrupted:
+            problem = failure.enqueue_problem or enqueue_problem(None, interrupted=True)
+            for unit_id in dict.fromkeys((failure.resource_id, *failure.batch_unit_ids)):
+                enqueue_problems[unit_id] = problem
     if enqueue_problems:
         await queue.save_generation_batch_snapshot(
             project_name=project_name,

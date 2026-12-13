@@ -49,6 +49,7 @@ from lib.script.reference_video.script_preview import build_script_preview
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_batch_edit import ScriptBatchEditResult, script_revision
 from lib.script.script_editor import ScriptEditError
+from lib.script.shot_models import shot_project
 from lib.speech.speech_composition import admit_script_unit
 from server.http.auth import CurrentUser
 from server.http.error_handlers import script_edit_detail
@@ -236,12 +237,22 @@ async def _unit_capabilities(
     units: list[dict],
 ) -> dict[str, dict[str, object]]:
     """逐单元按可用参考图定桶的服务端结论，随单元一起回给画布。"""
-    return await reference_unit_capabilities(
-        project,
-        await _project_path(project_name),
-        units,
-        request_facts=reference_request_facts_lookup(project),
-    )
+    project_path = await _project_path(project_name)
+    groups: dict[str | None, list[dict]] = {}
+    for unit in units:
+        groups.setdefault(unit.get("video_model"), []).append(unit)
+    capabilities: dict[str, dict[str, object]] = {}
+    for model, group in groups.items():
+        effective = shot_project(project, {"video_model": model})
+        capabilities.update(
+            await reference_unit_capabilities(
+                effective,
+                project_path,
+                group,
+                request_facts=reference_request_facts_lookup(effective),
+            )
+        )
+    return capabilities
 
 
 async def _unit_write_response(
@@ -311,6 +322,7 @@ class PatchUnitRequest(BaseModel):
 
     prompt: str | None = None
     duration_seconds: int | None = Field(default=None, ge=1)
+    video_model: str | None = None
     note: str | None = None
 
 
@@ -414,9 +426,10 @@ async def precheck_unit_duration(
     project, script, _script_file = await _read_episode_script(project_name, episode, _t)
     unit = _find_unit(script, unit_id, _t)
     _require_unit_ready(unit)
+    effective = shot_project(project, unit)
     projection = await project_reference_unit_request(
-        request_facts_lookup=configured_reference_request_facts(project, ConfigResolver(async_session_factory)),
-        project=project,
+        request_facts_lookup=configured_reference_request_facts(effective, ConfigResolver(async_session_factory)),
+        project=effective,
         script=script,
         unit=unit,
         project_path=await _project_path(project_name),
@@ -462,8 +475,9 @@ async def preview_unit_prompt(
     project, script, _sf = await _read_episode_script(project_name, episode, _t)
     unit = {**_find_unit(script, unit_id, _t), "text": req.prompt}
     project_path = await _project_path(project_name)
+    effective = shot_project(project, unit)
     projection = await project_reference_unit_request(
-        project=project,
+        project=effective,
         script=script,
         unit=unit,
         project_path=project_path,
@@ -529,9 +543,10 @@ async def generate_unit(
     _require_unit_ready(unit)
     guard_prompt = str(unit.get("text") or "")
     request_options = (req or GenerateUnitRequest()).projection_options()
+    effective = shot_project(project, unit)
     projection = await project_reference_unit_request(
-        request_facts_lookup=configured_reference_request_facts(project, ConfigResolver(async_session_factory)),
-        project=project,
+        request_facts_lookup=configured_reference_request_facts(effective, ConfigResolver(async_session_factory)),
+        project=effective,
         script=script,
         unit=unit,
         project_path=await _project_path(project_name),

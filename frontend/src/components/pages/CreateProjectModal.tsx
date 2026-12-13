@@ -83,7 +83,6 @@ export function CreateProjectModal() {
     contentMode: null,
     aspectRatio: "9:16",
     generationRoute: null,
-    gridStoryboard: false,
   });
   const [duration, setDuration] = useState<WizardDurationValue>({
     targetDuration: 60,
@@ -220,7 +219,6 @@ export function CreateProjectModal() {
         content_mode: contentMode,
         aspect_ratio: basics.aspectRatio,
         generation_mode: generationRoute,
-        grid_storyboard: basics.gridStoryboard,
         ...(duration.speechRate !== null ? { speech_rate_units_per_second: duration.speechRate } : {}),
         ...(contentMode === "ad"
           ? { target_duration: duration.targetDuration ?? undefined, brief: basics.brief?.trim() ? basics.brief : undefined }

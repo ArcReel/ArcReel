@@ -36,7 +36,7 @@ from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.video_request_facts import (
     VideoRequestFactsFailure,
-    end_frame_duration_failure,
+    storyboard_duration_failure,
 )
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
@@ -49,6 +49,7 @@ from lib.project.project_manager import get_project_manager, is_reference_video_
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.script_skeleton import resolve_script_kind
+from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import (
     EndFrameImageUnavailable,
     StoryboardImageUnavailable,
@@ -171,7 +172,7 @@ async def generate_storyboard(
         require_admitted_storyboard_references(project, [resolved[0]])
         previous_id = planned_previous_storyboard_id(items, id_field, resolved[1])
 
-        return project, script, episode, pm_local.get_project_path(project_name), previous_id
+        return shot_project(project, resolved[0]), script, episode, pm_local.get_project_path(project_name), previous_id
 
     project, script, episode, path, previous_id = await run_sync_transaction(_sync)
     queue = get_generation_queue()
@@ -274,29 +275,30 @@ async def generate_video(
             raise BadRequestError("generate_storyboard_first", segment_id=segment_id) from None
         except ValueError:
             raise BadRequestError("invalid_storyboard_image_path", segment_id=segment_id) from None
-        return project, resolved[0]
+        return shot_project(project, resolved[0]), resolved[0]
 
     project, item = await run_sync_transaction(_sync)
 
     _video_bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
     await require_video_bucket_capability(project, _video_bucket)
     await require_audio_switch_supported(project, _video_bucket)
-    if item.get("end_frame_image"):
-        from lib.db import async_session_factory
+    from lib.db import async_session_factory
 
-        facts = await read_video_request_facts(
-            project,
-            route="storyboard",
-            generation_type=_video_bucket,
-            resolver=ConfigResolver(async_session_factory),
-            uses_end_frame=True,
-        )
-        if isinstance(facts, VideoRequestFactsFailure):
+    facts = await read_video_request_facts(
+        project,
+        route="storyboard",
+        generation_type=_video_bucket,
+        resolver=ConfigResolver(async_session_factory),
+        uses_end_frame=bool(item.get("end_frame_image")),
+    )
+    if isinstance(facts, VideoRequestFactsFailure):
+        if item.get("end_frame_image"):
             raise UnprocessableError(facts.code, **facts.parameters())
+    else:
         duration = item.get("duration_seconds")
         if duration is None:
             duration = project.get("default_duration")
-        if (failure := end_frame_duration_failure(facts, duration)) is not None:
+        if (failure := storyboard_duration_failure(facts, duration)) is not None:
             raise UnprocessableError(failure.code, **failure.parameters())
     await _require_video_external_image_supply_if_needed(
         project,

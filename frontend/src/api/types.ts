@@ -203,7 +203,6 @@ export interface CreateProjectPayload {
   content_mode?: "narration" | "drama" | "ad";
   aspect_ratio?: "9:16" | "16:9";
   generation_mode: GenerationRoute;
-  grid_storyboard?: boolean;
   speech_rate_units_per_second?: number | null;
   default_duration?: number | null;
   episode_target_duration?: number | null;

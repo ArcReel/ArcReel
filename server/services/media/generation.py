@@ -18,8 +18,11 @@ from lib.generation.generation_result import (
     GenerationProblem,
     GenerationResultBuilder,
     GenerationSelectionMode,
+    artifact_is_reusable,
 )
+from lib.infra.api_errors import ApiError
 from lib.project.project_manager import find_episode
+from lib.script.shot_models import shot_project
 from lib.video_runtime.image_resolution import ImageRuntime
 from server.services.admission.asset_sheet_batch import (
     DERIVATIVE_OWNER_SHEET_MISSING,
@@ -34,10 +37,19 @@ from server.services.admission.storyboard_batch import (
     StoryboardBatchEpisodeNotFound,
     StoryboardBatchRouteMismatch,
     StoryboardImageBatchPlan,
+    load_episode_storyboard_script,
     load_storyboard_image_batch_plan,
 )
 from server.services.admission.video_quote import VideoQuoteOutcome, VideoQuoteSheet
 from server.services.assets.asset_sheets import AssetType
+from server.services.grid.grid_operations import submit_grid_plan
+from server.services.grid.grid_submission import (
+    BlockedScene,
+    GridChunkAction,
+    grid_submission_section,
+    plan_grid_submission,
+    queue_active_grid_tasks,
+)
 from server.services.media.batch_submission import GenerationToolValue, submit_media_generation
 from server.services.media.videos import (
     AllTarget,
@@ -61,6 +73,9 @@ class GenerationRequest(BaseModel):
     )
     timeline_id: str | None = Field(default=None, min_length=1)
     force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
+    storyboard_method: Literal["single", "grid"] | None = Field(
+        default=None, description="分镜图默认逐张生成。批量可选 grid 生成联合图，审阅后再切分"
+    )
     asset_type: AssetType | None = Field(default=None, description="只补这一类设定图；省略则覆盖全部类型")
     confirmed_request_duration_seconds: PositiveInt | None = None
     confirmed_request_durations: dict[str, PositiveInt] | None = None
@@ -77,6 +92,10 @@ class GenerationRequest(BaseModel):
                 raise ValueError("export requires a timeline and fills its missing videos")
         elif self.timeline_id or (not self.episode_id and self.action != "asset"):
             raise ValueError("select an episode for storyboard or video generation")
+        if self.storyboard_method is not None and (
+            self.action != "storyboard" or (self.storyboard_method == "grid" and self.scope != "batch")
+        ):
+            raise ValueError("grid requires a storyboard batch")
         if self.force and not ids:
             raise ValueError("force requires explicit unit IDs")
         if self.action != "video" and (
@@ -92,7 +111,7 @@ _SCRIPT_EPISODE = re.compile(r"episode_(\d+)\.json")
 
 
 def _ids(value: object) -> list[str] | None:
-    return [str(item) for item in value] if isinstance(value, list) and value else None
+    return [str(item) for item in value] if isinstance(value, list) else None
 
 
 def _scoped(action: str, ids: list[str] | None, **fields: object) -> dict[str, object]:
@@ -118,6 +137,15 @@ def generation_request_for_tool(name: str, arguments: dict[str, object]) -> Gene
         if match is None:
             return None
         episode_id = int(match.group(1))
+        if name == "generate_grid" and not arguments.get("list_only"):
+            return GenerationRequest(
+                scope="batch",
+                action="storyboard",
+                episode_id=episode_id,
+                storyboard_method="grid",
+                unit_ids=_ids(arguments.get("scene_ids")),
+                force=arguments.get("scene_ids") is not None,
+            )
         if name == "generate_storyboards":
             ids = _ids(arguments.get("segment_ids"))
             return GenerationRequest.model_validate(_scoped("storyboard", ids, episode_id=episode_id, force=bool(ids)))
@@ -138,6 +166,112 @@ def generation_request_for_tool(name: str, arguments: dict[str, object]) -> Gene
     except ValueError:
         return None
     return None
+
+
+def _selection(groups: list[list[str]], redo: set[str] | frozenset[str]) -> dict[str, Any]:
+    targets = [{"unit_id": key, "kind": "redo" if key in redo else "new"} for group in groups for key in group]
+    return {"targets": targets, "calls": [{"unit_ids": group} for group in groups]}
+
+
+async def _image_problem(
+    project: dict, model: str | None, lane: ImageLane, services: Services
+) -> GenerationProblem | None:
+    effective = shot_project(project, {"image_model": model})
+    try:
+        await ImageRuntime(services.capabilities).read_bucket(effective, lane)
+    except (ImageBucketCapabilityError, ModelNotInCatalogError) as exc:
+        return GenerationProblem(
+            code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
+        )
+    except ValueError:
+        return GenerationProblem(
+            code="image_default_model_not_set",
+            detail="请选择可用的图片模型",
+            action=GenerationAction.CONFIGURE_PROVIDER,
+        )
+    return await i2i_external_image_supply_problem(effective) if lane == "i2i" else None
+
+
+type ImageCall = tuple[str | None, ImageLane, str, int | None]
+
+
+async def _image_price(project: dict, calls: list[ImageCall], services: Services) -> dict[str, Any]:
+    from collections import Counter
+
+    total: dict[str, float] = {}
+    unknown = 0
+    for (model, lane, ratio, references), count in Counter(calls).items():
+        lanes: list[ImageLane] = [lane]
+        price = await estimate_image_batch_cost(
+            shot_project(project, {"image_model": model}),
+            lanes * count,
+            aspect_ratio=ratio,
+            resolver=services.capabilities,
+            session_factory=services.sessions,
+            grid=references is not None,
+            reference_count=references,
+        )
+        unknown += price.unpriced_count
+        for currency, amount in price.total.items():
+            total[currency] = round(total.get(currency, 0) + amount, 6)
+    return {"estimated_cost": total or None, "unpriced_count": unknown}
+
+
+async def _grids(
+    args: GenerationRequest, scope: ProjectScope, caller: CallerContext, services: Services, *, preview: bool
+) -> ToolOutcome[GenerationToolValue]:
+    assert args.episode_id is not None
+    async with grid_submission_section(scope.project_name) as section:
+        loaded = await asyncio.to_thread(
+            load_episode_storyboard_script, services.projects, scope.project_name, args.episode_id
+        )
+        plan = await plan_grid_submission(
+            project=loaded.project,
+            project_path=loaded.project_path,
+            script=loaded.script,
+            script_file=loaded.script_file,
+            episode=loaded.episode,
+            scene_ids=args.unit_ids,
+            missing_only=not args.force,
+            section=section,
+            partial=True,
+            active_grid_tasks=queue_active_grid_tasks(
+                services.queue, project_name=scope.project_name, script_file=loaded.script_file, user_id=caller.user_id
+            ),
+        )
+        calls: list[ImageCall] = []
+        groups = []
+        chunks = []
+        blocked = list(plan.blocked)
+        skipped = [{"unit_id": row.unit_id, "reason": "reuse"} for row in plan.skipped]
+        problems = {}
+        for chunk in plan.chunks:
+            if chunk.action is GridChunkAction.GENERATE:
+                model = chunk.scenes[0].get("image_model")
+                lane: ImageLane = "i2i" if chunk.reference_count else "t2i"
+                if (model, lane) not in problems:
+                    problems[model, lane] = await _image_problem(loaded.project, model, lane, services)
+                if issue := problems[model, lane]:
+                    blocked.extend(BlockedScene(key, issue) for key in chunk.report_ids)
+                    continue
+                calls.append((model, lane, chunk.layout.grid_aspect_ratio, chunk.reference_count))
+                groups.append(list(chunk.report_ids))
+            elif chunk.action in (GridChunkAction.IN_FLIGHT, GridChunkAction.UNSPLIT) and chunk.grid:
+                reason = "generating" if chunk.action is GridChunkAction.IN_FLIGHT else "unsplit"
+                skipped.extend({"unit_id": key, "reason": reason, "grid_id": chunk.grid.id} for key in chunk.report_ids)
+            chunks.append(chunk)
+        if not preview:
+            return await submit_grid_plan(
+                replace(plan, chunks=tuple(chunks), blocked=tuple(blocked)), scope, caller, services
+            )
+        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in blocked)
+        return ToolOutcome(
+            value={
+                **_selection(groups, plan.redo_ids),
+                "skipped": skipped,
+                **await _image_price(loaded.project, calls, services),
+            }
+        )
 
 
 async def _images(
@@ -179,31 +313,20 @@ async def _images(
         project = loaded.project
         lanes = dict(plan.lanes)
         dependencies = None
-    problems: dict[ImageLane, GenerationProblem] = {}
-    for lane in set(lanes.values()):
-        try:
-            await ImageRuntime(services.capabilities).read_bucket(project, lane)
-        except (ImageBucketCapabilityError, ModelNotInCatalogError) as exc:
-            problems[lane] = GenerationProblem(
-                code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
-            )
-        except ValueError:
-            problems[lane] = GenerationProblem(
-                code="image_default_model_not_set",
-                detail="请选择可用的图片模型",
-                action=GenerationAction.CONFIGURE_PROVIDER,
-            )
-        else:
-            if lane == "i2i" and (problem := await i2i_external_image_supply_problem(project)):
-                problems[lane] = problem
+    models = plan.models if isinstance(plan, StoryboardImageBatchPlan) else {}
+    problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
+    for key in plan.target_ids:
+        group = models.get(key), lanes[key]
+        if group not in problems:
+            problems[group] = await _image_problem(project, *group, services)
     # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
     pending = plan.generating if preview else frozenset()
-    if problems or (dependencies and pending):
+    if any(problems.values()) or (dependencies and pending):
         builder = GenerationResultBuilder.from_preflight(plan.preflight)
         accepted = []
         for target in plan.targets:
             key = target.unit_id
-            issue = problems.get(lanes[key])
+            issue = problems[models.get(key), lanes[key]]
             owner = dependencies.get(key) if dependencies else None
             if not issue and owner and (owner in builder.recorded_ids or (owner in pending and key not in pending)):
                 issue = GenerationProblem(
@@ -230,12 +353,17 @@ async def _images(
             dependencies=dependencies,
         )
         return ToolOutcome(value=submitted.batch)
-    cost = await estimate_image_batch_cost(
-        project,
-        [lanes[key] for key in plan.new_task_ids],
-        aspect_ratio=get_aspect_ratio(project, "characters" if args.action == "asset" else "storyboards"),
-        resolver=services.capabilities,
-        session_factory=services.sessions,
+    ratio = get_aspect_ratio(project, "characters" if args.action == "asset" else "storyboards")
+    asset_cost = (
+        await estimate_image_batch_cost(
+            project,
+            [lanes[key] for key in plan.new_task_ids],
+            aspect_ratio=ratio,
+            resolver=services.capabilities,
+            session_factory=services.sessions,
+        )
+        if isinstance(plan, AssetSheetBatchPlan)
+        else None
     )
 
     def row(key: str, reason: str | None = None) -> dict[str, Any]:
@@ -244,19 +372,35 @@ async def _images(
             data["reason"] = reason
         if isinstance(plan, AssetSheetBatchPlan):
             data.update(shots=plan.shots.get(key, ()), depends_on=plan.dependencies.get(key))
-            if not reason:
-                data.update(cost.image_price(lanes[key]))
+            if not reason and asset_cost is not None:
+                data.update(asset_cost.image_price(lanes[key]))
         return data
 
+    if isinstance(plan, StoryboardImageBatchPlan):
+        states = plan.states
+        calls: list[ImageCall] = [(models.get(key), lanes[key], ratio, None) for key in plan.new_task_ids]
+        body: dict[str, Any] = {
+            **_selection(
+                [[key] for key in plan.new_task_ids],
+                {key for key, state in states.items() if artifact_is_reusable(state)},
+            ),
+            **await _image_price(project, calls, services),
+        }
+    else:
+        assert asset_cost is not None
+        body = {
+            "targets": [row(key) for key in plan.new_task_ids],
+            "estimated_cost": asset_cost.total or None,
+            "unpriced_count": asset_cost.unpriced_count,
+        }
     return ToolOutcome(
         value={
-            "targets": [row(key) for key in plan.new_task_ids],
+            **body,
             "skipped": [
                 *(row(key, "generating") for key in plan.target_ids if key in plan.generating),
                 *(row(item.unit_id, "reuse") for item in plan.preflight.skipped),
                 *(row(item.unit_id, item.problem.code) for item in plan.preflight.items if item.problem),
             ],
-            **cost.to_payload(),
         }
     )
 
@@ -301,7 +445,14 @@ async def _videos(
             if not preview:
                 return await _empty_batch(scope, caller, services)
             return ToolOutcome(
-                value={"gaps": gaps, "targets": [], "skipped": [], "estimated_cost": None, "unpriced_count": 0}
+                value={
+                    "gaps": gaps,
+                    "calls": [],
+                    "targets": [],
+                    "skipped": [],
+                    "estimated_cost": None,
+                    "unpriced_count": 0,
+                }
             )
     assert episode is not None
     project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
@@ -356,7 +507,10 @@ async def _videos(
             skipped.append({"unit_id": unit.unit_id, "reason": unit.problems[0].code if unit.problems else "reuse"})
     return ToolOutcome(
         value={
-            "targets": [{"unit_id": u.unit_id} for u in ready.units if u.outcome == VideoQuoteOutcome.GENERATE],
+            **_selection(
+                [[u.unit_id] for u in ready.units if u.outcome == VideoQuoteOutcome.GENERATE],
+                {u.unit_id for u in ready.units if u.redo},
+            ),
             "skipped": skipped,
             "estimated_cost": ready.estimated_total or None,
             "unpriced_count": ready.unpriced_count,
@@ -376,10 +530,12 @@ async def _run(
 ) -> ToolOutcome[GenerationToolValue]:
     args = request.value
     try:
-        handle = _videos if args.action == "video" else _images
+        handle = _videos if args.action == "video" else _grids if args.storyboard_method == "grid" else _images
         return await handle(args, scope, caller, services, preview=preview)
     except StoryboardBatchEpisodeNotFound, AssetBatchEpisodeNotFound:
         problem = ToolProblem("episode_not_found", "episode_not_found", params={"episode": args.episode_id})
+    except ApiError as exc:
+        problem = ToolProblem(exc.key, exc.key, params=dict(exc.params))
     except StoryboardBatchRouteMismatch:
         problem = ToolProblem("video_route_is_reference_video", "video_route_is_reference_video")
     except FileNotFoundError:

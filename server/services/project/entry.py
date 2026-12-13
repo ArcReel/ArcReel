@@ -71,7 +71,6 @@ class CreateProjectToolRequest(BaseModel):
     generation_mode: Literal["storyboard", "reference_video"] = Field(
         default="storyboard", description="生成模式：storyboard 先出分镜图再生视频、reference_video 参考图直接生视频"
     )
-    grid_storyboard: bool = Field(default=False, description="是否使用宫格分镜；广告/短片项目不支持")
     aspect_ratio: str = Field(default="9:16", description="画面比例，如 9:16、16:9")
     default_duration: int | None = Field(
         default=None, gt=0, description="默认单镜时长（秒）；缺省不写入，由视频模型能力决定；广告/短片项目不可用"
@@ -104,8 +103,6 @@ class CreateProjectToolRequest(BaseModel):
         if self.content_mode == "ad":
             if self.default_duration is not None:
                 raise ValueError("广告/短片项目不持有 default_duration")
-            if self.grid_storyboard:
-                raise ValueError("广告/短片项目不支持宫格分镜")
         elif self.target_duration is not None or self.brief is not None:
             raise ValueError("target_duration 与 brief 仅广告/短片项目可用")
         return self
@@ -205,7 +202,6 @@ async def create_project(
                 default_duration=value.default_duration,
                 extras={
                     "generation_mode": value.generation_mode,
-                    "grid_storyboard": value.grid_storyboard,
                 },
                 target_duration=value.target_duration,
                 brief=value.brief,

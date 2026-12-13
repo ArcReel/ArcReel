@@ -70,7 +70,6 @@ async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(
     from lib.generation.generation_queue_client import TaskWaitTimeoutError
 
     fake_ctx.pm.project_payload["generation_mode"] = "storyboard"
-    fake_ctx.pm.project_payload["grid_storyboard"] = True
     fake_ctx.pm.script_payload["segments"] = [
         {"segment_id": f"E1S0{i}", "image_prompt": "p", "segment_break": False} for i in range(1, 5)
     ]
@@ -100,7 +99,6 @@ async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(
 def _enable_grid(fake_ctx: ToolHarness, *, groups: int = 1, per_group: int = 4) -> list[str]:
     """开启宫格装配并铺 ``groups`` 个分组的分镜，返回分镜 ID。"""
     fake_ctx.pm.project_payload["generation_mode"] = "storyboard"
-    fake_ctx.pm.project_payload["grid_storyboard"] = True
     segments = [
         {
             "segment_id": f"E1S{g * per_group + i + 1:02d}",

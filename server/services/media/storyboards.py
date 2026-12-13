@@ -31,6 +31,7 @@ from server.services.admission.image_references import (
 from server.services.admission.storyboard_batch import (
     STORYBOARD_BATCH_OPERATION,
     plan_storyboard_image_batch,
+    shot_image_limits,
 )
 from server.services.media.batch_submission import (
     GenerationToolValue,
@@ -134,7 +135,10 @@ async def generate_storyboards(
 
         project_dir, project_data, script, episode = await run_sync_transaction(load_inputs)
         image_limit = await reference_image_limit(scope.project_name, project_data, project_dir)
-        previous_ids = planned_previous_storyboard_ids(script, segment_ids) if image_limit[0] is not None else []
+        model_limits = await shot_image_limits(scope.project_name, project_data, project_dir, script, segment_ids)
+        previous_ids = (
+            planned_previous_storyboard_ids(script, segment_ids) if image_limit[0] is not None or model_limits else []
+        )
         active_ids = await active_storyboard_ids(
             services.queue,
             project_name=scope.project_name,
@@ -157,6 +161,7 @@ async def generate_storyboards(
                 requested_ids=segment_ids,
                 project_path=project_dir,
                 image_limit=image_limit,
+                model_limits=model_limits,
                 active_ids=active_ids,
             )
             return plan, resolver

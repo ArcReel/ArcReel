@@ -55,15 +55,6 @@ class ScriptWriteConflict(Exception):
         self.current_content = current_content
 
 
-def grid_storyboard_enabled(project: dict[str, Any]) -> bool:
-    """项目是否按宫格生产分镜图。
-
-    宫格是分镜图生视频内的分镜图生产方式：参考生视频无分镜图步骤，
-    即使残留 grid_storyboard=true 也不激活宫格分支。
-    """
-    return project.get("generation_mode") == "storyboard" and bool(project.get("grid_storyboard"))
-
-
 def find_episode(project: Mapping[str, Any], episode: int | None) -> dict[str, Any] | None:
     """返回 project.json ``episodes[]`` 中 ``episode == N`` 的条目，缺失则 None。
 

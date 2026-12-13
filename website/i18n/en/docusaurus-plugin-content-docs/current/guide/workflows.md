@@ -21,7 +21,7 @@ Projects based on source text also need a [content source](#content-sources). A 
 | Novel recap or narration-led video | Narration/Commentary | Start with Storyboard to Video to check each frame |
 | Continuous plot, character dialogue, or a complete screenplay | Drama | Choose Storyboard to Video to control the starting frame, or Reference to Video to send character and other asset sheets directly |
 | Product demo or short video with a target duration | Ad | Choose based on which images the model accepts and test product fidelity with real source images |
-| Design several shots in the same sequence together | Narration/Commentary or Drama | Storyboard to Video with grids enabled |
+| Design several shots in the same sequence together | Narration/Commentary or Drama | Storyboard to Video, choosing multi-grid when batch-generating images |
 
 Before creating the project, check the model's supported inputs in [Model Settings](./providers.md#model-settings).
 
@@ -226,7 +226,7 @@ Image generation takes two steps:
 
 Multi-grid storyboards automatically use square 2×2 / 3×3 grids based on the number of shots. Each cell uses the same aspect ratio as the project video; when there are more shots, they are divided across multiple multi-grid storyboards according to the grid capacity. Denser 4×4 / 5×5 grids are available only when the image model's resolution tier is configured as 4K—the more cells a multi-grid storyboard contains, the lower the resolution of each cell, and dense grids at lower resolution tiers will degrade downstream video quality.
 
-Groups are set by chapter breaks: turn on **Set as chapter break** in the shot details, and a new group starts at that shot. Adding, removing, and reordering shots on the timeline, as well as chapter breaks, work the same way in grid projects.
+Groups are set by chapter breaks: turn on **Set as chapter break** in the shot details, and a new group starts at that shot. Adding, removing, and reordering shots on the timeline, as well as chapter breaks, work the same way when using multi-grid storyboards.
 
 After the grouping or the order within a group changes, the old multi-grid storyboard no longer matches the new group, so the group shows as not generated and needs to be regenerated. Storyboard images already split from a multi-grid storyboard are not affected and remain usable.
 

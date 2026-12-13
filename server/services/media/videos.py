@@ -50,6 +50,7 @@ from lib.project.project_manager import ProjectManager, is_reference_video_proje
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton, resolve_script_kind
+from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import get_storyboard_items
 from lib.speech.speech_composition import (
     SpeechAdmissionError,
@@ -310,6 +311,7 @@ def _preview_outcome(
     builder: GenerationResultBuilder,
     log: list[str],
     *,
+    states: Mapping[str, GenerationTargetState] | None = None,
     storyboard_durations: Mapping[str, object] | None = None,
     storyboard_costs: Mapping[str, Mapping[str, object] | None] | None = None,
 ) -> ToolOutcome[Any]:
@@ -321,6 +323,13 @@ def _preview_outcome(
         storyboard_durations=storyboard_durations,
         storyboard_costs=storyboard_costs,
     )
+    if states:
+        sheet = replace(
+            sheet,
+            units=tuple(
+                replace(u, redo=u.unit_id in states and artifact_is_reusable(states[u.unit_id])) for u in sheet.units
+            ),
+        )
     return ToolOutcome(value={"video_quote": sheet, "summary": sheet.summary(log)})
 
 
@@ -694,7 +703,7 @@ async def _run_reference_batch(
         reuse_existing=lambda unit: reuse_existing(currency, unit),
     )
     if isinstance(result, ReferenceGenerationPreview):
-        return _preview_outcome(result.admission, builder, log)
+        return _preview_outcome(result.admission, builder, log, states=states)
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
     if not call.caller.blocks_for_completion and result.batch is not None:
@@ -1012,38 +1021,55 @@ class _StoryboardBatch:
         """整批准入后提交；准入未通过则零任务入队地转述拒绝，预检则只报价。"""
 
         items_by_id = {str(storyboard_item_id(item, self.screening.id_field) or ""): item for item in items}
-        facts, end_frame_facts = (
-            await storyboard_video_request_facts(
-                self.sb.project,
+        groups: dict[str | None, list[TaskSpec]] = {}
+        for spec in specs:
+            groups.setdefault(items_by_id[spec.resource_id].get("video_model"), []).append(spec)
+        tickets = list(extra_tickets)
+        facts_by_id = {}
+        for model, group in groups.items():
+            effective = shot_project(self.sb.project, {"video_model": model})
+            members = [items_by_id[spec.resource_id] for spec in group]
+            facts, end_frame_facts = await storyboard_video_request_facts(
+                effective,
                 self.call.services.capabilities,
-                has_end_frame=any(items_by_id[spec.resource_id].get("end_frame_image") for spec in specs),
+                has_end_frame=any(item.get("end_frame_image") for item in members),
             )
-            if specs
-            else (None, None)
-        )
-        admission = await _admit_storyboard_specs(
-            call=self.call,
-            project=self.sb.project,
-            script=self.request.script,
-            script_filename=self.request.script_filename,
-            items=items,
-            id_field=self.screening.id_field,
-            specs=specs,
-            operation=self.operation,
-            selection=self.selection,
-            extra_tickets=extra_tickets,
-            video_request_facts=facts,
-            end_frame_facts=end_frame_facts,
-        )
+            for spec in group:
+                key = spec.resource_id
+                facts_by_id[key] = end_frame_facts if items_by_id[key].get("end_frame_image") else facts
+            admitted_group = await _admit_storyboard_specs(
+                call=self.call,
+                project=effective,
+                script=self.request.script,
+                script_filename=self.request.script_filename,
+                items=members,
+                id_field=self.screening.id_field,
+                specs=group,
+                operation=self.operation,
+                selection=self.selection,
+                extra_tickets=[],
+                video_request_facts=facts,
+                end_frame_facts=end_frame_facts,
+            )
+            tickets.extend(admitted_group.tickets)
+        admission = BatchAdmission(operation=self.operation, selection=self.selection, tickets=tuple(tickets))
         if self.call.preview:
-            durations = {spec.resource_id: items_by_id[spec.resource_id].get("duration_seconds") for spec in specs}
+            durations = {
+                spec.resource_id: (
+                    items_by_id[spec.resource_id].get("duration_seconds")
+                    if items_by_id[spec.resource_id].get("duration_seconds") is not None
+                    else self.sb.project.get("default_duration")
+                )
+                for spec in specs
+            }
             return _preview_outcome(
                 admission,
                 self.builder,
                 self.log,
+                states=self.states,
                 storyboard_durations=durations,
                 storyboard_costs=await quote_storyboard_video_units(
-                    {key: end_frame_facts if items_by_id[key].get("end_frame_image") else facts for key in durations},
+                    facts_by_id,
                     durations,
                     aspect_ratio=resolve_video_aspect_ratio(self.sb.project),
                 ),

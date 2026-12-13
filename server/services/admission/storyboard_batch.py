@@ -35,6 +35,7 @@ from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
+from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import (
     build_storyboard_dependency_plan,
     get_storyboard_items,
@@ -129,6 +130,7 @@ class StoryboardImageBatchPlan:
     targets: tuple[GenerationTargetState, ...]
     preflight: GenerationBatchResult
     lanes: Mapping[str, ImageLane]
+    models: Mapping[str, str | None]
     generating: frozenset[str] = frozenset()
 
     @property
@@ -173,6 +175,7 @@ def plan_storyboard_image_batch(
     resolver: ArtifactCurrencyResolver,
     project_path: Path,
     image_limit: tuple[int | None, str],
+    model_limits: Mapping[str, tuple[int | None, str]] | None = None,
     requested_ids: Sequence[str] | None = None,
     active_ids: frozenset[str] = frozenset(),
     missing_only: bool = False,
@@ -230,7 +233,7 @@ def plan_storyboard_image_batch(
                     project_path,
                     episode=episode,
                     resource_id=state.unit_id,
-                    limit=image_limit,
+                    limit=(model_limits or {}).get(item.get("image_model"), image_limit),
                     planned_ids=planned_ids,
                     observation=observation,
                 )
@@ -256,8 +259,20 @@ def plan_storyboard_image_batch(
         targets=tuple(targets),
         preflight=builder.build(),
         lanes=lanes,
+        models={key: item.get("image_model") for key, item in items_by_id.items()},
         generating=active_ids.intersection(state.unit_id for state in targets),
     )
+
+
+async def shot_image_limits(project_name: str, project: dict, path: Path, script: dict, ids: Sequence[str] | None):
+    items, key, *_ = get_storyboard_items(script)
+    selected = set(ids) if ids is not None else None
+    limits = {}
+    for item in items:
+        model = item.get("image_model")
+        if model and model not in limits and (selected is None or item[key] in selected):
+            limits[model] = await reference_image_limit(project_name, shot_project(project, item), path)
+    return limits
 
 
 async def load_storyboard_image_batch_plan(
@@ -274,6 +289,7 @@ async def load_storyboard_image_batch_plan(
 
     loaded = await run_sync_transaction(load_episode_storyboard_script, projects, project_name, episode_id)
     image_limit = await reference_image_limit(project_name, loaded.project, loaded.project_path)
+    model_limits = await shot_image_limits(project_name, loaded.project, loaded.project_path, loaded.script, unit_ids)
     items, id_field, *_ = get_storyboard_items(loaded.script)
     resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
     active_ids = await active_storyboard_ids(
@@ -297,6 +313,7 @@ async def load_storyboard_image_batch_plan(
             resolver=resolver,
             project_path=loaded.project_path,
             image_limit=image_limit,
+            model_limits=model_limits,
             active_ids=active_ids,
             requested_ids=unit_ids,
             missing_only=not force,
