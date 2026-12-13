@@ -6,7 +6,7 @@ import os
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,7 +52,6 @@ from lib.project.asset_types import (
     validate_asset_name,
 )
 from lib.project.project_change_hints import emit_project_change_batch, emit_project_change_hint
-from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.script_store import ProjectScriptStore
 from lib.references.reference_catalog import derivative_reference
 from lib.speech.audio_utils import resolve_audio_ref_path, resolve_stale_reference_audio
@@ -451,7 +450,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
             raise FileNotFoundError(f"项目不存在: {project_name}")
-        with self._asset_cascade_locks(project_name) as script_files:
+        with self._script_cascade_locks(project_name) as script_files:
             bucket = self._read_project_raw_unlocked(project_name).get(spec.bucket_key)
             key = resolve_asset_key(bucket, name)
             if key is None:
@@ -481,7 +480,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
             raise FileNotFoundError(f"项目不存在: {project_name}")
-        with self._asset_cascade_locks(project_name) as script_files:
+        with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             target = resolve_derivative_target(project, entry_name, derivative_name)
             ref = derivative_reference(target.owner_key, target.derivative_key)
@@ -511,21 +510,6 @@ class ProjectAssetOperations(ProjectScriptStore):
         """剔除旧式 type/importance 字段（schema 演进遗留），返回新 dict。"""
         return {k: v for k, v in attrs.items() if k not in cls._LEGACY_ASSET_FIELDS}
 
-    @contextmanager
-    def _asset_cascade_locks(self, project_name: str) -> Generator[list[str]]:
-        """按文件名依次锁住正式脚本，再锁项目。取锁期间脚本集合变化时重试。"""
-        project_dir = self.get_project_path(project_name)
-        assert_project_dir_schema_compatible(project_dir, project_name=project_name)
-        while True:
-            with ExitStack() as stack:
-                script_files = self._canonical_episode_scripts(project_name)
-                for filename in script_files:
-                    stack.enter_context(self._script_lock(project_name, filename))
-                stack.enter_context(self._project_lock(project_name))
-                if script_files == self._canonical_episode_scripts(project_name):
-                    yield script_files
-                    return
-
     @staticmethod
     def _artifact_manifest_adapter(project_dir: Path):
         """项目已有产物清单时给出它的适配器，没有则 ``None``（改名不凭空建清单）。"""
@@ -544,7 +528,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         old_name: str,
         new_name: str,
     ) -> _AssetReferenceScan:
-        """在 ``_asset_cascade_locks`` 内把剧本里指向 *old_name* 的引用改写为 *new_name*（只改内存载荷）。
+        """在 ``_script_cascade_locks`` 内把剧本里指向 *old_name* 的引用改写为 *new_name*（只改内存载荷）。
 
         重命名的预览与执行、删除前的引用预览共用这一次扫描，三者的引用数因此一致。
         """
@@ -594,7 +578,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as script_files:
+        with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest
@@ -837,7 +821,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as script_files:
+        with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             base_key = resolve_asset_key(bucket, entry_name)
@@ -960,7 +944,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as script_files:
+        with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             source = resolve_asset_key(bucket, asset_name_comparison_key(source_name))

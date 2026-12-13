@@ -18,8 +18,11 @@ from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.project.project_manager import get_project_manager
+from lib.project.revision_store import RevisionStore
 from server.routers.providers import catalog as catalog_router
 from server.routers.providers import provider_models
+from tests.asset_rename_scripts import make_reference_script, narration_script
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.catalog_support import install_catalog, with_min_app_version
 from tests.http_capture import capture_http
@@ -284,7 +287,6 @@ async def test_custom_model_rename_rewrites_and_remove_clears_references(
     async with db_factory() as session:
         await ConfigService(session).set_setting("default_text_backend", f"{provider_id}/house-model")
         await session.commit()
-    from lib.project.project_manager import get_project_manager
 
     pm = get_project_manager()
     pm.create_project("demo")
@@ -315,6 +317,62 @@ async def test_custom_model_rename_rewrites_and_remove_clears_references(
 
     assert models_client.delete(f"/api/v1/providers/{provider_id}/models/spare").status_code == 204
     assert set(_models(models_client, provider_id)) == set()
+
+
+@pytest.mark.parametrize(
+    ("mode", "items", "field", "backend"),
+    [
+        ("storyboard", "segments", "image_model", "openai-images"),
+        ("storyboard", "segments", "video_model", "ark"),
+        ("reference_video", "video_units", "video_model", "newapi-video"),
+    ],
+)
+async def test_model_rename_updates_only_current_shot_selection(
+    models_client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    mode: str,
+    items: str,
+    field: str,
+    backend: str,
+) -> None:
+    if backend == "ark":
+        provider = "ark"
+        _add_user_model(models_client, provider, "old", "video")
+    else:
+        db_id = await _custom_provider(
+            db_factory, [{"model_id": "old", "display_name": "old", "endpoint": backend, "is_enabled": True}]
+        )
+        provider = f"custom-{db_id}"
+    pm = get_project_manager()
+    path = pm.create_project("demo")
+    pm.create_project_metadata("demo", extras={"generation_mode": mode})
+    script = make_reference_script() if mode == "reference_video" else narration_script()
+    id_field, first, second = (
+        ("unit_id", "E1U1", "E1U2") if items == "video_units" else ("segment_id", "E1S01", "E1S02")
+    )
+    script[items][0][field] = f"{provider}/old"
+    script[items].append({**script[items][0], id_field: second, field: f"{provider}/old-v2"})
+    pm.save_script("demo", script, "episode_1.json")
+    before = pm.load_script("demo", "episode_1.json")
+    unrelated = make_reference_script(2) if mode == "reference_video" else narration_script(episode=2)
+    unrelated[items][0][field] = "another/old"
+    pm.save_script("demo", unrelated, "episode_2.json")
+    other_episode = pm.load_script("demo", "episode_2.json")
+    project = pm.load_project("demo")
+
+    response = models_client.patch(f"/api/v1/providers/{provider}/models/old", json={"model_id": "new"})
+    assert response.status_code == 200
+    current = pm.load_script("demo", "episode_1.json")
+    assert current[items] == [{**before[items][0], field: f"{provider}/new"}, before[items][1]]
+    assert current["metadata"]["revision"] == 2
+    store = RevisionStore(path, "script", "1")
+    assert store.read(1).content == before
+    assert store.read(2).changed_ids == (first,)
+    assert pm.load_script("demo", "episode_2.json") == other_episode
+    assert pm.load_project("demo") == project
+
+    assert models_client.delete(f"/api/v1/providers/{provider}/models/new").status_code == 204
+    assert pm.load_script("demo", "episode_1.json") == current
 
 
 def _flash():

@@ -4,7 +4,7 @@ import copy
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +12,7 @@ from typing import Any, TypeGuard
 
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
 from lib.episode.episode_paths import episode_script_filename
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
 from lib.infra.json_io import atomic_write_json, load_json, load_json_or_none
@@ -864,6 +865,67 @@ class ProjectScriptStore(ProjectStore):
         return sorted(
             name for name in self.list_scripts(project_name) if self.canonical_script_episode(name) is not None
         )
+
+    @contextmanager
+    def _script_cascade_locks(self, project_name: str) -> Generator[list[str]]:
+        """按文件名依次锁住正式脚本，再锁项目。取锁期间脚本集合变化时重试。"""
+        project_dir = self.get_project_path(project_name)
+        assert_project_dir_schema_compatible(project_dir, project_name=project_name)
+        while True:
+            with ExitStack() as stack:
+                script_files = self._canonical_episode_scripts(project_name)
+                for filename in script_files:
+                    stack.enter_context(self._script_lock(project_name, filename))
+                stack.enter_context(self._project_lock(project_name))
+                if script_files == self._canonical_episode_scripts(project_name):
+                    yield script_files
+                    return
+
+    def rename_model_references(self, project_name: str, old_ref: str, new_ref: str) -> None:
+        """同一项目内同步改写模型设置和正式稿。每集只新增一次修订，历史快照保留原选择。"""
+        root = self.get_project_path(project_name)
+        changed: list[str] = []
+        with self._script_cascade_locks(project_name) as filenames, ExitStack() as rollback:
+            for filename in filenames:
+                script, _ = self._read_script_unlocked(project_name, filename)
+                items, _, _ = resolve_items(script)
+                matches = [
+                    (item, field)
+                    for item in items
+                    if isinstance(item, dict)
+                    for field in ("image_model", "video_model")
+                    if item.get(field) == old_ref
+                ]
+                if not matches:
+                    continue
+                before = copy.deepcopy(script)
+                for item, field in matches:
+                    item[field] = new_ref
+                if active_journal(root) is None:
+                    store = RevisionStore(root, "script", str(script["episode"]))
+                    paths = store.append_rollback_paths(script_revision(before))
+                    rollback.enter_context(formal_write_transaction(root / "scripts" / filename, *paths))
+                self._write_script_unlocked(
+                    project_name, script, filename, sync_project=False, before=before, emit_change=False
+                )
+                changed.append(f"scripts/{filename}")
+
+            project = self._read_project_raw_unlocked(project_name)
+            updates: dict[str, Any] = {
+                key: new_ref for key in PROJECT_MODEL_SETTING_KEYS if project.get(key) == old_ref
+            }
+            settings = project.get("model_settings")
+            if isinstance(settings, dict) and old_ref in settings:
+                renamed = settings.copy()
+                renamed[new_ref] = renamed.pop(old_ref)
+                updates["model_settings"] = renamed
+            if updates:
+                self._apply_project_mutation_unlocked(project_name, project, lambda data: data.update(updates))
+                atomic_write_json(self._get_project_file_path(project_name), project)
+                changed.append(self.PROJECT_FILE)
+
+        if changed:
+            emit_project_change_hint(project_name, changed_paths=changed)
 
     def update_character_sheet(self, project_name: str, script_filename: str, name: str, sheet_path: str) -> dict:
         """更新角色资产图路径"""
