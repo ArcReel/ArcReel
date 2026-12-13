@@ -803,3 +803,33 @@ async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(m
     assert await asyncio.to_thread(staged.wait, 5)
 
     assert set(grids_dir.iterdir()) == before
+
+
+def test_split_requires_the_reviewed_composite_when_a_digest_is_supplied(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    url = f"/api/v1/projects/demo/grids/{grid.id}"
+    existing = project / "storyboards" / "scene_E1S01.png"
+    original = _png_bytes()
+    existing.write_bytes(original)
+    versions = VersionManager(project)
+
+    with client:
+        reviewed = client.get(f"{url}/preview")
+        assert reviewed.status_code == 200
+        upload = client.post(f"{url}/upload", files={"file": ("new.png", _png_bytes(color=(40, 50, 60)), "image/png")})
+        assert upload.status_code == 200
+        stale = client.post(f"{url}/split", json={"expected_sha256": reviewed.headers["X-ArcReel-SHA256"]})
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == i18n_message("grid_image_changed")
+        assert existing.read_bytes() == original
+        assert not versions.get_versions("storyboards", "E1S01")["versions"]
+        assert client.get(url).json()["split_at"] is None
+
+        latest = client.get(f"{url}/preview")
+        assert latest.content != reviewed.content
+        result = client.post(f"{url}/split", json={"expected_sha256": latest.headers["X-ArcReel-SHA256"]})
+        assert result.status_code == 200, result.text
+        assert result.json()["updated_scene_ids"] == grid.scene_ids
+        with Image.open(existing) as image:
+            assert image.getpixel((0, 0)) == (40, 50, 60)

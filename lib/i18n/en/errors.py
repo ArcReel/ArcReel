@@ -654,6 +654,7 @@ MESSAGES = {
     "invalid_script_file": "Invalid script file '{name}'",
     "grid_not_found": "Multi-grid storyboard '{grid_id}' does not exist",
     "grid_image_not_ready": "Multi-grid storyboard '{grid_id}' has no combined image yet; generate or upload one before splitting",
+    "grid_image_changed": "The composite changed. No shots were updated. Reopen the composite and review it before splitting.",
     "grid_generation_in_progress": "Multi-grid storyboard '{grid_id}' is being generated; wait for it to finish first",
     "version_delete_current": "{path} is the current version and cannot be deleted. Switch to another version first",
     "version_delete_in_use": "The resource for {path} is being updated. Wait for it to finish before deleting history versions",

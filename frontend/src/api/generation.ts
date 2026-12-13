@@ -34,9 +34,13 @@ import type {
   TaskListFilters,
   VideoCapabilitiesQuery,
 } from "./types";
+import i18n from "@/i18n";
 import {
+  API_BASE,
   apiTransport,
   postFileUpload,
+  throwIfNotOk,
+  withAuth,
 } from "./transport";
 
 interface ReferenceUnitsWrite {
@@ -649,9 +653,21 @@ export const generationApi = {
     );
   },
 
+  async getGridPreview(projectName: string, gridId: string, options: { signal?: AbortSignal } = {}) {
+    const url = `/projects/${encodeURIComponent(projectName)}/grids/${encodeURIComponent(gridId)}/preview`;
+    const response = await fetch(`${API_BASE}${url}`, withAuth(url, { signal: options.signal, cache: "no-store" }));
+    const failure = i18n.t("errors:file_view_load_failed");
+    await throwIfNotOk(response, failure);
+    const digest = response.headers.get("X-ArcReel-SHA256");
+    if (!digest) throw new Error(failure);
+    return { blob: await response.blob(), digest };
+  },
+
+  /** 带上预览摘要时，联合图被替换会返回 409，不写任何镜头。 */
   async splitGrid(
     projectName: string,
-    gridId: string
+    gridId: string,
+    options?: { expectedSha256: string },
   ): Promise<{
     success: boolean;
     split_at: string | null;
@@ -661,7 +677,9 @@ export const generationApi = {
   }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/grids/${encodeURIComponent(gridId)}/split`,
-      { method: "POST" }
+      options
+        ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256 }) }
+        : { method: "POST" }
     );
   },
 
