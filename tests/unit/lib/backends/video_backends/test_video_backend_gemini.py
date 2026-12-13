@@ -25,6 +25,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, gemini_http_options
+from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.video_backends import gemini as gemini_video_module
 from lib.backends.video_backends.gemini import GeminiVideoBackend, VertexVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
@@ -351,9 +352,10 @@ class TestDownloadAtomicityAndBudget:
             router.get(_DOWNLOAD_URI).mock(
                 side_effect=lambda req: httpx2.Response(200, stream=_SlowStream(), request=req)
             )
-            with pytest.raises(TimeoutError):
+            with pytest.raises(ArtifactDownloadError) as timed_out:
                 await _aistudio().generate(VideoGenerationRequest(prompt="p", output_path=output))
 
+        assert isinstance(timed_out.value.__cause__, TimeoutError)
         assert 1 <= chunks_yielded < 10
         assert os.listdir(tmp_path) == []
 
@@ -503,8 +505,9 @@ class TestVertexGenerateDownloadAndPricing:
         with captured_vertex_credentials() as load, capture_http() as router, bounded_poll_clock():
             _configure_vertex_creds(load)
             router.post(_VERTEX_SUBMIT).respond(200, json=_done_vertex_op(video_bytes=None, uri=video_uri))
-            with pytest.raises(TimeoutError):
+            with pytest.raises(ArtifactDownloadError) as timed_out:
                 await _vertex_backend(tmp_path).generate(VideoGenerationRequest(prompt="p", output_path=out_expired))
+        assert isinstance(timed_out.value.__cause__, TimeoutError)
         assert expired_calls == []
         assert not out_expired.exists()
 
