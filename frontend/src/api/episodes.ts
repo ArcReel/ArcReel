@@ -164,7 +164,7 @@ export const episodesApi = {
 
   updateEpisodeSource(project: string, episode: number, body: {
     revision: string;
-    source_kind: SourceKind;
+    source_kind?: SourceKind;
     text?: string;
     replacements?: {old_text:string;new_text:string}[];
   }) {

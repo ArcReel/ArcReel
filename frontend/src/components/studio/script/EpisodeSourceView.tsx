@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { enqueueEpisodePlanning } from "@/actions/generation";
+import { enqueueEpisodePlanning, EPISODE_PLANNING_SLOTS } from "@/actions/generation";
 import { episodesApi } from "@/api/episodes";
 import { ApiRequestError } from "@/api/errors";
 import { projectsApi } from "@/api/projects";
@@ -10,7 +10,7 @@ import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { EpisodeSource, SourceKind, WholeSource } from "@/types/projects/episodes-view";
-import { useActiveEpisodePlan } from "@/stores/tasks-store";
+import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -31,6 +31,22 @@ interface Replacement {
   new_text: string;
 }
 
+function useSourceFeedback(project: string) {
+  const { t } = useTranslation("dashboard");
+  const [message, setMessage] = useState("");
+  const [stale, setStale] = useState(false);
+
+  // 有回执就清掉已提交的草稿。刷新失败时只提示重新加载，避免按旧进度重复写入。
+  async function finish(success: string, warning?: string) {
+    const refreshed = (await refreshAfterWrite(project, t)) === "success";
+    setStale(!refreshed);
+    setMessage([refreshed ? success : t("common:write_refresh_failed"), warning].filter(Boolean).join(" · "));
+    return refreshed;
+  }
+
+  return { message, setMessage, stale, finish };
+}
+
 export function EpisodeSourceView(props: SourceProps) {
   const { episode, items, kind, compare, create, askAgent, allowNavigation } = props;
   const { t } = useTranslation("dashboard");
@@ -47,8 +63,11 @@ export function EpisodeSourceView(props: SourceProps) {
   const [selection, select] = useState("");
   const [patch, setPatch] = useState<Replacement>();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const dirty = !!base && (text !== base.text || sourceKind !== base.source_kind || !!patch);
+  const { message, setMessage, stale, finish } = useSourceFeedback(project);
+  const textChanged = !!base && text !== base.text;
+  const kindChanged = !!base && sourceKind !== base.source_kind;
+  const editingText = textChanged || !!patch;
+  const dirty = editingText || kindChanged;
 
   function load(source: EpisodeSource) {
     setBase(source);
@@ -73,20 +92,25 @@ export function EpisodeSourceView(props: SourceProps) {
     return () => {
       active = false;
     };
-  }, [project, episode]);
+  }, [project, episode, setMessage]);
 
   async function save() {
-    if (!base || busy || latest) return false;
+    if (!base || busy || stale || latest || !dirty) return false;
+    if (!text.trim()) {
+      setMessage(t("episode_workspace_source_blank"));
+      return false;
+    }
+    setMessage("");
     setBusy(true);
     try {
       const saved = await episodesApi.updateEpisodeSource(project, episode, {
         revision: base.revision,
-        source_kind: sourceKind,
-        ...(patch ? { replacements: [patch] } : { text }),
+        source_kind: kindChanged ? sourceKind : undefined,
+        text: textChanged ? text : undefined,
+        replacements: patch ? [patch] : undefined,
       });
       load(saved);
-      setMessage([t("source_saved"), saved.overview_error].filter(Boolean).join(" · "));
-      return (await refreshAfterWrite(project, t)) === "success";
+      return await finish(t("source_saved"), saved.overview_error);
     } catch (error) {
       setMessage(errMsg(error));
       if (error instanceof ApiRequestError && error.status === 409) {
@@ -101,7 +125,11 @@ export function EpisodeSourceView(props: SourceProps) {
   useLeaveGuard({ dirty, saving: busy, save, allowNavigation, discard: () => base && load(base) });
 
   async function preview(input?: File) {
-    if (!input || busy || dirty) return;
+    if (!input || busy || stale) return;
+    if (editingText) {
+      setMessage(t("shot_detail_save_first"));
+      return;
+    }
     setBusy(true);
     try {
       setText((await episodesApi.previewSource(project, input)).text);
@@ -126,7 +154,7 @@ export function EpisodeSourceView(props: SourceProps) {
   }
 
   return (
-    <fieldset disabled={busy} className="@container min-w-0 space-y-3">
+    <fieldset disabled={busy || stale} className="@container min-w-0 space-y-3">
       {message && (
         <p role="status" className="text-sm wrap-anywhere">
           {message}
@@ -143,8 +171,9 @@ export function EpisodeSourceView(props: SourceProps) {
               variant="outline"
               onClick={() => {
                 setBase(latest);
-                if (patch) setText(latest.text);
-                if (sourceKind === base?.source_kind) setKind(latest.source_kind);
+                if (!textChanged) setText(latest.text);
+                if (!kindChanged) setKind(latest.source_kind);
+                select("");
                 setLatest(undefined);
                 setMessage("");
               }}
@@ -166,7 +195,14 @@ export function EpisodeSourceView(props: SourceProps) {
       {base && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <SourceKindSelect label={t("source_kind")} value={sourceKind} onChange={setKind} />
+            <SourceKindSelect
+              label={t("source_kind")}
+              value={sourceKind}
+              onChange={(next) => {
+                setKind(next);
+                setMessage("");
+              }}
+            />
             <input
               type="file"
               hidden
@@ -177,7 +213,7 @@ export function EpisodeSourceView(props: SourceProps) {
                 event.target.value = "";
               }}
             />
-            <Button variant="outline" disabled={dirty} onClick={() => file.current?.click()}>
+            <Button variant="outline" disabled={editingText} onClick={() => file.current?.click()}>
               {t("source_import_file")}
             </Button>
             <Button disabled={!dirty || !!latest || !text.trim()} onClick={() => void save()}>
@@ -298,17 +334,19 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
   } = useStudio();
   const metadata = useStudioProject();
   const planning = useActiveEpisodePlan(project);
+  const activePlans = useActiveResourceIds("text_episode_plan", project);
+  const planningBusy = EPISODE_PLANNING_SLOTS.some((slot) => activePlans.has(slot));
   const [book, setBook] = useState<WholeSource | null>();
   const [end, setEnd] = useState(0);
   const [draft, setDraft] = useState("");
   const [kind, setKind] = useState<SourceKind>("novel");
-  const [message, setMessage] = useState("");
+  const { message, setMessage, stale, finish } = useSourceFeedback(project);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const [sequence, reload] = useState(0);
   const files = metadata?.whole_source_files?.length;
   const position = metadata?.split_position;
   useEffect(() => {
+    if (busy || stale) return;
     let active = true;
     void episodesApi.getWholeSource(project).then(
       (result) => {
@@ -324,22 +362,40 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
     return () => {
       active = false;
     };
-  }, [files, position?.source_file, position?.offset, project, sequence]);
+  }, [files, position?.source_file, position?.offset, project, busy, stale, setMessage]);
 
-  async function run(operation: () => Promise<string>) {
-    if (busy) return false;
+  async function run(operation: () => Promise<{ message: string; warning?: string } | void>) {
+    if (busy || stale) return false;
     setBusy(true);
     setMessage("");
     try {
-      setMessage(await operation());
-      return (await refreshAfterWrite(project, t)) === "success";
+      const receipt = await operation();
+      setBook(undefined);
+      setEnd(0);
+      return await finish(receipt?.message ?? "", receipt?.warning);
     } catch (error) {
       setMessage(errMsg(error));
       return false;
     } finally {
-      reload((value) => value + 1);
       setBusy(false);
     }
+  }
+
+  function split(mode: "manual" | "assisted") {
+    if (!book) return;
+    if (EPISODE_PLANNING_SLOTS.some((slot) => isResourceBusy("text_episode_plan", project, slot))) {
+      setMessage(t("episode_planning_busy"));
+      return;
+    }
+    void run(async () => {
+      if (mode === "manual") {
+        await episodesApi.cutEpisode(project, book.revision, Array.from(book.text.slice(0, end)).length);
+        return { message: t("source_saved") };
+      }
+      const { taskIds, deduped } = await enqueueEpisodePlanning(project, null);
+      if (!taskIds.length) throw new Error(t("reference_batch_enqueue_none_queued_title"));
+      return { message: deduped ? "" : t("source_queued") };
+    });
   }
 
   function upload(input?: File) {
@@ -349,15 +405,16 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
         onConflict: "rename",
         sourceKind: kind,
       });
+      if (!result.success) throw new Error(t("errors:upload_failed"));
       setDraft("");
-      return [t("source_saved"), result.overview_error].filter(Boolean).join(" · ");
+      return { message: t("source_saved"), warning: result.overview_error };
     });
   }
 
   useLeaveGuard({ dirty: !!draft, saving: busy, save: () => upload(), discard: () => setDraft("") });
 
   return (
-    <fieldset disabled={busy} className="min-w-0 space-y-3">
+    <fieldset disabled={busy || stale} className="min-w-0 space-y-3">
       {message && (
         <p role="status" className="text-sm wrap-anywhere">
           {message}
@@ -370,7 +427,6 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
           onClick={() =>
             void run(async () => {
               await episodesApi.createEpisode(project, {});
-              return "";
             })
           }
         >
@@ -392,15 +448,7 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
             />
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={!end || !!draft || !!planning}
-              onClick={() =>
-                void run(async () => {
-                  await episodesApi.cutEpisode(project, book.revision, Array.from(book.text.slice(0, end)).length);
-                  return t("source_saved");
-                })
-              }
-            >
+            <Button disabled={!end || !!draft || planningBusy} onClick={() => split("manual")}>
               {t("source_cut")}
             </Button>
             {planning ? (
@@ -409,23 +457,13 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
                 onClick={() =>
                   void run(async () => {
                     await episodesApi.stopEpisodePlanning(project);
-                    return "";
                   })
                 }
               >
                 {t("episode_planning_stop")}
               </Button>
             ) : (
-              <Button
-                variant="outline"
-                disabled={!!draft}
-                onClick={() =>
-                  void run(async () => {
-                    await enqueueEpisodePlanning(project, null);
-                    return t("source_queued");
-                  })
-                }
-              >
+              <Button variant="outline" disabled={!!draft || planningBusy} onClick={() => split("assisted")}>
                 {t("source_assist")}
               </Button>
             )}
@@ -464,7 +502,10 @@ export function WholeBook({ empty = false }: { empty?: boolean }) {
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
             event.preventDefault();
-            if (!draft && event.dataTransfer.files[0]) void upload(event.dataTransfer.files[0]);
+            const input = event.dataTransfer.files[0];
+            if (!input || busy || stale) return;
+            if (draft) setMessage(t("shot_detail_save_first"));
+            else void upload(input);
           }}
         />
       </details>
