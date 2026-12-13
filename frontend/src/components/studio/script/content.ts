@@ -1,11 +1,11 @@
 import { lineSpeechMarks } from "@/utils/reference-mentions";
-import type { EpisodeScript, ProjectData } from "@/types";
+import type { EpisodeScript, ProjectData, Utterance } from "@/types";
 
 export type Kind = "segments" | "scenes" | "shots" | "video_units";
-export type Line = { kind: "dialogue" | "voiceover"; speaker: string | null; text: string };
 export type Shot = Record<string, unknown> & {
   duration_seconds?: number | null;
-  utterances?: Line[];
+  utterances?: Utterance[];
+  end_frame_image?: string | null;
   section?: string;
   note?: string | null;
   text?: string;

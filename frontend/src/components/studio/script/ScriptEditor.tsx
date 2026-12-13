@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
+import { buildStudioPath } from "../studio-location";
 import { blank, identity, kindOf, rows, shapes, splitShot, textFor, type Kind, type Shot } from "./content";
 import { ScriptHistory, ShotSummary } from "./ScriptHistory";
 import { ShotForm } from "./ShotForm";
@@ -62,10 +63,10 @@ interface Draft {
   parts: Shot[];
 }
 
-function changedFields(draft: Draft) {
+function changedFields(original: Shot, part: Shot) {
   return Object.fromEntries(
-    Object.entries(draft.parts[0]).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(draft.original?.[key]),
+    Object.entries(part).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key]),
     ),
   );
 }
@@ -181,14 +182,25 @@ export function ScriptEditor({
     }
     const id = identity(original, draft.kind);
     if (parts.length > 1) return commit(base, { op: "split", id, parts });
-    const fields = changedFields(draft);
+    const fields = changedFields(original, parts[0]);
     if (!Object.keys(fields).length) {
       discard();
       return true;
     }
     return commit(base, { op: "update", id, fields });
   }
-  useLeaveGuard({ dirty: !!draft, saving: busy, save, discard });
+  function allowNavigation(to: string) {
+    const here = new URL(buildStudioPath(location), window.location.origin);
+    const target = new URL(to, here);
+    if (target.origin !== here.origin || target.pathname !== here.pathname) return false;
+    for (const url of [here, target]) {
+      url.searchParams.delete("session");
+      url.searchParams.delete("approval");
+      url.searchParams.sort();
+    }
+    return target.search === here.search;
+  }
+  useLeaveGuard({ dirty: !!draft, saving: busy, save, discard, allowNavigation });
 
   const latest = review && draft ? rows(review.script, draft.kind) : [];
   const focus = draft?.original ? identity(draft.original, draft.kind) : draft?.after;
@@ -196,8 +208,11 @@ export function ScriptEditor({
   const anchor = current ? focus : latest.length ? identity(latest[latest.length - 1], kind) : null;
   function adopt() {
     if (!draft || !review) return;
-    const parts =
-      draft.original && current && draft.parts.length === 1 ? [{ ...current, ...changedFields(draft) }] : draft.parts;
+    const { original } = draft;
+    // 拆镜会复制原稿。各段只保留相对原稿实际改动的字段，其他字段以核对过的版本为准。
+    const parts = original && current
+      ? draft.parts.map((part) => ({ ...current, ...changedFields(original, part) }))
+      : draft.parts;
     setDraft({ ...draft, base: review.revision, original: draft.original && current, after: anchor ?? null, parts });
     setReview(undefined);
     setNotice("");
@@ -265,6 +280,7 @@ export function ScriptEditor({
                 <ShotForm
                   kind={draft.kind}
                   value={value}
+                  firstPart={i === 0}
                   patch={(patch) =>
                     setDraft({ ...draft, parts: draft.parts.map((p, j) => (i === j ? { ...p, ...patch } : p)) })
                   }

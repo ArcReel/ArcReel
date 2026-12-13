@@ -6,25 +6,32 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
+import type { Utterance } from "@/types";
 import { useStudio } from "../studio-context";
-import { shapes, shotAssetFields, type Kind, type Line, type Shot } from "./content";
+import { shapes, shotAssetFields, type Kind, type Shot } from "./content";
 
 interface Props {
   kind: Kind;
   value: Shot;
   patch: (fields: Shot) => void;
   split?: () => void;
+  firstPart: boolean;
 }
 
-export function ShotForm({ kind, value, patch, split }: Props) {
+export function ShotForm({ kind, value, patch, split, firstPart }: Props) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { id, body, cast } = shapes[kind];
   const lines = value.utterances ?? [];
-  const setLines = (utterances: Line[]) => patch({ utterances });
-  const updateLine = (index: number, next: Partial<Line>) =>
-    setLines(lines.map((line, i) => (index === i ? { ...line, ...next } : line)));
-  const caps = useModelCapabilities({ projectName: location.project, usesReferenceImages: kind === "video_units" });
+  const setLines = (utterances: Utterance[]) => patch({ utterances });
+  const updateLine = (index: number, next: Utterance) =>
+    setLines(lines.map((line, i) => (index === i ? next : line)));
+  const caps = useModelCapabilities({
+    projectName: location.project,
+    usesReferenceImages: kind === "video_units",
+    // 拆镜时只有沿用原镜号的第一段保留尾帧。
+    usesEndFrame: firstPart && Boolean(value.end_frame_image),
+  });
   const duration = value.duration_seconds;
   const slots = caps.supportedDurations ?? caps.rawDurations;
   const nearest =
@@ -64,8 +71,8 @@ export function ShotForm({ kind, value, patch, split }: Props) {
                   className="w-28"
                   aria-label={t("script_speaker")}
                   placeholder={t("script_speaker")}
-                  value={line.speaker ?? ""}
-                  onChange={(e) => updateLine(i, { speaker: e.target.value })}
+                  value={line.speaker}
+                  onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })}
                 />
               ) : (
                 <span className="text-muted-foreground">{t("script_voiceover")}</span>
@@ -74,7 +81,7 @@ export function ShotForm({ kind, value, patch, split }: Props) {
                 className="min-w-36 flex-1"
                 aria-label={t("script_line")}
                 value={line.text}
-                onChange={(e) => updateLine(i, { text: e.target.value })}
+                onChange={(e) => updateLine(i, { ...line, text: e.target.value })}
               />
               <Button
                 variant="ghost"

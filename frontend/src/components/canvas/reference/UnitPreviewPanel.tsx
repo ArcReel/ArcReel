@@ -166,7 +166,7 @@ export function UnitPreviewPanel({
               <Loader2 className="mx-auto mb-2.5 size-8 animate-spin text-primary" aria-hidden="true" />
               <p className="text-xs text-subtle-foreground">{t("reference_preview_in_flight")}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {t("reference_preview_in_flight_meta", { duration: unit.duration_seconds })}
+                {unit.duration_seconds == null ? t("script_untimed") : t("reference_preview_in_flight_meta", { duration: unit.duration_seconds })}
               </p>
             </div>
           </div>
@@ -248,7 +248,7 @@ export function UnitPreviewPanel({
         <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3.5 gap-y-1.5 text-xs">
           <dt className="text-muted-foreground">{t("reference_meta_duration")}</dt>
           <dd className="font-mono tabular-nums text-subtle-foreground">
-            {t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
+            {unit.duration_seconds == null ? t("script_untimed") : t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
           </dd>
           <dt className="text-muted-foreground">{t("reference_meta_status")}</dt>
           <dd>

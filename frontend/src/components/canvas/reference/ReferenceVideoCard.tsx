@@ -544,7 +544,7 @@ export function ReferenceVideoCard({
             }
           />
           <span className="tabular-nums">
-            {t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
+            {unit.duration_seconds == null ? t("script_untimed") : t("reference_editor_unit_meta", { duration: unit.duration_seconds })}
           </span>
         </div>
       </div>

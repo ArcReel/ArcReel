@@ -93,6 +93,7 @@ describe("ShotDetail 保存并生成", () => {
     fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "雨后的街道" } });
     fireEvent.click(screen.getByRole("button", { name: /保存并生成/ }));
 
+    expect(screen.getByDisplayValue("雨后的街道")).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "更换图片" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "清除" })).toBeDisabled();
     expect(onGenerateVideo).not.toHaveBeenCalled();

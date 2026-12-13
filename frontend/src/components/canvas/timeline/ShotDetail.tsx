@@ -473,6 +473,8 @@ export function ShotDetail({
     if (!dirty) submit.current = onUpdatePrompt;
   }, [dirty, onUpdatePrompt]);
   const saving = unit.status === "saving";
+  // 旧画布只回传刷新结果，保存期间不能为后续输入取得这次写入的准确修订。
+  const fieldsReadOnly = readOnly || saving;
   const refreshPending = !shotFieldsEqual(source, unit.savedValue);
   const saveForPreview = unit.save;
   const preparePreview = useCallback(async () => !refreshPending && await saveForPreview(), [refreshPending, saveForPreview]);
@@ -580,7 +582,7 @@ export function ShotDetail({
               list={`shot-section-options-${segmentId}`}
               value={fields.section ?? ""}
               onChange={(e) => setField("section", e.target.value)}
-              readOnly={readOnly}
+              readOnly={fieldsReadOnly}
               placeholder={t("detail_shot_section_placeholder")}
             />
             <datalist id={`shot-section-options-${segmentId}`}>
@@ -602,7 +604,7 @@ export function ShotDetail({
               id={`shot-voiceover-${segmentId}`}
               value={fields.voiceover_text ?? ""}
               onChange={(e) => setField("voiceover_text", e.target.value)}
-              readOnly={readOnly}
+              readOnly={fieldsReadOnly}
               placeholder={t("detail_voiceover_placeholder")}
               className="max-h-none min-h-24"
             />
@@ -664,7 +666,7 @@ export function ShotDetail({
           aria-label={t("detail_image_prompt_title")}
           value={fields.image_prompt ?? ""}
           onChange={(e) => setField("image_prompt", e.target.value)}
-          readOnly={readOnly}
+          readOnly={fieldsReadOnly}
           placeholder={t("detail_image_prompt_placeholder")}
           className="max-h-none min-h-31"
         />
@@ -686,7 +688,7 @@ export function ShotDetail({
           aria-label={t("detail_video_prompt_title")}
           value={fields.video_prompt ?? ""}
           onChange={(e) => setField("video_prompt", e.target.value)}
-          readOnly={readOnly}
+          readOnly={fieldsReadOnly}
           placeholder={t("detail_video_prompt_placeholder")}
           className="max-h-none min-h-22"
         />
@@ -742,7 +744,7 @@ export function ShotDetail({
           <DialogueListEditor
             dialogue={dialogue}
             onChange={(lines) => setField("utterances", lines)}
-            readOnly={readOnly}
+            readOnly={fieldsReadOnly}
           />
         </ShotSection>
       )}
@@ -761,7 +763,7 @@ export function ShotDetail({
               id={`shot-narration-text-${segmentId}`}
               value={fields.novel_text ?? ""}
               onChange={(e) => setField("novel_text", e.target.value)}
-              readOnly={readOnly}
+              readOnly={fieldsReadOnly}
               placeholder={t("detail_narration_text_placeholder")}
               className="max-h-none min-h-30"
             />
@@ -905,7 +907,7 @@ export function ShotDetail({
             durationLoading={durationLoading}
             durationUnavailableReason={durationUnavailableReason}
             durationWarningReason={durationWarningReason}
-            onChange={readOnly ? undefined : (seconds) => setField("duration_seconds", seconds)}
+            onChange={fieldsReadOnly ? undefined : (seconds) => setField("duration_seconds", seconds)}
             busy={durationBusy}
           />
           <StatusBadge status={status} />
@@ -938,7 +940,7 @@ export function ShotDetail({
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuCheckboxItem
                 checked={fields.segment_break === true}
-                disabled={durationBusy}
+                disabled={saving || durationBusy}
                 onCheckedChange={(next) => setField("segment_break", next)}
               >
                 {t("segment_break_toggle")}
@@ -973,7 +975,7 @@ export function ShotDetail({
       navDisabledHint={navDisabledHint}
       notes={
         readOnly ? null : (
-          <NotesDrawer shotId={segmentId} value={fields.note} onChange={(note) => setField("note", note)} />
+          <NotesDrawer readOnly={saving} shotId={segmentId} value={fields.note} onChange={(note) => setField("note", note)} />
         )
       }
     />
