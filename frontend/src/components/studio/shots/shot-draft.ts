@@ -74,11 +74,17 @@ export function adoptLatest(target: ShotTarget) {
   useShotDrafts.getState().put(key, { base: revision, original: current, patch: draft.patch });
 }
 
-async function commit(target: ShotTarget, base: number, operation: ScriptEditOperation): Promise<boolean> {
+/** 别处的写入没有碰到本次要改的字段（排序、生成落盘、改其他镜）时，按最新修订重放同一组字段即可。 */
+function untouched(current: Shot | null, original: Shot | undefined, fields: Record<string, unknown>) {
+  if (!current || !original) return false;
+  return Object.keys(fields).every((field) => JSON.stringify(current[field] ?? null) === JSON.stringify(original[field] ?? null));
+}
+
+async function commit(target: ShotTarget, base: number, operation: ScriptEditOperation, rebased = false): Promise<boolean> {
   const key = shotDraftKey(target);
   const store = useShotDrafts.getState();
   const draft = store.drafts[key];
-  if (draft?.saving) return false;
+  if (draft?.saving && !rebased) return false;
   if (draft) store.put(key, { ...draft, saving: true, notice: undefined });
   try {
     const result = await episodesApi.editScriptBatch(target.project, {
@@ -104,6 +110,9 @@ async function commit(target: ShotTarget, base: number, operation: ScriptEditOpe
       const current = snapshot
         ? (rows(snapshot.script, target.kind).find((row) => identity(row, target.kind) === target.id) ?? null)
         : null;
+      if (!rebased && snapshot && operation.op === "update" && untouched(current, latest?.original, operation.fields)) {
+        return commit(target, snapshot.revision, operation, true);
+      }
       if (latest) {
         useShotDrafts.getState().put(key, {
           ...latest,
