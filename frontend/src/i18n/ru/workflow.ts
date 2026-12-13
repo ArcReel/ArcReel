@@ -355,7 +355,7 @@ export default {
   'problem_generation_artifact_state_unavailable': 'Не удаётся прочитать существующий файл этого фрагмента.',
   'problem_generation_enqueue_failed': 'Не удалось поставить этот фрагмент в очередь.',
   'problem_generation_enqueue_interrupted': 'Постановка в очередь прервалась до того, как этот фрагмент получил задачу; уже поставленные задачи продолжают выполняться.',
-  'problem_generation_active_task_conflict': 'У этого фрагмента уже выполняется попытка.',
+  'problem_generation_active_task_conflict': 'Уже выполняется другая задача. Запрос не отправлен. Повторите попытку после завершения задачи.',
   'problem_generation_batch_admission_withheld': 'Отложено: другой фрагмент пакета не прошёл проверку.',
   'problem_generation_task_failed': 'Последняя попытка не удалась.',
   'problem_generation_task_cancelled': 'Последняя попытка отменена.',

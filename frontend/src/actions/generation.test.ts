@@ -290,7 +290,10 @@ describe("enqueueGridRegenerate", () => {
       }] },
     });
 
-    await expect(enqueueGridRegenerate("demo", "grid-1", "episode_1.json")).rejects.toThrow("无法入队");
+    await expect(enqueueGridRegenerate("demo", "grid-1", "episode_1.json")).rejects.toMatchObject({
+      message: expect.stringMatching(/没能入队.*稍后重试/),
+      detail: expect.objectContaining({ detail: "无法入队" }),
+    });
     expect(markCounts()).toEqual({ resource: 0, scriptFile: 0 });
     expect(useAppStore.getState().toast).toBeNull();
   });
