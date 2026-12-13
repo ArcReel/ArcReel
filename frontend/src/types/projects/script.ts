@@ -228,7 +228,9 @@ export interface AdEpisodeScript {
   shots: AdShot[];
 }
 
-export type EpisodeScript = NarrationEpisodeScript | DramaEpisodeScript | AdEpisodeScript;
+export type EpisodeScript = (NarrationEpisodeScript | DramaEpisodeScript | AdEpisodeScript) & {
+  metadata?: { writing?: { revision: number } };
+};
 
 export interface AuthorPromptsRequest {
   entry_ids?: string[] | null;

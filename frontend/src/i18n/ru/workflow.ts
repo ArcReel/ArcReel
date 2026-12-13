@@ -249,6 +249,7 @@ export default {
   'task_type_tts': 'Озвучка закадрового текста',
   'task_type_video': 'Видео',
   'task_type_reference_video': 'Видео',
+  task_type_text_script_writing: "Создание сценария",
   'task_type_text_episode_plan': 'Планирование серий',
   'task_type_text_episode_script': 'Готовый сценарий',
   'task_type_text_drama_script_plan': 'План сценария',

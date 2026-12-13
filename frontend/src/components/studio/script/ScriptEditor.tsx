@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, History, Plus, Trash2 } from "lucide-react";
+import { enqueueScriptWriting } from "@/actions/generation";
+import { isResourceBusy, useActiveResourceIds, useLatestTasksByResource } from "@/stores/tasks-store";
+import { errMsg } from "@/utils/async";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptEditOperation } from "@/api/types";
@@ -32,7 +35,7 @@ function useManuscript() {
       : null,
   );
   const kind = project ? kindOf(project, script) : "segments";
-  return { episode, file, revision, kind, items: rows(script, kind) };
+  return { episode, file, revision, kind, items: rows(script, kind), writing: script?.metadata?.writing };
 }
 
 export function ScriptInspector() {
@@ -84,7 +87,7 @@ export function ScriptEditor({
   const { t } = useTranslation("dashboard");
   const { location, openFocus } = useStudio();
   const project = location.project;
-  const { episode: meta, file, revision, kind, items } = useManuscript();
+  const { episode: meta, file, revision, kind, items, writing } = useManuscript();
   // 草稿连同开始编辑时看到的版本、锚点一起保留，后台刷新只更新列表。
   const [draft, setDraft] = useState<Draft>();
   const [review, setReview] = useState<EpisodeScriptSnapshot>();
@@ -96,6 +99,20 @@ export function ScriptEditor({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
+  const slot = `episode-${episode}`;
+  const running = useActiveResourceIds("text_script_writing", project).has(slot);
+  const latestTask = useLatestTasksByResource(project, "text_script_writing").get(slot);
+  const [redo, setRedo] = useState<number>();
+  async function write(replace?: number) {
+    if (isResourceBusy("text_script_writing", project, slot)) return;
+    setRedo(undefined);
+    setNotice("");
+    try {
+      await enqueueScriptWriting(project, episode, replace);
+    } catch (error) {
+      setNotice(errMsg(error));
+    }
+  }
   const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
   const discard = () => {
     setDraft(undefined);
@@ -107,6 +124,7 @@ export function ScriptEditor({
   async function begin(after: string | null, original?: Shot, selection = "") {
     setNotice("");
     setRemove(undefined);
+    setRedo(undefined);
     let base = revision;
     let path = file;
     if (status === "missing") {
@@ -234,6 +252,7 @@ export function ScriptEditor({
     function switchView() {
       setNotice("");
       setRemove(undefined);
+      setRedo(undefined);
       setView(next);
       if (next === "episode" || next === "compare") {
         // 原文和对照共用同一份原文草稿。新镜的脚本基线与末镜锚点冻结在打开时。
@@ -349,17 +368,32 @@ export function ScriptEditor({
           canEdit && (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={() => void begin(at(items.length - 1))}>
+                <Button disabled={running} onClick={() => void write()}>
+                  {t(running ? "writing_active" : items.length ? "writing_continue" : "writing_start")}
+                </Button>
+                <Button variant="outline" onClick={() => void begin(at(items.length - 1))}>
                   <Plus />
                   {t(items.length ? "script_add" : "script_first")}
                 </Button>
                 <Button variant="outline" onClick={() => askAgent()}>
                   {t("script_agent")}
                 </Button>
+                {revision && writing && (
+                  <Button variant="outline" disabled={running}
+                    onClick={() => void commit(revision, { op: "undo_generation", revision: writing.revision })}>
+                    {t("script_undo_generation")}
+                  </Button>
+                )}
+                {revision && items.length > 0 && (
+                  <Button variant="ghost" disabled={running} onClick={() => setRedo(revision)}>
+                    {t("writing_redo")}
+                  </Button>
+                )}
                 {revision && (
                   <Button
                     variant="ghost"
                     onClick={() => {
+                      setRedo(undefined);
                       setHistory(true);
                       setNotice("");
                       setRemove(undefined);
@@ -370,6 +404,16 @@ export function ScriptEditor({
                   </Button>
                 )}
               </div>
+              {redo && redo === revision && !running && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive p-3 text-sm">
+                  <p className="flex-1 basis-full">{t("writing_warning")}</p>
+                  <Button variant="destructive" onClick={() => void write(redo)}>{t("writing_replace")}</Button>
+                  <Button variant="outline" onClick={() => setRedo(undefined)}>{t("common:cancel")}</Button>
+                </div>
+              )}
+              {!running && latestTask?.status === "failed" && (
+                <p role="alert" className="text-sm wrap-anywhere">{latestTask.error_message}</p>
+              )}
               {revision &&
                 items.map((shot, i) => {
                   const id = identity(shot, kind);

@@ -406,6 +406,13 @@ export const episodesApi = {
    * 从整本上次停下的位置逐窗续切。
    * @enqueue
    */
+  writeScript(project: string, episode: number, redo?: number): Promise<EpisodePlanningResponse> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/script-writing`, {
+      method: "POST",
+      body: JSON.stringify({ episode_id: episode, ...(redo && { base_revision: redo, confirmed: true }) }),
+    });
+  },
+
   async planEpisodes(
     projectName: string,
     instructions: string | null,

@@ -185,6 +185,7 @@ export default {
   'task_type_tts': 'Narration audio',
   'task_type_video': 'Video',
   'task_type_reference_video': 'Video',
+  task_type_text_script_writing: "Script writing",
   'task_type_text_episode_plan': 'Episode planning',
   'task_type_text_episode_script': 'Final script',
   'task_type_text_drama_script_plan': 'Script plan',
