@@ -139,7 +139,7 @@ export function ShotInspector() {
           </div>
         )}
         <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />
-        {read.kind !== "video_units" && <ShotGridSplit shot={shot} shots={read.shots} disabled={readOnly} />}
+        {read.kind !== "video_units" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-lg border border-border bg-muted p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>

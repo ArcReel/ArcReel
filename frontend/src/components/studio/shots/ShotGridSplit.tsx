@@ -10,6 +10,7 @@ import {
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GridGeneration } from "@/types/generation/grid";
+import { ApiRequestError } from "@/api/errors";
 import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
@@ -56,19 +57,13 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
   const { location } = useStudio();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const grids = reviewableGrids(useEpisodeGrids(), shot, fingerprint);
-  // 打开时连同图片地址一起锁定：对话框里看到的就是确认后要切的那一版。
-  const [opened, setOpened] = useState<{ grid: GridGeneration; src: string | null } | null>(null);
-  const open = opened?.grid ?? null;
-  const setOpen = (grid: GridGeneration | null) => setOpened(grid && {
-    grid,
-    src: grid.grid_image_path ? API.getFileUrl(location.project, grid.grid_image_path, fingerprint(grid.grid_image_path) ?? grid.created_at) : null,
-  });
+  const [open, setOpen] = useState<GridGeneration | null>(null);
   const [busy, setBusy] = useState(false);
   if (!grids.length && !open) return null;
-  const split = async (grid: GridGeneration) => {
+  const split = async (grid: GridGeneration, digest: string) => {
     setBusy(true);
     try {
-      const result = await API.splitGrid(location.project, grid.id);
+      const result = await API.splitGrid(location.project, grid.id, { expectedSha256: digest });
       setOpen(null);
       // 写后刷新门控：刷新成功才报告完成，失败时由刷新提示接管。
       const refreshed = await refreshAfterWrite(location.project, t, { scope: { episodes: [grid.episode] } });
@@ -76,14 +71,13 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
         useAppStore.getState().pushToast(t("shots_grid_split_done", { ids: result.updated_scene_ids.join(t("shots_id_separator")) }), "success");
       }
     } catch (error) {
+      // 409：审阅后联合图被替换，服务端未写任何镜头。关掉对话框，作者重新打开时会读到新图。
+      if (error instanceof ApiRequestError && error.status === 409) setOpen(null);
       useAppStore.getState().pushToast(errMsg(error), "error");
     } finally {
       setBusy(false);
     }
   };
-  const members = open
-    ? open.scene_ids.map((id) => ({ id, existing: !!shots.find((item) => item.id === id)?.image, present: shots.some((item) => item.id === id) }))
-    : [];
   return (
     <div data-testid="shot-grid-pending" className="mb-3 space-y-2 rounded-lg border border-border p-3 text-sm">
       <p className="flex items-center gap-1.5 font-medium">
@@ -102,34 +96,75 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
         ))}
       </ul>
       {open && (
-        <Dialog open onOpenChange={(next) => { if (!next && !busy) setOpen(null); }}>
-          <DialogContent size="lg">
-            <DialogHeader><DialogTitle>{t("shots_grid_review")}</DialogTitle></DialogHeader>
-            <DialogBody>
-              <div className="space-y-3">
-              {opened?.src && (
-                <img className="max-h-[50dvh] w-full rounded-lg bg-muted object-contain" src={opened.src} alt={t("shots_grid_pending")} />
-              )}
-              <p>{t("shots_grid_split_scope", { count: members.length })}</p>
-              <ul className="flex flex-wrap gap-1.5">
-                {members.map((member) => (
-                  <li key={member.id} className="rounded-md border border-border px-2 py-0.5 font-mono text-xs">
-                    {member.id}
-                    {!member.present ? ` · ${t("shots_grid_member_gone")}` : member.existing ? ` · ${t("shots_grid_member_new_version")}` : ""}
-                  </li>
-                ))}
-              </ul>
-              </div>
-            </DialogBody>
-            <DialogFooter>
-              <DialogClose render={<Button variant="outline" disabled={busy} />}>{t("common:cancel")}</DialogClose>
-              <Button disabled={busy || disabled} onClick={() => void split(open)}>
-                <Scissors aria-hidden />{t("shots_grid_split", { count: members.length })}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <GridReview project={location.project} grid={open} shots={shots} disabled={disabled} busy={busy}
+          close={() => setOpen(null)} split={(digest) => void split(open, digest)} />
       )}
     </div>
+  );
+}
+
+/** 每次打开独立读取一次。关闭时取消未完成的读取并释放预览，晚到的响应不能更新下一次审阅。 */
+function GridReview({ project, grid, shots, disabled, busy, close, split }: {
+  project: string; grid: GridGeneration; shots: ShotFacts[]; disabled: boolean; busy: boolean;
+  close: () => void; split: (digest: string) => void;
+}) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const [preview, setPreview] = useState<{ src: string; digest: string } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let src: string | undefined;
+    API.getGridPreview(project, grid.id, { signal: controller.signal })
+      .then(({ blob, digest }) => {
+        if (controller.signal.aborted) return;
+        src = URL.createObjectURL(blob);
+        setPreview({ src, digest });
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setError(errMsg(reason));
+      });
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [project, grid.id]);
+
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next && !busy) close(); }}>
+      <DialogContent size="lg">
+        <DialogHeader><DialogTitle>{t("shots_grid_review")}</DialogTitle></DialogHeader>
+        <DialogBody>
+          <div className="space-y-3">
+            {error ? (
+              <p role="alert">{error}</p>
+            ) : preview ? (
+              <img className="max-h-[50dvh] w-full rounded-lg bg-muted object-contain" src={preview.src}
+                alt={t("shots_grid_pending")} onLoad={() => setLoaded(true)} onError={() => setError(t("common:load_failed"))} />
+            ) : (
+              <p role="status" className="text-muted-foreground">{t("common:loading")}</p>
+            )}
+            <p>{t("shots_grid_split_scope", { count: grid.scene_ids.length })}</p>
+            <ul className="flex flex-wrap gap-1.5">
+              {grid.scene_ids.map((id) => {
+                const member = shots.find((item) => item.id === id);
+                return (
+                  <li key={id} className="rounded-md border border-border px-2 py-0.5 font-mono text-xs">
+                    {id}
+                    {!member ? ` · ${t("shots_grid_member_gone")}` : member.image ? ` · ${t("shots_grid_member_new_version")}` : ""}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" disabled={busy} />}>{t("common:cancel")}</DialogClose>
+          <Button disabled={busy || disabled || !loaded || !!error} onClick={() => preview && split(preview.digest)}>
+            <Scissors aria-hidden />{t("shots_grid_split", { count: grid.scene_ids.length })}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

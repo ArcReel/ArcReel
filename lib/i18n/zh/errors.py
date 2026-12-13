@@ -605,6 +605,7 @@ MESSAGES = {
     "invalid_script_file": "脚本文件名 '{name}' 非法",
     "grid_not_found": "多宫格分镜图 '{grid_id}' 不存在",
     "grid_image_not_ready": "多宫格分镜 '{grid_id}' 尚无宫格图，请先生成或上传后再拆分",
+    "grid_image_changed": "联合图已更换，未改动任何镜头。请重新打开联合图，核对后再切分。",
     "grid_generation_in_progress": "多宫格分镜图 '{grid_id}' 正在生成中，请等待完成后再操作",
     "version_delete_current": "{path} 是当前版本，不能删除：先切换到其他版本",
     "version_delete_in_use": "{path} 所属资源正在更新，暂时无法删除历史版本：请等待更新结束后重试",

@@ -656,6 +656,7 @@ MESSAGES = {
     "invalid_script_file": "Tên tệp kịch bản '{name}' không hợp lệ",
     "grid_not_found": "Phân cảnh đa lưới '{grid_id}' không tồn tại",
     "grid_image_not_ready": "Phân cảnh đa lưới '{grid_id}' chưa có ảnh ghép; hãy tạo hoặc tải lên trước khi tách",
+    "grid_image_changed": "Ảnh ghép đã thay đổi. Không có cảnh nào bị sửa. Hãy mở lại và kiểm tra ảnh ghép trước khi tách.",
     "grid_generation_in_progress": "Phân cảnh đa lưới '{grid_id}' đang được tạo; vui lòng đợi hoàn tất trước khi thao tác",
     "version_delete_current": "{path} là phiên bản hiện tại nên không thể xóa. Hãy chuyển sang phiên bản khác trước",
     "version_delete_in_use": "Tài nguyên của {path} đang được cập nhật. Hãy đợi hoàn tất trước khi xóa phiên bản lịch sử",
