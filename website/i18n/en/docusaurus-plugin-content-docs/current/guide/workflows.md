@@ -281,9 +281,18 @@ Instead of using an ordinary storyboard as the sole input, the workflow directly
 ## 5. Standard Production Stages {#production-stages}
 
 Adapt these stages to your project. You can create a blank script and write dialogue, action and prompts without a video model. Check supported durations and reference materials before generating video.
-While running, long-text tasks such as episode planning display their real-time phase (waiting for the model, receiving generated characters or thinking, or retrying) and elapsed time. If waiting exceeds 15 seconds, the workspace reminds you that long-text generation typically takes tens of seconds to a few minutes and you can switch to other pages while it runs. On the single-episode script planning start panel, when the episode source (including unsaved edits) exceeds 15,000 characters, ArcReel shows a non-blocking suggestion to split it with episode planning first while still letting you submit directly.
 
-The built-in Agent and external MCP clients can read the script with `get_episode_script` and pass its revision as `base_revision` to `patch_episode_script` for targeted edits. On a conflict, read the latest script and check concurrent edits first.
+Episode planning and script writing show the current phase and elapsed time. After 15 seconds, the workspace reminds you that you can switch pages while the task runs.
+
+In Studio’s Script view, save the episode source and select **Generate script**. You only need a text model. Each complete shot appears in the script with its visual prompts.
+
+- After an interruption, select **Continue writing**. ArcReel discards partial shots and fills gaps from the last completed shot. If the episode source has changed, writing pauses so you can check the source against the script.
+- To replace the whole episode, select **Redo script** and confirm **Replace script**. When the first new shot is ready, the old shots and their media move to the trash.
+- **Undo generation** also undoes any continuations. Edits to other shots stay in place. If someone has since edited the same shot, Studio reports a conflict.
+
+The built-in Agent and external MCP clients can submit the same task with `write_script`. Pass the episode ID without copying the source text. To replace the script, use `redo_script` with permission to delete and overwrite. Pass the revision from `get_episode_script` as `base_revision`.
+
+For targeted edits, pass the same revision to `patch_episode_script`. On a conflict, read the latest script and check concurrent edits first.
 
 In Studio’s Script stage, add the first shot manually or select a passage from the episode text. Click a shot to edit it. Leave the duration blank or start with the speech estimate and adjust it to the action. If a line runs long, extend the shot or split it in two. If a model doesn’t support a saved duration, choose the nearest available duration or split the shot.
 
