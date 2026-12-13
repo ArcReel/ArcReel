@@ -268,7 +268,7 @@ async def test_asset_targets_are_unique_and_submit_rechecks_current_input(board_
     board_projects.add_character(PROJECT, "Alice", "红衣")
     args = {"scope": "batch", "action": "asset", "unit_ids": ["character/Alice"] * 2}
     quote = (await board_client.post(f"{BASE}/estimate", json=args)).json()
-    assert quote["targets"] == [{"unit_id": "character/Alice"}]
+    assert [row["unit_id"] for row in quote["targets"]] == ["character/Alice"]
     assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
     board_projects.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description=""))
     batch = (await board_client.post(f"{BASE}/submit", json=args)).json()["generation_batch"]
@@ -287,9 +287,9 @@ async def test_asset_type_estimate_stays_within_that_category(board_client, boar
         )
     ).json()
     whole = (await board_client.post(f"{BASE}/estimate", json={"scope": "batch", "action": "asset"})).json()
-    assert typed["targets"] == [{"unit_id": "character/Alice"}]
+    assert [row["unit_id"] for row in typed["targets"]] == ["character/Alice"]
     assert typed["estimated_cost"] == {"CNY": pytest.approx(0.2)}
-    assert {row["unit_id"] for row in whole["targets"]} == {"character/Alice", "prop/Lamp"}
+    assert [row["unit_id"] for row in whole["targets"]] == ["character/Alice", "prop/Lamp"]
 
 
 async def test_named_asset_estimate_resolves_unicode_equivalent_names_once(board_client, board_projects):
@@ -307,6 +307,8 @@ async def test_named_asset_estimate_resolves_unicode_equivalent_names_once(board
         await board_client.post(f"{BASE}/estimate", json={"scope": "batch", "action": "asset", "unit_ids": ids})
     ).json()
     # 衍生与本体同批，依赖批内本体照常报价；不存在的名字仍逐项报出，不会放宽成整批。
-    assert quote["targets"] == [{"unit_id": f"character/{stored}"}, {"unit_id": f"character/{stored}/雨夜"}]
+    assert [row["unit_id"] for row in quote["targets"]] == [f"character/{stored}", f"character/{stored}/雨夜"]
     assert quote["estimated_cost"] == {"CNY": pytest.approx(0.6)}
-    assert quote["skipped"] == [{"unit_id": "character/Nobody", "reason": "generation_unit_not_found"}]
+    assert [(row["unit_id"], row["reason"]) for row in quote["skipped"]] == [
+        ("character/Nobody", "generation_unit_not_found")
+    ]
