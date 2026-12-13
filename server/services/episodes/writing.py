@@ -1,0 +1,114 @@
+"""Web 和 MCP 共用的增量写稿任务。"""
+
+import asyncio
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from lib.backends.providers import CallPurpose
+from lib.backends.text_backends.base import TextGenerationRequest, TextOutputTruncatedError, TextTaskType
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+from lib.backends.text_generator import TextGenerator
+from lib.catalog.errors import ModelNotInCatalogError
+from lib.config.resolver import NoAvailableProviderError
+from lib.episode.episode_ids import episode_resource_id
+from lib.episode.episode_source_commands import EpisodeSourceError, read_episode_source
+from lib.generation.generation_queue import TaskType
+from lib.generation.generation_result import GenerationAction
+from lib.i18n import _
+from lib.script.script_writer import ScriptWriter, WritingStopped
+from server.services.episodes.text_task_queue import submit_text_task
+from server.services.runtime import (
+    CallerContext,
+    PositiveEpisode,
+    ProjectScope,
+    Services,
+    ToolOutcome,
+    ToolProblem,
+    ToolRequest,
+    migration_gate,
+    model_not_in_catalog_problem,
+    no_available_provider_problem,
+    truncation_problem,
+    unexpected_problem,
+    unsupported_reasoning_effort_problem,
+)
+
+
+class WriteScriptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    episode_id: PositiveEpisode
+
+
+class RedoScriptRequest(WriteScriptRequest):
+    base_revision: int = Field(ge=1, strict=True, description="替换前实际读到的脚本修订号")
+
+
+def _refused(code: str) -> ToolOutcome[Any]:
+    return ToolOutcome(problem=ToolProblem(code, _(code), action=GenerationAction.FIX_INPUT))
+
+
+async def write_script[T: WriteScriptRequest](
+    request: ToolRequest[T], scope: ProjectScope, caller: CallerContext, services: Services
+) -> ToolOutcome[Any]:
+    if problem := await migration_gate(scope, services):
+        return ToolOutcome(problem=problem)
+    value = request.value
+    try:
+        source = await asyncio.to_thread(read_episode_source, services.projects, scope.project_name, value.episode_id)
+    except EpisodeSourceError as exc:
+        return _refused("episode_manage_episode_not_found" if exc.code == "episode_not_found" else exc.code)
+    if not source.text.strip():
+        return _refused("episode_source_empty")
+    return await submit_text_task(
+        task_type=TaskType.TEXT_SCRIPT_WRITING,
+        operation="redo_script" if isinstance(value, RedoScriptRequest) else "write_script",
+        unit_id=episode_resource_id(value.episode_id),
+        payload={**value.model_dump(), "source_revision": source.revision},
+        scope=scope,
+        caller=caller,
+        services=services,
+    )
+
+
+async def execute_writing(task: dict[str, Any], scope: ProjectScope, services: Services) -> ToolOutcome[Any]:
+    if problem := await migration_gate(scope, services):
+        return ToolOutcome(problem=problem)
+    payload = task["payload"]
+    try:
+        source = await asyncio.to_thread(
+            read_episode_source, services.projects, scope.project_name, payload["episode_id"]
+        )
+        if source.revision != payload["source_revision"]:
+            return _refused("writing_source_changed")
+        writer = await asyncio.to_thread(
+            ScriptWriter, services.projects, scope.project_name, source, task["task_id"], payload.get("base_revision")
+        )
+        if writer.gaps:
+            generator = await TextGenerator.create(
+                TextTaskType.SCRIPT, scope.project_name, purpose=CallPurpose.SCRIPT_GENERATION, user_id=task["user_id"]
+            )
+            result = await generator.generate(
+                TextGenerationRequest(prompt=writer.prompt(), on_body=writer.feed),
+                project_name=scope.project_name,
+                require_complete=True,
+            )
+            if not writer.received:
+                await writer.feed(result.text)
+            if writer.buffer.strip() or writer.gaps:
+                return _refused("writing_invalid")
+        return ToolOutcome(value={"written_ids": writer.ids, "generation_id": writer.generation})
+    except WritingStopped as exc:
+        return _refused(str(exc))
+    except NoAvailableProviderError as exc:
+        problem = no_available_provider_problem(exc)
+    except UnsupportedReasoningEffortError as exc:
+        problem = unsupported_reasoning_effort_problem(exc)
+    except ModelNotInCatalogError as exc:
+        problem = model_not_in_catalog_problem(exc)
+    except TextOutputTruncatedError as exc:
+        problem = truncation_problem(exc)
+    except Exception as exc:
+        unexpected_problem("write_script", exc)
+        problem = ToolProblem("writing_interrupted", _("writing_interrupted"))
+    return ToolOutcome(problem=problem)

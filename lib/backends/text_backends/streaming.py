@@ -289,6 +289,9 @@ class _Execution:
                 if count:
                     if self.first_text is None:
                         self.first_text = now
+                    if self.request.on_body:
+                        # 计数器剔除原生推理与跨片段的前导 <think> 块。只交付正文，等待本批提交后再取下一片。
+                        await self.request.on_body(event.text[-count:])
                     self.characters += count
                     if self.task:
                         self.task.characters += count

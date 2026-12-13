@@ -6,7 +6,7 @@
 
 import asyncio
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +21,7 @@ from server.services.episodes.planning import (
     start_episode_planning,
     stop_episode_planning,
 )
+from server.services.episodes.writing import RedoScriptRequest, WriteScriptRequest, write_script
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem, ToolRequest, json_value
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,21 @@ async def _context(project_name: str, user_id: str) -> tuple[ProjectScope, Calle
         CallerContext(user_id=user_id, source="webui"),
         Services.defaults(pm),
     )
+
+
+class ConfirmedRedo(RedoScriptRequest):
+    confirmed: Literal[True] = Field(exclude=True)
+
+
+@router.post("/projects/{project_name}/script-writing")
+async def submit_script_writing(project_name: str, req: WriteScriptRequest | ConfirmedRedo, user: CurrentUser):
+    scope, caller, services = await _context(project_name, user.id)
+    outcome = await write_script(ToolRequest(req), scope, caller, services)
+    if problem := outcome.problem:
+        if problem.code == "generation_active_task_conflict":
+            raise ConflictError(problem.code).with_diagnostic(problem.params or {})
+        raise UnprocessableError(problem.code).with_diagnostic(problem.detail)
+    return {"batch": json_value(outcome.value)}
 
 
 @router.post("/projects/{project_name}/episode-planning")

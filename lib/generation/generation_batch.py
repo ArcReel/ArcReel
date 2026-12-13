@@ -131,7 +131,7 @@ class ScriptAuthoringTerminalPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["script_authoring"] = "script_authoring"
-    operation: Literal["generate_episode_script", "generate_script_plan"]
+    operation: Literal["generate_episode_script", "generate_script_plan", "write_script", "redo_script"]
     ok: bool
     status: Literal["complete", "partial", "failed", "cancelled"]
     message: str | None = None
@@ -470,18 +470,15 @@ def _build_terminal_payload(
     tasks: Mapping[str, dict[str, Any]],
     terminal: GenerationBatchResult,
 ) -> GenerationBatchTerminalPayload:
-    # 仅解码升级前留存的批次与回执；新任务不再提交这些操作。
-    if operation in ("generate_episode_script", "generate_script_plan"):
-        script_op: Literal["generate_episode_script", "generate_script_plan"] = (
-            "generate_episode_script" if operation == "generate_episode_script" else "generate_script_plan"
-        )
+    # generate_* 仅解码升级前留存的批次与回执。
+    if operation in ("write_script", "redo_script", "generate_episode_script", "generate_script_plan"):
         task, problem = _primary_task_and_problem(snapshot, tasks, terminal)
         if task is None or task.get("status") != "succeeded":
             status: Literal["complete", "partial", "failed", "cancelled"] = (
                 "cancelled" if task is not None and task.get("status") == "cancelled" else "failed"
             )
             return ScriptAuthoringTerminalPayload(
-                operation=script_op,
+                operation=operation,
                 ok=False,
                 status=status,
                 problem=problem,
@@ -491,7 +488,7 @@ def _build_terminal_payload(
         outcome: Literal["complete", "partial"] | None = raw_outcome if raw_outcome in ("complete", "partial") else None
         status = "partial" if outcome == "partial" else "complete"
         return ScriptAuthoringTerminalPayload(
-            operation=script_op,
+            operation=operation,
             ok=status == "complete",
             status=status,
             message=result.get("message") if isinstance(result.get("message"), str) else None,

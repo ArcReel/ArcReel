@@ -723,7 +723,7 @@ async def authorized_host(tmp_path):
         effects.append(request)
         return ToolOutcome(problem=ToolProblem("recorded", "Reached the test service"))
 
-    tools = {"get_project_content", "edit_timeline", "rename_timeline", "generate_assets"}
+    tools = {"get_project_content", "edit_timeline", "rename_timeline", "generate_assets", "redo_script"}
     host = SessionMCPHost(
         declarations=[replace(d, handler=record) for d in AGENT_TOOLSET if d.name in tools],
         services_factory=lambda _: Services(projects=projects, capabilities=FakeConfigResolver()),
@@ -858,6 +858,7 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
         await respond("edit_timeline", _EDIT, "edit", "allow_session")
         assert (await session.call_tool("rename_timeline", rename)).structured_content["problem"]["code"] == "recorded"
         await respond("edit_timeline", _MIXED, "destructive")
+        await respond("redo_script", {"episode_id": 1, "base_revision": 1}, "destructive")
         for mode in ("auto-accept-edits", "approval-required"):
             await service.update_session_config("work", sid, permission_mode_provided=True, permission_mode=mode)
         await respond("rename_timeline", rename, "edit")
