@@ -186,7 +186,8 @@ class AppliedBatch:
     next_clip_number: int
     next_bgm_number: int
     targets: frozenset[str]
-    last_operation: dict[str, int]
+    changed: frozenset[str]
+    deleted: frozenset[str]
 
 
 def _invalid(index: int, message: str, *, clip_id: str | None = None, **params: Any) -> EditTimelineError:
@@ -629,8 +630,14 @@ def apply_operations(
 ) -> AppliedBatch:
     """依次应用并校验整批操作。"""
     batch = _Batch(content, next_clip_number, next_bgm_number, sources)
+    deleted = set()
     for index, operation in enumerate(operations):
         batch.apply(index, operation)
+        # 同一批内刚插入又删除的片段从未发布，不列在客户端要移除的 ID 中。
+        if isinstance(operation, DeleteClip) and clip_number(operation.clip) < next_clip_number:
+            deleted.add(operation.clip)
+        if isinstance(operation, DeleteBgm) and clip_number(operation.clip) < next_bgm_number:
+            deleted.add(operation.clip)
     batch.check_transition_windows()
     batch.check_bgm()
     return AppliedBatch(
@@ -638,7 +645,8 @@ def apply_operations(
         next_clip_number=batch.next_clip_number,
         next_bgm_number=batch.next_bgm_number,
         targets=frozenset(batch.targets),
-        last_operation=dict(batch.last_operation),
+        changed=frozenset(batch.last_operation),
+        deleted=frozenset(deleted),
     )
 
 

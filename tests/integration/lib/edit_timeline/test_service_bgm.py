@@ -89,7 +89,7 @@ async def test_set_and_delete_bgm_change_only_the_named_clip(service: EditTimeli
         {"op": "insert_bgm", "bgm_id": bgm_id, "start": 1.5, "source_out": 1},
     )
 
-    await _edit(
+    result = await _edit(
         service,
         timeline_id,
         2,
@@ -103,7 +103,10 @@ async def test_set_and_delete_bgm_change_only_the_named_clip(service: EditTimeli
             "fade_out": 0,
         },
         {"op": "delete_bgm", "clip": "b2"},
+        {"op": "insert_bgm", "bgm_id": bgm_id, "start": 1.5},
+        {"op": "delete_bgm", "clip": "b3"},
     )
+    assert result.deleted_clip_ids == ("b2",)
 
     readout = await service.read("demo", timeline_id)
     assert _rows(readout.bgm) == [("b1", "雨夜", 0.2, 1.2, 0.5, 1.5, 0.6, 1.0, 0.0)]

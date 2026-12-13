@@ -520,21 +520,17 @@ class EditTimelineService:
                 summary=summary,
                 created_at=_utc_now(),
                 content=applied.content,
-                changed_clip_ids=sorted_clip_ids(frozenset(applied.last_operation)),
+                changed_clip_ids=sorted_clip_ids(applied.changed),
             )
-            updated = EditTimelineDocument.model_validate(
-                {
-                    **document.model_dump(),
+            updated = document.model_copy(
+                update={
                     "next_clip_number": applied.next_clip_number,
                     "next_bgm_number": applied.next_bgm_number,
                     "latest": revision,
                 }
             )
             store.write(updated)
-        affected = applied.targets | frozenset(applied.last_operation)
-        present = {c.id for c in (*applied.content.clips, *applied.content.bgm)}
-        deleted = frozenset(c.id for c in (*latest.content.clips, *latest.content.bgm) if c.id not in present)
-        return _Written(updated, base_number, affected, deleted)
+        return _Written(updated, base_number, applied.targets | applied.changed, applied.deleted)
 
     async def list_timelines(self, project_name: str, *, episode: int | None = None) -> tuple[TimelineSummary, ...]:
         def load() -> list[EditTimelineDocument]:
