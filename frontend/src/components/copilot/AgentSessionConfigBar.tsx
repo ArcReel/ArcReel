@@ -185,9 +185,8 @@ function useAgentModelOptions(pickerOpen: boolean) {
 }
 
 /** 右列的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
-function useCandidateEfforts(open: boolean, candidate: Candidate | null, config: AgentSessionConfig | null) {
-  const isCurrent = candidate !== null && candidate.key === currentKey(config);
-  const [entry, setEntry] = useState<{ key: string; data: AgentModelCapabilitiesResponse | null } | null>(null);
+function useCandidateEfforts(open: boolean, candidate: Candidate | null, current: AgentSessionConfig | null) {
+  const [entry, setEntry] = useState<{ candidate: Candidate; data: AgentModelCapabilitiesResponse | null } | null>(null);
   const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort | null>(null);
 
   useEffect(() => {
@@ -199,25 +198,24 @@ function useCandidateEfforts(open: boolean, candidate: Candidate | null, config:
     return () => controller.abort();
   }, [open]);
 
-  const key = candidate?.key ?? null;
   useEffect(() => {
-    if (!open || !candidate || isCurrent) return;
+    if (!open || !candidate || current) return;
     const controller = new AbortController();
     API.getAgentModelCapabilities(candidate.patch, { signal: controller.signal })
-      .then((data) => !controller.signal.aborted && setEntry({ key: candidate.key, data }))
+      .then((data) => !controller.signal.aborted && setEntry({ candidate, data }))
       .catch((err: unknown) => {
         reportNonAbortError("agent-config-bar:capabilities", err, controller.signal);
-        if (!controller.signal.aborted) setEntry({ key: candidate.key, data: null });
+        if (!controller.signal.aborted) setEntry({ candidate, data: null });
       });
     return () => controller.abort();
-  }, [open, candidate, isCurrent]);
+  }, [open, candidate, current]);
 
-  const caps = isCurrent ? config : entry?.key === key ? entry.data : null;
+  const caps = current ?? (entry?.candidate === candidate ? entry.data : null);
   return {
     known: Boolean(caps?.reasoning_efforts_known),
     hidden: Boolean(caps?.hide_reasoning_effort),
     allowed: caps?.reasoning_efforts_known ? caps.allowed_reasoning_efforts : [...ALL_REASONING_EFFORTS],
-    loading: !isCurrent && candidate !== null && entry?.key !== key,
+    loading: !current && candidate !== null && entry?.candidate !== candidate,
     defaultEffort,
   };
 }
@@ -235,12 +233,15 @@ function ModelPicker({
   const { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
   const selectedKey = currentKey(sessionConfig);
-  const selected = candidates.find((c) => c.key === selectedKey) ?? null;
+  // 直连收藏键只标识连接，设置中可以单独更换这个连接的模型。
+  const sourceCandidate = candidates.find((c) => c.key === selectedKey) ?? null;
+  const selected = sourceCandidate?.model === sessionConfig?.model ? sourceCandidate : null;
   const [source, setSource] = useState<string>(FAVORITES);
   const [query, setQuery] = useState("");
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const highlight = candidates.find((c) => c.key === (highlightKey ?? selectedKey)) ?? null;
-  const efforts = useCandidateEfforts(pickerOpen, highlight, sessionConfig);
+  const highlightIsCurrent = highlight !== null && highlight === selected;
+  const efforts = useCandidateEfforts(pickerOpen, highlight, highlightIsCurrent ? sessionConfig : null);
   const lockedEngine =
     hasExistingSession && sessionConfig?.engine_kind !== "legacy_sdk" ? (sessionConfig?.engine_kind ?? null) : null;
   const controlsDisabled = disabled || switching;
@@ -250,7 +251,7 @@ function ModelPicker({
     if (next) {
       setQuery("");
       setHighlightKey(null);
-      setSource(favorites.length > 0 ? FAVORITES : (selected?.source ?? sources[0]?.key ?? FAVORITES));
+      setSource(favorites.length > 0 ? FAVORITES : (sourceCandidate?.source ?? sources[0]?.key ?? FAVORITES));
     }
     onPickerOpenChange(next);
   };
@@ -286,10 +287,9 @@ function ModelPicker({
        sessionConfig?.reasoning_effort ? effortLabel(sessionConfig.reasoning_effort) : null]
         .filter(Boolean)
         .join(" · ");
-  const SelectedIcon = sources.find((s) => s.key === selected?.source)?.icon ?? Bot;
+  const SelectedIcon = sources.find((s) => s.key === sourceCandidate?.source)?.icon ?? Bot;
   const effortRows: (ReasoningEffort | null)[] = [null, ...efforts.allowed];
   const defaultRow = efforts.defaultEffort && efforts.allowed.includes(efforts.defaultEffort) ? efforts.defaultEffort : null;
-  const highlightIsCurrent = highlight !== null && highlight.key === selectedKey;
   const currentEffort = highlightIsCurrent ? (sessionConfig?.reasoning_effort ?? null) : undefined;
 
   return (
@@ -374,7 +374,7 @@ function ModelPicker({
                 )}
                 {listed.map((candidate) => {
                   const reason = lockReason(candidate);
-                  const isSelected = candidate.key === selectedKey;
+                  const isSelected = candidate === selected;
                   const starred = favorites.includes(candidate.key);
                   return (
                     <li
