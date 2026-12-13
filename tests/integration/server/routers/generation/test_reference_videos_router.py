@@ -109,6 +109,7 @@ def test_add_unit_creates_minimal_entry_not_pending_authoring(reference_videos_c
     assert payload["unit"]["duration_seconds"] == 3
     assert payload["unit"]["text"] == "镜头1：@张三 推门"
     units = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()["units"]
+    assert payload["units"] == units
     assert [unit.get("pending_authoring", False) for unit in units] == [False]
 
 
