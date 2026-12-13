@@ -8,6 +8,16 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimateRequest } from "@/types";
 import { useStudio } from "../studio-context";
 
+/** 估算返回这些原因时，视频操作改为「需要视频模型」并给出配置入口。 */
+export const NEEDS_VIDEO_MODEL = new Set([
+  "video_default_model_not_set",
+  "reference_capability_unavailable",
+  "reference_supported_durations_missing",
+  "video_capability_unavailable",
+  "video_capability_reference_unavailable",
+  "video_supported_durations_missing",
+]);
+
 type Durations = Record<string, number>;
 
 /** 只确认估算实际列出的镜头和档位。改稿、换模型、换选区后必须重新核对，确认本身不改稿、不提交。 */

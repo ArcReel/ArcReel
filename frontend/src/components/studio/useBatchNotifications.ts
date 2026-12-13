@@ -13,6 +13,7 @@ import type { useStudioChanges } from "./useStudioChanges";
 function memberTarget(member: BatchProgress["members"][number], project: ProjectData): NotificationTarget | null {
   if (member.target_deleted) return null;
   const { task, unit_id, failed_units } = member;
+  if (task.target) return task.target;
   const episode = episodeNumberFromTaskResource(task.resource_id);
   if (episode && task.task_type.startsWith("text_")) {
     return failed_units.length ? { kind: "shot", episode_id: episode, shot_id: failed_units[0] }

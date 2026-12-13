@@ -13,6 +13,7 @@ import { WholeBook } from "./script/EpisodeSourceView";
 import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
 import { useEpisodeScript } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
+import { StudioExport } from "./StudioExport";
 import { ShotsStage } from "./shots/ShotsStage";
 
 /**
@@ -190,7 +191,7 @@ function EditStage() {
   return (
     <>
       <StageHeader title={t("studio_stage_edit")}>
-        <div data-studio-mount="export" className="empty:hidden" />
+        <StudioExport />
       </StageHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
         <div data-studio-mount="preview" className="surface-media aspect-video max-h-[60%] w-full rounded-lg" />

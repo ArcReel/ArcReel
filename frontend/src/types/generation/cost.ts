@@ -68,7 +68,7 @@ export type GenerationEstimateRequest =
   | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
   | (GenerationSelection & { action: "asset"; episode_id?: number; asset_type?: never })
   | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })
-  | (MissingOnly & { scope: "export"; action: "video"; timeline_id: string } & VideoConfirmation);
+  | ({ scope: "export"; action: "video"; timeline_id: string; revision?: number; unit_ids?: string[]; episode_id?: never; force?: false } & VideoConfirmation);
 
 export interface GenerationTarget {
   unit_id: string;
@@ -80,6 +80,7 @@ export interface GenerationTarget {
 }
 
 export interface GenerationEstimate {
+  gaps?: { clip_id: string; unit_id: string; reason: string; request_duration_seconds?: number }[];
   targets: GenerationTarget[];
   calls?: { unit_ids: string[] }[];
   skipped: (GenerationTarget & {

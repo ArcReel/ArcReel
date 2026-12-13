@@ -92,9 +92,9 @@ describe("RenderDialog", () => {
     const submit = vi.spyOn(API, "renderFinalCut");
     vi.spyOn(API, "getTask").mockResolvedValue(task("running", { task_id: "task-9" }));
     const payload = { timeline_id: "tl-1", narration: "without_narration", subtitles: "burned_subtitles" };
-    vi.mocked(API.listTasks).mockImplementation(async ({ status } = {}) => {
+    vi.mocked(API.listTasks).mockImplementation(async ({ resourceId } = {}) => {
       const items =
-        status === "running"
+        resourceId !== "tl-1.without_narration.burned_subtitles"
           ? [task("running", { task_id: "task-other", payload: { ...payload, timeline_id: "tl-2" } })]
           : [task("queued", { task_id: "task-9", payload })];
       return { items, total: items.length, page: 1, page_size: 50 };
@@ -103,7 +103,6 @@ describe("RenderDialog", () => {
     renderDialog();
 
     expect(await screen.findByText("正在渲染成片…")).toBeInTheDocument();
-    expect(API.listTasks).toHaveBeenCalledWith({ projectName: "demo", taskType: "render_final_cut", status: "queued" });
     expect(API.getTask).toHaveBeenCalledWith("task-9");
     expect(API.getTask).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "渲染成片" })).toBeDisabled();

@@ -245,6 +245,15 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     expect(lastEntrySeq([{ seq: 0, type: "user", content: [] }, { seq: 4, type: "assistant", content: [] }])).toBe(4);
   });
 
+  it("keeps the approved export selection and rejects invalid restrictions", () => {
+    const estimate_request = { action: "video", scope: "export", timeline_id: "tl-one", revision: 2, unit_ids: ["E1S01"] };
+    const event = { approval_id: "a1", tool_name: "submit_generation", estimate_request };
+    expect(getPendingApprovalFromEvent(event)?.estimate_request).toEqual(estimate_request);
+    for (const invalid of [{ unit_ids: [] }, { revision: 0 }, { force: true }]) {
+      expect(getPendingApprovalFromEvent({ ...event, estimate_request: { ...estimate_request, ...invalid } })?.estimate_request).toBeNull();
+    }
+  });
+
   it("persists last session id per project and recovers cleanly from corrupt storage", () => {
     window.localStorage.setItem("arcreel:lastSessionByProject", "{not-json");
     expect(getLastSessionId("demo")).toBeNull();

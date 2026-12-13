@@ -4,11 +4,13 @@ import type { EditTimelineIssue, TimelineNarration } from "../edit-timeline";
 
 export type RenderArtifactStatus = "current" | "stale" | "missing" | "blocked";
 
-export type RenderKind = "final_cut" | "jianying_draft";
+export type StoryboardFormat = "images" | "pdf" | "animatic";
+export type RenderKind = "final_cut" | "jianying_draft" | StoryboardFormat;
 
 export type SubtitleMode = "burned_subtitles" | "no_subtitles";
 
 export interface RenderOptions {
+  revision?: number;
   narration: TimelineNarration;
   subtitles: SubtitleMode;
 }
@@ -34,6 +36,10 @@ export interface FinalCutStatus extends RenderArtifactStatusBase {
 
 export interface JianyingDraftStatus extends RenderArtifactStatusBase {
   narration: TimelineNarration;
+}
+
+export interface StoryboardExportStatus extends RenderArtifactStatusBase {
+  missing: string[];
 }
 
 export interface RenderSubmission extends SingleTaskSubmission {

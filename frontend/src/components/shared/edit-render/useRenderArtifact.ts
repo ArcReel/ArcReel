@@ -4,17 +4,12 @@ import { TaskSubmissionError } from "@/actions/single-task";
 import { submitRender } from "@/actions/render";
 import { errMsg, reportNonAbortError } from "@/utils/async";
 import { isTerminalStatus } from "@/types";
-import type { FinalCutStatus, JianyingDraftStatus, RenderKind, RenderOptions, SubtitleMode, TaskItem } from "@/types";
+import type { FinalCutStatus, JianyingDraftStatus, RenderKind, RenderOptions, StoryboardExportStatus, SubtitleMode, TaskItem } from "@/types";
 import type { TimelineNarration } from "@/types/edit-timeline";
 
 export const RENDER_TASK_POLL_MS = 2000;
 
-const RENDER_TASK_TYPE: Record<RenderKind, string> = {
-  final_cut: "render_final_cut",
-  jianying_draft: "render_jianying_draft",
-};
-
-export type RenderArtifactView = FinalCutStatus | JianyingDraftStatus;
+export type RenderArtifactView = FinalCutStatus | JianyingDraftStatus | StoryboardExportStatus;
 
 export interface RenderArtifactState {
   artifact: RenderArtifactView | null;
@@ -36,34 +31,23 @@ function fetchArtifact(
 ): Promise<RenderArtifactView> {
   return kind === "final_cut"
     ? API.getFinalCutStatus(projectName, timelineId, { ...options, signal })
-    : API.getJianyingDraftStatus(projectName, timelineId, { narration: options.narration, signal });
+    : kind === "jianying_draft"
+      ? API.getJianyingDraftStatus(projectName, timelineId, { narration: options.narration, signal })
+      : API.getStoryboardExportStatus(projectName, timelineId, kind, signal);
 }
 
-async function findActiveRenderTask(
-  projectName: string,
-  kind: RenderKind,
-  artifact: RenderArtifactView,
-  signal: AbortSignal,
-): Promise<TaskItem | null> {
+async function latestRenderTask(
+  projectName: string, kind: RenderKind, artifact: RenderArtifactView, signal: AbortSignal,
+) {
+  const id = artifact.timeline_id;
+  const resourceId = "subtitles" in artifact ? `${id}.${artifact.narration}.${artifact.subtitles}`
+    : "narration" in artifact ? `${id}.jianying_draft.${artifact.narration}` : `${id}.${kind}`;
+  const taskType = "missing" in artifact ? "render_storyboard_export" : `render_${kind}`;
   try {
-    const pages = await Promise.all(
-      (["running", "queued"] as const).map((status) =>
-        API.listTasks({ projectName, taskType: RENDER_TASK_TYPE[kind], status }),
-      ),
-    );
-    return (
-      pages
-        .flatMap((page) => page.items)
-        .find(
-          (task) =>
-            task.payload.timeline_id === artifact.timeline_id &&
-            task.payload.narration === artifact.narration &&
-            (!("subtitles" in artifact) || task.payload.subtitles === artifact.subtitles),
-        ) ?? null
-    );
+    const page = await API.listTasks({ projectName, taskType, resourceId, pageSize: 1 }, { signal });
+    return page.items[0];
   } catch (err) {
-    reportNonAbortError("render-artifact:list-active-tasks", err, signal);
-    return null;
+    reportNonAbortError("render-artifact:list-tasks", err, signal);
   }
 }
 
@@ -87,6 +71,7 @@ export function useRenderArtifact(
   kind: RenderKind,
   narration: TimelineNarration,
   subtitles: SubtitleMode,
+  revision?: number,
 ): RenderArtifactState {
   const [artifact, setArtifact] = useState<RenderArtifactView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,12 +145,16 @@ export function useRenderArtifact(
     void (async () => {
       const loaded = await load(controller.signal);
       if (loaded === null || controller.signal.aborted) return;
-      const active = await findActiveRenderTask(projectName, kind, loaded, controller.signal);
-      if (active === null || controller.signal.aborted) return;
+      const active = await latestRenderTask(projectName, kind, loaded, controller.signal);
+      if (!active || controller.signal.aborted || (revision && revision !== active.payload.revision)) return;
+      if (isTerminalStatus(active.status)) {
+        if (active.status !== "succeeded") setTask(active);
+        return;
+      }
       await follow(() => Promise.resolve(active.task_id), controller.signal);
     })();
     return () => controller.abort();
-  }, [load, follow, projectName, kind]);
+  }, [load, follow, projectName, kind, revision]);
 
   const submit = useCallback(async () => {
     const signal = scopeRef.current?.signal;
@@ -173,7 +162,7 @@ export function useRenderArtifact(
     await follow(async () => {
       setRequesting(true);
       try {
-        return (await submitRender(projectName, timelineId, kind, { narration, subtitles })).task_id;
+        return (await submitRender(projectName, timelineId, kind, { narration, subtitles, revision })).task_id;
       } catch (err) {
         if (signal.aborted || !(err instanceof TaskSubmissionError) || !err.waitForTaskId) throw err;
         setSubmitError(err.message);
@@ -182,7 +171,7 @@ export function useRenderArtifact(
         if (!signal.aborted) setRequesting(false);
       }
     }, signal);
-  }, [projectName, timelineId, kind, narration, subtitles, follow]);
+  }, [projectName, timelineId, kind, narration, subtitles, revision, follow]);
 
   return { artifact, loading, loadError, task, submitting, requesting, submitError, submit };
 }

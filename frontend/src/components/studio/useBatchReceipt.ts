@@ -24,7 +24,7 @@ export function useReceiptAction() {
 }
 
 /** 回执在原选区提交到 DOM 后才算送达。在此之前换选区或离开，逐项结果转交铃铛，写请求照常完成。 */
-export function useBatchReceipt<T>(project: string, key: string) {
+export function useBatchReceipt<T>(project: string, key: string, episode?: number) {
   const receiptAction = useReceiptAction();
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ key: string; value: T }>();
@@ -46,7 +46,7 @@ export function useBatchReceipt<T>(project: string, key: string) {
     if (busy || receipt || !request.unit_ids?.length) return;
     setBusy(true);
     const origin = {
-      project, episode: request.episode_id ?? null, stage: request.action === "asset" ? "assets" : "shots",
+      project, episode: request.episode_id ?? episode ?? null, stage: request.action === "asset" ? "assets" : "shots",
     } as const;
     const delivery: { notify?: () => void } = {};
     pending.current = delivery;

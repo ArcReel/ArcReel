@@ -7,7 +7,7 @@ import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { Button } from "@/components/ui/button";
 import { ReferenceVideoCard } from "@/components/canvas/reference/ReferenceVideoCard";
-import { ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
+import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -34,16 +34,6 @@ import {
   type ShotTarget,
 } from "./shot-draft";
 import { ShotGridSplit } from "./ShotGridSplit";
-
-/** 估算返回这些原因时，视频操作改为「需要视频模型」并给出配置入口。 */
-const NEEDS_VIDEO_MODEL = new Set([
-  "video_default_model_not_set",
-  "reference_capability_unavailable",
-  "reference_supported_durations_missing",
-  "video_capability_unavailable",
-  "video_capability_reference_unavailable",
-  "video_supported_durations_missing",
-]);
 
 function useCurrentShot() {
   const { location } = useStudio();
