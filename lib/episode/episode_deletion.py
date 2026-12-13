@@ -5,7 +5,7 @@
 锁内复核出的清单与预览不一致时退回确认，不写入。
 
 - 删除或恢复一集都不回退整本的续切位置。
-- 集原文、正式脚本、条目媒体与版本历史、宫格联合图、配音字幕呈现、剪辑时间线与成片
+- 集原文、正式脚本、条目媒体与版本历史、宫格联合图、配音字幕呈现、剪辑时间线与导出文件
   一起成为一条删除记录（:func:`episode_content`），恢复见 :mod:`lib.episode.episode_trash`。
   集 ID 不回收，历史最高号不回退；任务与调用记录作为历史保留。
 
@@ -81,7 +81,7 @@ class EpisodeDeletionImpact:
     end_frame_count: int
     grid_count: int
     edit_timeline_count: int
-    final_cut_count: int
+    final_cut_count: int  # 兼容原字段名，统计所有格式的导出文件。
     source_revision: str | None
 
     @property
@@ -166,13 +166,13 @@ def _script_media_counts(path: Path | None) -> dict[str, int]:
     return counts
 
 
-def _count_files(directory: Path, *, skip_suffix: str | None = None) -> int:
+def _count_exports(directory: Path) -> int:
     if not directory.is_dir() or directory.is_symlink():
         return 0
     return sum(
         1
         for path in directory.rglob("*")
-        if path.is_file() and not path.name.startswith(".") and not (skip_suffix and path.name.endswith(skip_suffix))
+        if path.is_file() and not path.name.startswith(".") and not path.name.endswith(".render.json")
     )
 
 
@@ -191,6 +191,8 @@ def _grid_records(project_dir: Path, episode: int) -> list[str]:
 
 def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episode: int) -> EpisodeDeletionImpact:
     """删除这一集会丢失的内容。"""
+    from lib.edit_timeline.store import timeline_ids_in
+
     entry = _ledger_entry(project, episode)
     origin = episode_source_origin(entry)
     source_units = 0
@@ -202,6 +204,7 @@ def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episo
         source_units = count_reading_units(text, _language(project))
     script = _script_path(project_dir, project, episode)
     counts = _script_media_counts(script)
+    timeline_dir = project_dir / "edit_timelines" / f"episode_{episode}"
     return EpisodeDeletionImpact(
         episode=episode,
         origin=origin.value,
@@ -212,8 +215,8 @@ def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episo
         narration_audio_count=counts.get("narration_audio", 0),
         end_frame_count=counts.get("end_frame_image", 0),
         grid_count=len(_grid_records(project_dir, episode)),
-        edit_timeline_count=_count_files(project_dir / "edit_timelines" / f"episode_{episode}"),
-        final_cut_count=_count_files(project_dir / "renders" / f"episode_{episode}", skip_suffix=".render.json"),
+        edit_timeline_count=0 if timeline_dir.is_symlink() else len(timeline_ids_in(timeline_dir)),
+        final_cut_count=_count_exports(project_dir / "renders" / f"episode_{episode}"),
         source_revision=entry.get("source_revision"),
     )
 
@@ -246,13 +249,12 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     if script_path is not None:
         files.append(script_path)
     leftovers.append(project_dir / "scripts" / f".episode_{episode}.json.lock")
-    from lib.edit_timeline.model import is_timeline_id
+    from lib.edit_timeline.store import timeline_ids_in
 
     dirs = [project_dir / "revisions" / "script" / str(episode)]
     dirs.extend(
-        project_dir / "revisions" / "timeline" / path.stem
-        for path in (project_dir / "edit_timelines" / f"episode_{episode}").glob("*.json")
-        if is_timeline_id(path.stem)
+        project_dir / "revisions" / "timeline" / timeline_id
+        for timeline_id in timeline_ids_in(project_dir / "edit_timelines" / f"episode_{episode}")
     )
     for name in _EPISODE_DIRS:
         dirs.append(project_dir / name / f"episode_{episode}")

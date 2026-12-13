@@ -777,7 +777,7 @@ MESSAGES = {
     "episode_delete_loss_end_frame": "{count} end frames",
     "episode_delete_loss_grid": "{count} grid images",
     "episode_delete_loss_edit_timeline": "{count} edit timelines",
-    "episode_delete_loss_final_cut": "{count} final cuts and Jianying drafts",
+    "episode_delete_loss_final_cut": "{count} exported files",
     "episode_delete_history": "The version history of these outputs is moved with them.",
     "episode_delete_restore": "During that time you can restore it from the project trash under Project Settings → Project files. A restored episode comes back with its own source text, at the end of the episode order.",
     "episode_delete_restore_no_source": "During that time you can restore it from the project trash under Project Settings → Project files. A restored episode comes back at the end of the episode order.",

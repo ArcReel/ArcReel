@@ -10,6 +10,7 @@ from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_activation import stage_preserved_artifact_claims
 from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter, decode_artifact_manifest_payload
+from lib.episode.episode_deletion import episode_deletion_impact
 from lib.project import deleted_projects
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import load_migration_report
@@ -80,6 +81,7 @@ async def test_planning_upgrade(upgraded_v22):
         key.kind.value != "episode-script-plan" for key in ProjectArtifactManifestAdapter(root).snapshot_entries()
     )
     assert not (root / "scripts/episode_2.json").exists()
+    assert episode_deletion_impact(root, project, 1).edit_timeline_count == 1
     with ZipFile(_RELEASE / "planning-v22.zip") as archive:
         for path in archive.namelist():
             if path.startswith(("planning/source/", "planning/scripts/")) and not path.endswith("/"):

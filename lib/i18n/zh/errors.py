@@ -728,7 +728,7 @@ MESSAGES = {
     "episode_delete_loss_end_frame": "尾帧 {count} 张",
     "episode_delete_loss_grid": "宫格图 {count} 张",
     "episode_delete_loss_edit_timeline": "剪辑时间线 {count} 条",
-    "episode_delete_loss_final_cut": "成片与剪映草稿 {count} 份",
+    "episode_delete_loss_final_cut": "导出文件 {count} 个",
     "episode_delete_history": "这些产物的版本历史一并移入。",
     "episode_delete_restore": "期间可以在「项目设置 → 项目文件」的项目回收站里恢复，恢复后它作为自带原文的集排在播出顺序末尾。",
     "episode_delete_restore_no_source": "期间可以在「项目设置 → 项目文件」的项目回收站里恢复，恢复后它排在播出顺序末尾。",

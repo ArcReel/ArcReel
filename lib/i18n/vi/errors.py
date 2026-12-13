@@ -779,7 +779,7 @@ MESSAGES = {
     "episode_delete_loss_end_frame": "{count} khung cuối",
     "episode_delete_loss_grid": "{count} ảnh ghép",
     "episode_delete_loss_edit_timeline": "{count} dòng thời gian dựng",
-    "episode_delete_loss_final_cut": "{count} bản phim hoàn chỉnh và bản nháp Jianying",
+    "episode_delete_loss_final_cut": "{count} tệp đã xuất",
     "episode_delete_history": "Lịch sử phiên bản của các sản phẩm này cũng được chuyển theo.",
     "episode_delete_restore": "Trong thời gian đó có thể khôi phục từ thùng rác dự án trong Cài đặt dự án → Tệp dự án; tập được khôi phục sẽ mang nguyên văn riêng và xếp ở cuối thứ tự phát sóng.",
     "episode_delete_restore_no_source": "Trong thời gian đó có thể khôi phục từ thùng rác dự án trong Cài đặt dự án → Tệp dự án; tập được khôi phục sẽ xếp ở cuối thứ tự phát sóng.",
