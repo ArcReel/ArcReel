@@ -92,7 +92,10 @@ export interface UsageDailyBucket {
   success: number;
   failed: number;
   cancelled: number;
-  cost_by_media_type: Record<string, number>;
+  subscription_calls: number;
+  unpriced_calls: number;
+  /** 只列有主币种报价的媒体类型，0 表示实际零价。 */
+  cost_by_media_type: Partial<Record<CallType, number>>;
 }
 
 export interface UsageProjectRow extends UsageStatsBlock {

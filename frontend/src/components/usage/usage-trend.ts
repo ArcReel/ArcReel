@@ -16,11 +16,15 @@ export interface TrendBucket {
   success: number;
   failed: number;
   cancelled: number;
-  cost: Record<CallType, number>;
+  subscription: number;
+  unpriced: number;
+  cost: UsageDailyBucket["cost_by_media_type"];
 }
 
 function accumulate(days: UsageDailyBucket[]): TrendBucket {
-  const cost: Record<CallType, number> = { image: 0, audio: 0, video: 0, text: 0 };
+  const cost: TrendBucket["cost"] = {};
+  let subscription = 0;
+  let unpriced = 0;
   let success = 0;
   let failed = 0;
   let cancelled = 0;
@@ -28,7 +32,12 @@ function accumulate(days: UsageDailyBucket[]): TrendBucket {
     success += day.success;
     failed += day.failed;
     cancelled += day.cancelled;
-    for (const media of MEDIA_ORDER) cost[media] += day.cost_by_media_type[media] ?? 0;
+    subscription += day.subscription_calls;
+    unpriced += day.unpriced_calls;
+    for (const media of MEDIA_ORDER) {
+      const amount = day.cost_by_media_type[media];
+      if (amount !== undefined) cost[media] = (cost[media] ?? 0) + amount;
+    }
   }
   return {
     from: days[0].date,
@@ -37,6 +46,8 @@ function accumulate(days: UsageDailyBucket[]): TrendBucket {
     success,
     failed,
     cancelled,
+    subscription,
+    unpriced,
     cost,
   };
 }
@@ -58,8 +69,9 @@ export function bucketCalls(bucket: TrendBucket): number {
   return bucket.success + bucket.failed + bucket.cancelled;
 }
 
-export function bucketCost(bucket: TrendBucket): number {
-  return MEDIA_ORDER.reduce((sum, media) => sum + bucket.cost[media], 0);
+export function bucketCost(bucket: TrendBucket): number | undefined {
+  const amounts = Object.values(bucket.cost);
+  return amounts.length ? amounts.reduce((sum, amount) => sum + amount) : undefined;
 }
 
 export function bucketSuccessRate(bucket: TrendBucket): number | null {
@@ -101,7 +113,7 @@ export interface TrendSeries {
   labelKey: string;
   color: string;
   swatchClass: string;
-  value: (bucket: TrendBucket) => number;
+  value: (bucket: TrendBucket) => number | undefined;
 }
 
 const CALL_SERIES: readonly TrendSeries[] = [
@@ -140,7 +152,7 @@ export function seriesFor(metric: TrendMetric): readonly TrendSeries[] {
   return metric === "calls" ? CALL_SERIES : COST_SERIES;
 }
 
-export function bucketTotal(metric: TrendMetric, bucket: TrendBucket): number {
+export function bucketTotal(metric: TrendMetric, bucket: TrendBucket): number | undefined {
   return metric === "calls" ? bucketCalls(bucket) : bucketCost(bucket);
 }
 

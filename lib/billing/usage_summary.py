@@ -88,18 +88,17 @@ def _iso_utc(value: datetime) -> str:
 
 
 @dataclass
-class _StatsAccumulator:
-    """一个分组的计数与分币种金额；pending 行在取行时已被排除，这里不再判。"""
+class _CallCounts:
+    """各维度共用的终态调用计数；pending 行在取行时已被排除。"""
 
     success: int = 0
     failed: int = 0
     cancelled: int = 0
     unpriced: int = 0
-    cost: dict[str, float] = field(default_factory=dict)
     subscription_calls: int = 0
-    equivalent_cost: dict[str, float] = field(default_factory=lambda: defaultdict(float))
 
-    def add(self, row: UsageSummaryRow) -> None:
+    def record_call(self, row: UsageSummaryRow) -> float | None:
+        """计入调用次数，返回可累加的按量金额，保留实际零价。"""
         if row.status == CallStatus.SUCCESS:
             self.success += 1
         elif row.status == CallStatus.FAILED:
@@ -108,13 +107,32 @@ class _StatsAccumulator:
             self.cancelled += 1
         if row.billing_mode == "subscription":
             self.subscription_calls += 1
-            if row.api_equivalent_cost is not None and row.api_equivalent_cost > 0:
-                self.equivalent_cost[row.currency] += row.api_equivalent_cost
-            return
+            return None
         if row.cost_amount is None:
             self.unpriced += 1
-        elif row.cost_amount > 0:
-            self.cost[row.currency] = self.cost.get(row.currency, 0.0) + row.cost_amount
+        return row.cost_amount
+
+    def counts_dict(self) -> dict[str, int]:
+        return {
+            "success": self.success,
+            "failed": self.failed,
+            "cancelled": self.cancelled,
+            "unpriced_calls": self.unpriced,
+            "subscription_calls": self.subscription_calls,
+        }
+
+
+@dataclass
+class _StatsAccumulator(_CallCounts):
+    cost: dict[str, float] = field(default_factory=dict)
+    equivalent_cost: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+
+    def add(self, row: UsageSummaryRow) -> None:
+        amount = self.record_call(row)
+        if amount is not None and amount > 0:
+            self.cost[row.currency] = self.cost.get(row.currency, 0.0) + amount
+        if row.billing_mode == "subscription" and row.api_equivalent_cost is not None and row.api_equivalent_cost > 0:
+            self.equivalent_cost[row.currency] += row.api_equivalent_cost
 
     @property
     def calls(self) -> int:
@@ -127,13 +145,9 @@ class _StatsAccumulator:
         decided = self.success + self.failed
         return {
             "calls": self.calls,
-            "success": self.success,
-            "failed": self.failed,
-            "cancelled": self.cancelled,
+            **self.counts_dict(),
             "success_rate": round(self.success / decided, _ROUND_DIGITS) if decided else None,
             "cost": {currency: round(amount, _ROUND_DIGITS) for currency, amount in sorted(self.cost.items())},
-            "unpriced_calls": self.unpriced,
-            "subscription_calls": self.subscription_calls,
             "api_equivalent_cost": self.rounded_equivalent_cost(),
         }
 
@@ -186,36 +200,24 @@ def _daily_buckets(
     window: tuple[date, date],
     primary_currency: str | None,
 ) -> list[dict[str, object]]:
-    counts: dict[date, dict[str, int]] = defaultdict(lambda: {"success": 0, "failed": 0, "cancelled": 0})
-    costs: dict[date, dict[str, float]] = defaultdict(lambda: dict.fromkeys(MEDIA_TYPES, 0.0))
+    counts: dict[date, _CallCounts] = defaultdict(_CallCounts)
+    costs: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for row in rows:
         day = _local_date(row.started_at, tz)
-        if row.status in counts[day]:
-            counts[day][row.status] += 1
-        if (
-            row.billing_mode != "subscription"
-            and row.cost_amount is not None
-            and row.cost_amount > 0
-            and row.currency == primary_currency
-            and row.media_type in costs[day]
-        ):
-            costs[day][row.media_type] += row.cost_amount
+        amount = counts[day].record_call(row)
+        if amount is not None and row.currency == primary_currency and row.media_type in MEDIA_TYPES:
+            costs[day][row.media_type] += amount
 
     first, last = window
     buckets: list[dict[str, object]] = []
     day = first
     while day <= last:
-        bucket_counts = counts.get(day, {"success": 0, "failed": 0, "cancelled": 0})
-        bucket_costs = costs.get(day, dict.fromkeys(MEDIA_TYPES, 0.0))
         buckets.append(
             {
                 "date": day.isoformat(),
-                "success": bucket_counts["success"],
-                "failed": bucket_counts["failed"],
-                "cancelled": bucket_counts["cancelled"],
-                "cost_by_media_type": {
-                    media_type: round(bucket_costs[media_type], _ROUND_DIGITS) for media_type in MEDIA_TYPES
-                },
+                **counts[day].counts_dict(),
+                # 只列有主币种报价的媒体类型；缺项和实际零价含义不同。
+                "cost_by_media_type": {media: round(amount, _ROUND_DIGITS) for media, amount in costs[day].items()},
             }
         )
         day += timedelta(days=1)

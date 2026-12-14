@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { UsageStatsBlock, UsageSummary } from "@/types";
 import { viewPatch } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
+import { UsageCostCell } from "./UsageCostCell";
 import { usageCostParts } from "./usage-cost";
 import { formatRatio, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
 
@@ -141,7 +142,7 @@ function BreakdownRow({
       >
         {formatRatio(row.stats.success_rate, i18n.language)}
       </span>
-      <CostCell stats={row.stats} primary={primary} />
+      <UsageCostCell {...usageCostParts(row.stats, primary)} />
     </>
   );
 
@@ -165,25 +166,6 @@ function BreakdownRow({
     >
       {content}
     </button>
-  );
-}
-
-function CostCell({ stats, primary }: { stats: UsageStatsBlock; primary: string | null }) {
-  const { t } = useTranslation("dashboard");
-  const { main, others, subscription, unpriced } = usageCostParts(stats, primary);
-  return (
-    <span className="num relative text-right wrap-anywhere">
-      {main ?? "—"}
-      {subscription > 0 && (
-        <span className="block text-xs text-muted-foreground">{t("usage_cost_subscription_calls", { count: subscription })}</span>
-      )}
-      {unpriced > 0 && (
-        <span className="block text-xs text-muted-foreground">{t("usage_breakdown_unpriced", { count: unpriced })}</span>
-      )}
-      {others.map((amount) => (
-        <span key={amount} className="block">{amount}</span>
-      ))}
-    </span>
   );
 }
 

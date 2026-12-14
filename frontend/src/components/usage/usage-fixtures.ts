@@ -94,7 +94,9 @@ export function makeUsageDaily(
       success: 0,
       failed: 0,
       cancelled: 0,
-      cost_by_media_type: { image: 0, video: 0, text: 0, audio: 0 },
+      subscription_calls: 0,
+      unpriced_calls: 0,
+      cost_by_media_type: {},
       ...fill(index),
     };
   });
