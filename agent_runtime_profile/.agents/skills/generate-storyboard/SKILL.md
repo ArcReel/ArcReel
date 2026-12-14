@@ -5,7 +5,11 @@ description: 为镜头制作分镜图（单张或宫格联合图与切分落格�
 
 # 分镜画面与视频生成
 
-本阶段覆盖分镜图（含宫格）、尾帧与视频生成。先用 `mcp__arcreel__get_pending_items` 核对当前待处理镜头，按作者目标处理指定镜头或只补缺失，不预设固定顺序。脚本结构与生成方式差异见[内容与生成方式参考](../generate-script/references/content-and-modes.md)，逐 ID 结果与中断处理见[生成结果解读](references/generation-results.md)。
+## 工作流程
+
+根据作者目标和 `mcp__arcreel__get_pending_items` 的当前结果选择动作。有新分镜图写入时，按「审核检查点：审图」交作者确认。只补视频时，直接检查目标镜头的视频输入。处理后再查清单，按剩余缺口决定是否继续。
+
+脚本结构与生成方式差异见[内容与生成方式参考](../generate-script/references/content-and-modes.md)，逐 ID 结果与中断处理见[生成结果解读](references/generation-results.md)。
 
 ## 能力与参考图上限核对
 
