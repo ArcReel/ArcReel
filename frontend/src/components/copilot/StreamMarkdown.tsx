@@ -87,7 +87,8 @@ function AppLink({ href, children }: { href?: string; children?: ReactNode }) {
       return;
     }
     event.preventDefault();
-    navigate(link);
+    // 同一条审片链接可反复点击。标记跟随历史记录，复制地址时不携带。
+    navigate(link, { state: { appLinkId: event.timeStamp } });
   };
   return (
     <a

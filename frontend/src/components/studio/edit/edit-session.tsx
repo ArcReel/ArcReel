@@ -15,7 +15,7 @@ import type {
 import { errMsg } from "@/utils/async";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { useStudio, useStudioProject } from "../studio-context";
-import { parseStudioLocation } from "../studio-location";
+import { completeTimeline, parseStudioLocation } from "../studio-location";
 
 /**
  * 剪辑阶段唯一的编辑状态：本集时间线列表、地址选中的时间线、它的正式修订与按同一修订排好的预览安排，
@@ -225,7 +225,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   // 默认选中与失效的 ?tl= 都以替换历史的方式写回地址，导出与补片读取的就是地址里的这条。
   useEffect(() => {
     if (!timelineId || routed?.timeline_id === timelineId || creatingFrom.current === location) return;
-    go({ ...location, selection: { kind: "timeline", timeline_id: timelineId } }, { replace: true });
+    go(completeTimeline(location, timelineId), { replace: true });
   }, [go, location, routed?.timeline_id, timelineId]);
 
   const [view, setView] = useState<Loaded<EditView> | null>(null);

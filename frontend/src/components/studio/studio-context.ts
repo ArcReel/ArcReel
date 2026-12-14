@@ -16,6 +16,8 @@ import type { StudioLocation } from "./studio-location";
  */
 export interface StudioContextValue {
   location: StudioLocation;
+  /** 同一个时间点再次点击时也要定位；只开关面板时沿用上次请求。 */
+  appLinkId?: number;
   layout: StudioLayoutPlan;
   go: (next: StudioLocation, options?: { replace?: boolean }) => void;
   openFocus: (target: FocusTarget, stage?: StudioLocation["stage"]) => void;
