@@ -16,7 +16,7 @@ ArcReel 1.0.0 unifies all HTTP API channels under a single **Provider** system (
 
 Under Settings → Providers, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers → Default models. Enabled text models on supported API protocols with an available engine driver appear automatically in the ArcReel Agent composer (excluding service-account channels such as Vertex AI) without duplicating keys in Agent settings.
 
-Every built-in credential and custom provider declares an explicit **Billing Mode (`billing_mode`)**: **Pay-as-you-go** (`metered`) calls roll into estimated costs, while **Plan / Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls show as "Included in subscription". ArcReel records their usage and excludes them from estimated costs. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
+Every built-in credential and custom provider declares an explicit **Billing method (`billing_mode`)**: **Pay-as-you-go** (`metered`) calls roll into estimated costs, while **Plan / Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls show as "Included in subscription". ArcReel records their usage and excludes them from estimated costs. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
 
 ### 1.2 Direct Agent Connections and Four-Protocol Auto-Routing {#assistant-providers}
 
@@ -58,7 +58,7 @@ Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, Open
 
 ## 2. Find Available Providers and Models {#capability-matrix}
 
-Open a built-in provider under Settings → Providers to find the text, image, video, or audio models available to this ArcReel version, along with price summaries and availability badges. Built-in providers are organized by vendor: when a vendor offers multiple connection profiles, the sidebar groups them under one entry with profile tabs at the top of the detail header—such as AI Studio / Vertex AI under Google Gemini, or Pay-as-you-go / Agent Plan / Coding Plan under Volcengine Ark (profiles with regional sites also offer site presets in the key form to prefill the base URL). Keys, billing mode, multipliers, and model lists are managed independently for each profile without overwriting one another. Check Settings → Providers for the full current vendor and profile list; to connect a private gateway, local model server, or a protocol absent from the built-in provider, see [Custom Providers](#custom-providers).
+Under Settings → Providers → Vendors and plans, search for a vendor or plan and switch plans using the tabs on the right. Each plan has its own credentials, billing method, multiplier and model list, even when two plans offer models with the same name. Some plans let you select a regional site to fill in the base URL when adding a key. For private gateways or local servers, [add a custom provider](#custom-providers).
 
 Subscription plans such as Ark Agent Plan default to **Plan / Subscription** (`subscription`) billing mode: their calls show as "Included in subscription", are excluded from estimated costs, and are never converted into an amount. If you enable over-quota postpaid billing for a supported model in the Ark console, Ark bills calls beyond that allowance separately. Check your Ark bill and the [over-quota postpaid billing documentation](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh). Usage restrictions follow the Volcengine Ark [service terms](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh): the plan is limited to interactive end-user calls (not non-interactive uses such as application backends, batch processing, automation, or scheduled jobs unless explicitly supported or authorized), text models are limited to approved AI tools, API keys are restricted to single-seat personal use, personal plans include data authorization, and video generation requires a Large or higher plan.
 
@@ -84,25 +84,25 @@ When setting models by purpose, the dropdown only allows models that can be used
 - A model already selected in settings or a project keeps working after it is disabled; to replace it, pick another one in the default model settings;
 - The old Agnes models that were hidden in earlier versions appear as disabled after upgrading, and can be re-enabled if needed.
 
-The price summary shows the unit price range for each billing item; for models priced by tiers such as resolution or duration, it shows the lowest to the highest tier. Actual costs are further multiplied by the provider's multiplier, which is set higher up on the same page.
+Metered plans show the range of API unit prices for each billing item. Resolution, duration and other parameters can affect the applicable tier. Estimates also apply the provider and model multipliers. You can still use a model with no listed price.
 
 **Model probes and trial runs**: Click **Test** on a model row to test one model, or select several and click **Test selected (N)**. All models start unchecked, and the selection is independent of **Fetch models**. In the model settings drawer, use **Send test message** for text or **Trial run** for image, video, and audio. If you have unsaved edits, the button specifies that the test uses the saved configuration. Before every test, ArcReel shows the total number of models and the count for each media type. The dialog explains that requests may incur charges or use compute, and that stopping local tracking may leave remote requests running. Click **Start test** to send the requests using the saved configuration and record them in Usage Records. Text probes use a minimal protocol-adapted output budget (reasoning models that hit the token limit with no visible text still report reachable with an explanation), audio tests send a minimal phrase, and image/video tests run with bounded concurrency (up to 3) as trial runs using minimal default test parameters (reporting busy if the same target is already running or the concurrency limit is reached). Discontinued models or models without a testable backend report **Unsupported**. During a batch run, click **Stop** at any time to prevent unsent queued items from starting and cancel active cancellable local tracking (remote jobs already submitted may continue running).
 
 ### 3.2 Model Settings {#model-settings}
 
-Select a model in the provider details to open Provider settings and Model info. Both sections use the same save bar.
+Select a model to enable, disable or test it. Expand **Advanced · Catalog, bindings and endpoints** to change the endpoint, parameters or model info. All changes share the save bar at the bottom.
 
 | What you need to change | Where to change it |
 |---|---|
 | A gateway only allows certain durations, reference images, or resolutions | Change Parameters this provider supports. Each change replaces the full item. You can restore the original value. |
 | The catalog lists an incorrect capability or price | Edit Model info. The change applies to every provider using the entry. |
 | A gateway renamed a model and ArcReel found no matching entry | Choose Link to another model under Model info. You can enter model information if there is no matching entry. |
-| Change the protocol, request path, or price multiplier | Edit the call endpoint, request URL, or multiplier under Provider settings. Editable fields depend on the provider and endpoint. |
-| Send reference images or start/end frames as image URLs | Under Provider settings, switch **Image input mode** to **Pass via image URL**. |
+| Change the protocol, request path, or price multiplier | Edit the call endpoint, request URL, or multiplier under Advanced. Editable fields depend on the provider and endpoint. |
+| Send reference images or start/end frames as image URLs | Under Advanced, switch **Image input mode** to **Pass via image URL**. |
 
 **Image input mode**
 
-Image and video models offer an **Image input mode** option under Provider settings. It defaults to **Follow endpoint default** and never silently changes existing Base64 or endpoint-default image input behavior.
+Image and video models offer an **Image input mode** option under Advanced. It defaults to **Follow endpoint default** and never silently changes existing Base64 or endpoint-default image input behavior.
 
 - For call endpoints that accept external image URLs (including Volcengine Ark, DashScope, Vidu, Kling, OpenRouter, OpenAI Chat, MiniMax, Grok, and URL-capable declarative channels), choosing **Pass via image URL** lets ArcReel issue short-lived read-only image URLs via [Media storage](./asset-storage.md#configure-asset-storage) right before submission: images already stored in object storage are presigned directly without extra download or re-upload; local images are frozen as relay copies in object storage or served through the instance public URL. Image slots sent by URL skip the 8 MiB inline compression step.
 - Both officially listed models and custom models store this setting as an instance-local preference without modifying the official model catalog or market entries. Channels without an external URL protocol (such as ComfyUI and pure-bytes endpoints) are marked unswitchable in the UI.
@@ -139,7 +139,7 @@ A manual link takes precedence over a match by model name. Choose Unlink to retu
 
 ### 3.3 Adding and Fetching Models {#add-models}
 
-Above the model list are two entries, "Add model" and "Fetch models", for both built-in and custom providers.
+Choose **Add model** above the model list. Plans that support discovery also offer **Fetch models**. [ComfyUI](./comfyui.md) uses imported workflows.
 
 "Add model" lets you search model names or type a model ID directly, and filter by media type:
 
@@ -147,7 +147,7 @@ Above the model list are two entries, "Add model" and "Fetch models", for both b
 - "Add by model ID": adds the model ID you typed. Its media type comes from the model catalog when the name maps to a known model; otherwise it is inferred from the model name, or taken from the media type filter when one is selected;
 - "Model catalog": adds a model picked from the model catalog; its price and model info follow the selected entry. Entries already in the list are marked "Added"; when a built-in provider already lists the model (its API model name may differ from the catalog name), selecting it enables that listed model.
 
-After adding, the new model's settings open right away so you can adjust its call endpoint and other settings.
+Expand **Advanced · Model catalog** to select a catalog entry or enter model information manually. The new model’s settings open after you add it.
 
 Do not change the call endpoint of a built-in provider's video model while video tasks submitted before an upgrade are still running. Older tasks did not record an endpoint identifier, so changing the endpoint can cause resumption to fail, and ArcReel will not resubmit the generation.
 
@@ -155,11 +155,11 @@ Do not change the call endpoint of a built-in provider's video model while video
 
 - "Official provider models": built-in provider models whose ID exactly matches an officially listed API model name, checked by default;
 - "Matched by catalog name": models matched by name to an official catalog entry for capability and pricing info (checked by default for custom providers, unchecked by default for built-in providers);
-- "Unlisted": unchecked by default. Models with no matching catalog entry or no price are flagged on their row as recorded as "Unpriced". For each row you can click "Match model" to pick a catalog entry so the model is priced accordingly.
+- "Unlisted": unchecked by default. Models with no matching catalog entry or no price are flagged on their row as recorded as "Unpriced". In **Advanced**, click "Match model" on a row to pick a catalog entry so the model is priced accordingly.
 
 The dialog supports searching by API model ID or display name and filtering by effective modality (text, image, video, or audio; binding a catalog entry updates its modality immediately). Changing the search query or modality filter keeps your checked items, catalog bindings, and endpoint selections intact; if any checked models are hidden by the active filters, the dialog displays the hidden count and still includes all checked items when adding.
 
-For custom providers each row also has a call endpoint dropdown. Its default is inferred from the model name, or from the media type of the matching model once you pick one. When fetching fails, the reason is shown, and you can check the base URL and key and try again.
+For custom providers, expand **Advanced** to see the endpoint dropdown for each row. Its default is inferred from the model name, or from the media type of the matching model once you pick one. When fetching fails, the reason is shown, and you can check the base URL and key and try again.
 
 Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, the dialog shows the models from the successful region together with a partial-failure notice. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
 
@@ -334,7 +334,9 @@ Pass required assets with `--start-image`, `--end-image`, repeatable `--referenc
 
 ## 10. Multiple API Keys {#multiple-api-keys}
 
-You can configure multiple API Keys for the same provider and select the currently active Key. Adding an API Key or uploading a Vertex AI service-account JSON saves immediately and triggers a non-blocking read-only connectivity check on that newly saved credential (showing the read-only operation, latency, and structured error details); a check failure does not block saving and provides an inline Retry action. Newly created custom providers also run an automatic check on the saved configuration after creation while keeping manual draft testing before save.
+A built-in plan can store multiple credentials. All its models share one active credential. Switching credentials affects new tasks and sessions. Existing sessions retain their binding. Edit the credential to rotate its key. Deleting it and creating another with the same name creates a new identity. A custom provider stores a single key.
+
+Adding an API Key or uploading a Vertex AI service-account JSON saves immediately and triggers a non-blocking read-only connectivity check on that newly saved credential (showing the read-only operation, latency, and structured error details); a check failure does not block saving and provides an inline Retry action. Newly created custom providers also run an automatic check on the saved configuration after creation while keeping manual draft testing before save.
 
 When using multiple Keys, comply with the provider's terms. This is suitable for:
 
