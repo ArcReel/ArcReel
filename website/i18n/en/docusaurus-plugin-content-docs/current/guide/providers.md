@@ -296,6 +296,10 @@ Choose a call endpoint that the provider supports. If a private gateway implemen
 - **ComfyUI**. Import an API-format workflow and select its endpoint for the provider model. See [Connect a ComfyUI Workflow](./comfyui.md). Node bindings determine which inputs are supported.
 - **Other APIs**. Look in the [Market](./market.md) for an endpoint first. If the provider uses JSON requests and responses, you can start from an example template to create a declarative image or video definition under Call Endpoints.
 
+To import a declarative endpoint, go to **Endpoints → My endpoints → New endpoint** and choose **Import definition**. If you leave or select another endpoint after submitting, open the imported endpoint from **Workspace Notifications**. The endpoint ID in the notification distinguishes copies with the same name.
+
+If the endpoint was saved but the list is out of date, **Retry** only reloads the list. If the import could not be confirmed, check the endpoint list before importing again.
+
 **Capabilities and request URLs**
 
 Check the effective capabilities under Parameters this provider supports. To describe a limit for just one provider, edit its supported parameters. If ArcReel cannot find a matching catalog entry, [link the model or enter model information](#model-settings).

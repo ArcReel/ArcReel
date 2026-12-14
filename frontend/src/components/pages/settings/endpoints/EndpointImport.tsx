@@ -7,6 +7,7 @@ import type {
   ComfyuiEndpointDefinition,
   ComfyuiMediaType,
   CustomEndpointInfo,
+  EndpointDefinition,
   EndpointValidateResponse,
 } from "@/types";
 import { errMsg } from "@/utils/async";
@@ -20,13 +21,13 @@ export interface Reimport {
 
 interface Props {
   reimport?: Reimport;
-  onSaved?: (record: CustomEndpointInfo) => void;
+  onImport?: (definition: EndpointDefinition, overwrite?: number) => Promise<void>;
   onReview: (draft: Omit<ComfyuiImportDraft, "token">) => void;
   onCancel: () => void;
 }
 
 // 每次打开都创建独立的导入会话。只有当前文件和媒体类型的识别结果能进入校对。
-export function EndpointImport({ reimport, onSaved, onReview, onCancel }: Props) {
+export function EndpointImport({ reimport, onImport, onReview, onCancel }: Props) {
   const { t } = useTranslation("dashboard");
   const pushToast = useAppStore((s) => s.pushToast);
   const [mediaType, setMediaType] = useState<ComfyuiMediaType>(reimport?.definition.media_type ?? "video");
@@ -69,22 +70,24 @@ export function EndpointImport({ reimport, onSaved, onReview, onCancel }: Props)
 
   const submit = async (overwrite?: number) => {
     if (!definition || !validation || busy) return;
-    const id = ++run.current;
-    try {
-      if (isComfyuiDefinition(definition)) {
-        setBusy("infer");
-        const base = reimport
-          ? reimportedDefinition(reimport.definition, definition, validation.import_shape === "endpoint_definition")
-          : definition;
-        const inference = await API.inferComfyuiBindings(base, { mediaType: base.media_type });
-        if (id === run.current) onReview({ record: reimport?.record ?? null, definition: base, fileName, inference });
-      } else if (onSaved && !reimport) {
-        setBusy("save");
-        const saved = overwrite === undefined
-          ? await API.createCustomEndpoint(definition)
-          : await API.updateCustomEndpoint(overwrite, definition);
-        if (id === run.current) onSaved(saved);
+    if (!isComfyuiDefinition(definition)) {
+      if (!onImport || reimport) return;
+      setBusy("save");
+      try {
+        await onImport(definition, overwrite);
+      } finally {
+        setBusy(null);
       }
+      return;
+    }
+    const id = ++run.current;
+    setBusy("infer");
+    try {
+      const base = reimport
+        ? reimportedDefinition(reimport.definition, definition, validation.import_shape === "endpoint_definition")
+        : definition;
+      const inference = await API.inferComfyuiBindings(base, { mediaType: base.media_type });
+      if (id === run.current) onReview({ record: reimport?.record ?? null, definition: base, fileName, inference });
     } catch (error) {
       if (id === run.current) pushToast(errMsg(error, t("ce_import_failed")), "error");
     } finally {
@@ -95,7 +98,7 @@ export function EndpointImport({ reimport, onSaved, onReview, onCancel }: Props)
   return (
     <EndpointImportDialog
       open
-      workflowOnly={!onSaved || !!reimport}
+      workflowOnly={!onImport || !!reimport}
       fileName={fileName}
       definition={definition}
       validation={validation}

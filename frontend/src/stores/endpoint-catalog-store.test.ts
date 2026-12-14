@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import type { EndpointDescriptor } from "@/types";
+import { useAuthStore } from "./auth-store";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
 
 const FIXTURE: EndpointDescriptor[] = [
@@ -184,6 +185,27 @@ describe("endpoint-catalog-store", () => {
     expect(await next).toBe(true);
     expect(useEndpointCatalogStore.getState().endpointToMediaType["newapi-video"]).toBe("video");
     expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the next session's catalog read in flight when the previous one finishes", async () => {
+    const old = createDeferred<{ endpoints: EndpointDescriptor[] }>();
+    const current = createDeferred<{ endpoints: EndpointDescriptor[] }>();
+    vi.spyOn(API, "listEndpointCatalog").mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const { refresh, refreshAfterWrite } = useEndpointCatalogStore.getState();
+    const previous = refreshAfterWrite("openai-chat");
+    useAuthStore.setState((s) => ({ sessionVersion: s.sessionVersion + 1 }));
+    const opening = refresh();
+
+    old.resolve({ endpoints: [FIXTURE[0]] });
+    const delivered = await previous;
+    const pending = useEndpointCatalogStore.getState();
+    const shared = refresh();
+    current.resolve({ endpoints: [FIXTURE[1]] });
+    await Promise.all([opening, shared]);
+    expect(delivered).toBe(false);
+    expect(pending).toMatchObject({ endpoints: [], loading: true });
+    expect(API.listEndpointCatalog).toHaveBeenCalledTimes(2);
+    expect(useEndpointCatalogStore.getState()).toMatchObject({ endpoints: [FIXTURE[1]], loading: false });
   });
 
   it("retries on reopening the model picker if the post-write read failed", async () => {

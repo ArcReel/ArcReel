@@ -1,11 +1,13 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import {
   MINE,
   clickRail,
+  descriptor,
   makeDefinition,
   renderSection,
   stubEndpointsSection,
@@ -17,6 +19,35 @@ import {
 
 describe("EndpointsSection", () => {
   beforeEach(stubEndpointsSection);
+
+  it("delivers a copy imported after leaving without navigating until the notification is opened", async () => {
+    const write = createDeferred<typeof MINE>();
+    vi.spyOn(API, "createCustomEndpoint").mockReturnValue(write.promise);
+    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [descriptor({}), descriptor({ key: "ce-8" })] });
+    vi.mocked(API.validateCustomEndpoint).mockResolvedValue(validation({
+      duplicates: [{ id: 7, key: "ce-7", display_name: MINE.display_name, version: "1.0.0", relation: "same" }],
+    }));
+    const { location } = renderSection("section=endpoints&endpoint=new&from=4");
+    await userEvent.click(await screen.findByRole("button", { name: "导入定义" }));
+    fireEvent.change(screen.getByLabelText("粘贴端点定义或 workflow"), { target: { value: JSON.stringify(MINE.definition) } });
+    await userEvent.click(screen.getByRole("button", { name: "识别" }));
+    await userEvent.click(await screen.findByRole("button", { name: "导入为副本" }));
+    act(() => location.navigate("/app/studio"));
+    const target = "/app/settings?section=endpoints&endpoint=new&from=4";
+    act(() => location.navigate(target));
+    await screen.findByRole("button", { name: "导入定义" });
+    const copy = { ...MINE, id: 8, key: "ce-8" };
+    vi.mocked(API.listCustomEndpoints).mockResolvedValue({ endpoints: [MINE, copy] });
+    write.resolve(copy);
+
+    await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
+    expect(location.history.at(-1)).toBe(target);
+    const [note] = useAppStore.getState().workspaceNotifications;
+    expect(note.scope).toBe("global");
+    act(() => note.action?.onClick());
+    expect(location.history.at(-1)).toBe("/app/settings?section=endpoints&endpoint=ce-8&from=4");
+    expect(await screen.findByDisplayValue("Example Video API")).toBeVisible();
+  });
 
   it.each(["{", '{"meta": {}}'])("keeps invalid JSON edits in the leave guard and discards the raw text: %s", async (text) => {
     const update = vi.spyOn(API, "updateCustomEndpoint");
