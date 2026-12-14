@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -8,6 +8,7 @@ import { useAppStore } from "@/stores/app-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
+import { stubMediaElementPlayback } from "@/test/media-element";
 import { seedTaskState } from "@/test/task-state";
 import { useStudioStore } from "./studio-store";
 import { StudioWorkbench } from "./StudioWorkbench";
@@ -63,7 +64,7 @@ it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组�
   expect(collapsed ? group : row).toHaveFocus();
 });
 
-it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文件后显示镜头", async () => {
+function mockEpisodes() {
   vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
     title: "故事", content_mode: "narration", style: "", characters: {},
     episodes: [
@@ -71,7 +72,11 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
       { episode: 2, title: "后续", script_file: "", script_status: "none" },
     ],
   }));
-  const getScript = vi.spyOn(API, "getScript").mockRejectedValue(new Error("503"));
+  return vi.spyOn(API, "getScript");
+}
+
+it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文件后显示镜头", async () => {
+  const getScript = mockEpisodes().mockRejectedValue(new Error("503"));
   await openWorkbench("live/episodes/1/script");
   const stage = screen.getByTestId("studio-stage");
   expect(stage).toHaveTextContent("本集脚本加载失败");
@@ -91,4 +96,32 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
   expect(getScript).toHaveBeenLastCalledWith("live", "custom.json", expect.anything());
   fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
   expect(stage).toHaveTextContent("本集还没有脚本");
+});
+
+it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层播放", async () => {
+  const { pause } = stubMediaElementPlayback();
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "videos", resource_id: "E1S01", current_version: 0, versions: [] });
+  mockEpisodes().mockResolvedValue({
+    script: {
+      episode: 1, title: "开篇", content_mode: "narration", novel: { title: "故事", chapter: "1" },
+      segments: [makeNarrationSegment({ generated_assets: {
+        storyboard_image: "storyboards/a.png", video_clip: "videos/a.mp4", status: "completed",
+        storyboard_last_image: null, video_thumbnail: null, video_uri: null, grid_id: null, grid_cell_index: null,
+      } })],
+    },
+    revision: 1,
+  });
+  const router = await openWorkbench("live/episodes/1/shots");
+  fireEvent.click(await screen.findByRole("button", { name: "全集" }));
+  await act(async () => router.navigate("/app/studio/live/episodes/1/shots?shot=E1S01&preview=video&t=2.25"));
+  const stage = screen.getByTestId("studio-stage");
+  const video = stage.querySelector("video")!;
+  fireEvent.loadedMetadata(video);
+  expect(video.currentTime).toBe(2.25);
+  expect.soft(video.closest("[inert]")).toBeNull();
+  pause.mockClear();
+  fireEvent.click(within(stage).getByRole("button", { name: "放大查看" }));
+  const dialog = await screen.findByRole("dialog");
+  expect.soft(dialog.querySelector("video")).toHaveAttribute("src", expect.stringContaining("/videos/a.mp4"));
+  expect(pause.mock.contexts).toContain(video);
 });
