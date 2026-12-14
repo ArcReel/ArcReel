@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from lib.episode.episode_ids import episode_item_ref, find_ledger_entry, item_id_episode
+from lib.episode.source_text import parse_positive_episode_num
 from lib.i18n import _
 from lib.project.project_manager import ProjectManager
 from lib.script.item_excerpt import find_item, item_excerpt
@@ -45,6 +46,13 @@ def with_episode_item_refs(
             item = present_episode_diagnostics(dict(item), project or {}, translate)
         if ref and isinstance(item_id, str) and _POSITIONED_ITEM_ID.match(item_id):
             item = {**item, "episode": item_id_episode(item_id), "item_id": item_id, "position": ref["item_position"]}
+        elif item.get("episode") is None and isinstance(project_name, str) and project_name:
+            project = ledgers.get(project_name)
+            script_file = item.get("script_file")
+            if project is not None and isinstance(script_file, str) and script_file:
+                episode_id = _script_file_episode(project, script_file)
+                if episode_id is not None:
+                    item = {**item, "episode": episode_id}
         enriched.append({**item, ref_field: ref})
     return enriched
 
@@ -77,6 +85,20 @@ def _item_facts(
         return dict(_NO_FACTS)
     position, item = found
     return {"item_position": position, "item_excerpt": item_excerpt(item), "item_thumbnail": _thumbnail(item)}
+
+
+def _script_file_episode(project: Mapping[str, Any], script_file: str) -> int | None:
+    target = script_file.removeprefix("scripts/")
+    raw = project.get("episodes")
+    if not isinstance(raw, list):
+        return None
+    for entry in raw:
+        if not isinstance(entry, Mapping):
+            continue
+        candidate = entry.get("script_file")
+        if isinstance(candidate, str) and candidate.removeprefix("scripts/") == target:
+            return parse_positive_episode_num(entry.get("episode"))
+    return None
 
 
 def _text(value: Any) -> str:

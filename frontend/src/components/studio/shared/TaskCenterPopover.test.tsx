@@ -1,6 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
 import { makeTask } from "@/test/factories";
@@ -56,4 +58,34 @@ it("全部取消限定在当前项目，已完成任务定位到镜头", async (
   expect(cancel).toHaveBeenCalledWith("proj");
   await user.click(within(panel).getByRole("button", { name: "查看" }));
   expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1U3" });
+});
+
+it("全局模式下的联合图任务可按 script_file 定位到对应分集的分镜阶段", async () => {
+  const user = userEvent.setup();
+  const router = memoryLocation({ path: "/app", record: true });
+  seedTaskState({
+    connected: true,
+    stats: defaultTaskStats,
+    tasks: [
+      makeTask({
+        task_id: "g1",
+        project_name: "proj",
+        task_type: "grid",
+        media_type: "image",
+        status: "succeeded",
+        resource_id: "grid_abc123",
+        script_file: "scripts/episode_2_script.json",
+        episode: undefined,
+      }),
+    ],
+  });
+  render(
+    <Router hook={router.hook}>
+      <TaskCenterPopover />
+    </Router>,
+  );
+  await user.click(screen.getByTestId("lobby-tasks"));
+  const panel = await screen.findByTestId("lobby-tasks-popover");
+  await user.click(within(panel).getByRole("button", { name: "查看" }));
+  expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/2/shots");
 });

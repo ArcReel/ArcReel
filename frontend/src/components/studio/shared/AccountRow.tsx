@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { LogOut, MoreHorizontal, Settings } from "lucide-react";
 import { ROUTE_APP_SETTINGS } from "@/app-routes";
+import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useAuthStore } from "@/stores/auth-store";
@@ -10,6 +11,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
   const { t } = useTranslation(["dashboard", "common"]);
   const name = useAuthStore((s) => s.username) || t("studio_account_fallback");
   const signedIn = useAuthStore((s) => s.token !== null);
+  const confirmLeave = useConfirmLeave();
   const logout = useAuthStore((s) => s.logout);
   const compact = global || rail;
   return (
@@ -27,7 +29,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
         <Link href={ROUTE_APP_SETTINGS} className={buttonVariants({ variant: "ghost", className: "justify-start" })}>
           <Settings aria-hidden />{t("studio_global_settings")}
         </Link>
-        {signedIn ? <Button variant="ghost" className="justify-start text-destructive" onClick={logout}>
+        {signedIn ? <Button variant="ghost" className="justify-start text-destructive" onClick={() => confirmLeave(logout)}>
           <LogOut aria-hidden />{t("common:logout")}
         </Button> : <p className="px-2 py-1 text-xs text-muted-foreground">{t("studio_lobby_auth_off")}</p>}
       </PopoverContent>

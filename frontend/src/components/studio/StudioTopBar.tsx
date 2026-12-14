@@ -72,8 +72,7 @@ export function StudioTopBar() {
             onChange={(stage) => go(switchStage(location, stage))}
             options={STUDIO_STAGES.map((stage, index) => {
               const current = stage === location.stage;
-              const count = stageProgress(stage, project, episode);
-              const done = count && count.total > 0 && count.available === count.total && !count.stale;
+              const { done, meta } = stageIndicator(stage, project, episode);
               return {
                 value: stage,
                 label: t(`studio_stage_${stage}`),
@@ -81,7 +80,7 @@ export function StudioTopBar() {
                   current ? "bg-primary text-primary-foreground" : done ? "bg-(--sg-ok-soft) text-good" : "bg-card/60 text-muted-foreground")}>
                   {done ? <Check className="size-3.5" /> : index + 1}
                 </span>,
-                meta: !current && count?.total && stage !== "script" ? `${count.available}/${count.total}` : null,
+                meta: !current ? meta : null,
               };
             })} />
         </nav>
@@ -121,17 +120,44 @@ export function StudioTopBar() {
   );
 }
 
-function stageProgress(stage: typeof STUDIO_STAGES[number], project: ProjectData | null, episode?: EpisodeMeta): ArtifactCount | undefined {
+function isCountDone(count?: ArtifactCount): boolean {
+  return Boolean(count && count.total > 0 && count.available === count.total && !count.stale);
+}
+
+function formatCount(count?: ArtifactCount): string | null {
+  return count?.total ? `${count.available}/${count.total}` : null;
+}
+
+function stageIndicator(
+  stage: typeof STUDIO_STAGES[number],
+  project: ProjectData | null,
+  episode?: EpisodeMeta,
+): { done: boolean; meta: string | null } {
   if (stage === "assets") {
-    return Object.values(project?.status?.assets ?? {}).reduce<ArtifactCount>((sum, item) => ({
-      total: sum.total + item.total, available: sum.available + item.available,
-      stale: (sum.stale ?? 0) + (item.stale ?? 0),
+    const sum = Object.values(project?.status?.assets ?? {}).reduce<ArtifactCount>((acc, item) => ({
+      total: acc.total + item.total, available: acc.available + item.available,
+      stale: (acc.stale ?? 0) + (item.stale ?? 0),
     }), { total: 0, available: 0 });
+    return { done: isCountDone(sum), meta: formatCount(sum) };
   }
-  if (!episode) return;
-  if (stage === "script") return { total: 1, available: Number(episode.script_status === "generated" && !episode.needs_replan) };
-  if (stage === "shots") return episode.storyboards?.total ? episode.storyboards : episode.videos;
-  return episode.status === "completed" ? { total: 1, available: 1 } : episode.videos;
+  if (!episode) return { done: false, meta: null };
+  if (stage === "script") {
+    return { done: episode.script_status === "generated" && !episode.needs_replan, meta: null };
+  }
+  if (stage === "shots") {
+    if (episode.storyboards?.total) {
+      const display = episode.storyboards.available < episode.storyboards.total || !episode.videos?.total
+        ? episode.storyboards
+        : episode.videos;
+      return {
+        done: isCountDone(episode.storyboards) && isCountDone(episode.videos),
+        meta: formatCount(display),
+      };
+    }
+    return { done: isCountDone(episode.videos), meta: formatCount(episode.videos) };
+  }
+  const done = episode.status === "completed";
+  return { done, meta: done ? null : formatCount(episode.videos) };
 }
 
 function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: string }) {
@@ -140,14 +166,31 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocusOnCommit = useRef(false);
   const label = t("studio_edit_title");
+
+  function focusTriggerIfIdle() {
+    requestAnimationFrame(() => {
+      const btn = trigger.current;
+      if (!btn || !btn.isConnected || btn.disabled) return;
+      if (document.activeElement === document.body || document.activeElement === null) {
+        btn.focus();
+      }
+    });
+  }
 
   async function save() {
     if (draft === null || saving) return;
+    const shouldRestoreFocus = restoreFocusOnCommit.current;
+    restoreFocusOnCommit.current = false;
     const title = draft.trim();
     setDraft(null);
-    if (title === episode.title) return;
+    if (title === episode.title) {
+      if (shouldRestoreFocus) focusTriggerIfIdle();
+      return;
+    }
     setSaving(true);
+    let reopened = false;
     try {
       await episodesApi.updateEpisodeTitle(location.project, episode.episode, title);
       if (useProjectsStore.getState().currentProjectName === location.project) {
@@ -155,9 +198,11 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
       }
     } catch (error) {
       useAppStore.getState().pushToast(t("episode_title_update_failed", { message: errMsg(error) }), "error");
+      reopened = true;
       setDraft(title);
     } finally {
       setSaving(false);
+      if (shouldRestoreFocus && !reopened) focusTriggerIfIdle();
     }
   }
 
@@ -175,10 +220,14 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
       onBlur={() => void save()}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Enter") {
+          restoreFocusOnCommit.current = true;
+          event.currentTarget.blur();
+        }
         if (event.key === "Escape") {
           event.stopPropagation();
           event.preventDefault();
+          restoreFocusOnCommit.current = false;
           setDraft(null);
           requestAnimationFrame(() => trigger.current?.focus());
         }

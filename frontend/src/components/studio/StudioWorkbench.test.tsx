@@ -5,7 +5,9 @@ import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
+import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
+import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
@@ -146,6 +148,8 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
   expect(rename).toHaveBeenCalledExactlyOnceWith("live", 1, "初雪");
   expect(refresh).toHaveBeenCalledWith("live", { scope: { episodes: [1] } });
+  await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+  expect(bar.getByRole("button", { name: "编辑分集标题" })).toHaveFocus();
   const script = bar.getByRole("button", { name: "脚本" });
   expect(script).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(script, { key: "ArrowRight" });
@@ -185,4 +189,70 @@ it("下一步菜单显示原因与操作，无待处理项时仍可打开查看"
   expect(panel).toHaveTextContent("本集还没有镜头");
   expect(panel).toHaveTextContent("添加镜头");
   expect(router.history).toHaveLength(length);
+});
+
+it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后端 completed 标完成", async () => {
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "故事", content_mode: "drama", generation_mode: "storyboard", style: "", characters: {},
+    episodes: [
+      {
+        episode: 1,
+        title: "图齐缺片",
+        script_file: "scripts/ep1.json",
+        script_status: "generated",
+        status: "in_production",
+        storyboards: { total: 1, available: 1 },
+        videos: { total: 1, available: 0 },
+      },
+      {
+        episode: 2,
+        title: "片齐缺时间线",
+        script_file: "scripts/ep2.json",
+        script_status: "generated",
+        status: "in_production",
+        storyboards: { total: 1, available: 1 },
+        videos: { total: 1, available: 1 },
+      },
+    ],
+  }));
+  vi.spyOn(API, "getScript").mockResolvedValue(null);
+  await openWorkbench("live/episodes/1/script");
+  const bar = within(screen.getByTestId("studio-topbar"));
+  expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("3");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
+  fireEvent.click(screen.getByRole("button", { name: /片齐缺时间线/ }));
+  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("3");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
+});
+
+it("侧栏退出登录前确认未保存编辑，取消时保持登录", async () => {
+  const logout = vi.fn();
+  useAuthStore.setState({ token: "tok", username: "alice", logout });
+  function DirtyProbe() {
+    useLeaveGuard({ dirty: true, save: null });
+    return null;
+  }
+  const router = memoryLocation({ path: "/app/studio/live", record: true });
+  await act(async () => {
+    render(
+      <Router hook={router.hook}>
+        <LeaveGuardProvider>
+          <DirtyProbe />
+          <StudioWorkbench />
+        </LeaveGuardProvider>
+      </Router>,
+    );
+  });
+  fireEvent.click(screen.getByTestId("studio-account"));
+  fireEvent.click(await screen.findByRole("button", { name: "登出" }));
+  expect(logout).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+  expect(logout).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId("studio-account"));
+  fireEvent.click(await screen.findByRole("button", { name: "登出" }));
+  const confirm = await screen.findByRole("alertdialog");
+  fireEvent.click(within(confirm).getByRole("button", { name: "放弃修改" }));
+  expect(logout).toHaveBeenCalledOnce();
+  useAuthStore.setState(useAuthStore.getInitialState(), true);
 });

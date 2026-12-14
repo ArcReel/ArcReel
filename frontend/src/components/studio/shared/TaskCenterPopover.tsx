@@ -11,7 +11,7 @@ import { useTaskCancellation } from "@/components/usage/use-task-cancellation";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { FocusTarget, TaskItem } from "@/types";
-import { buildTaskTarget, episodeNumberFromTaskResource, providerReasonOf } from "@/utils/tasks/task-target";
+import { buildTaskTarget, episodeNumberFromScriptFile, episodeNumberFromTaskResource, providerReasonOf } from "@/utils/tasks/task-target";
 import { buildStudioPath, resolveStudioFocus, studioProjectPath } from "../studio-location";
 import type { StudioContextValue } from "../studio-context";
 
@@ -114,7 +114,7 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                   onClick={() => void cancel.requestAll(project)}>{t("usage_cancel_all")}</Button>}
               </div>
               {group.map((task) => {
-                const episode = task.episode ?? episodeNumberFromTaskResource(task.resource_id);
+                const episode = task.episode ?? episodeNumberFromTaskResource(task.resource_id) ?? episodeNumberFromScriptFile(task.script_file);
                 const target = buildTaskTarget(task, data) ?? (episode ? { kind: "episode", episode_id: episode } as const : null);
                 const phase = progress.get(task.task_id) ?? task.progress;
                 const name = "project" in scope ? data?.title : scope.labels?.get(task.project_name);

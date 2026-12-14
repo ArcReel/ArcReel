@@ -15,13 +15,20 @@ async function fixture(request) {
   const path = "/api/v1/projects";
   const projects = await request.get(path);
   if (!projects.ok()) throw new Error(await projects.text());
-  if ((await projects.json()).projects.some((p) => p.name === name)) return name;
   const post = async (url, data) => {
     const response = await request.post(url, { data });
     if (!response.ok()) throw new Error(await response.text());
   };
-  await post(path, { name, title: "Studio Glass", generation_mode: "storyboard" });
-  await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
+  const exists = (await projects.json()).projects.some((p) => p.name === name);
+  if (!exists) {
+    await post(path, { name, title: "Studio Glass", generation_mode: "storyboard" });
+  }
+  const detail = await request.get(`${path}/${name}`);
+  if (!detail.ok()) throw new Error(await detail.text());
+  const episodes = (await detail.json()).episodes ?? [];
+  if (!episodes.some((ep) => ep.episode === 1)) {
+    await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
+  }
   return name;
 }
 

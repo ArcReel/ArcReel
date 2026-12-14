@@ -209,7 +209,7 @@ In a Narration project, select TTS narration in Project Settings and choose the 
 
 ## 6. Monitor Tasks and Costs {#tasks-and-cost}
 
-Click the pending count in the header to see items grouped by stage. Select an item to see what needs attention, or choose **Next step** to prioritize the current stage. After jumping to a different location, choose **Back to where I was** to return.
+The **Next step** button in the header shows the current pending count; click it to open the list grouped by stage, then select an item to jump straight to that gap. After jumping to a different location, choose **Back to where I was** to return.
 
 Open **Tasks** in the project sidebar to see running, queued, failed, and completed tasks. When you cancel a queued task, review any affected dependencies before confirming. Bulk cancellation applies only to queued tasks in the current project. Tasks that have started cannot be cancelled. Open **Tasks** in the lobby header to see tasks across projects.
 
