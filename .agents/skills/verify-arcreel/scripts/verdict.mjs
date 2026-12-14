@@ -11,12 +11,6 @@ const CELL = String.raw`(?:light|dark)\/\d+x\d+`;
 
 export const BASELINE = [
   {
-    id: "B-2",
-    kind: "control_resting_affordance",
-    where: new RegExp(String.raw`^${CELL}\/episode$`),
-    detail: (d) => d?.el === "textarea[本集原文]" && d.frame === "self" && Array.isArray(d.cues) && d.cues.length === 0,
-  },
-  {
     id: "B-3",
     kind: "network_or_console",
     where: new RegExp(String.raw`^(?:seed|${CELL}|${CELL}-narrow)$`),

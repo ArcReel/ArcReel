@@ -305,9 +305,11 @@ export async function measureContrast({ png, maxTargets, restingMin }) {
     const surround = surroundBuckets[0];
     const step = 1 / scale;
     const bw = Math.max(border, 1);
+    // 分数坐标上的一像素边框要逐物理像素采样。否则向外取整会把边框与相邻底色合并，众数可能只剩底色。
+    const snap = (value) => Math.round(value * scale) / scale;
     const edges = [];
     for (let d = -2; d < bw + 1; d += step) {
-      edges.push(across(r.top + d, step), across(r.bottom - step - d, step), down(r.left + d, step), down(r.right - step - d, step));
+      edges.push(across(snap(r.top) + d, step), across(snap(r.bottom) - step - d, step), down(snap(r.left) + d, step), down(snap(r.right) - step - d, step));
     }
     let edge = fill;
     let edgeRatio = 0;

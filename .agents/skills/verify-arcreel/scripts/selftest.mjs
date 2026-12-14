@@ -63,6 +63,7 @@ const CONTROLS = `<body style="margin:0;padding:24px;background:#161618;font:16p
 <input class="glass" aria-label="studio-glass" value="已有内容">
 <input class="glass nofocus" aria-label="no-focus-ring" value="已有内容">
 <textarea class="bare" aria-label="zero-affordance">就地编辑</textarea>
+<input class="bare" style="border:1px solid white;margin-left:10.5px" aria-label="fractional-edge" value="亚像素边框">
 <input class="light" aria-label="solid-light-field" value="浅色实底">
 <input class="crisp1px" aria-label="crisp-1px-focus" value="1px 焦点边框">
 <button type="button">前按钮</button>
@@ -134,6 +135,7 @@ try {
   assert.ok(removedFocus.focusable && removedFocus.measured && !removedFocus.visible, `outline:none 且无其他焦点变化应判失败，得 ${JSON.stringify(removedFocus)}`);
   const bare = control("zero-affordance");
   assert.ok(!bare.resting.ok && bare.resting.cues.length === 0, `无填充、无边线、无 placeholder 的可编辑字段应判常态无线索，得 ${JSON.stringify(bare.resting)}`);
+  assert.ok(control("fractional-edge").resting.ok, "分数坐标上的 1px 实线边框应能辨认");
   const hairline = control("solid-light-field");
   assert.ok(hairline.resting.ok, `浅色实底控件常态应可辨认，得 ${JSON.stringify(hairline.resting)}`);
   const crispFocus = await focusOf("crisp-1px-focus");
@@ -163,12 +165,8 @@ try {
   const split422 = classify([f422, f500, fOther, fKind]);
   assert.deepEqual(split422.baseline.map((b) => b.baseline_id), ["B-3"]);
   assert.equal(split422.blocking.length, 3, "基线只按精确谓词匹配");
-  const b2 = { where: "light/1440x900/episode", kind: "control_resting_affordance", detail: { el: "textarea[本集原文]", frame: "self", cues: [] } };
-  const b2Elsewhere = { ...b2, where: "light/1440x900/overview" };
-  const b2Other = { ...b2, detail: { ...b2.detail, el: "textarea[梗概]" } };
-  const b2Result = classify([b2, b2Elsewhere, b2Other]);
-  assert.deepEqual(b2Result.baseline.map((b) => [b.baseline_id, b.where]), [["B-2", b2.where]], "B-2 只匹配分集页的本集原文");
-  assert.deepEqual(b2Result.blocking.map((b) => b.where), [b2Elsewhere.where, b2Other.where], "其他页面的控件应留在 blocking");
+  const unframed = { where: "light/1180x800/script", kind: "control_resting_affordance", detail: { el: "textarea[本集原文]", frame: "self", cues: [] } };
+  assert.deepEqual(classify([unframed]).blocking, [unframed], "工作台输入框必须能辨认");
   const units = ["seed", "light/1440x900"];
   assert.equal(verdict({ findings: [f422], requested: units, completed: units }).exit_code, EXIT.PASS);
   assert.equal(verdict({ findings: [f500], requested: units, completed: units }).exit_code, EXIT.BLOCKING);
