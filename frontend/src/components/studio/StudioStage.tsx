@@ -89,16 +89,10 @@ export function StudioWorkArea() {
 
   return (
     <StudioPendingProvider>
-      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col">
-        <div className="pointer-events-none absolute inset-x-2 top-2 z-sticky">
-          <div className="pointer-events-auto">
-            <StudioTopBar />
-          </div>
-        </div>
+      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
+        <StudioTopBar />
         {location.view === "settings" ? (
-          <div className="flex min-h-0 flex-1 flex-col pt-[68px]">
-            <StudioProjectSettings key={location.project} />
-          </div>
+          <StudioProjectSettings key={location.project} />
         ) : (
           <StageScope>
             <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
@@ -107,7 +101,7 @@ export function StudioWorkArea() {
                   aria-label={t("studio_bin")}
                   data-testid="studio-bin"
                   data-state={layout.bin}
-                  className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto px-2 pt-[68px] pb-2"
+                  className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
                 >
                   {mount.bin()}
                 </aside>
@@ -115,7 +109,7 @@ export function StudioWorkArea() {
               {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
               {location.stage === "assets" ? mount.stage() : (
                 <>
-                  <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden pt-[68px]">
+                  <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
                     {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
                   </main>
                   {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
@@ -158,7 +152,7 @@ function Inspector({ children, title }: { children: ReactNode; title?: ReactNode
     <aside
       aria-label={t("studio_inspector")}
       data-testid="studio-inspector"
-      className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden pt-[68px]"
+      className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"
     >
       <InspectorHeader closable={layout.inspectorDocked} title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
@@ -179,7 +173,7 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
       data-studio-drawer="inspector"
       data-overlay="true"
       style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
-      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-20 flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
+      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
     >
       <InspectorHeader closable title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>

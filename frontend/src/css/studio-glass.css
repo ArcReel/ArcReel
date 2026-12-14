@@ -65,9 +65,9 @@ html[data-studio-glass] {
     --sg-brand-ink: var(--sg-brand-ink-light);
     --sg-brand-text: var(--sg-brand-light);
 
-    --sg-canvas: #EAEDF1;
-    --sg-canvas-deep: #E2E6EC;
-    --sg-canvas-ambient: linear-gradient(165deg, #ECEFF3 0%, #E7EBF0 100%);
+    --sg-canvas: #E6E9EE;
+    --sg-canvas-deep: #DDE1E8;
+    --sg-canvas-ambient: radial-gradient(120% 75% at 50% 0%, #EEF0F4 0%, #E5E8EE 55%, #DFE3EA 100%);
     --sg-shadow-pop: 0 18px 46px -12px rgb(20 24 32 / .26), 0 4px 12px -2px rgb(20 24 32 / .10);
     --sg-glass-thumb: linear-gradient(180deg, rgb(255 255 255 / .96) 0%, rgb(246 248 252 / .84) 100%);
     --sg-glass-thumb-shadow: 0 0 0 .5px rgb(20 24 32 / .10), 0 3px 10px -2px rgb(20 24 32 / .20), inset 0 1px 0 #FFFFFF;
@@ -97,13 +97,13 @@ html[data-studio-glass] {
     --sg-shadow-island: 0 0 0 1px rgb(20 24 32 / .055), 0 1px 2px rgb(20 24 32 / .04), 0 10px 26px -16px rgb(20 24 32 / .14);
     --sg-shadow-lift: 0 0 0 1px rgb(20 24 32 / .06), 0 2px 4px rgb(20 24 32 / .05), 0 18px 40px -18px rgb(20 24 32 / .24);
 
-    --sg-glass-bg: linear-gradient(180deg, rgb(255 255 255 / .62) 0%, rgb(246 248 251 / .46) 100%);
+    --sg-glass-bg: linear-gradient(180deg, rgb(255 255 255 / .78) 0%, rgb(242 245 250 / .56) 52%, rgb(232 237 244 / .64) 100%);
     --sg-glass-solid: #F8F9FA;
     --sg-glass-rim-hi: rgb(255 255 255 / 1);
-    --sg-glass-rim-lo: rgb(255 255 255 / .55);
-    --sg-glass-edge: rgb(20 24 32 / .105);
-    --sg-glass-bevel: inset 0 1.5px 0 rgb(255 255 255 / .98), inset 0 -1px 0 rgb(20 24 32 / .055);
-    --sg-glass-shadow: 0 12px 32px -12px rgb(20 24 32 / .22), 0 2px 8px -2px rgb(20 24 32 / .08);
+    --sg-glass-rim-lo: rgb(255 255 255 / .62);
+    --sg-glass-edge: rgb(20 24 32 / .11);
+    --sg-glass-bevel: inset 0 1.5px 0 rgb(255 255 255 / .98), inset 0 -1px 0 rgb(20 24 32 / .075);
+    --sg-glass-shadow: 0 12px 30px -12px rgb(20 24 32 / .28), 0 2px 6px -2px rgb(20 24 32 / .10);
     --sg-glass-sheen: rgb(255 255 255 / .92);
     --sg-glass-ink-2: #414752;
 
