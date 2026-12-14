@@ -49,7 +49,7 @@ ArchiveServiceDep = Annotated[ProjectArchiveService, Depends(get_archive_service
 
 def _cleanup_temp_file(path: str) -> None:
     try:
-        os.unlink(path)  # hard-delete: temp -- 归档导入导出的临时文件
+        os.unlink(path)
     except FileNotFoundError:
         return
 

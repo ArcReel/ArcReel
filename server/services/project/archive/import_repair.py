@@ -1833,7 +1833,7 @@ class ProjectArchiveImportRepairer:
             yield prepared_dir
         finally:
             if prepared_dir.exists():
-                shutil.rmtree(prepared_dir, ignore_errors=True)  # hard-delete: temp -- 导入暂存目录
+                shutil.rmtree(prepared_dir, ignore_errors=True)
 
     @staticmethod
     def _install_prepared_project(prepared_dir: Path, target_dir: Path) -> None:
@@ -1863,7 +1863,6 @@ class ProjectArchiveImportRepairer:
                 if target_dir.exists():
                     discarded_dir = target_dir.with_name(f".import-discard-{target_dir.name}-{secrets.token_hex(4)}")
                     target_dir.rename(discarded_dir)
-                    # hard-delete: rollback -- 交换失败时移除新装的导入
                     shutil.rmtree(discarded_dir, ignore_errors=True)
                 deleted_dir.rename(target_dir)
             raise

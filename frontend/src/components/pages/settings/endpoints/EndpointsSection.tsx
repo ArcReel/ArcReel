@@ -367,7 +367,6 @@ export function EndpointsSection() {
       } finally {
         if (marketUpdateRef.current === controller) {
           marketUpdateRef.current = null;
-          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 已在 finally 中；被后一次接管时由接管方负责复位，不动它的状态
           setMarketUpdatePending(false);
         }
       }

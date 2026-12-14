@@ -51,7 +51,7 @@ def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> p
     )
     forget_timeline_render_artifacts(project_dir, document.id)
     _remove_empty_dirs(project_dir / renders)
-    (project_dir / history / ".index.json.lock").unlink(missing_ok=True)  # hard-delete: infra -- 时间线锁内已移走修订
+    (project_dir / history / ".index.json.lock").unlink(missing_ok=True)
     _remove_empty_dirs(project_dir / history)
     return record
 
@@ -151,5 +151,4 @@ def _files_under(root: Path, rel_dir: str) -> list[str]:
 def _remove_empty_dirs(directory: Path) -> None:
     for dirpath, _dirnames, _filenames in os.walk(directory, topdown=False):
         with contextlib.suppress(OSError):
-            # hard-delete: derived -- 文件都已移进项目回收站，只剩空目录
             os.rmdir(dirpath)

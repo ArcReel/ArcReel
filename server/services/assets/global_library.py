@@ -314,7 +314,7 @@ async def delete_global_asset_files(project_manager: ProjectManager, rel_paths: 
         for rel_path in paths:
             path = project_manager.data_root / rel_path
             try:
-                path.unlink()  # hard-delete: out-of-scope -- 全局资产库文件，不属于项目
+                path.unlink()
             except FileNotFoundError:
                 continue
             except OSError:
@@ -1121,7 +1121,6 @@ async def apply_global_assets_to_project_service(
         return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
     finally:
         for root in created_staging_roots:
-            # hard-delete: temp -- 清理 apply_to_project 临时暂存快照目录
             await run_noninterruptible_async(asyncio.to_thread(shutil.rmtree, root, True))
 
 

@@ -153,7 +153,6 @@ class SourceLoader:
                 effective_filename=effective_filename,
             )
         except Exception:
-            # hard-delete: rollback -- 原始上传件备份失败时移除目标路径的规范化文本；replace 时被覆盖的旧内容不会恢复
             normalized_path.unlink(missing_ok=True)
             raise
 

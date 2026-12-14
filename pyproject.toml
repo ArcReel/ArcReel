@@ -269,7 +269,7 @@ DEP004 = [
     "_pytest",        # pytest 的内部模块，根 conftest 复用其选择参数解析器
     "pytest_asyncio", # pytest 的 asyncio 插件，测试内直接用 @pytest_asyncio.fixture（本规则按模块名匹配）
     "blockbuster",    # 事件循环阻塞检测，tests/blocking_guard 护栏的拦截点来源
-    "time_machine",   # scripts/e2e_record_backend.py 的 --perturb 前移系统时钟，核对 e2e 替身与录制日期无关
+    "time_machine",   # 集成测试中固定系统时钟
 ]
 
 [tool.ruff]
@@ -288,9 +288,9 @@ preview = true
 explicit-preview-rules = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"os.O_NOFOLLOW".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
-"os.O_DIRECTORY".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
-"os.O_NONBLOCK".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
+"os.O_NOFOLLOW".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时须逐级拒收符号链接并做 fstat/lstat 校验"
+"os.O_DIRECTORY".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时须逐级拒收符号链接并做 fstat/lstat 校验"
+"os.O_NONBLOCK".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时须逐级拒收符号链接并做 fstat/lstat 校验"
 "asyncio.create_subprocess_shell".msg = "命令经 shell 解析，Windows 上行为不同且有注入风险。改用 asyncio.create_subprocess_exec 并传 list 参数"
 "__future__.annotations".msg = "Python 3.14+ 已由 PEP 649/749 原生支持延迟求值注解，无需导入 from __future__ import annotations"
 

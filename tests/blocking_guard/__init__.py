@@ -476,7 +476,7 @@ def _describe(violations: list[Violation]) -> str:
         lines.extend(f"      {frame}" for frame in items[0].stack)
     lines.append(
         "把这段同步工作整体放进 asyncio.to_thread（写正式文件用 run_sync_transaction），"
-        "或改用异步锁；见 docs/agents/testing.md「事件循环阻塞」与 docs/standards/backend.md「供应商返回之后的落账段不可中断」。"
+        "或改用异步锁；见 docs/agents/testing.md「事件循环阻塞」与 lib/infra/async_thread.py。"
     )
     return "\n".join(lines)
 

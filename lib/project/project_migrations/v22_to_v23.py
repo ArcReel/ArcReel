@@ -419,7 +419,7 @@ def _prepare_planning(upgrade: Upgrade) -> Apply:
         for path in files:
             ensure_versioned_backup(path, 22)
             track_write(path)
-            path.unlink()  # hard-delete: infra -- 已备份的 v22 规划中间文件
+            path.unlink()
 
     return apply
 

@@ -125,9 +125,8 @@ class Landing:
         for path in reversed(self._created):
             if path.is_dir() and not path.is_symlink():
                 with suppress(OSError):
-                    path.rmdir()  # hard-delete: rollback -- 只删本次新建且仍为空的目录
+                    path.rmdir()
             else:
-                # hard-delete: rollback -- 恢复落地失败时撤掉本次新建的文件，记录里的原件不动
                 path.unlink(missing_ok=True)
 
     def _target(self, rel: str) -> Path:
@@ -233,7 +232,7 @@ def _seed_staged_media_locators(staged: Path, record: TrashRecord) -> None:
         if legacy.is_file() and not legacy.is_symlink():
             data = json.loads(legacy.read_text(encoding="utf-8"))
             store.create(data if isinstance(data, dict) else {})
-            legacy.unlink()  # hard-delete: temp -- 临时恢复项目内已转为 SQLite 的版本快照
+            legacy.unlink()
         else:
             store.create({})
     for locator in locators:

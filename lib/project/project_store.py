@@ -274,7 +274,7 @@ class ProjectStore(AgentProfileSync):
         attempts = 5
         for attempt in range(attempts):
             try:
-                shutil.rmtree(project_dir)  # hard-delete: rollback -- 撤销创建失败的项目
+                shutil.rmtree(project_dir)
                 return
             except FileNotFoundError:
                 if not project_dir.exists():
@@ -297,7 +297,7 @@ class ProjectStore(AgentProfileSync):
             return
         for directory, _subdirs, _files in os.walk(project_dir, topdown=False):
             try:
-                os.rmdir(directory)  # hard-delete: infra -- 已删除项目同名下被重新建出的空目录
+                os.rmdir(directory)
             except OSError:
                 continue
 
@@ -799,7 +799,7 @@ class ProjectStore(AgentProfileSync):
                 for destination, backup in reversed(installed):
                     try:
                         if destination.exists() or destination.is_symlink():
-                            destination.unlink()  # hard-delete: rollback -- 写入失败时移除本次新装的文件
+                            destination.unlink()
                         if backup is not None:
                             os.replace(backup, destination)
                     except OSError:
@@ -808,7 +808,7 @@ class ProjectStore(AgentProfileSync):
             finally:
                 for temporary, _destination in staged:
                     try:
-                        temporary.unlink(missing_ok=True)  # hard-delete: temp -- 写入暂存文件
+                        temporary.unlink(missing_ok=True)
                     except OSError:
                         logger.warning("清理项目文件事务暂存失败: %s", temporary)
                 if committed:
@@ -816,7 +816,7 @@ class ProjectStore(AgentProfileSync):
                         if backup is None:
                             continue
                         try:
-                            backup.unlink(missing_ok=True)  # hard-delete: temp -- 提交后的 .bak 备份
+                            backup.unlink(missing_ok=True)
                         except OSError:
                             logger.warning("清理项目文件事务备份失败: %s", backup)
 

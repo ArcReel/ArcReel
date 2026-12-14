@@ -48,7 +48,6 @@ export function CancelConfirmDialog({
     if (returnFocus && trigger?.isConnected) trigger.focus();
   };
   return (
-    // react-doctor-disable-next-line react-doctor/prefer-html-dialog -- 行内非模态确认，留在所在列表里不进顶层；原生 <dialog> 的价值在 showModal 的模态行为，这里不需要
     <div
       role="alertdialog"
       aria-label={t("cancel_confirm_aria")}

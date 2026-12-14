@@ -213,7 +213,7 @@ class ProjectJournal:
                 for rel, backup in db.execute("SELECT path,backup FROM undo_file ORDER BY rowid DESC"):
                     target = self._target(rel)
                     if backup is None:
-                        target.unlink(missing_ok=True)  # hard-delete: rollback -- file created by interrupted operation
+                        target.unlink(missing_ok=True)
                     else:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         source = safe_join(self.stage, backup)
@@ -225,7 +225,7 @@ class ProjectJournal:
                 restore_history(db)
             for (rel,) in db.execute("SELECT path FROM staged_file"):
                 target = self._target(rel)
-                target.unlink(missing_ok=True)  # hard-delete: temp -- consumed input to a paid selection
+                target.unlink(missing_ok=True)
             db.execute("DELETE FROM staged_file")
             db.execute("DELETE FROM undo_file")
             db.execute("DELETE FROM undo_resource")
@@ -237,8 +237,8 @@ class ProjectJournal:
                 db.execute("DELETE FROM undo_media_locator")
         if self.stage.is_dir():
             for candidate in self.stage.iterdir():
-                candidate.unlink()  # hard-delete: temp -- retired before-image
-            self.stage.rmdir()  # hard-delete: temp -- retired history undo directory
+                candidate.unlink()
+            self.stage.rmdir()
 
 
 def active_journal(root: Path) -> ProjectJournal | None:

@@ -282,6 +282,6 @@ def prepare_episode_sources(upgrade: Upgrade) -> Apply:
         for path in obsolete:
             ensure_versioned_backup(path, 22)
             track_write(path)
-            path.unlink()  # hard-delete: derived -- 旧切分快照已备份，分歧件另存永久副本
+            path.unlink()
 
     return apply

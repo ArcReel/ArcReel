@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-// react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- 本模块由 UsageTrendCard 经 lazyNamed 按需加载，recharts 随它进独立 chunk
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";

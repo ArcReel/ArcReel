@@ -1,12 +1,5 @@
 {
   "skills": {
-    "afk-team-workflow": {
-      "commit": "b0ed51d3bb1a8b9878f75b9c8ef19a8a55026568",
-      "computedHash": "0c30ed685b069a6e5c2924fcf89fae5929059f14e90dc5b46720afce4604e1c9",
-      "skillPath": "skills/afk-team-workflow/SKILL.md",
-      "source": "Pollo3470/skills",
-      "sourceType": "github"
-    },
     "animate": {
       "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
       "computedHash": "c622e29fa956aea703dc4e2b8726d9a017d438beb284a60bc3fdb2540c602102",
@@ -138,13 +131,6 @@
       "computedHash": "e1b377ccde1d32743d1d3f7d8626629deb8055c9114d180c184697928cc66cc6",
       "skillPath": "skills/emil-design-eng/SKILL.md",
       "source": "emilkowalski/skills",
-      "sourceType": "github"
-    },
-    "escalation": {
-      "commit": "b0ed51d3bb1a8b9878f75b9c8ef19a8a55026568",
-      "computedHash": "98cd8b6873f421b758001b48e28ff9ba4074c9eea78a40452297c53b267ef13a",
-      "skillPath": "skills/escalation/SKILL.md",
-      "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "figure-it-out": {
@@ -280,13 +266,6 @@
       "source": "backnotprop/pstack",
       "sourceType": "github"
     },
-    "model-routing": {
-      "commit": "7ede3611f56a25577a95b7861388c03634b52b54",
-      "computedHash": "16f8e9d0188bc9cd7dc9b695d11b060f92df4339f04291837fe7d3358f548212",
-      "skillPath": "skills/model-routing/SKILL.md",
-      "source": "Pollo3470/skills",
-      "sourceType": "github"
-    },
     "no-comments": {
       "commit": "16c0dd4f8ba0b3a56e73216298948df6950f2d55",
       "computedHash": "db76bb1fb48014940b1f21d042077e85e0b317427e8184306b224414bd258c98",
@@ -320,13 +299,6 @@
       "computedHash": "a66195583d0f9323004cdd4da169f93449071f29023671f3e31a916e740f6861",
       "skillPath": "skills/engineering/pr/SKILL.md",
       "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "pr-ai-review-loop": {
-      "commit": "b0ed51d3bb1a8b9878f75b9c8ef19a8a55026568",
-      "computedHash": "9ebcb5394509d09ef3e0ab7a27617193dfc71456e6e938196f298bf34fa50e33",
-      "skillPath": "skills/pr-ai-review-loop/SKILL.md",
-      "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "principle-attack-the-premise": {
@@ -504,13 +476,6 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
-    "react-doctor": {
-      "commit": "04648c5fbb38e45c3b8f252374ecaae65c241dac",
-      "computedHash": "254cf9b310d844eef810660d6cf51b435c298473a594e8f99a761772a3c39b2a",
-      "skillPath": "skills/react-doctor/SKILL.md",
-      "source": "millionco/react-doctor",
-      "sourceType": "github"
-    },
     "recall": {
       "commit": "16c0dd4f8ba0b3a56e73216298948df6950f2d55",
       "computedHash": "3f067e412454d379df323d53beea917d87def76e273ed852f47d4ed780a9f3ec",
@@ -544,13 +509,6 @@
       "computedHash": "b8a9784599cae6ee8fcb214ae02ed857a1b36503ea1bc82bbe9fd8c149a87aaf",
       "skillPath": "skills/engineering/retro/SKILL.md",
       "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
-    "review-adjudication": {
-      "commit": "b0ed51d3bb1a8b9878f75b9c8ef19a8a55026568",
-      "computedHash": "b6eb12689fda1cf5244c63f21ebd0d449fb67b28f53e3ba0694aa7edb38d2583",
-      "skillPath": "skills/review-adjudication/SKILL.md",
-      "source": "Pollo3470/skills",
       "sourceType": "github"
     },
     "review-animations": {

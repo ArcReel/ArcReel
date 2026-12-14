@@ -240,7 +240,7 @@ async def upload_source(
             yield source_path
         finally:
             if source_path is not None:
-                source_path.unlink(missing_ok=True)  # hard-delete: temp -- Agent 上传源文件的临时文件
+                source_path.unlink(missing_ok=True)
 
     def _import():
         if Path(value.filename).suffix.lower() not in {".txt", ".md"}:

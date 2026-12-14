@@ -399,7 +399,7 @@ def remove_unversioned_media(
         with formal_write_transaction(target):
             removed = SQLiteHistory(root).delete_media_locator(normalized_rel)
             if remove_local_file and target.is_file():
-                target.unlink()  # hard-delete: derived -- 显式清除无版本媒体记录及其本地文件
+                target.unlink()
             _record_displaced_media(root, removed)
             return removed
 

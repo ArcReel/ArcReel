@@ -19,4 +19,4 @@ def is_style_reference_path(rel: object) -> bool:
 def invalidate_pending_style_upload(project_dir: Path) -> None:
     """清除在途风格图上传标记（调用方持项目锁），使较早的慢分析请求在提交时判为已过时。"""
     marker = project_dir / STYLE_UPLOAD_MARKER
-    marker.unlink(missing_ok=True)  # hard-delete: temp -- 风格配置更新时作废在途上传标记
+    marker.unlink(missing_ok=True)

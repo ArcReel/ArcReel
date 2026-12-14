@@ -545,7 +545,7 @@ def evict_idle_work_file(
             return 0, 0, 0
         if _in_use_or_recent(path, stat_result, idle_before):
             return 0, 0, 1
-        path.unlink()  # hard-delete: derived -- 远端已确认保存的图片工作文件，可从对象存储取回
+        path.unlink()
     return 1, stat_result.st_size, 0
 
 
@@ -588,7 +588,7 @@ def _install(project_path: Path, project_stat: os.stat_result, work_file: _WorkF
                 os.replace(tmp, target)
     finally:
         with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)  # hard-delete: temp -- 取回工作文件的临时文件
+            tmp.unlink(missing_ok=True)
 
 
 async def _fetch(

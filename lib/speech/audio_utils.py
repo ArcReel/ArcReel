@@ -102,7 +102,7 @@ async def probe_audio_duration_seconds(content: bytes, suffix: str) -> float | N
             raise ValueError("音频文件无法解析") from None
     finally:
         for path in created:
-            await run_noninterruptible_sync(path.unlink, missing_ok=True)  # hard-delete: temp -- 时长探测的临时文件
+            await run_noninterruptible_sync(path.unlink, missing_ok=True)
 
     if probe.first_stream("audio") is None:
         raise ValueError("音频文件无法解析")

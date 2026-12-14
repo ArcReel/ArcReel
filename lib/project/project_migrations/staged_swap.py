@@ -112,7 +112,7 @@ def cleanup_completed_swap_dirs(
                 continue
         except OSError:
             continue
-        shutil.rmtree(child, ignore_errors=True)  # hard-delete: infra -- 迁移完成后的回滚与暂存交换目录
+        shutil.rmtree(child, ignore_errors=True)
         if child.exists():
             logger.warning("无法删除迁移中间目录：%s", child)
 

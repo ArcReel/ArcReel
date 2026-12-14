@@ -229,7 +229,7 @@ async def stream_body_to_file(response: httpx2.Response, output_path: Path, *, m
             await flush()
         await run_noninterruptible_sync(os.replace, partial_path, output_path)
     except BaseException:
-        await asyncio.to_thread(partial_path.unlink, True)  # hard-delete: temp -- 下载中断留下的 .partial 文件
+        await asyncio.to_thread(partial_path.unlink, True)
         raise
 
 

@@ -194,7 +194,6 @@ def _unlink_paths(*paths: Path | None) -> list[tuple[Path, OSError]]:
         if path is None:
             continue
         try:
-            # hard-delete: temp -- 暂存、回滚与恢复失败时撤下的快照文件；数据删除都经项目回收站
             path.unlink(missing_ok=True)
         except OSError as exc:
             failures.append((path, exc))
@@ -449,7 +448,7 @@ class VersionManager:
         if self.sqlite.path.is_file():
             return
         if snapshot is None:
-            self.versions_file.unlink(missing_ok=True)  # hard-delete: rollback -- remove uncommitted history
+            self.versions_file.unlink(missing_ok=True)
         else:
             atomic_write_bytes(self.versions_file, snapshot)
 
@@ -675,7 +674,6 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 提交失败时移除本次新建的当前文件
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -687,7 +685,7 @@ class VersionManager:
                     rollback_errors.append(exc)
                 for path in created_snapshots:
                     try:
-                        path.unlink(missing_ok=True)  # hard-delete: rollback -- 提交失败时移除本次新建的快照
+                        path.unlink(missing_ok=True)
                     except OSError as exc:
                         rollback_errors.append(exc)
                 if rollback_errors:
@@ -963,7 +961,6 @@ class VersionManager:
                     try:
                         if backup is None:
                             if not current_existed:
-                                # hard-delete: rollback -- 提交失败时移除本次新建的当前文件
                                 current_file.unlink(missing_ok=True)
                         else:
                             os.replace(backup, current_file)
@@ -975,7 +972,7 @@ class VersionManager:
                     rollback_errors.append(exc)
                 for path in created_snapshots:
                     try:
-                        path.unlink(missing_ok=True)  # hard-delete: rollback -- 提交失败时移除本次新建的快照
+                        path.unlink(missing_ok=True)
                     except OSError as exc:
                         rollback_errors.append(exc)
                 if rollback_errors:
@@ -1142,7 +1139,6 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 选择失败时移除本次新建的当前文件
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -1252,7 +1248,6 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 if previous is None or previous_file is None:
                     track_write(current_file)
-                    # hard-delete: derived -- 拒绝唯一版本：被拒版本的快照仍留在版本历史，当前文件只是它的副本
                     current_file.unlink(missing_ok=True)
                     resource_data["current_version"] = 0
                 else:
@@ -1273,7 +1268,6 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 拒绝失败时移除本次新建的当前文件
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -1768,7 +1762,6 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 还原失败时移除本次新建的当前文件
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)

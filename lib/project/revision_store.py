@@ -153,7 +153,7 @@ class RevisionStore:
         # 索引替换即提交。旧快照回收失败不能让调用方重复提交已生效的编辑。
         for path in paths:
             try:
-                path.unlink(missing_ok=True)  # hard-delete: infra -- 超出保留期且无引用的修订日志
+                path.unlink(missing_ok=True)
             except OSError:
                 logger.warning("Failed to remove expired revision %s", path.name, exc_info=True)
 
@@ -163,7 +163,7 @@ class RevisionStore:
         try:
             self._publish([*entries, info])
         except Exception:
-            path.unlink(missing_ok=True)  # hard-delete: rollback -- 索引未提交的新快照
+            path.unlink(missing_ok=True)
             raise
         return info
 

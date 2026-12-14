@@ -796,7 +796,7 @@ def _restore_file_if_changed(path: Path, snapshot: bytes | None) -> None:
 
 def _restore_file(path: Path, snapshot: bytes | None) -> None:
     if snapshot is None:
-        path.unlink(missing_ok=True)  # hard-delete: rollback -- 回滚时移除事务前不存在的文件
+        path.unlink(missing_ok=True)
     else:
         atomic_write_bytes(path, snapshot)
 

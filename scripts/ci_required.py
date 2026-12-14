@@ -14,7 +14,6 @@ def failures(needs: dict[str, Any]) -> list[str]:
     required = required_job_ids(
         {domain: outputs[domain] for domain in DOMAINS},
         full=outputs["full"] == "true",
-        reused=outputs.get("reused") == "true",
     )
     errors = []
     for job in sorted(required | needs.keys()):

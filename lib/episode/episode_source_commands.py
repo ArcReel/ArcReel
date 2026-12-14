@@ -71,7 +71,7 @@ def write_episode_source_file(
         path.replace(backup)
         undo.callback(backup.replace, path)
     else:
-        undo.callback(path.unlink, missing_ok=True)  # hard-delete: rollback -- 撤销新建的集文件
+        undo.callback(path.unlink, missing_ok=True)
     atomic_write_bytes(path, text.encode("utf-8"))
     return None if archive_existing else backup
 
@@ -212,7 +212,7 @@ def set_episode_source_text(
         )
     if backup is not None:
         with suppress(OSError):
-            backup.unlink()  # hard-delete: temp -- 已提交的原文编辑不保留旧稿
+            backup.unlink()
     return result
 
 

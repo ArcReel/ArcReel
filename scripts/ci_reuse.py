@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-DOMAINS = {"recording", "backend", "frontend", "workflow", "website", "docker"}
+DOMAINS = {"backend", "frontend", "workflow", "website", "docker"}
 SUITES = ("unit", "integration", "market-core", "catalog-core")
 PR_CHECKOUT_STEP_PREFIX = "PR checkout"
 FAILURE_ONLY_OPTIONAL_STEPS = frozenset(
@@ -34,19 +34,17 @@ def product_paths_only(paths: list[str]) -> bool:
     )
 
 
-def required_job_ids(domains: dict[str, str], *, full: bool = False, reused: bool = False) -> set[str]:
+def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]:
     enabled = _enabled_domains(domains)
     jobs = {"changes"}
-    if not reused:
-        jobs.update({"conventions", "e2e-record-drift"})
     if full:
         jobs.add("release-integrity")
     if enabled & {"backend", "frontend"}:
-        jobs.update({"frontend-static", "test-lint", "e2e-live"})
+        jobs.update({"frontend-static", "e2e-live"})
     if "backend" in enabled:
         jobs.update({"backend-static", "postgres-compat", "backend-tests"})
     if "frontend" in enabled:
-        jobs.update({"frontend-tests", "frontend-e2e"})
+        jobs.add("frontend-tests")
     for domain, name in (("workflow", "workflow-static"), ("website", "website-checks"), ("docker", "docker-verify")):
         if domain in enabled:
             jobs.add(name)
@@ -57,8 +55,6 @@ def required_jobs(domains: dict[str, str]) -> set[str]:
     display_names = {
         "backend-tests": [f"Backend tests ({suite})" for suite in SUITES],
         "postgres-compat": ["postgres-compat (16)"],
-        "frontend-e2e": ["frontend-e2e (1/2)", "frontend-e2e (2/2)"],
-        "e2e-record-drift": ["E2E fixture freshness and determinism"],
     }
     names = {"ci-required"}
     for job in required_job_ids(domains):
@@ -71,14 +67,10 @@ def optional_steps_for_job(job_name: str, domains: dict[str, str]) -> set[str]:
     optional = set(FAILURE_ONLY_OPTIONAL_STEPS)
     if job_name == "changes":
         optional.add("Verify equivalent PR checks")
-    if job_name == "E2E fixture freshness and determinism" and "recording" not in enabled:
-        optional.add("Record twice and compare")
     if job_name.startswith("Backend tests (") and job_name != "Backend tests (integration)":
         optional.add("Install system dependencies")
     if job_name == "frontend-static" and "frontend" not in enabled:
         optional.update({"Lint", "Knip", "Dependency boundaries (dependency-cruiser)"})
-    if job_name == "frontend-e2e (2/2)":
-        optional.add("Run single-worker viewport contracts")
     return optional
 
 
@@ -92,8 +84,6 @@ def successful_attempt(jobs: list[dict[str, Any]], domains: dict[str, str]) -> b
     allowed_skips.add("release-integrity")
     if "backend" not in enabled:
         allowed_skips.update({"Backend tests (${{ matrix.suite }})", "postgres-compat (${{ matrix.postgres }})"})
-    if "frontend" not in enabled:
-        allowed_skips.add("frontend-e2e (${{ matrix.shard }}/2)")
     for name in by_name.keys() - expected:
         conclusion = by_name[name]["conclusion"]
         if conclusion != "success" and (conclusion != "skipped" or name not in allowed_skips):

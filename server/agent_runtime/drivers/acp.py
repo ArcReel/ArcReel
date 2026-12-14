@@ -1564,7 +1564,7 @@ class AcpEngineDriver:
 
         def _cleanup_probe_dir() -> None:
             while tmp_dir_holder:
-                shutil.rmtree(tmp_dir_holder.pop(), ignore_errors=True)  # hard-delete: temp -- 清理 ACP 探测临时目录
+                shutil.rmtree(tmp_dir_holder.pop(), ignore_errors=True)
 
         try:
             tmp_dir = await run_sync_transaction(_create_probe_dir)

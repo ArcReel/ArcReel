@@ -7,8 +7,6 @@
 按原相对路径复制在 ``snapshot/`` 下，恢复时由 :mod:`lib.project.trash_restore` 的流水线处理。流水线降级恢复后，
 记录只剩无法加回的结构文件，成为只能下载的记录（``download_only``）。目录在项目私有区，
 因此不入归档、不入数据校验、文件视图也不列出；已删除项目整体移动时随项目一起走。
-
-这里是项目数据真正被删掉的地方，``scripts/audit_conventions.py`` 的硬删除检查豁免本模块。
 """
 
 import json

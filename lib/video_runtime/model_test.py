@@ -144,7 +144,7 @@ def _make_audio_staging(staged_dirs: list[Path]) -> Path:
 
 def _cleanup_staging(staged_dirs: list[Path]) -> None:
     for staging in staged_dirs:
-        shutil.rmtree(staging, ignore_errors=True)  # hard-delete: temp -- 音频连接测试的 mkdtemp 暂存
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _select_audio_probe_voice(

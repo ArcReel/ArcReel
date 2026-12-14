@@ -64,7 +64,6 @@ export function useTrialRun(): TrialRunHandle {
     };
   }, [artifactRunId]);
 
-  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- 每轮的定时器号写进同一个 timer，cleanup 统一 clearTimeout 并 abort；abort 后的回调不再排下一轮
   useEffect(() => {
     if (!runId || finished || pollStopped) return;
     const controller = new AbortController();

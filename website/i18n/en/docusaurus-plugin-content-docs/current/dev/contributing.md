@@ -17,16 +17,16 @@ Before developing a new feature or making a large-scale change, consider opening
 
 Before a PR can be merged, its author must sign the CLA. CLA Assistant posts the signing link as a PR comment.
 
-ArcReel assumes that contributors develop with a coding Agent. `AGENTS.md` at the repository root (`CLAUDE.md` is a link to it) is the Agent's entry point; gate commands, test selection, and coding standards are all linked from there. This page covers only what contributors themselves need to know.
+ArcReel assumes that contributors develop with a coding Agent. `AGENTS.md` at the repository root (`CLAUDE.md` is a link to it) is the Agent's entry point; gate commands, test selection, and documentation guides are all linked from there. This page covers only what contributors themselves need to know.
 
 ## Local Development Environment {#local-development}
 
-If you use Claude Code on Windows and Git checked out `.claude/rules` as a regular file, enable Developer Mode in Windows Settings. Then use Git for Windows to clone the repository into a new directory on a local NTFS volume with symbolic links enabled.
+If you use Claude Code on Windows and Git checked out symbolic links as regular files, enable Developer Mode in Windows Settings. Then use Git for Windows to clone the repository into a new directory on a local NTFS volume with symbolic links enabled.
 
 ```powershell
 git clone -c core.symlinks=true https://github.com/ArcReel/ArcReel.git ArcReel-links
 cd ArcReel-links
-Test-Path .claude/rules/testing.md  # Should return True
+(Get-Item CLAUDE.md).LinkType  # Should return SymbolicLink
 ```
 
 ```bash
@@ -80,30 +80,19 @@ Run `uv run python scripts/gate.py --changed` during development. Add `--full` b
 
 Pull requests and pushes to `main` run CI checks for the affected domains. Frontend or backend changes require `e2e-live` to pass. Skipping this job fails `ci-required`. Nightly runs the full live E2E suite and reports the results of deep checks. Weekly and release-candidate runs cover all domains, including container health and database compatibility. After changing shared configuration, run **Weekly and release verification** manually in GitHub Actions to check it before the next scheduled run.
 
-### Frontend Page-Level Tests {#frontend-page-tests}
+### Frontend Live E2E Tests {#frontend-page-tests}
 
-`frontend/e2e/` is a page-level Playwright suite. Its permanent viewports are `1440×900` (standard desktop) and `1024×600` (compact lower bound): responsive, overflow, and reachability scenarios run at both viewports, remaining scenarios run at standard desktop, and wide, short, or fixed-viewport contracts run once via dedicated assertions. The suite checks that the document itself does not scroll, that clipped content remains reachable by scrolling, and that vertical scroll areas, including modal bodies, do not gain horizontal overflow. It also runs axe against WCAG 2.2 AA on demand by page structure, theme, or overlay state. The `frontend-e2e` CI job runs in the official Playwright image. Update the image version when upgrading `@playwright/test`. To run the suite locally:
+`frontend/e2e/live/` is a full-stack Playwright suite that starts an isolated backend with the built frontend to verify core cross-layer business flows. To run it locally:
 
 ```bash
 cd frontend
 pnpm exec playwright install chromium
-pnpm e2e
+pnpm e2e:live
 ```
 
-For parallel runs, set a separate preview port (`E2E_PORT`, default 4173) and output directory (`E2E_OUTPUT_DIR`, default `frontend/test-results`) for each suite. Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory.
+For parallel runs, set a separate port (`E2E_PORT`, default 4174) and output directory (`E2E_OUTPUT_DIR`, default `frontend/test-results`) for each suite. Failed tests retain a trace. With `CI=1`, set `PLAYWRIGHT_HTML_OUTPUT_DIR` to choose the HTML report directory. For visual and interactive verification, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or a screen recording to the pull request.
 
-- **Adding scenarios**: register them under `frontend/e2e/regions/` with `defineRegionScenarios`, stating the route to open, the readiness condition, and the states to probe; set `viewports: "both"` when compact coverage is needed, and `a11y: true` (or `a11y: "all-viewports"`) when accessibility scanning applies. Register fixed-viewport, wide-screen, or short-viewport contract assertions with `defineViewportContracts`. Scenarios focus on states that change the available height, such as expanding a panel or opening a popup.
-- **Exemptions**: exempt decorative clipping layers with `data-overflow-ok="原因"`; the attribute value must state the reason. Regions that genuinely need horizontal scrolling (timeline tracks, code blocks, tag strips) use `overflow-x-auto`, which the probe recognizes by class name, so no extra exemption is needed.
-- **Recorded API responses**: `pnpm e2e:record` starts the real backend with `uv` in a temporary data directory and records fixtures in `frontend/e2e/fixtures/recorded/`. It uses the catalog test fixture, a fixed date and version, and a demo project. It skips online catalog sync and `.env` loading. Rerun the recording when changing the API response shape or catalog fixture. Use a scenario's `api` field for stress variants such as long text or large lists.
-- **Fixture checks**: The required CI job `e2e-record-drift` runs `pnpm e2e:record:freshness` on every run. It records once to a temporary directory and compares both the file set and contents with the committed fixtures. Run `uv run python scripts/gate.py e2e-freshness` locally. Changes to the recorder, seeds, normalization, or environment inputs also trigger `pnpm e2e:record:check` locally and in CI. It compares two runs with different system clocks, factory snapshots, and version numbers. Full CI runs include both checks.
-- **Audit fixture usage**: Set `E2E_RECORDING_TRACE` to a new absolute file path and run the full `pnpm e2e` suite. The tab-separated trace lists each file and hit category. A `route` hit replays a recording, a `direct` hit reads one from scenario code, and an `override` hit serves a scenario override for the same route.
-- **Visual review**: when checking visual changes, call `page.screenshot()` as needed and attach screenshots or a screen recording to the pull request.
-
-## Code Quality {#code-quality}
-
-The entry point for coding standards is [`CODING_STANDARDS.md`](https://github.com/ArcReel/ArcReel/blob/main/CODING_STANDARDS.md): it maps changed paths to the domain standards under `docs/standards/`, and it contains only project conventions that require judgment and cannot be replaced by tooling. Both local reviews and the AI reviewer on PRs use it as their basis.
-
-### Dependency Management {#dependency-management}
+## Dependency Management {#dependency-management}
 
 For the steps to add or upgrade a dependency, see [`docs/agents/dependencies.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/dependencies.md).
 
@@ -116,11 +105,11 @@ The [documentation site](https://docs.arc-reel.com/en/) publishes the Chinese so
 - **README** explains what ArcReel is for, shows publishable examples, and gives the shortest path to getting started.
 - **User guides** explain how creators use ArcReel. The getting-started guide covers the first run, and topic guides cover full workflows and their limits.
 - **Operations docs** cover deployment, upgrades, backup and recovery, and database migration.
-- **Developer docs** help contributors set up a development environment, understand the architecture, and find extension points. Repository standards, the glossary, and ADRs provide engineering constraints and decision context.
+- **Developer docs** help contributors set up a development environment, understand the architecture, and find extension points. The glossary and ADRs provide domain definitions and decision context.
 
 ### Writing Conventions {#writing-conventions}
 
-Update the relevant documentation in the same pull request as the feature change. See the [user documentation standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/docs.md) and [general coding standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/general.md). Write Markdown headings in published pages as `## Heading {#english-id}` with the same anchor in both locales.
+Update the relevant documentation in the same pull request as the feature change. Write Markdown headings in published pages as `## Heading {#english-id}` with the same anchor in both locales.
 
 Before publishing screenshots, videos, or examples, remove credentials, internal addresses, personal information, and private project content. Confirm that any novels, brands, music, and other materials are cleared for publication. Show real ArcReel output and identify the currency and example whenever you list costs.
 
@@ -134,8 +123,6 @@ Before publishing screenshots, videos, or examples, remove credentials, internal
 ### Branch Naming Convention {#branch-naming}
 
 Use `<type>/<slug>`, where `type` is one of the conventional commit types:
-
-Short-lived run branches of the AFK team workflow are the exception: they use `afk/<batch-id>/stage-<K>` and `issue/<N>`.
 
 - `feat/` — New feature (for example, `feat/reference-video-backend`)
 - `fix/` — Bug fix (for example, `fix/queue-lease-timeout`)
@@ -154,8 +141,6 @@ The time from creation to merge must be ≤ 3 days. If a branch runs longer, spl
 ### Squash Merge {#squash-merge}
 
 Squash each PR into one commit when merging back into `main`, with a commit message that follows the conventional commits specification (see the next section). Choose "Squash and merge" on GitHub.
-
-Stage PRs created by `afk-team-workflow` are the exception: they use "Rebase and merge" to preserve each issue's conventional commit; fixes from integration review, acceptance testing, and the review loop are appended as conventional commits (using `--force-with-lease` only when rebasing onto `main`).
 
 ## Commit Conventions {#commit-convention}
 
@@ -185,7 +170,7 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 
 ### Workflow {#release-workflow}
 
-1. Squash-merge ordinary PRs into `main` according to the conventional commits specification; rebase-merge `afk-team-workflow` stage PRs as described in the exception above
+1. Squash-merge PRs into `main` according to the conventional commits specification
 2. release-please scans commits since the previous release and automatically opens or updates a Release PR titled like `chore(main): release X.Y.Z`, containing the next version number and an updated `CHANGELOG.md`
 3. Merging that Release PR automatically creates a `vX.Y.Z` tag and publishes a GitHub Release
 

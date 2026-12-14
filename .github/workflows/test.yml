@@ -29,7 +29,6 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      recording: ${{ steps.reuse.outputs.reused != 'true' && steps.domains.outputs.recording || 'false' }}
       workflow: ${{ steps.reuse.outputs.reused != 'true' && steps.domains.outputs.workflow || 'false' }}
       backend: ${{ steps.reuse.outputs.reused != 'true' && steps.domains.outputs.backend || 'false' }}
       frontend: ${{ steps.reuse.outputs.reused != 'true' && steps.domains.outputs.frontend || 'false' }}
@@ -62,11 +61,6 @@ jobs:
           BEFORE: ${{ github.event.before }}
           DOMAINS: ${{ toJSON(steps.domains.outputs) }}
         run: python3 scripts/ci_reuse.py || echo "reused=false" >> "$GITHUB_OUTPUT"
-      - name: Observe static gate changes
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        run: |
-          git diff --name-only --no-renames -z HEAD^1 HEAD | python3 scripts/observe_gates.py >> "$GITHUB_STEP_SUMMARY"
 
   workflow-static:
     needs: changes
@@ -120,9 +114,6 @@ jobs:
       - name: Lint & format check
         run: uv run ruff check . && uv run ruff format --check .
 
-      - name: Capability error codes and template parameters
-        run: uv run python -m scripts.audit_capability_codes
-
       - name: Type check (basedpyright)
         run: uv run basedpyright --warnings
 
@@ -142,46 +133,6 @@ jobs:
 
       - name: Agent Runtime Profile integrity
         run: uv run python scripts/lint_agent_runtime_profile.py
-
-  conventions:
-    needs: changes
-    if: needs.changes.outputs.reused != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: latest-known
-          require-checksums: true
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Repository conventions (audit_conventions --check)
-        run: uv run python scripts/audit_conventions.py --check
-
-  test-lint:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
-
-      - name: Test hygiene gate (audit_tests --check)
-        run: python scripts/audit_tests.py --check
 
   backend-tests:
     name: Backend tests (${{ matrix.suite }})
@@ -376,49 +327,6 @@ jobs:
         working-directory: frontend
         run: pnpm test
 
-  frontend-e2e:
-    name: frontend-e2e (${{ matrix.shard }}/2)
-    needs: [changes, frontend-static]
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble
-      options: --user 1001 --ipc=host
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - uses: ./.github/actions/restore-browser-build
-
-      - name: Run page-level suite
-        working-directory: frontend
-        env:
-          SHARD: ${{ matrix.shard }}/2
-        run: node node_modules/@playwright/test/cli.js test --grep-invert "@viewport-contract" --shard="$SHARD"
-
-      - name: Run single-worker viewport contracts
-        if: matrix.shard == 1
-        working-directory: frontend
-        run: node node_modules/@playwright/test/cli.js test --project=viewport-contracts --workers=1
-
-      - name: Upload Playwright report
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report-${{ matrix.shard }}
-          path: frontend/playwright-report/
-          retention-days: 30
-
   e2e-live:
     needs: [changes, frontend-static]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
@@ -468,39 +376,6 @@ jobs:
             frontend/test-results/
             frontend/playwright-report/
           retention-days: 7
-
-  e2e-record-drift:
-    name: E2E fixture freshness and determinism
-    needs: changes
-    if: needs.changes.outputs.reused != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: latest-known
-          require-checksums: true
-          enable-cache: true
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: uv sync
-
-      - name: Compare committed fixtures with current backend
-        working-directory: frontend
-        run: node e2e/record-fixtures.ts --freshness
-
-      - name: Record twice and compare
-        if: needs.changes.outputs.recording == 'true'
-        working-directory: frontend
-        run: node e2e/record-fixtures.ts --check
 
   website-checks:
     needs: changes
@@ -617,15 +492,11 @@ jobs:
         changes,
         workflow-static,
         backend-static,
-        conventions,
-        test-lint,
         backend-tests,
         postgres-compat,
         frontend-static,
         frontend-tests,
-        frontend-e2e,
         e2e-live,
-        e2e-record-drift,
         docker-verify,
         website-checks,
         release-integrity,

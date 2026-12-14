@@ -88,13 +88,13 @@ def _remove_task_staging_path(path: Path) -> None:
     """Remove a task-owned staging entry without traversing links or arbitrary directories."""
 
     if path.is_symlink():
-        path.unlink(missing_ok=True)  # hard-delete: temp -- 生成任务的暂存输出
+        path.unlink(missing_ok=True)
     elif _is_junction(path):
-        path.rmdir()  # hard-delete: temp -- 生成任务的暂存目录
+        path.rmdir()
     elif os.path.lexists(path):
         if not path.is_file():
             raise ValueError("formal media staging path is not a regular file")
-        path.unlink()  # hard-delete: temp -- 生成任务的暂存输出
+        path.unlink()
 
 
 _remove_task_video_staging_path = _remove_task_staging_path
@@ -119,7 +119,7 @@ async def _discard_staged_output(path: Path | None) -> None:
     """
 
     if path is not None:
-        await run_noninterruptible_sync(path.unlink, missing_ok=True)  # hard-delete: temp -- 生成任务的暂存输出
+        await run_noninterruptible_sync(path.unlink, missing_ok=True)
 
 
 @asynccontextmanager
@@ -268,7 +268,7 @@ def _commit_formal_image_output(
     new_version = commit_formal_output(staged_output_path, output_path, metadata)
     if type(new_version) is not int or new_version < 1:
         raise RuntimeError("formal image commit did not return a positive version")
-    staged_output_path.unlink(missing_ok=True)  # hard-delete: temp -- 提交后的暂存输出
+    staged_output_path.unlink(missing_ok=True)
     return new_version
 
 
@@ -430,7 +430,7 @@ class MediaGenerator:
         )
         os.close(fd)
         staged_path = Path(staged_name)
-        staged_path.unlink()  # hard-delete: temp -- mkstemp 占位文件
+        staged_path.unlink()
         return output_path, staged_path
 
     def _commit_video_output_version_sync(
@@ -479,7 +479,7 @@ class MediaGenerator:
             )
             raise RuntimeError("formal video output requires an artifact commit callback")
         finally:
-            staged_output_path.unlink(missing_ok=True)  # hard-delete: temp -- 提交后的暂存输出
+            staged_output_path.unlink(missing_ok=True)
 
     @staticmethod
     def _attach_formal_video_metadata(
@@ -809,9 +809,7 @@ class MediaGenerator:
                         await run_noninterruptible_sync(cm.__exit__, None, None, None)
         finally:
             for materialized_dir in materialized_dirs:
-                await run_noninterruptible_sync(
-                    shutil.rmtree, materialized_dir, ignore_errors=True
-                )  # hard-delete: temp -- 按需物化远端参考图的临时目录
+                await run_noninterruptible_sync(shutil.rmtree, materialized_dir, ignore_errors=True)
 
     async def generate_image_async(
         self,

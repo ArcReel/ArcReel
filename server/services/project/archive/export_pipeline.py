@@ -476,7 +476,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         for _attempt in range(EXPORT_SNAPSHOT_ATTEMPTS):
             with project_metadata_lock(source_dir):
                 if target_dir.exists():
-                    shutil.rmtree(target_dir)  # hard-delete: temp -- 导出用的目录快照
+                    shutil.rmtree(target_dir)
                 try:
                     history = SQLiteHistory(source_dir)
                     history_before = history.revision() if history.is_enabled() else None
@@ -500,7 +500,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             ):
                 return manifest_before
         if target_dir.exists():
-            shutil.rmtree(target_dir)  # hard-delete: temp -- 导出用的目录快照
+            shutil.rmtree(target_dir)
         raise ArtifactManifestError("project changed repeatedly while creating an archive snapshot") from last_missing
 
     def _source_manifest_entries(

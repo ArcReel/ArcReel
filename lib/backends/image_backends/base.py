@@ -35,9 +35,9 @@ async def save_image_from_response_item(item, output_path: Path) -> None:
 
     优先 ``b64_json``；为空降级到 ``url`` 下载；两者皆空抛 ``ValueError``。
 
-    供应商响应已到手，解码与写盘属 docs/standards/backend.md「供应商返回之后的落账段不可中断」：
+    供应商响应已到手，解码与写盘属于落账段（见 ADR 0011 与 lib/infra/async_thread.py）：
     取消落在写盘期间时线程照常写完，取消随之消失，调用方后续的转码与产物提交照常执行。
-    复用本助手即满足该规则。URL 路径的网络取件仍可中断，最终改名不可中断，见规范中的说明。
+    URL 路径的网络取件仍可中断，最终改名不可中断。
     """
     b64 = item.get("b64_json") if isinstance(item, dict) else getattr(item, "b64_json", None)
     if b64:

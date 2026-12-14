@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "lint:deps": "depcruise src --config .dependency-cruiser.mjs --ignore-known .dependency-cruiser-known-violations.json",
+    "lint:deps": "depcruise src --config .dependency-cruiser.mjs",
     "knip": "knip",
     "build": "pnpm typecheck && vite build",
     "check:static": "pnpm typecheck && pnpm lint && pnpm knip && pnpm lint:deps",
@@ -21,12 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "e2e": "playwright test",
-    "e2e:live": "E2E_LIVE=1 playwright test",
-    "e2e:record": "node e2e/record-fixtures.ts",
-    "e2e:record:freshness": "node e2e/record-fixtures.ts --freshness",
-    "e2e:record:check": "node e2e/record-fixtures.ts --check",
-    "doctor": "react-doctor"
+    "e2e:live": "E2E_LIVE=1 playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -56,10 +51,8 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "1.65.2",
-    "@shadcn/lint": "^0.2.0",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.2",
@@ -81,7 +74,6 @@
     "globals": "^17.15.0",
     "jsdom": "^31.0.1",
     "knip": "^6.53.0",
-    "react-doctor": "^0.9.18",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
