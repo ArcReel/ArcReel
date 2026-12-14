@@ -1,7 +1,14 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
-import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
+import {
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  safeSessionStorageGet,
+  safeSessionStorageRemove,
+  safeSessionStorageSet,
+} from "@/utils/storage";
 import type { StudioSidebarPreference } from "./layout/plan-layout";
+import { studioProjectPath } from "./studio-location";
 
 /**
  * 新工作台的壳层状态：本机布局偏好、推开式抽屉开合，以及「处理完返回原处」的返回栈。
@@ -50,8 +57,9 @@ const LAST_WORKBENCH_KEY = "arcreel:studio:lastWorkbench:";
 
 /** 项目设置「返回工作台」的目标按项目存在本标签页，刷新设置页后仍能回到原镜、原片段。 */
 function readLastWorkbench(project: string | null): string | null {
-  if (project === null || typeof sessionStorage === "undefined") return null;
-  return sessionStorage.getItem(LAST_WORKBENCH_KEY + project);
+  if (project === null) return null;
+  const href = safeSessionStorageGet(LAST_WORKBENCH_KEY + project);
+  return href?.startsWith(`${studioProjectPath(project)}/episodes/`) ? href : null;
 }
 
 function readPreference(): StudioSidebarPreference {
@@ -120,7 +128,11 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   setViewState: (key, value) => set((state) => ({ viewState: { ...state.viewState, [key]: value } })),
   setLastWorkbenchHref: (href) => {
     const project = get().project;
-    if (project !== null) sessionStorage.setItem(LAST_WORKBENCH_KEY + project, href);
+    if (project !== null) {
+      const key = LAST_WORKBENCH_KEY + project;
+      // 配额不足时仍能从设置返回当前镜头。刷新后宁可回项目入口，也不沿用旧位置。
+      if (!safeSessionStorageSet(key, href)) safeSessionStorageRemove(key);
+    }
     set({ lastWorkbenchHref: href });
   },
   enterProject: (project) => {
