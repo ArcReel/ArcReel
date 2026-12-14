@@ -347,11 +347,15 @@ test.describe("新工作台切集", () => {
     );
   });
 
-  test("项目根落到第 1 集脚本并替换历史，后退回到进入前的位置", { tag: TAGS }, async ({ page, api }) => {
-    await open(page, api, "/app/studio/demo/episodes/3/shots", "light");
-    await page.goto("/app/studio/demo");
+  test("首次进入项目落到首集，再次进入回到最近一集的脚本，后退回到进入前的位置", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo", "light");
     await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/1\/script$/);
     await expect(page.getByTestId("studio-episode-list").getByRole("button", { name: /^第 1 集/ })).toHaveAttribute("aria-current", "true");
+    await page.goto("/app/studio/demo/episodes/3/shots");
+    await expect(page.getByRole("button", { name: "E3S01", exact: true })).toBeVisible();
+    await page.goto("/app/studio/demo");
+    await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/3\/script$/);
+    await expect(page.getByTestId("studio-episode-list").getByRole("button", { name: /^第 3 集/ })).toHaveAttribute("aria-current", "true");
     await page.goBack();
     await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/3\/shots$/);
   });

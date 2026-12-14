@@ -86,7 +86,7 @@ export function GenerationRouteCards({ value, onChange, children }: GenerationRo
         <span id={labelId} className="text-sm font-medium text-foreground">
           {t("generation_route")}
         </span>
-        <RouteLockBadge />
+        {children == null && <RouteLockBadge />}
       </div>
 
       <div

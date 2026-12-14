@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { ActiveAgentSession, ProjectSummary, TaskItem } from "@/types";
+import type { ActiveAgentSession, TaskItem } from "@/types";
 import { isAbortError } from "@/utils/async";
 import { buildStudioPath, studioProjectPath } from "../studio-location";
 
@@ -65,34 +65,17 @@ function useLobbyActivity(): LobbyActivity {
   return activity;
 }
 
-/** 项目显示名：同标题的项目附上项目 ID，跨项目同名时也能分清。 */
-function useProjectLabel(projects: readonly ProjectSummary[]) {
-  const { t } = useTranslation("dashboard");
-  const titles = new Map<string, string>();
-  const counts = new Map<string, number>();
-  for (const project of projects) {
-    const title = project.title || project.name;
-    titles.set(project.name, title);
-    counts.set(title, (counts.get(title) ?? 0) + 1);
-  }
-  return (name: string) => {
-    const title = titles.get(name) ?? name;
-    return (counts.get(title) ?? 0) > 1 && title !== name ? t("studio_lobby_project_with_id", { title, name }) : title;
-  };
-}
-
 const navClass = (current: boolean) =>
   cn(
     "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
     current ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
   );
 
-export function LobbyTopBar({ projects }: { projects: readonly ProjectSummary[] }) {
+export function LobbyTopBar({ labels }: { labels: ReadonlyMap<string, string> }) {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const activity = useLobbyActivity();
-  const label = useProjectLabel(projects);
-  const existing = new Set(projects.map((project) => project.name));
+  const label = (name: string) => labels.get(name) ?? name;
 
   return (
     <header data-testid="lobby-topbar" className="glass-surface flex h-12 shrink-0 items-center gap-2 rounded-xl px-2">
@@ -112,8 +95,8 @@ export function LobbyTopBar({ projects }: { projects: readonly ProjectSummary[] 
         </Link>
       </nav>
       <span className="flex-1" />
-      <ActiveAgents sessions={activity.sessions.filter((s) => existing.has(s.project_name))} label={label} />
-      <LobbyTasks tasks={activity.tasks} label={label} />
+      <ActiveAgents sessions={activity.sessions.filter((s) => labels.has(s.project_name))} label={label} />
+      <LobbyTasks tasks={activity.tasks.filter((task) => labels.has(task.project_name))} label={label} />
       <Link
         href={ROUTE_APP_SETTINGS}
         aria-label={t("studio_global_settings")}
@@ -138,8 +121,8 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
   const waiting = sessions.filter((s) => s.attention).length;
   const running = sessions.length - waiting;
   const summary = [
-    running ? t("studio_lobby_agents_running", { count: running }) : null,
-    waiting ? t("studio_lobby_agents_waiting", { count: waiting }) : null,
+    running ? t("studio_lobby_agents_running", { n: running }) : null,
+    waiting ? t("studio_lobby_agents_waiting", { n: waiting }) : null,
   ].filter(Boolean);
   return (
     <Popover open={open} onOpenChange={setOpen}>

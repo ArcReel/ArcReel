@@ -38,6 +38,7 @@ type ProjectCardProps = {
   project: ProjectSummary;
   /** 进入项目的地址，缺省为旧工作台。 */
   href?: string;
+  displayName?: string;
   operation?: ProjectOperation;
   refreshEpoch?: number;
   exporting?: boolean;
@@ -62,11 +63,11 @@ const STATE_LABEL: Record<ProjectState, string> = {
   completed: "dashboard:lobby_card_status_completed",
 };
 
-export function ProjectCard({ project, href, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
+export function ProjectCard({ project, href, displayName, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
   const { t, i18n } = useTranslation(["dashboard", "onboarding"]);
   const status = asProjectStatus(project.status);
   const state = projectState(status);
-  const title = getProjectDisplayName(project.title, t("dashboard:untitled_project"));
+  const title = displayName ?? getProjectDisplayName(project.title, t("dashboard:untitled_project"));
   const hasEpisodes = (status?.episodes_summary.total ?? 0) > 0;
 
   return (
