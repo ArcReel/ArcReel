@@ -110,6 +110,10 @@ export function projectSettingsFacts(projectData: ProjectData): ProjectSettingsF
   };
 }
 
+function newerThan(snapshot: ProjectSettingsForm, receipt: ProjectSettingsForm): boolean {
+  return snapshot.updatedAt !== undefined && receipt.updatedAt !== undefined && snapshot.updatedAt > receipt.updatedAt;
+}
+
 function basicsInvalid(value: ProjectSettingsForm, facts: ProjectFacts): boolean {
   return (
     !isValidSpeechRate(value.speechRate) ||
@@ -268,9 +272,7 @@ export function useProjectSettingsEditor({
       const latest = (receipt: ProjectSettingsForm, scope: "story" | "project") => {
         const snapshot = captureSource?.() ?? story.external;
         if (!snapshot) return receipt;
-        if (snapshot.updatedAt !== undefined && receipt.updatedAt !== undefined && snapshot.updatedAt > receipt.updatedAt) {
-          return snapshot;
-        }
+        if (newerThan(snapshot, receipt)) return snapshot;
         return scope === "project" ? receipt : { ...snapshot, story: receipt.story, updatedAt: receipt.updatedAt };
       };
       if (storyOnly) {
@@ -306,6 +308,9 @@ export function useProjectSettingsEditor({
     source,
     save,
     isEqual: formEqual,
+    // 另窗可能在本次写入后只把梗概改回原文，期间没有读到中间稿。
+    isNewerSource: (incoming, seen, saved) =>
+      (seen.updatedAt === undefined || newerThan(incoming, seen)) && newerThan(incoming, saved),
     allowNavigation,
     preserveDraftBase: true,
     mergeEdits: mergeSettingsEdits,

@@ -39,6 +39,8 @@ export interface EditUnitOptions<T> {
   save: (value: T, savedValue: T, captureSource?: () => T | undefined) =>
     Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
   isEqual?: (a: T, b: T) => boolean;
+  /** 即使内容与上次读取相同，来源也可能比保存回执更新。仅用于接收快照，不参与草稿比较。 */
+  isNewerSource?: (source: T, seen: T, saved: T) => boolean;
   /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
   preserveDraftBase?: boolean;
   /** 保存期间又有输入时，将它合入成功或部分成功的结果，并保留冲突校验需要的原值。 */
@@ -99,6 +101,7 @@ export function useEditUnit<T>({
   source,
   save: submit,
   isEqual = jsonEqual,
+  isNewerSource,
   preserveDraftBase = false,
   mergeEdits,
   leaveTitle,
@@ -118,7 +121,9 @@ export function useEditUnit<T>({
 
   let current = state;
   // 保存期间回改到原值也是一次输入，不能被先到的已提交快照覆盖。
-  if (state.status !== "saving" && !isEqual(source, state.seenSource)) {
+  if (state.status !== "saving" && (
+    !isEqual(source, state.seenSource) || isNewerSource?.(source, state.seenSource, state.saved)
+  )) {
     if (isEqual(source, state.saved)) {
       current = { ...state, seenSource: source, external: null };
     } else if (isEqual(state.value, state.saved) || (preserveDraftBase && isEqual(state.value, source))) {
