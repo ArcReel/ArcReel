@@ -11,7 +11,7 @@
 
 ## 驱动约定
 
-- 优先使用 ARIA 角色与无障碍名称，其次使用 `data-slot` / `data-onboarding`。不要依赖坐标、DOM 顺序或 Tailwind 类名。
+- 优先使用 ARIA 角色与无障碍名称，其次使用 `data-testid` / `data-slot`。不要依赖坐标、DOM 顺序或 Tailwind 类名。
 - 等待具体 locator 或响应出现，不使用固定时长的 sleep。
 - 主题由 `localStorage.arcreel_theme`（`light` / `dark` / `system`）决定，并以 `<html>` 上的 `.dark` 类生效。矩阵走查在加载前写入该值，并断言 `.dark` 类与主题一致。
 
@@ -25,4 +25,4 @@
 - [大厅与首次引导](./lobby-onboarding.md)：项目大厅、首次引导的跳过、项目卡片回读。
 - [新建项目](./create-project.md)：选择空白项目、初始焦点、创建后进入首集。
 - [分集](./episodes.md)：保存原文、写稿、按集回读和四阶段导航。
-- [主题与外壳](./theme-and-shell.md)：设置页的主题切换与持久化，以及 窄窗下的侧栏和抽屉。
+- [主题与外壳](./theme-and-shell.md)：设置页的主题切换与持久化，以及窄窗下的侧栏和抽屉。
