@@ -1570,7 +1570,7 @@ export default {
   provider_included: "订阅内的调用只记录用量，不计入费用。",
   provider_import_workflow: "导入工作流",
   provider_choose_workflow: "选择已有工作流",
-  provider_workflow_refresh_failed: "工作流已保存。刷新页面后，选择这份工作流添加模型。",
+  provider_workflow_refresh_failed: "工作流已保存，但未能加载工作流列表。请重试以继续添加模型。",
   provider_workflow_hint: "选择从 ComfyUI 导出的 API 格式 JSON，校对节点绑定后保存。",
   'provider_list': '供应商列表',
   'select_provider': '请选择供应商',

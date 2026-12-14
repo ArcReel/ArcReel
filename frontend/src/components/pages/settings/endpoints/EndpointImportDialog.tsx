@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert, Loader2, TriangleAlert, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useAppStore } from "@/stores/app-store";
 import { voidCall } from "@/utils/async";
 import type {
   AnyEndpointDefinition,
@@ -34,13 +35,14 @@ export function EndpointImportDialog({
   open,
   workflowOnly,
   fileName,
-  definition,
-  validation,
+  definition: detectedDefinition,
+  validation: result,
   busy,
   saving,
   pending,
   mediaType,
   onSource,
+  onSourceChange,
   onMediaTypeChange,
   onCreateCopy,
   onOverwrite,
@@ -55,6 +57,7 @@ export function EndpointImportDialog({
   busy: boolean;
   saving: boolean;
   pending: boolean;
+  onSourceChange: () => void;
   onSource: (text: string, fileName: string) => void;
   mediaType: ComfyuiMediaType;
   onMediaTypeChange: (mediaType: ComfyuiMediaType) => void;
@@ -65,17 +68,15 @@ export function EndpointImportDialog({
 }) {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const [source, setSource] = useState({ text: "", fileName: "" });
-  const [detected, setDetected] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const sourceSeq = useRef(0);
 
-  const stale = detected !== null && detected !== source.text;
-  const result = stale ? null : validation;
-  const detectedDefinition = stale ? null : definition;
+  useEffect(() => () => { sourceSeq.current++; }, []);
 
-  const submitSource = (text: string, name: string) => {
-    setDetected(text);
-    onSource(text, name);
+  const changeSource = (text: string) => {
+    sourceSeq.current++;
+    setSource({ text, fileName: "" });
+    onSourceChange();
   };
 
   const schemaVersion = result?.schema_version;
@@ -132,14 +133,17 @@ export function EndpointImportDialog({
                     const file = event.target.files?.[0];
                     event.target.value = "";
                     if (!file) return;
-                    sourceSeq.current += 1;
+                    changeSource("");
                     const pick = sourceSeq.current;
                     voidCall(
                       file.text().then((text) => {
                         if (pick !== sourceSeq.current) return;
                         setSource({ text, fileName: file.name });
-                        submitSource(text, file.name);
+                        onSource(text, file.name);
                       }),
+                      () => {
+                        if (pick === sourceSeq.current) useAppStore.getState().pushToast(t("common:load_failed"), "error");
+                      },
                     );
                   }}
                 />
@@ -154,17 +158,14 @@ export function EndpointImportDialog({
                 translate="no"
                 readOnly={busy && !pending}
                 value={source.text}
-                onChange={(event) => {
-                  sourceSeq.current += 1;
-                  setSource({ text: event.target.value, fileName: "" });
-                }}
+                onChange={(event) => changeSource(event.target.value)}
               />
               <div className="flex justify-end">
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={busy || pending || source.text.trim() === ""}
-                  onClick={() => submitSource(source.text, source.fileName)}
+                  onClick={() => onSource(source.text, source.fileName)}
                 >
                   {t("ce_import_detect")}
                 </Button>

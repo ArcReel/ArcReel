@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ComfyuiEndpointDefinition, EndpointValidateResponse } from "@/types";
+import { API } from "@/api";
+import { EndpointImport } from "./EndpointImport";
 import { EndpointImportDialog } from "./EndpointImportDialog";
 
 function validation(overrides?: Partial<EndpointValidateResponse>): EndpointValidateResponse {
@@ -42,6 +44,7 @@ function renderDialog(
       saving={false}
       pending={false}
       mediaType="video"
+      onSourceChange={vi.fn()}
       onSource={vi.fn()}
       onMediaTypeChange={vi.fn()}
       onCreateCopy={vi.fn()}
@@ -121,21 +124,27 @@ describe("EndpointImportDialog", () => {
     expect(onSource).not.toHaveBeenCalled();
   });
 
-  it("drops a recognition result once the pasted text no longer matches it", async () => {
-    const onBindNodes = vi.fn();
-    renderDialog(validation({ import_shape: "comfyui_api_workflow" }), {
-      definition: COMFYUI_DEFINITION,
-      onBindNodes,
-      fileName: "",
-    });
+  it("revokes the previous result as soon as the source changes, including during a file read", async () => {
+    vi.spyOn(API, "validateCustomEndpoint").mockResolvedValue(validation({
+      import_shape: "comfyui_api_workflow", wrapped_definition: COMFYUI_DEFINITION,
+    }));
+    render(<EndpointImport onCancel={vi.fn()} onReview={vi.fn()} />);
     const box = screen.getByLabelText("粘贴端点定义或 workflow");
-    await userEvent.type(box, "first");
+    await userEvent.click(box);
+    await userEvent.paste(JSON.stringify(COMFYUI_DEFINITION.workflow));
     await userEvent.click(screen.getByRole("button", { name: "识别" }));
-    expect(screen.getByRole("button", { name: "去绑定节点" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "去绑定节点" })).toBeEnabled();
 
+    const slow = new File(["slow"], "slow.json", { type: "application/json" });
+    vi.spyOn(slow, "text").mockReturnValue(new Promise(() => {}));
+    await userEvent.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, slow);
+    expect(screen.getByRole("button", { name: "导入" })).toBeDisabled();
+
+    await userEvent.click(box);
+    await userEvent.paste(JSON.stringify(COMFYUI_DEFINITION.workflow));
+    await userEvent.click(screen.getByRole("button", { name: "识别" }));
+    expect(await screen.findByRole("button", { name: "去绑定节点" })).toBeEnabled();
     await userEvent.type(box, "-edited");
-
-    expect(screen.queryByRole("button", { name: "去绑定节点" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导入" })).toBeDisabled();
   });
 });
