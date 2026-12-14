@@ -347,14 +347,12 @@ When using multiple Keys, comply with the provider's terms. This is suitable for
 
 It should not be used to circumvent provider rate limits, risk controls, or terms of service.
 
-Recommended key rotation procedure:
+To keep existing sessions on the same credential, edit its key in place. To replace the credential, follow these steps.
 
-1. Add the new Key;
-2. Validate it with a small task;
-3. Make it active;
-4. Monitor the error rate;
-5. Delete or deactivate the old Key;
-6. Update the secret-management records.
+1. Add the new credential and check the connection test result.
+2. Activate the new credential, run a small task, and monitor the error rate.
+3. Check which sessions still use the old credential. Finish those conversations or, while a session is idle, use the composer to switch to another available connection on the same engine. To change engines, start a new session. Deleting the old credential prevents sessions still bound to it from sending messages.
+4. Once nothing uses the old credential, delete it and update your key management records.
 
 ## 11. Object Storage and Provider Asset Libraries {#object-storage-and-asset-library}
 
@@ -370,7 +368,7 @@ Under Settings → General → Media storage and Settings → Providers → Prov
 
 ## 12. Cost Tracking {#cost-tracking}
 
-Open Settings → Usage & cost, choose a time range, and filter by project, provider, model, or media type. Totals include completed generation and Agent calls, including costs incurred before a failure. Each currency has its own total. The cost chart shows only the currency indicated below it.
+Open Settings → Usage & cost, choose a time range, and filter by project, provider, model, or media type. Totals include completed generation and Agent calls. For failed calls, estimates include only usage that ArcReel recorded and priced. For example, if the provider generated a video but the download failed, ArcReel may show zero cost. Check your provider’s bill for the actual charge. Each currency has its own total. The cost chart shows only the currency indicated below it.
 
 The details of a reference-to-video call list reference audio in submission order and show each file's source path within the project.
 
