@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/stores/app-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useProjectExport } from "@/components/layout/useProjectExport";
-import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import type { ProjectCardActions, ProjectOperation } from "./ProjectCard";
 import { invalidateProjectList } from "./list-refresh";
@@ -13,7 +12,7 @@ import { DeleteProjectDialog, RenameProjectDialog } from "./ProjectDialogs";
  * 项目卡片的管理操作：重命名、导出备份、删除与迁移重试。同一项目同时只允许一项操作，
  * 导出进行中不重试迁移。大厅只管卡片与列表，弹窗与导出状态都在这里。
  */
-export function useProjectCardActions(reloadSettled: () => Promise<RefreshProjectResult>): {
+export function useProjectCardActions(): {
   actions: ProjectCardActions;
   operations: ReadonlyMap<string, ProjectOperation>;
   exportingProjects: ReadonlyMap<string, number>;
@@ -69,7 +68,10 @@ export function useProjectCardActions(reloadSettled: () => Promise<RefreshProjec
       return true;
     },
     onFinish: finishOperation,
-    onRepaired: reloadSettled,
+    async onRepaired() {
+      if (session !== useAuthStore.getState().sessionVersion) return "cancelled";
+      return (await invalidateProjectList("repair")) ?? "cancelled";
+    },
   };
 
   const element = (

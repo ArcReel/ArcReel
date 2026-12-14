@@ -668,6 +668,29 @@ describe("ProjectsPage", () => {
     expect(useAppStore.getState().toast).toBeNull();
   });
 
+  it("导入等待后发的修复回读，列表更新后进入项目", async () => {
+    const repair = createDeferred<{ success: boolean }>();
+    vi.spyOn(API, "retryProjectMigration").mockReturnValue(repair.promise);
+    vi.spyOn(API, "importProject").mockResolvedValue(importResult("demo", { auto_fixed: [], warnings: [] }));
+    const latest = createDeferred<Awaited<ReturnType<typeof API.listProjects>>>();
+    const list = vi.spyOn(API, "listProjects")
+      .mockResolvedValueOnce({ projects: [summary("broken", { needsRepair: true })] })
+      .mockImplementationOnce(({ signal } = {}) => new Promise((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      }))
+      .mockReturnValueOnce(latest.promise);
+
+    const { container, location } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "重试升级" }));
+    chooseZip(container);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await act(async () => repair.resolve({ success: true }));
+    expect(location.history.at(-1)).toBe("/app/projects");
+    await act(async () => latest.resolve({ projects: [summary("demo")] }));
+    expect(location.history.at(-1)).toBe("/app/projects/demo");
+    expect(useAppStore.getState().workspaceNotifications).toEqual([]);
+  });
+
   it("shows import diagnostics before entering the imported project", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     vi.spyOn(API, "importProject").mockResolvedValue(
