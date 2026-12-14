@@ -92,7 +92,6 @@ interface CharacterVoiceFieldProps {
   onVoiceStyleChange: (value: string) => void;
   referenceAudio: string | undefined;
   voiceBinding: CharacterVoiceBinding;
-  readOnly?: boolean;
   busy?: boolean;
 }
 
@@ -103,7 +102,6 @@ export function CharacterVoiceField({
   onVoiceStyleChange,
   referenceAudio,
   voiceBinding,
-  readOnly = false,
   busy = false,
 }: CharacterVoiceFieldProps) {
   const { t } = useTranslation(["dashboard", "assets", "common"]);
@@ -172,31 +170,25 @@ export function CharacterVoiceField({
       {audioUrl ? (
         <div className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5">
           <AudioPlayer key={audioUrl} src={audioUrl} />
-          {readOnly ? null : (
-            <>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={openFilePicker}
-                disabled={disabled}
-                aria-label={t("assets:reference_audio_replace")}
-              >
-                {uploading ? <Loader2 aria-hidden className="animate-spin" /> : <Upload aria-hidden />}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={requestDelete}
-                disabled={disabled}
-                aria-label={t("dashboard:delete_audio_sample")}
-              >
-                <Trash2 aria-hidden />
-              </Button>
-            </>
-          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={openFilePicker}
+            disabled={disabled}
+            aria-label={t("assets:reference_audio_replace")}
+          >
+            {uploading ? <Loader2 aria-hidden className="animate-spin" /> : <Upload aria-hidden />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={requestDelete}
+            disabled={disabled}
+            aria-label={t("dashboard:delete_audio_sample")}
+          >
+            <Trash2 aria-hidden />
+          </Button>
         </div>
-      ) : readOnly ? (
-        <p className="text-sm text-muted-foreground">{t("assets:reference_audio_none")}</p>
       ) : (
         <>
           <button
@@ -211,27 +203,23 @@ export function CharacterVoiceField({
           <p className="text-xs text-muted-foreground">{t("dashboard:reference_audio_hint")}</p>
         </>
       )}
-      {readOnly ? null : (
-        <>
-          <div>
-            <VoiceSampleButton
-              key={JSON.stringify([projectName, name])}
-              projectName={projectName}
-              characterName={name}
-              busy={localBusy}
-              onSaved={refresh}
-            />
-          </div>
-          <input
-            ref={inputRef}
-            type="file"
-            accept={AUDIO_ACCEPT}
-            aria-label={t("dashboard:upload_reference_audio")}
-            onChange={(e) => void upload(e)}
-            className="hidden"
-          />
-        </>
-      )}
+      <div>
+        <VoiceSampleButton
+          key={JSON.stringify([projectName, name])}
+          projectName={projectName}
+          characterName={name}
+          busy={localBusy}
+          onSaved={refresh}
+        />
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={AUDIO_ACCEPT}
+        aria-label={t("dashboard:upload_reference_audio")}
+        onChange={(e) => void upload(e)}
+        className="hidden"
+      />
     </div>
   );
 
@@ -242,12 +230,11 @@ export function CharacterVoiceField({
         <Input
           id={voiceStyleId}
           value={voiceStyle}
-          readOnly={readOnly}
           onChange={(e) => onVoiceStyleChange(e.target.value)}
           placeholder={t("dashboard:voice_style_example")}
         />
       </div>
-      {readOnly && !audioUrl ? null : voiceBinding === "prompt" ? (
+      {voiceBinding === "prompt" ? (
         <Collapsible>
           <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2" />}>
             {t("dashboard:character_voice_binding_optional_summary")}

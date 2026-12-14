@@ -1,4 +1,4 @@
-import { API, derivativeResourceId } from "@/api";
+import { API } from "@/api";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { GenerationEstimateRequest, SingleTaskSubmission } from "@/types";
@@ -85,20 +85,6 @@ export async function enqueueGeneration(projectName: string, request: Generation
   if (terminalSubmissions.length) useTasksStore.setState({ terminalSubmissions });
   void useTasksStore.getState().refreshTasks();
   return result;
-}
-
-export async function enqueueCharacterDerivative(
-  projectName: string,
-  characterName: string,
-  derivativeName: string,
-): Promise<EnqueueResult> {
-  const resourceId = derivativeResourceId(characterName, derivativeName);
-  const res = await submitSingle(
-    [markResource(projectName, "character_derivative", resourceId, "character_derivative")],
-    () => API.generateCharacterDerivative(projectName, characterName, derivativeName),
-  );
-  notifyEnqueued(res.deduped, res.message ?? null);
-  return { taskIds: [res.task_id], deduped: res.deduped };
 }
 
 export async function enqueueCharacterVoiceSample(

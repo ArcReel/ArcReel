@@ -10,7 +10,7 @@ import { PromptPreviewButton } from "@/components/shared/PromptPreviewButton";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SheetBody, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetBody, SheetHeader } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useProjectsStore } from "@/stores/projects-store";
 import { DEFAULT_CHARACTER_VOICE_BINDING } from "@/types";
@@ -70,20 +70,15 @@ function EditorSection({
   );
 }
 
-export interface AssetDetailEditorProps {
+interface AssetDetailEditorProps {
   projectName: string;
   assetType: AssetSheetType;
   name: string;
   asset: GalleryAssetSource;
   sheetStatus: AssetSheetStatusRow | undefined;
-  derivativeReferences?: ReadonlyMap<string, boolean | null>;
   generating: boolean;
-  writing?: boolean;
-  readOnly: boolean;
-  onGenerate?: (name: string) => unknown;
   onRenamed: (from: string, to: string) => void;
-  navigation?: ReactNode;
-  studio?: SheetSelection;
+  studio: SheetSelection;
 }
 
 export function AssetDetailEditor({
@@ -92,13 +87,8 @@ export function AssetDetailEditor({
   name,
   asset,
   sheetStatus,
-  derivativeReferences,
   generating,
-  writing = false,
-  readOnly,
-  onGenerate,
   onRenamed,
-  navigation,
   studio,
 }: AssetDetailEditorProps) {
   const { t } = useTranslation(["assets", "dashboard", "common"]);
@@ -112,7 +102,6 @@ export function AssetDetailEditor({
   );
   const writes = useAssetWrites();
   const [menuBusy, setMenuBusy] = useState(false);
-  const menuWriting = useCallback((_: string, busy: boolean) => setMenuBusy(busy), []);
   const occupied = useAssetBusy("image", assetType, projectName, name);
 
   const source = useMemo(() => assetFieldsOf(assetType, asset), [assetType, asset]);
@@ -126,16 +115,16 @@ export function AssetDetailEditor({
   );
   const unit = useEditUnit<AssetFields>({
     source,
-    allowNavigation: studio?.allowNavigation,
+    allowNavigation: studio.allowNavigation,
     save,
     isEqual: assetFieldsEqual,
     leaveTitle: t("assets:edit_leave_title", { name }),
   });
   const { value, setValue } = unit;
-  useLeaveGuard({ dirty: false, saving: writes.writing || writing || menuBusy, save: unit.save, allowNavigation: studio?.allowNavigation });
+  useLeaveGuard({ dirty: false, saving: writes.writing || menuBusy, save: unit.save, allowNavigation: studio.allowNavigation });
 
   const saving = unit.status === "saving";
-  const writingBusy = saving || writes.writing || writing || menuBusy;
+  const writingBusy = saving || writes.writing || menuBusy;
   const imageBusy = writingBusy || generating || occupied;
 
   const gallery = toGalleryAsset(assetType, name, asset);
@@ -148,15 +137,14 @@ export function AssetDetailEditor({
   const Icon = ASSET_SHEET_TYPE_ICON[assetType];
   const imageAlt = t("assets:asset_image_alt", { name });
 
-  const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !!studio && !readOnly && !generating);
-  const submit = () => studio ? writes.track(sheet.generate()) : onGenerate?.(name);
+  const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating);
+  const submit = () => writes.track(sheet.generate());
   const staleConfirm = useStaleRegenerateConfirm({
     projectName,
     assetType,
     name,
     status: sheetStatus,
     hasSheet: Boolean(gallery.sheetPath),
-    onGenerate: submit,
   });
 
   const generate = () => {
@@ -199,42 +187,30 @@ export function AssetDetailEditor({
               projectName={projectName}
               name={name}
               assetType={assetType}
-              readOnly={readOnly}
-              busy={writingBusy || (!!studio && unit.dirty)}
+              busy={writingBusy || unit.dirty}
               onRenamed={onRenamed}
-              renderTitle={(hidden) => studio ? (
+              renderTitle={(hidden) => (
                 <h2 className={cn("min-w-0 text-base font-semibold", hidden && "sr-only")}>
                   <TruncatedText text={name} />
                 </h2>
-              ) : (
-                <SheetTitle className={cn("min-w-0", hidden && "sr-only")}>
-                  <TruncatedText text={name} />
-                </SheetTitle>
               )}
             />
           </div>
-          {studio && !readOnly && (
-            <AssetMenu
-              projectName={projectName}
-              asset={gallery}
-              imageUrl={imageUrl}
-              sheetStatus={sheetStatus}
-              generating={generating}
-              readOnly={readOnly}
-              busy={saving || writes.writing || unit.dirty}
-              onWritingChange={menuWriting}
-              onReload={() => refreshAfterWrite(projectName, t)}
-              onRestoreVersion={() => refreshAfterWrite(projectName, t)}
-              libraryPreview={product ? undefined : {
-                description: gallery.description, sheetPath: gallery.sheetPath,
-                voiceStyle: character?.voice_style, hasReferenceAudio: !!character?.reference_audio,
-                derivativeCount: gallery.derivativeCount,
-              }}
-            />
-          )}
-          {navigation}
+          <AssetMenu
+            projectName={projectName}
+            asset={gallery}
+            imageUrl={imageUrl}
+            generating={generating}
+            busy={saving || writes.writing || unit.dirty}
+            onWritingChange={setMenuBusy}
+            libraryPreview={product ? undefined : {
+              description: gallery.description, sheetPath: gallery.sheetPath,
+              voiceStyle: character?.voice_style, hasReferenceAudio: !!character?.reference_audio,
+              derivativeCount: gallery.derivativeCount,
+            }}
+          />
         </div>
-        {studio?.derivative && (
+        {studio.derivative && (
           <button type="button" className="focus-ring w-fit max-w-full truncate text-left text-xs text-muted-foreground hover:underline"
             onClick={() => studio.selectLook(null)}>
             {name}/{studio.derivative}
@@ -273,62 +249,54 @@ export function AssetDetailEditor({
                 className="absolute top-2 left-2"
               />
             </div>
-            {readOnly ? null : (
-              <div className="flex flex-col gap-1.5">
-                <GenerateButton
-                  onClick={generate}
-                  loading={generating}
-                  disabled={!describable || imageBusy || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
-                  label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
-                  className="h-auto min-h-8 w-full whitespace-normal"
-                />
-                {studio && sheetStatus?.keep_token && (
-                  <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
-                )}
-                {describable && sheet.skipped && !sheet.needsDescription && !generating && (
-                  <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>
-                )}
-                {describable ? null : (
-                  <p className="text-xs text-muted-foreground">{t("assets:sheet_description_required")}</p>
-                )}
-              </div>
-            )}
+            <div className="flex flex-col gap-1.5">
+              <GenerateButton
+                onClick={generate}
+                loading={generating}
+                disabled={!describable || imageBusy || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
+                label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
+                className="h-auto min-h-8 w-full whitespace-normal"
+              />
+              {sheetStatus?.keep_token && (
+                <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
+              )}
+              {describable && sheet.skipped && !sheet.needsDescription && !generating && (
+                <p className="text-xs text-muted-foreground">{sheetReason(sheet.skipped.reason)}</p>
+              )}
+              {describable ? null : (
+                <p className="text-xs text-muted-foreground">{t("assets:sheet_description_required")}</p>
+              )}
+            </div>
           </section>
 
-          {readOnly && originals.length === 0
-            ? null
-            : (character || product) && (
-                <EditorSection title={product ? t("dashboard:product_reference_images") : t("assets:original_section")}>
-                  <AssetOriginalsField
-                    projectName={projectName}
-                    name={name}
-                    assetType={product ? "product" : "character"}
-                    paths={originals}
-                    readOnly={readOnly}
-                    busy={assetType === "character" ? imageBusy : writingBusy}
-                  />
-                </EditorSection>
-              )}
+          {(character || product) && (
+            <EditorSection title={product ? t("dashboard:product_reference_images") : t("assets:original_section")}>
+              <AssetOriginalsField
+                projectName={projectName}
+                name={name}
+                assetType={product ? "product" : "character"}
+                paths={originals}
+                busy={assetType === "character" ? imageBusy : writingBusy}
+              />
+            </EditorSection>
+          )}
 
           <EditorSection
             title={t("assets:field.description")}
             htmlFor={descriptionId}
             action={
-              readOnly ? null : (
-                <PromptPreviewButton
-                  title={t("assets:prompt_preview_title", { name })}
-                  beforeOpen={unit.save}
-                  saveFirst={unit.dirty}
-                  disabled={saving}
-                  load={(signal) => API.previewAssetPrompt(projectName, assetType, name, value.description, { signal })}
-                />
-              )
+              <PromptPreviewButton
+                title={t("assets:prompt_preview_title", { name })}
+                beforeOpen={unit.save}
+                saveFirst={unit.dirty}
+                disabled={saving}
+                load={(signal) => API.previewAssetPrompt(projectName, assetType, name, value.description, { signal })}
+              />
             }
           >
             <Textarea
               id={descriptionId}
               value={value.description}
-              readOnly={readOnly}
               onChange={(e) => setField("description", e.target.value)}
               rows={3}
               placeholder={t(DESCRIPTION_PLACEHOLDER[assetType])}
@@ -341,7 +309,6 @@ export function AssetDetailEditor({
                 <Input
                   id={brandId}
                   value={value.brand}
-                  readOnly={readOnly}
                   onChange={(e) => setField("brand", e.target.value)}
                   placeholder={t("dashboard:product_brand_placeholder")}
                 />
@@ -350,7 +317,6 @@ export function AssetDetailEditor({
                 <Textarea
                   id={sellingPointsId}
                   value={value.sellingPoints}
-                  readOnly={readOnly}
                   onChange={(e) => setField("sellingPoints", e.target.value)}
                   rows={3}
                   placeholder={t("dashboard:product_selling_points_placeholder")}
@@ -368,35 +334,31 @@ export function AssetDetailEditor({
                 onVoiceStyleChange={(next) => setField("voiceStyle", next)}
                 referenceAudio={character.reference_audio}
                 voiceBinding={voiceBinding}
-                readOnly={readOnly}
                 busy={writingBusy}
               />
             </EditorSection>
           )}
 
-          {assetType !== "product" && !(readOnly && aliases.length === 0) && (
+          {assetType !== "product" && (
             <EditorSection title={t("assets:aliases_label")}>
               <AssetAliasesField
                 projectName={projectName}
                 name={name}
                 assetType={assetType}
                 aliases={aliases}
-                readOnly={readOnly}
                 busy={writingBusy}
               />
             </EditorSection>
           )}
 
-          {character && !(readOnly && Object.keys(character.derivatives ?? {}).length === 0) && (
+          {character && (
             <EditorSection title={t("assets:derivatives")}>
               <CharacterDerivativesField
                 studio={studio}
                 projectName={projectName}
                 characterName={name}
                 derivatives={character.derivatives ?? {}}
-                derivativeReferences={derivativeReferences}
                 ownerSheet={character.character_sheet}
-                readOnly={readOnly}
                 busy={writingBusy}
               />
             </EditorSection>
@@ -404,7 +366,7 @@ export function AssetDetailEditor({
         </div>
       </SheetBody>
 
-      {readOnly ? null : <UnsavedChangesBar unit={unit} className="mx-5 mb-4 shrink-0" />}
+      <UnsavedChangesBar unit={unit} className="mx-5 mb-4 shrink-0" />
 
       <AssetImageDialog
         src={viewingSheet ? imageUrl : null}

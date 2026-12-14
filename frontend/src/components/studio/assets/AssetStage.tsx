@@ -11,7 +11,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { hasActiveAssetName } from "@/components/canvas/lorebook/assetBusyGuard";
 import { markerOf, toGalleryAsset, type GalleryAssetSource } from "@/components/canvas/lorebook/gallery-model";
 import { GalleryStatusMarker } from "@/components/canvas/lorebook/GalleryStatusMarker";
-import { useAssetSheetStatus, useDerivativeReferencesByCharacter } from "@/components/canvas/lorebook/useAssetSheetStatus";
+import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
 import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
@@ -163,7 +163,6 @@ export function AssetStage() {
   }, [studio]);
   const project = useStudioProject();
   const rows = useAssetSheetStatus(location.project, !!project, "derivative_references");
-  const references = useDerivativeReferencesByCharacter(rows);
   const byId = new Map(rows.map((row) => [row.unit_id, row]));
   const [batch, setBatch] = useState(false);
   const confirmLeave = useConfirmLeave();
@@ -223,11 +222,10 @@ export function AssetStage() {
           <RetainedEditUnit identity={asset ? owner : ""} value={asset} message={t("editor_asset_removed")}>
             {(shown) => shown ? (
               <AssetDetailEditor key={`${type}/${owner}`} projectName={location.project} assetType={type} asset={shown}
-                name={owner} readOnly={false} onRenamed={(_, next) => select(next)}
+                name={owner} onRenamed={(_, next) => select(next)}
                 sheetStatus={byId.get(`${type}/${owner}`)}
                 generating={hasActiveAssetName(generating, owner)}
-                derivativeReferences={references.get(owner)}
-                studio={{ rows, derivative, allowNavigation, selectLook }} />
+                studio={{ byId, derivative, allowNavigation, selectLook }} />
             ) : <p className="p-5 pr-12 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
           </RetainedEditUnit>
         </aside>

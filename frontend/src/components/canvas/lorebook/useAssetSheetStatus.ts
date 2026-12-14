@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useActiveResourceIds } from "@/stores/tasks-store";
-import type { AssetSheetStatusRow, AssetSheetType } from "@/types";
+import type { AssetSheetStatusRow } from "@/types";
 
 export function useAssetSheetStatus(
   projectName: string,
@@ -52,47 +52,3 @@ export function useAssetSheetStatus(
 }
 
 const NO_ROWS: AssetSheetStatusRow[] = [];
-
-export function useDerivativeReferencesByCharacter(
-  rows: AssetSheetStatusRow[],
-): Map<string, Map<string, boolean | null>> {
-  return useMemo(() => {
-    const byCharacter = new Map<string, Map<string, boolean | null>>();
-    for (const row of rows) {
-      if (row.asset_type !== "character" || row.derivative === null || row.referenced === undefined) continue;
-      let inner = byCharacter.get(row.name);
-      if (!inner) {
-        inner = new Map<string, boolean | null>();
-        byCharacter.set(row.name, inner);
-      }
-      inner.set(row.derivative, row.referenced);
-    }
-    return byCharacter;
-  }, [rows]);
-}
-
-export function pendingSheetCounts(
-  rows: AssetSheetStatusRow[],
-  assetType: AssetSheetType,
-  isGenerating: (row: AssetSheetStatusRow) => boolean = () => false,
-): { generatable: number; missingDescription: number } {
-  const ofType = rows.filter((row) => row.asset_type === assetType);
-  const owners = new Map(ofType.filter((row) => row.derivative === null).map((row) => [row.name, row]));
-  const ownerUsable = (name: string) => {
-    const owner = owners.get(name);
-    if (!owner) return false;
-    if (owner.status === "current" || owner.status === "stale") return true;
-    return owner.status === "missing" && !owner.description_missing;
-  };
-  let generatable = 0;
-  let missingDescription = 0;
-  for (const row of ofType) {
-    if (row.status !== "missing" || isGenerating(row)) continue;
-    if (row.description_missing) {
-      missingDescription += 1;
-    } else if (row.derivative === null || ownerUsable(row.name)) {
-      generatable += 1;
-    }
-  }
-  return { generatable, missingDescription };
-}

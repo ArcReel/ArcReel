@@ -6,7 +6,7 @@ import { API } from "@/api";
 import { CredentialsSection } from "@/components/agent-settings/CredentialsSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
+import { PageFooter } from "@/components/shared/page-shell/PageBody";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
@@ -133,7 +133,7 @@ function RuntimeSettings() {
           </div>
         </CollapsibleContent>
       </Collapsible>
-      {(unit.dirty || unit.status === "saving") && <PageShellFooter><SaveBar unit={unit} /></PageShellFooter>}
+      {(unit.dirty || unit.status === "saving") && <PageFooter><SaveBar unit={unit} /></PageFooter>}
     </div>
   );
 }

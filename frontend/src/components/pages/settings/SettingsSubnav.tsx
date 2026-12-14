@@ -5,7 +5,7 @@ import { cn } from "cn";
 
 import { settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
-import { PageBody, type ContainerTier } from "@/components/shared/page-shell/PageShell";
+import { PageBody, type ContainerTier } from "@/components/shared/page-shell/PageBody";
 import { useSectionConfigIssues } from "@/stores/config-status-store";
 
 export interface SubnavItem {

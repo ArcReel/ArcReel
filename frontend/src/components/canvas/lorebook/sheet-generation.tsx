@@ -16,7 +16,7 @@ import { rejectIfAssetBusy } from "./assetBusyGuard";
 import { useTrackWrite } from "./useAssetWrites";
 
 export interface SheetSelection {
-  rows: AssetSheetStatusRow[];
+  byId: ReadonlyMap<string, AssetSheetStatusRow>;
   derivative?: string;
   allowNavigation: (to: string) => boolean;
   selectLook: (name: string | null, ifSelected?: string) => void;

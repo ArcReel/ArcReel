@@ -11,26 +11,7 @@ interface FooterSlot {
 
 const FooterSlotContext = createContext<FooterSlot | null>(null);
 
-interface PageShellProps {
-  header: ReactNode;
-  sidebar?: ReactNode;
-  tier: ContainerTier;
-  children: ReactNode;
-}
-
-export function PageShell({ header, sidebar, tier, children }: PageShellProps) {
-  return (
-    <div className="relative flex h-dvh flex-col overflow-hidden text-foreground">
-      {header}
-      <div className="flex min-h-0 flex-1">
-        {sidebar}
-        <PageBody tier={tier}>{children}</PageBody>
-      </div>
-    </div>
-  );
-}
-
-/** 页面主体：按容器档位排版正文，非全出血档在底部提供 PageShellFooter 的保存栏插槽。 */
+/** 页面主体：按容器档位排版正文，非全出血档在底部提供 PageFooter 的保存栏插槽。 */
 export function PageBody({ tier, children }: { tier: ContainerTier; children: ReactNode }) {
   const [footerElement, setFooterElement] = useState<HTMLDivElement | null>(null);
   const footerSlot = useMemo<FooterSlot | null>(
@@ -63,7 +44,7 @@ export function PageBody({ tier, children }: { tier: ContainerTier; children: Re
   );
 }
 
-export function PageShellFooter({ children, constrained = false }: { children: ReactNode; constrained?: boolean }) {
+export function PageFooter({ children, constrained = false }: { children: ReactNode; constrained?: boolean }) {
   const slot = useContext(FooterSlotContext);
   if (!slot) return children;
   if (!slot.element) return null;

@@ -21,7 +21,6 @@ interface AssetOriginalsFieldProps {
   name: string;
   assetType: OriginalsAssetType;
   paths: string[];
-  readOnly?: boolean;
   busy?: boolean;
 }
 
@@ -30,7 +29,6 @@ export function AssetOriginalsField({
   name,
   assetType,
   paths,
-  readOnly = false,
   busy = false,
 }: AssetOriginalsFieldProps) {
   const { t } = useTranslation(["assets", "dashboard"]);
@@ -116,7 +114,7 @@ export function AssetOriginalsField({
             </li>
           ))}
         </ul>
-      ) : readOnly ? null : (
+      ) : (
         <button
           type="button"
           onClick={openFilePicker}
@@ -127,7 +125,7 @@ export function AssetOriginalsField({
           {uploadLabel}
         </button>
       )}
-      {readOnly || urls.length === 0 ? null : (
+      {urls.length > 0 && (
         <div>
           <Button variant="outline" size="sm" onClick={openFilePicker} disabled={disabled}>
             {uploadIcon}
@@ -135,17 +133,15 @@ export function AssetOriginalsField({
           </Button>
         </div>
       )}
-      {readOnly ? null : (
-        <input
-          ref={inputRef}
-          type="file"
-          accept={IMAGE_ACCEPT}
-          multiple={multiple}
-          aria-label={uploadLabel}
-          onChange={(e) => void upload(e)}
-          className="hidden"
-        />
-      )}
+      <input
+        ref={inputRef}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        multiple={multiple}
+        aria-label={uploadLabel}
+        onChange={(e) => void upload(e)}
+        className="hidden"
+      />
       <AssetImageDialog
         src={viewing !== null ? (urls[viewing] ?? null) : null}
         title={viewing !== null ? altOf(viewing) : ""}

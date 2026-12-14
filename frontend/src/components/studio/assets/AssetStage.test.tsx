@@ -6,7 +6,8 @@ import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
-import { makeWorkspaceResponse } from "@/test/factories";
+import { makeTask, makeWorkspaceResponse } from "@/test/factories";
+import { seedTasks } from "@/test/task-state";
 import type { ProjectData } from "@/types";
 import { planStudioLayout } from "../layout/plan-layout";
 import { StudioContext } from "../studio-context";
@@ -27,7 +28,10 @@ function openStage() {
   const project: ProjectData = {
     title: "Demo", content_mode: "drama", style: "Anime", episodes: [], scenes: {}, props: {},
     characters: {
-      林夕: { description: "少女", derivatives: { 便装: { description: "白衣" }, 战甲: { description: "黑甲" } } },
+      林夕: {
+        description: "少女", character_sheet: "characters/林夕.png",
+        derivatives: { 便装: { description: "白衣", character_sheet: "characters/林夕/便装.png" }, 战甲: { description: "黑甲" } },
+      },
       苏白: { description: "剑客", derivatives: { 便装: { description: "布衣" } } },
     },
   };
@@ -39,9 +43,24 @@ function openStage() {
 }
 
 afterEach(() => {
+  seedTasks([]);
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
+});
+
+it("造型重生成核对影响期间角色被占用，停止提交", async () => {
+  const impact = createDeferred<Awaited<ReturnType<typeof API.getAssetRegenerationImpact>>>();
+  vi.spyOn(API, "getAssetRegenerationImpact").mockReturnValue(impact.promise);
+  const submit = vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("unexpected submit"));
+  openStage();
+  fireEvent.click(await screen.findByRole("button", { name: /重新生成 · 价格未知/ }));
+  await act(async () => {
+    seedTasks([makeTask({ project_name: "demo", task_type: "character", resource_id: "林夕", status: "running" })]);
+    impact.resolve({ stale: false, storyboards: 0, videos: 0, derivatives: 0 });
+  });
+  expect(useAppStore.getState().toast?.text).toBe("生成或编辑进行中，暂无法修改造型");
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it.each(["林夕/便装", "林夕/战甲", "苏白/便装"])("造型改名在刷新成功后只跟随仍选中的原造型，当前选中 %s", async (selection) => {

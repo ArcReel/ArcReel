@@ -7,10 +7,8 @@ import {
   History,
   ImageUp,
   Library,
-  Maximize2,
   MoreHorizontal,
   PenLine,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { API } from "@/api";
@@ -35,31 +33,21 @@ import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 import { VERSION_RESOURCE, type GalleryAsset } from "./gallery-model";
 import { MergeAssetDialog } from "./MergeAssetDialog";
 import { ProjectAssetDeleteDialog } from "./ProjectAssetDeleteDialog";
-import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
-import type { AssetSheetStatusRow } from "@/types";
 
 type DialogKey = "image-edit" | "versions" | "library" | "merge" | "delete" | "provider-assets" | "provider-upload";
 
 interface MenuProps {
   projectName: string;
   asset: GalleryAsset;
-  sheetStatus: AssetSheetStatusRow | undefined;
   imageUrl: string | null;
   generating: boolean;
-  busy?: boolean;
-  readOnly: boolean;
+  busy: boolean;
   libraryPreview?: LibraryImportPreview;
-  onView?: (name: string) => void;
-  onGenerate?: (name: string) => void;
-  onRestoreVersion?: () => Promise<unknown> | void;
-  onReload?: () => Promise<unknown> | void;
-  onWritingChange?: (name: string, writing: boolean) => void;
-  writingNames?: ReadonlySet<string>;
+  onWritingChange: (writing: boolean) => void;
 }
 
 export function AssetMenu({
-  projectName, asset, sheetStatus, generating, busy: externalBusy = false, readOnly, libraryPreview,
-  onView, onGenerate, onRestoreVersion, onReload, onWritingChange, writingNames, imageUrl,
+  projectName, asset, generating, busy: externalBusy, libraryPreview, onWritingChange, imageUrl,
 }: MenuProps) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const { type, name } = asset;
@@ -77,23 +65,11 @@ export function AssetMenu({
   const wholeAssetBusy = localBusy || generating || wholeAssetOccupied;
   const writing = uploading || importing || restoring || deleting;
   useEffect(() => {
-    if (!writing || !onWritingChange) return;
-    onWritingChange(name, true);
-    return () => onWritingChange(name, false);
-  }, [writing, name, onWritingChange]);
+    if (!writing) return;
+    onWritingChange(true);
+    return () => onWritingChange(false);
+  }, [writing, onWritingChange]);
   const mergeable = libraryPreview !== undefined && type !== "product";
-  const describable = asset.description.trim().length > 0;
-  const staleConfirm = useStaleRegenerateConfirm({
-    projectName,
-    assetType: type,
-    name,
-    status: sheetStatus,
-    hasSheet: Boolean(asset.sheetPath),
-    onGenerate: () => {
-      if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint")) onGenerate?.(name);
-    },
-  });
-
   const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -102,7 +78,7 @@ export function AssetMenu({
     setUploading(true);
     try {
       await API.uploadFile(projectName, type, file, name);
-      await onReload?.();
+      await refreshAfterWrite(projectName, t);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
@@ -132,44 +108,30 @@ export function AssetMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
           <DropdownMenuGroup>
-            {onView && <DropdownMenuItem disabled={!imageUrl} onClick={() => onView(name)}>
-              <Maximize2 aria-hidden />
-              {t("assets:gallery_menu_view")}
-            </DropdownMenuItem>}
-            {!readOnly && (
-              <>
-                {onGenerate && <DropdownMenuItem disabled={imageBusy || !describable} onClick={() => {
-                  if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint")) staleConfirm.request();
-                }}>
-                  <Sparkles aria-hidden />
-                  {asset.sheetPath ? t("dashboard:regenerate_design") : t("dashboard:generate_design")}
-                </DropdownMenuItem>}
-                <DropdownMenuItem disabled={imageBusy} onClick={() => {
-                  if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t)) uploadRef.current?.click();
-                }}>
-                  <ImageUp aria-hidden />
-                  {t("assets:upload_sheet")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!asset.sheetPath} onClick={() => setDialog("provider-upload")}>
-                  <CloudUpload aria-hidden />
-                  {t("assets:provider_asset_upload")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={imageBusy} onClick={() => openGuarded("provider-assets")}>
-                  <CloudDownload aria-hidden />
-                  {t("assets:provider_asset_select_from_library")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={imageBusy || !imageUrl} onClick={() => openGuarded("image-edit")}>
-                  <PenLine aria-hidden />
-                  {t("dashboard:image_edit_action")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setDialog("versions")}>
-                  <History aria-hidden />
-                  {t("assets:gallery_menu_versions")}
-                </DropdownMenuItem>
-              </>
-            )}
+            <DropdownMenuItem disabled={imageBusy} onClick={() => {
+              if (!localBusy && !generating && !rejectIfAssetBusy("image", type, projectName, name, t)) uploadRef.current?.click();
+            }}>
+              <ImageUp aria-hidden />
+              {t("assets:upload_sheet")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!asset.sheetPath} onClick={() => setDialog("provider-upload")}>
+              <CloudUpload aria-hidden />
+              {t("assets:provider_asset_upload")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={imageBusy} onClick={() => openGuarded("provider-assets")}>
+              <CloudDownload aria-hidden />
+              {t("assets:provider_asset_select_from_library")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={imageBusy || !imageUrl} onClick={() => openGuarded("image-edit")}>
+              <PenLine aria-hidden />
+              {t("dashboard:image_edit_action")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setDialog("versions")}>
+              <History aria-hidden />
+              {t("assets:gallery_menu_versions")}
+            </DropdownMenuItem>
           </DropdownMenuGroup>
-          {!readOnly && libraryPreview && (
+          {libraryPreview && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -184,101 +146,91 @@ export function AssetMenu({
               </DropdownMenuGroup>
             </>
           )}
-          {!readOnly && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" disabled={wholeAssetBusy} onClick={() => openGuarded("delete")}>
-                  <Trash2 aria-hidden />
-                  {t("assets:delete")}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </>
-          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem variant="destructive" disabled={wholeAssetBusy} onClick={() => openGuarded("delete")}>
+              <Trash2 aria-hidden />
+              {t("assets:delete")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {!readOnly && (
+      <input
+        ref={uploadRef}
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp"
+        aria-label={t("assets:upload_sheet")}
+        className="hidden"
+        onChange={(event) => void handleUpload(event)}
+      />
+      <ProviderAssetBrowserDialog
+        open={dialog === "provider-assets"}
+        onOpenChange={closeDialog}
+        projectName={projectName}
+        resourceType={VERSION_RESOURCE[type]}
+        resourceId={name}
+        checkBusy={() => rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint") || imageBusy}
+        onImportingChange={setImporting}
+        onImported={() => refreshAfterWrite(projectName, t)}
+      />
+      <ProviderAssetUploadDialog
+        open={dialog === "provider-upload"}
+        onOpenChange={closeDialog}
+        projectName={projectName}
+        resourceType={VERSION_RESOURCE[type]}
+        resourceId={name}
+      />
+      <ImageEditDialog
+        open={dialog === "image-edit"}
+        onOpenChange={closeDialog}
+        projectName={projectName}
+        resourceType={type}
+        resourceId={name}
+        hasImage={Boolean(imageUrl)}
+        busy={imageBusy}
+      />
+      <VersionTimeMachine
+        open={dialog === "versions"}
+        onOpenChange={closeDialog}
+        anchor={moreRef}
+        projectName={projectName}
+        resourceType={VERSION_RESOURCE[type]}
+        resourceId={name}
+        onRestore={() => refreshAfterWrite(projectName, t)}
+        busy={externalBusy || generating || imageOccupied || uploading || importing || deleting}
+        onRestoringChange={setRestoring}
+        checkBusy={() => isAssetBusy("image", type, projectName, name)}
+      />
+      <ProjectAssetDeleteDialog
+        open={dialog === "delete"}
+        onOpenChange={closeDialog}
+        projectName={projectName}
+        assetType={type}
+        name={name}
+        busy={externalBusy || generating || uploading || importing || restoring}
+        onDeletingChange={setDeleting}
+        onMergeInstead={mergeable ? () => openGuarded("merge") : undefined}
+      />
+      {libraryPreview && type !== "product" && (
         <>
-          <input
-            ref={uploadRef}
-            type="file"
-            accept=".png,.jpg,.jpeg,.webp"
-            aria-label={t("assets:upload_sheet")}
-            className="hidden"
-            onChange={(event) => void handleUpload(event)}
-          />
-          {staleConfirm.dialog}
-          <ProviderAssetBrowserDialog
-            open={dialog === "provider-assets"}
+          <AddToLibraryDialog
+            open={dialog === "library"}
             onOpenChange={closeDialog}
-            projectName={projectName}
-            resourceType={VERSION_RESOURCE[type]}
-            resourceId={name}
-            checkBusy={() => rejectIfAssetBusy("image", type, projectName, name, t, "assets:gallery_busy_hint") || imageBusy}
-            onImportingChange={setImporting}
-            onImported={() => refreshAfterWrite(projectName, t)}
-          />
-          <ProviderAssetUploadDialog
-            open={dialog === "provider-upload"}
-            onOpenChange={closeDialog}
-            projectName={projectName}
-            resourceType={VERSION_RESOURCE[type]}
-            resourceId={name}
-          />
-          <ImageEditDialog
-            open={dialog === "image-edit"}
-            onOpenChange={closeDialog}
-            projectName={projectName}
             resourceType={type}
             resourceId={name}
-            hasImage={Boolean(imageUrl)}
+            projectName={projectName}
+            preview={libraryPreview}
             busy={imageBusy}
           />
-          <VersionTimeMachine
-            open={dialog === "versions"}
-            onOpenChange={closeDialog}
-            anchor={moreRef}
-            projectName={projectName}
-            resourceType={VERSION_RESOURCE[type]}
-            resourceId={name}
-            onRestore={onRestoreVersion}
-            busy={externalBusy || generating || imageOccupied || uploading || importing || deleting}
-            onRestoringChange={setRestoring}
-            checkBusy={() => isAssetBusy("image", type, projectName, name)}
-          />
-          <ProjectAssetDeleteDialog
-            open={dialog === "delete"}
+          <MergeAssetDialog
+            open={dialog === "merge"}
             onOpenChange={closeDialog}
             projectName={projectName}
             assetType={type}
             name={name}
-            busy={externalBusy || generating || uploading || importing || restoring}
-            onDeletingChange={setDeleting}
-            onMergeInstead={mergeable ? () => openGuarded("merge") : undefined}
+            description={asset.description}
+            busy={localBusy || generating}
           />
-          {libraryPreview && type !== "product" && (
-            <>
-              <AddToLibraryDialog
-                open={dialog === "library"}
-                onOpenChange={closeDialog}
-                resourceType={type}
-                resourceId={name}
-                projectName={projectName}
-                preview={libraryPreview}
-                busy={imageBusy}
-              />
-              <MergeAssetDialog
-                open={dialog === "merge"}
-                onOpenChange={closeDialog}
-                projectName={projectName}
-                assetType={type}
-                name={name}
-                description={asset.description}
-                busy={localBusy || generating}
-                writingNames={writingNames}
-              />
-            </>
-          )}
         </>
       )}
     </>

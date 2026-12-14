@@ -25,7 +25,7 @@ const literalFixture = (className: string) => `export const cls = ${JSON.stringi
 const SOURCE_FILES = [
   "src/lint-fixture/Fixture.tsx",
   "src/components/ui/fixture.tsx",
-  "src/components/shared/page-shell/PageShell.tsx",
+  "src/components/shared/page-shell/PageBody.tsx",
   "src/actions/fixture.tsx",
   "src/hooks/useModelCapabilities.ts",
   "src/components/layout/ToastOverlay.tsx",
@@ -85,7 +85,7 @@ const LAYOUT_ENFORCED: Record<string, LayoutGuard[]> = {
     "toastPrimitiveRelative",
     "toastPrimitiveReexport",
   ],
-  "src/components/shared/page-shell/PageShell.tsx": except(
+  "src/components/shared/page-shell/PageBody.tsx": except(
     "breakpoint",
     "arbitraryMinBreakpoint",
     "arbitraryMaxBreakpoint",
@@ -282,7 +282,7 @@ describe("类名守卫", () => {
     const code = [
       `import { API } from "@/api";`,
       `import { useAppStore } from "@/stores/app-store";`,
-      `import { PageShell } from "@/components/shared/page-shell/PageShell";`,
+      `import { PageBody } from "@/components/shared/page-shell/PageBody";`,
       `import { Button } from "@/components/ui/button";`,
       `import { useTranslation } from "react-i18next";`,
       `import { Dialog } from "./dialog";`,
@@ -290,7 +290,7 @@ describe("类名守卫", () => {
       `import { DetailPane } from "../shared/master-detail/DetailPane";`,
       `import { useProjectsStore } from "./../../stores/projects-store";`,
       `import { useTasksStore } from "@/components/ui/../../stores/tasks-store";`,
-      `export const all = [API, useAppStore, PageShell, Button, useTranslation, Dialog, useConfigStore, DetailPane, useProjectsStore, useTasksStore];`,
+      `export const all = [API, useAppStore, PageBody, Button, useTranslation, Dialog, useConfigStore, DetailPane, useProjectsStore, useTasksStore];`,
       "",
     ].join("\n");
     const [result] = await eslint.lintText(code, { filePath: "src/components/ui/fixture.tsx" });

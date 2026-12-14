@@ -15,7 +15,6 @@ export const ENQUEUE_METHODS = [
   "editImage",
   "exportJianyingDraft",
   "exportStoryboards",
-  "generateCharacterDerivative",
   "generateCharacterVoiceSample",
   "planEpisodes",
   "writeScript",
@@ -71,9 +70,8 @@ const RESTRICT_DISCARDED_REFRESH = {
 };
 
 const VIEWPORT_BREAKPOINT_ALLOWLIST = [
-  "src/components/shared/page-shell/PageShell.tsx",
-  "src/components/shared/page-shell/PageHeader.tsx",
-  "src/components/shared/page-shell/PageSidebar.tsx",
+  "src/components/shared/page-shell/PageBody.tsx",
+  "src/components/pages/AssetLibraryHeader.tsx",
   // 全局设置是不嵌在其他外壳里的整页，导航按 1180 视口分界收成图标栏。
   "src/components/pages/SystemConfigPage.tsx",
 ];

@@ -33,7 +33,6 @@ export function useStaleRegenerateConfirm({
   derivativeName,
   status,
   hasSheet,
-  onGenerate,
 }: {
   projectName: string;
   assetType: AssetSheetType;
@@ -41,9 +40,7 @@ export function useStaleRegenerateConfirm({
   derivativeName?: string;
   status: AssetSheetStatusRow | undefined;
   hasSheet: boolean;
-  onGenerate: () => void;
 }): {
-  request: () => void;
   confirm: (options?: StaleConfirmOptions) => Promise<boolean>;
   dialog: ReactNode;
 } {
@@ -99,16 +96,6 @@ export function useStaleRegenerateConfirm({
     });
   };
 
-  const request = () => {
-    if (firstGeneration) {
-      onGenerate();
-      return;
-    }
-    void confirm().then((ok) => {
-      if (ok) onGenerate();
-    });
-  };
-
   let description: ReactNode = null;
   if (state.phase === "ready") {
     description = (
@@ -150,5 +137,5 @@ export function useStaleRegenerateConfirm({
     </AlertDialog>
   );
 
-  return { request, confirm, dialog };
+  return { confirm, dialog };
 }

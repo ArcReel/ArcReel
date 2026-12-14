@@ -30,7 +30,7 @@ import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { RecommendationNotice } from "./RecommendationNotice";
 import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
-import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
+import { PageFooter } from "@/components/shared/page-shell/PageBody";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
@@ -615,9 +615,9 @@ export function MediaModelSection() {
         </div>
       </ChannelCard>
 
-      <PageShellFooter>
+      <PageFooter>
         <SaveBar unit={unit} />
-      </PageShellFooter>
+      </PageFooter>
     </div>
   );
 }

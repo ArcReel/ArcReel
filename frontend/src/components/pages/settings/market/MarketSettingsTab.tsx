@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
+import { PageFooter } from "@/components/shared/page-shell/PageBody";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -197,9 +197,9 @@ function GithubProxySettings({ active }: { active: boolean }) {
             </p>
           </div>
           {active && (
-            <PageShellFooter constrained>
+            <PageFooter constrained>
               <SaveBar unit={unit} />
-            </PageShellFooter>
+            </PageFooter>
           )}
         </>
       )}
