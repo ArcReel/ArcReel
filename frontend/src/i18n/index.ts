@@ -53,6 +53,13 @@ function applyBrandPlaceholders(value: unknown): unknown {
   return value;
 }
 
+// 初始化也会触发 languageChanged，文档语言跟随实际加载的译文。
+i18n.on('languageChanged', (language) => {
+  if (typeof document === 'undefined') return;
+  const resolved = i18n.resolvedLanguage ?? language;
+  document.documentElement.lang = resolved === 'zh' ? 'zh-CN' : resolved;
+});
+
 export const i18nReady = i18n
   .use(
     resourcesToBackend(async (lang: string, ns: string) => {
