@@ -205,6 +205,15 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     finished = await service.meta_store.create("demo", "finished", title="已结束", model="model")
     dormant = await service.meta_store.create("demo", "dormant", title="重启前残留", model="model")
     await service.meta_store.update_status(dormant.id, "running")
+    approval, completed = asyncio.Event(), asyncio.Event()
+
+    def on_activity(_project: str, payload: dict) -> None:
+        if payload["session_id"] == waiting.id and payload["attention"] == "approval":
+            approval.set()
+        if payload["session_id"] == finished.id and payload["status"] == "completed":
+            completed.set()
+
+    service.session_manager.set_activity_listener(on_activity)
     for meta, content in ((waiting, "ask"), (running, "hold"), (finished, "done")):
         await service.send_or_create(meta.project_name, content, session_id=meta.id, episode_id=2)
 
@@ -220,8 +229,8 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
         }
 
     async with asyncio.timeout(5):
-        while await active() != expected or await service.session_manager.get_status(finished.id) != "completed":
-            await asyncio.sleep(0.02)
+        await asyncio.gather(approval.wait(), completed.wait())
+    assert await active() == expected
 
     await service.send_or_create("demo", "later", session_id=waiting.id, episode_id=3)
     assert {s.episode_id for s in await service.list_active_sessions(DEFAULT_USER_ID)} == {2}
