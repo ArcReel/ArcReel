@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { Loader2, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -59,7 +59,8 @@ export function ProviderSection() {
   const [autoVerifyCustomId, setAutoVerifyCustomId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [, navigate] = useLocation();
-  const params = new URLSearchParams(useSearch());
+  const search = useSearch();
+  const params = new URLSearchParams(search);
   const preset = params.get("provider");
   const custom = params.get("custom");
   const creating = custom === "new";
@@ -77,12 +78,20 @@ export function ProviderSection() {
   const selectFirst = useCallback(() => {
     if (first) navigate(first, { replace: true });
   }, [first, navigate]);
-  useEffect(() => {
+  // 列表首次显示前就补齐默认方案，避免延后的跳转覆盖用户刚选的分区或方案。
+  useLayoutEffect(() => {
     if (!loading && !active) selectFirst();
   }, [loading, active, selectFirst]);
 
+  const currentSearch = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    currentSearch.current = search;
+    return () => { currentSearch.current = null; };
+  }, [search]);
+
   const pushToast = useAppStore((s) => s.pushToast);
   const refreshAfterSave = useCallback(() => {
+    if (currentSearch.current === null) return;
     void refresh().then((result) => {
       if (result.status === "failed") pushToast(t("provider_saved_refresh_failed"), "warning");
     });
@@ -118,7 +127,7 @@ export function ProviderSection() {
       initialEndpoint={endpoint}
       comfyui={comfy}
       onSaved={(created) => {
-        if (created) {
+        if (created && currentSearch.current === search) {
           setAutoVerifyCustomId(created.id);
           setQuery("");
           navigate(providerSettingsPath({ custom: created.id }), { replace: true });
@@ -135,7 +144,7 @@ export function ProviderSection() {
       onAutoVerifyConsumed={() => setAutoVerifyCustomId(null)}
       onDeleted={() => {
         refreshAfterSave();
-        selectFirst();
+        if (currentSearch.current === search) selectFirst();
       }}
       onSaved={refreshAfterSave}
     />

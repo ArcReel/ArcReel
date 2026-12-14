@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -71,12 +72,12 @@ function makeVersionResponse(overrides?: Partial<GetSystemVersionResponse>): Get
   };
 }
 
-function renderPage(path = "/app/settings", searchPath?: string) {
+function renderPage(path = "/app/settings", searchPath?: string, onRender?: () => void) {
   const location = memoryLocation({ path, searchPath, record: true });
   render(
     <Router hook={location.hook}>
       <LeaveGuardProvider>
-        <SystemConfigPage />
+        {onRender ? <Profiler id="settings" onRender={onRender}><SystemConfigPage /></Profiler> : <SystemConfigPage />}
       </LeaveGuardProvider>
     </Router>,
   );
@@ -106,6 +107,18 @@ describe("SystemConfigPage", () => {
       supports_base_url: false,
     } as never);
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+  });
+
+  it("厂商列表刚出现时切到默认模型，默认选中的厂商不会把用户带回详情", async () => {
+    // 在列表首次提交时点击，稳定复现目录响应和用户导航落在同一帧的情况。
+    let clicked = false;
+    const { history } = renderPage("/app/settings", "section=providers", () => {
+      if (clicked || !screen.queryByRole("searchbox", { name: "搜索厂商或方案" })) return;
+      clicked = true;
+      screen.getByRole("link", { name: "默认模型" }).click();
+    });
+    await waitFor(() => expect(history).toEqual(["/app/settings?section=default-models"]));
+    await screen.findByRole("heading", { name: "默认模型", level: 2 });
   });
 
   it("切换设置分区前拦截未保存的修改，放弃修改后才切换", async () => {
