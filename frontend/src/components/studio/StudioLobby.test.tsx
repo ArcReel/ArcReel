@@ -66,21 +66,31 @@ it("区分项目列表加载、失败和空列表，重试后清除失败信息"
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("删除已写入但列表读取失败时隐藏失效卡片，重试只读取", async () => {
+it("删除已写入但列表超时时可以重试，迟到的旧卡片不会重新出现", async () => {
+  const stale = createDeferred<{ projects: ProjectSummary[] }>();
   vi.spyOn(API, "listProjects")
     .mockResolvedValueOnce({ projects: [summary("old", "旧稿")] })
-    .mockRejectedValueOnce(new Error("网络中断"))
+    .mockReturnValueOnce(stale.promise)
     .mockResolvedValue({ projects: [] });
   const remove = vi.spyOn(API, "deleteProject").mockResolvedValue({ success: true });
   const user = userEvent.setup();
   await openLobby();
   await user.click(screen.getByRole("button", { name: "「旧稿」的更多操作" }));
   await user.click(await screen.findByRole("menuitem", { name: "删除" }));
-  await user.click(await screen.findByRole("button", { name: "删除项目" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("网络中断");
+  const confirm = await screen.findByRole("button", { name: "删除项目" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => fireEvent.click(confirm));
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent("请求超时");
   expect(screen.queryByText("旧稿")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByText("还没有项目")).toBeVisible();
+  await act(async () => stale.resolve({ projects: [summary("old", "旧稿")] }));
+  expect(screen.queryByText("旧稿")).not.toBeInTheDocument();
   expect(remove).toHaveBeenCalledOnce();
 });
 
