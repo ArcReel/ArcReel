@@ -35,6 +35,7 @@ export interface CliEngineStatus {
   active_lease_count: number;
   update_command: string[] | null;
   manual_install_hint: string;
+  node_available?: boolean | null;
   active_job: CliJobStatus | null;
 }
 

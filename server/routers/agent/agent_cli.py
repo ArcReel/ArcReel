@@ -76,6 +76,7 @@ class CliEngineStatusResponse(BaseModel):
     active_lease_count: int = 0
     update_command: list[str] | None = None
     manual_install_hint: str = ""
+    node_available: bool | None = None
     active_job: CliJobResponse | None = None
 
 
@@ -126,6 +127,7 @@ def _status_to_response(item: CliEngineStatus, translate: Translator) -> CliEngi
         active_lease_count=item.active_lease_count,
         update_command=list(item.update_command) if item.update_command else None,
         manual_install_hint=item.manual_install_hint,
+        node_available=item.node_available,
         active_job=_job_to_response(item.active_job, translate) if item.active_job else None,
     )
 

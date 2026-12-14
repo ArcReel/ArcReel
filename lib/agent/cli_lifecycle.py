@@ -153,9 +153,9 @@ CLI_ENGINE_SPECS: dict[str, CliEngineSpec] = {
         binary_names=("pi",),
         env_path_var="ARCREEL_PI_CLI_PATH",
         setting_path_key="agent_cli_path_pi",
-        supports_managed_distribution=False,
-        npm_package="@mariozechner/pi-coding-agent",
-        manual_install_hint="npm install -g @mariozechner/pi-coding-agent",
+        supports_managed_distribution=True,
+        npm_package="@earendil-works/pi-coding-agent",
+        manual_install_hint="npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
         allow_package_manager_auto_update=False,
     ),
 }
@@ -837,6 +837,34 @@ def prune_unleased_managed_versions(
     return removed
 
 
+def _stage_pi_bundle(payload: Path, artifact: ManagedReleaseArtifact, target: Path, binary_name: str) -> Path:
+    # Pi reads its version, native modules and other assets relative to the executable.
+    if artifact.archive_type == "tar.gz":
+        with tarfile.open(payload, "r:gz") as archive:
+            if any(not (item.isfile() or item.isdir()) for item in archive):
+                raise CliLifecycleError("Unexpected link or special file in Pi release")
+            archive.extractall(target, filter="data")
+        target = target / "pi"
+    elif artifact.archive_type == "zip":
+        with zipfile.ZipFile(payload) as bundle:
+            bundle.extractall(target)
+    else:
+        raise CliLifecycleError("Expected a Pi release archive")
+
+    binary = target / binary_name
+    if not binary.is_file() or not (target / "package.json").is_file():
+        raise CliLifecycleError("Incomplete Pi release")
+    if os.name != "nt":
+        binary.chmod(0o755)
+    # Probe before publication, without the service's credentials or the user's Pi state.
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+    env["PI_CODING_AGENT_DIR"] = str(payload.parent / "probe")
+    result = subprocess.run([str(binary), "--version"], env=env, capture_output=True, timeout=15, check=False)
+    if result.returncode or result.stdout.strip() != artifact.version.encode():
+        raise CliLifecycleError("Pi release did not report the requested version")
+    return binary
+
+
 def _extract_archive_binary(archive_path: Path, archive_type: str, target_dir: Path, binary_name: str) -> Path:
     if archive_type == "tar.gz":
         with tarfile.open(archive_path, "r:gz") as tf:
@@ -921,9 +949,13 @@ def install_managed_artifact(
 
         version_stage = staging_dir / "version"
         version_stage.mkdir(parents=True, exist_ok=True)
-        staged_binary = _extract_archive_binary(download_file, artifact.archive_type, version_stage, binary_name)
-        if not is_windows:
-            os.chmod(staged_binary, 0o755)
+        if artifact.engine_kind == "pi":
+            staged_binary = _stage_pi_bundle(download_file, artifact, version_stage, binary_name)
+            version_stage = staged_binary.parent
+        else:
+            staged_binary = _extract_archive_binary(download_file, artifact.archive_type, version_stage, binary_name)
+            if not is_windows:
+                os.chmod(staged_binary, 0o755)
         binary_sha = _sha256_file(staged_binary).lower()
 
         with leases.transaction() if leases is not None else contextlib.nullcontext():
@@ -933,7 +965,14 @@ def install_managed_artifact(
                 final_version_dir = current[1].parent
             binary = final_version_dir / binary_name
             rebuilt_same_release = final_version_dir.exists() and (
-                not binary.is_file() or _sha256_file(binary) != binary_sha
+                not binary.is_file()
+                or _sha256_file(binary) != binary_sha
+                or (
+                    artifact.engine_kind == "pi"
+                    and (
+                        not current or current[2].sha256 != actual_sha or not (binary.parent / "package.json").is_file()
+                    )
+                )
             )
             if rebuilt_same_release:
                 final_version_dir = versions_dir / artifact.version / f"build-{secrets.token_hex(8)}"
