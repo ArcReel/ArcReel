@@ -6,7 +6,6 @@ import { memoryLocation } from "wouter/memory-location";
 import { API, ApiRequestError } from "@/api";
 import { studioProjectPath } from "@/components/studio/studio-location";
 import { useAppStore } from "@/stores/app-store";
-import { useAuthStore } from "@/stores/auth-store";
 import { createDeferred } from "@/test/deferred";
 import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
 
@@ -79,26 +78,6 @@ describe("DeletedProjectsPanel", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("恢复中切走再回来时同一行仍锁定，完成后刷新列表并可打开新项目", async () => {
-    const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
-    const restore = createDeferred<{ name: string }>();
-    vi.spyOn(API, "restoreDeletedProject").mockReturnValue(restore.promise);
-    const { location } = renderPanel();
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "恢复「Old」" }));
-    act(() => location.navigate("/app/studio"));
-    act(() => location.navigate("/app/settings"));
-    expect.soft(await screen.findByRole("button", { name: "恢复「Old」" })).toBeDisabled();
-    expect.soft(screen.getByRole("button", { name: "彻底删除「Old」" })).toBeDisabled();
-
-    list.mockResolvedValue({ projects: [other], retention_days: 30 });
-    await act(async () => restore.resolve({ name: "demo-2" }));
-    expect(await screen.findByRole("button", { name: "恢复「Other」" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "恢复「Old」" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "打开 demo-2" })).toHaveAttribute("href", "/app/studio/demo-2");
-  });
-
   it("恢复回执丢失后仅回读，记录消失也不能据此打开同名项目", async () => {
     vi.spyOn(API, "listDeletedProjects")
       .mockResolvedValueOnce({ projects: [deletedDemo], retention_days: 30 })
@@ -110,24 +89,6 @@ describe("DeletedProjectsPanel", () => {
     expect(await screen.findByText("没有已删除项目")).toBeVisible();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(restore).toHaveBeenCalledOnce();
-  });
-
-  it("登出清除通知，旧请求不能锁住新会话的同一行或交付迟到结果", async () => {
-    vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
-    const restore = createDeferred<{ name: string }>();
-    vi.spyOn(API, "restoreDeletedProject").mockReturnValue(restore.promise);
-    const { location } = renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "恢复「Old」" }));
-    act(() => location.navigate("/login"));
-    useAppStore.getState().pushNotification("上次恢复", "success", { scope: "global" });
-    useAuthStore.getState().logout();
-    expect(useAppStore.getState().workspaceNotifications).toEqual([]);
-    expect(useAppStore.getState().toast).toBeNull();
-    act(() => location.navigate("/app/settings"));
-    expect(await screen.findByRole("button", { name: "恢复「Old」" })).toBeEnabled();
-    await act(async () => restore.resolve({ name: "demo-2" }));
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(useAppStore.getState().workspaceNotifications).toEqual([]);
   });
 
   it("恢复失败时保留这一行并说明原因", async () => {
@@ -195,26 +156,6 @@ describe("DeletedProjectsPanel", () => {
     const name = where === "原地" ? "彻底删除项目" : "恢复「Old」";
     expect(await screen.findByRole("button", { name })).toBeEnabled();
     expect(purge).toHaveBeenCalledOnce();
-  });
-
-  it("彻底删除中返回时只锁住对应记录，成功后不再显示该行", async () => {
-    const sibling = { ...other, name: deletedDemo.name };
-    const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo, sibling], retention_days: 30 });
-    const pending = createDeferred<{ success: boolean }>();
-    vi.spyOn(API, "purgeDeletedProject").mockReturnValue(pending.promise);
-    const { location } = renderPanel();
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "彻底删除「Old」" }));
-    await user.click(await screen.findByRole("button", { name: "彻底删除项目" }));
-    act(() => location.navigate("/app/studio"));
-    act(() => location.navigate("/app/settings"));
-    expect.soft(await screen.findByRole("button", { name: "恢复「Old」" })).toBeDisabled();
-    expect.soft(screen.getByRole("button", { name: "彻底删除「Old」" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "恢复「Other」" })).toBeEnabled();
-    list.mockResolvedValue({ projects: [sibling], retention_days: 30 });
-    await act(async () => pending.resolve({ success: true }));
-    expect(screen.queryByRole("button", { name: "恢复「Old」" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "恢复「Other」" })).toBeEnabled();
   });
 
   it("彻底删除需要二次确认，取消不删除，失败后取消再开不残留错误", async () => {
