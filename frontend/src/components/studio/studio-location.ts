@@ -1,4 +1,5 @@
 import { ROUTE_APP_STUDIO } from "@/app-routes";
+import { MEMORY_FILE_PARAM } from "@/components/agent-memory/memory-files";
 import type { FocusTarget } from "@/types";
 
 /**
@@ -34,6 +35,7 @@ export interface StudioLocation {
   session: string | null;
   approvalId: string | null;
   settingsTab: string | null;
+  memoryFile?: string;
 }
 
 const PARAM = { shot: "shot", asset: "asset", timeline: "tl", clip: "clip", session: "session", approval: "approval", tab: "tab" } as const;
@@ -92,7 +94,9 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
     settingsTab: null,
   };
   if (parts[1] === "settings" && parts.length === 2) {
-    return { ...base, view: "settings", settingsTab: query.get(PARAM.tab) || null };
+    const settingsTab = query.get(PARAM.tab) || null;
+    const memoryFile = settingsTab === "memory" && query.get(MEMORY_FILE_PARAM);
+    return { ...base, view: "settings", settingsTab, ...(memoryFile && { memoryFile }) };
   }
   if (parts[1] === "episodes") {
     const episode = Number(parts[2]);
@@ -114,6 +118,7 @@ export function buildStudioPath(location: StudioLocation): string {
   if (location.view === "settings") {
     path = `${root}/settings`;
     if (location.settingsTab) query.set(PARAM.tab, location.settingsTab);
+    if (location.settingsTab === "memory" && location.memoryFile) query.set(MEMORY_FILE_PARAM, location.memoryFile);
   } else {
     if (location.episode !== null) path = `${root}/episodes/${location.episode}/${location.stage}`;
     const selection = location.selection;

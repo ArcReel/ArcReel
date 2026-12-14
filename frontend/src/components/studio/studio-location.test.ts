@@ -24,6 +24,7 @@ describe("新工作台地址", () => {
       "/app/studio/demo/episodes/1/assets?asset=character%3A%E6%9E%97%E5%A4%95",
       "/app/studio/demo/episodes/2/edit?tl=main&clip=c-9",
       "/app/studio/demo/settings?tab=style",
+      "/app/studio/demo/settings?tab=memory&file=past+scene.md&session=s-1",
     ]) {
       expect(buildStudioPath(at(href))).toBe(href);
     }
