@@ -76,6 +76,8 @@ export interface EditSession {
   status: "loading" | "empty" | "ready" | "error" | "missing";
   error: string | null;
   view: EditView | null;
+  /** 列表、读回与预览安排已刷新到同一修订。 */
+  settled: boolean;
   selection: EditSelection | null;
   select: (selection: EditSelection | null) => void;
   saving: boolean;
@@ -472,6 +474,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       status,
       error,
       view: current,
+      settled,
       selection,
       select,
       saving,
@@ -497,7 +500,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       typeSubtitle,
       saveSubtitle,
     }),
-    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
+    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }

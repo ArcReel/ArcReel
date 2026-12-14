@@ -26,7 +26,11 @@ function studioPath(url: URL): string {
   params.delete("view");
   params.delete("unit");
   const path = `${root}/episodes/${episode}`;
-  if (view === "edit" || params.has("tl")) return `${path}/edit`;
+  if (view === "edit" || params.has("tl")) {
+    // Studio 的普通片段选择也写入 tl 和 clip。旧链接没有时间点时仍要明确请求审片定位。
+    if (params.get("tl") && params.get("clip") && parseSeconds(params.get("t")) === null) params.set("preview", "clip");
+    return `${path}/edit`;
+  }
   if (unit) {
     params.set("shot", unit);
     params.set("preview", "video");

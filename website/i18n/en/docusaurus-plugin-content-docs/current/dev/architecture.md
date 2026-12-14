@@ -69,6 +69,8 @@ To locate visible items, send up to 200 IDs to `POST /api/v1/projects/{name}/ite
 
 Both `/` and `/app` open the lobby at `/app/studio`. The workbench uses `/app/studio/:project/episodes/:episode/:stage` with `script`, `assets`, `shots`, or `edit` as the stage. The compatibility layer in `utils/app-link.ts` maps old bookmarks and conversation links to the locations defined by `components/studio/studio-location.ts`. Review links measure `t` in seconds from the start of the timeline for `edit?tl=…&t=…` and from the start of the shot video for `shots?shot=…&preview=video&t=…`.
 
+When a legacy edit link specifies a timeline and clip, Studio keeps the exact time if `t` falls within the clip and otherwise seeks to its start. If the timeline or clip is missing, Studio still uses a valid `t`. Legacy clip links without a valid time gain `preview=clip` during conversion. In Studio, `tl` and `clip` alone only select the clip.
+
 The workspace reads pending items through `GET /api/v1/projects/{name}/pending-items`. Embedded agents, read-only review sessions, and external MCP clients get the same `pending_items` through `get_pending_items`. The server orders items by stage (Script, Assets, Storyboard, Edit). Each item includes the stage, reason, suggested action, and focus target. Shot numbers are for display only and are `null` for episode-level items such as a missing script. Suggestions never block saves.
 
 Both embedded and external MCP hosts read the project ledger with `get_project_content` and the formal script and its revision with `get_episode_script`. `patch_episode_script` commits changes atomically against that revision. Episode planning and timeline creation each check their own inputs.

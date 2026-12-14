@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AlertTriangle, Loader2, Pause, Play, Plus } from "lucide-react";
@@ -186,13 +186,24 @@ function ReadyStage({ view }: { view: EditView }) {
   const audio = useMemo(() => audioPlacements(view.media), [view.media]);
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
   const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl);
-  const { setPlayhead } = session;
+  const { setPlayhead, settled } = session;
   const { location, appLinkId } = useStudio();
-  const start = location.review?.time;
-  const { seek } = player;
+  const { review, selection } = location;
+  const clipId = selection?.kind === "clip" && selection.timeline_id === view.media.timeline_id ? selection.clip_id : null;
+  const { clips, seek } = player;
+  const handled = useRef<string | null>(null);
   useEffect(() => {
-    if (start != null) seek(Number(start));
-  }, [appLinkId, seek, start]);
+    // 同一次审片等待读回，只定位一次。开关会话或后台更新排程都不应拉回播放头。
+    const request = review ? JSON.stringify([review.target, review.time, appLinkId]) : null;
+    if (request === handled.current) return;
+    handled.current = null;
+    if (!review || !settled) return;
+    handled.current = request;
+    const time = review.time === null ? null : Number(review.time);
+    const clip = clipId ? clips.find((item) => item.clipId === clipId) : null;
+    if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start);
+    else if (time !== null) seek(time);
+  }, [appLinkId, clipId, clips, review, seek, settled]);
   const time = player.t;
   useEffect(() => setPlayhead(time), [setPlayhead, time]);
   useEffect(() => () => setPlayhead(0), [setPlayhead]);
