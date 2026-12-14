@@ -48,8 +48,8 @@ flowchart TB
 
 | 改动对象 | 入口 |
 | --- | --- |
-| 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/layout/StudioLayout.tsx` |
-| 设置页深链和返回目标 | 新工作台的项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/pages/project-settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本标签页记下的同一项目最近工作台位置。标签页存储写入失败时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。旧工作台的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`，项目文件与回收站组件在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
+| 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/studio/StudioWorkbench.tsx` |
+| 设置页深链和返回目标 | 项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/pages/project-settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本标签页记下的同一项目最近工作台位置。标签页存储写入失败时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。全局设置的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`，项目文件与回收站组件在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
 | 项目刷新和配置问题 | `frontend/src/stores/projects-store.ts` 负责合并刷新，写入操作后通过 `components/canvas/shared/refreshAfterWrite.ts` 触发刷新；`frontend/src/stores/config-status-store.ts` 按设置分区提供配置问题状态。 |
 | 工作台「分镜」阶段 | `components/studio/shots/`：`episode-shots.ts` 提供当前集的镜头读模型、修订号与浏览状态（筛选、全集网格、勾选），胶片条、检查器、全集网格和查看器共用；`shot-draft.ts` 按项目、集、镜号保存单镜草稿，同镜修订冲突时保留草稿，作者采用最新版后只提交仍有差异的字段。付费按钮与批量清单共用 `generation/estimate`，提交只经 `actions/generation.ts` 入队，估价与逐项回执文案在 `components/shared/generation/generation-text.ts`。 |
 
@@ -67,7 +67,7 @@ flowchart TB
 
 可见条目通过 `POST /api/v1/projects/{name}/item-locations` 批量定位。请求体 `{"item_ids":["E2S01","S01"]}` 最多含 200 个 ID。响应的 `items` 按请求顺序返回。仅 `found` 返回从 1 开始的 `position`，`deleted`、`ambiguous` 和 `unloaded` 的 `position` 均为 `null`。索引尚未加载时，已存在条目也可能返回 `unloaded` 且 `position` 为 `null`；该接口只查询现有索引，重复调用不会建立索引，客户端待项目事件快照就绪后重新查询仍可见的条目。
 
-展开态的分镜列表（`ShotList`）与视频单元列表（`UnitList`）在首行直接展示完整稳定条目 ID（如 `E1S01`、`E1U1`，超长 ID 在行内安全折行），状态徽标与时长同处元数据行，便于创作者在调整顺序后仍能准确向 Agent 指认目标条目；其中分镜列表保留分镜图缩略图但移除叠在缩略图上的位置角标，视频单元列表不显示缩略图并移除行首位置角标。两处列表共用 `frontend/src/utils/episode-item.ts` 的 `matchesEpisodeItemSearch` 执行搜索：输入先去首尾空白并转小写，纯数字查询按当前顺序位置精确匹配或匹配正文，非纯数字查询匹配稳定 ID 子串或正文。详情页头、折叠索引栏、剪辑时间线轨道及跨视图条目引用仍沿用当前位置展示规则。
+从 `/` 或 `/app` 进入 `/app/studio` 大厅。项目工作台使用 `/app/studio/:project/episodes/:episode/:stage`，阶段为 `script`、`assets`、`shots` 或 `edit`。旧书签和会话链接由 `utils/app-link.ts` 转换，共用 `components/studio/studio-location.ts` 的定位规则。审片链接中，`edit?tl=…&t=…` 按整条时间线的秒数定位，`shots?shot=…&preview=video&t=…` 按单镜视频的秒数定位。
 
 工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent、只读审查会话和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
 

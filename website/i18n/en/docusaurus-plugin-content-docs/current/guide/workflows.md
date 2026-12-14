@@ -8,6 +8,12 @@ sidebar_position: 2
 
 ArcReel supports multiple content sources and video generation methods. This page helps you choose the right path before starting a project and define the review criteria for each stage.
 
+ArcReel opens in the project lobby. You can skip the introduction and replay it later in **Settings → About**. Opening an existing project takes you back to the episode you last viewed on this device. Older bookmarks and review links in conversations still work, including timestamps on shots and timelines.
+
+To try one shot, create a blank narration project and choose storyboard-to-video mode. In the first episode, open the source text under **Script**, enter your text and save. Return to the script body to add the first shot manually or configure a text model and generate the script. Both paths work without an Agent.
+
+Under **Shots**, enter and save the storyboard image prompt. Choose an image model and generate the storyboard image. Under **Edit**, build a timeline from the script. With storyboard images alone you can export an image archive, a storyboard PDF and an animatic MP4 without a video model.
+
 ## 1. Two Dimensions to Choose Separately {#two-dimensions}
 
 Choose a **content mode** and a **generation route** when creating the project. The content mode determines the script structure. The route determines whether video starts from storyboard images or other references. Both choices are fixed after creation. Grids are an image-generation option within Storyboard to Video.
