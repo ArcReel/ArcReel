@@ -40,7 +40,7 @@ function VendorList({ vendors, label, active, needle }: {
         <Workflow className="size-5" />
       ) : (
         <span className="inline-flex size-5 items-center justify-center rounded-md bg-muted text-xs">
-          {Array.from(vendor.label)[0]}
+          {vendor.initial}
         </span>
       ),
     };

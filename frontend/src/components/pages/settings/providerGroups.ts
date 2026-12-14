@@ -1,5 +1,6 @@
 import { providerSettingsPath, settingsSectionPath } from "@/app-routes";
 import type { CustomProviderInfo, ProviderInfo } from "@/types";
+import { createProviderLabel } from "@/utils/providers/provider-models";
 
 interface Plan {
   id: string;
@@ -12,6 +13,7 @@ export interface Vendor {
   id: string;
   label: string;
   icon?: string;
+  initial?: string;
   plans: Plan[];
 }
 
@@ -44,15 +46,17 @@ export function providerGroups(
 
   const comfy: Vendor = { id: "comfyui", label: "ComfyUI", plans: [] };
   const connections: Vendor[] = [comfy];
+  const label = createProviderLabel([...providers, ...custom].map((provider) => provider.display_name));
   for (const provider of custom) {
+    const id = `custom-${provider.id}`;
     const plan = {
-      id: `custom-${provider.id}`,
-      label: provider.display_name,
+      id,
+      label: label(id, provider.display_name),
       href: providerSettingsPath({ custom: provider.id }),
       configured: true,
     };
     if (provider.discovery_format === "comfyui") comfy.plans.push(plan);
-    else connections.push({ id: plan.id, label: plan.label, plans: [plan] });
+    else connections.push({ id, label: plan.label, initial: Array.from(provider.display_name)[0], plans: [plan] });
   }
   comfy.plans.push({
     id: "comfyui-new",

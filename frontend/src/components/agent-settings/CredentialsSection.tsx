@@ -21,6 +21,7 @@ import type {
 } from "@/types/agent/agent-connection";
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { errMsg, voidCall } from "@/utils/async";
+import { createProviderLabel } from "@/utils/providers/provider-models";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
@@ -60,7 +61,11 @@ export function CredentialsSection() {
       API.listAgentConnections({ signal }), API.getAgentModelOptions({ signal }), API.getAgentSessionDefaults({ signal }),
     ]).then(([{ connections }, { provider_groups }, defaults]) => {
       if (!signal.aborted) {
-        setData({ direct: connections, groups: provider_groups, defaults });
+        const label = createProviderLabel(provider_groups.map((group) => group.provider_name));
+        const groups = provider_groups.map((group) => ({
+          ...group, provider_name: label(group.provider_id, group.provider_name),
+        }));
+        setData({ direct: connections, groups, defaults });
         setError("");
       }
     }, (err: unknown) => {

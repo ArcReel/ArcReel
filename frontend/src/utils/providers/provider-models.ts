@@ -12,6 +12,16 @@ import type {
 
 const CUSTOM_PREFIX = "custom-";
 
+// 在筛选前确定重名，编号前置，窄栏截断长名称时仍能辨认方案。
+export function createProviderLabel(names: string[]) {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return (id: string, name: string) => {
+    if ((counts.get(name) ?? 0) < 2) return name;
+    const identifier = id.startsWith(CUSTOM_PREFIX) ? id.slice(CUSTOM_PREFIX.length) : id;
+    return `#${identifier} ${name}`;
+  };
+}
 
 export async function getProviderModels(options: { signal?: AbortSignal } = {}): Promise<ProviderInfo[]> {
   const res = await API.getProviders(options);
