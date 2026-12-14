@@ -22,6 +22,7 @@ interface EndpointCatalogState {
   initialized: boolean;
   fetch: () => Promise<void>;
   refresh: () => Promise<void>;
+  refreshAfterWrite: (key: string) => Promise<boolean>;
 }
 
 function deriveMaps(endpoints: EndpointDescriptor[]): {
@@ -64,49 +65,52 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
   };
 }
 
-export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) => ({
-  endpoints: [],
-  endpointToMediaType: {},
-  endpointPaths: {},
-  endpointToImageCapabilities: {},
-  endpointToEndImageCapable: {},
-  endpointToImageUrlSupported: {},
-  endpointConstraints: {},
-  loading: false,
-  initialized: false,
+export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) => {
+  let inFlight: Promise<EndpointDescriptor[] | undefined> | null = null;
 
-  fetch: async () => {
-    if (get().initialized || get().loading) return;
-    await get().refresh();
-  },
-
-  refresh: async () => {
-    if (get().loading) return;
+  async function readCatalog() {
     set({ loading: true });
     try {
-      const res = await API.listEndpointCatalog();
-      const {
-        endpointToMediaType,
-        endpointPaths,
-        endpointToImageCapabilities,
-        endpointToEndImageCapable,
-        endpointToImageUrlSupported,
-        endpointConstraints,
-      } = deriveMaps(res.endpoints);
-      set({
-        endpoints: res.endpoints,
-        endpointToMediaType,
-        endpointPaths,
-        endpointToImageCapabilities,
-        endpointToEndImageCapable,
-        endpointToImageUrlSupported,
-        endpointConstraints,
-        loading: false,
-        initialized: true,
-      });
+      const { endpoints } = await API.listEndpointCatalog();
+      set({ endpoints, ...deriveMaps(endpoints), initialized: true });
+      return endpoints;
     } catch (err) {
       reportNonAbortError("endpoint-catalog:load", err);
+    } finally {
+      inFlight = null;
       set({ loading: false });
     }
-  },
-}));
+  }
+
+  const refresh = () => (inFlight ??= readCatalog());
+
+  return {
+    endpoints: [],
+    endpointToMediaType: {},
+    endpointPaths: {},
+    endpointToImageCapabilities: {},
+    endpointToEndImageCapable: {},
+    endpointToImageUrlSupported: {},
+    endpointConstraints: {},
+    loading: false,
+    initialized: false,
+
+    fetch: async () => {
+      if (!get().initialized) await refresh();
+    },
+
+    refresh: async () => {
+      await refresh();
+    },
+
+    refreshAfterWrite: async (key) => {
+      // 写入前开始的读取可能看不到新端点。同一轮等待期间的写入可共用下一次读取。
+      if (inFlight) await inFlight;
+      const endpoints = await refresh();
+      if (endpoints?.some((item) => item.key === key)) return true;
+      // 保留已有选项，重开模型选择时允许 fetch 再试。
+      set({ initialized: false });
+      return false;
+    },
+  };
+});
