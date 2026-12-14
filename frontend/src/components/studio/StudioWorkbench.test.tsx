@@ -154,7 +154,7 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
 });
 
-it("待处理项按阶段跳转并提供返回入口，收起的侧栏保留会话短标题", async () => {
+it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏保留会话短标题", async () => {
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
@@ -164,21 +164,23 @@ it("待处理项按阶段跳转并提供返回入口，收起的侧栏保留会�
   ] });
   const router = await openWorkbench("live/episodes/1/script");
   expect(screen.getByRole("button", { name: /修正夜景灯光/ })).toHaveTextContent("修正夜景");
-  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  fireEvent.click(screen.getByTestId("studio-next-step"));
+  const panel = await screen.findByRole("dialog", { name: "待处理清单" });
+  fireEvent.click(within(panel).getByRole("button", { name: /第 2 集/ }));
   expect(router.history.at(-1)).toMatch(/episodes\/2\/script$/);
   expect(screen.getByTestId("studio-return")).toHaveTextContent("返回原处");
   fireEvent.click(screen.getByRole("button", { name: "不再返回" }));
-  expect(screen.getByRole("button", { name: "下一步" })).toBeInTheDocument();
+  expect(screen.getByTestId("studio-next-step")).toBeInTheDocument();
 });
 
-it("下一步在当前位置时显示原因与操作，避免无反馈地跳回当前页", async () => {
+it("下一步菜单显示原因与操作，无待处理项时仍可打开查看", async () => {
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
     { stage: "script", target: { kind: "episode", episode_id: 1 }, reason: "empty_script", action: "add_shot", shot_number: null },
   ] });
   const router = await openWorkbench("live/episodes/1/script");
   const length = router.history.length;
-  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  fireEvent.click(screen.getByTestId("studio-next-step"));
   const panel = await screen.findByRole("dialog", { name: "待处理清单" });
   expect(panel).toHaveTextContent("本集还没有镜头");
   expect(panel).toHaveTextContent("添加镜头");

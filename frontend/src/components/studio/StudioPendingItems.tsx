@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { projectsApi } from "@/api/projects";
 import { StudioErrorBanner } from "./shared/StudioErrorBanner";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -131,37 +130,39 @@ export function StudioFailureCanvas({ scriptOnly = false }: { scriptOnly?: boole
 export function StudioNextStep() {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
-  const { location, openFocus } = useStudio();
+  const { location } = useStudio();
   const { items } = useContext(PendingContext);
   const ready = Array.isArray(items);
+  const pendingCount = ready ? items.length : 0;
   const next = ready ? items.find((item) => item.stage === location.stage) ?? items[0] : null;
-  const atNext = next?.stage === location.stage && next.target.kind === "episode" &&
-    next.target.episode_id === location.episode && !location.selection;
-  const count = ready ? t("studio_pending_count", { n: items.length }) : t("pending_title");
+  const countLabel = pendingCount > 0 ? t("studio_pending_count", { n: pendingCount }) : null;
+  const accessibleName = countLabel ? `${countLabel} · ${t("studio_next_step")}` : t("studio_next_step");
   return (
-    <div className="flex items-center rounded-full bg-primary/10 p-[3px] shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)]">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button variant="ghost" size="sm" className="rounded-full" />}
-          aria-label={count} data-testid="studio-pending">
-          <span className="sg-pending-label">{count}</span>
-          <span className="sg-pending-short">{ready ? items.length : "…"}</span>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
-          <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
-          <div className="relative min-h-0 space-y-2 overflow-y-auto">
-            <PendingList close={() => setOpen(false)} />
-          </div>
-          {next && <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t("studio_pending_cost")}</p>}
-        </PopoverContent>
-      </Popover>
-      <Button size="sm" className="rounded-full" data-testid="studio-next-step" disabled={!next}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        data-testid="studio-next-step"
+        aria-label={accessibleName}
         title={next ? t(`pending_${next.action}`) : undefined}
-        onClick={() => {
-          if (atNext) setOpen(true);
-          else if (next) openFocus(next.target, next.stage);
-        }}>
-        {t("studio_next_step")}<ArrowRight aria-hidden data-icon="inline-end" />
-      </Button>
-    </div>
+        className="sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full bg-primary/10 py-1 pr-1.5 pl-2 text-[0.86rem] font-semibold text-foreground shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)] transition-[background-color,transform] duration-150 outline-none hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-primary/18"
+      >
+        {countLabel && (
+          <span className="rounded-full bg-(--sg-warn-soft) px-2 py-0.5 text-xs font-semibold text-warn tabular-nums">
+            <span className="sg-pending-label">{countLabel}</span>
+            <span className="sg-pending-short">{pendingCount}</span>
+          </span>
+        )}
+        <span className={countLabel ? "" : "pl-1.5"}>{t("studio_next_step")}</span>
+        <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+          <ChevronDown className="size-3.5" />
+        </span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
+        <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
+        <div className="relative min-h-0 space-y-2 overflow-y-auto">
+          <PendingList close={() => setOpen(false)} />
+        </div>
+        {next && <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t("studio_pending_cost")}</p>}
+      </PopoverContent>
+    </Popover>
   );
 }
