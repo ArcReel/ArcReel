@@ -33,7 +33,7 @@ interface Sources {
   defaults: AgentSessionDefaultsResponse;
 }
 
-const engines = { claude_code: "Claude Code", codex: "Codex", pi: "Pi", acp: "Antigravity / ACP" };
+const engines: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", pi: "Pi", acp: "Antigravity / ACP" };
 const directKey = (id: number) => `direct:${id}`;
 const providerKey = (group: AgentProviderGroup) => `provider:${group.provider_id}`;
 
@@ -43,7 +43,7 @@ export function CredentialsSection() {
   const [data, setData] = useState<Sources | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
-  const [useProvider, setUseProvider] = useState(false);
+  const [providerChosen, setProviderChosen] = useState(false);
   const [dialog, setDialog] = useState<{ edit?: AgentConnection; initial: CreateAgentConnectionRequest } | null>(null);
   const [remove, setRemove] = useState<AgentConnection | null>(null);
   const [result, setResult] = useState<{ id: number; response: TestConnectionResponse } | null>(null);
@@ -57,7 +57,7 @@ export function CredentialsSection() {
     request.current = controller;
     const { signal } = controller;
     await Promise.all([
-        API.listAgentConnections({ signal }), API.getAgentModelOptions({ signal }), API.getAgentSessionDefaults({ signal }),
+      API.listAgentConnections({ signal }), API.getAgentModelOptions({ signal }), API.getAgentSessionDefaults({ signal }),
     ]).then(([{ connections }, { provider_groups }, defaults]) => {
       if (!signal.aborted) {
         setData({ direct: connections, groups: provider_groups, defaults });
@@ -78,7 +78,7 @@ export function CredentialsSection() {
   function select(key: string | null) {
     setSelection(key);
     setCreating(null);
-    setUseProvider(false);
+    setProviderChosen(false);
     setResult(null);
     setError("");
   }
@@ -126,7 +126,7 @@ export function CredentialsSection() {
   const group = groups.find((row) => providerKey(row) === selected);
   const compatible = groups.filter((item) => item.models.some((model) =>
     model.engine_options.some((route) => route.engine_kind === creating)));
-  const editingProvider = creating && useProvider ? compatible[0] : group;
+  const editingProvider = creating && providerChosen ? compatible[0] : group;
 
   async function save(patch: AgentSessionConfigPatch) {
     return run(async () => {
@@ -143,7 +143,7 @@ export function CredentialsSection() {
       <li key={key} aria-label={label} className="min-w-0">
         <button
           type="button" disabled={busy} aria-current={selected === key ? "true" : undefined}
-          onClick={() => confirmLeave(() => select(key), { scope: "agent-target" })}
+          onClick={() => { if (key !== selected) confirmLeave(() => select(key), { scope: "agent-target" }); }}
           className={cn("flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
             selected === key ? "bg-primary/12 text-primary" : "hover:bg-muted")}
         >
@@ -157,13 +157,13 @@ export function CredentialsSection() {
 
   return (
     <>
-      <ConfigIssueNotice issues={issues} />
+      {!creating && <ConfigIssueNotice issues={issues} />}
       <div className="grid min-w-0 gap-6 @3xl/page:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
         <aside className="flex min-w-0 flex-col gap-4">
-          <Button disabled={busy || !!creating} onClick={() => confirmLeave(() => {
+          {!creating && <Button disabled={busy} onClick={() => confirmLeave(() => {
             select(null);
             setCreating("claude_code");
-          }, { scope: "agent-target" })}><Plus aria-hidden />{t("add_credential")}</Button>
+          }, { scope: "agent-target" })}><Plus aria-hidden />{t("add_credential")}</Button>}
           <div>
             <h3 className="mb-1 text-sm font-medium text-muted-foreground">{t("agent_direct_group")}</h3>
             <ul className="flex flex-col gap-1">
@@ -188,22 +188,25 @@ export function CredentialsSection() {
               </div>
               <AgentChoice label={t("agent_engine_override_label")} value={creating}
                 items={Object.entries(engines).map(([value, label]) => ({ value, label }))}
-                onChange={(kind) => confirmLeave(() => { setCreating(kind); setUseProvider(false); }, { scope: "agent-target" })} />
+                onChange={(kind) => confirmLeave(() => { setCreating(kind); setProviderChosen(false); }, { scope: "agent-target" })} />
               <AgentCliSection key={creating} engineKind={creating} />
               <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">{t("agent_auth_mode_label")}</h3>
                 <div className="flex flex-wrap gap-2">
-                  {creating !== "pi" && <Button variant="outline" onClick={() => setDialog({ initial: { engine_kind: creating, auth_mode: "oauth" } })}>
+                  {creating !== "pi" && <Button variant="outline" onClick={() => confirmLeave(() => {
+                    setProviderChosen(false);
+                    setDialog({ initial: { engine_kind: creating, auth_mode: "oauth" } });
+                  }, { scope: "agent-target" })}>
                     <UserCheck aria-hidden />{t("agent_auth_mode_subscription")}
                   </Button>}
                   {creating === "acp" ? <Button variant="outline" onClick={() => setDialog({ initial: { engine_kind: "acp", auth_mode: "local_acp" } })}>
                     <Terminal aria-hidden />{t("agent_auth_mode_local_acp")}
-                  </Button> : <Button variant={useProvider ? "secondary" : "outline"} aria-pressed={useProvider} onClick={() => setUseProvider(true)}>
+                  </Button> : <Button variant={providerChosen ? "secondary" : "outline"} aria-pressed={providerChosen} onClick={() => setProviderChosen(true)}>
                     <Bot aria-hidden />{t("agent_provider_group")}
                   </Button>}
                 </div>
               </div>
-              {useProvider && !compatible.length && <div className="text-sm">
+              {providerChosen && !compatible.length && <div className="text-sm">
                 {t("agent_no_compatible")} <Link className="text-primary underline" href={settingsSectionPath("providers")}>{t("default_models_configure_providers")}</Link>
               </div>}
             </>
@@ -240,7 +243,6 @@ export function CredentialsSection() {
           )}
           {editingProvider && <ProviderTarget key={creating ?? providerKey(editingProvider)} groups={creating ? compatible : [editingProvider]}
             engine={creating} defaults={defaults} save={save} busy={busy} />}
-          {!creating && !connection && !group && <p className="text-sm text-muted-foreground">{t("agent_create_hint")}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <SessionDefaults data={data} busy={busy} save={save} />
         </div>
@@ -279,22 +281,23 @@ function ProviderTarget({ groups, engine, defaults, busy, save }: {
 }) {
   const { t } = useTranslation("dashboard");
   const [changed, setChanged] = useState(false);
-  const [provider, setProvider] = useState(defaults.provider_id);
-  const [modelId, setModelId] = useState(defaults.model);
-  const [routeId, setRouteId] = useState(`${defaults.engine_kind}:${defaults.wire_protocol}`);
+  const initial = groups.find((item) => item.provider_id === defaults.provider_id);
+  const [provider, setProvider] = useState(initial?.provider_id);
+  const [modelId, setModelId] = useState(initial ? defaults.model : null);
+  const [routeId, setRouteId] = useState(initial ? `${defaults.engine_kind}:${defaults.wire_protocol}` : "");
   const group = groups.find((item) => item.provider_id === provider) ?? groups[0];
   const models = group.models.filter((item) => !engine || item.engine_options.some((route) => route.engine_kind === engine));
   const model = models.find((item) => item.model_id === modelId) ?? models[0];
   const routes = model.engine_options.filter((item) => !engine || item.engine_kind === engine)
     .map((item) => ({ ...item, value: `${item.engine_kind}:${item.wire_protocol}`,
-      label: `${engines[item.engine_kind as keyof typeof engines] ?? item.engine_kind} · ${t(`agent_protocol_${item.wire_protocol}`)}` }));
+      label: `${engines[item.engine_kind] ?? item.engine_kind} · ${t(`agent_protocol_${item.wire_protocol}`)}` }));
   const route = routes.find((item) => item.value === routeId) ?? routes[0];
   const isDefault = group.provider_id === defaults.provider_id && model.model_id === defaults.model &&
     route.engine_kind === defaults.engine_kind && route.wire_protocol === defaults.wire_protocol;
   const apply = async () => {
     const saved = await save({
-    source_kind: "provider", provider_id: group.provider_id, model: model.model_id, engine_kind: route.engine_kind,
-    wire_protocol: route.wire_protocol, reasoning_effort: isDefault ? defaults.reasoning_effort : null,
+      source_kind: "provider", provider_id: group.provider_id, model: model.model_id, engine_kind: route.engine_kind,
+      wire_protocol: route.wire_protocol, reasoning_effort: isDefault ? defaults.reasoning_effort : null,
     });
     if (saved) setChanged(false);
     return saved;
@@ -323,9 +326,9 @@ function ProviderTarget({ groups, engine, defaults, busy, save }: {
       </div>
       {!engine && <AgentCliSection key={route.engine_kind} engineKind={route.engine_kind} />}
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={busy || (!engine && isDefault)} onClick={() => void apply()}>
-          {isDefault && !engine ? t("agent_is_default") : t("agent_set_default")}
-        </Button>
+        {isDefault && !engine
+          ? <span className="inline-flex items-center gap-1 text-sm font-medium text-primary"><Check aria-hidden className="size-4" />{t("agent_is_default")}</span>
+          : <Button disabled={busy} onClick={() => void apply()}>{t("agent_set_default")}</Button>}
         <p className="text-xs text-muted-foreground">{t("agent_defaults_hint")}</p>
       </div>
     </div>

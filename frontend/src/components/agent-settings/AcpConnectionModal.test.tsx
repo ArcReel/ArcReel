@@ -112,7 +112,7 @@ describe("ACP & Antigravity connection modal", () => {
     fireEvent.change(screen.getByTestId("acp-arg-input-0"), { target: { value: "--stdio" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
     fireEvent.change(screen.getByTestId("acp-arg-input-1"), { target: { value: "$(echo literal)" } });
-    fireEvent.change(screen.getByPlaceholderText("本地 ACP 智能体"), { target: { value: "My Local ACP" } });
+    fireEvent.change(screen.getByPlaceholderText("本地 ACP Agent"), { target: { value: "My Local ACP" } });
 
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));

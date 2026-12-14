@@ -133,9 +133,7 @@ function RuntimeSettings() {
           </div>
         </CollapsibleContent>
       </Collapsible>
-      <PageShellFooter>
-        <SaveBar unit={unit} />
-      </PageShellFooter>
+      {(unit.dirty || unit.status === "saving") && <PageShellFooter><SaveBar unit={unit} /></PageShellFooter>}
     </div>
   );
 }
