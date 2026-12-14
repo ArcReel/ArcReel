@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useStudioGlassScope } from "@/studio-glass";
+import { useAppStore } from "@/stores/app-store";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
@@ -23,6 +24,8 @@ type ListState = { projects: ProjectSummary[] } | { error: string } | null;
 
 /** 项目列表：首次加载显示加载态，之后的刷新（导入、改名、删除）静默替换，失败时保留原列表。 */
 function useStudioProjects() {
+  // 创建请求可能来自已卸载的大厅，由当前大厅回读最新列表。
+  const projectListRevision = useAppStore((s) => s.projectListRevision);
   const [state, setState] = useState<ListState>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -47,7 +50,7 @@ function useStudioProjects() {
   useEffect(() => {
     void load();
     return () => controllerRef.current?.abort();
-  }, [load]);
+  }, [load, projectListRevision]);
 
   const retry = useCallback(() => {
     setState(null);
@@ -193,7 +196,6 @@ export function StudioLobby() {
       {creating && (
         <NewProjectDialog
           onClose={() => setCreating(false)}
-          onCreated={reload}
           onImportBackup={projectImport.openPicker}
           importing={projectImport.importing}
         />
