@@ -325,17 +325,16 @@ function VersionStrip({
     >
       {versions.map((v) => {
         const active = v.version === shownVersion;
+        const versionLabel = v.is_current
+          ? t("assets:viewer_version_current", { version: v.version })
+          : t("assets:viewer_version", { version: v.version });
         return (
           <li key={v.version} className="shrink-0">
             <button
               type="button"
               disabled={disabled}
               aria-pressed={active}
-              aria-label={
-                v.is_current
-                  ? t("assets:viewer_version_current", { version: v.version })
-                  : t("assets:viewer_version", { version: v.version })
-              }
+              aria-label={`v${v.version} · ${versionLabel}`}
               onClick={() => onSelect(v.version)}
               className={cn(
                 "focus-ring relative flex w-24 flex-col overflow-hidden rounded-md border-2 bg-background transition-colors duration-fast disabled:cursor-not-allowed disabled:opacity-50",
