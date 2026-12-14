@@ -3,7 +3,7 @@ import { Crosshair, FileEdit, FileSearch, Loader2, ShieldAlert, Sparkles, Termin
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
-import { estimateTotalText, quotedCostText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, quotedCostText, shotSkipReasonText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GENERATION_ASSET_TYPES } from "@/types";
@@ -96,7 +96,10 @@ function GenerationScope({
       const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost: quotedCostText(item) });
       return [{ id: label(id), text }];
     }
-    return [{ id: label(id), text: skipReasonText(reason) }];
+    const text = request.action === "storyboard"
+      ? shotSkipReasonText(reason, request.action, request.storyboard_method === "grid")
+      : skipReasonText(reason);
+    return [{ id: label(id), text }];
   });
 
   return (

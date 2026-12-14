@@ -351,7 +351,7 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   if (!isRecord(value)) return false;
   const {
     scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, revision, force, asset_type: asset,
-    confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
+    storyboard_method: method, confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
   } = value;
   if (Object.keys(extra).length || (force !== undefined && typeof force !== "boolean")) return false;
   if (episode !== undefined && !isPositiveInteger(episode)) return false;
@@ -359,6 +359,10 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
     if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && id.trim())) return false;
   } else if (force) return false;
 
+  if (method !== undefined) {
+    if (action !== "storyboard" || (method !== "single" && method !== "grid")) return false;
+    if (method === "grid" && scope !== "batch") return false;
+  }
   if (duration !== undefined && (action !== "video" || !isPositiveInteger(duration))) return false;
   if (durations !== undefined) {
     if (action !== "video" || !isRecord(durations) || !Object.values(durations).every(isPositiveInteger)) return false;
