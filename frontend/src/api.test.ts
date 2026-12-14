@@ -57,6 +57,11 @@ describe("API", () => {
     useProjectsStore.setState({ currentScripts: {} });
   });
 
+  it("登录状态必须是布尔值，字符串不能被当成已开启登录", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockResponse({ jsonData: { enabled: "false" } })));
+    await expect(API.getAuthStatus()).rejects.toThrow(/auth\/status/);
+  });
+
   describe("request & error envelopes", () => {
     it("returns parsed JSON and applies default JSON header", async () => {
       const fetchMock = vi.fn().mockResolvedValue(mockResponse({ jsonData: { ok: true } }));

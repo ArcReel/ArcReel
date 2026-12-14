@@ -1,3 +1,4 @@
+import { parseAuthStatus, type AuthStatus } from "@/utils/auth";
 import type {
   AutoBackendsResponse,
   RecommendationChange,
@@ -123,8 +124,9 @@ export const systemApi = {
   },
 
   /** 是否启用登录（公开接口，无需令牌）。 */
-  async getAuthStatus(options: { signal?: AbortSignal } = {}): Promise<{ enabled: boolean }> {
-    return apiTransport.request("/auth/status", { signal: options.signal });
+  async getAuthStatus(options: { signal?: AbortSignal } = {}): Promise<AuthStatus> {
+    const payload: unknown = await apiTransport.request("/auth/status", { signal: options.signal });
+    return parseAuthStatus(payload);
   },
 
   async downloadDiagnostics(): Promise<{ blob: Blob; filename: string }> {
