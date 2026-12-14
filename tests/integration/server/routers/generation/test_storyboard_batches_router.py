@@ -24,6 +24,9 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
+from server.agent_runtime.authorization import SessionPermissions
+from server.agent_runtime.driver import ApprovalResolution
+from server.agent_toolset.toolset import tool_risk
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import storyboard_batches
 from server.routers.projects import edit_timelines
@@ -253,6 +256,42 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
     if "E1S06" in expected:
         queued = {task["resource_id"]: task for task in tasks}
         assert queued["E1S06"]["dependency_task_id"] == (queued["E1S05"]["task_id"] if linked else None)
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_grid_approval_excludes_groups_withheld_by_generate_grid(
+    board_client, board_projects, board_queue, explicit
+):
+    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True, image_prompt=None)])
+    ids = ["E1S01", "E1S02"]
+    args = {"script": "episode_1.json", **({"scene_ids": ids} if explicit else {})}
+    prompts = []
+
+    async def deny(request):
+        prompts.append(request.estimate_request)
+        return ApprovalResolution(decision="deny")
+
+    permissions = SessionPermissions(mode="approval-required", prompt=deny)
+    risk = tool_risk("generate_grid", args)
+    assert risk is not None
+    assert await permissions.authorize("session", "call", "generate_grid", args, risk)
+    [request] = prompts
+    quote = (await board_client.post(f"{BASE}/estimate", json=request)).json()
+    assert quote["targets"] == []
+    assert quote["calls"] == []
+    assert quote["estimated_cost"] is None
+    assert quote["unpriced_count"] == 0
+    assert {row["unit_id"]: row["reason"] for row in quote["skipped"]} == {
+        "E1S01": "generation_batch_admission_withheld",
+        "E1S02": "script_prompt_pending",
+    }
+    assert (await board_client.post(f"{BASE}/submit", json=request)).status_code == 422
+
+    _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True)])
+    retry = (await board_client.post(f"{BASE}/estimate", json=request)).json()
+    assert retry["calls"] == [{"unit_ids": ["E1S01"]}, {"unit_ids": ["E1S02"]}]
+    assert retry["estimated_cost"] == {"CNY": pytest.approx(0.4)}
+    assert (await board_queue.list_tasks(project_name=PROJECT))["total"] == 0
 
 
 async def test_grid_model_rejection_reports_previous_and_missing_storyboards(board_client, board_projects):

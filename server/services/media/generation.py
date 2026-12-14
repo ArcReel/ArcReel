@@ -51,7 +51,7 @@ from server.services.admission.storyboard_batch import (
 )
 from server.services.admission.video_quote import VideoQuoteOutcome, VideoQuoteSheet
 from server.services.assets.asset_sheets import AssetType
-from server.services.grid.grid_operations import submit_grid_plan
+from server.services.grid.grid_operations import GenerateGridRequest, submit_grid_plan
 from server.services.grid.grid_submission import (
     GridChunkAction,
     grid_submission_section,
@@ -116,6 +116,18 @@ class GenerationRequest(BaseModel):
         return self
 
 
+class GridApprovalEstimate(GenerationRequest):
+    """仅供审批卡估算。generate_grid 点名就重做，省略镜头时只补缺失。"""
+
+    approval_tool: Literal["generate_grid"]
+
+    @model_validator(mode="after")
+    def validate_grid_selection(self) -> Self:
+        if self.storyboard_method != "grid" or self.force != (self.unit_ids is not None):
+            raise ValueError("generate_grid requires a grid batch and redoes exactly the selected shots")
+        return self
+
+
 _SCRIPT_EPISODE = re.compile(r"episode_(\d+)\.json")
 
 
@@ -146,14 +158,18 @@ def generation_request_for_tool(name: str, arguments: dict[str, object]) -> Gene
         if match is None:
             return None
         episode_id = int(match.group(1))
-        if name == "generate_grid" and not arguments.get("list_only"):
-            return GenerationRequest(
+        if name == "generate_grid":
+            grid = GenerateGridRequest.model_validate(arguments)
+            if grid.list_only:
+                return None
+            return GridApprovalEstimate(
+                approval_tool="generate_grid",
                 scope="batch",
                 action="storyboard",
                 episode_id=episode_id,
                 storyboard_method="grid",
-                unit_ids=_ids(arguments.get("scene_ids")),
-                force=arguments.get("scene_ids") is not None,
+                unit_ids=grid.scene_ids,
+                force=grid.scene_ids is not None,
             )
         if name == "generate_storyboards":
             ids = _ids(arguments.get("segment_ids"))
@@ -215,6 +231,8 @@ async def _grids(
         loaded = await asyncio.to_thread(
             load_episode_storyboard_script, services.projects, scope.project_name, args.episode_id
         )
+        # 沿用 generate_grid 的整批规划。只有统一提交在规划时逐组校验模型通道。
+        whole_batch = preview and isinstance(args, GridApprovalEstimate)
         plan = await plan_grid_submission(
             project=loaded.project,
             project_path=loaded.project_path,
@@ -224,8 +242,8 @@ async def _grids(
             scene_ids=args.unit_ids,
             missing_only=not args.force,
             section=section,
-            partial=True,
-            capabilities=services.capabilities,
+            partial=not whole_batch,
+            capabilities=None if whole_batch else services.capabilities,
             active_grid_tasks=queue_active_grid_tasks(
                 services.queue, project_name=scope.project_name, script_file=loaded.script_file, user_id=caller.user_id
             ),
@@ -235,8 +253,9 @@ async def _grids(
         calls: list[ImageCall] = []
         groups = []
         skipped = [{"unit_id": row.unit_id, "reason": "reuse"} for row in plan.skipped]
+        refused = plan.refused
         for chunk in plan.chunks:
-            if chunk.action is GridChunkAction.GENERATE:
+            if chunk.action is GridChunkAction.GENERATE and not refused:
                 model = chunk.scenes[0].get("image_model")
                 lane: ImageLane = "i2i" if chunk.reference_count else "t2i"
                 calls.append((model, lane, chunk.layout.grid_aspect_ratio, chunk.reference_count))
@@ -244,7 +263,7 @@ async def _grids(
             elif chunk.action in (GridChunkAction.IN_FLIGHT, GridChunkAction.UNSPLIT) and chunk.grid:
                 reason = "generating" if chunk.action is GridChunkAction.IN_FLIGHT else "unsplit"
                 skipped.extend({"unit_id": key, "reason": reason, "grid_id": chunk.grid.id} for key in chunk.report_ids)
-        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in plan.blocked)
+        skipped.extend({"unit_id": row.scene_id, "reason": row.problem.code} for row in (*plan.blocked, *plan.withheld))
         return ToolOutcome(
             value={
                 **_selection(groups, plan.redo_ids),
