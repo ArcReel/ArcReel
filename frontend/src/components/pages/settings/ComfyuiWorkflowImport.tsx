@@ -6,6 +6,7 @@ import { API } from "@/api";
 import { endpointSettingsPath } from "@/app-routes";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
+import { useAuthStore } from "@/stores/auth-store";
 import { errMsg } from "@/utils/async";
 import { Input } from "@/components/ui/input";
 import { EndpointSelect } from "./EndpointSelect";
@@ -19,15 +20,18 @@ import { ComfyuiEndpointDetail } from "./endpoints/ComfyuiEndpointDetail";
 import type { ComfyuiImportDraft } from "./endpoints/comfyui-import";
 import { EndpointImport } from "./endpoints/EndpointImport";
 
-function notifyWorkflow(key: string, name: string, available: boolean, open: () => void) {
+function notifyWorkflow(key: string, name: string, available: boolean, open: () => void, sessionVersion: number) {
+  if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
   const { pushNotification, removeWorkspaceNotification } = useAppStore.getState();
   const retry = async () => {
+    if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
     removeWorkspaceNotification(id);
     const loaded = await useEndpointCatalogStore.getState().refreshAfterWrite(key);
-    notifyWorkflow(key, name, loaded, open);
+    notifyWorkflow(key, name, loaded, open, sessionVersion);
   };
   const message = available ? "dashboard:provider_workflow_loaded" : "dashboard:provider_workflow_load_failed";
   const id = pushNotification(i18n.t(message, { name, key }), available ? "success" : "warning", {
+    scope: "global",
     action: available
       ? { label: i18n.t("dashboard:market_open_endpoint"), onClick: open }
       : { label: i18n.t("common:retry"), onClick: () => void retry() },
@@ -37,6 +41,7 @@ function notifyWorkflow(key: string, name: string, available: boolean, open: () 
 export function ComfyuiWorkflowImport({ onImported }: { onImported: (workflow: CustomEndpointInfo) => void }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [pending, setPending] = useState<CustomEndpointInfo | null>(null);
+  const sessionVersion = useAuthStore((s) => s.sessionVersion);
   const refreshing = useEndpointCatalogStore((s) => s.loading);
   const [importing, setImporting] = useState(false);
   const [draft, setDraft] = useState<Omit<ComfyuiImportDraft, "token"> | null>(null);
@@ -55,13 +60,14 @@ export function ComfyuiWorkflowImport({ onImported }: { onImported: (workflow: C
     setPending(null);
   };
   const loadSavedWorkflow = async (record: CustomEndpointInfo) => {
+    if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
     const { key, display_name: name } = record;
     const read = useEndpointCatalogStore.getState().refreshAfterWrite(key);
     onLeave.current = () => {
-      void read.then((loaded) => notifyWorkflow(key, name, loaded, () => navigate(endpointSettingsPath(key))));
+      void read.then((loaded) => notifyWorkflow(key, name, loaded, () => navigate(endpointSettingsPath(key)), sessionVersion));
     };
     const available = await read;
-    if (!onLeave.current) return;
+    if (!onLeave.current || sessionVersion !== useAuthStore.getState().sessionVersion) return;
     close();
     if (!available) {
       setPending(record);
