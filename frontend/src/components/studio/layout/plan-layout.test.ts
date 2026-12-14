@@ -7,8 +7,8 @@ function plan(viewportWidth: number, patch: Partial<StudioLayoutInput> = {}) {
   return planStudioLayout({
     viewportWidth,
     rootFontSize: ROOT_FONT[viewportWidth] ?? 14,
-    inspector: true,
-    bin: false,
+    stage: "shots",
+    inspectorKind: "detail",
     wideStage: false,
     agentOpen: true,
     sidebarPreference: "auto",
@@ -17,10 +17,24 @@ function plan(viewportWidth: number, patch: Partial<StudioLayoutInput> = {}) {
   });
 }
 
-const EDIT = { bin: true } as const;
+const EDIT = { stage: "edit" } as const;
 const WIDE_SHOTS = { wideStage: true } as const;
 
 describe("planStudioLayout", () => {
+  it("各阶段有独立下限，脚本使用大纲宽度，偏好宽度按根字号缩放", () => {
+    for (const [stage, min] of Object.entries({ script: 440, assets: 420, shots: 400, edit: 400, settings: 660 })) {
+      expect(plan(1440, { stage: stage as StudioLayoutInput["stage"] }).stageMin).toBe(min);
+    }
+    expect(plan(1440, { stage: "script", inspectorKind: "outline" }).inspectorPx).toBe(290);
+    expect(plan(1180, { stage: "script", inspectorKind: "outline", inspectorWidth: 480 }).inspectorPx).toBe(260);
+    expect(plan(3840, { rootFontSize: 21, agentWidth: 620, inspectorWidth: 500 })).toMatchObject({agentPx: 780, inspectorPx: 720});
+  });
+
+  it("固定侧栏最后才让位，空间允许时回收前面的压缩", () => {
+    expect(plan(1440, { ...WIDE_SHOTS, sidebarPreference: "full" })).toMatchObject({ sidebar: "full", stageWant: 400 });
+    expect(plan(1280, { sidebarPreference: "full" }).steps).toEqual(["side-forced"]);
+  });
+
   it("宽屏全部保持参考宽度，宽度随根字号缩放", () => {
     expect(plan(1920)).toMatchObject({ sidebarPx: 257, agentPx: 407, inspectorPx: 364, steps: [], mode: "columns" });
     expect(plan(2560)).toMatchObject({ sidebarPx: 274, agentPx: 434, inspectorPx: 389, stageMin: 457, steps: [] });
@@ -40,45 +54,45 @@ describe("planStudioLayout", () => {
     // 1440 竖屏分镜：参考宽度下舞台 440，已够下限，不让位
     expect(plan(1440).steps).toEqual([]);
     // 1440 剪辑：素材库占列，舞台 212 → 收侧栏后 396 仍不够 → 压检查器到 416 为止
-    expect(plan(1440, EDIT)).toMatchObject({ steps: ["sidebar-rail", "inspector-min"], agent: "pref", bin: "full", stagePx: 416 });
-    // 1280 剪辑：四步依次生效，舞台 236 → 256 → 296 → 452
+    expect(plan(1440, EDIT)).toMatchObject({ steps: ["side", "inspector-min"], agent: "pref", bin: "full", stagePx: 416 });
+    // 1280 剪辑：素材库收窄后，Agent 恢复偏好宽度
     expect(plan(1280, EDIT)).toMatchObject({
-      steps: ["sidebar-rail", "inspector-min", "agent-min", "bin-narrow"],
+      steps: ["side", "inspector-min", "bin-narrow"],
       sidebar: "rail",
       inspector: "min",
-      agent: "min",
+      agent: "pref",
       bin: "narrow",
-      stagePx: 452,
+      stagePx: 412,
     });
     // 1280 竖屏分镜：收侧栏后 464 已够，不再压检查器与 Agent
-    expect(plan(1280)).toMatchObject({ steps: ["sidebar-rail"], inspector: "pref", agent: "pref", stagePx: 464 });
-    // 1180 竖屏分镜：继续压检查器、Agent，舞台 424，检查器仍占列
-    expect(plan(1180)).toMatchObject({ steps: ["sidebar-rail", "inspector-min", "agent-min"], inspector: "min", stagePx: 424 });
+    expect(plan(1280)).toMatchObject({ steps: ["side"], inspector: "pref", agent: "pref", stagePx: 464 });
+    // 1180 竖屏分镜：Agent 让位后恢复检查器，舞台 404，检查器仍占列
+    expect(plan(1180)).toMatchObject({ steps: ["side", "agent-min"], inspector: "pref", stagePx: 404 });
   });
 
   it("16:9 分镜以 560 驱动让位，但不为期望宽度把检查器收成抽屉", () => {
-    expect(plan(1440, WIDE_SHOTS)).toMatchObject({ steps: ["sidebar-rail"], stagePx: 624, stageWant: 560 });
+    expect(plan(1440, WIDE_SHOTS)).toMatchObject({ steps: ["side"], stagePx: 624, stageWant: 560 });
     const narrow = plan(1180, WIDE_SHOTS);
     expect(narrow.stagePx).toBeLessThan(560);
     expect(narrow.stagePx).toBeGreaterThanOrEqual(400);
     expect(narrow.inspector).toBe("min");
   });
 
-  it("手动收起不记作让位，只有恢复自动布局能展开时才允许展开", () => {
+  it("手动收起不记作让位，可以固定展开时允许展开", () => {
     const manual = { sidebarPreference: "rail" } as const;
     expect(plan(1440, manual)).toMatchObject({ sidebar: "rail", steps: [], canExpandSidebar: true });
-    expect(plan(1440, { ...manual, ...WIDE_SHOTS })).toMatchObject({ stageWant: 560, canExpandSidebar: false });
-    expect(plan(1440, { ...manual, ...EDIT })).toMatchObject({ steps: ["inspector-min"], canExpandSidebar: false });
-    expect(plan(1440, WIDE_SHOTS)).toMatchObject({ sidebar: "rail", canExpandSidebar: false });
+    expect(plan(1440, { ...manual, ...WIDE_SHOTS })).toMatchObject({ stageWant: 560, canExpandSidebar: true });
+    expect(plan(1440, { ...manual, ...EDIT })).toMatchObject({ steps: ["inspector-min"], canExpandSidebar: true });
+    expect(plan(1440, WIDE_SHOTS)).toMatchObject({ sidebar: "rail", canExpandSidebar: true });
   });
 
   it("1280 断点：只有视口小于 1280 且舞台仍低于下限时，检查器才改为推开式抽屉", () => {
-    // 1200 剪辑：四步让位后舞台 372 仍低于下限 → 检查器收成抽屉，舞台回到 700
+    // 1200 剪辑：四步让位后舞台 372 仍低于下限 → 检查器收成抽屉，回收后舞台 504
     const at1200 = plan(1200, EDIT);
-    expect(at1200.steps).toEqual(["sidebar-rail", "inspector-min", "agent-min", "bin-narrow", "inspector-drawer"]);
-    expect(at1200).toMatchObject({ inspector: "drawer", inspectorPx: 0, mode: "columns", stagePx: 700 });
-    // 1279 剪辑：四步让位后舞台 451 已够，检查器保持占列
-    expect(plan(1279, EDIT)).toMatchObject({ inspector: "min", stagePx: 451 });
+    expect(at1200.steps).toEqual(["side", "inspector-drawer"]);
+    expect(at1200).toMatchObject({ inspector: "drawer", inspectorPx: 0, mode: "columns", stagePx: 504 });
+    // 1279 剪辑：回收后舞台 411 已够，检查器保持占列
+    expect(plan(1279, EDIT)).toMatchObject({ inspector: "min", stagePx: 411 });
     // 同样不足的布局（放大根字号），1279 收抽屉，1280 起不再收抽屉
     expect(plan(1279, { ...EDIT, rootFontSize: 16 }).inspector).toBe("drawer");
     expect(plan(1280, { ...EDIT, rootFontSize: 16 }).inspector).toBe("min");
@@ -112,7 +126,7 @@ describe("planStudioLayout", () => {
   it("矩阵内每个视口、阶段与开合组合都保证舞台不低于下限", () => {
     const crushed: string[] = [];
     for (const viewportWidth of [1180, 1280, 1440, 1920, 2560]) {
-      for (const stage of [{}, EDIT, WIDE_SHOTS, { inspector: false }]) {
+      for (const stage of [{}, EDIT, WIDE_SHOTS, { inspectorKind: "none" as const }]) {
         for (const agentOpen of [true, false]) {
           for (const inspectorDrawerOpen of [true, false]) {
             const result = plan(viewportWidth, { ...stage, agentOpen, inspectorDrawerOpen });

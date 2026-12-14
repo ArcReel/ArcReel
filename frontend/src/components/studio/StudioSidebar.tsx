@@ -114,7 +114,7 @@ export function StudioSidebar() {
           title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           disabled={rail && !layout.canExpandSidebar}
           className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-          onClick={() => setPreference(rail ? "auto" : "rail")}
+          onClick={() => setPreference(rail ? "full" : "rail")}
         >
           {rail ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
         </Button>

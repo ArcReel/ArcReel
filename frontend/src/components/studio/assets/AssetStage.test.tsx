@@ -16,7 +16,7 @@ import { AssetStage } from "./AssetStage";
 
 function Stage() {
   const [location, go] = useState(() => parseStudioLocation("/app/studio/demo", "?asset=character:林夕/便装")!);
-  const layout = planStudioLayout({ viewportWidth: 1600, rootFontSize: 14, inspector: true, bin: false,
+  const layout = planStudioLayout({ viewportWidth: 1600, rootFontSize: 14, stage: "assets", inspectorKind: "detail",
     wideStage: false, agentOpen: false, sidebarPreference: "auto", inspectorDrawerOpen: false });
   return <StudioContext.Provider value={{ location, go, layout, openFocus: vi.fn(), openNotification: vi.fn(),
     canReturn: false, returnToOrigin: vi.fn(), dismissReturn: vi.fn(), openSession: vi.fn(), closeAgent: vi.fn() }}>

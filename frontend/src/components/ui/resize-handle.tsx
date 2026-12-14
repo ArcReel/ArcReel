@@ -15,7 +15,7 @@ export function ResizeHandle({ label, edge, width, min, max, onResize, className
   const initial = useRef<{ pointer: number; x: number; width: number } | null>(null);
   const change = (start: number, delta: number) =>
     onResize(Math.min(max, Math.max(min, Math.round(start + (edge === "right" ? delta : -delta)))));
-  function end(event: PointerEvent) {
+  function end(event: PointerEvent<HTMLDivElement>) {
     if (initial.current?.pointer !== event.pointerId) return;
     initial.current = null;
     delete event.currentTarget.dataset.dragging;

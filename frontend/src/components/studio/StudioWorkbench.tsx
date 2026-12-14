@@ -11,12 +11,13 @@ import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget, ProjectData } from "@/types";
 import type { StudioLayoutInput } from "./layout/plan-layout";
+import { ColumnResize } from "./layout/ColumnResize";
 import { useStudioLayout } from "./layout/useStudioLayout";
 import { morphAgentPanel } from "./agent/panel-morph";
 import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
 import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
-import { StudioAgentContext, StudioContext, STUDIO_STAGE_COLUMNS, type StudioContextValue } from "./studio-context";
+import { StudioAgentContext, StudioContext, type StudioContextValue } from "./studio-context";
 import { buildStudioPath, parseStudioLocation, resolveStudioFocus, type StudioLocation } from "./studio-location";
 import { useStudioChanges } from "./useStudioChanges";
 import { useBatchNotifications } from "./useBatchNotifications";
@@ -29,15 +30,13 @@ import { StudioWorkArea } from "./StudioStage";
 function stageColumns(
   location: StudioLocation,
   aspectRatio: ProjectData["aspect_ratio"],
-): Pick<StudioLayoutInput, "inspector" | "bin" | "wideStage"> {
-  if (location.view !== "workbench" || (location.episode === null && location.stage !== "assets")) {
-    return { inspector: false, bin: false, wideStage: false };
-  }
-  const columns = STUDIO_STAGE_COLUMNS[location.stage];
+): Pick<StudioLayoutInput, "stage" | "inspectorKind" | "wideStage"> {
+  const stage = location.view === "settings" ? "settings" : location.stage;
+  const visible = stage === "assets" ? location.selection?.kind === "asset" : stage !== "settings" && location.episode !== null;
   return {
-    inspector: columns.inspector === "always" || (location.stage === "assets" && location.selection?.kind === "asset"),
-    bin: columns.bin,
-    wideStage: location.stage === "shots" && aspectRatio === "16:9",
+    stage,
+    inspectorKind: !visible ? "none" : stage === "script" ? "outline" : "detail",
+    wideStage: stage === "shots" && aspectRatio === "16:9",
   };
 }
 
@@ -233,6 +232,7 @@ function StudioProject({
       >
         <StudioSidebar />
         {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
+        {layout.agentPx > 0 && <ColumnResize column="agent" />}
         <StudioWorkArea />
         {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
       </div>

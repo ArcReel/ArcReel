@@ -1,18 +1,6 @@
-/**
- * 新工作台列宽预算：先计算再绘制，任何一栏都不被挤坏。
- *
- * 参考宽度按根字号 14px 给出，实际宽度按 rootFontSize / 14 缩放；断点（1280、1180）按视口 CSS 像素判断。
- * 空间不足时严格按以下顺序让位，每步后重新计算舞台余宽，够了就停：
- *   1. sidebar-rail      侧栏收成图标栏
- *   2. inspector-min     检查器收窄到 320
- *   3. agent-min         Agent 收窄到 340
- *   4. bin-narrow        剪辑素材库进入窄态
- *   5. inspector-drawer  视口 < 1280 且舞台仍低于硬下限时，检查器改为推开式抽屉
- * 视口 < 1180 时检查器与 Agent 都改为抽屉（覆盖在舞台上），只保证可用。
- *
- * 16:9 项目的分镜舞台以 560 为期望宽度驱动前几步让位，但抽屉只由硬下限 400 触发：
- * 不为了更大的画面把检查器收成抽屉。
- */
+import type { StudioStage } from "../studio-location";
+
+const STAGE_MIN = { script: 440, assets: 420, shots: 400, edit: 400, settings: 660 } as const;
 
 export const STUDIO_COLUMN_WIDTHS = {
   gap: 8,
@@ -24,7 +12,10 @@ export const STUDIO_COLUMN_WIDTHS = {
   inspectorMin: 320,
   bin: 220,
   binNarrow: 64,
-  stageMin: 400,
+  outline: 290,
+  outlineMin: 260,
+  agentMax: 520,
+  inspectorMax: 480,
   stageWide: 560,
 } as const;
 
@@ -35,10 +26,11 @@ export const STUDIO_DRAWERS_BELOW = 1180;
 
 const BASE_FONT_SIZE = 14;
 
-export type StudioSidebarPreference = "auto" | "rail";
+export type StudioSidebarPreference = "auto" | "full" | "rail";
 
 export type StudioYieldStep =
-  | "sidebar-rail"
+  | "side"
+  | "side-forced"
   | "inspector-min"
   | "agent-min"
   | "bin-narrow"
@@ -47,17 +39,15 @@ export type StudioYieldStep =
 export interface StudioLayoutInput {
   viewportWidth: number;
   rootFontSize: number;
-  /** 当前阶段是否有检查器列（资产阶段只在选中资产时才有）。 */
-  inspector: boolean;
-  /** 当前阶段是否有素材库（剪辑阶段）。 */
-  bin: boolean;
+  stage: StudioStage | "settings";
+  inspectorKind: "none" | "outline" | "detail";
   /** 是否以 560 期望宽度驱动让位（16:9 项目的分镜阶段）。 */
   wideStage: boolean;
   agentOpen: boolean;
   sidebarPreference: StudioSidebarPreference;
   /** 检查器处于抽屉形态时，抽屉是否打开。 */
   inspectorDrawerOpen: boolean;
-  /** 用户拖宽后的偏好宽度（CSS 像素）；不低于收窄宽度。 */
+  /** 用户偏好按 14px 根字号记录，跨屏时与默认列宽一起缩放。 */
   agentWidth?: number | null;
   inspectorWidth?: number | null;
 }
@@ -69,6 +59,8 @@ export interface StudioLayoutPlan {
   mode: "columns" | "drawers";
   sidebar: "full" | "rail";
   sidebarPx: number;
+  scale: number;
+  inspectorMin: number;
   canExpandSidebar: boolean;
   agent: StudioColumnState;
   /** 占列宽度；抽屉形态为 0。 */
@@ -102,17 +94,22 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   // 预算按实际渲染的整数列宽和间距计算，避免分别取整后挤占舞台。
   const px = (value: number) => Math.round(value * scale);
   const gap = px(W.gap);
-  const agentPref = Math.max(Math.round(input.agentWidth ?? px(W.agent)), px(W.agentMin));
-  const inspectorPref = Math.max(Math.round(input.inspectorWidth ?? px(W.inspector)), px(W.inspectorMin));
-  const stageMin = px(W.stageMin);
+  const outline = input.inspectorKind === "outline";
+  const inspectorMin = outline ? W.outlineMin : W.inspectorMin;
+  const defaultInspector = outline ? W.outline : W.inspector;
+  const agentPref = px(Math.min(W.agentMax, Math.max(input.agentWidth ?? W.agent, W.agentMin)));
+  const inspectorPref = px(Math.min(W.inspectorMax, Math.max(input.inspectorWidth ?? defaultInspector, inspectorMin)));
+  const stageMin = px(STAGE_MIN[input.stage]);
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
-
-  const draft: Draft = {
-    sidebar: "full",
+  const pinned = input.sidebarPreference === "full";
+  const want = input.stage === "shots" && input.wideStage && !pinned ? px(W.stageWide) : stageMin;
+  const base: Draft = {
+    sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",
-    inspector: !input.inspector ? "off" : drawers ? "drawer" : "pref",
-    bin: input.bin ? "full" : "off",
+    inspector: input.inspectorKind === "none" ? "off" : drawers ? "drawer" : "pref",
+    bin: input.stage === "edit" && input.inspectorKind !== "none" ? "full" : "off",
   };
+  let draft = { ...base };
 
   const width = {
     sidebar: () => px(draft.sidebar === "rail" ? W.sidebarRail : W.sidebar),
@@ -121,7 +118,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
       draft.inspector === "pref"
         ? inspectorPref
         : draft.inspector === "min" || draft.inspector === "docked"
-          ? px(W.inspectorMin)
+          ? px(inspectorMin)
           : 0,
     bin: () => (draft.bin === "full" ? px(W.bin) : draft.bin === "narrow" ? px(W.binNarrow) : 0),
   };
@@ -130,34 +127,35 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     return input.viewportWidth - 2 * gap - columns.reduce((sum, w) => sum + w + gap, 0);
   };
 
-  const want = input.wideStage ? px(W.stageWide) : stageMin;
-  // 按各列让位前的宽度判断，手动收起后也能知道恢复自动布局是否会展开。
-  const canExpandSidebar = stage() >= want;
-  const taken: StudioYieldStep[] = [];
-  if (input.sidebarPreference === "rail") {
-    draft.sidebar = "rail";
-  } else if (!canExpandSidebar) {
-    draft.sidebar = "rail";
-    taken.push("sidebar-rail");
+  const yields: Record<StudioYieldStep, Partial<Draft>> = {
+    side: { sidebar: "rail" },
+    "inspector-min": { inspector: "min" },
+    "agent-min": { agent: "min" },
+    "bin-narrow": { bin: "narrow" },
+    "side-forced": { sidebar: "rail" },
+    "inspector-drawer": { inspector: "drawer" },
+  };
+  let taken: StudioYieldStep[] = [];
+  function take(id: StudioYieldStep, enabled: boolean) {
+    if (!enabled || stage() >= want) return;
+    Object.assign(draft, yields[id]);
+    taken.push(id);
   }
+  take("side", input.sidebarPreference === "auto");
+  take("inspector-min", base.inspector === "pref" && inspectorPref > px(inspectorMin));
+  take("agent-min", base.agent === "pref" && agentPref > px(W.agentMin));
+  take("bin-narrow", base.bin === "full");
+  take("side-forced", pinned);
+  take("inspector-drawer", base.inspector === "pref" &&
+    input.viewportWidth < STUDIO_INSPECTOR_DRAWER_BELOW && stage() < stageMin);
 
-  const steps: Array<{ id: StudioYieldStep; applies: () => boolean; apply: () => void; floor: number }> = [
-    { id: "inspector-min", applies: () => draft.inspector === "pref", apply: () => (draft.inspector = "min"), floor: want },
-    { id: "agent-min", applies: () => draft.agent === "pref", apply: () => (draft.agent = "min"), floor: want },
-    { id: "bin-narrow", applies: () => draft.bin === "full", apply: () => (draft.bin = "narrow"), floor: want },
-    {
-      id: "inspector-drawer",
-      applies: () =>
-        input.viewportWidth < STUDIO_INSPECTOR_DRAWER_BELOW && (draft.inspector === "pref" || draft.inspector === "min"),
-      apply: () => (draft.inspector = "drawer"),
-      floor: stageMin,
-    },
-  ];
-  for (const step of steps) {
-    if (stage() >= step.floor) continue;
-    if (!step.applies()) continue;
-    step.apply();
-    taken.push(step.id);
+  // 后一次让位可能已释放足够空间。按原顺序从头重放，避免恢复检查器宽度时覆盖抽屉状态。
+  for (let i = taken.length - 2; i >= 0; i--) {
+    const keep = draft;
+    const trial = taken.filter((_, j) => i !== j);
+    draft = Object.assign({ ...base }, ...trial.map((id) => yields[id]));
+    if (stage() >= want) taken = trial;
+    else draft = keep;
   }
 
   // 推开式抽屉打开：检查器按收窄宽度占列，把其他栏推到各自的收窄形态。
@@ -174,14 +172,17 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
     sidebarPx: width.sidebar(),
-    canExpandSidebar,
+    scale,
+    inspectorMin,
+    canExpandSidebar: draft.sidebar === "full" || (!pinned && !inspectorDocked &&
+      planStudioLayout({ ...input, sidebarPreference: "full" }).sidebar === "full"),
     agent: draft.agent,
     agentPx: width.agent(),
     inspector: draft.inspector === "docked" ? "drawer" : draft.inspector,
     inspectorPx: width.inspector(),
     inspectorDocked,
     agentDrawerPx: px(W.agentMin),
-    inspectorDrawerPx: px(W.inspectorMin),
+    inspectorDrawerPx: px(inspectorMin),
     bin: draft.bin,
     binPx: width.bin(),
     stagePx: stage(),

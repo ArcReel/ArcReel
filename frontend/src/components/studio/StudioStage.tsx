@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { ColumnResize } from "./layout/ColumnResize";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
 import { useStudio, useStudioProject } from "./studio-context";
@@ -30,7 +31,7 @@ import { EditStageBody, TimelinePicker } from "./edit/EditStage";
  *                                  资产详情与网格一起挂载；分镜草稿存在检查器之外，展开或收起 Agent 时保留。
  * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
- * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
+ * - data-studio-mount             剪辑舞台的预览与导出
  * - StudioProjectSettings          项目设置（导航岛与内容岛，自行排版）
  */
 interface StageMount {
@@ -93,7 +94,7 @@ export function StudioWorkArea() {
         <StudioProjectSettings key={location.project} />
       ) : (
         <StageScope>
-        <div style={innerVars} className="grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
+        <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
           {layout.binPx > 0 && mount.bin ? (
             <aside
               aria-label={t("studio_bin")}
@@ -104,6 +105,7 @@ export function StudioWorkArea() {
               {mount.bin()}
             </aside>
           ) : null}
+          {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
           {location.stage === "assets" ? mount.stage() : (
             <>
               <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">

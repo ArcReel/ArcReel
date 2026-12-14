@@ -39,14 +39,6 @@ export function useStudio(): StudioContextValue {
   return value;
 }
 
-/** 各阶段声明自己的列需求，列宽规划据此决定是否给检查器、素材库留列。 */
-export const STUDIO_STAGE_COLUMNS = {
-  script: { inspector: "always", bin: false },
-  assets: { inspector: "selection", bin: false },
-  shots: { inspector: "always", bin: false },
-  edit: { inspector: "always", bin: true },
-} as const satisfies Record<StudioLocation["stage"], { inspector: "always" | "selection"; bin: boolean }>;
-
 /** 当前项目的广度投影（`/workspace`）；未加载或属于其他项目时为 null。 */
 export function useStudioProject(): ProjectData | null {
   const { location } = useStudio();
