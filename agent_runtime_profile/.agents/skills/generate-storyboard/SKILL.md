@@ -21,17 +21,11 @@ description: 为镜头制作分镜图（单张或宫格联合图与切分落格�
 
 ## 宫格联合图与切分落格
 
-仅分镜图生视频的剧情与旁白项目可选宫格批量出图（广告项目不支持）。遵循两段式流程，绝不自动切分：
+剧情或旁白项目采用分镜图生视频时，构图和光线需要连贯的镜头适合放在同一张联合图中。切换场景或人物造型时，检查分组边界。
 
-1. 先调 `mcp__arcreel__get_model_capabilities`（`media_type="grid"`）核对单张格数上限与分组参考图数；可用 `mcp__arcreel__list_grids` 或 `mcp__arcreel__generate_grid`（`list_only=true`）预览分组规划。按章节切分点（`segment_break`）与镜头图像模型分开分组。
-2. 调用 `mcp__arcreel__generate_grid`（或 `mcp__arcreel__submit_generation` 传 `storyboard_method="grid"`）生成联合图；重绘单张已有联合图用 `mcp__arcreel__regenerate_grid`。此时仅写入 `grid` 版本，不覆写分镜图。
-3. 请作者审阅联合图并**明确同意切分后**，再调 `mcp__arcreel__split_grids` 切分落格为各镜分镜图（旧分镜图保留在版本历史中）。切分落格后进入下方「审核检查点：审图」。
-
-## 工作流程
-
-1. **核对缺口与能力** — 用 `mcp__arcreel__get_pending_items` 与 `mcp__arcreel__get_model_capabilities` 确认目标镜头、参考图上限及所需资产设定图是否齐备。
-2. **出图并审图** — 分镜图生视频项目按作者选择走单张出图或宫格两段式切分，完成后执行「审核检查点：审图」交作者确认。参考生视频项目跳过分镜图，直接进入视频生成。
-3. **预检并生成视频** — 生成视频前先用 `mcp__arcreel__preview_video_generation` 或 `mcp__arcreel__estimate_generation` 核对目标、跨档时长变化与估算费用，再调用 `mcp__arcreel__submit_video_generation`（或 `mcp__arcreel__submit_generation`）提交。
+- **预览新分组**。用 `mcp__arcreel__generate_grid`（`list_only=true`）查看实际分组，对照 `mcp__arcreel__get_model_capabilities`（`media_type="grid"`）检查格数与参考图数量。需要出图时用 `mcp__arcreel__generate_grid` 生成联合图。
+- **检查已有联合图**。用 `mcp__arcreel__list_grids` 查找对应镜头和切分状态。局部构图不合适时，用 `mcp__arcreel__regenerate_grid` 重画选中的联合图。
+- **切分落格**。请作者对照镜号检查画面顺序、跨格串图和主体裁切。作者明确同意切分后，用 `mcp__arcreel__split_grids` 将各格写入对应镜头。
 
 ## 审核检查点：审图
 
