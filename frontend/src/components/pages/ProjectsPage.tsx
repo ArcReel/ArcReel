@@ -17,6 +17,7 @@ import { ProjectCard } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
 import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
+import { subscribeProjectRestored } from "./settings/project-restored";
 import { useProjectImport } from "./lobby/useProjectImport";
 
 function useLobbyProjects() {
@@ -55,6 +56,7 @@ function useLobbyProjects() {
   }, [load]);
 
   const reload = useCallback(() => void load(true), [load]);
+  useEffect(() => subscribeProjectRestored(reload), [reload]);
   const reloadSettled = useCallback(() => load(true), [load]);
   return { projects, loading: projectsLoading, reload, reloadSettled, refreshEpoch };
 }
@@ -186,7 +188,7 @@ export function ProjectsPage() {
 
       {projectImport.element}
       {cardActions.element}
-      <DeletedProjectsDialog open={showDeleted} onClose={() => setShowDeleted(false)} onRestored={reloadSettled} />
+      <DeletedProjectsDialog open={showDeleted} onClose={() => setShowDeleted(false)} />
       {showCreateModal && <CreateProjectModal />}
     </PageShell>
   );
