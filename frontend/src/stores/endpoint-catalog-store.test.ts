@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import type { EndpointDescriptor } from "@/types";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
@@ -160,13 +161,43 @@ describe("endpoint-catalog-store", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("refresh re-fetches even after initialized", async () => {
-    const spy = vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
+  it("shares ordinary reads but waits for a catalog read started after each write", async () => {
+    const old = createDeferred<{ endpoints: EndpointDescriptor[] }>();
+    const first = createDeferred<{ endpoints: EndpointDescriptor[] }>();
+    const spy = vi.spyOn(API, "listEndpointCatalog")
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ endpoints: FIXTURE });
+    const { fetch, refresh, refreshAfterWrite } = useEndpointCatalogStore.getState();
 
-    await useEndpointCatalogStore.getState().fetch();
-    await useEndpointCatalogStore.getState().refresh();
-
+    const opening = Promise.all([fetch(), fetch(), refresh()]);
+    const saved = refreshAfterWrite("openai-chat");
+    expect(spy).toHaveBeenCalledTimes(1);
+    old.resolve({ endpoints: [] });
+    await opening;
     expect(spy).toHaveBeenCalledTimes(2);
+
+    const next = refreshAfterWrite("newapi-video");
+    first.resolve({ endpoints: [FIXTURE[0]] });
+    expect(await saved).toBe(true);
+    expect(useEndpointCatalogStore.getState().endpointToMediaType["openai-chat"]).toBe("text");
+    expect(await next).toBe(true);
+    expect(useEndpointCatalogStore.getState().endpointToMediaType["newapi-video"]).toBe("video");
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries on reopening the model picker if the post-write read failed", async () => {
+    vi.spyOn(API, "listEndpointCatalog")
+      .mockResolvedValueOnce({ endpoints: [FIXTURE[0]] })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ endpoints: FIXTURE });
+    const { fetch, refreshAfterWrite } = useEndpointCatalogStore.getState();
+
+    await fetch();
+    expect(await refreshAfterWrite("newapi-video")).toBe(false);
+    expect(useEndpointCatalogStore.getState().endpoints).toEqual([FIXTURE[0]]);
+    await fetch();
+    expect(useEndpointCatalogStore.getState().endpointToMediaType["newapi-video"]).toBe("video");
   });
 
   it("fetch keeps initialized=false on transient error so it can retry", async () => {

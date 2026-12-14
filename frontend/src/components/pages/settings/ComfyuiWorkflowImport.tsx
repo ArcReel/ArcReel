@@ -25,9 +25,9 @@ export function ComfyuiWorkflowImport({ onImported }: { onImported: (workflow: C
   const confirmLeave = useConfirmLeave();
   const close = () => setDraft(null);
   const loadSavedWorkflow = async (record: CustomEndpointInfo) => {
-    await useEndpointCatalogStore.getState().refresh();
+    const available = await useEndpointCatalogStore.getState().refreshAfterWrite(record.key);
     close();
-    if (!useEndpointCatalogStore.getState().endpoints.some((item) => item.key === record.key)) {
+    if (!available) {
       setPending(record);
       return;
     }
