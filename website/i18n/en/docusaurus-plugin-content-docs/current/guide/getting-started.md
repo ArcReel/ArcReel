@@ -135,7 +135,7 @@ In the lobby, click **New project**. Search existing projects by name. A project
 
 #### Novel {#source-novel}
 
-Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, split the full source into episodes. The first import attempts to generate story settings with the text model and may incur charges. The source stays saved if generation fails.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, split the full source into episodes. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. ArcReel does not automatically overwrite the story setting afterward. You can edit the story setting under **Project Settings → Basics**. Later episode planning and script writing use the edited version.
 
 #### Existing Screenplay {#source-screenplay}
 

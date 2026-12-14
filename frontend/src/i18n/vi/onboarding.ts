@@ -13,8 +13,6 @@ export default {
   'settings_agent_body': '[[brand]] Agent có thể đảm nhận mọi tác vụ sản xuất trong [[brand]]. Các mô hình văn bản được hỗ trợ đã bật ở mục Nhà cung cấp có thể dùng trực tiếp cho Agent; tại đây bạn quản lý CLI của Agent, kết nối trực tiếp OAuth hoặc ACP cục bộ và mặc định cho phiên mới.',
   'lobby_demo_title': 'Dự án minh hoạ',
   'lobby_demo_body': 'Nhấp vào thẻ để mở dự án minh hoạ và xem giao diện sản xuất.',
-  'workbench_overview_title': 'Tổng quan dự án',
-  'workbench_overview_body': 'Đây là tóm tắt, thể loại, chủ đề và thế giới quan được tự động trích xuất từ nguyên văn, có thể sửa trực tiếp. Bên dưới là tiến độ ảnh tài sản và chi phí; trạng thái từng tập xem ở thanh bên.',
   'workbench_agent_title': 'Agent',
   'workbench_agent_body': 'Bên phải là bảng Agent. Giao việc cho Agent trong cuộc hội thoại, Agent sẽ thực hiện và báo cáo tiến độ tại đây. Dùng công tắc "Agent" trên thanh trên cùng để thu gọn hoặc mở rộng bảng.',
   'workbench_lorebook_title': 'Nhân vật, bối cảnh và đạo cụ',

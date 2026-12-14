@@ -13,8 +13,6 @@ export default {
   'settings_agent_body': '[[brand]] Agent 能完成 [[brand]] 中的全部制作任务。供应商页已启用的受支持文本模型可直接供 Agent 选用；这里用于管理智能体 CLI、官方订阅 OAuth 或本地 ACP 直连，以及新会话默认模型。',
   'lobby_demo_title': '演示项目',
   'lobby_demo_body': '点击卡片打开演示项目，查看制作界面。',
-  'workbench_overview_title': '项目概览',
-  'workbench_overview_body': '这里是从原文自动提炼的梗概、类型、主题和世界观，可以直接修改。下方显示资产图的完成情况和费用，每一集的状态在侧栏查看。',
   'workbench_agent_title': 'Agent',
   'workbench_agent_body': '右侧是 Agent 面板。在对话中把任务交给 Agent，它会执行任务并在这里汇报进度。面板可以用顶栏的「Agent」开关收起或展开。',
   'workbench_lorebook_title': '角色、场景与道具',

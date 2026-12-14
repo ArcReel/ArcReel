@@ -46,6 +46,14 @@ interface StudioShellState {
   consumePendingScroll: (key: string) => { top: number; left: number } | null;
 }
 
+const LAST_WORKBENCH_KEY = "arcreel:studio:lastWorkbench:";
+
+/** 项目设置「返回工作台」的目标按项目存在本标签页，刷新设置页后仍能回到原镜、原片段。 */
+function readLastWorkbench(project: string | null): string | null {
+  if (project === null || typeof sessionStorage === "undefined") return null;
+  return sessionStorage.getItem(LAST_WORKBENCH_KEY + project);
+}
+
 function readPreference(): StudioSidebarPreference {
   const value = safeLocalStorageGet(SIDEBAR_KEY);
   return value === "rail" ? "rail" : "auto";
@@ -110,14 +118,18 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   },
   setInspectorDrawerOpen: (open) => set({ inspectorDrawerOpen: open }),
   setViewState: (key, value) => set((state) => ({ viewState: { ...state.viewState, [key]: value } })),
-  setLastWorkbenchHref: (href) => set({ lastWorkbenchHref: href }),
+  setLastWorkbenchHref: (href) => {
+    const project = get().project;
+    if (project !== null) sessionStorage.setItem(LAST_WORKBENCH_KEY + project, href);
+    set({ lastWorkbenchHref: href });
+  },
   enterProject: (project) => {
     if (get().project === project) return;
     set({
       project,
       viewState: {},
       returnStack: [],
-      lastWorkbenchHref: null,
+      lastWorkbenchHref: readLastWorkbench(project),
       pendingShotHref: null,
       pendingScroll: {},
       inspectorDrawerOpen: false,

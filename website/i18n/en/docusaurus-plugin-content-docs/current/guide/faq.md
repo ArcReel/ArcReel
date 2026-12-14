@@ -256,13 +256,20 @@ There is no fixed “price per minute” that applies to every project. Evaluate
 
 ### Can I recover content I deleted by mistake? {#recover-deleted-content}
 
-Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Project Settings → Project files**, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
+Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Project Settings → Files & backup**, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
 
 Deleting a whole project moves it to **Deleted projects** in Settings → General. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
 
 ### What is the difference between a project ZIP and a full-instance backup? {#project-zip-vs-full-backup}
 
-A project ZIP imports or migrates a single project and can include only the current version or the complete version history. It does not include global provider settings, login configuration, task and cost records, Agent sessions, or Agent memory. Available provider asset links of the images go along with the project ZIP; see [Project ZIPs and Provider Asset Links](./asset-storage.md#asset-library-in-project-zip) for how they are used after import.
+A project ZIP imports or migrates a single project. Create one with **Export backup** under **Project Settings → Files & backup**. To import it, create a project in the lobby and choose to import from a backup; you get a separate new project and the original project is not changed. There are two export scopes:
+
+- **Current Version Only**: generated media keeps only the versions currently in use, while edit revisions are kept in full. The file is smaller.
+- **All Data**: includes every version of generated media and all edit revisions.
+
+Neither scope includes delivered files such as final cuts or Jianying drafts. After import you can export them again in the Edit stage from the media and edits; to keep the original files, download them separately in the Edit stage.
+
+A project ZIP does not include global provider settings, login configuration, task and cost records, Agent sessions, or Agent memory. Available provider asset links of the images go along with the project ZIP; see [Project ZIPs and Provider Asset Links](./asset-storage.md#asset-library-in-project-zip) for how they are used after import.
 
 A current-version-only ZIP keeps the selected upload record and snapshot for a manually uploaded storyboard image. After import, changes to the storyboard prompt or project style leave the uploaded image current. For an AI-generated storyboard image, the ZIP includes only the current image file.
 

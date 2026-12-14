@@ -1,0 +1,313 @@
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { API } from "@/api";
+import { PartialSaveError, useEditUnit, type EditUnit } from "@/components/shared/edit-unit/useEditUnit";
+import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
+import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
+import { countModelOverrides } from "@/components/shared/model-config/model-overrides";
+import { ModelConfigSection, type ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
+import { narrationDeliveryProblem } from "@/components/shared/model-config/narration-delivery";
+import { isValidSpeechRate } from "@/components/shared/model-config/speech-rate";
+import { useDisplayNames } from "@/hooks/useDisplayNames";
+import { useModelCandidates } from "@/hooks/useModelCandidates";
+import { useAppStore } from "@/stores/app-store";
+import type { CustomProviderInfo, NarrationDefaultsResponse, ProjectData, ProviderInfo } from "@/types";
+import { errMsg, fallbackOnNonAbort } from "@/utils/async";
+import { normalizeRoute } from "@/utils/generation-mode";
+import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
+import { getCustomProviderModels, getProviderModels } from "@/utils/providers/provider-models";
+
+import { BasicsTab } from "./BasicsTab";
+import {
+  buildProjectPatch,
+  deriveForm,
+  formEqual,
+  keepSavedStylePreview,
+  pendingStyleUpload,
+  storedImageQuality,
+  storyEdit,
+  storySetting,
+  styleImageUrl,
+  tabDirty,
+  type FormTab,
+  type GlobalModelDefaults,
+  type ProjectFacts,
+  type ProjectSettingsForm,
+} from "./project-settings-form";
+import { TabHeader } from "./SettingsBlock";
+import { StyleTab } from "./StyleTab";
+import { VoiceTab } from "./VoiceTab";
+
+/** 项目设置表单需要的实例级配置：全局默认模型、可选供应商与配音默认值。与具体项目无关。 */
+export interface ProjectSettingsContext {
+  globals: GlobalModelDefaults;
+  globalGenerateAudio: boolean;
+  options: {
+    videoBackends: string[];
+    imageBackends: string[];
+    textBackends: string[];
+    audioBackends: string[];
+    providerNames?: Record<string, string>;
+    modelNames?: Record<string, string>;
+  };
+  providers: ProviderInfo[];
+  customProviders: CustomProviderInfo[];
+  narrationDefaults: NarrationDefaultsResponse | null;
+}
+
+export type ProjectSettingsFacts = ProjectFacts & { sourceLanguage: string | null };
+
+export async function loadProjectSettingsContext(signal: AbortSignal): Promise<ProjectSettingsContext> {
+  const [configRes, providers, customProviders, narrationDefaults, auto] = await Promise.all([
+    API.getSystemConfig({ signal }),
+    getProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:provider-models", [] as ProviderInfo[], signal)),
+    getCustomProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:custom-provider-models", [] as CustomProviderInfo[], signal)),
+    API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("project-settings:narration-defaults", null, signal)),
+    API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("project-settings:auto-backends", null, signal)),
+  ]);
+  const settings = configRes.settings;
+  return {
+    globals: {
+      video: settings?.default_video_backend ?? "",
+      videoI2V: settings?.default_video_backend_i2v ?? "",
+      videoR2V: settings?.default_video_backend_r2v ?? "",
+      image: settings?.default_image_backend ?? "",
+      imageT2I: settings?.default_image_backend_t2i ?? "",
+      imageI2I: settings?.default_image_backend_i2i ?? "",
+      textDefault: settings?.default_text_backend ?? "",
+      textSimple: settings?.text_backend_simple ?? "",
+      textComplex: settings?.text_backend_complex ?? "",
+      textReasoningSimple: settings?.text_reasoning_effort_simple ?? "",
+      textReasoningComplex: settings?.text_reasoning_effort_complex ?? "",
+      auto,
+    },
+    globalGenerateAudio: settings?.video_generate_audio ?? true,
+    options: {
+      videoBackends: configRes.options?.video_backends ?? [],
+      imageBackends: configRes.options?.image_backends ?? [],
+      textBackends: configRes.options?.text_backends ?? [],
+      audioBackends: configRes.options?.audio_backends ?? [],
+      providerNames: configRes.options?.provider_names,
+      modelNames: configRes.options?.model_names,
+    },
+    providers,
+    customProviders,
+    narrationDefaults,
+  };
+}
+
+export function projectSettingsFacts(projectData: ProjectData): ProjectSettingsFacts {
+  const project = projectData as unknown as Record<string, unknown>;
+  return {
+    contentMode: typeof project.content_mode === "string" ? project.content_mode : "narration",
+    generationRoute: normalizeRoute(project.generation_mode),
+    sourceLanguage: typeof project.source_language === "string" ? project.source_language : null,
+  };
+}
+
+function basicsInvalid(value: ProjectSettingsForm, facts: ProjectFacts): boolean {
+  return (
+    !isValidSpeechRate(value.speechRate) ||
+    (facts.contentMode === "ad"
+      ? value.adTargetDuration === null
+      : !isValidEpisodeTargetDuration(value.episodeTargetDuration))
+  );
+}
+
+interface EditorOptions {
+  projectName: string;
+  context: ProjectSettingsContext;
+  facts: ProjectSettingsFacts;
+  /** 当前读到的项目设置；外部改动后更新它，编辑单元据此提示或接上新内容。 */
+  source: ProjectSettingsForm;
+  allowNavigation: (to: string) => boolean;
+}
+
+export interface ProjectSettingsEditor {
+  unit: EditUnit<ProjectSettingsForm>;
+  dirty: (tab: FormTab) => boolean;
+  overrides: number;
+  render: (tab: FormTab) => ReactNode;
+}
+
+/** 项目设置四个表单分区（基础、风格、模型、配音）共用一个编辑单元，切换分区不丢输入。 */
+export function useProjectSettingsEditor({
+  projectName,
+  context,
+  facts,
+  source,
+  allowNavigation,
+}: EditorOptions): ProjectSettingsEditor {
+  const { t, i18n } = useTranslation("dashboard");
+  const { globals } = context;
+
+  const { candidates, error: candidatesError, retrying: candidatesRetrying, reload: reloadCandidates } =
+    useModelCandidates();
+  useEffect(() => {
+    void reloadCandidates();
+  }, [reloadCandidates]);
+  const catalogNames = useMemo(
+    () => ({ provider_names: context.options.providerNames, model_names: context.options.modelNames }),
+    [context.options],
+  );
+  const { providerNames, modelNames } = useDisplayNames(
+    context.providers,
+    context.customProviders,
+    catalogNames,
+    candidates,
+  );
+
+  const save = useCallback(
+    async (value: ProjectSettingsForm, saved: ProjectSettingsForm): Promise<ProjectSettingsForm> => {
+      if (basicsInvalid(value, facts)) {
+        throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
+      }
+      const patch = buildProjectPatch(value, saved, facts, globals);
+      const changesTts = "audio_backend" in patch || "narration_voice" in patch || "narration_speed" in patch;
+      const narrationProblem = changesTts ? narrationDeliveryProblem(value.narration) : null;
+      if (narrationProblem) {
+        throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
+      }
+      // 故事设定先按读到的原值提交：被别处改过时整次不写，输入原样保留。
+      const story = storyEdit(value, saved);
+      const savedStory = story
+        ? storySetting((await API.updateOverview(projectName, story.changes, story.base)).overview)
+        : saved.story;
+      const file = pendingStyleUpload(value, saved);
+      if (Object.keys(patch).length === 0 && !file) return { ...value, story: savedStory };
+
+      let next: ProjectSettingsForm;
+      try {
+        const res = await API.updateProject(projectName, patch);
+        useAppStore.getState().invalidateCapabilities();
+        next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
+      } catch (error) {
+        if (!story) throw error;
+        throw new PartialSaveError(errMsg(error), { saved: { ...saved, story: savedStory }, cause: error });
+      }
+      if (!file) return next;
+      let uploaded;
+      try {
+        uploaded = await API.uploadStyleImage(projectName, file);
+      } catch (error) {
+        const detail = styleUploadFailureReason(error, i18n.t("errors:upload_failed"));
+        const message = detail
+          ? t("project_settings_style_upload_failed_with_reason", { message: detail })
+          : t("project_settings_style_upload_failed");
+        throw new PartialSaveError(message, {
+          saved: next,
+          value: { ...next, style: value.style },
+          cause: error,
+        });
+      }
+      const preview = styleImageUrl(projectName, uploaded.style_image, Date.now());
+      return { ...next, style: { kind: "image", preview, description: uploaded.style_description, file: null } };
+    },
+    [projectName, facts, globals, t, i18n],
+  );
+
+  const unit = useEditUnit({ source, save, isEqual: formEqual, allowNavigation });
+  const { value, savedValue, setValue } = unit;
+
+  const stylePreview = value.style.kind === "image" ? value.style.preview : null;
+  useEffect(() => {
+    if (!stylePreview?.startsWith("blob:")) return;
+    return () => URL.revokeObjectURL(stylePreview);
+  }, [stylePreview]);
+
+  const usesReferenceImages = facts.generationRoute === "reference_video";
+  const t2iModel = executingImageModel(value.models, globals, "t2i");
+  const modelValue: ModelConfigValue = {
+    ...value.models,
+    videoResolution: value.models.modelResolutions[executingVideoModel(value.models, globals, usesReferenceImages)] ?? null,
+    videoResolutions: value.models.modelResolutions,
+    imageResolution: value.models.modelResolutions[t2iModel] ?? null,
+    imageResolutions: value.models.modelResolutions,
+  };
+
+  const render = (tab: FormTab): ReactNode => {
+    switch (tab) {
+      case "basics":
+        return <BasicsTab value={value} savedValue={savedValue} onChange={setValue} facts={facts} />;
+      case "style":
+        return <StyleTab value={value.style} onChange={(style) => setValue((prev) => ({ ...prev, style }))} />;
+      case "voice":
+        return (
+          <VoiceTab
+            value={value}
+            onChange={setValue}
+            generationRoute={facts.generationRoute}
+            narrationDefaults={context.narrationDefaults}
+            audioBackends={context.options.audioBackends}
+            providerNames={providerNames}
+            modelNames={modelNames}
+            lifecycle={candidates?.lifecycle}
+          />
+        );
+      case "models":
+        return (
+          <div className="flex flex-col gap-6">
+            <TabHeader title={t("project_settings_tab_models")} />
+            <ModelConfigSection
+              projectName={projectName}
+              value={modelValue}
+              onChange={({
+                videoResolution: _videoResolution,
+                videoResolutions,
+                imageResolution: _imageResolution,
+                imageResolutions,
+                ...next
+              }) => {
+                const nextT2iModel = executingImageModel(next, globals, "t2i");
+                const nextResolutions =
+                  videoResolutions !== modelValue.videoResolutions
+                    ? videoResolutions
+                    : imageResolutions !== modelValue.imageResolutions
+                      ? imageResolutions
+                      : value.models.modelResolutions;
+                setValue((prev) => ({
+                  ...prev,
+                  models: {
+                    ...prev.models,
+                    ...next,
+                    imageQuality: nextT2iModel === t2iModel ? next.imageQuality : storedImageQuality(prev.modelSettings, nextT2iModel),
+                    modelResolutions: nextResolutions ?? prev.models.modelResolutions,
+                  },
+                }));
+              }}
+              providers={context.providers}
+              customProviders={context.customProviders}
+              options={{
+                videoBackends: context.options.videoBackends,
+                imageBackends: context.options.imageBackends,
+                textBackends: context.options.textBackends,
+                providerNames,
+                modelNames,
+              }}
+              candidates={candidates}
+              candidatesError={
+                candidatesError ? { onRetry: () => void reloadCandidates(), retrying: candidatesRetrying } : undefined
+              }
+              globalDefaults={globals}
+              videoGenerateAudio={value.models.generateAudio}
+              globalVideoGenerateAudio={context.globalGenerateAudio}
+              onVideoGenerateAudioChange={(generateAudio) =>
+                setValue((prev) => ({ ...prev, models: { ...prev.models, generateAudio } }))
+              }
+              usesReferenceImages={usesReferenceImages}
+              showOverrideSources
+              enable={facts.contentMode === "ad" ? { duration: false } : undefined}
+            />
+          </div>
+        );
+    }
+  };
+
+  return {
+    unit,
+    dirty: (tab) => tabDirty(tab, value, savedValue),
+    overrides: countModelOverrides(value.models, value.models.generateAudio),
+    render,
+  };
+}

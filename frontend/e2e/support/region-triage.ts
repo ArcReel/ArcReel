@@ -144,10 +144,6 @@ export const REGION_TRIAGE_MANIFEST = {
     tier: "frozen-workbench",
     reason: "绑定旧工作台集页侧栏菜单与顶栏导出诊断弹层（待 B 线重写同步退场）",
   },
-  "overview.spec.ts": {
-    tier: "frozen-workbench",
-    reason: "绑定旧工作台项目概览页布局（待 B 线重写同步退场）",
-  },
   "project-status-bar.spec.ts": {
     tier: "frozen-workbench",
     reason: "绑定旧顶栏状态条 ProjectStatusBar 与 WorkflowPanel DOM（待 B 线重写同步退场）",

@@ -12,8 +12,6 @@ export default {
   'settings_agent_body': '[[brand]] Agent can carry out every production task in [[brand]]. Supported text models enabled under Providers are available to the Agent directly; manage agent CLIs, official OAuth subscriptions or local ACP direct connections, and new-session defaults here.',
   'lobby_demo_title': 'Demo project',
   'lobby_demo_body': 'Click the card to open the demo project and see the production interface.',
-  'workbench_overview_title': 'Project overview',
-  'workbench_overview_body': 'This is the synopsis, genre, theme, and world extracted automatically from the source text, and you can edit it directly. Below that are asset image progress and cost; check each episode\'s status in the sidebar.',
   'workbench_agent_title': 'Agent',
   'workbench_agent_body': 'On the right is the Agent panel. Hand tasks to the agent in the conversation; it carries them out and reports progress here. Use the "Agent" toggle in the top bar to collapse or expand the panel.',
   'workbench_lorebook_title': 'Characters, scenes, and props',

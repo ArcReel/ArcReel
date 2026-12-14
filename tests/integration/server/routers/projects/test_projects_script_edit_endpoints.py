@@ -3,12 +3,9 @@
 import json
 import unicodedata
 from copy import deepcopy
-from types import SimpleNamespace
 
 import pytest
 
-from lib.backends.text_generator import TextGenerator
-from lib.config.resolver import NoAvailableProviderError
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import record_migration_failure
@@ -33,19 +30,6 @@ _ITEM_SHAPES = {
     ),
     "ad": ("shots", "shot_id", {"section": "hook", "voiceover_text": "轻装出发。"}),
 }
-
-
-def _patch_text_generator(monkeypatch, *, create_error: Exception | None = None, text: str | None = None):
-    class _StubGenerator:
-        async def generate(self, _req, **_kw):
-            return SimpleNamespace(text=text or "{}")
-
-    async def _create(*_a, **_kw):
-        if create_error is not None:
-            raise create_error
-        return _StubGenerator()
-
-    monkeypatch.setattr(TextGenerator, "create", staticmethod(_create))
 
 
 def _drama_script(scenes: list[dict]) -> dict:
@@ -155,7 +139,7 @@ class TestProjectsRouter:
             assert seg2["scenes"] == ["Castle"]
             assert seg2["props"] == []
 
-    def test_update_scene_refs_saves_source_text_and_overview_routes(self, tmp_path, monkeypatch):
+    def test_update_scene_refs_saves_source_text_and_story_setting(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         ready_dir = create_real_project(
             pm,
@@ -182,7 +166,6 @@ class TestProjectsRouter:
         )
         pm.update_project("ready", lambda p: p.update(whole_source_files=[{"source_file": "source/novel.txt"}]))
         (ready_dir / "source" / "novel.txt").write_text("一段正文。", encoding="utf-8")
-        create_real_project(pm, "empty-source")
         nfd_cafe = unicodedata.normalize("NFD", "Café")
 
         with build_projects_client(monkeypatch, pm) as client:
@@ -210,29 +193,20 @@ class TestProjectsRouter:
             assert scene["scenes"] == ["Castle"]
             assert scene["props"] == ["Map"]
 
-            gen_empty = client.post("/api/v1/projects/empty-source/generate-overview")
-            assert gen_empty.status_code == 400
-            assert "源目录为空" in gen_empty.json()["detail"]
-
-            _patch_text_generator(monkeypatch, create_error=ValueError("未找到可用的 text 供应商"))
-            gen_no_provider = client.post("/api/v1/projects/ready/generate-overview")
-            assert gen_no_provider.status_code == 400
-            assert "配置文本供应商" in gen_no_provider.json()["detail"]
-
-            _patch_text_generator(
-                monkeypatch,
-                create_error=NoAvailableProviderError("没有设置 text 默认模型", media_type="text"),
+            overview_url = "/api/v1/projects/ready/overview"
+            saved = client.patch(
+                overview_url, json={"synopsis": "new synopsis", "genre": "悬疑", "base": {"synopsis": "", "genre": ""}}
             )
-            gen_no_default = client.post("/api/v1/projects/ready/generate-overview")
-            assert gen_no_default.status_code == 400
-            assert gen_no_default.json()["detail"] == zh_errors.MESSAGES["text_default_model_not_set"]
-
-            update_overview = client.patch(
-                "/api/v1/projects/ready/overview",
-                json={"synopsis": "new synopsis", "genre": "悬疑", "theme": "真相", "world_setting": "古代"},
+            assert saved.status_code == 200
+            # 另一窗口按旧原值改同一字段：整体拒绝，已保存的值与未提交的字段都不变。
+            stale = client.patch(
+                overview_url,
+                json={"synopsis": "stale", "world_setting": "古代", "base": {"synopsis": "", "world_setting": ""}},
             )
-            assert update_overview.status_code == 200
-            assert pm.load_project("ready")["overview"]["synopsis"] == "new synopsis"
+            assert stale.status_code == 409
+            assert stale.json()["detail"] == zh_errors.MESSAGES["overview_changed_elsewhere"]
+            assert pm.load_project("ready")["overview"] == {"synopsis": "new synopsis", "genre": "悬疑"}
+            assert client.patch(overview_url, json={"theme": "真相"}).status_code == 422
 
     def test_update_segment_rejects_drama_script_and_mismatched_episode_422(self, tmp_path, monkeypatch):
         """旁白路由拒绝 drama 剧本（400）及脚本结构校验失败（422），且均不修改磁盘剧本。"""

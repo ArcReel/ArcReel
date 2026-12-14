@@ -251,11 +251,37 @@ class UpdateSegmentRequest(BaseModel):
     props: list[str] | None = None
 
 
+OverviewField = Literal["synopsis", "genre", "theme", "world_setting"]
+
+
 class UpdateOverviewRequest(BaseModel):
+    """故事设定的手动编辑。只提交改动的字段，并附上提交方读到的原值，过期即拒绝。"""
+
+    model_config = ConfigDict(extra="forbid")
+
     synopsis: str | None = None
     genre: str | None = None
     theme: str | None = None
     world_setting: str | None = None
+    base: dict[OverviewField, str] = Field(description="各改动字段在编辑前读到的值，未设置的字段为空字符串")
+
+    def changes(self) -> dict[OverviewField, str]:
+        values: dict[OverviewField, str | None] = {
+            "synopsis": self.synopsis,
+            "genre": self.genre,
+            "theme": self.theme,
+            "world_setting": self.world_setting,
+        }
+        return {field: value for field, value in values.items() if value is not None}
+
+    @model_validator(mode="after")
+    def check_base(self) -> UpdateOverviewRequest:
+        changes = self.changes()
+        if not changes:
+            raise ValueError("至少提交一个故事设定字段")
+        if set(changes) != set(self.base):
+            raise ValueError("base 必须恰好覆盖本次提交的字段")
+        return self
 
 
 class UpdateEpisodeRequest(BaseModel):

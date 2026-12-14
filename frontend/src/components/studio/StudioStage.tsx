@@ -14,6 +14,7 @@ import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
 import { useEpisodeScript } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
 import { StudioExport } from "./StudioExport";
+import { StudioProjectSettings } from "./settings/StudioProjectSettings";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
 import { EditInspector } from "./edit/EditInspector";
@@ -30,7 +31,7 @@ import { EditStageBody, TimelinePicker } from "./edit/EditStage";
  * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
  * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
- * - ProjectSettingsMount           项目设置（G5）
+ * - StudioProjectSettings          项目设置（导航岛与内容岛，自行排版）
  */
 interface StageMount {
   stage: () => ReactNode;
@@ -89,9 +90,7 @@ export function StudioWorkArea() {
     <div data-testid="studio-workarea" className="flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
       <StudioTopBar />
       {location.view === "settings" ? (
-        <main data-testid="studio-stage" className="surface-island min-h-0 flex-1 relative overflow-y-auto p-6">
-          <ProjectSettingsMount />
-        </main>
+        <StudioProjectSettings key={location.project} />
       ) : (
         <StageScope>
         <div style={innerVars} className="grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
@@ -178,11 +177,6 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
   );
 }
 
-function PendingNote({ name }: { name: string }) {
-  const { t } = useTranslation("dashboard");
-  return <p className="text-sm text-muted-foreground">{t("studio_mount_pending", { name: t(name) })}</p>;
-}
-
 function NoEpisodeStage() {
   const { t } = useTranslation("dashboard");
   const project = useStudioProject();
@@ -224,16 +218,6 @@ function EditStage() {
       <div className="flex max-h-44 shrink-0 flex-col px-3 pb-3 empty:hidden">
         <StudioFailureCanvas />
       </div>
-    </>
-  );
-}
-
-function ProjectSettingsMount() {
-  const { t } = useTranslation("dashboard");
-  return (
-    <>
-      <h1 className="mb-2 text-lg font-semibold">{t("studio_project_settings")}</h1>
-      <PendingNote name="studio_project_settings" />
     </>
   );
 }
