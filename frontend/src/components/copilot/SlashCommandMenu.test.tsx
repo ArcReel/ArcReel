@@ -17,11 +17,9 @@ const SKILLS: SkillInfo[] = [
   skill("adapt-custom-endpoint", "当用户要求接入自定义端点时使用", "zap"),
   skill("edit-video", "LLM edit trigger", "scissors"),
   skill("generate-assets", "LLM assets trigger", "users"),
-  skill("generate-grid", "LLM grid trigger", "grid-2x2"),
-  skill("generate-narration-audio", "LLM audio trigger", "audio-lines"),
+  skill("generate-script", "LLM script trigger", "file-text"),
   skill("generate-storyboard", "LLM storyboard trigger", "images"),
-  skill("generate-video", "LLM video trigger", "film"),
-  skill("video-workflow", "LLM workflow trigger", "clapperboard"),
+  skill("manage-project", "LLM project trigger", "sliders-horizontal"),
 ];
 
 function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {

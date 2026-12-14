@@ -2,30 +2,26 @@ import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { LucideIcon } from "lucide-react";
-import { AudioLines, Clapperboard, Film, Grid2x2, Images, Scissors, Users, Zap } from "lucide-react";
+import { FileText, Images, Scissors, SlidersHorizontal, Users, Zap } from "lucide-react";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SkillInfo } from "@/types";
 
 const ICON_MAP: Record<string, LucideIcon> = {
-  clapperboard: Clapperboard,
-  images: Images,
-  "grid-2x2": Grid2x2,
-  film: Film,
+  "file-text": FileText,
   users: Users,
+  images: Images,
   scissors: Scissors,
-  "audio-lines": AudioLines,
+  "sliders-horizontal": SlidersHorizontal,
 };
 
 const CREATOR_SKILL_ORDER: readonly string[] = [
-  "video-workflow",
+  "generate-script",
   "generate-assets",
   "generate-storyboard",
-  "generate-grid",
-  "generate-video",
-  "generate-narration-audio",
   "edit-video",
+  "manage-project",
 ];
 
 const DEVELOPER_LAST_SKILLS = new Set(["adapt-custom-endpoint"]);

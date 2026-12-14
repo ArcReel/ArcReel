@@ -1721,13 +1721,11 @@ class AssistantService:
         await self.session_manager.shutdown_gracefully()
 
     _SKILL_ICONS: ClassVar[dict[str, str]] = {
-        "video-workflow": "clapperboard",
-        "generate-storyboard": "images",
-        "generate-grid": "grid-2x2",
-        "generate-video": "film",
-        "generate-narration-audio": "audio-lines",
+        "generate-script": "file-text",
         "generate-assets": "users",
+        "generate-storyboard": "images",
         "edit-video": "scissors",
+        "manage-project": "sliders-horizontal",
     }
 
     def list_available_skills(self, project_name: str | None = None) -> list[dict[str, str]]:
