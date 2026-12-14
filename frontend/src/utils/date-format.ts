@@ -19,6 +19,15 @@ export function parseIsoTimestamp(value: string): Date {
   return new Date(hasTz ? value : `${value}Z`);
 }
 
+/** 比较服务端 ISO 写入时间时保留毫秒以下的三位精度。 */
+export function isoTimestampMicros(stamp?: string | null): number | undefined {
+  if (!stamp) return undefined;
+  const millis = parseIsoTimestamp(stamp).getTime();
+  if (!Number.isFinite(millis)) return undefined;
+  const fraction = /\.(\d+)/.exec(stamp)?.[1] ?? "";
+  return millis * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
+}
+
 export function formatDate(
   value: string | Date | null | undefined,
   lang: string,
