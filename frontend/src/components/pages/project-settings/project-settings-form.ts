@@ -12,7 +12,7 @@ import type {
   ProjectData,
 } from "@/types";
 import { DEFAULT_CHARACTER_VOICE_BINDING } from "@/types";
-import { parseIsoTimestamp } from "@/utils/date-format";
+import { isoTimestampMicros } from "@/utils/date-format";
 import { normalizeRoute, type GenerationRoute } from "@/utils/generation-mode";
 
 export interface GlobalModelDefaults {
@@ -208,15 +208,6 @@ export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
   return { saved: { ...saved, story }, value: draft };
 };
 
-/** 项目锁内写入的 ISO 时间。同一毫秒内的多次写入还要比较剩余三位微秒。 */
-export function projectWriteTime(stamp?: string): number | undefined {
-  if (!stamp) return undefined;
-  const millis = parseIsoTimestamp(stamp).getTime();
-  if (!Number.isFinite(millis)) return undefined;
-  const fraction = /\.(\d+)/.exec(stamp)?.[1] ?? "";
-  return millis * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
-}
-
 export function deriveForm(
   projectData: ProjectData,
   projectName: string,
@@ -264,7 +255,7 @@ export function deriveForm(
   const templateId = str(project.style_template_id);
 
   return {
-    updatedAt: projectWriteTime(projectData.metadata?.updated_at),
+    updatedAt: isoTimestampMicros(projectData.metadata?.updated_at),
     aspectRatio: str(project.aspect_ratio) || "9:16",
     story: storySetting(project.overview),
     speechRate: finiteOrNull(project.speech_rate_units_per_second),
