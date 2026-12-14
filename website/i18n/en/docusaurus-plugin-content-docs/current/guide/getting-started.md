@@ -41,13 +41,15 @@ The default workflow uses remote model APIs and normally does not require a loca
 
 ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separate **Direct Agent Connections** for personal subscriptions and local ACP tools.
 
+Open Settings from the project lobby or select the account row at the bottom of the project sidebar. Under General you can change the language, configure storage, check sign-in status, download diagnostics, and recover deleted projects. Open Appearance to adjust the theme, transparency, and motion.
+
 #### Unified Provider Credentials {#media-and-text-credentials}
 
 Configure built-in or custom provider keys under Settings → Providers to drive text, image, video, narration audio (TTS), and ArcReel Agent from one place. See [Provider and Model Configuration](./providers.md#capability-matrix) for how built-in vendors and connection profiles are organized, and check Settings → Providers for the models available in this version.
 
 #### Direct Agent Connections (Optional) {#assistant-credentials}
 
-If you prefer to drive ArcReel Agent with an official Claude Code, Codex, or Antigravity subscription OAuth account or a custom local ACP command, configure a direct connection under Settings → ArcReel Agent without entering an API key. See [Agent Engines, MCP, and Memory](./agent-engines.md).
+If you prefer to drive ArcReel Agent with an official Claude Code, Codex, or Antigravity subscription OAuth account or a custom local ACP command, configure a direct connection under Settings → Agent without entering an API key. See [Agent Engines, MCP, and Memory](./agent-engines.md).
 
 ## 2. Deploy ArcReel {#deploy-arcreel}
 
@@ -115,11 +117,11 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add keys under Settings → Providers (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Default Models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available engine driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image does not bundle Claude Code, Codex, or Pi CLIs; if you plan to run ArcReel Agent with a provider text model, first confirm the matching agent CLI is installed and ready in Section 3.2.
+Add keys under Settings → Providers (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Providers → Default models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available engine driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image does not bundle Claude Code, Codex, or Pi CLIs; if you plan to run ArcReel Agent with a provider text model, first confirm the matching agent CLI is installed and ready in Section 3.2.
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 
-Before running ArcReel Agent with a unified provider text model, OAuth subscription, or managed engine, confirm under Settings → ArcReel Agent that the matching agent CLI is installed and ready (Claude Code, Codex, and Antigravity support one-click managed installation; Pi requires local installation). The remaining items are optional: add an official subscription OAuth sign-in or a custom local ACP command (local ACP uses your own executable and does not require a managed CLI check), and choose the default provider text model or direct connection under New Session Defaults.
+Before running ArcReel Agent with a unified provider text model, OAuth subscription, or managed engine, confirm under Settings → Agent that the matching agent CLI is installed and ready (Claude Code, Codex, and Antigravity support one-click managed installation; Pi requires local installation). The remaining items are optional: add an official subscription OAuth sign-in or a custom local ACP command (local ACP uses your own executable and does not require a managed CLI check), and choose the default provider text model or direct connection under New Session Defaults.
 
 ### 3.3 Configure Concurrency and Cost {#configure-concurrency-and-cost}
 

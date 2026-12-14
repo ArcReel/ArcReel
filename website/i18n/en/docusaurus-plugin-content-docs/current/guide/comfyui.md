@@ -38,7 +38,7 @@ ComfyUI's export menu has two entries, and only one of them works here:
 
 Import steps:
 
-1. In Settings → Call Endpoints (the **Advanced / Developer** group at the bottom of the settings sidebar), import the API workflow JSON.
+1. In Settings → Providers → Endpoints (the **Advanced** group on that page), import the API workflow JSON.
 2. Give the endpoint a descriptive name and confirm whether its media type is image or video.
 3. Review the detected node bindings (see section 3).
 4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.
@@ -150,7 +150,7 @@ Test runs appear in the ComfyUI queue as `endpoint-test-…`, with a random suff
 
 - Uploaded assets are stored under ComfyUI's `input/arcreel/`, separate from images you upload yourself. ArcReel **does not clean them up automatically** and they accumulate with use; monitor disk space according to your own retention policy and delete the directory's contents when needed.
 - Default concurrency is 1. On a single-GPU ComfyUI instance, raising it usually only creates a longer remote queue; increase it only when the machine has capacity.
-- **The video poll timeout is configurable** under Settings → Video poll timeout (seconds), minimum 60, applying to tasks that start processing after the change. ComfyUI runs on your own GPU and queues work, so the default may be too short for large graphs — set it from your real generation times. Image tasks have no such setting and use a fixed, generous limit.
+- **The video poll timeout is configurable** under Settings → Providers → Default models → Video poll timeout (seconds), minimum 60, applying to tasks that start processing after the change. ComfyUI runs on your own GPU and queues work, so the default may be too short for large graphs — set it from your real generation times. Image tasks have no such setting and use a fixed, generous limit.
 - After submitting a video task, ArcReel stores its ComfyUI `prompt_id`. Following an ArcReel restart, it resumes polling that task without uploading assets or submitting the workflow again.
 - Image tasks cannot resume after a restart: there is nowhere to persist the `prompt_id`, so a restart mid-generation marks the task lost rather than making your GPU render the same image twice.
 - When a run emits several files, both channels take the first artifact whose extension matches the endpoint's media type; video tasks additionally attach a warning to the result, while image tasks only log it.
@@ -180,4 +180,4 @@ If a task reports multiple outputs but keeps only one, that is the current chann
 
 The ComfyUI provider multiplier defaults to 0, so metered generation and trial runs record a reference cost of 0. Usage Records still show the number of calls and execution time.
 
-To track an estimated cost for metered calls, set a nonzero provider multiplier (ensuring the product of the provider and model multipliers is nonzero) and review the catalog entry and price in [Model Settings](./providers.md#model-settings). When the product of the provider and model multipliers is 0, a metered call records 0 even without a matching unit price; when the product is nonzero and no unit price matches, it shows as Unpriced. Subscription calls always calculate API-equivalent estimates from catalog list prices at fixed multiplier 1 regardless of provider or model multipliers (including 0), showing "Included in plan" and never marked Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.
+To track an estimated cost for metered calls, set a nonzero provider multiplier (ensuring the product of the provider and model multipliers is nonzero) and review the catalog entry and price in [Model Settings](./providers.md#model-settings). When the product of the provider and model multipliers is 0, a metered call records 0 even without a matching unit price; when the product is nonzero and no unit price matches, it shows as Unpriced. Subscription calls ignore provider and model multipliers (including 0), show "Included in subscription" without a converted amount, and are never marked Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.

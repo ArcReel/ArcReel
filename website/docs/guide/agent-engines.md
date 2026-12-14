@@ -26,7 +26,7 @@ ArcReel Agent 支持两类来源：
   - **Anthropic Messages** → 默认 Claude Code（可覆写为 Pi）
   - **OpenAI Responses** → 默认 Codex（可覆写为 Pi）
   - **OpenAI Chat Completions / Gemini** → Pi
-- **智能体直连**：在「设置 → ArcReel Agent」添加官方订阅 OAuth 登录或自定义本地 ACP 命令；对话栏会主动显示直连对应的引擎类型。
+- **智能体直连**：在「设置 → Agent」添加官方订阅 OAuth 登录或自定义本地 ACP 命令；对话栏会主动显示直连对应的引擎类型。
 
 > 统一供应商 API 密钥仅通过受控会话子进程环境或会话级临时配置注入，不会写入全局进程环境，也不会修改宿主机既有的 CLI 配置文件。
 
@@ -42,7 +42,7 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 ### CLI 探测与托管安装 {#cli-lifecycle}
 
-ArcReel 按「显式配置路径 > ArcReel 托管目录（`runtime/managed-cli`） > 登录 Shell PATH」顺序解析智能体 CLI。在「设置 → ArcReel Agent」可查看各引擎安装状态、管理 OAuth 订阅/本地 ACP 直连并配置新会话默认模型：Claude Code、Codex 与 Antigravity 支持一键安装或更新带校验和校验的托管发行版（升级采用活跃会话租约机制，不会中断正在进行的对话）；**Pi 不提供托管发行版自动安装**，需手动安装（如 `npm install -g @mariozechner/pi-coding-agent`）或配置显式可执行文件路径。显式配置的 CLI 路径经 `realpath` 校验，禁止指向任意项目目录或 `runtime/managed-cli` 之外的数据目录。
+ArcReel 按「显式配置路径 > ArcReel 托管目录（`runtime/managed-cli`） > 登录 Shell PATH」顺序解析智能体 CLI。在「设置 → Agent」可查看各引擎安装状态、管理 OAuth 订阅/本地 ACP 直连并配置新会话默认模型：Claude Code、Codex 与 Antigravity 支持一键安装或更新带校验和校验的托管发行版（升级采用活跃会话租约机制，不会中断正在进行的对话）；**Pi 不提供托管发行版自动安装**，需手动安装（如 `npm install -g @mariozechner/pi-coding-agent`）或配置显式可执行文件路径。显式配置的 CLI 路径经 `realpath` 校验，禁止指向任意项目目录或 `runtime/managed-cli` 之外的数据目录。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 
@@ -50,7 +50,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 ### 2.1 本机浏览器登录 {#oauth-local}
 
-在有桌面浏览器的本机环境中，进入「设置 → ArcReel Agent」添加订阅登录连接，点击登录即可唤起官方浏览器授权流程；若宿主机已在终端完成登录，ArcReel 可直接探测并复用已有登录态。
+在有桌面浏览器的本机环境中，进入「设置 → Agent」添加订阅登录连接，点击登录即可唤起官方浏览器授权流程；若宿主机已在终端完成登录，ArcReel 可直接探测并复用已有登录态。
 
 ### 2.2 远端自托管与 Docker 无浏览器登录 {#oauth-remote}
 
@@ -60,7 +60,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 ### 2.3 团队共享实例合规引导 {#team-compliance}
 
-> **团队共享自托管实例建议使用允许团队使用的商业/按量统一供应商 API 密钥**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号或限个人单席位的 API 订阅套餐（例如火山方舟 Agent Plan 等个人套餐条款同样限制密钥仅限本人单席位使用）。具体席位与共享权限以各模型厂商的服务条款为准；按量统一供应商密钥也便于在「使用记录」中独立核算现金参考花费。
+> **团队共享自托管实例建议使用允许团队使用的商业/按量统一供应商 API 密钥**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号或限个人单席位的 API 订阅套餐（例如火山方舟 Agent Plan 等个人套餐条款同样限制密钥仅限本人单席位使用）。具体席位与共享权限以各模型厂商的服务条款为准；按量统一供应商密钥也便于在「设置 → 用量与费用」中查看按量调用的估算费用。
 
 ## 3. 统一 MCP 服务登记 {#mcp-registry}
 
@@ -70,7 +70,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
-在「设置 → MCP 服务」中可以统一登记、启停第三方 MCP 服务，一次配置即可被所有内嵌智能体引擎共享：
+在「设置 → Agent → MCP 服务」中可以统一登记、启停第三方 MCP 服务，一次配置即可被所有内嵌智能体引擎共享：
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
