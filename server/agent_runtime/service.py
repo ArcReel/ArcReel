@@ -434,8 +434,10 @@ class AssistantService:
             return projects
 
         existing = await asyncio.to_thread(read_projects)
+        # 读取目录期间项目可能已删除并同名重建，按原候选 ID 重新核对当前用户和项目归属。
+        session_ids = [s.id for s in sessions if s.project_name in existing]
         active = []
-        for meta in sessions:
+        for meta in await self.meta_store.active_candidates(user_id, session_ids):
             managed = candidates[meta.id]
             if self.session_manager.sessions.get(meta.id) is not managed or managed.project_name != meta.project_name:
                 continue
