@@ -39,7 +39,8 @@ export function GeneralSection({ anchor }: { anchor: SettingsSection }) {
     const target = document.getElementById(anchorId);
     if (!target) return;
     target.focus({ preventScroll: true });
-    return scrollIntoViewUntilSettled(target, { block: "start" });
+    // 存储配置和已删除项目会分批返回，只在锚点仍有焦点时跟随布局变化。
+    return scrollIntoViewUntilSettled(target, { block: "start" }, "blur");
   }, [anchorId]);
 
   return (
