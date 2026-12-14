@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
+import { useHistoryState } from "wouter/use-browser-location";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
@@ -81,7 +82,7 @@ function StudioProject({
   navigate,
 }: {
   location: StudioLocation;
-  navigate: (to: string, options?: { replace?: boolean }) => void;
+  navigate: ReturnType<typeof useLocation>[1];
 }) {
   const project = location.project;
   const missing = useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
@@ -99,21 +100,23 @@ function StudioProject({
   const firstEpisode = projectData?.episodes[0]?.episode ?? null;
   const landingEpisode = useMemo(() => (projectData ? entryEpisode(project, projectData.episodes) : null), [project, projectData]);
   const href = buildStudioPath(location);
+  const appLinkId = useHistoryState<{ appLinkId?: number } | null>()?.appLinkId;
 
   const go = useCallback<StudioContextValue["go"]>(
     (next, options) => {
       const target = buildStudioPath(next);
-      if (target !== href) navigate(target, options);
+      if (target !== href) navigate(target, next.review && appLinkId !== undefined ? { ...options, state: { appLinkId } } : options);
     },
-    [href, navigate],
+    [appLinkId, href, navigate],
   );
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);
   useEffect(() => {
     if (location.view !== "workbench" || location.episode === null) return;
-    setLastWorkbenchHref(href);
+    // 项目记忆只恢复工作位置，不能把一次审片请求存成下次返回的自动播放。
+    setLastWorkbenchHref(buildStudioPath({ ...location, review: undefined }));
     rememberEpisode(project, location.episode);
-  }, [href, location.episode, location.view, project, setLastWorkbenchHref]);
+  }, [location, project, setLastWorkbenchHref]);
 
   // 进入项目根：有分集时落到本机最近停留且仍存在的集，否则首集；保留待定位的项目资产与会话。替换历史，后退不会停在中间地址。
   const rootRedirect =
@@ -190,6 +193,7 @@ function StudioProject({
   const value = useMemo<StudioContextValue>(
     () => ({
       location,
+      appLinkId,
       layout,
       go,
       openFocus,
@@ -200,7 +204,7 @@ function StudioProject({
       openSession,
       closeAgent,
     }),
-    [closeAgent, dismissReturn, go, layout, location, openFocus, openNotification, openSession, returnStack.length, returnToOrigin],
+    [appLinkId, closeAgent, dismissReturn, go, layout, location, openFocus, openNotification, openSession, returnStack.length, returnToOrigin],
   );
 
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);

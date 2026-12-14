@@ -8,7 +8,8 @@ export function parseSeconds(value: string | null): number | null {
 
 /** 书签、会话正文与标签页保存的回程共用同一套旧地址转换。 */
 function studioPath(url: URL): string {
-  const [, , , project, section, episode] = url.pathname.split("/");
+  const [, , , project, segment, episode] = url.pathname.split("/");
+  const section = segment?.toLowerCase();
   if (!project || project === "onboarding_demo") return ROUTE_APP_STUDIO;
   const root = `${ROUTE_APP_STUDIO}/${project}`;
   const params = url.searchParams;

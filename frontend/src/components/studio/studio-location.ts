@@ -1,5 +1,6 @@
 import { MEMORY_FILE_PARAM, ROUTE_APP_STUDIO } from "@/app-routes";
 import type { FocusTarget } from "@/types";
+import { parseSeconds } from "@/utils/app-link";
 
 /**
  * 新工作台的地址模型。地址是阶段、集、选中对象与打开会话的唯一来源，前进后退与深链都从这里恢复。
@@ -30,6 +31,8 @@ export interface StudioLocation {
   episode: number | null;
   stage: StudioStage;
   selection: StudioSelection | null;
+  /** 审片链接只随原目标和会话导航保留。 */
+  review?: { target: string; time: string | null; video: boolean };
   /** 打开的 Agent 会话；非空即 Agent 面板展开。 */
   session: string | null;
   approvalId: string | null;
@@ -37,7 +40,21 @@ export interface StudioLocation {
   memoryFile?: string;
 }
 
-const PARAM = { shot: "shot", asset: "asset", timeline: "tl", clip: "clip", session: "session", approval: "approval", tab: "tab" } as const;
+const PARAM = {
+  shot: "shot", asset: "asset", timeline: "tl", clip: "clip", session: "session", approval: "approval", tab: "tab",
+  time: "t", preview: "preview",
+} as const;
+
+function reviewTarget({ project, episode, stage, selection }: StudioLocation): string {
+  return JSON.stringify([project, episode, stage, selection]);
+}
+
+/** 补全缺省或已失效的时间线仍是同一次审片。主动切换剪法时不继承原时间点。 */
+export function completeTimeline(location: StudioLocation, timelineId: string): StudioLocation {
+  const next: StudioLocation = { ...location, selection: { kind: "timeline", timeline_id: timelineId } };
+  if (location.review) next.review = { ...location.review, target: reviewTarget(next) };
+  return next;
+}
 
 function isStage(value: string | undefined): value is StudioStage {
   return STUDIO_STAGES.includes(value as StudioStage);
@@ -103,7 +120,15 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
     if (!Number.isInteger(episode) || episode <= 0 || parts.length > 4) return null;
     const stage = parts[3] ?? "script";
     if (!isStage(stage)) return null;
-    return { ...base, episode, stage, selection: parseSelection(query) };
+    const location: StudioLocation = { ...base, episode, stage, selection: parseSelection(query) };
+    const shot = stage === "shots" && location.selection?.kind === "shot";
+    if (shot || stage === "edit") {
+      const raw = query.get(PARAM.time);
+      const time = parseSeconds(raw) === null ? null : raw;
+      const video = shot && query.get(PARAM.preview) === "video";
+      if (video || time !== null) location.review = { target: reviewTarget(location), time, video };
+    }
+    return location;
   }
   if (parts.length !== 1) return null;
   const selection = parseSelection(query);
@@ -127,6 +152,11 @@ export function buildStudioPath(location: StudioLocation): string {
     if (selection?.kind === "asset") query.set(PARAM.asset, `${selection.asset_type}:${selection.asset_id}`);
     if (selection?.kind === "timeline" || selection?.kind === "clip") query.set(PARAM.timeline, selection.timeline_id);
     if (selection?.kind === "clip") query.set(PARAM.clip, selection.clip_id);
+    const review = location.review;
+    if (review && review.target === reviewTarget(location)) {
+      if (review.video) query.set(PARAM.preview, "video");
+      if (review.time !== null) query.set(PARAM.time, review.time);
+    }
   }
   if (location.session) {
     query.set(PARAM.session, location.session);

@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { useLocation, useSearch } from "wouter";
-import { parseSeconds } from "@/utils/app-link";
 import { useTranslation } from "react-i18next";
 import { Expand, LayoutGrid } from "lucide-react";
 import { cn } from "cn";
@@ -140,19 +138,28 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
 
 function ShotPreview({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
+  const { location, appLinkId, go } = useStudio();
   const [view, updateView] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const reference = read.kind === "video_units";
-  const [, navigate] = useLocation();
-  const params = new URLSearchParams(useSearch());
-  const start = parseSeconds(params.get("t"));
-  const linkedVideo = start !== null || params.get("preview") === "video";
-  const video = reference || linkedVideo || view.preview === "video";
+  const start = location.review?.time;
+  const video = reference || !!location.review || view.preview === "video";
   const media = video ? shot?.video : shot?.image;
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element || start == null) return;
+    const play = () => {
+      element.currentTime = Number(start);
+      void element.play().catch(() => {});
+    };
+    if (element.readyState >= HTMLMediaElement.HAVE_METADATA) play();
+    else element.addEventListener("loadedmetadata", play, { once: true });
+    return () => element.removeEventListener("loadedmetadata", play);
+  }, [appLinkId, start, url]);
   // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
   const history = useVersions(location.project, videoResource(read.kind), video && shot && !shot.video ? shot.id : null);
   const unselected = history.list?.[0];
@@ -163,7 +170,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           {(["image", "video"] as const).map((kind) => (
             <Button key={kind} size="sm" variant={video === (kind === "video") ? "secondary" : "ghost"} aria-pressed={video === (kind === "video")}
               onClick={() => {
-                if (linkedVideo) navigate(buildStudioPath(location), { replace: true });
+                if (location.review) go({ ...location, review: undefined }, { replace: true });
                 updateView({ preview: kind });
               }}>
               {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
@@ -182,13 +189,9 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
         ) : url && video ? (
           // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段预览；对白字幕在成片读取器里叠加
           <video
-            key={`${url}:${start}`}
+            ref={videoRef}
+            key={url}
             src={url}
-            onLoadedMetadata={start === null ? undefined : (event) => {
-              const media = event.currentTarget;
-              media.currentTime = start;
-              void media.play().catch(() => {});
-            }}
             controls
             playsInline
             className="size-full object-contain"

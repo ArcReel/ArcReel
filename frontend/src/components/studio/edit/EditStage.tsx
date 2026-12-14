@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { useSearch } from "wouter";
-import { parseSeconds } from "@/utils/app-link";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AlertTriangle, Loader2, Pause, Play, Plus } from "lucide-react";
@@ -12,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { previewAspect } from "@/utils/preview-aspect";
-import { useStudioProject } from "../studio-context";
+import { useStudio, useStudioProject } from "../studio-context";
 import { audioPlacements } from "./audio-sync";
 import { EditTimelineMenu } from "./EditTimelineMenu";
 import { EditTracks } from "./EditTracks";
@@ -189,11 +187,12 @@ function ReadyStage({ view }: { view: EditView }) {
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
   const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl);
   const { setPlayhead } = session;
-  const start = parseSeconds(new URLSearchParams(useSearch()).get("t"));
+  const { location, appLinkId } = useStudio();
+  const start = location.review?.time;
   const { seek } = player;
   useEffect(() => {
-    if (start !== null) seek(start);
-  }, [seek, start]);
+    if (start != null) seek(Number(start));
+  }, [appLinkId, seek, start]);
   const time = player.t;
   useEffect(() => setPlayhead(time), [setPlayhead, time]);
   useEffect(() => () => setPlayhead(0), [setPlayhead]);
