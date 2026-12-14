@@ -103,12 +103,12 @@ export function SystemConfigPage() {
                   title={label}
                   data-onboarding={def.onboardingAnchor}
                   className={cn(
-                    "relative flex h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2",
+                    "relative flex min-h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
                     active ? "bg-primary/12 text-foreground" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >
                   <Icon aria-hidden className={cn("size-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
-                  <span className="sr-only min-[1180px]:not-sr-only min-[1180px]:min-w-0 min-[1180px]:flex-1 min-[1180px]:truncate">
+                  <span className="sr-only min-[1180px]:not-sr-only min-[1180px]:min-w-0 min-[1180px]:flex-1 min-[1180px]:wrap-anywhere">
                     {label}
                   </span>
                   {issuePages.has(id) && (
