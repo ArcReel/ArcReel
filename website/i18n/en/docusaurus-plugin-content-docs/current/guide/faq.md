@@ -264,8 +264,8 @@ Deleting a whole project moves it to **Deleted projects** in Settings → Genera
 
 A project ZIP imports or migrates a single project. Create one with **Export backup** under **Project Settings → Files & backup**. To import it, choose **Import from backup** when creating a project in the lobby. If the project ID already exists, choose **Auto Rename and Import** to keep both copies. Choose one of two export scopes.
 
-- **Current Version Only**: generated media keeps only the versions currently in use, while edit revisions are kept in full. The file is smaller.
-- **All Data**: includes every version of generated media and all edit revisions.
+- **Current Version Only** keeps the media files in use and all edit revisions in a smaller backup. For a generated storyboard image, the current file is included, but its version history is empty after import. If the selected storyboard image was uploaded manually, the backup also includes the version record for that upload.
+- Choose **All Data** to keep version records for generated media. This includes all media versions and edit revisions.
 
 Neither scope includes delivered files such as final cuts or Jianying drafts. After import you can export them again in the Edit stage from the media and edits; to keep the original files, download them separately in the Edit stage.
 
