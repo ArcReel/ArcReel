@@ -72,8 +72,8 @@ export function SegmentedControl<T extends string>({
               onChange(options[next].value);
             }}>
             {option.badge}
-            <span className="sg-seg-label">{option.label}</span>
-            {option.meta != null && <span className="sg-seg-meta text-xs text-muted-foreground tabular-nums">{option.meta}</span>}
+            <span className="sg-seg-label leading-none">{option.label}</span>
+            {option.meta != null && <span className="sg-seg-meta text-xs leading-none text-muted-foreground tabular-nums">{option.meta}</span>}
           </button>
         );
       })}

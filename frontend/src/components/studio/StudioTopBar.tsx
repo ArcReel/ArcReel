@@ -77,7 +77,7 @@ export function StudioTopBar() {
               return {
                 value: stage,
                 label: t(`studio_stage_${stage}`),
-                badge: <span aria-hidden className={cn("grid size-[1.43rem] shrink-0 place-items-center rounded-full text-xs font-bold",
+                badge: <span aria-hidden className={cn("grid size-[1.43rem] shrink-0 place-items-center rounded-full text-xs font-bold leading-none tabular-nums",
                   current ? "bg-primary text-primary-foreground" : done ? "bg-(--sg-ok-soft) text-good" : "bg-card/60 text-muted-foreground")}>
                   {done ? <Check className="size-3.5" /> : index + 1}
                 </span>,

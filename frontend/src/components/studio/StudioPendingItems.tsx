@@ -143,15 +143,15 @@ export function StudioNextStep() {
         data-testid="studio-next-step"
         aria-label={accessibleName}
         title={next ? t(`pending_${next.action}`) : undefined}
-        className="sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full bg-primary/10 py-1 pr-1.5 pl-2 text-[0.86rem] font-semibold text-foreground shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)] transition-[background-color,transform] duration-150 outline-none hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-primary/18"
+        className="sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full bg-primary/10 px-1.5 text-[0.86rem] font-semibold leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)] transition-[background-color,transform] duration-150 outline-none hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-primary/18"
       >
         {countLabel && (
-          <span className="rounded-full bg-(--sg-warn-soft) px-2 py-0.5 text-xs font-semibold text-warn tabular-nums">
-            <span className="sg-pending-label">{countLabel}</span>
-            <span className="sg-pending-short">{pendingCount}</span>
+          <span className="inline-flex h-6 items-center rounded-full bg-(--sg-warn-soft) px-2.5 text-xs font-semibold leading-none text-warn tabular-nums">
+            <span className="sg-pending-label leading-none">{countLabel}</span>
+            <span className="sg-pending-short leading-none">{pendingCount}</span>
           </span>
         )}
-        <span className={countLabel ? "" : "pl-1.5"}>{t("studio_next_step")}</span>
+        <span className={countLabel ? "inline-flex h-6 items-center leading-none" : "inline-flex h-6 items-center pl-2 leading-none"}>{t("studio_next_step")}</span>
         <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
           <ChevronDown className="size-3.5" />
         </span>

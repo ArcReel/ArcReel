@@ -95,15 +95,19 @@ export function StudioSidebar() {
       data-testid="studio-sidebar"
       className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "p-1.5" : "p-2")}
     >
-      <div className={cn("flex shrink-0 items-center gap-1", rail && "flex-col")}>
+      <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
         <Link
           href={ROUTE_APP_STUDIO}
           aria-label={t("studio_back_to_projects")}
           title={t("studio_back_to_projects")}
-          className={buttonVariants({ variant: "ghost", size: rail ? "icon-sm" : "sm", className: rail ? "" : "mr-auto text-muted-foreground" })}
+          className={
+            rail
+              ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
+              : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          }
         >
-          <ChevronLeft aria-hidden />
-          {!rail && t("studio_lobby_title")}
+          <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
+          {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
         </Link>
         <Button
           variant="ghost"
@@ -111,10 +115,10 @@ export function StudioSidebar() {
           aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           disabled={rail && !layout.canExpandSidebar}
-          className="disabled:pointer-events-auto disabled:cursor-not-allowed"
+          className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
           onClick={() => setPreference(rail ? "full" : "rail")}
         >
-          {rail ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+          {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
         </Button>
       </div>
 
