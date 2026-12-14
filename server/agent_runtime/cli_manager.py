@@ -61,6 +61,7 @@ _CLAUDE_DIST_BASE = (
     "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
 )
 _PI_REPOSITORY = "earendil-works/pi"
+_PI_RELEASE_TAG = re.compile(r"v[0-9]+[.][0-9]+[.][0-9]+")
 
 CliJobState = Literal["queued", "running", "completed", "failed"]
 
@@ -193,7 +194,7 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
                 repository = _PI_REPOSITORY
                 if requested:
                     requested = "v" + requested.removeprefix("v")
-                    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", requested):
+                    if not _PI_RELEASE_TAG.fullmatch(requested):
                         raise CliLifecycleError("Invalid Pi release version")
                 system = platform.system().lower()
                 arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(
@@ -213,9 +214,7 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
             resp.raise_for_status()
             release = resp.json()
             tag = str(release.get("tag_name") or "").strip()
-            if engine_kind == "pi" and (
-                not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag) or (requested and tag != requested)
-            ):
+            if engine_kind == "pi" and (not _PI_RELEASE_TAG.fullmatch(tag) or (requested and tag != requested)):
                 raise CliLifecycleError("Unexpected Pi release tag")
             matched = next(
                 (a for a in release.get("assets") or [] if isinstance(a, dict) and a.get("name") == asset_name), None
@@ -533,6 +532,8 @@ class CliLifecycleManager:
                 f"install manually ({spec.manual_install_hint})"
             )
         version = (version or "").strip() or None
+        if engine_kind == "pi" and version and _PI_RELEASE_TAG.fullmatch(version):
+            version = version.removeprefix("v")
         existing = self.latest_job_for(engine_kind)
         if existing is not None and existing.status in {"queued", "running"}:
             if existing.action != "install" or (

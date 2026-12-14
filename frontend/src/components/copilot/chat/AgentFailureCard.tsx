@@ -22,6 +22,7 @@ const CONCLUSION_KEYS: Record<FailureObservation["phase"], ReadonlySet<string>> 
   ]),
   startup: new Set([
     "cli_not_found",
+    "cli_version_unknown",
     "cli_connection_failed",
     "subprocess_unsupported",
     "process_failed",

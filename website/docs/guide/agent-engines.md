@@ -52,6 +52,8 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 Docker 运行镜像内置 Node.js，桌面端由桌面应用提供。源码部署会在服务进程和登录 Shell 的 `PATH` 中查找系统 Node.js。Pi 官方独立发行包可直接运行。若自行用 npm 安装，可使用 `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`。
 
+使用供应商密钥时，ArcReel 根据 Pi 版本选择密钥引用格式。如果指定了包装脚本，请让它透传 `--version` 并输出 Pi 的版本号。无法识别版本时，请改用 Pi 可执行文件或托管版本。
+
 ArcReel 依次查找显式配置的路径、托管目录和登录 Shell 的 `PATH`。要改用托管版本，请先清除显式路径。显式路径经 `realpath` 校验，不能指向项目目录或托管目录以外的 ArcReel 数据目录。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}

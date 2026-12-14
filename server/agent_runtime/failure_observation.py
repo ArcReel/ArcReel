@@ -9,7 +9,12 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 
 from lib.infra.logging_utils import sanitize_diagnostic_payload
-from server.agent_runtime.driver import EngineCLINotFoundError, EngineConnectionError, EngineProcessError
+from server.agent_runtime.driver import (
+    EngineCLINotFoundError,
+    EngineCLIVersionUnknownError,
+    EngineConnectionError,
+    EngineProcessError,
+)
 from server.agent_runtime.turn_schema import infer_block_type
 
 
@@ -49,6 +54,7 @@ STARTUP_FAILED_KEY = "startup_failed"
 
 _STARTUP_EXCEPTION_KEYS: tuple[tuple[type[BaseException], str], ...] = (
     (EngineCLINotFoundError, "cli_not_found"),
+    (EngineCLIVersionUnknownError, "cli_version_unknown"),
     (EngineConnectionError, "cli_connection_failed"),
     (EngineProcessError, "process_failed"),
     (TimeoutError, "startup_timeout"),

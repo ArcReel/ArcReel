@@ -5,9 +5,24 @@ import threading
 
 import pytest
 
-from lib.agent.cli_lifecycle import CliActiveSessionConflictError
+from lib.agent.cli_lifecycle import CliActiveSessionConflictError, CliJobConflictError, CliLifecycleError
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from tests.unit.server.agent_runtime.cli_process_support import stub_cli_spawn
+
+
+async def test_pi_install_reuses_the_same_release_with_or_without_tag_prefix(tmp_path):
+    async def offline(engine_kind, version):
+        raise CliLifecycleError("offline")
+
+    manager = CliLifecycleManager(data_root=tmp_path, manifest_fetcher=offline)
+    job = await manager.start_managed_install("pi", version="v1.2.3")
+    try:
+        for version in ("1.2.3", "v1.2.3", None):
+            assert (await manager.start_managed_install("pi", version=version)).job_id == job.job_id
+        with pytest.raises(CliJobConflictError):
+            await manager.start_managed_install("pi", version="1.2.4")
+    finally:
+        await asyncio.gather(*manager._tasks)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")

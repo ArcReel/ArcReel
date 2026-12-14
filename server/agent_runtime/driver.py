@@ -36,6 +36,10 @@ class EngineConnectionError(EngineError):
     """Failed to connect to or initialize an engine session."""
 
 
+class EngineCLIVersionUnknownError(EngineConnectionError):
+    """The CLI did not report a version required to configure the session."""
+
+
 class EngineInputNotSentError(EngineConnectionError):
     """Input failed before any byte reached the engine transport."""
 
@@ -352,6 +356,7 @@ __all__ = [
     "EngineAccountMismatchError",
     "EngineAuthProbe",
     "EngineCLINotFoundError",
+    "EngineCLIVersionUnknownError",
     "EngineCapabilities",
     "EngineConnectionError",
     "EngineError",
