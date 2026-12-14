@@ -33,6 +33,20 @@ interface Restored {
   renamed: boolean;
 }
 
+// 恢复请求可跨越面板的卸载与重挂载。只保留在途 ID，结果交给完成时仍在显示的面板。
+const restoringIds = new Set<string>();
+const panels = new Set<{
+  setBusyIds: (ids: ReadonlySet<string>) => void;
+  setFailure: (message: string) => void;
+  restored: (item: Restored) => void;
+}>();
+
+function setBusy(id: string, busy: boolean) {
+  if (busy) restoringIds.add(id);
+  else restoringIds.delete(id);
+  for (const panel of panels) panel.setBusyIds(new Set(restoringIds));
+}
+
 interface DeletedProjectsPanelProps {
   /** 恢复后打开项目的地址（按恢复后的名字）。 */
   openHref: (name: string) => string;
@@ -53,7 +67,6 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
   const [restored, setRestored] = useState<Restored[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [purging, setPurging] = useState<DeletedProject | null>(null);
-  const mounted = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
@@ -63,7 +76,9 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
     const { signal } = controller;
     API.listDeletedProjects({ signal })
       .then((listing) => {
-        if (!signal.aborted) setState({ status: "ready", listing });
+        if (signal.aborted) return;
+        setBusyIds(new Set(restoringIds));
+        setState({ status: "ready", listing });
       })
       .catch((error: unknown) => {
         if (!signal.aborted) setState({ status: "error", message: errMsg(error) });
@@ -74,11 +89,9 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
   }, []);
 
   useEffect(() => {
-    mounted.current = true;
     load();
     const controllers = controllerRef;
     return () => {
-      mounted.current = false;
       controllers.current?.abort();
     };
   }, [load]);
@@ -89,45 +102,52 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
     ? t("dashboard:deleted_projects_restored_renamed", { title: item.title, name: item.name })
     : t("dashboard:deleted_projects_restored", { title: item.title });
 
-  const dropProject = (id: string) => {
+  const dropProject = useCallback((id: string) => {
     setState((current) =>
       current.status === "ready"
         ? { status: "ready", listing: { ...current.listing, projects: current.listing.projects.filter((p) => p.id !== id) } }
         : current,
     );
     load();
-  };
+  }, [load]);
 
-  const setBusy = (id: string, busy: boolean) =>
-    setBusyIds((current) => {
-      const next = new Set(current);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  useEffect(() => {
+    const panel = {
+      setBusyIds,
+      setFailure,
+      restored(item: Restored) {
+        setRestored((current) => [item, ...current.filter((other) => other.id !== item.id)]);
+        dropProject(item.id);
+        onRestored?.();
+      },
+    };
+    panels.add(panel);
+    return () => {
+      panels.delete(panel);
+    };
+  }, [dropProject, onRestored]);
 
   // 恢复写入项目数据，不挂页面卸载的取消信号（前端规范：计费或写请求不随视图取消）。
   const restore = async (project: DeletedProject) => {
+    if (restoringIds.has(project.id)) return;
     setBusy(project.id, true);
     setFailure(null);
     try {
       const { name } = await API.restoreDeletedProject(project.id);
       const restoredProject = { id: project.id, title: titleOf(project), name, renamed: name !== project.name };
-      if (!mounted.current) {
+      if (panels.size === 0) {
         useAppStore.getState().pushNotification(restoredText(restoredProject), "success", {
           action: { label: t("dashboard:deleted_projects_open", { name }), onClick: () => navigate(`~${openHref(name)}`) },
         });
         return;
       }
-      setRestored((current) => [restoredProject, ...current.filter((item) => item.id !== project.id)]);
-      dropProject(project.id);
-      onRestored?.();
+      for (const panel of panels) panel.restored(restoredProject);
     } catch (error) {
       const message = t("dashboard:deleted_projects_restore_failed", { title: titleOf(project), message: errMsg(error) });
-      if (mounted.current) setFailure(message);
-      else useAppStore.getState().pushNotification(message, "error");
+      if (panels.size === 0) useAppStore.getState().pushNotification(message, "error");
+      for (const panel of panels) panel.setFailure(message);
     } finally {
-      if (mounted.current) setBusy(project.id, false);
+      setBusy(project.id, false);
     }
   };
 
@@ -269,7 +289,7 @@ function PurgeDeletedProjectDialog({
   }
 
   const confirm = async () => {
-    if (!shown.project || running || blocked) return;
+    if (!shown.project || running || blocked || restoringIds.has(shown.project.id)) return;
     setRunning(true);
     setError(null);
     try {
