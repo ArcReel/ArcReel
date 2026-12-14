@@ -1,10 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Router } from "wouter";
+import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { studioProjectPath } from "@/components/studio/studio-location";
+import { useAppStore } from "@/stores/app-store";
+import { createDeferred } from "@/test/deferred";
 import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
 
 const deletedDemo = {
@@ -20,7 +22,9 @@ function renderPanel(onRestored = vi.fn()) {
   const location = memoryLocation({ path: "/app/settings", record: true });
   render(
     <Router hook={location.hook}>
-      <DeletedProjectsPanel openHref={studioProjectPath} onRestored={onRestored} />
+      <Route path="/app/settings">
+        <DeletedProjectsPanel openHref={studioProjectPath} onRestored={onRestored} />
+      </Route>
     </Router>,
   );
   return { location, onRestored };
@@ -61,6 +65,35 @@ describe("DeletedProjectsPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("「Old」恢复失败：磁盘已满");
     expect(screen.getByRole("button", { name: "恢复「Old」" })).toBeEnabled();
     expect(onRestored).not.toHaveBeenCalled();
+  });
+
+  it("切页后仍能收到每次恢复的结果，点击通知才进入恢复后的项目，不再刷新旧列表", async () => {
+    useAppStore.setState({ workspaceNotifications: [], toast: null });
+    const other = { ...deletedDemo, id: "other#deleted", name: "other", title: "Other" };
+    const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo, other], retention_days: 30 });
+    const first = createDeferred<{ name: string }>();
+    const second = createDeferred<{ name: string }>();
+    vi.spyOn(API, "restoreDeletedProject").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { location, onRestored } = renderPanel();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "恢复「Old」" }));
+    await user.click(screen.getByRole("button", { name: "恢复「Other」" }));
+    act(() => location.navigate("/app/studio"));
+    await act(async () => {
+      first.resolve({ name: "demo-2" });
+      second.reject(new Error("磁盘已满"));
+    });
+
+    const notes = useAppStore.getState().workspaceNotifications;
+    expect(notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tone: "success", text: "原名已被占用，「Old」已恢复为 demo-2" }),
+      expect.objectContaining({ tone: "error", text: "「Other」恢复失败：磁盘已满" }),
+    ]));
+    expect(location.history.at(-1)).toBe("/app/studio");
+    expect(list).toHaveBeenCalledOnce();
+    expect(onRestored).not.toHaveBeenCalled();
+    act(() => notes.find((note) => note.tone === "success")?.action?.onClick());
+    expect(location.history.at(-1)).toBe("/app/studio/demo-2");
   });
 
   it("彻底删除需要二次确认，取消后不删除", async () => {
