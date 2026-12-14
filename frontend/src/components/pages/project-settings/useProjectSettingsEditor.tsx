@@ -14,6 +14,7 @@ import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useAppStore } from "@/stores/app-store";
 import type { CustomProviderInfo, NarrationDefaultsResponse, ProjectData, ProviderInfo } from "@/types";
 import { errMsg, fallbackOnNonAbort } from "@/utils/async";
+import { isoTimestampMicros } from "@/utils/date-format";
 import { normalizeRoute } from "@/utils/generation-mode";
 import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
 import { getCustomProviderModels, getProviderModels } from "@/utils/providers/provider-models";
@@ -26,7 +27,6 @@ import {
   keepSavedStylePreview,
   mergeSettingsEdits,
   pendingStyleUpload,
-  projectWriteTime,
   reconcileStory,
   storedImageQuality,
   STORY_FIELDS,
@@ -222,7 +222,7 @@ export function useProjectSettingsEditor({
       }
       try {
         const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
-        const next = { ...saved, story: storySetting(receipt.overview), updatedAt: projectWriteTime(receipt.updated_at) };
+        const next = { ...saved, story: storySetting(receipt.overview), updatedAt: isoTimestampMicros(receipt.updated_at) };
         return { saved: next, external, refreshed: false };
       } catch (error) {
         const status = error instanceof ApiRequestError ? error.status : undefined;
