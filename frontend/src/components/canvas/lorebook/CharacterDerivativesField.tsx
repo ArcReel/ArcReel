@@ -8,7 +8,6 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
-import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import type { CharacterDerivative } from "@/types";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
@@ -16,16 +15,13 @@ import { AssetImageDialog } from "./AssetImageDialog";
 import type { SheetSelection } from "./sheet-generation";
 import { CharacterDerivativeRow } from "./CharacterDerivativeRow";
 import { useTrackWrite } from "./useAssetWrites";
-import { useCharacterDerivativeSheets } from "./useCharacterDerivativeSheets";
 
 interface CharacterDerivativesFieldProps {
-  studio?: SheetSelection;
+  studio: SheetSelection;
   projectName: string;
   characterName: string;
   derivatives: Record<string, CharacterDerivative>;
-  derivativeReferences?: ReadonlyMap<string, boolean | null>;
   ownerSheet?: string;
-  readOnly: boolean;
   busy: boolean;
 }
 
@@ -34,16 +30,11 @@ export function CharacterDerivativesField({
   projectName,
   characterName,
   derivatives,
-  derivativeReferences,
   ownerSheet,
-  readOnly,
   busy,
 }: CharacterDerivativesFieldProps) {
   const { t } = useTranslation(["assets", "common"]);
-  const ownerFp = useProjectsStore((s) => (ownerSheet ? s.getAssetFingerprint(ownerSheet) : null));
-  const revision = `${JSON.stringify(derivatives)}#${ownerSheet ?? ""}#${ownerFp ?? ""}`;
   const entries = Object.entries(derivatives);
-  const { statuses, refresh } = useCharacterDerivativeSheets(projectName, characterName, revision, !studio && entries.length > 0);
   const [rowKeys, setRowKeys] = useState<{ byName: Record<string, string>; next: number }>({ byName: {}, next: 0 });
   if (entries.some(([name]) => !(name in rowKeys.byName))) {
     setRowKeys((prev) => {
@@ -96,14 +87,10 @@ export function CharacterDerivativesField({
                     characterName={characterName}
                     name={shown.name}
                     derivative={shown.derivative}
-                    referenced={derivativeReferences?.get(shown.name)}
-                    status={statuses[shown.name]}
                     ownerHasSheet={Boolean(ownerSheet)}
-                    readOnly={readOnly}
                     busy={busy}
                     onView={(image) => setViewing({ ...image, open: true })}
                     onRenamed={handleRenamed}
-                    onSheetsChanged={refresh}
                   />
                 ) : <RemovedRow rowKey={key} onRemoved={removeRow} />}
               </RetainedEditUnit>
@@ -111,9 +98,7 @@ export function CharacterDerivativesField({
           })}
         </ul>
       )}
-      {readOnly ? null : (
-        <AddDerivative projectName={projectName} characterName={characterName} busy={busy} onAdded={refresh} />
-      )}
+      <AddDerivative projectName={projectName} characterName={characterName} busy={busy} />
       <AssetImageDialog
         src={viewing?.open ? viewing.src : null}
         title={viewing?.title ?? ""}
@@ -133,12 +118,10 @@ function AddDerivative({
   projectName,
   characterName,
   busy,
-  onAdded,
 }: {
   projectName: string;
   characterName: string;
   busy: boolean;
-  onAdded: () => void;
 }) {
   const { t } = useTranslation(["assets", "common"]);
   const nameId = useId();
@@ -172,7 +155,6 @@ function AddDerivative({
           refreshAfterWrite(projectName, t),
         ),
       );
-      onAdded();
       reset();
       setOpen(false);
     } catch (err) {

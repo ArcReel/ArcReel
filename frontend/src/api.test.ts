@@ -381,16 +381,12 @@ describe("API", () => {
       await API.getVersions("demo", "character_derivatives", "阿岚/战斗装");
       await API.restoreVersion("demo", "character_derivatives", "阿岚/战斗装", 2);
       await API.getVersions("demo", "characters", "阿岚");
-      await API.generateCharacterDerivative("demo", "阿岚", "战斗装");
 
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
         "/api/v1/projects/demo/versions/character-derivative/%E9%98%BF%E5%B2%9A/%E6%88%98%E6%96%97%E8%A3%85",
         "/api/v1/projects/demo/versions/character-derivative/%E9%98%BF%E5%B2%9A/%E6%88%98%E6%96%97%E8%A3%85/restore/2",
         "/api/v1/projects/demo/versions/characters/%E9%98%BF%E5%B2%9A",
-        "/api/v1/projects/demo/generate/character/%E9%98%BF%E5%B2%9A/derivatives/%E6%88%98%E6%96%97%E8%A3%85",
       ]);
-      expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: "POST" });
-      expect(fetchMock.mock.calls[3][1].body).toBeUndefined();
     });
 
     it("builds static file, global asset, and stream URLs", () => {

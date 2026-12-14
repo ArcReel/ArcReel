@@ -33,7 +33,6 @@ interface MergeAssetDialogProps {
   name: string;
   description: string;
   busy?: boolean;
-  writingNames?: ReadonlySet<string>;
 }
 
 type PreviewState =
@@ -58,7 +57,6 @@ export function MergeAssetDialog({
   name,
   description,
   busy = false,
-  writingNames,
 }: MergeAssetDialogProps) {
   const { t } = useTranslation(["assets", "common"]);
   const project = useProjectsStore((s) => s.currentProjectData);
@@ -86,13 +84,9 @@ export function MergeAssetDialog({
 
   const sourceOccupied = useAssetBusy("whole_asset", assetType, projectName, name);
   const targetOccupied = useAssetBusy("whole_asset", assetType, projectName, target);
-  const targetBusyReason = !target
-    ? null
-    : writingNames?.has(target)
-      ? t("assets:merge_target_writing_hint", { name: target })
-      : targetOccupied
-        ? t("assets:merge_target_generating_hint", { name: target })
-        : null;
+  const targetBusyReason = target && targetOccupied
+    ? t("assets:merge_target_generating_hint", { name: target })
+    : null;
 
   const candidates = sameTypeNames(project, assetType).filter((candidate) => candidate !== name);
   const episodes: EpisodeLedger = project?.episodes ?? [];
@@ -100,11 +94,6 @@ export function MergeAssetDialog({
   const rejectIfBusy = (names: string[]) => {
     if (busy || merging) {
       useAppStore.getState().pushToast(t("assets:merge_busy_hint"), "info");
-      return true;
-    }
-    const writing = names.find((asset) => writingNames?.has(asset));
-    if (writing !== undefined) {
-      useAppStore.getState().pushToast(t("assets:merge_target_writing_hint", { name: writing }), "info");
       return true;
     }
     return names.some((asset) => rejectIfAssetBusy("whole_asset", assetType, projectName, asset, t, "assets:merge_busy_hint"));

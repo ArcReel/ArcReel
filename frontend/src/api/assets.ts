@@ -1,6 +1,4 @@
 import type {
-  SingleTaskSubmission,
-  CharacterDerivativeStatus,
   AssetLibraryAccount,
   AssetLibraryAccountList,
   AssetLibraryBindableCredential,
@@ -148,29 +146,6 @@ export const assetsApi = {
       {
         method: "DELETE",
       }
-    );
-  },
-
-  async getCharacterDerivativeSheets(
-    projectName: string,
-    charName: string,
-    options?: { signal?: AbortSignal }
-  ): Promise<{ success: boolean; derivatives: Record<string, CharacterDerivativeStatus> }> {
-    return apiTransport.request(derivativesPath(projectName, charName), { signal: options?.signal });
-  },
-
-  /**
-   * 提交一次衍生资产图生成。指令由衍生自己的外观变化描述加固定守卫构成，请求体没有 prompt。
-   * @enqueue
-   */
-  async generateCharacterDerivative(
-    projectName: string,
-    charName: string,
-    derivativeName: string
-  ): Promise<SingleTaskSubmission> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/generate/character/${encodeURIComponent(charName)}/derivatives/${encodeURIComponent(derivativeName)}`,
-      { method: "POST" }
     );
   },
 

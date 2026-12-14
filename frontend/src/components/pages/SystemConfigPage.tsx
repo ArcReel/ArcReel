@@ -16,7 +16,7 @@ import { cn } from "cn";
 
 import { API } from "@/api";
 import { parseSettingsSection, SETTINGS_PAGES, settingsPageOf, settingsSectionPath, type SettingsPage, type SettingsSection } from "@/app-routes";
-import { PageBody } from "@/components/shared/page-shell/PageShell";
+import { PageBody } from "@/components/shared/page-shell/PageBody";
 import { readSettingsReturnSource } from "@/components/shared/page-shell/return-to";
 import { buttonVariants } from "@/components/ui/button";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";

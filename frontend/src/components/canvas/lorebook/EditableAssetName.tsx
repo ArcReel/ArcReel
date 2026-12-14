@@ -26,7 +26,6 @@ interface EditableAssetNameProps {
   name: string;
   assetType: ProjectAssetType;
   renderTitle: (hidden: boolean) => ReactNode;
-  readOnly?: boolean;
   busy?: boolean;
   onRenamed?: (from: string, to: string) => void;
 }
@@ -36,7 +35,6 @@ export function EditableAssetName({
   name,
   assetType,
   renderTitle,
-  readOnly = false,
   busy = false,
   onRenamed,
 }: EditableAssetNameProps) {
@@ -59,8 +57,6 @@ export function EditableAssetName({
   const trimmed = draft.trim();
   const submitting = previewLoading || renaming;
   const canSubmit = trimmed.length > 0 && !submitting;
-
-  if (readOnly) return renderTitle(false);
 
   const rejectIfBusy = () => {
     if (busy || renaming) {

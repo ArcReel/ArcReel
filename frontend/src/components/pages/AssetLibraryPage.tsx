@@ -10,24 +10,22 @@ import { ASSET_TYPE_ICON, ASSET_TYPES } from "@/components/assets/asset-type-ico
 import { DeleteAssetDialog } from "@/components/assets/DeleteAssetDialog";
 import { LoadMoreSentinel } from "@/components/assets/LoadMoreSentinel";
 import { useAssetPages, type AssetPages } from "@/components/assets/useAssetPages";
-import { PageHeader } from "@/components/shared/page-shell/PageHeader";
-import { PageShell } from "@/components/shared/page-shell/PageShell";
-import { useReturnTo } from "@/components/shared/page-shell/return-to";
+import { PageBody } from "@/components/shared/page-shell/PageBody";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { Asset, AssetType } from "@/types/assets/asset";
+import { AssetLibraryHeader } from "./AssetLibraryHeader";
 
 function isAssetType(value: string | null): value is AssetType {
   return value === "character" || value === "scene" || value === "prop";
 }
 
 export function AssetLibraryPage() {
-  const { t } = useTranslation(["assets", "common"]);
+  const { t } = useTranslation("assets");
   const [pathname, navigate] = useLocation();
   const search = useSearch();
-  const goBack = useReturnTo();
 
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const tabParam = params.get("tab");
@@ -86,77 +84,68 @@ export function AssetLibraryPage() {
   );
 
   return (
-    <PageShell
-      tier="full"
-      header={
-        <PageHeader
-          back={{ label: t("common:back"), onClick: goBack }}
-          title={t("library_title")}
-          subtitle={t("library_subtitle")}
-          actions={
-            <>
-              <InputGroup className="w-56">
-                <InputGroupAddon>
-                  <Search aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  type="search"
-                  aria-label={t("search_label")}
-                  placeholder={t("search_placeholder")}
-                  value={q}
-                  onChange={(event) => setInput({ urlQ, value: event.target.value })}
+    <div className="relative flex h-dvh flex-col overflow-hidden text-foreground">
+      <AssetLibraryHeader>
+        <InputGroup className="w-56">
+          <InputGroupAddon>
+            <Search aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label={t("search_label")}
+            placeholder={t("search_placeholder")}
+            value={q}
+            onChange={(event) => setInput({ urlQ, value: event.target.value })}
+          />
+        </InputGroup>
+        {createButton}
+      </AssetLibraryHeader>
+      <PageBody tier="full">
+        <Tabs value={activeTab} onValueChange={(next: AssetType) => writeQuery({ tab: next })}>
+          <div className="border-b border-border">
+            <TabsList variant="line" aria-label={t("library_tabs_label")} activateOnFocus>
+              {ASSET_TYPES.map((type) => {
+                const Icon = ASSET_TYPE_ICON[type];
+                const count = pages.counts?.[type];
+                return (
+                  <TabsTrigger key={type} value={type}>
+                    <Icon aria-hidden data-icon="inline-start" />
+                    {t(`type.${type}`)}
+                    {count !== undefined && <span className="text-muted-foreground tabular-nums">{count}</span>}
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+          </div>
+          {ASSET_TYPES.map((type) => (
+            <TabsContent key={type} value={type} className="mt-4">
+              {type === activeTab && (
+                <LibraryPanel
+                  type={type}
+                  pages={pages}
+                  searchTerm={searchTerm}
+                  createButton={createButton}
+                  onCardAction={handleCardAction}
                 />
-              </InputGroup>
-              {createButton}
-            </>
-          }
-        />
-      }
-    >
-      <Tabs value={activeTab} onValueChange={(next: AssetType) => writeQuery({ tab: next })}>
-        <div className="border-b border-border">
-          <TabsList variant="line" aria-label={t("library_tabs_label")} activateOnFocus>
-            {ASSET_TYPES.map((type) => {
-              const Icon = ASSET_TYPE_ICON[type];
-              const count = pages.counts?.[type];
-              return (
-                <TabsTrigger key={type} value={type}>
-                  <Icon aria-hidden data-icon="inline-start" />
-                  {t(`type.${type}`)}
-                  {count !== undefined && <span className="text-muted-foreground tabular-nums">{count}</span>}
-                </TabsTrigger>
-              );
-            })}
-          </TabsList>
-        </div>
-        {ASSET_TYPES.map((type) => (
-          <TabsContent key={type} value={type} className="mt-4">
-            {type === activeTab && (
-              <LibraryPanel
-                type={type}
-                pages={pages}
-                searchTerm={searchTerm}
-                createButton={createButton}
-                onCardAction={handleCardAction}
-              />
-            )}
-          </TabsContent>
-        ))}
-      </Tabs>
+              )}
+            </TabsContent>
+          ))}
+        </Tabs>
 
-      <AssetDetailSheet
-        asset={detailAsset}
-        mode={detail?.mode ?? "view"}
-        onModeChange={(mode) => setDetail((prev) => (prev ? { ...prev, mode } : prev))}
-        onClose={() => setDetail(null)}
-        onApply={setApplyTarget}
-        onDelete={setDeleteTarget}
-        onChanged={update}
-      />
-      <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
-      <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />
-      <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={remove} />
-    </PageShell>
+        <AssetDetailSheet
+          asset={detailAsset}
+          mode={detail?.mode ?? "view"}
+          onModeChange={(mode) => setDetail((prev) => (prev ? { ...prev, mode } : prev))}
+          onClose={() => setDetail(null)}
+          onApply={setApplyTarget}
+          onDelete={setDeleteTarget}
+          onChanged={update}
+        />
+        <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
+        <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />
+        <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={remove} />
+      </PageBody>
+    </div>
   );
 }
 
