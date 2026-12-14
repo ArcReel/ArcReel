@@ -470,7 +470,7 @@ export default {
   'studio_lobby_tasks_heading': "Running and queued tasks by project",
   'studio_lobby_tasks_empty': "No running or queued tasks",
   'studio_lobby_account': "Account: {{name}}",
-  'studio_lobby_auth_off': "Sign-in is off. Turn it on under General in global settings.",
+  'studio_lobby_auth_off': "Sign-in is off. Ask your administrator to set AUTH_ENABLED=true in the deployment configuration and restart the service.",
   'studio_lobby_search_label': "Search by project name",
   'studio_lobby_search_empty': "No project name contains “{{query}}”",
   'studio_lobby_clear_search': "Clear search",
