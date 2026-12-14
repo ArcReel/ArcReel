@@ -7,10 +7,8 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useAppStore } from "@/stores/app-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { usageCostParts } from "./usage-cost";
 import { UsagePopover } from "./UsagePopover";
-
-const FALLBACK_CURRENCY = "USD";
 
 export function UsageHeaderEntry({ projectName }: { projectName: string }) {
   const { t } = useTranslation("dashboard");
@@ -27,20 +25,10 @@ export function UsageHeaderEntry({ projectName }: { projectName: string }) {
     if (open) void refresh();
   }, [open, refresh]);
 
-  const cost = summary?.kpi.cost ?? {};
-  const primaryCurrency = summary?.primary_currency ?? null;
-  const entries = costEntries(cost);
-  const primaryEntry = primaryCurrency
-    ? entries.find(([currency]) => currency === primaryCurrency)
-    : undefined;
-  const others = entries.filter(([currency]) => currency !== primaryEntry?.[0]);
-  const primaryText = primaryEntry
-    ? formatCurrencyAmount(primaryEntry[0], primaryEntry[1])
-    : formatCurrencyAmount(primaryCurrency ?? FALLBACK_CURRENCY, 0);
-  const fullCost = [
-    primaryText,
-    ...others.map(([currency, amount]) => formatCurrencyAmount(currency, amount)),
-  ].join(" + ");
+  const cost = summary && usageCostParts(summary.kpi, summary.primary_currency);
+  const primaryText = cost?.main ?? (cost?.unpriced ? t("usage_cost_unpriced") : cost?.subscription ? t("usage_cost_subscription_included") : "—");
+  const others = cost?.others ?? [];
+  const fullCost = [primaryText, ...others].join(" + ");
   const label =
     activeCount > 0
       ? t("usage_entry_aria_active", { cost: fullCost, count: activeCount })
@@ -59,9 +47,9 @@ export function UsageHeaderEntry({ projectName }: { projectName: string }) {
           className={activeCount > 0 ? "animate-breath text-primary" : "text-muted-foreground"}
         />
         <span className="num">{primaryText}</span>
-        {others.map(([currency, amount]) => (
-          <span key={currency} className="num text-xs font-normal text-muted-foreground">
-            {" "}{formatCurrencyAmount(currency, amount)}
+        {others.map((amount) => (
+          <span key={amount} className="num text-xs font-normal text-muted-foreground">
+            {" "}{amount}
           </span>
         ))}
         {activeCount > 0 && (

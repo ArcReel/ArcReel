@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { Button } from "@/components/ui/button";
 import type { UsageSummary } from "@/types";
-import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { costEntries } from "@/utils/providers/cost-format";
+import { formatUsageAmount } from "./usage-cost";
 import { lazyNamed } from "@/utils/lazy-component";
 import { SeriesSwatch } from "./SeriesSwatch";
 import { formatCount } from "./usage-record-format";
@@ -25,20 +26,18 @@ const NAME_KEYS: Record<TrendMetric, { daily: string; weekly: string }> = {
 
 export function UsageTrendCard({ summary }: { summary: UsageSummary | null }) {
   const { t, i18n } = useTranslation("dashboard");
-  const [metric, setMetric] = useState<TrendMetric>("calls");
+  const [selectedMetric, setMetric] = useState<TrendMetric>("calls");
 
   const daily = useMemo(() => summary?.daily ?? [], [summary]);
   const { buckets, weekly } = useMemo(() => buildTrendBuckets(daily), [daily]);
   const primary = summary?.primary_currency ?? null;
+  const metric = primary ? selectedMetric : "calls";
   const excluded = costEntries(summary?.kpi.cost).filter(([currency]) => currency !== primary);
 
   const formatValue = (value: number) =>
     metric === "calls"
       ? formatCount(value, i18n.language)
-      : formatCurrencyAmount(primary ?? "USD", value, {
-          minimumFractionDigits: 0,
-          maximumFractionDigits: 2,
-        });
+      : primary ? formatUsageAmount(primary, value) : "—";
 
   const bucketLabel = (bucket: TrendBucket) =>
     bucket.days > 1
@@ -65,6 +64,7 @@ export function UsageTrendCard({ summary }: { summary: UsageSummary | null }) {
                 size="xs"
                 variant={active ? "secondary" : "ghost"}
                 aria-pressed={active}
+                disabled={option.value === "cost" && !primary}
                 onClick={() => setMetric(option.value)}
               >
                 {t(option.labelKey)}
@@ -104,7 +104,7 @@ export function UsageTrendCard({ summary }: { summary: UsageSummary | null }) {
             {excluded.length > 0
               ? t("usage_trend_cost_footnote_excluded", {
                   currency: primary,
-                  amounts: excluded.map(([currency, amount]) => formatCurrencyAmount(currency, amount)).join(" + "),
+                  amounts: excluded.map(([currency, amount]) => formatUsageAmount(currency, amount)).join(" + "),
                 })
               : t("usage_trend_cost_footnote", { currency: primary })}
           </p>

@@ -10,7 +10,7 @@ import { useUsageRecordsStore } from "@/stores/usage-records-store";
 import { createDeferred } from "@/test/deferred";
 import { makeTask } from "@/test/factories";
 import type { EpisodeItemRef, UsageRecordPage } from "@/types";
-import { makeUsageRecord, makeUsageSummary } from "./usage-fixtures";
+import { makeUsageAgentSession, makeUsageRecord, makeUsageSummary } from "./usage-fixtures";
 import { renderUsageRecordsSection } from "./usage-test-utils";
 
 const EMPTY_PAGE: UsageRecordPage = { items: [], next_cursor: null, total: 0 };
@@ -55,7 +55,24 @@ describe("UsageRecordsSection records", () => {
     vi.useRealTimers();
   });
 
-  it("tells an unpriced call (null cost) from a free one (0) in the cost column", async () => {
+  it("keeps each currency, including explicit zero, separate from subscription usage in a session", async () => {
+    vi.spyOn(API, "getUsageSessions").mockResolvedValue({
+      items: [makeUsageAgentSession({
+        calls: 3, cost: { CNY: 0, USD: 0.000012 }, subscription_calls: 1, api_equivalent_cost: { CNY: 12.8 },
+      })],
+      next_cursor: null,
+      total: 1,
+    });
+    renderUsageRecordsSection("section=usage&u_view=agent");
+
+    const row = await screen.findByRole("row", { name: /分镜讨论/ });
+    expect(row).toHaveTextContent("CN¥0.00");
+    expect(row).toHaveTextContent("$0.000012");
+    expect(row).toHaveTextContent("订阅内 1 次");
+    expect(row).not.toHaveTextContent("12.80");
+  });
+
+  it("distinguishes missing prices, zero cost and small charges", async () => {
     recordsPage = {
       items: [
         makeUsageRecord({
@@ -66,7 +83,7 @@ describe("UsageRecordsSection records", () => {
           unpriced_reason: "missing_rate",
         }),
         makeUsageRecord({ id: 2, segment_id: "E1S02", segment_ref: itemRef("S02", 5), cost_amount: 0 }),
-        makeUsageRecord({ id: 3, segment_id: "E1S03", segment_ref: itemRef("S03", 6), cost_amount: 0.5 }),
+        makeUsageRecord({ id: 3, segment_id: "E1S03", segment_ref: itemRef("S03", 6), cost_amount: 0.000012 }),
       ],
       next_cursor: null,
       total: 3,
@@ -79,7 +96,7 @@ describe("UsageRecordsSection records", () => {
     expect(unpriced.getByText("未定价")).toBeInTheDocument();
     expect(free.queryByText("未定价")).not.toBeInTheDocument();
     expect(free.getByText("$0.00")).toBeInTheDocument();
-    expect(paid.getByText("$0.50")).toBeInTheDocument();
+    expect(paid.getByText("$0.000012")).toBeInTheDocument();
   });
 
   it("keeps the requested page when a download resumes during pagination", async () => {

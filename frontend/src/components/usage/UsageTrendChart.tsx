@@ -7,7 +7,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { SeriesSwatch } from "./SeriesSwatch";
 import { formatRatio } from "./usage-record-format";
 import type { TrendBucket, TrendMetric, TrendSeries } from "./usage-trend";
-import { bucketSuccessRate, bucketTotal, seriesFor, shortDay, trendTicks } from "./usage-trend";
+import { bucketCalls, bucketSuccessRate, bucketTotal, seriesFor, shortDay, trendTicks } from "./usage-trend";
 
 const MAX_BAR_WIDTH = 24;
 const BAR_RADIUS = 4;
@@ -52,6 +52,12 @@ function TrendTooltip({
         <span className="text-subtle-foreground">{t("usage_trend_total")}</span>
         <span className="num">{formatValue(bucketTotal(metric, bucket))}</span>
       </div>
+      {metric === "cost" && (
+        <div className="flex items-center justify-between text-muted-foreground">
+          <span>{t("usage_kpi_calls")}</span>
+          <span className="num">{bucketCalls(bucket)}</span>
+        </div>
+      )}
       {metric === "calls" && (
         <div className="flex items-center justify-between text-muted-foreground">
           <span>{t("usage_kpi_success_rate")}</span>
@@ -98,7 +104,7 @@ export function UsageTrendChart({ buckets, metric, name, formatValue, bucketLabe
               tickFormatter={(value: string) => shortDay(value, i18n.language)}
             />
             <YAxis
-              width={56}
+              width={metric === "cost" ? 90 : 56}
               tickLine={false}
               axisLine={false}
               domain={[0, ticks[ticks.length - 1]]}
