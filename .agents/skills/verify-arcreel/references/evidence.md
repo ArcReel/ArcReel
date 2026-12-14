@@ -14,14 +14,14 @@
 | 越界横滚（`stray_scroll_x`） | 未声明横向滚动的区域没有出现横向滚动 | 同上 |
 | 黑话与原始数据（`ui_leak`） | 可见文本和 placeholder 中不出现原始 JSON、`undefined`/`null`/`NaN`、报错堆栈、HTTP 状态、内部术语（`TaskOutput`、`dry run`、`tool_use`、`stdout` 等，以及 `…Output`/`…Result` 一类驼峰内部类型名）、内部路径与文件名（含 `.agents`、`.claude` 等点目录与 `_remaining.txt` 一类文件）、snake_case 标识符或 i18n 键 | `scanTextLeaks`。`<pre>`/`<code>` 按整块扫描，系统渲染的原始数据同样算泄漏。只豁免明确由用户撰写的内容：输入框与文本域的值、`contenteditable` 区域、`[data-user-content]`，以及 `aria-hidden` 内容 |
 | 文本对比度（`text_contrast`） | 普通文本 ≥ 4.5，大字（≥24px，或 ≥18.66px 且粗体）≥ 3；空输入框的 placeholder 同样适用 | `measureContrast`：把每个文本节点的行盒（placeholder 取输入框内容区中按字体测得的文字宽度）按约 1.5em 切成网格，逐格从截图像素中取真实背景，判定值取各格对比度的低分位（p10），同时记录最差格（`min_ratio`）与不达标格数（`failing_cells`），混合或分裂背景上的局部不可读不会被平均掉。每格背景取与前景可分辨的像素中的主色，整格几乎全是前景色时（例如白字落在白底上）退回整格主色。前景色由 canvas 解析（支持 oklch/lab），不透明度取元素到根的祖先不透明度连乘，placeholder 再乘 `::placeholder` 自身的 `opacity`。跳过 inert、`aria-hidden`、禁用态元素，以及输入框中已输入的值 |
-| 控件常态线索（`control_resting_affordance`） | 输入框、文本域、下拉触发器、可编辑区在常态下至少有一种可辨认线索：填充与周边对比 ≥ 1.1、边线或下划线（含 box-shadow 细线）与周边对比 ≥ 1.1，或显示对比 ≥ 3 的 placeholder。只在毫无线索时判失败，不套用固定的 3:1 描边公式；Studio Glass 的内凹底色加 rgba 细线属于有效线索 | 视觉外框取控件本身，或水平 48px、垂直 72px 范围内带边框的祖先（如输入组、Agent 输入框）。在外框四边内外各 2px 逐行、逐列采样，与外框外 5–7px 的周边主色比较。分别记录 `fill_ratio`、`edge_ratio`、`placeholder_ratio` 与命中的 `cues` |
-| 键盘焦点可见（`focus_indicator`） | 可聚焦的控件与启用态主 CTA 获得键盘焦点时有清晰可见的指示：与常态相比，对比度变化 ≥ 1.5 的像素面积至少等于外框周长（相当于一圈 1px 宽的完整焦点环），焦点环、描边、轮廓或填充变化均可 | `probeFocus`：先聚焦目标，再按 Shift+Tab、Tab 用真实键盘遍历回到目标以触发 `:focus-visible`（焦点陷阱把焦点移走时，按一次键盘后再脚本聚焦，记 `method`），等待过渡结束，截取外框外扩 8px 的焦点态，blur 后截取同一区域的常态，逐像素比较。测量期间隐藏输入光标并折叠选区。另记 ≥3:1 强变化面积与 `wcag_2_4_13`（≥ 2 倍周长）供参考，不作为阻断条件。菜单展开的屏（episode-menu）不做焦点探针，因为键盘遍历会关闭菜单 |
+| 控件常态线索（`control_resting_affordance`） | 输入框、文本域、下拉触发器、可编辑区在常态下至少有一种可辨认线索：填充与周边对比 ≥ 1.1、边线或下划线（含 box-shadow 细线）与周边对比 ≥ 1.1，或显示对比 ≥ 3 的 placeholder。只在毫无线索时判失败，不套用固定的 3:1 描边公式；Studio Glass 的内凹底色加 rgba 细线属于有效线索 | 视觉外框取控件本身，或水平 48px、垂直 72px 范围内带边框的祖先（如输入组、Agent 输入框）。将外框边缘对齐物理像素后，沿四边逐行、逐列采样，与外框外 5–7px 的周边主色比较。分别记录 `fill_ratio`、`edge_ratio`、`placeholder_ratio` 与命中的 `cues` |
+| 键盘焦点可见（`focus_indicator`） | 可聚焦的控件与启用态主 CTA 获得键盘焦点时有清晰可见的指示：与常态相比，对比度变化 ≥ 1.5 的像素面积至少等于外框周长（相当于一圈 1px 宽的完整焦点环），焦点环、描边、轮廓或填充变化均可 | `probeFocus`：先聚焦目标，再按 Shift+Tab、Tab 用真实键盘遍历回到目标以触发 `:focus-visible`（焦点陷阱把焦点移走时，按一次键盘后再脚本聚焦，记 `method`），等待过渡结束，截取外框外扩 8px 的焦点态，blur 后截取同一区域的常态，逐像素比较。测量期间隐藏输入光标并折叠选区。另记 ≥3:1 强变化面积与 `wcag_2_4_13`（≥ 2 倍周长）供参考，不作为阻断条件。首次引导浮层只检查常态和操作，不运行焦点探针 |
 | 焦点无法测量（`focus_unmeasured`） | 可聚焦控件在键盘遍历后焦点没有停留在目标上、截图期间焦点离开，或失焦后控件位移 | 同上，`reason` 写明原因 |
-| 桌面侧栏（`sidebar_collapsed_on_desktop`） | 桌面档的概览页侧栏为展开态 | 概览页没有「展开侧栏」按钮 |
+| 桌面侧栏（`sidebar_collapsed_on_desktop`） | 视口宽度 ≥ 1280px 时，首集脚本页的侧栏展开 | 检查脚本页的「展开侧栏」按钮是否可见 |
 | 主题生效（`theme_not_applied`）、引导状态（`onboarding_not_seen`） | `.dark` 类与目标主题一致；种子阶段跳过引导后，新会话的 `/api/v1/onboarding/status` 返回 `seen: true` | 前者每屏检查，后者在每格打开大厅时检查 |
 | 网络与控制台（`network_or_console`） | 没有 HTTP ≥400 响应、`pageerror` 或控制台错误 | 种子、主题、矩阵、窄窗各阶段按浏览器上下文收集 |
 | 持久化（`persistence`）、主题持久化（`theme_persistence`） | 刷新或新会话后能回读种子数据；`project.json` 含标题，`source/episode_1.txt` 的内容等于原文；主题偏好刷新后保持 | 种子与主题阶段检查 |
-| 向导（`wizard_initial_focus`、`wizard_cancel_changed_projects`） | 打开向导时标题框获得焦点；取消后仍在大厅，项目卡片数与落盘项目目录数不变 | 种子阶段与每格 create-wizard 屏 |
+| 新建项目（`wizard_initial_focus`、`wizard_required_gate`、`wizard_cancel_changed_projects`） | 打开时标题框获得焦点。未填必填项时创建按钮禁用并提示缺项。取消后仍在大厅，项目卡片数与落盘项目目录数不变 | 种子阶段检查初始焦点，每格 `create-wizard` 屏检查必填项和取消结果 |
 | 窄窗探针（`narrow_*`） | 见 [主题与外壳](../features/theme-and-shell.md) | 只判断可操作性 |
 | 驱动失败（`drive_failed`）、实例不健康（`instance_unhealthy`） | 格或阶段没有走完；开跑前或失败后复检的 Doctor 未通过 | 驱动失败的单元记为未覆盖 |
 

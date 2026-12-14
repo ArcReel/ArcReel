@@ -111,7 +111,7 @@ For a long-running or production instance, we recommend PostgreSQL. Follow the [
 
 ## 3. Complete the Initial Setup {#first-time-setup}
 
-After signing in, first complete the onboarding tour and open the read-only demo project. It introduces the project lobby, workbench, Agent, and settings without consuming model credits.
+The first time you enter the project lobby, the tour introduces the four production stages and ways to start a project. You can skip the tour and replay it later in **Settings → About**. To try writing a shot by hand, create a blank project. You can do this without configuring a model.
 
 Then open **Settings**.
 
