@@ -159,6 +159,48 @@ describe("ComfyuiEndpointDetail", () => {
     expect(infer.mock.calls[1][0]).toEqual(expect.objectContaining({ bindings: { output: [OUTPUT] } }));
   });
 
+  it("offers to save newly recognized consumers and can discard them back to the stored targets", async () => {
+    const refs = ["401", "402"].map((node) => ({ node, input: "image", class_type: "LoadImage" }));
+    const targets = refs.map((ref, index) => ({ ...ref, consumer: {
+      node: "136", class_type: "MiniMaxH3ReferenceToVideo", input: `ref_images.ref_image_${index}`,
+    } }));
+    const stored = definition({
+      workflow: {
+        ...WORKFLOW,
+        "401": { class_type: "LoadImage", inputs: { image: "" } },
+        "402": { class_type: "LoadImage", inputs: { image: "" } },
+        "136": { class_type: "MiniMaxH3ReferenceToVideo", inputs: {
+          "ref_images.ref_image_0": ["401", 0], "ref_images.ref_image_1": ["402", 0],
+        } },
+      },
+      bindings: { prompt: [PROMPT], output: [OUTPUT], reference_images: refs },
+    });
+    vi.spyOn(API, "inferComfyuiBindings").mockResolvedValue(inference({ bindings: {
+      reference_images: { state: "auto_selected", candidates: targets.map((t) => candidate(t, { selected: true })), notes: [] },
+    } }));
+    const updated = { ...stored, bindings: { ...stored.bindings, reference_images: targets } };
+    const update = vi.spyOn(API, "updateCustomEndpoint").mockResolvedValue(savedRecord(updated));
+    const onReimport = vi.fn();
+    const open = () => renderDetail({ record: savedRecord(stored), definition: stored, inference: null, onReimport });
+    const first = open();
+    const save = () => screen.getByRole("button", { name: "保存" });
+    await screen.findByText("reference_images");
+    expect(save()).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    await screen.findByText("reference_images");
+    expect(save()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "重新导入" }));
+    expect(onReimport).toHaveBeenCalledWith(stored);
+    expect(update).not.toHaveBeenCalled();
+    first.unmount();
+
+    open();
+    await screen.findByText("reference_images");
+    await userEvent.click(save());
+    expect(update).toHaveBeenCalledWith(8, updated);
+    expect(save()).toBeDisabled();
+  });
+
   it("saves the definition with the confirmed bindings, then has nothing left to save", async () => {
     const created = savedRecord(definition({ bindings: { prompt: [PROMPT], output: [OUTPUT] } }));
     const create = vi.spyOn(API, "createCustomEndpoint").mockResolvedValue(created);
