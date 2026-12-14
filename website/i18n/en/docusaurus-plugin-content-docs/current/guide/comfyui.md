@@ -44,13 +44,15 @@ Import steps:
 4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.
 5. Save the workflow. On a new connection, check the model ID in the prefilled row and save the provider. On an existing connection, check the values in the dialog and choose **Add model**.
 
+If the workflow was saved but the list failed to load, select **Retry** to reload just the list. If you’ve left the Providers page, retry from the notification. Once the list loads, select **Open endpoint** to see the saved workflow.
+
 To review the bindings again, select the model, expand **Advanced · Catalog, bindings and endpoints** and select **Open in Endpoints**. You can also manage saved workflows under Settings → Providers → Advanced → Endpoints.
 
-Each provider model selects one workflow. The workflow holds fixed values such as checkpoints, LoRAs, and samplers. To change them, edit the workflow in ComfyUI, export it again, and update the endpoint with Re-import. Re-import attempts to rematch existing bindings by node identity; manually review every item marked for confirmation.
+Each provider model selects one workflow. The workflow holds fixed values such as checkpoints, LoRAs, and samplers. To change them, edit the workflow in ComfyUI, export it again, and update the endpoint with Re-import. When you open an endpoint or re-import a workflow, check nodes marked **Rematched** and choose new targets for any lost bindings. Save to use the new bindings for generation. **Discard changes** restores the saved bindings.
 
 ## 3. Node Bindings {#bindings}
 
-ComfyUI has no shared convention for parameters: each node in an export carries only `inputs`, a `class_type`, and a title, so which node takes the prompt and which one emits the final media can only be inferred. ArcReel confines that inference to the import step and produces **candidates** only: a single highest-scoring candidate is marked as detected, tied candidates are left for you to choose between, and when there is no candidate at all you can pick any node input by hand. Mark capabilities this workflow genuinely lacks as unsupported — ArcReel then stops inferring them and never writes them into the graph.
+ComfyUI has no shared convention for parameters: each node in an export carries only `inputs`, a `class_type`, and a title, so which node takes the prompt and which one emits the final media can only be inferred. ArcReel suggests **candidates** during review: a single highest-scoring candidate is marked as detected, tied candidates are left for you to choose between, and when there is no candidate at all you can pick any node input by hand. Mark capabilities this workflow genuinely lacks as unsupported — ArcReel then stops inferring them and never writes them into the graph.
 
 ### 3.1 Common Bindings {#binding-table}
 

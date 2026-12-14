@@ -1566,6 +1566,8 @@ export default {
   provider_included: "Lượt gọi trong gói thuê bao chỉ được ghi nhận mức sử dụng, không cộng vào chi phí.",
   provider_import_workflow: "Nhập quy trình",
   provider_choose_workflow: "Chọn quy trình có sẵn",
+  provider_workflow_load_failed: "Đã lưu quy trình “{{name}}” ({{key}}) nhưng không tải được danh sách quy trình. Hãy thử lại.",
+  provider_workflow_loaded: "Đã cập nhật danh sách quy trình. Bạn có thể mở “{{name}}” ({{key}}).",
   provider_workflow_refresh_failed: "Đã lưu quy trình nhưng không tải được danh sách quy trình. Hãy thử lại để tiếp tục thêm mô hình.",
   provider_workflow_hint: "Chọn tệp JSON đã xuất từ ComfyUI ở định dạng API. Kiểm tra liên kết nút trước khi lưu.",
   'provider_list': 'Danh sách nhà cung cấp',

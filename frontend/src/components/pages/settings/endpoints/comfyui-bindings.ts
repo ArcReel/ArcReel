@@ -174,6 +174,7 @@ function targetLanding(target: ComfyuiBindingTarget): string | null {
 export function bindingsFromInference(
   inference: ComfyuiInferResponse,
   mediaType: ComfyuiMediaType,
+  confirmed: ComfyuiBindings = {},
 ): ComfyuiBindings {
   const bindings: ComfyuiBindings = {};
   for (const key of bindingKeysFor(mediaType)) {
@@ -184,24 +185,16 @@ export function bindingsFromInference(
       continue;
     }
     if (result.state !== "auto_selected") continue;
-    const selected = result.candidates.filter((candidate) => candidate.selected).map((c) => c.target);
+    const selected = result.candidates.filter((candidate) => candidate.selected).map(({ target, origin }) => {
+      // 只沿用同一落点的原条目，避免给未记录标题的绑定凭空制造修改。消费者以当前连线为准。
+      if (origin !== "kept") return target;
+      const previous = confirmed[key]?.find((item) => sameTarget(item, target));
+      if (!previous) return target;
+      return isListBindingKey(key) ? { ...previous, consumer: target.consumer } : previous;
+    });
     if (selected.length > 0) bindings[key] = selected;
   }
   return bindings;
-}
-
-// 保留已确认的顺序、落点和手工参数。仅同一落点成功重匹配时才采用服务端的 consumer（含移除）。
-export function refreshConsumers(confirmed: ComfyuiBindings, inferred: ComfyuiBindings): ComfyuiBindings {
-  const next = { ...confirmed };
-  for (const key of ["reference_images", "reference_audio"] as const) {
-    const targets = confirmed[key];
-    if (!targets) continue;
-    next[key] = targets.map((target) => {
-      const match = inferred[key]?.find((item) => sameTarget(item, target));
-      return match ? { ...target, consumer: match.consumer } : target;
-    });
-  }
-  return next;
 }
 
 export function pruneBindings(bindings: ComfyuiBindings, mediaType: ComfyuiMediaType): ComfyuiBindings {

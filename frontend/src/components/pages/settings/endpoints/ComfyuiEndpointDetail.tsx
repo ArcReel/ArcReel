@@ -29,7 +29,6 @@ import {
   classTypeCounts,
   definitionFingerprint,
   pruneBindings,
-  refreshConsumers,
   saveBlockers,
   testRefused,
   workflowNodes,
@@ -101,7 +100,9 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
 
   const [definition, setDefinition] = useState(initialDefinition);
   const [bindings, setBindings] = useState<ComfyuiBindings>(() =>
-    initialInference ? bindingsFromInference(initialInference, initialDefinition.media_type) : initialDefinition.bindings,
+    initialInference
+      ? bindingsFromInference(initialInference, initialDefinition.media_type, initialDefinition.bindings)
+      : initialDefinition.bindings,
   );
   const [touched, setTouched] = useState<ReadonlySet<ComfyuiBindingKey>>(() => new Set());
   const [inference, setInference] = useState<ComfyuiInferResponse | null>(initialInference);
@@ -135,9 +136,9 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
         setInference(result);
         // 放弃修改时只恢复候选列表，不能再次把刚放弃的推断写入草稿。
         if (restore) return;
-        const inferred = bindingsFromInference(result, payload.media_type);
+        const inferred = bindingsFromInference(result, payload.media_type, payload.bindings);
         if (focusKey === null) {
-          setBindings({ ...inferred, ...refreshConsumers(payload.bindings, inferred) });
+          setBindings(inferred);
         } else if (manualSeq.current.get(focusKey) === sinceEdit) {
           setBindings((current) => {
             const next = { ...current };
@@ -247,9 +248,9 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
 
   const saveDefinition = useCallback(async (): Promise<boolean> => {
     if (!dirty) return true;
+    if (pending) return false;
     setSaveState({ status: "saving", error: null });
     try {
-      if (inference === null || reinferring !== null) throw new Error(t("ce_cf_inferring"));
       if (blockers.length > 0) throw new Error(t("ce_cf_save_blocked"));
       const saved =
         record === null ? await API.createCustomEndpoint(draft) : await API.updateCustomEndpoint(record.id, draft);
@@ -261,7 +262,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
       setSaveState({ status: "error", error: errMsg(e, t("ce_save_failed")) });
       return false;
     }
-  }, [dirty, inference, reinferring, blockers.length, record, draft, onSaved, t]);
+  }, [dirty, pending, blockers.length, record, draft, onSaved, t]);
 
   useEffect(() => {
     if (saveState.status !== "saved") return;
@@ -284,7 +285,13 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
     voidCall(load(persisted, null, true));
   };
 
-  useLeaveGuard({ scope: "scope" in props ? props.scope : undefined, dirty, saving, save: saveDefinition, discard: onDiscard });
+  useLeaveGuard({
+    scope: "scope" in props ? props.scope : undefined,
+    dirty,
+    saving,
+    save: pending ? null : saveDefinition,
+    discard: onDiscard,
+  });
 
   const controls = {
     dirty,
@@ -349,7 +356,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
       )}
       footer={
         <fieldset disabled={marketUpdatePending}>
-          <SaveBar unit={controls} className="max-w-178" />
+          <SaveBar unit={controls} saveDisabled={pending} className="max-w-178" />
         </fieldset>
       }
     >

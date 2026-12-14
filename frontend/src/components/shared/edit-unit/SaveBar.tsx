@@ -6,7 +6,11 @@ import { Button } from "@/components/ui/button";
 
 import { SaveStatus, type EditUnitControls } from "./SaveStatus";
 
-export function SaveBar({ unit, className }: { unit: EditUnitControls; className?: string }) {
+export function SaveBar({ unit, className, saveDisabled }: {
+  unit: EditUnitControls;
+  className?: string;
+  saveDisabled?: boolean;
+}) {
   const { t } = useTranslation("common");
   const saving = unit.status === "saving";
 
@@ -19,7 +23,7 @@ export function SaveBar({ unit, className }: { unit: EditUnitControls; className
         <Button variant="outline" disabled={!unit.dirty || saving} onClick={unit.discard}>
           {t("discard_changes")}
         </Button>
-        <Button disabled={!unit.dirty || saving} onClick={() => void unit.save()}>
+        <Button disabled={!unit.dirty || saving || saveDisabled} onClick={() => void unit.save()}>
           {saving ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
           {t("save")}
         </Button>

@@ -379,7 +379,7 @@ export function ComfyuiBindingTable({
                     <span className="text-muted-foreground">{t("ce_cf_unsupported_text")}</span>
                   ) : status === "ambiguous" ? (
                     <span className="text-warn">
-                      {candidates.length > 0
+                      {result?.state === "ambiguous" && candidates.length > 0
                         ? t("ce_cf_ambiguous_text", { n: candidates.length })
                         : t("ce_cf_lost_text")}
                     </span>
