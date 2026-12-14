@@ -1,195 +1,24 @@
-// FROZEN (B-line retirement): workbench tour scenarios in this file are bound to legacy workbench layout/DOM (@workbench-frozen).
-// Keep frozen workbench scenarios passing until B-line replaces them; do not add new workbench coverage here.
-// Lobby-only welcome, empty-lobby, and wizard keyboard-focus scenarios remain @non-workbench (`protected`) and actively maintained.
-import type { Page } from "@playwright/test";
-import { PROTECTED_CONTRACT_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
-import { expect, test, type ApiOverrides } from "../support/test.ts";
+import { expect } from "../support/test.ts";
 
+const unseen = { "GET /api/v1/onboarding/status": { status: 200, body: { seen: false } } };
 
-const LOBBY_PATH = "/app/projects";
-const DEMO_PATH = "/app/projects/onboarding_demo";
-
-const UNSEEN: ApiOverrides = { "GET /api/v1/onboarding/status": { status: 200, body: { seen: false } } };
-const EMPTY_LOBBY: ApiOverrides = { ...UNSEEN, "GET /api/v1/projects": { status: 200, body: { projects: [] } } };
-
-const tour = (page: Page) => page.locator(".driver-popover");
-const tourTitle = (page: Page) => tour(page).locator(".driver-popover-title");
-
-async function tourReady(page: Page) {
-  await expect(tourTitle(page)).toBeVisible();
-}
-
-async function next(page: Page) {
-  const previous = await tourTitle(page).textContent();
-  await tour(page).locator(".driver-popover-next-btn").click();
-  await expect(tourTitle(page)).not.toHaveText(previous ?? "");
-  await expect(tourTitle(page)).toBeVisible();
-}
-
-/** 遮罩上凿开的高亮框对准当前锚点：driver 把高亮框写成 SVG 路径的第二段，上沿是锚点上沿减去 stagePadding。 */
-async function expectHighlightOnAnchor(page: Page) {
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const d = document.querySelector(".driver-overlay path")?.getAttribute("d") ?? "";
-        const stageTop = Number(/M[\d.]+,([\d.]+) h/.exec(d)?.[1]);
-        const anchorTop = document.querySelector(".driver-active-element")?.getBoundingClientRect().top ?? NaN;
-        return Math.abs(stageTop - (anchorTop - 8));
-      }),
-    )
-    .toBeLessThan(1);
-}
-
-async function expectPopoverBesideAnchor(page: Page) {
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const popover = document.querySelector(".driver-popover")?.getBoundingClientRect();
-        const anchor = document.querySelector(".driver-active-element")?.getBoundingClientRect();
-        if (!popover || !anchor) return NaN;
-        const width = Math.min(popover.right, anchor.right) - Math.max(popover.left, anchor.left);
-        const height = Math.min(popover.bottom, anchor.bottom) - Math.max(popover.top, anchor.top);
-        return Math.max(0, width) * Math.max(0, height);
-      }),
-    )
-    .toBe(0);
-}
-
-async function advance(page: Page, steps: number) {
-  for (let i = 0; i < steps; i++) await next(page);
-}
-
-defineRegionScenarios("新手引导", [
+defineRegionScenarios("首次使用", [
   {
-    name: "首次进入大厅：欢迎气泡居中，遮罩盖住页面",
-    path: LOBBY_PATH,
-    api: UNSEEN,
+    name: "从默认入口进入大厅，键盘可在引导中前进与返回",
+    path: "/",
+    api: unseen,
+    a11y: "all-viewports",
     viewports: "both",
-    a11y: true,
-    contract: "protected",
-    ready: tourReady,
-    act: async (page) => {
-      await expect(tourTitle(page)).toHaveText("欢迎使用 ArcReel");
-      await expect(tour(page)).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "第 6 步：空大厅上方出现「示例项目」区块，空状态保持不变",
-    path: LOBBY_PATH,
-    api: EMPTY_LOBBY,
-    viewports: "both",
-    contract: "protected",
-    ready: tourReady,
-    act: async (page) => {
-      await advance(page, 5);
-      await expect(tourTitle(page)).toHaveText("演示项目");
-      await expect(page.getByRole("region", { name: "示例项目" })).toBeVisible();
-      await expect(page.getByText("还没有项目")).toBeVisible();
-      await expectHighlightOnAnchor(page);
-      await expectPopoverBesideAnchor(page);
-      await expect(tour(page)).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "第 7 步：演示 Agent 面板，工序行与禁用的输入框",
-    path: LOBBY_PATH,
-    api: UNSEEN,
-    ready: tourReady,
-    act: async (page) => {
-      await advance(page, 6);
-      await expect(tourTitle(page)).toHaveText("Agent");
-      await expect(page).toHaveURL(DEMO_PATH);
-      await expect(page.getByText("开始制作", { exact: true })).toBeVisible();
-      await expect(page.getByRole("textbox", { name: /./ }).last()).toBeDisabled();
-      await expect(tour(page)).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "第 9 步：落到集页的分镜视图",
-    path: LOBBY_PATH,
-    api: UNSEEN,
-    ready: tourReady,
-    act: async (page) => {
-      await advance(page, 8);
-      await expect(tourTitle(page)).toHaveText("分镜");
-      await expect(page).toHaveURL(/\/episodes\/1\?view=board$/);
-      await expect(tour(page)).toBeInViewport({ ratio: 1 });
-    },
-  },
-  ...([
-    ["vi", "越南语", "Chào mừng đến với ArcReel"],
-    ["ru", "俄语", "Добро пожаловать в ArcReel"],
-  ] as const).map(([locale, label, welcomeTitle]) => ({
-    name: `${label}：每一步的气泡都完整落在视口内`,
-    path: LOBBY_PATH,
-    api: UNSEEN,
-    ready: async (page: Page) => {
-      await page.evaluate((language) => localStorage.setItem("i18nextLng", language), locale);
-      await page.reload();
-      await tourReady(page);
-    },
-    act: async (page: Page) => {
-      await expect(tourTitle(page)).toHaveText(welcomeTitle);
-      await expect(tour(page)).toBeInViewport({ ratio: 1 });
-      for (let step = 2; step <= 11; step++) {
-        await next(page);
-        await expect(tour(page)).toBeInViewport({ ratio: 1 });
-      }
-    },
-  })),
-  {
-    name: "演示工作台：顶栏「演示 · 只读」徽标聚焦后显示说明",
-    path: DEMO_PATH,
-    a11y: true,
     ready: async (page) => {
-      await page.getByText("演示 · 只读").waitFor();
+      await expect(page.getByRole("dialog", { name: "欢迎使用 ArcReel" })).toBeVisible();
+      await expect(page).toHaveURL("/app/studio");
     },
     act: async (page) => {
-      await page.getByRole("button", { name: /^切换项目/ }).focus();
-      await page.keyboard.press("Tab");
-      await expect(page.getByText("演示 · 只读")).toBeFocused();
-      await expect(page.locator("[data-slot=tooltip-content]")).toBeInViewport({ ratio: 1 });
+      await page.getByRole("button", { name: "下一步" }).press("Enter");
+      await expect(page.getByRole("dialog", { name: "新建项目" })).toContainText("从备份导入");
+      await page.getByRole("button", { name: "上一步" }).press("Enter");
+      await expect(page.getByRole("button", { name: "跳过" })).toBeVisible();
     },
   },
-], { spec: "onboarding.spec.ts" });
-
-
-test(
-  "已有新建项目向导时启动引导：焦点只归气泡，结束后归还对话框",
-  { tag: PROTECTED_CONTRACT_TAG },
-  async ({ page, api }) => {
-  api.override({ "POST /api/v1/onboarding/seen": { status: 200, body: { success: true } } });
-  let releaseStatus!: () => void;
-  const released = new Promise<void>((resolve) => { releaseStatus = resolve; });
-  await page.route("**/api/v1/onboarding/status", async (route) => {
-    await released;
-    await route.fulfill({ json: { seen: false } });
-  });
-  await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
-  await page.goto(LOBBY_PATH);
-  await page.getByRole("button", { name: "新建项目" }).first().click();
-  const wizard = page.locator("[data-slot=dialog-content]").filter({ has: page.getByRole("heading", { name: "新建项目" }) });
-  const name = wizard.getByRole("textbox").first();
-  await name.focus();
-  releaseStatus();
-  await tourReady(page);
-
-  for (let i = 0; i < 4; i++) {
-    await page.keyboard.press("Tab");
-    await expect.poll(() => page.evaluate(() =>
-      Boolean(document.activeElement?.closest(".driver-popover")),
-    )).toBe(true);
-  }
-  await tour(page).locator(".driver-popover-next-btn").focus();
-  await page.keyboard.press("Enter");
-  await expect(tourTitle(page)).not.toHaveText("欢迎使用 ArcReel");
-  await expect(wizard).toBeVisible();
-
-  await page.keyboard.press("Escape");
-  await expect(tour(page)).toHaveCount(0);
-  await expect(name).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(wizard).toHaveCount(0);
-});
+]);

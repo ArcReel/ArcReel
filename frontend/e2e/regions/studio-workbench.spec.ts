@@ -1,13 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 import { recordedDemoEpisode, recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
 import { FIXED_NOW, RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
-import { regionContractTag, regionSpecTier } from "../support/region-triage.ts";
 import { box, viewport, waitForEntrance } from "../support/region-helpers.ts";
 import { expect, expectReachableLayout, test, type ApiOverrides } from "../support/test.ts";
 import { VIEWPORT_CONTRACT_TAG } from "../support/viewports.ts";
 
 // 新工作台（Studio Glass）壳层：布局矩阵、让位顺序与两个断点、切集只加载本集投影。
-const TAGS = [VIEWPORT_CONTRACT_TAG, regionContractTag(regionSpecTier("studio-workbench.spec.ts"))];
+const TAGS = [VIEWPORT_CONTRACT_TAG];
 const LONG_TITLE = "雨夜里的旧城茶馆与修表匠的约定，巡夜人提着灯从箭楼下走过";
 const EPISODE_COUNT = 24;
 

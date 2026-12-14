@@ -94,12 +94,12 @@ defineRegionScenarios("Agent 记忆", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-], { spec: "agent-memory.spec.ts" });
+]);
 
 defineRegionScenarios("项目记忆", [
   {
     name: "文件很多、索引很长（压力）：改动后提示条可见，页面滚到底列表末尾的新建入口可见",
-    path: "/app/projects/demo/settings?tab=memory",
+    path: "/app/studio/demo/settings?tab=memory",
     api: PROJECT_FILES,
     ready: async (page) => {
       await expect(editor(page)).toHaveValue(/第 300 条记忆/);
@@ -109,8 +109,8 @@ defineRegionScenarios("项目记忆", [
       await expect(page.getByRole("button", { name: "保存" })).toBeVisible();
       await expect(page.getByRole("button", { name: "保存" })).toHaveCount(1);
       await waitForEntrance(page.locator("body"));
-      await page.getByRole("main").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      await page.getByRole("main").locator(":scope > .overflow-y-auto").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
       await expect(page.getByRole("link", { name: "新建记忆文件" })).toBeInViewport({ ratio: 1 });
     },
   },
-], { spec: "agent-memory.spec.ts" });
+]);

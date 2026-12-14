@@ -324,4 +324,4 @@ defineRegionScenarios("使用记录", [
       await expect(page.getByRole("button", { name: "下一页" })).toBeInViewport();
     },
   },
-], { spec: "usage.spec.ts" });
+]);

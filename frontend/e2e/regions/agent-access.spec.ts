@@ -121,4 +121,4 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await expect(confirm.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-], { spec: "agent-access.spec.ts" });
+]);

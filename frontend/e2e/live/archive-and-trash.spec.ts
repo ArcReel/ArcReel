@@ -56,13 +56,13 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
   });
 
   // 1. Export the project archive from the lobby card menu and capture the downloaded ZIP.
-  await page.goto("/app/projects");
+  await page.goto("/app/studio");
   await page.getByRole("button", { name: `「${projectTitle}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "导出" }).click();
 
   const exportDialog = page.getByRole("dialog", { name: "选择导出范围" });
   await expect(exportDialog).toBeVisible();
-  await exportDialog.getByRole("radio", { name: /全部数据/ }).click();
+  await exportDialog.getByText(/^(?:全部数据)$/, { exact: true }).click();
 
   const downloadPromise = page.waitForEvent("download");
   await exportDialog.getByRole("button", { name: "导出", exact: true }).click();
@@ -79,7 +79,9 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
 
   // 2. Re-import the downloaded ZIP via the lobby import button, resolving the duplicate project ID conflict.
   const fileChooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "导入 ZIP…" }).click();
+  await page.getByRole("button", { name: "新建项目" }).click();
+  await page.getByText(/^(?:从备份导入)$/, { exact: true }).click();
+  await page.getByRole("button", { name: "选择备份文件" }).click();
   const chooser = await fileChooserPromise;
   await chooser.setFiles(archivePath);
 
@@ -112,10 +114,10 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
     await importDiagnostics.getByRole("button", { name: "关闭" }).click();
     await expect(importDiagnostics).toBeHidden();
   }
-  await page.waitForURL(new RegExp(`/app/projects/${importedName}`));
+  await page.waitForURL(new RegExp(`/app/studio/${importedName}`));
 
   // 3. Reload readback confirms character metadata, sheet bytes, and episode survived export → import.
-  await page.goto(`/app/projects/${importedName}/characters`);
+  await page.goto(`/app/studio/${importedName}/assets`);
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
@@ -217,7 +219,7 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   const eventStreamReady = page.waitForResponse(
     (resp) => new URL(resp.url()).pathname === `${API}/projects/${projectName}/events/stream` && resp.status() === 200,
   );
-  await page.goto(`/app/projects/${projectName}/characters`);
+  await page.goto(`/app/studio/${projectName}/assets`);
   await eventStreamReady;
   await page.waitForFunction(() => Boolean((window as unknown as { __e2eSseSnapshotReceived?: boolean }).__e2eSseSnapshotReceived));
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
@@ -229,6 +231,7 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await expect(outOfBandDelete).toBeOK();
   await expect(page.getByRole("button", { name: sseCharacterName, exact: true })).toHaveCount(0);
 
+  await page.getByRole("button", { name: characterName, exact: true }).click();
   await page.getByRole("button", { name: `「${characterName}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "删除" }).click();
   const deleteAssetDialog = page.getByRole("alertdialog");
@@ -250,7 +253,7 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
       new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
       resp.status() === 200,
   );
-  await page.goto(`/app/projects/${projectName}/settings?tab=files`);
+  await page.goto(`/app/studio/${projectName}/settings?tab=files`);
   await initialFileView;
   await expect(fileSections).toBeVisible();
   const reloadedFileView = page.waitForResponse(
@@ -283,12 +286,12 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await page.getByRole("button", { name: "恢复", exact: true }).first().click();
   expect((await restoreAssetReply).ok()).toBe(true);
 
-  await page.goto(`/app/projects/${projectName}/characters`);
+  await page.goto(`/app/studio/${projectName}/assets`);
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
 
   // 3. Soft-delete the whole project from the lobby, reload to verify removal, then restore from deleted-projects dialog.
-  await page.goto("/app/projects");
+  await page.goto("/app/studio");
   await page.getByRole("button", { name: `「${projectTitle}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "删除" }).click();
   const deleteProjectDialog = page.getByRole("alertdialog", { name: `删除「${projectTitle}」？` });
@@ -303,23 +306,21 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await expect(page.getByRole("link", { name: new RegExp(sentinelProjectTitle) })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "已删除项目" }).click();
-  const deletedDialog = page.getByRole("dialog", { name: "已删除项目" });
-  await expect(deletedDialog).toBeVisible();
+  await page.getByRole("link", { name: "已删除项目" }).click();
   const restoreProjectReply = page.waitForResponse(
     (resp) =>
       resp.request().method() === "POST" &&
       new URL(resp.url()).pathname.startsWith(`${API}/deleted-projects/`) &&
       new URL(resp.url()).pathname.endsWith("/restore"),
   );
-  await deletedDialog.getByRole("button", { name: `恢复「${projectTitle}」` }).click();
+  await page.getByRole("button", { name: `恢复「${projectTitle}」` }).click();
   expect((await restoreProjectReply).ok()).toBe(true);
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /回到大厅/ }).click();
 
   // 4. Reload lobby & project characters to prove full metadata + sheet durability across soft-delete/restore.
   await page.reload();
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toBeVisible();
-  await page.goto(`/app/projects/${projectName}/characters`);
+  await page.goto(`/app/studio/${projectName}/assets`);
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
 

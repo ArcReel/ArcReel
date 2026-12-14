@@ -149,4 +149,4 @@ defineRegionScenarios("全局设置", [
       await expect(page.getByRole("radiogroup", { name: "新增图片保存位置" })).toHaveCount(0);
     },
   },
-], { spec: "settings.spec.ts" });
+]);

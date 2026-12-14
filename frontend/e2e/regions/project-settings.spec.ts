@@ -8,7 +8,7 @@ const RECORDED = loadRecordedResponses();
 const PROJECT_KEY = "GET /api/v1/projects/demo/workspace";
 
 function settings(tab?: string) {
-  return tab ? `/app/projects/demo/settings?tab=${tab}` : "/app/projects/demo/settings";
+  return tab ? `/app/studio/demo/settings?tab=${tab}` : "/app/studio/demo/settings";
 }
 
 function projectWith(fields: Record<string, unknown>): ApiOverrides {
@@ -92,11 +92,11 @@ defineRegionScenarios("项目设置", [
     ready: (page) => tabReady(page, "基础"),
     act: async (page) => {
       await page.getByText("横屏 16:9").click();
-      await expect(sidebar(page).getByRole("link", { name: /^基础.*有未保存的修改/ })).toBeVisible();
-      const main = page.getByRole("main");
+      await expect(sidebar(page).getByRole("button", { name: /^基础.*有未保存的修改/ })).toBeVisible();
+      const main = page.getByRole("main").locator(":scope > .overflow-y-auto");
       await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(page.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("button", { name: "保存" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "保存", exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
     },
   },
   {
@@ -108,7 +108,7 @@ defineRegionScenarios("项目设置", [
       const group = page.getByRole("radiogroup", { name: "目标总时长" });
       await expect(group.getByRole("radio", { name: "自定义" })).toBeChecked();
       await page.getByRole("spinbutton", { name: /目标总时长/ }).fill("0");
-      await page.getByRole("main").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      await page.getByRole("main").locator(":scope > .overflow-y-auto").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
     },
   },
   {
@@ -144,7 +144,7 @@ defineRegionScenarios("项目设置", [
     ready: (page) => tabReady(page, "配音"),
     act: async (page) => {
       await page.getByRole("radiogroup", { name: "角色声音绑定方式" }).waitFor();
-      await page.getByRole("main").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      await page.getByRole("main").locator(":scope > .overflow-y-auto").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
     },
   },
   {
@@ -160,4 +160,4 @@ defineRegionScenarios("项目设置", [
       await page.getByRole("alertdialog", { name: "恢复内置 Agent 配置？" }).waitFor();
     },
   },
-], { spec: "project-settings.spec.ts" });
+]);

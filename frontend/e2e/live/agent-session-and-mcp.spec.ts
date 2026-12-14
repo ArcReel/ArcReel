@@ -121,7 +121,7 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   expect(replayedIds).toEqual(expectedReplaySeqs);
 
   // 4. Verify the memory written via Session MCP renders in Project Settings → Memory after reload.
-  await page.goto(`/app/projects/${projectName}/settings?tab=memory`);
+  await page.goto(`/app/studio/${projectName}/settings?tab=memory`);
   await page.reload();
   await page.getByRole("link", { name: new RegExp(filename) }).filter({ visible: true }).first().click();
   await expect(page.getByRole("textbox", { name: filename })).toHaveValue(memoryBody);
@@ -227,7 +227,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
   expect(callBody).not.toContain('"isError":true');
 
   // 4. Verify the written memory appears in the project memory UI after a full page reload.
-  await page.goto(`/app/projects/${projectName}/settings?tab=memory`);
+  await page.goto(`/app/studio/${projectName}/settings?tab=memory`);
   await page.reload();
   await page.getByRole("link", { name: new RegExp(filename) }).filter({ visible: true }).first().click();
   await expect(page.getByRole("textbox", { name: filename })).toHaveValue(content);

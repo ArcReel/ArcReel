@@ -3,7 +3,7 @@ import { defineRegionScenarios } from "../support/scenarios.ts";
 import { recorded } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-const PATH = "/app/projects/demo/settings?tab=files";
+const PATH = "/app/studio/demo/settings?tab=files";
 const LISTING = "GET /api/v1/projects/demo/file-view";
 const EVENT_STREAM: ApiOverrides = {
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
@@ -130,7 +130,7 @@ defineRegionScenarios("文件视图", [
       await tree(page).getByRole("button", { name: /scripts/ }).click();
       await tree(page).getByRole("button", { name: new RegExp(String(scriptFile.name)) }).click();
       await expect(page.getByRole("heading", { level: 3, name: String(scriptFile.name) })).toBeVisible();
-      await expect(page.getByRole("link", { name: "打开这一集" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "打开这一集" })).toBeVisible();
       await expect(page.getByLabel(`${String(scriptFile.name)} 的内容`)).toContainText('"segments": []');
     },
   },
@@ -185,4 +185,4 @@ defineRegionScenarios("文件视图", [
       await expect(page.getByRole("button", { name: "恢复" })).toHaveCount(1);
     },
   },
-], { spec: "file-view.spec.ts" });
+]);

@@ -50,14 +50,6 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   expect(token.length).toBeGreaterThan(20);
 
   await expect(page).toHaveURL(`${authServer.baseURL}/app/settings?section=general`);
-  // Dismiss first-run onboarding using the real JWT so reload remains on the requested settings page.
-  await expect(
-    await request.post(`${authServer.baseURL}/api/v1/onboarding/seen`, {
-      headers: { Authorization: `Bearer ${token}` },
-      data: {},
-    }),
-  ).toBeOK();
-  await page.goto(`${authServer.baseURL}/app/settings?section=general`);
   await expect(page.getByRole("combobox", { name: "界面语言" })).toBeVisible();
   await page.reload();
   await expect(page).toHaveURL(`${authServer.baseURL}/app/settings?section=general`);
@@ -145,17 +137,17 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   ).toBe(401);
 
   await page.evaluate((jwt) => localStorage.setItem("arcreel_auth_token", jwt), expiredToken);
-  await page.goto(`${authServer.baseURL}/app/projects`);
-  await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fprojects/);
+  await page.goto(`${authServer.baseURL}/app/studio`);
+  await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fstudio/);
   expect(await page.evaluate(() => localStorage.getItem("arcreel_auth_token"))).toBeNull();
 
   // 7. Re-login followed by missing-session token removal gates protected routes again.
   await page.getByLabel("用户名").fill(authServer.username);
   await page.getByLabel("密码").fill(authServer.password);
   await page.getByRole("button", { name: "登录" }).click();
-  await expect(page).toHaveURL(`${authServer.baseURL}/app/projects`);
+  await expect(page).toHaveURL(`${authServer.baseURL}/app/studio`);
 
   await page.evaluate(() => localStorage.removeItem("arcreel_auth_token"));
-  await page.goto(`${authServer.baseURL}/app/projects`);
-  await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fprojects/);
+  await page.goto(`${authServer.baseURL}/app/studio`);
+  await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fstudio/);
 });

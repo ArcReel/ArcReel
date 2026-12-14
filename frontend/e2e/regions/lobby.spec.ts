@@ -5,7 +5,7 @@ import { defineRegionScenarios, defineViewportContracts } from "../support/scena
 import { expect, type ApiOverrides } from "../support/test.ts";
 
 
-const LOBBY_PATH = "/app/projects";
+const LOBBY_PATH = "/app/studio";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const LONG_TITLE = "雾港来信：一个关于灯塔守夜人、失踪的邮差与三十年后才寄到的那封信的长篇悬疑故事";
@@ -89,7 +89,7 @@ async function manyReady(page: Page) {
 
 defineRegionScenarios("项目大厅", [
   {
-    name: "打开大厅：页头、筛选工具栏与项目卡",
+    name: "打开大厅：页头、项目名搜索与项目卡",
     path: LOBBY_PATH,
     a11y: true,
     ready: async (page) => {
@@ -98,7 +98,7 @@ defineRegionScenarios("项目大厅", [
     },
   },
   {
-    name: "没有项目：空状态给出新建与导入两个入口",
+    name: "没有项目：空状态给出新建入口",
     path: LOBBY_PATH,
     api: EMPTY,
     ready: async (page) => {
@@ -128,8 +128,8 @@ defineRegionScenarios("项目大厅", [
     api: DELETED,
     ready: lobbyReady,
     act: async (page) => {
-      await page.getByRole("button", { name: "已删除项目" }).click();
-      const dialog = page.getByRole("dialog", { name: "已删除项目" });
+      await page.getByRole("link", { name: "已删除项目" }).click();
+      const dialog = page.getByRole("main");
       await expect(dialog.getByRole("button", { name: `恢复「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: `彻底删除「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
     },
@@ -156,11 +156,11 @@ defineRegionScenarios("项目大厅", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-], { spec: "lobby.spec.ts" });
+]);
 
 defineViewportContracts("项目大厅", [
   {
-    name: "宽屏下项目卡网格排成八列",
+    name: "宽屏下内容区的项目卡网格排成四列",
     viewport: { width: 2560, height: 1440 },
     path: LOBBY_PATH,
     api: MANY,
@@ -169,7 +169,7 @@ defineViewportContracts("项目大厅", [
       const lefts = await projectList(page)
         .getByRole("listitem")
         .evaluateAll((items) => new Set(items.map((item) => Math.round(item.getBoundingClientRect().left))).size);
-      expect(lefts).toBe(8);
+      expect(lefts).toBe(4);
     },
   },
-], { spec: "lobby.spec.ts" });
+]);
