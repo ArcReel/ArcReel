@@ -23,11 +23,11 @@ ArcReel talks to ComfyUI over HTTP and nothing else. Assets are uploaded through
 
 ### 1.1 Create a comfyui Provider {#create-provider}
 
-Under Settings → Providers, add a custom provider, choose the `comfyui` protocol, and enter a base URL reachable from the ArcReel server. Leave the API key blank if ComfyUI requires no authentication. If a reverse proxy handles authentication, follow its configuration.
+Under Settings → Providers → Vendors and plans, select ComfyUI on the left. If a connection already exists, choose **New connection** to add another server. Enter a name and a base URL reachable from the ArcReel server. Leave the key blank if the server requires no authentication. If a reverse proxy handles authentication, follow its configuration.
 
 Test Connection (free read-only probe) requests `/system_stats`, with `Authorization: Bearer` when an API key is set. A proxy requiring a custom header or query parameter can block that check. Use the endpoint's [Request Preview and Trial Run](#test) to verify the authentication in the endpoint definition.
 
-ComfyUI providers have no model discovery. After importing a workflow, add a model under the provider and choose that endpoint.
+ComfyUI does not support model discovery. Import a workflow or select an existing workflow for a model before saving a new connection.
 
 ## 2. Export and Import the Workflow {#import}
 
@@ -38,11 +38,13 @@ ComfyUI's export menu has two entries, and only one of them works here:
 
 Import steps:
 
-1. In Settings → Providers → Endpoints (the **Advanced** group on that page), import the API workflow JSON.
-2. Give the endpoint a descriptive name and confirm whether its media type is image or video.
+1. In the ComfyUI plan’s Models section, select **Import workflow**. Choose the API-format JSON file or paste the JSON and run detection.
+2. Choose image or video, select **Bind nodes**, and enter an endpoint name.
 3. Review the detected node bindings (see section 3).
 4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.
-5. Save the endpoint, then go to Providers and select it for your ComfyUI provider model.
+5. Save the workflow. On a new connection, check the model ID in the prefilled row and save the provider. On an existing connection, check the values in the dialog and choose **Add model**.
+
+To review the bindings again, select the model, expand **Advanced · Catalog, bindings and endpoints** and select **Open in Endpoints**. You can also manage saved workflows under Settings → Providers → Advanced → Endpoints.
 
 Each provider model selects one workflow. The workflow holds fixed values such as checkpoints, LoRAs, and samplers. To change them, edit the workflow in ComfyUI, export it again, and update the endpoint with Re-import. Re-import attempts to rematch existing bindings by node identity; manually review every item marked for confirmation.
 
