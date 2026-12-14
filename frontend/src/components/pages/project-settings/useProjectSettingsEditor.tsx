@@ -215,7 +215,7 @@ export function useProjectSettingsEditor({
       if (needsRead) {
         const observed = await readStory();
         if (!observed) throw new Error(t("common:write_refresh_failed"));
-        const { confirmed, pendingStory } = reconcileStory(base.story, pending.changes, observed);
+        const { confirmed, pendingStory } = reconcileStory(base.story, pending, observed);
         saved = { ...base, story: confirmed ?? base.story };
         value = { ...draft, pendingStory };
       }
@@ -226,13 +226,14 @@ export function useProjectSettingsEditor({
         const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
         return { ...saved, story: storySetting(receipt.overview) };
       } catch (error) {
-        if (error instanceof ApiRequestError && error.status !== undefined && error.status < 500) {
-          // 明确拒绝（尤其是 409）不能凭别人的相同内容认领回执。
+        const status = error instanceof ApiRequestError ? error.status : undefined;
+        if (status !== undefined && status < 500 && status !== 409) {
           await refresh?.();
           if (!needsRead) throw error;
           throw new PartialSaveError(errMsg(error), { saved, value, cause: error });
         }
-        const { confirmed, pendingStory } = reconcileStory(saved.story, edit.changes, await readStory());
+        const attempt = { changes: edit.changes, rejected: status === 409 };
+        const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, await readStory());
         throw new PartialSaveError(errMsg(error), {
           saved: confirmed ? { ...saved, story: confirmed } : saved,
           value: { ...value, story: confirmed ?? value.story, pendingStory },
