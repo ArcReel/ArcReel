@@ -143,18 +143,23 @@ export function StudioNextStep() {
         data-testid="studio-next-step"
         aria-label={accessibleName}
         title={next ? t(`pending_${next.action}`) : undefined}
-        className="sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full bg-primary/10 px-1.5 text-[0.86rem] font-semibold leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)] transition-[background-color,transform] duration-150 outline-none hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-primary/18"
+        className="group/next sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full border border-border/80 bg-(image:--sg-btn-glass) px-3 text-[0.82rem] font-medium leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] transition-[background-image,border-color,transform] duration-150 outline-none hover:bg-(image:--sg-btn-glass-hover) focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-(image:--sg-btn-glass-hover)"
       >
+        <span className="inline-flex items-center font-semibold leading-none">{t("studio_next_step")}</span>
         {countLabel && (
-          <span className="inline-flex h-6 items-center rounded-full bg-(--sg-warn-soft) px-2.5 text-xs font-semibold leading-none text-warn tabular-nums">
-            <span className="sg-pending-label leading-none">{countLabel}</span>
-            <span className="sg-pending-short leading-none">{pendingCount}</span>
-          </span>
+          <>
+            <span aria-hidden className="h-3 w-px shrink-0 bg-border" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium leading-none text-warn tabular-nums">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
+              <span className="sg-pending-label leading-none">{countLabel}</span>
+              <span className="sg-pending-short leading-none">{pendingCount}</span>
+            </span>
+          </>
         )}
-        <span className={countLabel ? "inline-flex h-6 items-center leading-none" : "inline-flex h-6 items-center pl-2 leading-none"}>{t("studio_next_step")}</span>
-        <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-          <ChevronDown className="size-3.5" />
-        </span>
+        <ChevronDown
+          aria-hidden
+          className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-aria-expanded/next:rotate-180"
+        />
       </PopoverTrigger>
       <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
         <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
