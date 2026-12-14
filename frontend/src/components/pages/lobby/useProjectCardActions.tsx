@@ -1,26 +1,26 @@
 import { useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { useAppStore } from "@/stores/app-store";
+import { useAuthStore } from "@/stores/auth-store";
 import { useProjectExport } from "@/components/layout/useProjectExport";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import type { ProjectCardActions, ProjectOperation } from "./ProjectCard";
+import { invalidateProjectList } from "./list-refresh";
 import { DeleteProjectDialog, RenameProjectDialog } from "./ProjectDialogs";
 
 /**
  * 项目卡片的管理操作：重命名、导出备份、删除与迁移重试。同一项目同时只允许一项操作，
  * 导出进行中不重试迁移。大厅只管卡片与列表，弹窗与导出状态都在这里。
  */
-export function useProjectCardActions({
-  reload,
-  reloadSettled,
-}: {
-  reload: () => void;
-  reloadSettled: () => Promise<RefreshProjectResult>;
-}): {
+export function useProjectCardActions(reloadSettled: () => Promise<RefreshProjectResult>): {
   actions: ProjectCardActions;
   operations: ReadonlyMap<string, ProjectOperation>;
   exportingProjects: ReadonlyMap<string, number>;
   element: ReactNode;
 } {
+  const { t } = useTranslation("common");
+  const session = useAuthStore((state) => state.sessionVersion);
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null);
   const projectExport = useProjectExport();
@@ -41,6 +41,14 @@ export function useProjectCardActions({
     next.delete(name);
     activeOperations.current = next;
     setOperations(next);
+  }
+
+  async function reload() {
+    if (session !== useAuthStore.getState().sessionVersion) return;
+    const result = await invalidateProjectList();
+    if (result === "failed" && session === useAuthStore.getState().sessionVersion) {
+      useAppStore.getState().pushToast(t("write_refresh_failed"), "warning");
+    }
   }
 
   const actions: ProjectCardActions = {

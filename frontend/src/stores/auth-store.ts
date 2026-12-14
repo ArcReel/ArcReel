@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getToken, setToken as saveToken, clearToken, parseAuthStatus, tokenSubject } from "@/utils/auth";
 
 interface AuthState {
+  sessionVersion: number;
   token: string | null;
   username: string | null;
   isAuthenticated: boolean;
@@ -13,6 +14,7 @@ interface AuthState {
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
+  sessionVersion: 0,
   token: null,
   username: null,
   isAuthenticated: false,
@@ -45,12 +47,12 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   login: (token, username) => {
     saveToken(token);
-    set({ token, username, isAuthenticated: true, isLoading: false });
+    set((s) => ({ sessionVersion: s.sessionVersion + 1, token, username, isAuthenticated: true, isLoading: false }));
   },
 
   logout: () => {
     clearToken();
-    set({ token: null, username: null, isAuthenticated: false });
+    set((s) => ({ sessionVersion: s.sessionVersion + 1, token: null, username: null, isAuthenticated: false }));
   },
 
   setLoading: (isLoading) => set({ isLoading }),

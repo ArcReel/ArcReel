@@ -1,17 +1,19 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { ArchiveDiagnosticsDialog } from "@/components/shared/project-diagnostics/ArchiveDiagnosticsDialog";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 import type { ImportConflictPolicy, ImportFailureDiagnostics } from "@/types";
 import type { WorkflowMigrationReport } from "@/types/workflow";
+import { invalidateProjectList, retryProjectList } from "./list-refresh";
 import { ImportConflictDialog } from "./ImportConflictDialog";
 import { ImportReportConfirmDialog, type PendingImportReport } from "./ImportReportConfirmDialog";
 
 type ImportDiagnosticsState =
-  | { source: "success"; diagnostics: ImportFailureDiagnostics; navigateTo: string }
+  | { source: "success"; diagnostics: ImportFailureDiagnostics; navigateTo: string | null }
   | { source: "failure"; diagnostics: ImportFailureDiagnostics };
 
 type ImportError = Error & {
@@ -34,16 +36,14 @@ function hasDiagnostics(diagnostics: ImportFailureDiagnostics | undefined): diag
 }
 
 export function useProjectImport({
-  onImported,
   onPicked,
   projectPath = (name) => `/app/projects/${name}`,
 }: {
-  onImported: () => void;
   /** 选好文件、开始导入时调用；取消选择不触发。 */
   onPicked?: () => void;
   /** 导入成功后进入项目的地址，缺省为旧工作台。 */
   projectPath?: (projectName: string) => string;
-}): {
+} = {}): {
   importing: boolean;
   openPicker: () => void;
   element: ReactNode;
@@ -52,7 +52,7 @@ export function useProjectImport({
   const [, navigate] = useLocation();
   const inputRef = useRef<HTMLInputElement>(null);
   const unmountAbortRef = useRef<AbortController | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
     unmountAbortRef.current = controller;
     return () => controller.abort();
@@ -67,20 +67,30 @@ export function useProjectImport({
   const importFile = async (attempt: ImportAttempt) => {
     const { file, policy, confirmReport } = attempt;
     const leftSignal = unmountAbortRef.current?.signal;
-    const { pushToast } = useAppStore.getState();
+    const { sessionVersion } = useAuthStore.getState();
+    const { pushToast, pushNotification } = useAppStore.getState();
     setImporting(true);
     try {
       const result = await API.importProject(file, policy, { confirmReport });
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
+      const refreshed = await invalidateProjectList();
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       const left = leftSignal?.aborted ?? false;
-      if (!left) {
-        setConflict(null);
-        setReportConfirm(null);
-      }
-      onImported();
-
-      const navigateTo = projectPath(result.project_name);
+      setConflict(null);
+      setReportConfirm(null);
       const { auto_fixed: autoFixed, warnings } = result.diagnostics;
       const hasFindings = autoFixed.length > 0 || warnings.length > 0;
+      const diagnostics = { blocking: [], auto_fixable: autoFixed, warnings };
+      if (refreshed && refreshed !== "success") {
+        pushNotification(t("project_list_refresh_failed", { name: result.project_name }), "warning", {
+          scope: "global",
+          action: { label: t("settings_back_lobby"), onClick: () => retryProjectList(navigate) },
+        });
+        if (hasFindings && !left) setDiagnostics({ source: "success", diagnostics, navigateTo: null });
+        return;
+      }
+
+      const navigateTo = projectPath(result.project_name);
       if (!hasFindings && !left) {
         navigate(navigateTo);
         return;
@@ -91,23 +101,21 @@ export function useProjectImport({
           ? t("import_auto_fixed", { title, count: autoFixed.length })
           : t("lobby_import_succeeded", { title });
       if (left) {
-        pushToast(text, "success", {
+        pushNotification(text, "success", {
+          scope: "global",
           action: { label: t("lobby_import_open_project"), onClick: () => navigate(navigateTo) },
         });
         return;
       }
       pushToast(text, "success");
-      setDiagnostics({
-        source: "success",
-        diagnostics: { blocking: [], auto_fixable: autoFixed, warnings },
-        navigateTo,
-      });
+      setDiagnostics({ source: "success", diagnostics, navigateTo });
     } catch (err) {
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       const error = err as ImportError;
       const left = leftSignal?.aborted ?? false;
       if (error.status === 409 && error.confirmation_required && error.migration_report && !confirmReport) {
         if (left) {
-          pushToast(t("lobby_import_confirm_left"), "warning");
+          pushNotification(t("lobby_import_confirm_left"), "warning", { scope: "global" });
           return;
         }
         setReportConfirm({
@@ -117,11 +125,11 @@ export function useProjectImport({
         return;
       }
       if (error.status === 409 && error.conflict_project_name && policy === "prompt" && left) {
-        pushToast(t("lobby_import_conflict_left", { name: error.conflict_project_name }), "warning");
+        pushNotification(t("lobby_import_conflict_left", { name: error.conflict_project_name }), "warning", { scope: "global" });
         return;
       }
       if (left) {
-        pushToast(t("lobby_import_failed_left", { message: error.message }), "error");
+        pushNotification(t("lobby_import_failed_left", { message: error.message }), "error", { scope: "global" });
         return;
       }
       setReportConfirm(null);

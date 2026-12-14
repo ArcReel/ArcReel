@@ -66,6 +66,24 @@ it("区分项目列表加载、失败和空列表，重试后清除失败信息"
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it("删除已写入但列表读取失败时隐藏失效卡片，重试只读取", async () => {
+  vi.spyOn(API, "listProjects")
+    .mockResolvedValueOnce({ projects: [summary("old", "旧稿")] })
+    .mockRejectedValueOnce(new Error("网络中断"))
+    .mockResolvedValue({ projects: [] });
+  const remove = vi.spyOn(API, "deleteProject").mockResolvedValue({ success: true });
+  const user = userEvent.setup();
+  await openLobby();
+  await user.click(screen.getByRole("button", { name: "「旧稿」的更多操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: "删除" }));
+  await user.click(await screen.findByRole("button", { name: "删除项目" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("网络中断");
+  expect(screen.queryByText("旧稿")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("还没有项目")).toBeVisible();
+  expect(remove).toHaveBeenCalledOnce();
+});
+
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
   vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({
