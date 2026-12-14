@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Loader2, Plus, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { API } from "@/api";
 import { PageShell } from "@/components/shared/page-shell/PageShell";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -17,7 +16,7 @@ import { ProjectCard } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
 import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
-import { invalidateProjectList, subscribeProjectList, type ListMode } from "./lobby/list-refresh";
+import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "./lobby/list-refresh";
 import { useProjectImport } from "./lobby/useProjectImport";
 
 function useLobbyProjects() {
@@ -34,7 +33,7 @@ function useLobbyProjects() {
       controllerRef.current = controller;
       if (mode === "initial") setProjectsLoading(true);
       try {
-        const res = await API.listProjects({ signal: controller.signal });
+        const res = await readProjectList(controller.signal, mode);
         if (controller.signal.aborted) return "cancelled";
         setError(null);
         setProjects(res.projects);

@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
-import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
 import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
 import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
-import { invalidateProjectList, subscribeProjectList } from "@/components/pages/lobby/list-refresh";
+import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "@/components/pages/lobby/list-refresh";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -28,12 +27,12 @@ function useStudioProjects() {
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (): Promise<RefreshProjectResult> => {
+  const load = useCallback(async (mode: ListMode): Promise<RefreshProjectResult> => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     try {
-      const res = await API.listProjects({ signal: controller.signal });
+      const res = await readProjectList(controller.signal, mode);
       if (controller.signal.aborted) return "cancelled";
       setState(res);
       setRefreshEpoch((value) => value + 1);
