@@ -26,10 +26,10 @@ import { buildStudioPath } from "../studio-location";
 import { StudioProjectFiles } from "./StudioProjectFiles";
 
 /** 项目设置六部分。生成方式在「基础」里只读；项目级 MCP 不在这里（见全局设置的 Agent 页）。 */
-export const STUDIO_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
-export type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
+const STUDIO_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
+type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
 
-export function studioSettingsTab(value: string | null): StudioSettingsTab {
+function studioSettingsTab(value: string | null): StudioSettingsTab {
   return STUDIO_SETTINGS_TABS.find((tab) => tab === value) ?? (value === "agent" ? "memory" : "basics");
 }
 
