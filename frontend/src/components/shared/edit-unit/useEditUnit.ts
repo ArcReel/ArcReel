@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { errMsg } from "@/utils/async";
 
@@ -32,7 +32,9 @@ export class SavedWithoutRefresh<T> {
 
 export interface EditUnitOptions<T> {
   source: T;
-  save: (value: T, savedValue: T, external?: T) => Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
+  /** 多步保存收到回执时可取走此前的外部快照。此后到达的更新仍会在结算后应用。 */
+  save: (value: T, savedValue: T, captureSource?: () => T | undefined) =>
+    Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
   isEqual?: (a: T, b: T) => boolean;
   /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
   preserveDraftBase?: boolean;
@@ -108,6 +110,9 @@ export function useEditUnit<T>({
     external: null,
   }));
 
+  const latestSource = useRef(source);
+  useLayoutEffect(() => { latestSource.current = source; }, [source]);
+
   let current = state;
   // 保存期间回改到原值也是一次输入，不能被先到的已提交快照覆盖。
   if (state.status !== "saving" && !isEqual(source, state.seenSource)) {
@@ -160,6 +165,11 @@ export function useEditUnit<T>({
   const save = useCallback(async () => {
     if (!dirty) return true;
     const submitted = value;
+    let seenSource = current.seenSource;
+    const captureSource = () => {
+      seenSource = latestSource.current;
+      return isEqual(seenSource, current.seenSource) ? current.external?.value : seenSource;
+    };
     const settle = (
       next: T, draft: T, status: "saved" | "idle" | "error", message: string | null = null, observed?: T,
     ) => {
@@ -175,6 +185,7 @@ export function useEditUnit<T>({
         return {
           ...prev,
           ...merged,
+          seenSource,
           status,
           error: message,
           external: isEqual(merged.saved, latest) ? previous : { value: latest },
@@ -183,8 +194,8 @@ export function useEditUnit<T>({
     };
     setState((prev) => ({ ...prev, status: "saving", error: null }));
     try {
-      const result = preserveDraftBase && current.external
-        ? await submit(submitted, saved, current.external.value)
+      const result = preserveDraftBase
+        ? await submit(submitted, saved, captureSource)
         : await submit(submitted, saved);
       if (result instanceof SavedWithoutRefresh) {
         settle(result.saved, result.saved, "idle");
@@ -204,7 +215,7 @@ export function useEditUnit<T>({
       setState((prev) => ({ ...prev, status: "error", error: errMsg(err) }));
       return false;
     }
-  }, [dirty, value, saved, submit, isEqual, mergeEdits, preserveDraftBase, current.external]);
+  }, [dirty, value, saved, submit, isEqual, mergeEdits, preserveDraftBase, current.external, current.seenSource]);
 
   const saveAndGenerate = useCallback(
     async (generate: () => unknown, options?: SaveAndGenerateOptions) => {
