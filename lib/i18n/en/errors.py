@@ -38,7 +38,7 @@ MESSAGES = {
     "resource_not_found": "The requested resource does not exist",
     "overview_ai_response_invalid": "The AI response could not be parsed into a project overview. Please retry or switch to a different model/provider",
     "overview_inputs_changed": "The source text, source type or project language changed. The generated story setting was not saved. Check your project settings.",
-    "overview_changed_elsewhere": "The story setting changed elsewhere. Your edits were not saved. Copy your edits, click “Discard changes” to see the latest version, then reapply your edits and save.",
+    "overview_changed_elsewhere": "The story setting changed elsewhere. Your edits were not saved. Copy your edits, click “Discard changes” and reload the page. Once it loads, review the latest version, merge your edits and save.",
     "overview_generation_failed": "Overview generation failed. Please retry later or switch to a different model/provider",
     "video_capabilities_unresolved": "Cannot resolve video model capabilities for project '{name}'; please check the provider configuration",
     "video_backend_malformed": "Video model identifier '{value}' is malformed; expected \"provider/model\"",

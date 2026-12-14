@@ -47,6 +47,39 @@ afterEach(() => {
   useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
+it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续", async () => {
+  const { project, read, story } = openSettings({});
+  story.mockRejectedValueOnce(new TypeError("失联")).mockRejectedValueOnce(conflict);
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "初稿" } }));
+  const synopsis = await screen.findByLabelText("梗概");
+  fireEvent.change(synopsis, { target: { value: " 初稿 " } });
+  fireEvent.click(saveButton());
+  expect(await screen.findByText("已保存")).toBeInTheDocument();
+  expect(saveButton()).toBeDisabled();
+  fireEvent.change(synopsis, { target: { value: "续稿" } });
+  fireEvent.click(saveButton());
+  await screen.findByText(/故事设定冲突/);
+  expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿" }, { synopsis: "初稿" });
+});
+
+it("梗概成功、画幅和刷新失败后放弃，保留新梗概和另窗已改的单集时长", async () => {
+  const { project, read, story, update } = openSettings({});
+  story.mockResolvedValue({ success: true, overview: { synopsis: "新稿" } });
+  update.mockRejectedValue(new Error("画幅失败"));
+  read.mockRejectedValue(new TypeError("断网"));
+  const synopsis = await screen.findByLabelText("梗概");
+  fireEvent.change(synopsis, { target: { value: "新稿" } });
+  act(() => useProjectsStore.getState().setCurrentProject("demo", { ...project, episode_target_duration: 123 }));
+  const landscape = screen.getByRole("radio", { name: /横屏 16:9/ });
+  fireEvent.click(landscape);
+  fireEvent.click(saveButton());
+  await screen.findByText(/画幅失败/);
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  expect(synopsis).toHaveValue("新稿");
+  expect(landscape).not.toBeChecked();
+  expect(screen.getByLabelText(/单集目标时长/)).toHaveValue(123);
+});
+
 it.each(["画幅保存失败", "梗概响应丢失"])("梗概已落盘但%s，重试只补交画幅，保留另窗的题材", async (failure) => {
   const { project, read, story, update } = openSettings({ genre: "冒险" });
   const overview = { synopsis: "本地梗概", genre: "悬疑" };
@@ -153,7 +186,8 @@ it.each(["立即回读", "首次回读失败"])("失联后%s，仍能把保存�
   fireEvent.change(synopsis, { target: { value: " 原文 " } });
   pending.reject(new TypeError("失联"));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("失联");
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(screen.queryByRole("alert")?.textContent).toBe(scenario === "立即回读" ? undefined : "保存失败：失联");
   expect(synopsis).toHaveValue(" 原文 ");
   expect(saveButton()).toBeEnabled();
   fireEvent.click(saveButton());
