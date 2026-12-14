@@ -4,7 +4,6 @@ import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
-import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import type {
@@ -254,7 +253,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const loadError = listError ?? viewError;
   const error = failedRefreshKey === viewKey ? t("common:write_refresh_failed")
     : loadError ? t("edit_view_load_failed", { message: loadError }) : null;
-  const readOnly = missing || !!error || isDemoProject(project);
+  const readOnly = missing || !!error;
   const playheadTime = useRef(0);
   const playhead = useCallback(() => playheadTime.current, []);
   const setPlayhead = useCallback((time: number) => {

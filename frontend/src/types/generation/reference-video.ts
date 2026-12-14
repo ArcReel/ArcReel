@@ -1,24 +1,8 @@
-
-import type { CostBreakdown } from "./cost";
-import type { DurationExclusionReason, VideoCapabilityProblem } from "../project";
-import type { PlanNewAsset, RenderedPromptPreview } from "../projects/script-shared";
-import type {
-  AdmissionProblem,
-  WorkflowAdmission,
-} from "../workflow";
+import type { RenderedPromptPreview } from "../projects/script-shared";
 
 export type AssetKind = "product" | "character" | "scene" | "prop";
 
-export const SHEET_FIELD: Record<AssetKind, "product_sheet" | "character_sheet" | "scene_sheet" | "prop_sheet"> = {
-  product: "product_sheet",
-  character: "character_sheet",
-  scene: "scene_sheet",
-  prop: "prop_sheet",
-};
-
 export type UnitPersistedStatus = "pending" | "storyboard_ready" | "completed";
-
-export type UnitStatus = "pending" | "running" | "ready" | "failed";
 
 export interface UnitGeneratedAssets {
   storyboard_image: string | null;
@@ -46,34 +30,6 @@ export interface ReferenceVideoUnit {
   source_text?: string;
 }
 
-export type ReferenceVideoBucket = "i2v" | "r2v";
-
-export interface ReferenceDeclaredResource {
-  type: string;
-  name: string;
-}
-
-export interface ReferenceUnitCapability {
-  unit_id: string;
-  declared_capability: ReferenceVideoBucket;
-  hydrated_capability: ReferenceVideoBucket;
-  declared_references: ReferenceDeclaredResource[];
-  unavailable_references: ReferenceDeclaredResource[];
-  unregistered_references: string[];
-  allowed_durations: number[] | null;
-  excluded_durations: Record<string, DurationExclusionReason> | null;
-  duration_endpoint_fixed: boolean;
-  duration_endpoint_fixed_reason: string | null;
-  problem: VideoCapabilityProblem | null;
-  problems: ReferenceProjectionProblem[];
-}
-
-export type ReferenceUnitCapabilityMap = Record<string, ReferenceUnitCapability>;
-
-export interface ReferenceGenerationRequestOptions {
-  confirmed_request_duration_seconds?: number | null;
-}
-
 export interface ReferenceProjectionLocation {
   path: (string | number)[];
   line: number | null;
@@ -96,91 +52,6 @@ export interface ReferenceProjectionAdmission {
   unit_id: string;
   problems: ReferenceProjectionProblem[];
 }
-
-export interface ReferenceDurationPrecheck {
-  needs_confirmation: boolean;
-  script_duration: number;
-  duration_input: number;
-  request_duration: number;
-  adjustment: "exact" | "up" | "down";
-  declared_capability: "i2v" | "r2v";
-  hydrated_capability: "i2v" | "r2v";
-  provider_id: string | null;
-  model_id: string | null;
-  problems: ReferenceProjectionProblem[];
-}
-
-export interface ReferenceBatchEnqueueFailure {
-  unit_id: string;
-  problem: AdmissionProblem;
-}
-
-export interface ReferenceBatchAdmission extends WorkflowAdmission {
-  skipped_unit_ids: string[];
-  task_ids: string[];
-  task_ids_by_unit: Record<string, string>;
-  enqueue_failures: ReferenceBatchEnqueueFailure[];
-  deduped: boolean;
-}
-
-export interface ReferenceBatchPreview extends WorkflowAdmission {
-  skipped_unit_ids: string[];
-  estimated_cost: CostBreakdown | null;
-  unpriced_count: number;
-}
-
-export interface ReferenceBatchGenerateRequest {
-  unit_ids?: string[];
-  confirmed_request_durations?: Record<string, number>;
-}
-
-export type ScriptPreviewUtterance =
-  | { index: number; kind: "dialogue"; speaker: string; text: string }
-  | { index: number; kind: "voiceover"; speaker: null; text: string };
-
-export interface ScriptPreviewWarning {
-  key: string;
-  message: string;
-}
-
-export interface ScriptPreview {
-  utterances: ScriptPreviewUtterance[];
-  warnings: ScriptPreviewWarning[];
-}
-
-export interface ReferenceScriptPlanUnit {
-  unit_id: string;
-  text: string;
-  duration_seconds: number;
-  source_text: string;
-}
-
-export interface ReferenceScriptPlanDraft {
-  units: ReferenceScriptPlanUnit[];
-  new_assets?: PlanNewAsset[];
-}
-
-export interface ScriptReviewViolation {
-  code: string;
-  label: string;
-  message: string;
-  line: number | null;
-  locations?: Array<{ path: Array<string | number>; line: number | null }>;
-  reason?: string;
-  action?: string;
-  item_index?: number | null;
-  item_id?: string | null;
-  params?: Record<string, unknown>;
-}
-
-export interface DraftSoftViolation {
-  code: string;
-  params: Record<string, unknown>;
-  item_index: number;
-  item_id: string;
-  message: string;
-}
-
 
 export interface ReferenceUnitPromptPreview extends RenderedPromptPreview {
   references: { type: AssetKind; name: string; path: string }[];

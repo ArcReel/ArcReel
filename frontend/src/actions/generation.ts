@@ -1,22 +1,7 @@
 import { API, derivativeResourceId } from "@/api";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
-import { useAssetSheetBatchStore } from "@/stores/asset-sheet-batch-store";
-import { useItemLocationsStore } from "@/stores/item-locations-store";
-import { useProjectsStore } from "@/stores/projects-store";
-import type {
-  GenerationEstimateRequest,
-  AssetSheetBatchScope,
-  AssetSheetBatchSubmitted,
-  AuthorPromptsRequest,
-  PlanScriptRequest,
-  ReferenceBatchAdmission,
-  ReferenceBatchGenerateRequest,
-  ReferenceGenerationRequestOptions,
-  SingleTaskSubmission,
-  StoryboardBatchKind,
-  StoryboardBatchSubmitted,
-} from "@/types";
+import type { GenerationEstimateRequest, SingleTaskSubmission } from "@/types";
 import {
   isActiveStatus,
   isResourceKind,
@@ -25,31 +10,7 @@ import {
   type OptimisticHandle,
   type ResourceKind,
 } from "@/stores/tasks-store";
-import { episodeItemLabel } from "@/utils/episode-display";
-import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
 import { submittedTask, TaskSubmissionError } from "./single-task";
-
-function notifyItemEnqueued(
-  projectName: string, itemId: string, deduped: boolean,
-  key: "dashboard:storyboard_task_submitted_toast" | "dashboard:video_task_submitted_toast" | "dashboard:narration_task_submitted_toast",
-): void {
-  if (deduped) return notifyEnqueued(true, null);
-  const state = useProjectsStore.getState();
-  if (state.currentProjectName !== projectName) return notifyEnqueued(false, i18n.t(key, { id: itemId }));
-  const locations = useItemLocationsStore.getState();
-  const cached = locations.projectName === projectName ? locations.locations : undefined;
-  const episodes = state.currentProjectData?.episodes ?? [];
-  const label = episodeItemLabel(itemId, state.currentScripts, episodes, i18n.t, cached);
-  notifyEnqueued(false, i18n.t(key, { id: label }));
-  const toastId = useAppStore.getState().toast?.id;
-  if (!toastId || !isLocatableItemId(itemId) || cached?.has(itemId) || findEpisodeItem(state.currentScripts, itemId)) return;
-  void locations.locateNow(projectName, [itemId]).then((updated) => {
-    const latest = useProjectsStore.getState();
-    if (latest.currentProjectName !== projectName || useAppStore.getState().toast?.id !== toastId || !updated.has(itemId)) return;
-    const id = episodeItemLabel(itemId, latest.currentScripts, latest.currentProjectData?.episodes ?? episodes, i18n.t, updated);
-    useAppStore.getState().updateNotificationText(toastId, i18n.t(key, { id }));
-  });
-}
 
 export interface EnqueueResult {
   taskIds: string[];
@@ -80,10 +41,6 @@ function markResource(
     .beginOptimisticActive(projectName, resourceKind, resourceId, pendingTaskType);
 }
 
-function markScriptFile(projectName: string, taskType: string, scriptFile: string): OptimisticHandle {
-  return useTasksStore.getState().beginOptimisticActiveForScriptFile(projectName, taskType, scriptFile);
-}
-
 async function submit<T>(
   marks: readonly OptimisticHandle[],
   request: () => Promise<T>,
@@ -111,21 +68,6 @@ function submitSingle(
   return submit(marks, async () => submittedTask(await request()), (res) => [res.task_id]);
 }
 
-function manyTaskIds(res: { task_ids: string[] }): string[] {
-  return res.task_ids;
-}
-
-function markResourcesByTaskId(
-  projectName: string,
-  resourceKind: ResourceKind,
-  pendingTaskType: string,
-  taskIdsByResource: Record<string, string>,
-): void {
-  for (const [resourceId, taskId] of Object.entries(taskIdsByResource)) {
-    markResource(projectName, resourceKind, resourceId, pendingTaskType).settle([taskId]);
-  }
-}
-
 /** 按回执里的真实任务登记占用。跳过、冲突与待确认项不产生任务。 */
 export async function enqueueGeneration(projectName: string, request: GenerationEstimateRequest) {
   const scope = useTasksStore.getState().refreshScope;
@@ -143,79 +85,6 @@ export async function enqueueGeneration(projectName: string, request: Generation
   if (terminalSubmissions.length) useTasksStore.setState({ terminalSubmissions });
   void useTasksStore.getState().refreshTasks();
   return result;
-}
-
-export async function enqueueStoryboard(
-  projectName: string,
-  segmentId: string,
-  prompt: string,
-  scriptFile: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "storyboard", segmentId, "storyboard")],
-    () => API.generateStoryboard(projectName, segmentId, prompt, scriptFile),
-  );
-  notifyItemEnqueued(projectName, segmentId, res.deduped, "dashboard:storyboard_task_submitted_toast");
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueVideo(
-  projectName: string,
-  segmentId: string,
-  prompt: string,
-  scriptFile: string,
-  durationSeconds?: number,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "video", segmentId, "video")],
-    () => API.generateVideo(projectName, segmentId, prompt, scriptFile, durationSeconds),
-  );
-  notifyItemEnqueued(projectName, segmentId, res.deduped, "dashboard:video_task_submitted_toast");
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueNarration(
-  projectName: string,
-  segmentId: string,
-  scriptFile: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "tts", segmentId, "tts")],
-    () => API.generateNarrationAudio(projectName, segmentId, scriptFile),
-  );
-  notifyItemEnqueued(projectName, segmentId, res.deduped, "dashboard:narration_task_submitted_toast");
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueEpisodeNarration(
-  projectName: string,
-  scriptFile: string,
-): Promise<EnqueueResult> {
-  const res = await API.generateEpisodeNarrationAudio(projectName, scriptFile);
-  markResourcesByTaskId(projectName, "tts", "tts", res.task_ids_by_segment);
-  if (!res.success) {
-    useAppStore.getState().pushToast(res.message, "error");
-  } else {
-    notifyEnqueued(
-      res.deduped,
-      res.task_ids.length > 0
-        ? i18n.t("dashboard:narration_batch_submitted_toast", { count: res.task_ids.length })
-        : i18n.t("dashboard:narration_batch_none_missing_toast"),
-    );
-  }
-  return { taskIds: res.task_ids, deduped: res.deduped };
-}
-
-export async function enqueueCharacter(
-  projectName: string,
-  name: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "character", name, "character")],
-    () => API.generateCharacter(projectName, name),
-  );
-  notifyEnqueued(res.deduped, i18n.t("dashboard:character_task_submitted_toast", { name }));
-  return { taskIds: [res.task_id], deduped: res.deduped };
 }
 
 export async function enqueueCharacterDerivative(
@@ -246,42 +115,6 @@ export async function enqueueCharacterVoiceSample(
   return { taskIds: [res.task_id], deduped: res.deduped };
 }
 
-export async function enqueueScene(
-  projectName: string,
-  name: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "scene", name, "scene")],
-    () => API.generateProjectScene(projectName, name),
-  );
-  notifyEnqueued(res.deduped, i18n.t("dashboard:scene_task_submitted_toast", { name }));
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueProp(
-  projectName: string,
-  name: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "prop", name, "prop")],
-    () => API.generateProjectProp(projectName, name),
-  );
-  notifyEnqueued(res.deduped, i18n.t("dashboard:prop_task_submitted_toast", { name }));
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueProduct(
-  projectName: string,
-  name: string,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "product", name, "product")],
-    () => API.generateProjectProduct(projectName, name),
-  );
-  notifyEnqueued(res.deduped, i18n.t("dashboard:product_task_submitted_toast", { name }));
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
 export async function enqueueImageEdit(
   projectName: string,
   params: {
@@ -299,225 +132,8 @@ export async function enqueueImageEdit(
   return { taskIds: [res.task_id], deduped: res.deduped };
 }
 
-export async function enqueueGrid(
-  projectName: string,
-  episode: number,
-  scriptFile: string,
-  sceneIds?: string[],
-): Promise<EnqueueResult> {
-  const res = await submit(
-    [markScriptFile(projectName, "grid", scriptFile)],
-    () => API.generateGrid(projectName, episode, scriptFile, sceneIds),
-    manyTaskIds,
-  );
-  markResourcesByTaskId(projectName, "grid", "grid", res.task_ids_by_grid);
-  if (!res.success || res.blocked?.length) useAppStore.getState().pushToast(res.message, "error");
-  else notifyEnqueued(res.deduped, res.message);
-  return { taskIds: res.task_ids, deduped: res.deduped };
-}
-
-export async function enqueueGridRegenerate(
-  projectName: string,
-  gridId: string,
-  scriptFile: string | null,
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [
-      markResource(projectName, "grid", gridId, "grid"),
-      ...(scriptFile ? [markScriptFile(projectName, "grid", scriptFile)] : []),
-    ],
-    () => API.regenerateGrid(projectName, gridId),
-  );
-  notifyEnqueued(res.deduped, null);
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueReferenceVideoUnit(
-  projectName: string,
-  episode: number,
-  unitId: string,
-  options: ReferenceGenerationRequestOptions = {},
-): Promise<EnqueueResult> {
-  const res = await submitSingle(
-    [markResource(projectName, "reference_video", unitId, "reference_video")],
-    () => API.generateReferenceVideoUnit(projectName, episode, unitId, options),
-  );
-  notifyEnqueued(res.deduped, i18n.t("dashboard:reference_generate_queued"), "info");
-  return { taskIds: [res.task_id], deduped: res.deduped };
-}
-
-export async function enqueueReferenceVideoBatch(
-  projectName: string,
-  episode: number,
-  payload: ReferenceBatchGenerateRequest,
-): Promise<ReferenceBatchAdmission> {
-  const unitIds = payload.unit_ids ?? [];
-  const marks = unitIds.map((unitId) =>
-    markResource(projectName, "reference_video", unitId, "reference_video"),
-  );
-  const res = await submit(
-    marks,
-    () => API.generateReferenceVideoBatch(projectName, episode, payload),
-    (admission, index) => {
-      if (admission.decision !== "admitted") return [];
-      const taskId = admission.task_ids_by_unit[unitIds[index]];
-      return taskId === undefined ? [] : [taskId];
-    },
-  );
-  if (res.decision === "admitted") {
-    notifyEnqueued(
-      res.deduped,
-      res.task_ids.length > 0
-        ? i18n.t("dashboard:reference_batch_queued", { count: res.task_ids.length })
-        : null,
-      "info",
-    );
-    const refused = res.units.flatMap((unit) => unit.problems
-      .filter((problem) => problem.code === "video_reference_images_exceeded")
-      .map((problem) => `${unit.unit_id} · ${problem.message ?? problem.detail}`));
-    if (refused.length) useAppStore.getState().pushToast(refused.join("\n"), "error");
-    if (res.enqueue_failures.length > 0) {
-      useAppStore
-        .getState()
-        .pushToast(
-          i18n.t("dashboard:reference_batch_enqueue_interrupted", {
-            count: res.enqueue_failures.length,
-          }),
-          "error",
-        );
-    }
-  }
-  return res;
-}
-
-export async function enqueueStoryboardBatch(
-  projectName: string,
-  episode: number,
-  kind: StoryboardBatchKind,
-): Promise<StoryboardBatchSubmitted> {
-  const res = await API.submitStoryboardBatch(projectName, episode, kind);
-  if (res.admission && res.admission.decision !== "admitted") return res;
-  const taskType = kind === "storyboards" ? "storyboard" : "video";
-  markResourcesByTaskId(projectName, taskType, taskType, res.task_ids_by_unit);
-  const queued = Object.keys(res.task_ids_by_unit).length;
-  notifyEnqueued(
-    false,
-    queued > 0 ? i18n.t(`dashboard:storyboard_batch_submitted.${kind}`, { count: queued }) : null,
-  );
-  if (res.enqueue_failures.length > 0) {
-    useAppStore
-      .getState()
-      .pushToast(
-        i18n.t("dashboard:storyboard_batch_enqueue_failed", { count: res.enqueue_failures.length }),
-        "warning",
-      );
-  }
-  return res;
-}
-
-export async function enqueueAssetSheetBatch(
-  projectName: string,
-  scope: AssetSheetBatchScope,
-): Promise<AssetSheetBatchSubmitted> {
-  const res = await API.submitAssetSheetBatch(projectName, scope);
-  const members = res.members.filter((member) => member.status !== "blocked");
-  if (members.length > 0) {
-    useAssetSheetBatchStore.getState().track({ batchId: res.batch_id, projectName, members });
-  }
-  let queued = 0;
-  for (const member of res.members) {
-    if (!member.task_id) continue;
-    queued += 1;
-    const [kind, id]: [ResourceKind, string] = member.derivative
-      ? ["character_derivative", derivativeResourceId(member.name, member.derivative)]
-      : [member.asset_type, member.name];
-    markResource(projectName, kind, id, kind).settle([member.task_id]);
-  }
-  notifyEnqueued(
-    res.members.some((member) => member.deduped),
-    queued > 0 ? i18n.t("assets:sheet_batch_submitted", { count: queued }) : null,
-  );
-  return res;
-}
-
 function memberTaskIds(batch: { members: ReadonlyArray<{ task_id?: string | null }> }): string[] {
   return batch.members.flatMap((member) => (member.task_id ? [member.task_id] : []));
-}
-
-export function promptAuthoringResourceId(episode: number): string {
-  return `episode-${episode}`;
-}
-
-export async function enqueuePromptAuthoring(
-  projectName: string,
-  episode: number,
-  request: AuthorPromptsRequest,
-): Promise<EnqueueResult> {
-  const scope = useTasksStore.getState().refreshScope;
-  const res = await submit(
-    [markResource(projectName, "text_episode_script", promptAuthoringResourceId(episode), "text_episode_script")],
-    () => API.authorPrompts(projectName, episode, request),
-    (response) => memberTaskIds(response.batch),
-  );
-  const taskIds = memberTaskIds(res.batch);
-  const deduped = res.batch.members.some((member) => member.deduped === true);
-  notifyEnqueued(
-    deduped,
-    i18n.t(request.rewrite ? "dashboard:prompt_authoring_rewrite_queued" : "dashboard:prompt_authoring_queued"),
-    "info",
-  );
-  if (!deduped && scope?.projectName === projectName && useTasksStore.getState().refreshScope === scope) {
-    watchPromptAuthoringNoop(projectName, taskIds);
-  }
-  return { taskIds, deduped };
-}
-
-function watchPromptAuthoringNoop(projectName: string, taskIds: readonly string[]): void {
-  if (taskIds.length === 0) return;
-  const store = useTasksStore.getState();
-  const pending = new Map([...new Set(taskIds)].map((id) => [id, store.retainTask(projectName, id)]));
-  const check = (state: ReturnType<typeof useTasksStore.getState>): void => {
-    if (state.refreshScope !== store.refreshScope) {
-      unsubscribe();
-      for (const release of pending.values()) release();
-      return;
-    }
-    const finished: Array<() => void> = [];
-    for (const [id, release] of pending) {
-      const status = state.tracked.get(id)?.status;
-      if (status !== "resolved" && status !== "missing") continue;
-      pending.delete(id);
-      finished.push(release);
-      const task = state.rowsById.get(id);
-      if (status === "resolved" && task?.status === "succeeded" && task.result?.no_pending_authoring === true) {
-        useAppStore.getState().pushToast(i18n.t("dashboard:prompt_authoring_nothing_pending"), "info");
-      }
-    }
-    if (pending.size === 0) unsubscribe();
-    for (const release of finished) release();
-  };
-  const unsubscribe = useTasksStore.subscribe(check);
-  check(useTasksStore.getState());
-}
-
-export function scriptPlanResourceId(episode: number): string {
-  return `episode-${episode}`;
-}
-
-export async function enqueueScriptPlan(
-  projectName: string,
-  episode: number,
-  request: PlanScriptRequest,
-): Promise<EnqueueResult> {
-  const res = await submit(
-    [markResource(projectName, "text_script_plan", scriptPlanResourceId(episode), "text_script_plan")],
-    () => API.planScript(projectName, episode, request),
-    (response) => memberTaskIds(response.batch),
-  );
-  const taskIds = memberTaskIds(res.batch);
-  const deduped = res.batch.members.some((member) => member.deduped === true);
-  notifyEnqueued(deduped, null);
-  return { taskIds, deduped };
 }
 
 export async function enqueueScriptWriting({ project, episode, redo }: {

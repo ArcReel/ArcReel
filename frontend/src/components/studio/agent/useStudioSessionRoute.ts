@@ -14,13 +14,11 @@ export function useStudioSessionRoute(
   location: StudioLocation,
   go: (next: StudioLocation, options?: { replace?: boolean }) => void,
   agent: AssistantSessionApi,
-  live: boolean,
 ) {
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const seen = useRef<{ route: string | null; current: string | null } | null>(null);
 
   useEffect(() => {
-    if (!live) return;
     const previous = seen.current;
     seen.current = { route: location.session, current: currentSessionId };
     const routeChanged = previous === null || previous.route !== location.session;
@@ -40,5 +38,5 @@ export function useStudioSessionRoute(
     } else if (!store.isDraftSession && location.session !== NEW_SESSION) {
       go({ ...location, session: null, approvalId: null }, { replace: true });
     }
-  }, [agent, currentSessionId, go, live, location]);
+  }, [agent, currentSessionId, go, location]);
 }

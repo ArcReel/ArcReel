@@ -51,14 +51,6 @@ export function markerOf(asset: GalleryAsset, row: AssetSheetStatusRow | undefin
   return sheetStateOf(asset, row);
 }
 
-export type GalleryFilter = "all" | "pending" | "stale";
-
-export function matchesGalleryFilter(asset: GalleryAsset, row: AssetSheetStatusRow | undefined, filter: GalleryFilter): boolean {
-  if (filter === "all") return true;
-  const state = sheetStateOf(asset, row);
-  return filter === "pending" ? state === "missing" : state === "stale";
-}
-
 export const VERSION_RESOURCE = {
   character: "characters",
   scene: "scenes",

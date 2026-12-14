@@ -10,7 +10,6 @@ import { invalidateProjectList, readProjectList, subscribeProjectList, type List
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { useStudioGlassScope } from "@/studio-glass";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
@@ -65,7 +64,6 @@ function useStudioProjects() {
  * 只按项目名搜索；新建项目的四种起点与从备份导入都在同一个新建弹窗里。
  */
 export function StudioLobby() {
-  useStudioGlassScope();
   const { t } = useTranslation("dashboard");
   const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");

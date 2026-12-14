@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, CircleCheck, Loader2, RefreshCcw, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
-import { API, ApiRequestError, ReadOnlyModeError } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
@@ -206,7 +206,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
       }
     } catch (error) {
       if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
-      const rejected = (error instanceof ApiRequestError && error.status !== undefined) || error instanceof ReadOnlyModeError;
+      const rejected = (error instanceof ApiRequestError && error.status !== undefined);
       const message = rejected
         ? t("dashboard:deleted_projects_restore_failed", { title, message: errMsg(error) })
         : t("dashboard:deleted_projects_restore_unknown", { title });

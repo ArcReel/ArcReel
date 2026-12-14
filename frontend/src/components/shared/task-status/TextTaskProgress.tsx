@@ -1,9 +1,6 @@
-import { LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
 import { useNowTick } from "@/hooks/useNowTick";
-import { useTasksStore } from "@/stores/tasks-store";
 import { formatTextTaskProgress, isTextTaskLongWait } from "@/utils/tasks/text-task-progress";
 import type { TaskItem, TaskProgress } from "@/types";
 
@@ -43,38 +40,5 @@ export function TextTaskPhaseLabel({
       </span>
       {counting && <span className={className}>{label}</span>}
     </>
-  );
-}
-
-export function TextTaskProgress({
-  task,
-  showIcon = true,
-  showLongWaitHint = true,
-  className,
-}: {
-  task: TaskItem;
-  showIcon?: boolean;
-  showLongWaitHint?: boolean;
-  className?: string;
-}) {
-  const { t } = useTranslation("dashboard");
-  const progress = useTasksStore((s) => s.progressById.get(task.task_id));
-  if (task.status !== "queued" && task.status !== "running") return null;
-  return (
-    <span
-      className={cn(
-        "inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground",
-        className,
-      )}
-    >
-      {showIcon && <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />}
-      <TextTaskPhaseLabel
-        progress={task.status === "running" ? progress : undefined}
-        fallback={t(task.status === "queued" ? "queued_status" : "generating_status")}
-        className="min-w-0 wrap-break-word"
-      />
-      <TaskElapsedReadout task={task} />
-      {showLongWaitHint && <TextTaskLongWaitHint task={task} />}
-    </span>
   );
 }

@@ -12,14 +12,13 @@ import {
 } from "./projects/types";
 import {
   buildCommitProjectPatch,
-  canPreviewEpisode,
   episodeScriptRevisionKey,
   normalizeScriptFile,
   shouldLoadEpisodeScript,
 } from "./projects/workspace-projection";
 
 export type { ProjectRefreshScope, RefreshProjectResult };
-export { canPreviewEpisode, episodeScriptRevisionKey, normalizeScriptFile, shouldLoadEpisodeScript };
+export {  episodeScriptRevisionKey, normalizeScriptFile, shouldLoadEpisodeScript };
 
 export const useProjectsStore = create<ProjectsState>((set, get, store) => {
   const scriptLoader = createEpisodeScriptLoader({

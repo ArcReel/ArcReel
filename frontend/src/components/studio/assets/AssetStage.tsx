@@ -17,7 +17,6 @@ import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite"
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { Button } from "@/components/ui/button";
-import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useActiveResourceIds } from "@/stores/tasks-store";
@@ -35,9 +34,9 @@ function assetsOf(project: ProjectData, type: AssetSheetType): Record<string, Ga
   return project[`${type}s`] ?? {};
 }
 
-function AssetGroup({ type, project, rows, selected, readOnly, isCurrent }: {
+function AssetGroup({ type, project, rows, selected, isCurrent }: {
   isCurrent: () => boolean;
-  type: AssetSheetType; project: ProjectData; rows: Map<string, AssetSheetStatusRow>; selected?: string; readOnly: boolean;
+  type: AssetSheetType; project: ProjectData; rows: Map<string, AssetSheetStatusRow>; selected?: string;
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const { location, go } = useStudio();
@@ -102,14 +101,12 @@ function AssetGroup({ type, project, rows, selected, readOnly, isCurrent }: {
         <h3 className="min-w-0 flex-1 truncate text-base font-semibold">{title}
           <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">{items.length}</span>
         </h3>
-        {!readOnly && <>
           {type !== "product" &&
             <Button variant="ghost" size="icon-sm" disabled={submitting} aria-label={t("from_library")} title={t("from_library")}
               onClick={() => confirmLeave(() => setModal("library"))}><Library aria-hidden /></Button>}
           <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirmLeave(() => setModal("new"))}>
             <Plus aria-hidden />{t(`gallery_add.${type}`)}
           </Button>
-        </>}
       </div>
       {!items.length && <p className="border-l-2 border-border pl-3 text-sm text-muted-foreground">{t(`gallery_empty_title.${type}`)}</p>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3">
@@ -165,8 +162,7 @@ export function AssetStage() {
     return () => { live.current = null; };
   }, [studio]);
   const project = useStudioProject();
-  const readOnly = isDemoProject(location.project);
-  const rows = useAssetSheetStatus(location.project, !!project && !readOnly, "derivative_references");
+  const rows = useAssetSheetStatus(location.project, !!project, "derivative_references");
   const references = useDerivativeReferencesByCharacter(rows);
   const byId = new Map(rows.map((row) => [row.unit_id, row]));
   const [batch, setBatch] = useState(false);
@@ -205,11 +201,11 @@ export function AssetStage() {
             <h2 className="text-lg font-semibold">{t("sheet_project")}</h2>
             {!!rows.length && <span className="text-xs text-muted-foreground tabular-nums">{t("sheet_progress", { ready: available, total: rows.length })}</span>}
           </div>
-          {!readOnly && location.episode !== null &&
+          {location.episode !== null &&
             <Button size="sm" className="h-auto min-h-7 max-w-full whitespace-normal" onClick={() => confirmLeave(() => setBatch(true))}><Sparkles aria-hidden />{t("sheet_fill")}</Button>}
         </header>
         <div ref={scroll} className="relative min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
-          {types.map((kind) => <AssetGroup key={kind} type={kind} project={project} rows={byId} readOnly={readOnly}
+          {types.map((kind) => <AssetGroup key={kind} type={kind} project={project} rows={byId}
             isCurrent={() => live.current?.location.project === location.project}
             selected={selected?.asset_type === kind ? owner : undefined} />)}
         </div>
@@ -227,7 +223,7 @@ export function AssetStage() {
           <RetainedEditUnit identity={asset ? owner : ""} value={asset} message={t("editor_asset_removed")}>
             {(shown) => shown ? (
               <AssetDetailEditor key={`${type}/${owner}`} projectName={location.project} assetType={type} asset={shown}
-                name={owner} readOnly={readOnly} onRenamed={(_, next) => select(next)}
+                name={owner} readOnly={false} onRenamed={(_, next) => select(next)}
                 sheetStatus={byId.get(`${type}/${owner}`)}
                 generating={hasActiveAssetName(generating, owner)}
                 derivativeReferences={references.get(owner)}

@@ -1,14 +1,13 @@
-import { ROUTE_APP_STUDIO } from "@/app-routes";
-import { MEMORY_FILE_PARAM } from "@/components/agent-memory/memory-files";
+import { MEMORY_FILE_PARAM, ROUTE_APP_STUDIO } from "@/app-routes";
 import type { FocusTarget } from "@/types";
 
 /**
  * 新工作台的地址模型。地址是阶段、集、选中对象与打开会话的唯一来源，前进后退与深链都从这里恢复。
  *
- *   /app/studio                                   大厅（G1 挂载位）
- *   /app/studio/:project                          进入项目：有分集时重定向到第 1 集脚本
+ *   /app/studio                                   大厅
+ *   /app/studio/:project                          进入项目：有分集时重定向到最近一集或首集脚本
  *   /app/studio/:project/episodes/:n/:stage       四阶段工作台
- *   /app/studio/:project/settings?tab=            项目设置（G5 挂载位，保留侧栏）
+ *   /app/studio/:project/settings?tab=            项目设置（保留侧栏）
  *
  * 选中对象与会话放在查询参数：?shot= / ?asset=<type>:<id> / ?tl=&clip= / ?session=&approval=。
  */
@@ -98,6 +97,7 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
     const memoryFile = settingsTab === "memory" && query.get(MEMORY_FILE_PARAM);
     return { ...base, view: "settings", settingsTab, ...(memoryFile && { memoryFile }) };
   }
+  if (parts[1] === "assets" && parts.length === 2) return { ...base, stage: "assets", selection: parseSelection(query) };
   if (parts[1] === "episodes") {
     const episode = Number(parts[2]);
     if (!Number.isInteger(episode) || episode <= 0 || parts.length > 4) return null;
@@ -121,6 +121,7 @@ export function buildStudioPath(location: StudioLocation): string {
     if (location.settingsTab === "memory" && location.memoryFile) query.set(MEMORY_FILE_PARAM, location.memoryFile);
   } else {
     if (location.episode !== null) path = `${root}/episodes/${location.episode}/${location.stage}`;
+    else if (location.stage === "assets" && !location.selection) path = `${root}/assets`;
     const selection = location.selection;
     if (selection?.kind === "shot") query.set(PARAM.shot, selection.shot_id);
     if (selection?.kind === "asset") query.set(PARAM.asset, `${selection.asset_type}:${selection.asset_id}`);

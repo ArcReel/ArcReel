@@ -3,11 +3,6 @@ import type { TaskItem, TaskProgress } from "@/types";
 import { taskElapsed } from "@/utils/tasks/task-elapsed";
 
 export const TEXT_TASK_LONG_WAIT_THRESHOLD_MS = 15_000;
-export const LONG_EPISODE_SOURCE_THRESHOLD = 15_000;
-
-export function isTextTask(task: Pick<TaskItem, "media_type" | "task_type">): boolean {
-  return task.media_type === "text" || task.task_type.startsWith("text_");
-}
 
 export function isTextTaskLongWait(
   task: Pick<TaskItem, "status" | "queued_at" | "started_at" | "finished_at">,

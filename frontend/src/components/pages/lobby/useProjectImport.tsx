@@ -37,13 +37,12 @@ function hasDiagnostics(diagnostics: ImportFailureDiagnostics | undefined): diag
 
 export function useProjectImport({
   onPicked,
-  projectPath = (name) => `/app/projects/${name}`,
+  projectPath,
 }: {
   /** 选好文件、开始导入时调用；取消选择不触发。 */
   onPicked?: () => void;
-  /** 导入成功后进入项目的地址，缺省为旧工作台。 */
-  projectPath?: (projectName: string) => string;
-} = {}): {
+  projectPath: (projectName: string) => string;
+}): {
   importing: boolean;
   openPicker: () => void;
   element: ReactNode;

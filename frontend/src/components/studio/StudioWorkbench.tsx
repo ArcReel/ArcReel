@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
-import { TaskFailureListener } from "@/components/layout/TaskFailureListener";
+import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
 import { useAssistantSession } from "@/hooks/useAssistantSession";
-import { isDemoProject } from "@/onboarding/demo-project";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useStudioGlassScope } from "@/studio-glass";
 import type { FocusTarget, ProjectData } from "@/types";
 import type { StudioLayoutInput } from "./layout/plan-layout";
 import { useStudioLayout } from "./layout/useStudioLayout";
@@ -75,7 +73,7 @@ export function StudioWorkbench() {
   const search = useRawSearch(router);
   const location = useMemo(() => parseStudioLocation(pathname, search), [pathname, search]);
   if (!location) return <NotFoundPage />;
-  return <StudioProject location={location} navigate={navigate} />;
+  return <StudioProject key={location.project} location={location} navigate={navigate} />;
 }
 
 function StudioProject({
@@ -85,14 +83,11 @@ function StudioProject({
   location: StudioLocation;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }) {
-  // 作用域须在 useStudioLayout 之前、同一组件内挂上：子组件的 layout effect 先于父组件执行，
-  // 放在父组件会让列宽按作用域外的 16px 根字号测量。
-  useStudioGlassScope();
   const project = location.project;
-  const live = !isDemoProject(project);
-  useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
-  useTaskRefresh(live ? project : null, live);
-  const agent = useAssistantSession(live ? project : null, { selectSession: false });
+  const missing = useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
+  useTaskRefresh(project);
+  useTaskFailureNotifications(project);
+  const agent = useAssistantSession(project, { selectSession: false });
 
   const enterProject = useStudioStore((s) => s.enterProject);
   useEffect(() => {
@@ -147,8 +142,8 @@ function StudioProject({
   );
   const openNotification = useOpenNotification(location, openFocus);
   const markChanges = useStudioChanges(location);
-  const terminal = useBatchNotifications(live ? project : null, openNotification, markChanges);
-  useProjectEventsSSE(live ? project : null, markChanges, terminal);
+  const terminal = useBatchNotifications(project, openNotification, markChanges);
+  useProjectEventsSSE(project, markChanges, terminal);
 
   const confirmLeave = useConfirmLeave();
   const returnToOrigin = useCallback(() => confirmLeave(() => {
@@ -168,7 +163,7 @@ function StudioProject({
     inspectorDrawerOpen,
   });
 
-  useStudioSessionRoute(location, go, agent, live);
+  useStudioSessionRoute(location, go, agent);
   const openSession = useCallback(
     (session: string, origin?: HTMLElement | null) => {
       const next = { ...location, session, approvalId: null };
@@ -214,10 +209,10 @@ function StudioProject({
     "--studio-cols": [...outer, "minmax(0,1fr)"].join(" "),
   } as CSSProperties;
 
+  if (missing) return <NotFoundPage />;
   return (
     <StudioContext.Provider value={value}>
       <StudioAgentContext.Provider value={agent}>
-      {live ? <TaskFailureListener projectName={project} batchesHandled /> : null}
       {rootRedirect ? <Redirect to={rootRedirect} replace /> : null}
       <div
         data-testid="studio-shell"

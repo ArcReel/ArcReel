@@ -8,7 +8,7 @@ import { WorkRow, useSessionDone } from "./WorkRow";
 import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./work-label";
 
 
-/** 新工作台提供：子 Agent 在消息里只留一行入口，点开进入只读子会话；旧工作台原地展开。 */
+/** 子 Agent 在消息里只留一行入口，点开进入只读子会话。 */
 export const SubagentNavContext = createContext<((blockId: string) => void) | null>(null);
 
 export function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
@@ -73,7 +73,7 @@ function SubagentCard({ block }: { block: ContentBlock }) {
   );
 }
 
-/** 子 Agent 的过程与结论；旧工作台在卡片里展开，新工作台在只读子会话里整页显示。 */
+/** 子 Agent 的过程与结论；在只读子会话里整页显示。 */
 export function SubagentBody({
   subBlocks,
   announced,

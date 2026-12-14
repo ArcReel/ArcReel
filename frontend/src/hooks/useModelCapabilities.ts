@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { API, ApiRequestError } from "@/api";
-import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import type { DurationExclusionReason, VideoCapabilities, VoiceConsistencyTier } from "@/types";
 import { reportNonAbortError } from "@/utils/async";
@@ -100,7 +99,7 @@ export function useModelCapabilities({
   const [result, setResult] = useState<CapabilitiesResult | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const active = enabled && (projectName ? !isDemoProject(projectName) : Boolean(videoBackend));
+  const active = enabled && (Boolean(projectName || videoBackend));
   const key = active ? JSON.stringify([projectName ?? null, videoBackend ?? ""]) : null;
   const contextKey = JSON.stringify([
     videoResolution === undefined,

@@ -46,7 +46,7 @@ it("deletes checked files individually, retains a failed selection and restores 
     }
     return Response.json({ path: "", entries: [...files.values()] });
   });
-  render(<FileView projectName="demo" />);
+  render(<FileView projectName="demo" openOwner={() => null} />);
   const user = userEvent.setup();
   for (const name of ["a.txt", "b.txt", "c.txt"]) {
     await user.click(await screen.findByRole("checkbox", { name: `选择 ${name}` }));
@@ -81,7 +81,7 @@ it("ignores an older directory response after refresh has taken over", async () 
     }
     return Promise.resolve(Response.json({ path: "", entries: [] }));
   });
-  render(<FileView projectName="demo" />);
+  render(<FileView projectName="demo" openOwner={() => null} />);
   await userEvent.setup().click(screen.getByRole("button", { name: "刷新" }));
   await screen.findByText("空目录");
   expect(oldSignal?.aborted).toBe(true);
@@ -114,7 +114,7 @@ it("keeps each in-flight restore protected until its own request finishes", asyn
     }
     return Promise.resolve(Response.json({ path: "", entries: [] }));
   });
-  render(<FileView projectName="demo" />);
+  render(<FileView projectName="demo" openOwner={() => null} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("tab", { name: "项目回收站" }));
   const [restoreA, restoreB] = await screen.findAllByRole("button", { name: "恢复" });

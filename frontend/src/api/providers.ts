@@ -291,7 +291,7 @@ export const providersApi = {
     const url = `/providers/gemini-vertex/credentials/upload?${params}`;
     const response = await fetch(
       `${API_BASE}${url}`,
-      withAuth(url, { method: "POST", body: formData }),
+      withAuth({ method: "POST", body: formData }),
     );
     await throwIfNotOk(response, i18n.t("errors:credential_upload_failed"));
     return response.json() as Promise<ProviderCredential>;
@@ -426,7 +426,7 @@ export const providersApi = {
     options: { signal?: AbortSignal } = {},
   ): Promise<Blob> {
     const url = `/market/sources/${sourceId}/entries/${encodeURIComponent(slug)}/icon?v=${encodeURIComponent(version)}`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url, { signal: options.signal }));
+    const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, i18n.t("errors:market_icon_load_failed"));
     return response.blob();
   },
@@ -583,7 +583,7 @@ export const providersApi = {
     options: { signal?: AbortSignal } = {},
   ): Promise<Blob> {
     const endpoint = `/custom-endpoints/trial-runs/${encodeURIComponent(runId)}/artifact`;
-    const response = await fetch(`${API_BASE}${endpoint}`, withAuth(endpoint, { signal: options.signal }));
+    const response = await fetch(`${API_BASE}${endpoint}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, `HTTP ${response.status}`);
     return response.blob();
   },

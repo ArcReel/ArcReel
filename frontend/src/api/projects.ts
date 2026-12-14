@@ -16,7 +16,6 @@ import type {
   RenderSubmission,
   SubtitleMode,
   ImportFailureDiagnostics,
-  EpisodeScript,
   ProjectChangeBatchPayload,
   ProjectEventSnapshotPayload,
   ProjectDeletedPayload,
@@ -35,12 +34,7 @@ import type {
   TrashListing,
   TrashRecord,
 } from "@/types/file-view";
-import type {
-  WorkflowMigrationReport,
-  WorkflowPlan,
-  WorkflowPlanRequest,
-  WorkflowStatus,
-} from "@/types/workflow";
+import type { WorkflowMigrationReport } from "@/types/workflow";
 import type {
   EditTimelinePreviewMedia,
   EditTimelineReadout,
@@ -194,17 +188,6 @@ export const projectsApi = {
     return apiTransport.request(`/projects/${encodeURIComponent(name)}/workspace${query}`, { signal: options.signal });
   },
 
-  async getProject(
-    name: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<{
-    project: ProjectData;
-    scripts: Record<string, EpisodeScript>;
-    asset_fingerprints?: Record<string, number>;
-  }> {
-    return apiTransport.request(`/projects/${encodeURIComponent(name)}`, { signal: options.signal });
-  },
-
   async locateItems(
     projectName: string,
     itemIds: string[],
@@ -259,7 +242,7 @@ export const projectsApi = {
   ): Promise<Blob> {
     const query = new URLSearchParams({ path, ...(options.download ? { download: "true" } : {}) }).toString();
     const url = `/projects/${encodeURIComponent(projectName)}/file-view/content?${query}`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url, { signal: options.signal }));
+    const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, i18n.t("errors:file_view_load_failed"));
     return response.blob();
   },
@@ -283,7 +266,7 @@ export const projectsApi = {
   async downloadTrashRecordFile(projectName: string, recordId: string, path: string): Promise<Blob> {
     const query = new URLSearchParams({ path }).toString();
     const url = `/projects/${encodeURIComponent(projectName)}/trash/${encodeURIComponent(recordId)}/files?${query}`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url));
+    const response = await fetch(`${API_BASE}${url}`, withAuth());
     await throwIfNotOk(response, i18n.t("errors:file_view_load_failed"));
     return response.blob();
   },
@@ -456,7 +439,7 @@ export const projectsApi = {
     options: PresentationRequestOptions = {},
   ): Promise<{ blob: Blob; filename: string }> {
     const endpoint = presentationEndpoint(projectName, resourceType, resourceId, options, "/bundle");
-    const response = await fetch(`${API_BASE}${endpoint}`, withAuth(endpoint));
+    const response = await fetch(`${API_BASE}${endpoint}`, withAuth());
     await throwIfNotOk(response, `HTTP ${response.status}`);
     const disposition = response.headers.get("Content-Disposition") ?? "";
     const filename = disposition.match(/filename="?([^";]+)"?/)?.[1] ?? `${resourceId}_presentation.zip`;
@@ -543,7 +526,7 @@ export const projectsApi = {
 
     const response = await fetch(
       `${API_BASE}/projects/import`,
-      withAuth("/projects/import", {
+      withAuth({
         method: "POST",
         body: formData,
       })
@@ -636,7 +619,7 @@ export const projectsApi = {
     const qs = qsParts.join("&");
     const url = `/projects/${encodeURIComponent(projectName)}/upload/${uploadType}${qs ? "?" + qs : ""}`;
 
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url, {
+    const response = await fetch(`${API_BASE}${url}`, withAuth({
       method: "POST",
       body: formData,
       signal: options.signal,
@@ -673,27 +656,6 @@ export const projectsApi = {
       used_encoding?: string | null;
       chapter_count?: number;
     };
-  },
-
-  async getWorkflowPlan(
-    projectName: string,
-    request: WorkflowPlanRequest = {},
-    options: { signal?: AbortSignal } = {}
-  ): Promise<WorkflowPlan> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/workflow-plan`, {
-      method: "POST",
-      body: JSON.stringify(request),
-      signal: options.signal,
-    });
-  },
-
-  async getWorkflowStatus(
-    projectName: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<WorkflowStatus> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/workflow-status`, {
-      signal: options.signal,
-    });
   },
 
   async retryProjectMigration(projectName: string): Promise<{ success: boolean }> {
@@ -814,7 +776,7 @@ export const projectsApi = {
     const url = `/projects/${encodeURIComponent(projectName)}/style-image`;
     const response = await fetch(
       `${API_BASE}${url}`,
-      withAuth(url, {
+      withAuth({
         method: "POST",
         body: formData,
       })

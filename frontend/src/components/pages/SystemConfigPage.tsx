@@ -19,9 +19,7 @@ import { parseSettingsSection, SETTINGS_PAGES, settingsPageOf, settingsSectionPa
 import { PageBody } from "@/components/shared/page-shell/PageShell";
 import { readSettingsReturnSource } from "@/components/shared/page-shell/return-to";
 import { buttonVariants } from "@/components/ui/button";
-import { ONBOARDING_ANCHORS } from "@/onboarding/anchors";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
-import { useStudioGlassScope } from "@/studio-glass";
 import { isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 import { UsageRecordsSection } from "../usage/UsageRecordsSection";
@@ -36,7 +34,6 @@ interface PageDef {
   icon: LucideIcon;
   /** 导航指向的默认分区；深链可以落到同页的其他分区。 */
   section: SettingsSection;
-  onboardingAnchor?: string;
 }
 
 const PAGES: Record<SettingsPage, PageDef> = {
@@ -46,13 +43,11 @@ const PAGES: Record<SettingsPage, PageDef> = {
     labelKey: "settings_nav_providers",
     icon: Plug,
     section: "providers",
-    onboardingAnchor: ONBOARDING_ANCHORS.settingsProviders,
   },
   agent: {
     labelKey: "settings_nav_agent",
     icon: Sparkles,
     section: "arcreel-agent",
-    onboardingAnchor: ONBOARDING_ANCHORS.settingsAgent,
   },
   usage: { labelKey: "settings_nav_usage", icon: BarChart3, section: "usage" },
   about: { labelKey: "settings_nav_about", icon: Info, section: "about" },
@@ -63,7 +58,6 @@ const PAGES: Record<SettingsPage, PageDef> = {
  * 页内分区与锚点都写在地址的 section 上，刷新、深链和离开拦截共用同一来源。
  */
 export function SystemConfigPage() {
-  useStudioGlassScope();
   const { t } = useTranslation(["common", "dashboard"]);
   const search = useSearch();
   const section = parseSettingsSection(search);
@@ -101,7 +95,6 @@ export function SystemConfigPage() {
                   replace
                   aria-current={active ? "page" : undefined}
                   title={label}
-                  data-onboarding={def.onboardingAnchor}
                   className={cn(
                     "relative flex min-h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
                     active ? "bg-primary/12 text-foreground" : "text-subtle-foreground hover:bg-muted hover:text-foreground",

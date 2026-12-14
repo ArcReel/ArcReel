@@ -1,33 +1,4 @@
-/**
- * 应用内链接（Agent 回复里的「跳到这里看」）的格式与解析。链接是普通的应用内路径，新开标签页、复制地址都照常可用：
- *
- * - 剪辑视图：`/app/projects/{项目名}/episodes/{集 ID}?view=edit&tl={剪辑时间线ID}&t={秒}`
- *   `tl` 与 `t` 均可省略；`t` 是该剪辑时间线上的全局时间（秒），落在哪个片段由时间线决定。
- * - 视频单元预览：`/app/projects/{项目名}/episodes/{集 ID}?unit={单元ID}&t={秒}`
- *   打开该单元的预览；带 `t` 时从 `t` 开始播放。`t` 可省略，是该单元视频自身的时间（秒，从视频开头算起）；单元 ID 即脚本里的 `segment_id` / `shot_id` / `scene_id` / `unit_id`。
- *
- * 集 ID 是项目详情 `episodes[].episode`，不是播出位置。项目名按路径段做 URL 编码。两种格式不要混写：带 `view=edit` 时 `unit` 不生效，`t` 按剪辑时间线上的全局时间处理。
- */
-import {
-  EPISODE_VIEW_EDIT,
-  EPISODE_VIEW_PARAM,
-  EPISODE_VIEW_TIMELINE_PARAM,
-  ROUTE_APP,
-  WORKSPACE_ROUTE_EPISODES,
-} from "@/app-routes";
-
-export const LINK_TIMELINE_PARAM = EPISODE_VIEW_TIMELINE_PARAM;
-export const LINK_CLIP_PARAM = "clip";
-export const LINK_TIME_PARAM = "t";
-export const LINK_UNIT_PARAM = "unit";
-
-const EPISODE_PATH = new RegExp(`^${ROUTE_APP}/projects/[^/]+/${WORKSPACE_ROUTE_EPISODES}/[^/]+$`, "i");
-
-export interface AppLink {
-  href: string;
-  to: string;
-  unit: { id: string; seconds: number | null; project: string | null } | null;
-}
+import { ROUTE_APP, ROUTE_APP_PROJECTS, ROUTE_APP_STUDIO } from "@/app-routes";
 
 export function parseSeconds(value: string | null): number | null {
   if (value === null || !/^\d+(\.\d+)?$/.test(value)) return null;
@@ -35,16 +6,36 @@ export function parseSeconds(value: string | null): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
-function decodeProjectSegment(pathname: string): string | null {
-  const segment = pathname.split("/")[3] ?? "";
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return null;
+/** 书签、会话正文与标签页保存的回程共用同一套旧地址转换。 */
+function studioPath(url: URL): string {
+  const [, , , project, section, episode] = url.pathname.split("/");
+  if (!project || project === "onboarding_demo") return ROUTE_APP_STUDIO;
+  const root = `${ROUTE_APP_STUDIO}/${project}`;
+  const params = url.searchParams;
+  if (section === "settings" || section === "files") {
+    if (section === "files") params.set("tab", "files");
+    if (params.get("tab") === "agent") params.set("tab", "memory");
+    return `${root}/settings`;
   }
+  if (["characters", "scenes", "props", "products"].includes(section)) return `${root}/assets`;
+  if (section !== "episodes" || !episode) return root;
+
+  const view = params.get("view");
+  const unit = params.get("unit");
+  params.delete("view");
+  params.delete("unit");
+  const path = `${root}/episodes/${episode}`;
+  if (view === "edit" || params.has("tl")) return `${path}/edit`;
+  if (unit) {
+    params.set("shot", unit);
+    params.set("preview", "video");
+  }
+  if (params.has("asset")) return `${path}/assets`;
+  const shots = params.has("shot") || view === "board" || view === "grid";
+  return `${path}/${shots ? "shots" : "script"}`;
 }
 
-export function parseAppLink(href: string, origin: string): AppLink | null {
+export function parseAppLink(href: string, origin: string): string | null {
   let url: URL;
   try {
     url = new URL(href, origin);
@@ -52,17 +43,10 @@ export function parseAppLink(href: string, origin: string): AppLink | null {
     return null;
   }
   if (url.origin !== origin) return null;
-  if (url.pathname !== ROUTE_APP && !url.pathname.startsWith(`${ROUTE_APP}/`)) return null;
-
-  const normalizedHref = `${url.pathname}${url.search}${url.hash}`;
-  const params = url.searchParams;
-  let unit: AppLink["unit"] = null;
-  const unitId = params.get(LINK_UNIT_PARAM);
-  if (unitId && EPISODE_PATH.test(url.pathname) && params.get(EPISODE_VIEW_PARAM) !== EPISODE_VIEW_EDIT) {
-    unit = { id: unitId, seconds: parseSeconds(params.get(LINK_TIME_PARAM)), project: decodeProjectSegment(url.pathname) };
-    params.delete(LINK_UNIT_PARAM);
-    params.delete(LINK_TIME_PARAM);
+  const path = url.pathname.toLowerCase();
+  if (path !== ROUTE_APP && !path.startsWith(`${ROUTE_APP}/`)) return null;
+  if (path === ROUTE_APP_PROJECTS || path.startsWith(`${ROUTE_APP_PROJECTS}/`)) {
+    url.pathname = studioPath(url);
   }
-  const query = params.toString();
-  return { href: normalizedHref, to: `${url.pathname}${query ? `?${query}` : ""}${url.hash}`, unit };
+  return `${url.pathname}${url.search}${url.hash}`;
 }

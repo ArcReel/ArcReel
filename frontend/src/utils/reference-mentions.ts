@@ -143,19 +143,6 @@ export function extractMentions(text: string): string[] {
   return out;
 }
 
-export function dialogueSpeakers(text: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const line of splitScriptLines(text)) {
-    for (const mark of lineSpeechMarks(line)) {
-      if (!mark.speaker || seen.has(mark.speaker)) continue;
-      seen.add(mark.speaker);
-      out.push(mark.speaker);
-    }
-  }
-  return out;
-}
-
 type ProjectBuckets = Pick<ProjectData, "characters" | "scenes" | "props" | "products">;
 type ProjectAssetKind = AssetKind;
 export type MentionLookup = Record<string, ProjectAssetKind>;

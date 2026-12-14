@@ -3,7 +3,6 @@ import { ApiRequestError } from "@/api/errors";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
-import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
 import type { ProjectData } from "@/types";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
@@ -178,17 +177,17 @@ describe("projects-store refreshProject & script coordination", () => {
     expect(useProjectsStore.getState().currentProjectData?.title).toBe("C-数据");
   });
 
-  it("rejects stale responses after demo takeover, project switch, or null transition window", async () => {
+  it("rejects stale responses after project switch, or null transition window", async () => {
     const store = useProjectsStore.getState();
 
-    // Demo project takeover
+    // Project switch
     const dReal = createDeferred<GetWorkspaceResult>();
     const spy = vi.spyOn(API, "getWorkspace").mockReturnValueOnce(dReal.promise);
     const pReal = store.refreshProject("real-project");
-    store.setCurrentProject(DEMO_PROJECT_NAME, makeProject("演示"), {}, {});
+    store.setCurrentProject("another", makeProject("演示"), {}, {});
     dReal.resolve(makeResult("迟到真实"));
     expect(await pReal).toBe("cancelled");
-    expect(useProjectsStore.getState().currentProjectName).toBe(DEMO_PROJECT_NAME);
+    expect(useProjectsStore.getState().currentProjectName).toBe("another");
 
     // Null transition window after loading a project
     store.setCurrentProject("A", makeProject("A-数据"), {}, {});

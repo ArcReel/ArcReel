@@ -1,7 +1,5 @@
 /* =====================================================================
-   Studio Glass：新工作台的视觉体系。
-   只在 <html data-studio-glass> 下生效，由 useStudioGlassScope() 在新工作台路由挂载时加上、卸载时移除，
-   旧工作台的 token、字号与滚动条保持不变。浮层经 portal 渲染到 body，作用域放在 <html> 才能覆盖到。
+   Studio Glass：全局主题覆盖页面和经 portal 挂在 body 上的浮层。
 
    三层材质：
    - 底布（surface-canvas）：页面背景。
@@ -164,7 +162,6 @@ html[data-studio-glass].dark {
     --sidebar-accent-foreground: var(--sg-ink);
     --sidebar-border: var(--sg-line);
     --sidebar-ring: var(--sg-brand);
-    --focus-flash-edge: var(--sg-brand-line);
 }
 
 html[data-studio-glass] body {

@@ -1,11 +1,5 @@
 import type { TFunction } from "i18next";
-import type {
-  AdmissionProblem,
-  BatchAdmissionUnit,
-  WorkflowActionType,
-  WorkflowBlocker,
-  WorkflowProblem,
-} from "@/types/workflow";
+import type { AdmissionProblem, BatchAdmissionUnit } from "@/types/workflow";
 
 export interface ProblemView {
   key: string;
@@ -30,12 +24,6 @@ function localizedSummary(
   return t(`problem_fallback_${action ?? "none"}`, { defaultValue: t("problem_fallback_unknown") });
 }
 
-export function nextStepForAction(t: Translate, action: WorkflowActionType): string {
-  return t("next_step", {
-    step: t(`action_${action}`, { defaultValue: t("action_unknown") }),
-  });
-}
-
 function nextStepFor(t: Translate, action: string | null | undefined): string | null {
   if (!action || action === "none") return null;
   const phrase = t(`action_${action}`, { defaultValue: "" });
@@ -56,25 +44,6 @@ function problemField(problem: AdmissionProblem): string | null {
     if (parts.length > 0) return parts.join(".");
   }
   return null;
-}
-
-export function problemViews(t: Translate, problems: WorkflowProblem[], keyPrefix = "problem"): ProblemView[] {
-  return problems.map((problem, index) => ({
-    key: `${keyPrefix}-${problem.code}-${index}`,
-    unitId: problem.unit_id ?? null,
-    summary: localizedSummary(t, problem.code, problem.action, problem.params),
-    nextStep: nextStepFor(t, problem.action),
-  }));
-}
-
-export function blockerViews(t: Translate, blockers: WorkflowBlocker[]): ProblemView[] {
-  return blockers.map((blocker, index) => ({
-    key: `blocker-${blocker.code}-${index}`,
-    field: blocker.path,
-    summary: t(`problem_${blocker.code}`, { defaultValue: t("blocker_generic") }),
-    nextStep: nextStepFor(t, "repair_project_data"),
-    detail: blocker.reason,
-  }));
 }
 
 const WITHHELD_CODE = "generation_batch_admission_withheld";
@@ -107,20 +76,4 @@ export function admissionUnitViews(
     });
   }
   return views;
-}
-
-export function enqueueFailureViews(
-  t: Translate,
-  failures: readonly { unit_id: string; problem: AdmissionProblem }[],
-): ProblemView[] {
-  return failures.map((failure, index) => ({
-    key: `enqueue-${failure.unit_id}-${index}`,
-    unitId: failure.unit_id,
-    field: problemField(failure.problem),
-    summary:
-      failure.problem.message ??
-      localizedSummary(t, failure.problem.code, failure.problem.action, failure.problem.params),
-    nextStep: nextStepFor(t, failure.problem.action),
-    detail: failure.problem.detail ?? null,
-  }));
 }

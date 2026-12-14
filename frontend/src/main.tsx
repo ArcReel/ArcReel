@@ -10,11 +10,8 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource/instrument-serif/400.css";
 import "@fontsource/instrument-serif/400-italic.css";
-import "driver.js/dist/driver.css";
 
 import "./index.css";
-// driver 默认皮肤之后加载，覆盖生效
-import "./css/onboarding.css";
 
 document.title = BRAND_DOCUMENT_TITLE;
 const metaDescription = document.querySelector<HTMLMetaElement>('meta[name="description"]');

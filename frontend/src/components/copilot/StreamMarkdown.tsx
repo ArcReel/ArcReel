@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useOpenAppLink } from "@/hooks/useOpenAppLink";
+import { useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
 import { voidCall } from "@/utils/async";
 
@@ -71,7 +71,7 @@ interface MdastNode {
 function markAppLinks(node: MdastNode): void {
   const link = node.type === "link" && node.url ? parseAppLink(node.url, window.location.origin) : null;
   if (link) {
-    node.data = { ...node.data, hName: APP_LINK_TAG, hProperties: { href: link.href } };
+    node.data = { ...node.data, hName: APP_LINK_TAG, hProperties: { href: link } };
   }
   node.children?.forEach(markAppLinks);
 }
@@ -79,7 +79,7 @@ function markAppLinks(node: MdastNode): void {
 const remarkAppLinks = () => markAppLinks;
 
 function AppLink({ href, children }: { href?: string; children?: ReactNode }) {
-  const open = useOpenAppLink();
+  const [, navigate] = useLocation();
   const link = href ? parseAppLink(href, window.location.origin) : null;
   if (!href || !link) return <span>{children}</span>;
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -87,7 +87,7 @@ function AppLink({ href, children }: { href?: string; children?: ReactNode }) {
       return;
     }
     event.preventDefault();
-    open(link);
+    navigate(link);
   };
   return (
     <a

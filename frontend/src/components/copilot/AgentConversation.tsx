@@ -26,14 +26,12 @@ export interface AgentConversationProps {
   composerTop?: ReactNode;
   /** 正文和定位取自同一份引用，纯图片消息也适用。 */
   prepareMessage?: (text: string) => { content: string; episodeId?: number };
-  /** 审批卡上的对象定位（新工作台用 openFocus，旧工作台不提供）。 */
+  /** 审批卡上的对象定位。 */
   onLocate?: (target: FocusTarget) => void;
-  /** 发送、回答、审批后通知外壳（旧工作台借此收起会话历史）。 */
-  onActivity?: () => void;
 }
 
 /**
- * 两套外壳共用的会话主体：消息流、提问、审批、输入框。外壳只负责标题、导航与开合。
+ * 会话主体：消息流、提问、审批、输入框。外壳只负责标题、导航与开合。
  * 服务端驱动、事件日志、REST + SSE、状态管理和流式 Markdown 都在下层，这里只组合呈现。
  */
 export function AgentConversation({
@@ -46,7 +44,6 @@ export function AgentConversation({
   composerTop,
   prepareMessage,
   onLocate,
-  onActivity,
 }: AgentConversationProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
@@ -65,9 +62,8 @@ export function AgentConversation({
   const innerFlowRef = useRef<MessageFlowHandle>(null);
   const composerRef = useRef<AgentComposerHandle>(null);
   const followReply = useCallback(() => {
-    onActivity?.();
     innerFlowRef.current?.scrollToEnd();
-  }, [onActivity]);
+  }, []);
 
   const isRunning = sessionStatus === "running";
   const isArchivedReadonly = Boolean(sessionConfig?.archived_readonly);

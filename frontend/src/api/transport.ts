@@ -2,12 +2,10 @@ import { clientWindowId } from "@/utils/projects/change-source";
 
 import { getToken, clearToken } from "@/utils/auth";
 import type { SseStreamError } from "@/utils/sse-stream";
-import { isDemoProject } from "@/onboarding/demo-project";
 import i18n from "@/i18n";
 import {
   AgentFailureError,
   ApiRequestError,
-  ReadOnlyModeError,
   ReferenceProjectionError,
   ScriptEditCommandError,
   SpeechAdmissionError,
@@ -59,15 +57,7 @@ function redirectToLogin(): void {
     : "/login";
 }
 
-let apiReadOnly = false;
-
-export function setApiReadOnly(readOnly: boolean): void {
-  apiReadOnly = readOnly;
-}
-
 const RESERVED_PROJECT_ENDPOINTS = new Set(["/projects/import"]);
-
-const READ_ONLY_GATE_EXEMPT_ENDPOINTS = new Set(["/onboarding/seen"]);
 
 function extractProjectName(endpoint: string): string | null {
   if (RESERVED_PROJECT_ENDPOINTS.has(endpoint)) return null;
@@ -76,18 +66,8 @@ function extractProjectName(endpoint: string): string | null {
   return decodeURIComponent(match[1]);
 }
 
-function isReadOnlyGateBlocking(endpoint: string): boolean {
-  if (!apiReadOnly) return false;
-  if (READ_ONLY_GATE_EXEMPT_ENDPOINTS.has(endpoint)) return false;
-  const projectName = extractProjectName(endpoint);
-  return projectName === null || isDemoProject(projectName);
-}
-
-export function withAuth(endpoint: string, options: RequestInit = {}): RequestInit {
+export function withAuth(options: RequestInit = {}): RequestInit {
   const method = (options.method ?? "GET").toUpperCase();
-  if (method !== "GET" && method !== "HEAD" && isReadOnlyGateBlocking(endpoint)) {
-    throw new ReadOnlyModeError(method);
-  }
   const token = getToken();
   const headers = new Headers(options.headers);
   if (method !== "GET" && method !== "HEAD") headers.set("X-ArcReel-Window-Id", clientWindowId);
@@ -140,7 +120,7 @@ export async function requestJson<T = unknown>(
     },
   };
 
-  const response = await fetch(url, withAuth(endpoint, { ...defaultOptions, ...options }));
+  const response = await fetch(url, withAuth({ ...defaultOptions, ...options }));
 
   if (!response.ok) {
     handleUnauthorized(response);
@@ -177,7 +157,7 @@ export async function requestJson<T = unknown>(
 export async function postFileUpload<T>(url: string, file: File): Promise<T> {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch(`${API_BASE}${url}`, withAuth(url, { method: "POST", body: formData }));
+  const response = await fetch(`${API_BASE}${url}`, withAuth({ method: "POST", body: formData }));
   await throwIfNotOk(response, i18n.t("errors:upload_failed"));
   return (await response.json()) as T;
 }

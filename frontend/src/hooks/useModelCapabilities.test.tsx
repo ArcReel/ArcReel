@@ -6,7 +6,6 @@ import {
   projectModelCapabilities,
   useModelCapabilities,
 } from "@/hooks/useModelCapabilities";
-import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { DurationConstraints, VideoCapabilities } from "@/types";
@@ -144,20 +143,16 @@ describe("useModelCapabilities hook boundaries", () => {
     vi.restoreAllMocks();
   });
 
-  it("skips network requests when disabled, in demo project, or with neither project nor backend", () => {
+  it("skips network requests when disabled, or with neither project nor backend", () => {
     const projectSpy = vi.spyOn(API, "getVideoCapabilities").mockResolvedValue(caps());
     const modelSpy = vi.spyOn(API, "getModelVideoCapabilities").mockResolvedValue(caps());
 
     const disabled = renderHook(() =>
       useModelCapabilities({ projectName: PROJECT, videoBackend: BACKEND, enabled: false }),
     );
-    const demo = renderHook(() =>
-      useModelCapabilities({ projectName: DEMO_PROJECT_NAME, videoBackend: BACKEND }),
-    );
     const empty = renderHook(() => useModelCapabilities({ videoBackend: "" }));
 
     expect(disabled.result.current.loading).toBe(false);
-    expect(demo.result.current.supportedDurations).toBeNull();
     expect(empty.result.current.loading).toBe(false);
     expect(projectSpy).not.toHaveBeenCalled();
     expect(modelSpy).not.toHaveBeenCalled();

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
 import { ChevronRight, Download, File, Folder, FolderOpen, Loader2, RefreshCw, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,7 +20,7 @@ import { cn } from "cn";
 
 import { FilePreview } from "./FilePreview";
 import { TrashSection } from "./TrashSection";
-import { canDeleteFile, crossRouteFocus, ownerTarget } from "./file-view-model";
+import { canDeleteFile } from "./file-view-model";
 
 type DirectoryState =
   | { status: "loading" }
@@ -100,10 +99,9 @@ function findEntry(directories: Record<string, DirectoryState>, path: string): F
 
 type FileViewSection = "files" | "trash";
 
-/** 新工作台传入 openOwner，把「打开所属对象」换成工作台内的定位；缺省时按旧工作台地址跳转。 */
 export type OpenFileOwner = (owner: FileViewOwner) => (() => void) | null;
 
-export function FileView({ projectName, openOwner }: { projectName: string; openOwner?: OpenFileOwner }) {
+export function FileView({ projectName, openOwner }: { projectName: string; openOwner: OpenFileOwner }) {
   const { t } = useTranslation("dashboard");
   const [section, setSection] = useState<FileViewSection>("files");
   const [trashMounted, setTrashMounted] = useState(false);
@@ -169,7 +167,7 @@ function FilesSection({
 }: {
   projectName: string;
   refreshKey: number;
-  openOwner?: OpenFileOwner;
+  openOwner: OpenFileOwner;
 }) {
   const { t } = useTranslation("dashboard");
   const { directories, load, retry, dropEntry } = useDirectories(projectName, refreshKey);
@@ -394,12 +392,11 @@ function FileDetail({
   entry: FileViewEntry;
   deleting: boolean;
   onDelete: () => void;
-  openOwner?: OpenFileOwner;
+  openOwner: OpenFileOwner;
 }) {
   const { t } = useTranslation("dashboard");
   const [downloading, setDownloading] = useState(false);
-  const target = ownerTarget(entry.owner, projectName);
-  const openInHost = openOwner && entry.owner ? openOwner(entry.owner) : null;
+  const openInHost = entry.owner && openOwner(entry.owner);
   const unreferencedSource = entry.role === "unreferenced" && entry.owner?.kind === "source";
   const deletable = canDeleteFile(entry);
   const description = entry.role
@@ -435,22 +432,10 @@ function FileDetail({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {target && openOwner ? (
-          openInHost ? (
-            <Button variant="outline" size="sm" onClick={openInHost}>
-              {t(target.labelKey)}
-            </Button>
-          ) : null
-        ) : target ? (
-          <Link
-            href={target.href}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-            onClick={() => {
-              if (target.focus) useAppStore.getState().triggerScrollTo(crossRouteFocus(target.focus, projectName));
-            }}
-          >
-            {t(target.labelKey)}
-          </Link>
+        {openInHost && entry.owner ? (
+          <Button variant="outline" size="sm" onClick={openInHost}>
+            {t(`file_view_open_${entry.owner.kind}`)}
+          </Button>
         ) : null}
         <Button variant="outline" size="sm" disabled={downloading} onClick={() => void download()}>
           {downloading ? (

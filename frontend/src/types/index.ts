@@ -17,7 +17,6 @@ export * from "./generation/reference-video";
 export * from "./workflow";
 export * from "./projects/episodes-view";
 export * from "./assets/asset-sheet";
-export * from "./storyboard-batch";
 export * from "./generation/edit-render";
 export * from "./file-view";
 export * from "./assets/asset-library";

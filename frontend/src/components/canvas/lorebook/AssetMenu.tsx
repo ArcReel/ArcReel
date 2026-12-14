@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CloudDownload,
@@ -6,26 +6,20 @@ import {
   Combine,
   History,
   ImageUp,
-  Images,
-  Layers,
   Library,
   Maximize2,
   MoreHorizontal,
   PenLine,
   Sparkles,
-  Tags,
   Trash2,
 } from "lucide-react";
 import { API } from "@/api";
 import { AddToLibraryDialog, type LibraryImportPreview } from "@/components/assets/AddToLibraryDialog";
 import { ProviderAssetBrowserDialog } from "@/components/assets/ProviderAssetBrowserDialog";
 import { ProviderAssetUploadDialog } from "@/components/assets/ProviderAssetUploadDialog";
-import { ASSET_SHEET_TYPE_ICON } from "@/components/assets/asset-type-icons";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { ImageEditDialog } from "@/components/canvas/timeline/ImageEditButton";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
-import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -36,11 +30,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAppStore } from "@/stores/app-store";
-import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
-import { VERSION_RESOURCE, type GalleryAsset, type GalleryMarker } from "./gallery-model";
-import { GalleryStatusMarker } from "./GalleryStatusMarker";
+import { VERSION_RESOURCE, type GalleryAsset } from "./gallery-model";
 import { MergeAssetDialog } from "./MergeAssetDialog";
 import { ProjectAssetDeleteDialog } from "./ProjectAssetDeleteDialog";
 import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
@@ -48,81 +40,22 @@ import type { AssetSheetStatusRow } from "@/types";
 
 type DialogKey = "image-edit" | "versions" | "library" | "merge" | "delete" | "provider-assets" | "provider-upload";
 
-export interface AssetBrowseCardProps {
+interface MenuProps {
   projectName: string;
   asset: GalleryAsset;
   sheetStatus: AssetSheetStatusRow | undefined;
-  marker: GalleryMarker;
+  imageUrl: string | null;
   generating: boolean;
   busy?: boolean;
   readOnly: boolean;
   libraryPreview?: LibraryImportPreview;
-  onOpen: (name: string) => void;
-  onView: (name: string) => void;
-  onGenerate: (name: string) => void;
+  onView?: (name: string) => void;
+  onGenerate?: (name: string) => void;
   onRestoreVersion?: () => Promise<unknown> | void;
   onReload?: () => Promise<unknown> | void;
   onWritingChange?: (name: string, writing: boolean) => void;
   writingNames?: ReadonlySet<string>;
 }
-
-export const AssetBrowseCard = memo(function AssetBrowseCard(props: AssetBrowseCardProps) {
-  const { projectName, asset, marker, onOpen, sheetStatus } = props;
-  const { t } = useTranslation("assets");
-  const titleId = useId();
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const { type, name } = asset;
-  const Icon = ASSET_SHEET_TYPE_ICON[type];
-
-  const sheetFp = useProjectsStore((s) => (asset.sheetPath ? s.getAssetFingerprint(asset.sheetPath) : null));
-  const sheetUrl =
-    asset.sheetPath && sheetStatus?.status !== "missing"
-      ? API.getFileUrl(projectName, asset.sheetPath, sheetFp, { width: 640 })
-      : null;
-  const imageUrl = sheetUrl && sheetUrl !== failedUrl ? sheetUrl : null;
-
-  return (
-    <article
-      id={`${type}-${name}`}
-      aria-labelledby={titleId}
-      className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors duration-fast hover:border-input"
-    >
-      <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-muted text-muted-foreground">
-        <CrossfadeImage
-          src={imageUrl}
-          alt=""
-          className="object-contain"
-          loading="lazy"
-          onError={() => setFailedUrl(sheetUrl)}
-          fallback={<Icon aria-hidden className="size-8" />}
-        />
-        <GalleryStatusMarker marker={marker} className="absolute top-2 left-2" />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1 p-3 pt-2.5">
-        <div className="flex min-w-0 items-center gap-1">
-          <h3 id={titleId} className="min-w-0 flex-1 text-sm font-medium">
-            <button
-              type="button"
-              onClick={() => onOpen(name)}
-              aria-label={name}
-              className="block w-full text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
-            >
-              <TruncatedText text={name} focusable={false} />
-            </button>
-          </h3>
-          <AssetMenu {...props} imageUrl={imageUrl} />
-        </div>
-        <p className="line-clamp-2 text-sm text-subtle-foreground">
-          {asset.description.trim() || <span className="text-muted-foreground">{t("assets:no_description")}</span>}
-        </p>
-        <CardCounts asset={asset} />
-      </div>
-    </article>
-  );
-});
-
-type MenuProps = Omit<AssetBrowseCardProps, "marker" | "onOpen" | "onView" | "onGenerate"> &
-  Partial<Pick<AssetBrowseCardProps, "onView" | "onGenerate">> & { imageUrl: string | null };
 
 export function AssetMenu({
   projectName, asset, sheetStatus, generating, busy: externalBusy = false, readOnly, libraryPreview,
@@ -349,25 +282,5 @@ export function AssetMenu({
         </>
       )}
     </>
-  );
-}
-
-function CardCounts({ asset }: { asset: GalleryAsset }) {
-  const { t } = useTranslation("assets");
-  const items = [
-    { key: "derivatives", count: asset.derivativeCount, Icon: Layers, label: t("derivatives_count", { count: asset.derivativeCount }) },
-    { key: "aliases", count: asset.aliasCount, Icon: Tags, label: t("gallery_alias_count", { count: asset.aliasCount }) },
-    { key: "references", count: asset.referenceCount, Icon: Images, label: t("gallery_reference_count", { count: asset.referenceCount }) },
-  ].filter((item) => item.count > 0);
-  if (items.length === 0) return null;
-  return (
-    <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground">
-      {items.map(({ key, Icon, label }) => (
-        <span key={key} className="inline-flex items-center gap-1">
-          <Icon aria-hidden className="size-3.5" />
-          {label}
-        </span>
-      ))}
-    </p>
   );
 }

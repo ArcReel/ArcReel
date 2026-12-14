@@ -36,16 +36,13 @@ export interface ProjectCardActions {
 
 type ProjectCardProps = {
   project: ProjectSummary;
-  /** 进入项目的地址，缺省为旧工作台。 */
-  href?: string;
+  href: string;
   displayName?: string;
   operation?: ProjectOperation;
   refreshEpoch?: number;
   exporting?: boolean;
-} & (
-  | { readOnly: true; actions?: never }
-  | { readOnly?: false; actions: ProjectCardActions }
-);
+  actions: ProjectCardActions;
+};
 
 const STATE_DOT: Record<ProjectState, string> = {
   repair: "bg-warn",
@@ -63,8 +60,8 @@ const STATE_LABEL: Record<ProjectState, string> = {
   completed: "dashboard:lobby_card_status_completed",
 };
 
-export function ProjectCard({ project, href, displayName, readOnly, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
-  const { t, i18n } = useTranslation(["dashboard", "onboarding"]);
+export function ProjectCard({ project, href, displayName, actions, operation, refreshEpoch = 0, exporting }: ProjectCardProps) {
+  const { t, i18n } = useTranslation("dashboard");
   const status = asProjectStatus(project.status);
   const state = projectState(status);
   const title = displayName ?? getProjectDisplayName(project.title, t("dashboard:untitled_project"));
@@ -75,7 +72,7 @@ export function ProjectCard({ project, href, displayName, readOnly, actions, ope
       className="group relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors duration-fast hover:border-primary/40 has-focus-visible:border-ring"
     >
       <Link
-        href={href ?? `/app/projects/${project.name}`}
+        href={href}
         className="flex flex-1 flex-col text-foreground no-underline outline-none"
       >
         <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} />
@@ -100,7 +97,6 @@ export function ProjectCard({ project, href, displayName, readOnly, actions, ope
               .filter(Boolean)
               .join(" · ")}
           </p>
-          {readOnly && <span className="sr-only">{t("onboarding:demo_badge")}</span>}
         </div>
       </Link>
 

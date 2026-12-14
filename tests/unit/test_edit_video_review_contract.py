@@ -10,9 +10,9 @@ from server.services.media.videos import GenerateVideosRequest
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "agent_runtime_profile/.agents/skills/edit-video/SKILL.md"
 FOOTAGE_REVIEW_REFERENCE = REPO / "agent_runtime_profile/.agents/skills/edit-video/references/footage-review.md"
-APP_LINK = REPO / "frontend/src/utils/app-link.ts"
+APP_LINK = REPO / "frontend/src/utils/app-link.test.ts"
 
-_LINK_TEMPLATE = re.compile(r"`(/app/projects/\{项目名\}/episodes/[^`]+)`")
+_LINK_TEMPLATE = re.compile(r"`(/app/studio/\{项目名\}/episodes/[^`]+)`")
 _CHECKLIST_CATEGORY = re.compile(r"^\s*- \*\*([^*]+)\*\*", re.MULTILINE)
 
 
@@ -37,14 +37,15 @@ def test_edit_video_dispatches_review_role_for_footage_review() -> None:
 
 
 def test_jump_links_in_the_delivery_use_the_formats_the_app_parses() -> None:
-    """交付里的两种「跳到这里看」链接逐字取自前端解析器文件头的格式说明。"""
+    """将技能模板填成前端实际测试的两条审片链接。"""
 
     delivery = _section(SKILL.read_text(encoding="utf-8"), "一轮结束的交付")
-    app_formats = set(_LINK_TEMPLATE.findall(APP_LINK.read_text(encoding="utf-8")))
-    skill_formats = set(_LINK_TEMPLATE.findall(delivery))
-
-    assert len(app_formats) == 2
-    assert skill_formats == app_formats
+    cases = APP_LINK.read_text(encoding="utf-8")
+    templates = set(_LINK_TEMPLATE.findall(delivery))
+    assert len(templates) == 2
+    for template in templates:
+        path = template.format_map({"项目名": "p", "集 ID": 1, "剪辑时间线ID": "tl1", "镜头ID": "E1S04", "秒": 2.25})
+        assert f'"{path}"' in cases
 
 
 def test_checklist_is_asked_through_a_registered_multi_select_question() -> None:

@@ -4,7 +4,6 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { projectsApi } from "@/api/projects";
-import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
@@ -40,18 +39,13 @@ async function openWorkbench(path: string) {
   return router;
 }
 
-it("只通知当前项目新增的失败，演示项目不接收任务通知", async () => {
-  const router = await openWorkbench("live");
+it("只通知当前项目新增的失败", async () => {
+  await openWorkbench("live");
   const task = makeTask({ project_name: "live", task_type: "character", resource_id: "Alice", status: "failed" });
   act(() => seedTaskState({ connected: true, tasks: [task, { ...task, task_id: "t2", project_name: "other" }] }));
   expect(screen.getByRole("button", { name: /工作区通知/ })).toHaveAccessibleName("工作区通知，未读 1 条");
   expect(useAppStore.getState().workspaceNotifications[0]?.target).toMatchObject({ kind: "asset", asset_id: "Alice" });
 
-  act(() => router.navigate(`/app/studio/${DEMO_PROJECT_NAME}/episodes/1/shots`));
-  const count = useAppStore.getState().workspaceNotifications.length;
-  act(() => seedTaskState({ connected: true, tasks: [] }));
-  act(() => seedTaskState({ tasks: [{ ...task, project_name: DEMO_PROJECT_NAME }] }));
-  expect(useAppStore.getState().workspaceNotifications).toHaveLength(count);
 });
 
 it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组按钮（折叠 %s）", async (collapsed) => {

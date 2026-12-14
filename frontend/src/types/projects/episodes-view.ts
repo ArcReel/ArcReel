@@ -17,17 +17,6 @@ export interface CreateEpisodeBody {
   source_kind?: SourceKind;
 }
 
-export interface EpisodeDeletionImpact {
-  episode: number;
-  recoverable: boolean;
-  revision: string;
-  text?: string;
-}
-
-export type EpisodeDeletionResponse =
-  | { status: "deleted"; impact: EpisodeDeletionImpact }
-  | { status: "confirmation_required"; impact: EpisodeDeletionImpact & { text: string } };
-
 export interface EpisodeSource {
   text: string;
   source_kind: SourceKind;

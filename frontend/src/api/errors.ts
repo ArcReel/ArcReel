@@ -346,10 +346,3 @@ function formatScriptEditResult(result: ScriptEditResult): string {
   }[first.code] ?? "script_edit_rejected";
   return i18n.t(`dashboard:${key}`);
 }
-
-export class ReadOnlyModeError extends Error {
-  constructor(method: string) {
-    super(`Blocked ${method} request: the workspace is in read-only demo mode`);
-    this.name = "ReadOnlyModeError";
-  }
-}

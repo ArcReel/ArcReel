@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useLocation, useSearch } from "wouter";
+import { parseSeconds } from "@/utils/app-link";
 import { useTranslation } from "react-i18next";
 import { Expand, LayoutGrid } from "lucide-react";
 import { cn } from "cn";
@@ -144,7 +146,11 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const reference = read.kind === "video_units";
-  const video = reference || view.preview === "video";
+  const [, navigate] = useLocation();
+  const params = new URLSearchParams(useSearch());
+  const start = parseSeconds(params.get("t"));
+  const linkedVideo = start !== null || params.get("preview") === "video";
+  const video = reference || linkedVideo || view.preview === "video";
   const media = video ? shot?.video : shot?.image;
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
   // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
@@ -155,8 +161,11 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
       <div className="flex shrink-0 items-center gap-2">
         {!reference && <ButtonGroup aria-label={t("shots_preview_media")}>
           {(["image", "video"] as const).map((kind) => (
-            <Button key={kind} size="sm" variant={view.preview === kind ? "secondary" : "ghost"} aria-pressed={view.preview === kind}
-              onClick={() => updateView({ preview: kind })}>
+            <Button key={kind} size="sm" variant={video === (kind === "video") ? "secondary" : "ghost"} aria-pressed={video === (kind === "video")}
+              onClick={() => {
+                if (linkedVideo) navigate(buildStudioPath(location), { replace: true });
+                updateView({ preview: kind });
+              }}>
               {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
             </Button>
           ))}
@@ -172,7 +181,18 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
           <p className="p-4 text-sm">{t("studio_shot_pick")}</p>
         ) : url && video ? (
           // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段预览；对白字幕在成片读取器里叠加
-          <video key={url} src={url} controls playsInline className="size-full object-contain" />
+          <video
+            key={`${url}:${start}`}
+            src={url}
+            onLoadedMetadata={start === null ? undefined : (event) => {
+              const media = event.currentTarget;
+              media.currentTime = start;
+              void media.play().catch(() => {});
+            }}
+            controls
+            playsInline
+            className="size-full object-contain"
+          />
         ) : url ? (
           <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />
         ) : video && history.retry ? (
