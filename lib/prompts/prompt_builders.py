@@ -1,6 +1,6 @@
 """图像 / 视频 / 资产 prompt 的统一真相源。
 
-WebUI（server/services/tasks/generation_tasks.py）和 Skill（agent_runtime_profile/.claude/skills/generate-assets）
+WebUI（server/services/tasks/generation_tasks.py）和 Skill（agent_runtime_profile/.agents/skills/generate-assets）
 都从这里取最终 prompt 文本，确保入口一致、不漂移。
 
 资产图与分镜图的系统包装由内置模版渲染；本模块提供分镜图的渲染出口，把投影与「图N」编号作为槽位值装配。

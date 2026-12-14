@@ -10,7 +10,7 @@
 npx skills add ArcReel/skills
 ```
 
-确认安装结果包含 `setup-arcreel-skills`、`video-workflow` 及配套创作与审阅技能（与内嵌 ArcReel Agent 单源共享）。
+确认安装结果包含 `setup-arcreel-skills` 与配套创作技能（`generate-script`、`generate-assets`、`generate-storyboard`、`edit-video`、`manage-project` 及 `adapt-custom-endpoint`，与内嵌 ArcReel Agent 单源共享）。
 
 ## 2. 接入 ArcReel
 
@@ -30,4 +30,4 @@ MCP 端点：
 
 补片时用 `estimate_generation` 核对每个片段的缺口和每个镜头的估算。调用 `submit_generation` 时，传回所读的 `revision` 和已确认的 `unit_ids`。省略镜头列表会按提交时的全部缺片镜头处理。回执的 `skipped` 中，`reason` 为 `no_longer_missing` 表示入队前该镜头已无需补片，不要为它重试。
 
-当 `list_projects` 返回结构化的 `projects` 列表，且宿主 MCP 与工作区配置均指向同一连接时，即表示接入完成（空列表同样有效）。后续的创作请求由 `video-workflow` 提供工作流指引。
+当 `list_projects` 返回结构化的 `projects` 列表，且宿主 MCP 与工作区配置均指向同一连接时，即表示接入完成（空列表同样有效）。后续推进进度与创作可按 `get_pending_items` 与对应阶段技能执行。
