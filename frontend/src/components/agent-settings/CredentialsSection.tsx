@@ -212,7 +212,7 @@ export function CredentialsSection() {
                 </div>
               </div>
               {providerChosen && !compatible.length && <div className="text-sm">
-                {t("agent_no_compatible")} <Link className="text-primary underline" href={settingsSectionPath("providers")}>{t("default_models_configure_providers")}</Link>
+                {t("agent_no_compatible")} <Link className="text-primary underline" href={settingsSectionPath("providers")}>{t("onboarding:settings_providers_title")}</Link>
               </div>}
             </>
           )}
