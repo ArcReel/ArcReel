@@ -489,7 +489,7 @@ export default {
   'studio_lobby_tasks_heading': "Выполняемые и ожидающие задачи по проектам",
   'studio_lobby_tasks_empty': "Нет выполняемых или ожидающих задач",
   'studio_lobby_account': "Аккаунт: {{name}}",
-  'studio_lobby_auth_off': "Вход отключён. Включить его можно в разделе «Общие» глобальных настроек.",
+  'studio_lobby_auth_off': "Вход отключён. Попросите администратора задать AUTH_ENABLED=true в конфигурации развёртывания и перезапустить сервис.",
   'studio_lobby_search_label': "Поиск по названию проекта",
   'studio_lobby_search_empty': "Нет проектов, в названии которых есть «{{query}}»",
   'studio_lobby_clear_search': "Сбросить поиск",

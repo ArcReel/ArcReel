@@ -471,7 +471,7 @@ export default {
   'studio_lobby_tasks_heading': "各项目进行中与排队的任务",
   'studio_lobby_tasks_empty': "没有进行中或排队的任务",
   'studio_lobby_account': "账号：{{name}}",
-  'studio_lobby_auth_off': "未开启登录，可在全局设置的通用页开启。",
+  'studio_lobby_auth_off': "未开启登录。请让管理员在部署配置中设置 AUTH_ENABLED=true 并重启服务。",
   'studio_lobby_search_label': "按项目名搜索",
   'studio_lobby_search_empty': "没有名称包含「{{query}}」的项目",
   'studio_lobby_clear_search': "清除搜索",

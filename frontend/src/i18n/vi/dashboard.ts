@@ -471,7 +471,7 @@ export default {
   'studio_lobby_tasks_heading': "Tác vụ đang chạy và đang chờ theo dự án",
   'studio_lobby_tasks_empty': "Không có tác vụ đang chạy hoặc đang chờ",
   'studio_lobby_account': "Tài khoản: {{name}}",
-  'studio_lobby_auth_off': "Chưa bật đăng nhập. Có thể bật trong mục Chung của cài đặt chung.",
+  'studio_lobby_auth_off': "Chưa bật đăng nhập. Hãy yêu cầu quản trị viên đặt AUTH_ENABLED=true trong cấu hình triển khai và khởi động lại dịch vụ.",
   'studio_lobby_search_label': "Tìm theo tên dự án",
   'studio_lobby_search_empty': "Không có dự án nào có tên chứa “{{query}}”",
   'studio_lobby_clear_search': "Xóa tìm kiếm",
