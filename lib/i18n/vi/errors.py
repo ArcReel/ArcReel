@@ -38,7 +38,7 @@ MESSAGES = {
     "resource_not_found": "Tài nguyên được yêu cầu không tồn tại",
     "overview_ai_response_invalid": "Không thể phân tích phản hồi của AI thành tổng quan dự án, vui lòng thử lại hoặc đổi mô hình/nhà cung cấp",
     "overview_inputs_changed": "Văn bản gốc, loại văn bản hoặc ngôn ngữ dự án đã thay đổi. Thiết lập câu chuyện vừa tạo chưa được lưu. Hãy kiểm tra cài đặt dự án.",
-    "overview_changed_elsewhere": "Thiết lập câu chuyện đã được sửa ở nơi khác nên lần chỉnh sửa này chưa được lưu. Nội dung bạn nhập vẫn được giữ; hãy xem bản mới nhất rồi lưu lại.",
+    "overview_changed_elsewhere": "Thiết lập câu chuyện đã thay đổi ở nơi khác. Các chỉnh sửa của bạn chưa được lưu. Hãy sao chép các chỉnh sửa, nhấp vào “Hủy thay đổi” để xem bản mới nhất, rồi áp dụng lại các chỉnh sửa và lưu.",
     "overview_generation_failed": "Tạo tổng quan thất bại, vui lòng thử lại sau hoặc đổi mô hình/nhà cung cấp",
     "video_capabilities_unresolved": "Không xác định được khả năng mô hình video cho dự án '{name}'; vui lòng kiểm tra cấu hình nhà cung cấp",
     "video_backend_malformed": "Định danh mô hình video '{value}' không hợp lệ; cần dạng \"nhà cung cấp/mô hình\"",

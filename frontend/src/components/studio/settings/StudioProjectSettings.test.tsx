@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import "@/i18n";
 import { API, ApiRequestError } from "@/api";
@@ -179,4 +179,40 @@ it.each(["失联", "明确冲突", "冲突后首次回读失败"])("保存中改
   fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
   expect(synopsis).toHaveValue("另窗梗概");
   expect(screen.getByLabelText("主题")).toHaveValue("另窗主题");
+});
+
+it("仅去掉梗概首尾空格时不写入，下一次编辑采用已读到的外部主题", async () => {
+  const { project, read, story, update } = openSettings({ synopsis: "原文", theme: "旧主题" });
+  const remote = { ...project, overview: { synopsis: "原文", theme: "新主题" } };
+  fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: " 原文 " } });
+  act(() => useProjectsStore.getState().setCurrentProject("demo", remote));
+  expect(screen.getByText("此内容已在别处更新")).toBeInTheDocument();
+  read.mockResolvedValue(makeWorkspaceResponse(remote));
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(screen.getByLabelText("主题")).toHaveValue("新主题"));
+  expect(story).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  const overview = { ...remote.overview, theme: "合稿" };
+  story.mockResolvedValue({ success: true, overview });
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
+  fireEvent.change(screen.getByLabelText("主题"), { target: { value: "合稿" } });
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(story).toHaveBeenCalledWith("demo", { theme: "合稿" }, { theme: "新主题" }));
+});
+
+it("写入成功但回读失败时保留回执，外部刷新恢复后不再提示保存失败", async () => {
+  const { project, read, story } = openSettings({ synopsis: "原文" });
+  story.mockResolvedValue({ success: true, overview: { synopsis: "新稿" } });
+  read.mockRejectedValue(new TypeError("断网"));
+  fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: "新稿" } });
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(useAppStore.getState().toast?.text).toMatch(/刷新失败/));
+  expect(screen.getByLabelText("梗概")).toHaveValue("新稿");
+  expect(saveButton()).toBeDisabled();
+  act(() => useProjectsStore.getState().setCurrentProject("demo", {
+    ...project, overview: { synopsis: "新稿", theme: "另窗主题" },
+  }));
+  expect(screen.getByLabelText("主题")).toHaveValue("另窗主题");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(story).toHaveBeenCalledOnce();
 });

@@ -18,9 +18,21 @@ export type MergeEdits<T> = (input: {
   value: T;
 }) => { saved: T; value: T };
 
+/** 规范化后没有要写入的内容，采用已观察到的最新值。 */
+export const NO_CHANGES = Symbol("no changes");
+
+/** 写入已确认，刷新失败由刷新入口提示。保留回执，但不放行后续动作。 */
+export class SavedWithoutRefresh<T> {
+  readonly saved: T;
+
+  constructor(saved: T) {
+    this.saved = saved;
+  }
+}
+
 export interface EditUnitOptions<T> {
   source: T;
-  save: (value: T, savedValue: T) => Promise<T | void>;
+  save: (value: T, savedValue: T) => Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
   isEqual?: (a: T, b: T) => boolean;
   /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
   preserveDraftBase?: boolean;
@@ -144,7 +156,7 @@ export function useEditUnit<T>({
   const save = useCallback(async () => {
     if (!dirty) return true;
     const submitted = value;
-    const settle = (next: T, draft: T, message: string | null) => {
+    const settle = (next: T, draft: T, status: "saved" | "idle" | "error", message: string | null = null) => {
       setState((prev) => {
         const result = { saved: next, value: draft };
         const merged = isEqual(prev.value, submitted)
@@ -155,7 +167,7 @@ export function useEditUnit<T>({
         return {
           ...prev,
           ...merged,
-          status: message === null ? "saved" : "error",
+          status,
           error: message,
           external: isEqual(merged.saved, next) ? external : { value: next },
         };
@@ -164,19 +176,25 @@ export function useEditUnit<T>({
     setState((prev) => ({ ...prev, status: "saving", error: null }));
     try {
       const result = await submit(submitted, saved);
-      const next = result === undefined ? submitted : (result as T);
-      settle(next, next, null);
+      if (result instanceof SavedWithoutRefresh) {
+        settle(result.saved, result.saved, "idle");
+        return false;
+      }
+      const next = result === NO_CHANGES
+        ? current.external?.value ?? saved
+        : result === undefined ? submitted : (result as T);
+      settle(next, next, "saved");
       return true;
     } catch (err) {
       if (err instanceof PartialSaveError) {
         const { saved: partial, value: unsaved } = err as PartialSaveError<T>;
-        settle(partial, unsaved === undefined ? submitted : unsaved, errMsg(err));
+        settle(partial, unsaved === undefined ? submitted : unsaved, "error", errMsg(err));
         return false;
       }
       setState((prev) => ({ ...prev, status: "error", error: errMsg(err) }));
       return false;
     }
-  }, [dirty, value, saved, submit, isEqual, mergeEdits, preserveDraftBase]);
+  }, [dirty, value, saved, submit, isEqual, mergeEdits, preserveDraftBase, current.external]);
 
   const saveAndGenerate = useCallback(
     async (generate: () => unknown, options?: SaveAndGenerateOptions) => {

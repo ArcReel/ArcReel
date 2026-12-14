@@ -38,7 +38,7 @@ MESSAGES = {
     "resource_not_found": "请求的资源不存在",
     "overview_ai_response_invalid": "AI 返回内容无法解析为项目概述，请重试或更换模型/供应商",
     "overview_inputs_changed": "原文、原文类型或项目语言已更改，本次生成的故事设定未保存。请核对项目设置。",
-    "overview_changed_elsewhere": "故事设定已在别处修改，本次未保存。你的输入仍保留，请核对最新内容后再保存。",
+    "overview_changed_elsewhere": "故事设定已在别处修改，本次未保存。请先复制你的修改，点击「放弃修改」查看最新内容，再合并修改并保存。",
     "overview_generation_failed": "概述生成失败，请稍后重试或更换模型/供应商",
     "video_capabilities_unresolved": "无法解析项目 '{name}' 的视频模型能力，请检查供应商配置",
     "video_backend_malformed": "视频模型标识 '{value}' 格式无效，应为「供应商/模型」",
