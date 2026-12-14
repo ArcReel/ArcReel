@@ -62,20 +62,29 @@ it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续"
   expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿" }, { synopsis: "初稿" });
 });
 
-it("梗概成功、画幅和刷新失败后放弃，保留新梗概和另窗已改的单集时长", async () => {
+it.each(["保存前", "保存中", "回执后"])("%s收到外部修改，画幅和刷新失败后放弃，保留已确认的梗概和另窗时长", async (timing) => {
   const { project, read, story, update } = openSettings({});
-  story.mockResolvedValue({ success: true, overview: { synopsis: "新稿" } });
-  update.mockRejectedValue(new Error("画幅失败"));
+  const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
+  const ratio = createDeferred<Awaited<ReturnType<typeof API.updateProject>>>();
+  story.mockReturnValueOnce(pending.promise);
+  update.mockReturnValueOnce(ratio.promise);
   read.mockRejectedValue(new TypeError("断网"));
   const synopsis = await screen.findByLabelText("梗概");
   fireEvent.change(synopsis, { target: { value: "新稿" } });
-  act(() => useProjectsStore.getState().setCurrentProject("demo", { ...project, episode_target_duration: 123 }));
   const landscape = screen.getByRole("radio", { name: /横屏 16:9/ });
   fireEvent.click(landscape);
+  const receive = (text = "") => act(() => useProjectsStore.getState().setCurrentProject("demo", {
+    ...project, overview: { synopsis: text }, episode_target_duration: 123,
+  }));
+  if (timing === "保存前") receive();
   fireEvent.click(saveButton());
+  if (timing === "保存中") receive();
+  await act(async () => pending.resolve({ success: true, overview: { synopsis: "新稿" } }));
+  if (timing === "回执后") receive("后稿");
+  ratio.reject(new Error("画幅失败"));
   await screen.findByText(/画幅失败/);
   fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
-  expect(synopsis).toHaveValue("新稿");
+  expect(synopsis).toHaveValue(timing === "回执后" ? "后稿" : "新稿");
   expect(landscape).not.toBeChecked();
   expect(screen.getByLabelText(/单集目标时长/)).toHaveValue(123);
 });

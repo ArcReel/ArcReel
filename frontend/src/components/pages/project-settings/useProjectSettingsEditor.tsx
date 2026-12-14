@@ -245,7 +245,7 @@ export function useProjectSettingsEditor({
   );
 
   const save = useCallback(
-    async (value: ProjectSettingsForm, base: ProjectSettingsForm, external?: ProjectSettingsForm) => {
+    async (value: ProjectSettingsForm, base: ProjectSettingsForm, captureSource?: () => ProjectSettingsForm | undefined) => {
       if (basicsInvalid(value, facts)) {
         throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
       }
@@ -265,6 +265,7 @@ export function useProjectSettingsEditor({
         if (saved === base) return NO_CHANGES;
         return story.refreshed || (await refresh()) ? saved : new SavedWithoutRefresh(saved);
       }
+      const external = saved === base || story.refreshed ? story.external : captureSource?.() ?? story.external;
       const remaining = { ...value, story: saved.story, pendingStory: undefined };
       let next: ProjectSettingsForm;
       try {
@@ -272,11 +273,18 @@ export function useProjectSettingsEditor({
       } catch (error) {
         const observed = await refresh();
         if (error instanceof PartialSaveError || saved === base) throw error;
-        // 只有故事已提交。放弃时合入它的回执，不推进其他字段的编辑起点。
+        // 回执到达前可能已收到旧故事，也可能已读到别人在写入后又改过的内容。
+        // 只在仍是原值时叠加已确认的写入，不改变续写的校验基线。
+        const discard = { ...(external ?? saved), story: { ...saved.story } };
+        if (external) {
+          for (const field of STORY_FIELDS) {
+            if (external.story[field] !== base.story[field]) discard.story[field] = external.story[field];
+          }
+        }
         throw new PartialSaveError(errMsg(error), {
           saved,
           value: remaining,
-          external: observed ?? { ...(story.external ?? external ?? saved), story: saved.story },
+          external: observed ?? discard,
           cause: error,
         });
       }
