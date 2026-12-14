@@ -13,13 +13,19 @@ function scrollParentOf(el: HTMLElement): HTMLElement | null {
 export function scrollIntoViewUntilSettled(
   el: HTMLElement,
   options: ScrollIntoViewOptions = { behavior: "smooth", block: "center" },
+  until: "timeout" | "blur" = "timeout",
 ): () => void {
-  const align = () => el.scrollIntoView(options);
-  align();
+  el.scrollIntoView(options);
   if (typeof ResizeObserver === "undefined") return () => {};
-  const observer = new ResizeObserver(align);
-  observer.observe(el);
   const scrollParent = scrollParentOf(el);
+  let alignedTop = scrollParent?.scrollTop;
+  const observer = new ResizeObserver(() => {
+    // 滚动条或辅助技术也能改变位置，不一定触发滚轮或按键事件。
+    if (until === "blur" && scrollParent?.scrollTop !== alignedTop) return stop();
+    el.scrollIntoView(options);
+    alignedTop = scrollParent?.scrollTop;
+  });
+  observer.observe(el);
   if (scrollParent) {
     observer.observe(scrollParent);
     for (const child of scrollParent.children) observer.observe(child);
@@ -27,9 +33,11 @@ export function scrollIntoViewUntilSettled(
   const stop = () => {
     observer.disconnect();
     clearTimeout(timer);
+    el.removeEventListener("blur", stop);
     for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, stop, true);
   };
-  const timer = setTimeout(stop, SETTLE_MS);
+  const timer = until === "timeout" ? setTimeout(stop, SETTLE_MS) : undefined;
+  if (until === "blur") el.addEventListener("blur", stop);
   for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, stop, { capture: true, passive: true });
   return stop;
 }
