@@ -267,7 +267,7 @@ describe("useAssistantSession", () => {
           api={result.current}
           draftKey={draftKey}
           onNewSession={result.current.createNewSession}
-          prepareMessage={(text) => text + "\n\n第 1 集"}
+          prepareMessage={(text) => ({ content: text + "\n\n第 1 集", episodeId: 1 })}
         />
       );
       const first = render(conversation(key));

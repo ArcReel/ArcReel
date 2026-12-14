@@ -24,8 +24,8 @@ export interface AgentConversationProps {
   readonly?: boolean;
   /** 输入框上方的附加内容（新工作台的草稿引用）。 */
   composerTop?: ReactNode;
-  /** 发送前改写正文（附上冻结的对象引用）。 */
-  prepareMessage?: (text: string) => string;
+  /** 正文和定位取自同一份引用，纯图片消息也适用。 */
+  prepareMessage?: (text: string) => { content: string; episodeId?: number };
   /** 审批卡上的对象定位（新工作台用 openFocus，旧工作台不提供）。 */
   onLocate?: (target: FocusTarget) => void;
   /** 发送、回答、审批后通知外壳（旧工作台借此收起会话历史）。 */
@@ -80,7 +80,8 @@ export function AgentConversation({
   const handleSend = useCallback(
     (text: string, images?: AttachedImage[]) => {
       followReply();
-      return api.sendMessage(prepareMessage ? prepareMessage(text) : text, images, draftKey);
+      const message = prepareMessage?.(text);
+      return api.sendMessage(message?.content ?? text, images, draftKey, message?.episodeId);
     },
     [api, draftKey, followReply, prepareMessage],
   );

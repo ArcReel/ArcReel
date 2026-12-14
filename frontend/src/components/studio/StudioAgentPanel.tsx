@@ -117,7 +117,10 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   );
   const prepareMessage = useCallback(
     // 引用附在正文之后：会话标题取自首条消息开头，不能被引用占满。
-    (text: string) => (draftRef ? `${text}\n\n${t("studio_agent_ref_note", { ref: refLabel(draftRef) })}` : text),
+    (text: string) => ({
+      content: draftRef ? `${text}\n\n${t("studio_agent_ref_note", { ref: refLabel(draftRef) })}` : text,
+      episodeId: draftRef && draftRef.kind !== "asset" ? draftRef.episode_id : undefined,
+    }),
     [draftRef, refLabel, t],
   );
 

@@ -34,6 +34,7 @@ export interface AssistantSessionActions {
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
     draftKey?: string,
+    episodeId?: number,
   ) => Promise<boolean>;
   rewriteMessage: (
     projectName: string | null,
@@ -100,6 +101,7 @@ export function createAssistantSessionActions(deps: {
     t: TFunction<"dashboard">,
     images?: AttachedImage[],
     draftKey?: string,
+    episodeId?: number,
   ): Promise<boolean> => {
     if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
       return false;
@@ -112,8 +114,6 @@ export function createAssistantSessionActions(deps: {
     // 发送正文可能已附上画布引用，扣除已发部分时只认输入框原文。
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
     const submitted = draft?.text ?? "";
-    const ref = draft?.reference;
-    const episodeId = ref && ref !== "dismissed" && ref.kind !== "asset" ? ref.episode_id : undefined;
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
