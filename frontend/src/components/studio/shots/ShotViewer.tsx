@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Maximize, Minus, Plus, Scan } from "lucide-react";
 import { cn } from "cn";
@@ -26,10 +26,14 @@ const clamp = (value: number) => Math.min(8, Math.max(0.25, value));
 /**
  * 统一查看浮层：缩放、平移、键盘左右翻看全集，并排或滑动对比两个版本。翻镜即切换当前选中镜头。
  */
-export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose: () => void }) {
+export function ShotViewer({ read, previewRef, onClose }: {
+  read: EpisodeScriptRead;
+  previewRef: React.RefObject<HTMLVideoElement | null>;
+  onClose: () => void;
+}) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const [view, updateView] = useShotsView();
+  const [view, , selectPreview] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const index = read.shots.findIndex((shot) => shot.id === id);
@@ -102,7 +106,7 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
               {(["image", "video"] as const).map((kind) => (
                 <Button key={kind} size="sm" variant={media === kind ? "secondary" : "ghost"} aria-pressed={media === kind}
                   disabled={kind === "image" ? !shot?.image : !hasVideo}
-                  onClick={() => { setZoom(FIT); updateView({ preview: kind }); }}>
+                  onClick={() => { setZoom(FIT); selectPreview(kind); }}>
                   {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
                 </Button>
               ))}
@@ -158,11 +162,11 @@ export function ShotViewer({ read, onClose }: { read: EpisodeScriptRead; onClose
             ) : media === "video" ? (
               compare === "side" && urlB ? (
                 <>
-                  <Pane tag="A"><Clip src={urlA} /></Pane>
-                  <Pane tag="B"><Clip src={urlB} /></Pane>
+                  <Pane tag="A"><ShotClip src={urlA} /></Pane>
+                  <Pane tag="B"><ShotClip src={urlB} /></Pane>
                 </>
               ) : (
-                <Pane><Clip src={urlA} /></Pane>
+                <Pane><ShotClip src={urlA} previewRef={previewRef} /></Pane>
               )
             ) : compare === "side" && urlB ? (
               <>
@@ -250,9 +254,35 @@ function VersionPick({ label, value, versions, onChange }: {
   );
 }
 
-function Clip({ src }: { src: string }) {
+/** 预览和查看器只在展示同一当前片段时交接进度，历史版本独立播放。 */
+export function ShotClip({ src, videoRef, covered = false, previewRef }: {
+  src: string;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  covered?: boolean;
+  previewRef?: React.RefObject<HTMLVideoElement | null>;
+}) {
+  const local = useRef<HTMLVideoElement>(null);
+  const ref = videoRef ?? local;
+  useLayoutEffect(() => {
+    const video = ref.current;
+    if (!video || covered) return;
+    const preview = previewRef?.current;
+    const pause = () => video.pause();
+    document.addEventListener("visibilitychange", pause);
+    return () => {
+      document.removeEventListener("visibilitychange", pause);
+      pause();
+      if (preview && preview.src === video.src && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        preview.currentTime = video.currentTime;
+      }
+    };
+  }, [ref, src, covered, previewRef]);
+  const sync = (video: HTMLVideoElement) => {
+    const preview = previewRef?.current;
+    if (preview && preview.src === video.src) video.currentTime = preview.currentTime;
+  };
   // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段与历史版本的原始媒体；对白字幕在成片读取器里叠加
-  return <video key={src} src={src} controls playsInline className="size-full object-contain" />;
+  return <video ref={ref} key={src} src={src} onLoadedMetadata={(event) => sync(event.currentTarget)} controls playsInline className="size-full object-contain" />;
 }
 
 /** 缩放与平移只经 CSS 变量传给样式类，对比时两张图共用同一组值。 */

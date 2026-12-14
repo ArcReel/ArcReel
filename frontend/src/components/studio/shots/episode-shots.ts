@@ -116,10 +116,12 @@ export function shotsViewKey(episode: number | null) {
 }
 
 export function useShotsView() {
-  const { location } = useStudio();
+  const { location, go } = useStudio();
   const key = shotsViewKey(location.episode);
   const stored = useStudioStore((s) => s.viewState[key] as ShotsView | undefined);
-  const view = stored ?? EMPTY_VIEW;
+  const saved = stored ?? EMPTY_VIEW;
+  // 审片只临时覆盖普通偏好，其他操作仍在原有浏览状态上增量更新。
+  const view: ShotsView = location.review ? { ...saved, preview: "video" } : saved;
   const update = useCallback(
     (patch: Partial<ShotsView>) => {
       const store = useStudioStore.getState();
@@ -128,7 +130,11 @@ export function useShotsView() {
     },
     [key],
   );
-  return [view, update] as const;
+  const selectPreview = (preview: ShotsView["preview"]) => {
+    if (location.review) go({ ...location, review: undefined }, { replace: true });
+    update({ preview });
+  };
+  return [view, update, selectPreview] as const;
 }
 
 export function isFiltered(view: Pick<ShotsView, "query" | "filter">) {

@@ -31,7 +31,7 @@ import {
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotFilterControls } from "./ShotFilter";
 import { ShotGrid } from "./ShotGrid";
-import { ShotViewer, useVersions, VersionReadFailure } from "./ShotViewer";
+import { ShotClip, ShotViewer, useVersions, VersionReadFailure } from "./ShotViewer";
 
 const STRIP_KEY = "arcreel_studio_strip_size";
 const STRIP_SIZES = ["auto", "s", "m", "l"] as const;
@@ -55,6 +55,41 @@ export function ShotsStage() {
   const read = useEpisodeScript();
   const [view, updateView] = useShotsView();
   useShotDraftGuard(read);
+  const { location: { review }, appLinkId } = useStudio();
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const pendingStart = useRef<string | null>(null);
+  const target = review?.target;
+  const start = review?.time;
+  const ready = read.status === "ready";
+  const covered = view.grid || view.viewing;
+
+  // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
+  useLayoutEffect(() => {
+    pendingStart.current = start ?? null;
+    if (target) updateView({ grid: false, viewing: false });
+  }, [appLinkId, target, start, updateView]);
+
+  useLayoutEffect(() => {
+    if (covered || !ready || pendingStart.current === null) return;
+    // 一个请求只交给当时的片段一次，收起遮罩或稍后生成新版本时不重播。
+    const time = Number(pendingStart.current);
+    pendingStart.current = null;
+    const element = videoRef.current;
+    if (!element || document.hidden) return;
+    const play = () => {
+      if (videoRef.current !== element || document.hidden) return;
+      element.currentTime = time;
+      void element.play().catch(() => {});
+    };
+    if (element.readyState >= HTMLMediaElement.HAVE_METADATA) return play();
+    element.addEventListener("loadedmetadata", play, { once: true });
+    const cancel = () => element.removeEventListener("loadedmetadata", play);
+    document.addEventListener("visibilitychange", cancel, { once: true });
+    return () => {
+      document.removeEventListener("visibilitychange", cancel);
+      cancel();
+    };
+  }, [appLinkId, target, start, ready, covered]);
 
   // Alt+G 打开全集网格；Esc 先退出选择再关网格。弹窗内的按键交给弹窗自己处理。
   useEffect(() => {
@@ -62,7 +97,7 @@ export function ShotsStage() {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.isComposing) return;
       // 弹窗、下拉与菜单里的 Esc 只关它们自己，不连带退出选择或关掉网格。
       if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=listbox], [role=menu], [aria-expanded=true]")) return;
-      if (event.key === "Escape" && !event.altKey && (view.grid || view.selecting)) {
+      if (event.key === "Escape" && !event.altKey && view.grid) {
         event.preventDefault();
         updateView(view.selecting ? { selecting: false, picked: [] } : { grid: false });
       } else if (event.altKey && event.code === "KeyG" && !event.shiftKey && !event.repeat && !typing(event.target) && read.shots.length) {
@@ -91,13 +126,13 @@ export function ShotsStage() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* 全集网格只盖住舞台；被盖住的预览与胶片条保留滚动位置，但不可聚焦。 */}
           <div inert={view.grid} className="contents">
-            <ShotPreview read={read} />
+            <ShotPreview read={read} videoRef={videoRef} />
             <ShotStrip read={read} />
           </div>
           {view.grid && <ShotGrid read={read} />}
         </div>
       )}
-      {view.viewing && read.status === "ready" && <ShotViewer read={read} onClose={() => updateView({ viewing: false })} />}
+      {view.viewing && read.status === "ready" && <ShotViewer read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} />}
     </>
   );
 }
@@ -136,30 +171,17 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
   }, [target, revision, draft?.written]);
 }
 
-function ShotPreview({ read }: { read: EpisodeScriptRead }) {
+function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
-  const { location, appLinkId, go } = useStudio();
-  const [view, updateView] = useShotsView();
+  const { location } = useStudio();
+  const [view, updateView, selectPreview] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const reference = read.kind === "video_units";
-  const start = location.review?.time;
-  const video = reference || !!location.review || view.preview === "video";
+  const video = reference || view.preview === "video";
   const media = video ? shot?.video : shot?.image;
   const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const element = videoRef.current;
-    if (!element || start == null) return;
-    const play = () => {
-      element.currentTime = Number(start);
-      void element.play().catch(() => {});
-    };
-    if (element.readyState >= HTMLMediaElement.HAVE_METADATA) play();
-    else element.addEventListener("loadedmetadata", play, { once: true });
-    return () => element.removeEventListener("loadedmetadata", play);
-  }, [appLinkId, start, url]);
   // 没有当前片段时看一眼版本列表：已付费但未选为当前的片段不能显示成「还没有视频」。
   const history = useVersions(location.project, videoResource(read.kind), video && shot && !shot.video ? shot.id : null);
   const unselected = history.list?.[0];
@@ -169,10 +191,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
         {!reference && <ButtonGroup aria-label={t("shots_preview_media")}>
           {(["image", "video"] as const).map((kind) => (
             <Button key={kind} size="sm" variant={video === (kind === "video") ? "secondary" : "ghost"} aria-pressed={video === (kind === "video")}
-              onClick={() => {
-                if (location.review) go({ ...location, review: undefined }, { replace: true });
-                updateView({ preview: kind });
-              }}>
+              onClick={() => selectPreview(kind)}>
               {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
             </Button>
           ))}
@@ -187,15 +206,7 @@ function ShotPreview({ read }: { read: EpisodeScriptRead }) {
         {!shot ? (
           <p className="p-4 text-sm">{t("studio_shot_pick")}</p>
         ) : url && video ? (
-          // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段预览；对白字幕在成片读取器里叠加
-          <video
-            ref={videoRef}
-            key={url}
-            src={url}
-            controls
-            playsInline
-            className="size-full object-contain"
-          />
+          <ShotClip src={url} videoRef={videoRef} covered={view.grid || view.viewing} />
         ) : url ? (
           <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />
         ) : video && history.retry ? (
