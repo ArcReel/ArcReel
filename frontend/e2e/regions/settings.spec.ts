@@ -2,15 +2,9 @@ import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
-
-
 function settings(section: string) {
   return `/app/settings?section=${section}`;
 }
-
-
-
-
 
 const REMOTE_STORAGE: ApiOverrides = {
   "GET /api/v1/object-storage/connection": {

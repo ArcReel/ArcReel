@@ -1,15 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Download, Loader2, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useSearch } from "wouter";
 
 import { API } from "@/api";
 import type { SettingsSection } from "@/app-routes";
+import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { studioProjectPath } from "@/components/studio/studio-location";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
 import { errMsg, isAbortError } from "@/utils/async";
+import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
 import { downloadBlob } from "@/utils/download";
 import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
 import { MediaStorageSection } from "./media-storage/MediaStorageSection";
@@ -21,18 +24,22 @@ function isSupportedLanguage(value: unknown): value is SupportedLanguage {
   return SUPPORTED_LANGUAGES.includes(value as SupportedLanguage);
 }
 
-/** 通用页内的锚点分区：深链 section=media-storage / deleted-projects 打开通用页并滚到对应位置。 */
-const ANCHORS: Partial<Record<SettingsSection, string>> = {
+/** 通用页内的锚点分区：深链 section=media-storage / focus=deleted-projects 打开通用页并滚到对应位置。 */
+const ANCHORS = {
   "media-storage": "settings-media-storage",
   "deleted-projects": "settings-deleted-projects",
 };
 
 export function GeneralSection({ anchor }: { anchor: SettingsSection }) {
   const { t } = useTranslation("dashboard");
-  const anchorId = ANCHORS[anchor];
+  const focus = new URLSearchParams(useSearch()).get("focus");
+  const anchorId = anchor === "media-storage" ? ANCHORS[anchor] : focus === "deleted-projects" ? ANCHORS[focus] : null;
   useEffect(() => {
     if (!anchorId) return;
-    document.getElementById(anchorId)?.scrollIntoView?.({ block: "start" });
+    const target = document.getElementById(anchorId);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    return scrollIntoViewUntilSettled(target, { block: "start" });
   }, [anchorId]);
 
   return (
@@ -42,7 +49,7 @@ export function GeneralSection({ anchor }: { anchor: SettingsSection }) {
         <LanguageRow />
       </SettingCard>
 
-      <div id={ANCHORS["media-storage"]} className="scroll-mt-6">
+      <div tabIndex={-1} id={ANCHORS["media-storage"]} className="scroll-mt-6">
         <MediaStorageSection />
       </div>
 
@@ -97,8 +104,9 @@ function LanguageRow() {
 function LoginRow() {
   const { t } = useTranslation(["dashboard", "common"]);
   const username = useAuthStore((s) => s.username);
+  const confirmLeave = useConfirmLeave();
   const logout = useAuthStore((s) => s.logout);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null | "error">(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,11 +115,14 @@ function LoginRow() {
         if (!controller.signal.aborted) setEnabled(status.enabled);
       })
       .catch((error: unknown) => {
-        if (!isAbortError(error)) setEnabled(null);
+        if (!isAbortError(error)) setEnabled("error");
       });
     return () => controller.abort();
   }, []);
 
+  if (enabled === null || enabled === "error") {
+    return <SettingRow label={enabled === null ? t("common:loading") : t("settings_login_load_failed")} />;
+  }
   if (enabled === false) {
     return <SettingRow label={<span className="text-sm font-medium">{t("settings_login_disabled")}</span>} description={t("settings_login_disabled_desc")} />;
   }
@@ -120,7 +131,7 @@ function LoginRow() {
       label={<span className="text-sm font-medium">{username ? t("settings_login_signed_in_as", { name: username }) : t("settings_login_signed_in")}</span>}
       description={t("settings_login_desc")}
     >
-      <Button variant="outline" onClick={logout}>
+      <Button variant="outline" onClick={() => confirmLeave(logout)}>
         <LogOut aria-hidden data-icon="inline-start" />
         {t("common:logout")}
       </Button>
@@ -133,12 +144,12 @@ function DiagnosticsRow() {
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const download = async () => {
     setDownloading(true);
@@ -176,7 +187,7 @@ function DeletedProjectsSection({ id }: { id?: string }) {
   const { t } = useTranslation("dashboard");
   const headingId = useId();
   return (
-    <section id={id} aria-labelledby={headingId} className="flex scroll-mt-6 flex-col gap-3">
+    <section tabIndex={-1} id={id} aria-labelledby={headingId} className="flex scroll-mt-6 flex-col gap-3">
       <h3 id={headingId} className="text-sm font-medium">
         {t("lobby_deleted_projects")}
       </h3>

@@ -283,13 +283,13 @@ async function seed() {
 
 async function themePersistence(theme) {
   const { context, page, errors } = await newPage(size("1440x900"), theme === "dark" ? "light" : "dark", `theme-${theme}`, { presetTheme: false });
-  await page.goto(`${BASE}/app/settings?section=general`);
+  await page.goto(`${BASE}/app/settings?section=appearance`);
   const label = theme === "dark" ? "深色" : "浅色";
-  await page.getByRole("combobox", { name: "主题" }).click();
-  await page.getByRole("option", { name: label }).click();
+  const choice = page.getByRole("radiogroup", { name: "主题" }).getByRole("radio", { name: new RegExp(`^${label}`) });
+  await choice.click();
   const applied = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   await page.reload();
-  await page.getByRole("combobox", { name: "主题" }).waitFor();
+  await choice.waitFor();
   const stored = await page.evaluate(() => window.localStorage.getItem("arcreel_theme"));
   const afterReload = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   const file = shot(`theme/${theme}-settings.png`);

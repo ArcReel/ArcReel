@@ -2,38 +2,7 @@ import { useEffect, useRef } from "react";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { WorkspaceFocusTarget } from "@/types";
-
-const SETTLE_MS = 1000;
-const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-
-function scrollParentOf(el: HTMLElement): HTMLElement | null {
-  for (let node = el.parentElement; node; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node);
-    if (overflowY === "auto" || overflowY === "scroll") return node;
-  }
-  return null;
-}
-
-function scrollIntoViewUntilSettled(el: HTMLElement): () => void {
-  const align = () => el.scrollIntoView({ behavior: "smooth", block: "center" });
-  align();
-  if (typeof ResizeObserver === "undefined") return () => {};
-  const observer = new ResizeObserver(align);
-  observer.observe(el);
-  const scrollParent = scrollParentOf(el);
-  if (scrollParent) {
-    observer.observe(scrollParent);
-    for (const child of scrollParent.children) observer.observe(child);
-  }
-  const stop = () => {
-    observer.disconnect();
-    clearTimeout(timer);
-    for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, stop, true);
-  };
-  const timer = setTimeout(stop, SETTLE_MS);
-  for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, stop, { capture: true, passive: true });
-  return stop;
-}
+import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
 
 interface UseScrollTargetOptions {
   prepareTarget?: (target: WorkspaceFocusTarget) => boolean;

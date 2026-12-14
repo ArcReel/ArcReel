@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   AlertTriangle,
@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { API } from "@/api";
-import { parseSettingsSection, settingsPageOf, settingsSectionPath, type SettingsPage, type SettingsSection } from "@/app-routes";
+import { parseSettingsSection, SETTINGS_PAGES, settingsPageOf, settingsSectionPath, type SettingsPage, type SettingsSection } from "@/app-routes";
 import { PageBody } from "@/components/shared/page-shell/PageShell";
 import { readSettingsReturnSource } from "@/components/shared/page-shell/return-to";
 import { buttonVariants } from "@/components/ui/button";
@@ -58,8 +58,6 @@ const PAGES: Record<SettingsPage, PageDef> = {
   about: { labelKey: "settings_nav_about", icon: Info, section: "about" },
 };
 
-const PAGE_ORDER: SettingsPage[] = ["general", "appearance", "providers", "agent", "usage", "about"];
-
 /**
  * 全局设置：六页导航与内容容器。供应商、Agent 两页的页体各自独立挂载，可以整页替换；
  * 页内分区与锚点都写在地址的 section 上，刷新、深链和离开拦截共用同一来源。
@@ -90,7 +88,7 @@ export function SystemConfigPage() {
           <p className="text-xs text-muted-foreground">{t("dashboard:settings_nav_scope")}</p>
         </div>
         <ul className="flex flex-col gap-0.5 border-t border-border pt-1 min-[1180px]:border-t-0 min-[1180px]:pt-0">
-          {PAGE_ORDER.map((id) => {
+          {SETTINGS_PAGES.map((id) => {
             const def = PAGES[id];
             const label = t(`dashboard:${def.labelKey}`);
             const active = id === page;
@@ -99,6 +97,7 @@ export function SystemConfigPage() {
               <li key={id}>
                 <Link
                   href={settingsSectionPath(def.section)}
+                  onClick={active ? (event) => event.preventDefault() : undefined}
                   replace
                   aria-current={active ? "page" : undefined}
                   title={label}
@@ -128,7 +127,7 @@ export function SystemConfigPage() {
         </ul>
       </nav>
       <div className="surface-island flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <SettingsPageContent page={page} section={section} />
+        <SettingsPageContent key={page} page={page} section={section} />
       </div>
     </div>
   );
@@ -167,44 +166,51 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
   }
 }
 
-type ProjectCheck = { project: string; title: string | null } | null;
+async function projectTitle(project: string, signal: AbortSignal): Promise<string | null> {
+  const { projects } = await API.listProjects({ signal });
+  const found = projects.find((item) => item.name === project);
+  return found ? getProjectDisplayName(found.title, found.name) : null;
+}
 
-/** 返回进入设置前的位置，标签写明真实来源；来源项目已不在时回到同一外壳的大厅。 */
+/** 来源项目可能在另一个窗口被删除或改名。进入时读取标题，返回时再核对一次。 */
 function SettingsBackButton() {
   const { t } = useTranslation(["common", "dashboard"]);
   const [, navigate] = useLocation();
+  const search = useSearch();
   const [source] = useState(readSettingsReturnSource);
-  const [check, setCheck] = useState<ProjectCheck>(null);
-  const project = source.kind === "project" ? source.project : null;
+  const [title, setTitle] = useState<string | null>();
+  const pending = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (project === null) return;
+    if (source.kind !== "project") return;
     const controller = new AbortController();
-    API.listProjects({ signal: controller.signal })
-      .then(({ projects }) => {
-        const found = projects.find((item) => item.name === project);
-        setCheck({ project, title: found ? getProjectDisplayName(found.title, found.name) : null });
-      })
-      .catch((error: unknown) => {
-        // 读不到项目列表时按记录原样返回，不把项目当成已删除。
-        if (!isAbortError(error)) setCheck({ project, title: project });
-      });
+    projectTitle(source.project, controller.signal).then(setTitle, (error: unknown) => {
+      if (!isAbortError(error)) setTitle(source.project);
+    });
     return () => controller.abort();
-  }, [project]);
+  }, [source]);
 
-  let label: string;
-  let target: string;
-  if (source.kind === "project") {
-    const missing = check !== null && check.title === null;
-    target = missing ? source.lobby : source.target;
-    label = check === null ? t("common:back") : missing ? t("dashboard:settings_back_lobby") : t("dashboard:settings_back_project", { title: check.title });
-  } else {
-    target = source.target;
-    label = source.kind === "lobby" ? t("dashboard:settings_back_lobby") : t("common:back");
-  }
+  useEffect(() => () => pending.current?.abort(), [search]);
+
+  const goBack = async () => {
+    if (source.kind !== "project" || title === null) {
+      navigate(source.kind === "project" ? source.lobby : source.target);
+      return;
+    }
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    // 列表不可用时保留原地址，只有查明确实不存在才回大厅。
+    const current = await projectTitle(source.project, controller.signal).catch(() => source.project);
+    if (!controller.signal.aborted) navigate(current === null ? source.lobby : source.target);
+  };
+
+  let label = t("common:back");
+  if (source.kind === "lobby" || title === null) label = t("dashboard:settings_back_lobby");
+  else if (title) label = t("dashboard:settings_back_project", { title });
 
   return (
-    <BackLink label={label} onClick={() => navigate(target)}>
+    <BackLink label={label} onClick={() => void goBack()}>
       <ChevronLeft aria-hidden className="size-4 shrink-0" />
     </BackLink>
   );

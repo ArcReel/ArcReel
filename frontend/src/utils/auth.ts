@@ -23,7 +23,8 @@ export function tokenSubject(token: string | null): string | null {
   const payload = token?.split(".")[1];
   if (!payload) return null;
   try {
-    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const bytes = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const json = new TextDecoder().decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0)));
     const sub: unknown = (JSON.parse(json) as { sub?: unknown }).sub;
     return typeof sub === "string" && sub ? sub : null;
   } catch {

@@ -127,11 +127,14 @@ describe("SystemConfigPage", () => {
   });
 
   it.each([
-    ["demo", "回到《掌声寄存处》", "/app/studio/demo/episodes/1/shots?shot=E1S02"],
-    ["other", "回到大厅", "/app/studio"],
-  ])("返回按钮写明来源；来源项目已不在时回到同一外壳的大厅（列表里有 %s）", async (listed, label, expected) => {
+    ["demo", "demo", "回到《掌声寄存处》", "/app/studio/demo/episodes/1/shots?shot=E1S02"],
+    ["demo", "other", "回到《掌声寄存处》", "/app/studio"],
+    ["other", "other", "回到大厅", "/app/studio"],
+  ])("返回按钮写明来源；来源项目已不在时回到同一外壳的大厅（进入时 %s，返回时 %s）", async (initial, listed, label, expected) => {
     sessionStorage.setItem("arcreel:returnTo", "/app/studio/demo/episodes/1/shots?shot=E1S02");
-    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{ name: listed, title: "掌声寄存处" }] } as never);
+    vi.spyOn(API, "listProjects")
+      .mockResolvedValueOnce({ projects: [{ name: initial, title: "掌声寄存处" }] } as never)
+      .mockResolvedValue({ projects: [{ name: listed, title: "掌声寄存处" }] } as never);
     const user = userEvent.setup();
     const { history } = renderPage("/app/settings", "section=about");
 
