@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
@@ -26,6 +26,17 @@ export function OnboardingTour() {
 function TourSteps({ onExit }: { onExit: () => void }) {
   const { t } = useTranslation("onboarding");
   const [last, setLast] = useState(false);
+
+  // 引导通过 Portal 挂在应用外。弹窗打开时大厅可能还是 aria-live 加载提示，
+  // 在稳定的应用根上隔离背景，避免稍后挂载的控件被读屏或获得焦点。
+  useLayoutEffect(() => {
+    const root = document.getElementById("app-root");
+    if (!root) return;
+    const wasInert = root.inert;
+    root.inert = true;
+    return () => { root.inert = wasInert; };
+  }, []);
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onExit(); }}>
       <DialogContent>
