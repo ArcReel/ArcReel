@@ -69,7 +69,7 @@ def activate_current_history(project_dir: Path, *, record: list[MigrationAdjustm
                     kept.replace(source)
                     raise
                 return True
-        source.unlink()  # hard-delete: infra -- versioned backup preserves the exchange history
+        source.unlink()
         return True
 
 
@@ -88,8 +88,8 @@ def finish_history_upgrade(project_dir: Path) -> None:
             project_dir, adjusted=[MigrationAdjustment.model_validate(raw) for raw in checkpoint["adjusted"]]
         )
         conflict = project_dir / _CONFLICT_MARKER
-        conflict.unlink(missing_ok=True)  # hard-delete: infra -- completed conflict recovery marker
-        pending.unlink()  # hard-delete: infra -- completed migration marker
+        conflict.unlink(missing_ok=True)
+        pending.unlink()
 
 
 __all__ = [

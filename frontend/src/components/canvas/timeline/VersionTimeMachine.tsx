@@ -319,7 +319,6 @@ export function VersionTimeMachine({
     } catch {
       if (!signal.aborted && !silent) setVersions([]);
     } finally {
-      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 已在 finally 中复位；被 abort 时由接管的新一轮加载负责复位
       if (!signal.aborted) setLoading(false);
     }
   }, [projectName, resourceType, resourceId]);

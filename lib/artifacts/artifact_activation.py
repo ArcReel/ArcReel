@@ -318,7 +318,7 @@ def take_migrated_artifact_claims(
             digest = read_artifact_content_digest(adapter, entry.artifact_path)
             if digest in candidates:
                 digests[key] = digest
-    (project_dir / MANIFEST_FILENAME).unlink(missing_ok=True)  # hard-delete: temp -- 归档导入暂存目录里给迁移链用的清单
+    (project_dir / MANIFEST_FILENAME).unlink(missing_ok=True)
     return ArtifactManifestArchiveSnapshot(
         entries={key: entry for key, entry in entries.items() if key in digests},
         content_digests=digests,

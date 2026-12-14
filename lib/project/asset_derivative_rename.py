@@ -64,7 +64,7 @@ class DerivativeSheetRelocation:
             self._version_manager.rename_resource(CHARACTER_DERIVATIVE_RESOURCE_TYPE, old_id, new_id)
         for directory in self.retired_dirs:
             with contextlib.suppress(OSError):
-                directory.rmdir()  # hard-delete: infra -- 衍生图搬走后的空目录
+                directory.rmdir()
 
     def commit_manifest(self) -> None:
         """把每个衍生的清单条目重键到新 id。各计划的键互不相交，逐个 CAS 提交安全。"""

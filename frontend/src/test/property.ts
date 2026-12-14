@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import * as fc from "fast-check";
 
 const profile = process.env.FC_PROFILE ?? "ci";

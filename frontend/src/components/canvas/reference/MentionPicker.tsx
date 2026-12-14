@@ -278,7 +278,6 @@ export function MentionPicker({
     const current = flat[clampedActive];
     if (current) document.getElementById(optionId(current.type, current.name))?.scrollIntoView?.({ block: "nearest" });
     if (!onActiveChange) return;
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- 候选列表是自持高亮状态的复合控件，焦点留在编辑器里，只把高亮项 id 通知给编辑器作 aria-activedescendant；高亮随查询、标签与候选变化复位，没有单一事件可承载
     onActiveChange(current ? optionId(current.type, current.name) : null);
   }, [flat, clampedActive, onActiveChange]);
 

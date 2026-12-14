@@ -59,7 +59,7 @@ def _load_or_create_key_file(path: Path) -> bytes:
                 os.chmod(path, 0o600)
         except BaseException:
             with contextlib.suppress(OSError):
-                tmp_path.unlink(missing_ok=True)  # hard-delete: rollback -- 密钥文件原子落盘失败时清理临时文件
+                tmp_path.unlink(missing_ok=True)
             raise
         return generated
 

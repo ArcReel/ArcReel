@@ -726,7 +726,7 @@ def _stage_assets(
 
 def _remove_staging(staged: list[Path]) -> None:
     for staging in staged:
-        shutil.rmtree(staging, ignore_errors=True)  # hard-delete: temp -- 试跑的 mkdtemp 暂存
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _persist_assets(assets: EndpointTestAssets, staging: Path) -> dict[str, Path | list[Path] | None]:

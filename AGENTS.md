@@ -16,10 +16,6 @@ uv run python scripts/gate.py backend frontend     # 或直接点名域；各域
 
 新增或升级依赖见 `docs/agents/dependencies.md`；开发服务器、数据库迁移、分支与提交规范见 `CONTRIBUTING.md`。
 
-## Code Review Rules
-
-审查 diff 时，按 `CODING_STANDARDS.md` 的索引读取改动路径命中的规范，引用「文件 + 规则标题」报告违规。
-
 ## 文档与约定
 
 - **产品与术语**：产品边界与设计原则见 `PRODUCT.md`；领域与界面规范用词见 `GLOSSARY.md`。

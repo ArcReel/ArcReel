@@ -387,7 +387,7 @@ def _write_frozen_relay_file(relay_dir: Path, filename: str, data: bytes) -> Non
             os.fsync(handle.fileno())
         os.replace(tmp, target)
     except BaseException:
-        tmp.unlink(missing_ok=True)  # hard-delete: infra -- 写入失败的公网回源临时文件
+        tmp.unlink(missing_ok=True)
         raise
 
 
@@ -440,7 +440,7 @@ def _unlink_frozen_relay_file(relay_dir: Path, filename: str) -> bool:
         return True
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
         return False
-    target.unlink(missing_ok=True)  # hard-delete: infra -- 外部取图租约到期后的受管回源副本
+    target.unlink(missing_ok=True)
     return True
 
 

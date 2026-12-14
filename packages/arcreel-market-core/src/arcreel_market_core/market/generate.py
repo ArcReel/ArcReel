@@ -80,7 +80,7 @@ def render_index(index: dict[str, Any]) -> str:
 def write_index(root: Path, index: dict[str, Any]) -> Path:
     path = root / INDEX_FILENAME
     if path.is_symlink():
-        path.unlink()  # hard-delete: derived -- 生成的市场索引被换成符号链接时替换链接本身
+        path.unlink()
     path.write_text(render_index(index), encoding="utf-8")
     return path
 

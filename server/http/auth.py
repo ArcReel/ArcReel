@@ -151,7 +151,7 @@ def _write_owner_only(path: Path, content: str) -> None:
             os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
-        tmp.unlink(missing_ok=True)  # hard-delete: infra -- 写入失败的签名密钥临时文件
+        tmp.unlink(missing_ok=True)
         raise
 
 

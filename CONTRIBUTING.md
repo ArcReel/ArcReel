@@ -10,16 +10,16 @@
 
 PR 合并前，作者需签署 CLA，签署入口会由 CLA Assistant 自动发布在 PR 评论中。
 
-ArcReel 默认贡献者使用 coding Agent 辅助开发。仓库根目录的 `AGENTS.md`（`CLAUDE.md` 是指向它的链接）是 Agent 的入口，闸门命令、测试选择与代码规范都从这里索引出去；本文只说明贡献者本人需要了解的部分。
+ArcReel 默认贡献者使用 coding Agent 辅助开发。仓库根目录的 `AGENTS.md`（`CLAUDE.md` 是指向它的链接）是 Agent 的入口，闸门命令、测试选择与文档指引都从这里索引出去；本文只说明贡献者本人需要了解的部分。
 
 ## 本地开发环境
 
-在 Windows 上使用 Claude Code 时，若 `.claude/rules` 被检出为普通文件，请先在 Windows 设置中启用开发人员模式，再用 Git for Windows 将仓库克隆到新的本地 NTFS 目录，保留符号链接。
+在 Windows 上使用 Claude Code 时，若符号链接被检出为普通文件，请先在 Windows 设置中启用开发人员模式，再用 Git for Windows 将仓库克隆到新的本地 NTFS 目录，保留符号链接。
 
 ```powershell
 git clone -c core.symlinks=true https://github.com/ArcReel/ArcReel.git ArcReel-links
 cd ArcReel-links
-Test-Path .claude/rules/testing.md  # 应返回 True
+(Get-Item CLAUDE.md).LinkType  # 应返回 SymbolicLink
 ```
 
 ```bash
@@ -73,30 +73,19 @@ pnpm build                 # 构建中英文版本并检查链接和锚点
 
 PR 和 `main` 推送按改动选择 CI 检查。前端或后端域变更时，`e2e-live` 必须通过，跳过该作业会导致 `ci-required` 失败。Nightly 每次运行全部实机用例并汇总深度检查结果。每周巡检和发布候选运行全部域，包括容器健康检查与数据库兼容矩阵。共享配置变更后，可在 GitHub Actions 中手动运行 **Weekly and release verification** 提前验证。
 
-### 前端页面级测试
+### 前端全栈实机测试
 
-`frontend/e2e/` 是 Playwright 页面级测试套件。常驻视口覆盖 `1440×900`（标准桌面）与 `1024×600`（紧凑档下限）：响应式、溢出与可达性场景在双视口下运行，其余场景运行在标准桌面，宽屏、矮屏与固定尺寸契约通过单次特例断言验证。套件检查文档本身不滚动、没有被裁切且无法滚动到达的内容、纵向滚动区（含弹层正文）不会被撑出横向滚动，并按页面结构、主题或弹层状态用 axe 按 WCAG 2.2 AA 标准检查可访问性。CI 的 `frontend-e2e` job 在官方 Playwright 镜像里运行，升级 `@playwright/test` 时需同步镜像版本。本地运行页面套件：
+`frontend/e2e/live/` 是 Playwright 全栈实机测试套件，拉起隔离后端与当前前端构建验证核心跨层业务流。本地运行：
 
 ```bash
 cd frontend
 pnpm exec playwright install chromium
-pnpm e2e
+pnpm e2e:live
 ```
 
-并行运行多份套件时，用 `E2E_PORT` 区分预览端口（默认 4173），用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。
+并行运行多份套件时，用 `E2E_PORT` 区分端口（默认 4174），用 `E2E_OUTPUT_DIR` 区分测试产物目录（默认 `frontend/test-results`）。失败时保留 trace。`CI=1` 时可用 `PLAYWRIGHT_HTML_OUTPUT_DIR` 设置 HTML 报告目录。检查界面外观与交互时，可通过 `scripts/local_instance.py start` 拉起隔离实例进行真机核验，并在 PR 中附上截图或录屏。
 
-- **新增场景**：在 `frontend/e2e/regions/` 下用 `defineRegionScenarios` 登记，写明打开的路由、就绪条件和要探测的状态；需同时覆盖紧凑视口时设 `viewports: "both"`，需运行无障碍扫描时设 `a11y: true`（双视口都扫设 `a11y: "all-viewports"`）。固定视口或宽矮屏特例契约用 `defineViewportContracts` 登记。场景以会改变可用高度的状态为主，例如展开面板、打开弹层。
-- **豁免**：装饰性的裁切层用 `data-overflow-ok="原因"` 豁免，属性值必须写明原因。确需横向滚动的区域（时间线轨道、代码块、标签带）写 `overflow-x-auto`，探针按这个类名识别，不需要另加豁免。
-- **接口数据替身**：`frontend/e2e/fixtures/recorded/` 由 `pnpm e2e:record` 对真实后端录制。脚本需要 `uv`，会在临时数据目录里启动后端并创建演示项目。录制后端（`scripts/e2e_record_backend.py`）只读仓库内的输入：目录数据取后端测试共用的 `tests/fixtures/catalog.json`，生命周期判定的「今天」固定为它的数据集日期，应用版本固定，不做线上目录同步，也不读 `.env`。改动后端接口结构或这份测试目录数据的 PR 需同步重录，变更会体现在替身文件的 diff 中。长文本、多条目等压力变体写在场景的 `api` 字段里。
-- **录制校验**：CI 的 `e2e-record-drift` 每次运行 `pnpm e2e:record:freshness`，单录到临时目录，校验已提交文件的内容与完整集合。本地可运行 `uv run python scripts/gate.py e2e-freshness`。录制器、种子、归一化或环境输入变化时，本地和 CI 还会运行 `pnpm e2e:record:check`，扰动系统时钟、出厂快照和版本号后比对两次录制。全量 CI 也会执行双录。
-- **盘点消费者**：设置 `E2E_RECORDING_TRACE` 为新的绝对文件路径，再运行完整的 `pnpm e2e`。日志以制表符分隔文件名和命中类别，`route` 表示回放录制，`direct` 表示场景直接读取，`override` 表示请求命中同一路由的场景覆写。
-- **人工视觉验收**：检查界面外观时可按需调用 `page.screenshot()`，并在 PR 中附上截图或录屏。
-
-## 代码质量
-
-代码规范的入口是 [`CODING_STANDARDS.md`](https://github.com/ArcReel/ArcReel/blob/main/CODING_STANDARDS.md)：按改动路径索引到 `docs/standards/` 下的领域规范，只收工具替代不了、需要判断的项目约定。本地审查和 PR 上的 AI reviewer 都以它为依据。
-
-### 依赖管理
+## 依赖管理
 
 新增或升级依赖的步骤见 [`docs/agents/dependencies.md`](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/dependencies.md)。
 
@@ -109,11 +98,11 @@ pnpm e2e
 - **README** 介绍 ArcReel 的用途，展示可公开的案例，并给出最短上手路径。
 - **用户指南** 说明创作者如何使用 ArcReel。入门教程负责首次使用路径，各主题指南负责完整操作和限制。
 - **运维文档** 说明部署、升级、备份恢复和数据库迁移。
-- **开发文档** 帮贡献者建立本地开发环境、理解架构和找到扩展入口。仓库内的标准、术语表和 ADR 提供进一步的工程约束和决策背景。
+- **开发文档** 帮贡献者建立本地开发环境、理解架构和找到扩展入口。仓库内的术语表和 ADR 提供进一步的领域定义和决策背景。
 
 ### 写作约定
 
-改动功能时，请在同一个 PR 中同步更新对应文档。写作规范见[用户文档规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/docs.md)和[通用代码规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/general.md)。上站页面的 Markdown 标题统一写作 `## 标题 {#english-id}`，以便中英文共用锚点。
+改动功能时，请在同一个 PR 中同步更新对应文档。上站页面的 Markdown 标题统一写作 `## 标题 {#english-id}`，以便中英文共用锚点。
 
 发布截图、视频和示例前，请先清除凭证、内部地址、个人信息和私有项目内容，并确认所用的小说、品牌、音乐等素材均已获得发布授权。示例应展示 ArcReel 的实际产出；如需列出费用，应同时注明币种与适用案例。
 
@@ -127,8 +116,6 @@ pnpm e2e
 ### 分支命名约定
 
 采用 `<type>/<slug>` 格式，其中 `type` 取自 conventional commit 类型之一：
-
-AFK 团队流程的短期运行分支例外使用 `afk/<batch-id>/stage-<K>` 与 `issue/<N>`。
 
 - `feat/` — 新功能（如 `feat/reference-video-backend`）
 - `fix/` — Bug 修复（如 `fix/queue-lease-timeout`）
@@ -147,8 +134,6 @@ AFK 团队流程的短期运行分支例外使用 `afk/<batch-id>/stage-<K>` 与
 ### Squash merge
 
 每个 PR 压缩为 1 个 commit 合并回 `main`，commit message 遵循 conventional commits 规范（见下节）。在 GitHub 上选择 "Squash and merge"。
-
-`afk-team-workflow` 生成的 stage PR 例外：采用 "Rebase and merge" 以保留每个 issue 各自的 conventional commit；集成审查、验收及 review loop 中的修复直接追加 conventional commit 推送（仅在 rebase 同步主线时使用 `--force-with-lease`）。
 
 ## 提交规范
 
@@ -178,7 +163,7 @@ gh workflow run sync-public-skills.yml --ref <tag>
 
 ### 工作流程
 
-1. 普通 PR 按 conventional commits 规范以 squash merge 合入 `main`；`afk-team-workflow` 的 stage PR 按上述例外以 rebase merge 合入
+1. PR 按 conventional commits 规范以 squash merge 合入 `main`
 2. release-please 扫描自上次发版以来的 commit，自动创建或更新标题形如 `chore(main): release X.Y.Z` 的 Release PR，其中包含下一个版本号以及更新后的 `CHANGELOG.md`
 3. 合并该 Release PR 后，系统会自动创建 `vX.Y.Z` tag 并发布对应的 GitHub Release
 

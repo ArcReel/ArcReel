@@ -1,4 +1,4 @@
-"""供应商返回之后的落盘不被取消打断（docs/standards/backend.md「供应商返回之后的落账段不可中断」）。
+"""供应商返回之后的落盘不被取消打断（ADR 0011 与 lib/infra/async_thread.py）。
 
 通过公开 backend.generate()、stream_body_to_file() 与 faststart_video_artifact() 验证：取消落在写盘期间时，
 已计费的产物照常写完，调用方后续的转码与产物提交照常执行。

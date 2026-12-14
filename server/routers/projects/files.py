@@ -679,7 +679,6 @@ async def upload_file(
                                 spec.metadata_setter(manager, project_name, name, relative_path)
                         except KeyError as exc:
                             if spec.host_bucket is not None:
-                                # hard-delete: rollback -- 宿主资产已消失时移除刚上传的文件
                                 target_path.unlink(missing_ok=True)
                                 raise HTTPException(
                                     status_code=404, detail=_t(spec.host_not_found_key, name=name)
@@ -941,7 +940,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
             def release_marker():
                 with suppress(FileNotFoundError), project_metadata_lock(project_dir, journal=False):
                     if marker.read_bytes() == token:
-                        marker.unlink()  # hard-delete: temp -- 本次上传的临时版本标记
+                        marker.unlink()
 
             cleanup.callback(release_marker)
             return project_dir, staged, new_ext, project_dir / staged.name, marker, token, project_snapshot
@@ -1012,7 +1011,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
                     manager.update_project_locked(project_name, _mutate)
                 with suppress(OSError):
                     if marker.read_bytes() == token:
-                        marker.unlink()  # hard-delete: temp -- 本次上传提交后的临时版本标记
+                        marker.unlink()
             emit_project_change_hint(project_name, source="webui", changed_paths=[ProjectManager.PROJECT_FILE])
 
         async with collect_displaced_media(), formal_commit(project_name):

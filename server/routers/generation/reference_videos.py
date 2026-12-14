@@ -805,7 +805,7 @@ async def upload_unit_video(
                     commit_metadata=_commit_metadata,
                 )
             finally:
-                await asyncio.to_thread(staged_video.unlink, missing_ok=True)  # hard-delete: temp -- 上传暂存文件
+                await asyncio.to_thread(staged_video.unlink, missing_ok=True)
             fingerprints = await run_sync_transaction(
                 emit_generation_success_batch,
                 task_type="reference_video",

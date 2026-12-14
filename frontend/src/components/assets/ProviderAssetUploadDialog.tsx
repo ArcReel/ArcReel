@@ -277,7 +277,6 @@ function LinkRow({
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      // react-doctor-disable-next-line react-doctor/no-unowned-async-error-clear -- 在途时按钮禁用，同一行不会有并发请求共享这个标志；错误走提示
       setBusy(false);
     }
   };

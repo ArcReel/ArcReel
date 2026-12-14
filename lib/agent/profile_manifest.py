@@ -284,7 +284,7 @@ def _create_windows_junction(source: Path, target: Path) -> None:
 
 
 def _remove_windows_junction(target: Path) -> None:
-    os.rmdir(target)  # hard-delete: derived -- 移除受管 Windows 目录联接，不删目标技能目录
+    os.rmdir(target)
 
 
 def _create_posix_symlink(rel_target: str, link_path: Path) -> None:
@@ -351,7 +351,7 @@ def _prune_empty_dirs(start: Path, *, stop_at: Path) -> None:
     current = start
     while current != stop_at and current.is_relative_to(stop_at):
         try:
-            current.rmdir()  # hard-delete: derived -- 清理已为空的受管 profile 目录
+            current.rmdir()
         except OSError:
             break
         current = current.parent
@@ -387,7 +387,7 @@ def _sync_claude_projection(
         target = claude_skills / stale_name
         mode = entry.get("mode")
         if mode == "symlink" and target.is_symlink():
-            target.unlink()  # hard-delete: derived -- 源技能已移除，清理受管投影软链
+            target.unlink()
         elif mode == "junction" and adapter.is_windows_junction(target):
             with contextlib.suppress(OSError):
                 adapter.remove_windows_junction(target)
@@ -397,7 +397,7 @@ def _sync_claude_projection(
             and not target.is_symlink()
             and _dir_sha256(target) == entry.get("sha256")
         ):
-            shutil.rmtree(target)  # hard-delete: derived -- 源技能已移除，清理未改动投影副本
+            shutil.rmtree(target)
         _prune_empty_dirs(claude_skills, stop_at=project_dir)
 
     if projection_owned:
@@ -426,7 +426,7 @@ def _sync_claude_projection(
                 if current_target == rel_link_target:
                     manifest.projections[skill_name] = {"mode": "symlink"}
                 elif recorded is not None:
-                    target.unlink()  # hard-delete: derived -- 修正受管投影软链目标
+                    target.unlink()
                     manifest.projections[skill_name] = _create_skill_projection(
                         source, target, rel_link_target, adapter
                     )
@@ -458,7 +458,7 @@ def _sync_claude_projection(
     elif claude_md.is_file() and not claude_md.is_symlink():
         try:
             if claude_md.read_text(encoding="utf-8") == CLAUDE_BRIDGE_CONTENT:
-                claude_md.unlink()  # hard-delete: derived -- AGENTS.md 已删除，清理 @AGENTS.md 桥接文件
+                claude_md.unlink()
         except OSError, UnicodeError:
             pass
 
@@ -691,7 +691,7 @@ def _migrate_v1_to_v2(project_dir: Path, legacy: Manifest, original_bytes: bytes
     if cleanup:
         save_manifest(project_dir, legacy, original_bytes)
         for dest in cleanup:
-            dest.unlink()  # hard-delete: derived -- 已持久记录待清理的未修改旧 profile 文件
+            dest.unlink()
             _prune_empty_dirs(dest.parent, stop_at=project_dir)
             stats["pruned"] += 1
             stats["legacy_cleaned"] += 1
@@ -717,7 +717,7 @@ def save_manifest(
         os.replace(tmp_str, path)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp_str)  # hard-delete: temp -- 清单原子写的临时文件
+            os.unlink(tmp_str)
         raise
     return True
 
@@ -736,7 +736,7 @@ def _tombstone_entry() -> dict:
 
 def _safe_unlink_if_file(path: Path) -> None:
     if path.is_file() and not path.is_symlink():
-        path.unlink()  # hard-delete: derived -- 上游移除且用户未改过的 profile 物化文件，可由 profile 重新物化
+        path.unlink()
 
 
 def _safe_copy(source: Path, dest: Path) -> None:
@@ -749,7 +749,7 @@ def _safe_copy(source: Path, dest: Path) -> None:
         shutil.copy2(source, tmp_path)
         os.replace(tmp_path, dest)
     finally:
-        tmp_path.unlink(missing_ok=True)  # hard-delete: temp -- 清理未完成的 profile 副本
+        tmp_path.unlink(missing_ok=True)
 
 
 def _new_stats() -> dict:
@@ -842,22 +842,22 @@ def _trash_discarded_files(
 
 def _remove_path_for_reset(path: Path) -> None:
     if path.is_symlink():
-        path.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+        path.unlink()
     elif _is_windows_junction(path):
         _remove_windows_junction(path)
     elif path.is_file():
-        path.unlink()  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+        path.unlink()
     elif path.is_dir():
         for dirpath, dirnames, _filenames in os.walk(path, followlinks=False):
             for name in list(dirnames):
                 child = Path(dirpath) / name
                 if child.is_symlink():
-                    child.unlink()  # hard-delete: derived -- 清理受管投影软链
+                    child.unlink()
                     dirnames.remove(name)
                 elif _is_windows_junction(child):
                     _remove_windows_junction(child)
                     dirnames.remove(name)
-        shutil.rmtree(path)  # hard-delete: derived -- 定制已进回收站，其余由 profile 重新物化
+        shutil.rmtree(path)
 
 
 def _full_reset_from_profile(

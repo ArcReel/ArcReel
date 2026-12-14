@@ -832,7 +832,7 @@ def prune_unleased_managed_versions(
     for version in sorted(obsolete.difference(keep_versions)):
         child = versions_dir / version
         with contextlib.suppress(OSError):
-            shutil.rmtree(child)  # hard-delete: infra -- 回收已无活跃会话租约的旧版托管 CLI 目录
+            shutil.rmtree(child)
             removed.append(child.name)
     return removed
 
@@ -1016,7 +1016,7 @@ def install_managed_artifact(
     finally:
         with contextlib.suppress(OSError):
             if staging_dir.exists():
-                shutil.rmtree(staging_dir)  # hard-delete: temp -- 清理托管 CLI 下载校验临时暂存目录
+                shutil.rmtree(staging_dir)
 
     return engine_root / exec_rel, receipt
 

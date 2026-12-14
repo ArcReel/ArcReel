@@ -44,7 +44,7 @@ Dependencies point from `server/` to `lib/`. The core library owns domain logic 
 
 `server/routers/` exposes HTTP endpoints for projects, tasks, and settings. Conversation SSE streams Agent replies, and project SSE tells the workspace when to reread a project while pushing lightweight `task_progress` events for running long-text queue tasks. Task queries and active task snapshots provide execution progress and restore the display after reloads, disconnects, or across projects. For reverse proxy configuration, see [Reverse Proxy and HTTPS](../ops/deployment.md#reverse-proxy-and-https).
 
-`frontend/src/components` organizes interfaces by page and workspace. `frontend/src/stores` holds state shared across views. The backend determines task and artifact status. See the [frontend standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/frontend.md) for layout, save, and refresh rules.
+`frontend/src/components` organizes interfaces by page and workspace. `frontend/src/stores` holds state shared across views. The backend determines task and artifact status.
 
 | Change | Entry points |
 | --- | --- |
@@ -149,7 +149,7 @@ Project asset writes and generation requests share an asset admission lock. If a
 
 When a generation batch includes both busy and idle asset sheets, busy items return `asset_resource_busy` and idle items can still be queued. The Agent sees the same reason when it reads the batch. When applying assets from the global library to a project, a provider asset link copy failure rolls back the whole batch and preserves the artifact manifest.
 
-Task identity correlates results and costs. A resumed video task looks up the original job using its submitted context, avoiding a second submission and charge. See [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md) and the [provider standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/providers.md).
+Task identity correlates results and costs. A resumed video task looks up the original job using its submitted context, avoiding a second submission and charge. See [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md).
 
 ### Provider abstraction {#provider-abstraction}
 
@@ -170,7 +170,7 @@ For code entry points and upstream sources, see the [provider API index](https:/
 
 Creators can cancel queued generation tasks, and in-flight tasks continue when a client disconnects. When the service receives a shutdown signal, it immediately closes admission for new queued tasks and download retries, proactively closes active project-event and Agent-session SSE streams (clients reconnect and resynchronize automatically, while remote MCP streams exit under the same shutdown lifecycle), and waits in parallel within the shutdown grace period for in-flight generation tasks and resident Agent sessions to exit cleanly.
 
-Timeouts or process termination past the grace period can interrupt in-flight generation. Shutdown does not actively cancel in-flight tasks on timeout; after a restart, video tasks that remain `running` with a recorded provider job ID and valid checkpoint on resumable backends automatically resume polling and download their original results, while other interrupted tasks are marked failed for the creator to retry. See `lib/generation/restart_recovery.py` for recovery and the [backend standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md) for cancellation rules in threaded writes and settlement. Trial runs and Agent sessions have their own cancellation entry points. See [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md).
+Timeouts or process termination past the grace period can interrupt in-flight generation. Shutdown does not actively cancel in-flight tasks on timeout; after a restart, video tasks that remain `running` with a recorded provider job ID and valid checkpoint on resumable backends automatically resume polling and download their original results, while other interrupted tasks are marked failed for the creator to retry. See `lib/generation/restart_recovery.py` for recovery and `lib/infra/async_thread.py` for cancellation helpers around threaded writes and settlement. Trial runs and Agent sessions have their own cancellation entry points. See [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md).
 
 ### Usage and cost {#usage-and-cost}
 
@@ -204,14 +204,14 @@ Embedded sessions use four ordered permission modes. The 1.0 permission model as
 
 ## Extension points {#related-docs}
 
-Before changing behavior, check the [domain glossary](https://github.com/ArcReel/ArcReel/blob/main/GLOSSARY.md) and [architecture decisions](https://github.com/ArcReel/ArcReel/tree/main/docs/adr). Use the [coding standards](https://github.com/ArcReel/ArcReel/blob/main/CODING_STANDARDS.md) to check the boundaries touched by the change.
+Before changing behavior, check the [domain glossary](https://github.com/ArcReel/ArcReel/blob/main/GLOSSARY.md) and [architecture decisions](https://github.com/ArcReel/ArcReel/tree/main/docs/adr).
 
 ### Add a provider {#extend-provider}
 
 1. Use the [provider API index](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs) to find the official protocol and existing code entry points.
 2. Implement authentication, requests, results, and error handling in an endpoint or backend. For asynchronous calls, verify timeouts, polling, and resumption.
 3. Maintain official models, capabilities, and prices in the catalog data repository. The release workflow updates the model catalog snapshot shipped with the application. See [ADR 0013](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0013-catalog-and-provider-models.md).
-4. Use the [provider standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/providers.md) to verify entry points, requests, usage, and failure handling, and update the user-facing setup guidance.
+4. Verify entry points, requests, usage, and failure handling against [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md) and [ADR 0015](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0015-request-capabilities.md), and update the user-facing setup guidance.
 
 ### Add a workflow stage {#extend-workflow-stage}
 

@@ -186,7 +186,6 @@ async def ensure_faststart(
         return False
     finally:
         try:
-            # hard-delete: temp -- faststart 重封装的临时文件
             await run_sync_transaction(temp_path.unlink, missing_ok=True)
         except OSError:
             logger.warning("faststart 临时文件清理失败: %s", temp_path, exc_info=True)

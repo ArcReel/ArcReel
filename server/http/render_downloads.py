@@ -97,5 +97,4 @@ def _remove_expired(directory: Path, now: float) -> None:
         for entry in entries:
             deadline, _, digest = entry.name.partition("-")
             if deadline.isdecimal() and len(digest) == 64 and int(deadline) <= now:
-                # hard-delete: infra -- 过期凭证不再能兑换，回收其空标记
                 Path(entry.path).unlink(missing_ok=True)

@@ -108,7 +108,6 @@ function AddToLibraryForm({
 }) {
   const { t } = useTranslation("assets");
   const nameId = useId();
-  // react-doctor-disable-next-line react-doctor/no-derived-useState -- 资源名只作可编辑名称的初值，之后由用户修改；资源变化时调用处按 key 重建表单
   const [name, setName] = useState(resourceId);
   const [lookup, setLookup] = useState<AssetLookup | null>(null);
   const [submittedConflict, setSubmittedConflict] = useState<AssetLookup | null>(null);

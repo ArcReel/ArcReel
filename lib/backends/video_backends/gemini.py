@@ -490,7 +490,7 @@ def write_atomically(output_path: Path, write: Callable[[Path], object]) -> None
         write(partial_path)
         os.replace(partial_path, output_path)
     except BaseException:
-        partial_path.unlink(missing_ok=True)  # hard-delete: temp -- 原子写的 .part 文件
+        partial_path.unlink(missing_ok=True)
         raise
 
 

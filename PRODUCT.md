@@ -43,7 +43,7 @@ web
 
 - 名称为 ArcReel，口号为「Agent 驱动的 AI 视频创作工作台」（`BRAND.tagline` 默认值）。
 - **品牌名可动态配置**：品牌名与口号取自 `frontend/src/branding.ts` 的 `BRAND` 以及 i18n 资源中的 `[[brand]]` 占位符，可在构建期覆盖。
-- **术语表即界面用词**：界面用词以 `GLOSSARY.md` 为准，中文文案规范见 `docs/standards/copy.md`。
+- **术语表即界面用词**：界面用词以 `GLOSSARY.md` 为准。
 
 ## Evidence on Hand
 

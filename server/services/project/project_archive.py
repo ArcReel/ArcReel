@@ -116,7 +116,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                     scope=scope,
                 )
         except BaseException:
-            archive_path.unlink(missing_ok=True)  # hard-delete: temp -- 导出失败的半成品归档
+            archive_path.unlink(missing_ok=True)
             raise
         finally:
             if temp_dir is not None:
@@ -194,7 +194,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                         if project_schema_uses_sqlite_history(staged_version):
                             source = staging_dir / "versions/versions.json"
                             SQLiteHistory(staging_dir).create(SQLiteHistory.read_exchange(source))
-                            source.unlink()  # hard-delete: temp -- exchange payload in import staging
+                            source.unlink()
                         with archive_kept_copy_names():
                             migrate_project_dir(staging_dir)
                     except Exception as exc:

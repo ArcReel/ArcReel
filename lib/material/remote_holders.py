@@ -176,7 +176,7 @@ def _stage_verified_bytes(parent: Path, stem: str, suffix: str, data: bytes) -> 
         return tmp
     except BaseException:
         with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)  # hard-delete: temp -- 收敛写盘失败的临时文件
+            tmp.unlink(missing_ok=True)
         raise
 
 
@@ -680,7 +680,7 @@ def _place_verified_bytes(target: Path, data: bytes, digest: str) -> tuple[bool,
     try:
         return _place_from_staged(staged, target, digest)
     finally:
-        staged.unlink(missing_ok=True)  # hard-delete: temp -- 清理未使用的暂存文件
+        staged.unlink(missing_ok=True)
 
 
 def _promote_project_version_sync(item: RemoteContentItem, data: bytes) -> PromoteResult:
@@ -1312,7 +1312,7 @@ class GlobalAssetLibraryHolder:
                             return conflict
                         finally:
                             with contextlib.suppress(OSError):
-                                extra.unlink(missing_ok=True)  # hard-delete: temp -- 全局资产补写临时文件
+                                extra.unlink(missing_ok=True)
 
                 conflict = await run_sync_transaction(_place)
                 row.image_storage = None
@@ -1322,7 +1322,7 @@ class GlobalAssetLibraryHolder:
 
             def _unlink_quietly(path: Path) -> None:
                 with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)  # hard-delete: temp -- 全局资产转正暂存文件
+                    path.unlink(missing_ok=True)
 
             for unused in created_staged:
                 await run_sync_transaction(_unlink_quietly, unused)

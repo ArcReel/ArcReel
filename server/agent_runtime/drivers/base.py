@@ -231,7 +231,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
     def _cleanup_temp_dir(self) -> None:
         if self._temp_dir is not None:
             temp_dir, self._temp_dir = self._temp_dir, None
-            shutil.rmtree(temp_dir, ignore_errors=True)  # hard-delete: temp -- 清理会话临时目录
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     async def _release_cli_lease(self) -> None:
         if self._cli_lease is not None:

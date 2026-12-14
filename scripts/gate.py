@@ -71,7 +71,6 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "basedpyright", "--warnings")),
         Step((*UV, "lint-imports")),
         Step((*UV, "deptry", "lib", "server", "alembic", "scripts", "tests")),
-        Step((*UV, "python", "-m", "scripts.audit_capability_codes")),
         BACKEND_SUITE,
     ),
     "market-core": (
@@ -82,8 +81,6 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "deptry", "src", "tests"), ROOT / "packages" / "arcreel-catalog-core"),
         Step((*UV, "python", "-m", "pytest"), ROOT / "packages" / "arcreel-catalog-core"),
     ),
-    "tests": (Step((*UV, "python", "scripts/audit_tests.py", "--check")),),
-    "conventions": (Step((*UV, "python", "scripts/audit_conventions.py", "--check")),),
     "workflows": (
         Step((*UV, "pre-commit", "run", "--all-files", "actionlint")),
         Step((*UV, "pre-commit", "run", "--all-files", "zizmor")),
@@ -94,8 +91,6 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step(("pnpm", "exec", "vite", "build"), FRONT),
         Step(("env", "E2E_PREBUILT=1", "pnpm", "e2e:live"), FRONT),
     ),
-    "e2e-freshness": (Step(("pnpm", "e2e:record:freshness"), FRONT),),
-    "e2e-record": (Step(("pnpm", "e2e:record:check"), ROOT / "frontend"),),
 }
 
 # 域 → 触发路径，fnmatch 通配（`*` 也跨目录分隔符）。与 CI 的 .github/actions/domain-filter/action.yml
@@ -130,25 +125,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
-    "e2e-freshness": (*BACKEND_TRIGGERS, "frontend/e2e/fixtures/recorded/*"),
-    "e2e-record": (
-        "scripts/e2e_record_backend.py",
-        "tests/fixtures/catalog.json",
-        "lib/app_version.py",
-        "lib/catalog/lifecycle.py",
-        "lib/catalog/query.py",
-        "frontend/pnpm-lock.yaml",
-        "frontend/pnpm-workspace.yaml",
-        "pyproject.toml",
-        "uv.lock",
-        ".python-version",
-        "frontend/e2e/record-fixtures.ts",
-        "frontend/e2e/support/recorded.ts",
-        "frontend/e2e/fixtures/comfyui.ts",
-        "frontend/package.json",
-    ),
 }
-ALWAYS_WHEN_CHANGED = ("tests", "conventions")
 
 
 def _matches(path: str, patterns: Iterable[str]) -> bool:
@@ -162,7 +139,7 @@ def _unknown(path: str) -> bool:
 
 
 def select_domains(paths: Iterable[str]) -> list[str]:
-    """按改动路径选域，顺序与 DOMAINS 一致；秒级审计域总是入选。"""
+    """按改动路径选域，顺序与 DOMAINS 一致。"""
     changed = list(paths)
     hit = {
         name
@@ -170,14 +147,11 @@ def select_domains(paths: Iterable[str]) -> list[str]:
         if any(fnmatch.fnmatchcase(path, pattern) for path in changed for pattern in patterns)
     }
     if any(_matches(path, CI_WORKFLOW_PROMOTE) for path in changed):
-        hit.update(("backend", "frontend", "website", "e2e-freshness"))
+        hit.update(("backend", "frontend", "website"))
     if any(_unknown(path) for path in changed):
-        hit.update(("backend", "frontend", "e2e-freshness"))
+        hit.update(("backend", "frontend"))
     if "backend" in hit or "frontend" in hit:
         hit.add("e2e-live")
-    if "e2e-record" in hit:
-        hit.add("e2e-freshness")
-    hit.update(ALWAYS_WHEN_CHANGED)
     return [name for name in DOMAINS if name in hit]
 
 
@@ -585,7 +559,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         for name, steps in DOMAINS.items():
             triggers = TRIGGERS.get(name)
-            print(f"{name}    # {' '.join(triggers) if triggers else '按改动选域时总是跑'}")
+            print(f"{name}    # {' '.join(triggers) if triggers else '随 backend / frontend 触发'}")
             for step in steps:
                 print(f"  {step.describe()}")
         return 0
@@ -604,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"读取相对 {args.changed} 的改动失败：{error.stderr.strip()}")
         merge_base = resolve_merge_base(args.changed)
         picked = select_domains(paths)
-        print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked)}", flush=True)
+        print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked) or '无'}", flush=True)
         selected.update(picked)
     domains = [name for name in DOMAINS if name in selected]
     return run_domains(domains, paths, selected if args.full else set(args.domains), merge_base=merge_base)

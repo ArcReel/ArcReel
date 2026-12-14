@@ -370,7 +370,7 @@ def delete_episode(
             raise
         for path in content.leftovers:
             with contextlib.suppress(OSError):
-                path.unlink()  # hard-delete: infra -- 这一集的锁文件，内容都已移进项目回收站
+                path.unlink()
         for directory in content.dirs:
             _remove_empty_dirs(directory)
 
@@ -397,7 +397,7 @@ def delete_episode(
 def _remove_empty_dirs(directory: Path) -> None:
     for dirpath, _dirnames, _filenames in os.walk(directory, topdown=False):
         with contextlib.suppress(OSError):
-            os.rmdir(dirpath)  # hard-delete: derived -- 文件都已移进项目回收站，只剩空目录
+            os.rmdir(dirpath)
 
 
 def _versioned_resources(project_dir: Path, episode: int, grid_ids: Iterable[str]) -> list[tuple[str, str]]:

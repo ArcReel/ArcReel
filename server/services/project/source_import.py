@@ -101,10 +101,8 @@ def import_source(
             trash_source_file(folder.parent, replaced, undo)
             project.pop(SOURCE_REMAINING_KEY, None)
         result = SourceLoader.load(path, folder, original_filename=load_filename, on_conflict=on_conflict)
-        # hard-delete: rollback -- 撤销本次写入，旧文件由回收站放回
         undo.callback(result.normalized_path.unlink, missing_ok=True)
         if result.raw_path is not None:
-            # hard-delete: rollback -- 撤销原始上传件
             undo.callback(result.raw_path.unlink, missing_ok=True)
         rel = f"source/{result.normalized_path.name}"
         if not result.normalized_path.read_text(encoding="utf-8").strip():

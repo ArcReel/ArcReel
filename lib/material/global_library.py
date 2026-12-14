@@ -202,7 +202,7 @@ class GlobalImageWriter:
                 handle.write(content)
             return self.save(tmp, asset_type, ext)
         finally:
-            tmp.unlink(missing_ok=True)  # hard-delete: temp -- 上传字节的暂存文件，内容已保存为库存储文件
+            tmp.unlink(missing_ok=True)
 
     async def hold(self) -> None:
         """为本次保存到远端的图片登记条目的对象引用。在提交条目之前调用：引用在，对象才不会被结算或回收删除。"""
@@ -276,7 +276,7 @@ async def release_library_entry(holder: str, *, session_factory: AsyncSessionFac
 def _delete_files(data_root: Path, rel_paths: Iterable[str]) -> None:
     for rel_path in rel_paths:
         try:
-            (data_root / rel_path).unlink()  # hard-delete: out-of-scope -- 全局资产库文件，不属于项目
+            (data_root / rel_path).unlink()
         except FileNotFoundError:
             continue
         except OSError:
@@ -325,7 +325,7 @@ def _install(target: Path, digest: str | None, data: bytes) -> None:
             os.replace(tmp, target)
     finally:
         with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)  # hard-delete: temp -- 取回工作文件的临时文件
+            tmp.unlink(missing_ok=True)
 
 
 async def ensure_global_image(

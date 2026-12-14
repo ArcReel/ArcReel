@@ -171,7 +171,7 @@ def _record(
     )
     for directory in (derivative_sheet_dir(owner), derivative_version_dir(owner)):
         with contextlib.suppress(OSError):
-            (project_dir / directory).rmdir()  # hard-delete: infra -- 衍生图移进回收站后的空目录
+            (project_dir / directory).rmdir()
     return record
 
 
