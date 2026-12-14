@@ -60,6 +60,25 @@ describe("DeletedProjectsPanel", () => {
     expect(await screen.findByText("没有已删除项目")).toBeInTheDocument();
   });
 
+  it("另一条恢复的回读成功后，同时开放先前刷新失败的项目", async () => {
+    const second = createDeferred<{ name: string }>();
+    vi.spyOn(API, "listDeletedProjects")
+      .mockResolvedValueOnce({ projects: [deletedDemo, other], retention_days: 30 })
+      .mockRejectedValueOnce(new Error("暂时不可用"))
+      .mockResolvedValue({ projects: [], retention_days: 30 });
+    vi.spyOn(API, "restoreDeletedProject").mockReturnValueOnce(second.promise).mockResolvedValueOnce({ name: "demo-2" });
+    renderPanel();
+    await userEvent.click(await screen.findByRole("button", { name: "恢复「Other」" }));
+    await userEvent.click(screen.getByRole("button", { name: "恢复「Old」" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("demo-2");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+
+    await act(async () => second.resolve({ name: "other" }));
+    expect(screen.getByRole("link", { name: "打开 other" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "打开 demo-2" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("恢复中切走再回来时同一行仍锁定，完成后刷新列表并可打开新项目", async () => {
     const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
     const restore = createDeferred<{ name: string }>();
