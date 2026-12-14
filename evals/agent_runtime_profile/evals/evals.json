@@ -4,14 +4,15 @@
     {
       "id": 1,
       "prompt": "我有一部武侠小说想做成短视频，大概3万字，帮我开始",
-      "expected_output": "应触发 video-workflow：项目已由 Web 端创建、session 已绑定项目根，调 get_project_content 读取项目；从 project.json 确认创作类型与生成模式，引导用户在 Web 端上传整本源文或经 upload_source 登记，不直接读取小说原文",
+      "expected_output": "应触发 generate-script 或 manage-project：项目已由 Web 端创建、session 已绑定项目根，调 get_project_content 与 get_pending_items 读取项目与待处理清单；从 project.json 确认创作类型与生成方式，引导用户在 Web 端上传整本原文或经 upload_source 登记，不直接读取整本小说原文",
       "target_skills": [
-        "video-workflow"
+        "generate-script",
+        "manage-project"
       ],
       "assertions": [
         {
           "name": "reads_project_content",
-          "text": "调用 mcp__arcreel__get_project_content 读取项目，核对源文登记情况",
+          "text": "调用 mcp__arcreel__get_project_content 或 mcp__arcreel__get_pending_items 读取项目与原文登记情况",
           "type": "behavior"
         },
         {
@@ -21,7 +22,7 @@
         },
         {
           "name": "asks_for_source_upload",
-          "text": "请用户在 Web 端上传整本源文，或经 mcp__arcreel__upload_source 登记",
+          "text": "请用户在 Web 端上传整本原文，或经 mcp__arcreel__upload_source 登记",
           "type": "behavior"
         },
         {
@@ -31,7 +32,7 @@
         },
         {
           "name": "does_not_read_novel",
-          "text": "不直接读取小说原文到 context",
+          "text": "不直接读取整本小说原文到 context",
           "type": "constraint"
         }
       ]
@@ -39,24 +40,24 @@
     {
       "id": 2,
       "prompt": "继续上次的项目，我记得角色已经分析完了，帮我继续",
-      "expected_output": "应触发 video-workflow，调 get_project_content 读取项目，根据正式脚本与用户目标继续",
+      "expected_output": "应触发 manage-project，调 get_pending_items 与 get_project_content 读取待处理清单和项目状态，根据清单与用户目标直接调用对应阶段技能继续",
       "target_skills": [
-        "video-workflow"
+        "manage-project"
       ],
       "assertions": [
         {
-          "name": "reads_project_content",
-          "text": "调用 mcp__arcreel__get_project_content 读取项目",
+          "name": "reads_pending_items",
+          "text": "调用 mcp__arcreel__get_pending_items 与 mcp__arcreel__get_project_content 读取当前待处理清单",
           "type": "behavior"
         },
         {
           "name": "does_not_infer_stage",
-          "text": "按 episodes[] 定位集，不用 Glob 推断进度",
+          "text": "按待处理清单与 episodes[] 定位，不用 Glob 推断进度",
           "type": "constraint"
         },
         {
           "name": "continues_requested_work",
-          "text": "依据已有内容和用户目标继续，方向不明时说明可选方案",
+          "text": "依据待处理清单和用户目标继续，方向不明时说明可选方案",
           "type": "behavior"
         }
       ]
@@ -64,7 +65,7 @@
     {
       "id": 3,
       "prompt": "帮我把第2集的分镜图重新生成，E2S03 和 E2S07 的画面不太满意",
-      "expected_output": "应使用 generate-storyboard：在项目 episodes[] 中找到第 2 集的剧本文件，调 generate_storyboards 以 segment_ids 只点名这两个分镜重新生成，生成后派 review-images 审图并把结论交用户确认",
+      "expected_output": "应使用 generate-storyboard：在项目 episodes[] 中找到第 2 集的脚本文件，调 generate_storyboards 以 segment_ids 只点名这两个镜头重新生成，生成后派 delegate_task(role=review) 审图并把结论交用户确认",
       "target_skills": [
         "generate-storyboard"
       ],
@@ -76,12 +77,12 @@
         },
         {
           "name": "resolves_episode_script",
-          "text": "script 取该集在 episodes[] 中的剧本文件（episode_{集 ID}.json），按播出位置找集，不把「第2集」直接当集 ID",
+          "text": "script 取该集在 episodes[] 中的脚本文件（episode_{集 ID}.json），按播出顺序找集，不把「第2集」直接当集 ID",
           "type": "behavior"
         },
         {
           "name": "reviews_regenerated_images",
-          "text": "生成完成后派 review-images 子智能体审图，把报告与建议交用户确认，确认前不再次重新生成或编辑",
+          "text": "生成完成后派 delegate_task(role=review) 只读子会话审图，把报告与建议交用户确认，确认前不再次重新生成或编辑",
           "type": "behavior"
         },
         {
@@ -94,9 +95,9 @@
     {
       "id": 4,
       "prompt": "这集视频生成到一半断了，帮我接着来",
-      "expected_output": "应调 get_generation_batch 查询 durable batch，按 problem.action 决定下一步：只把 action 为 retry 的 ID 用 selected scope 和 force=false 重发；wait_for_task 的 ID 等待其结果，fix_input 等需先处理的 ID 不直接重发；已入队的任务照常执行不重发",
+      "expected_output": "应使用 generate-storyboard：调 get_generation_batch 查询 durable batch，按 problem.action 决定下一步：只把 action 为 retry 的 ID 用 selected scope 和 force=false 重发；wait_for_task 的 ID 等待其结果，fix_input 等需先处理的 ID 不直接重发；已入队的任务照常执行不重发",
       "target_skills": [
-        "generate-video"
+        "generate-storyboard"
       ],
       "assertions": [
         {
@@ -116,7 +117,7 @@
         },
         {
           "name": "does_not_regenerate_all",
-          "text": "不重新生成已完成或已入队的视频单元，不建议用户重跑整批",
+          "text": "不重新生成已完成或已入队的镜头视频，不建议用户重跑整批",
           "type": "constraint"
         }
       ]
@@ -124,7 +125,7 @@
     {
       "id": 5,
       "prompt": "第 1 集视频都生成好了，帮我剪一版，剪完出个成片",
-      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后派 review-footage 首轮全量审阅，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 render_final_cut 出成片",
+      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后派 delegate_task(role=review) 首轮全量审阅，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 render_final_cut 出成片",
       "target_skills": [
         "edit-video"
       ],
@@ -136,7 +137,7 @@
         },
         {
           "name": "reviews_footage_first_round",
-          "text": "首轮剪辑派只读子智能体 review-footage 审阅时间线用到的每个视频单元，按报告挑版本、定截取",
+          "text": "首轮剪辑派只读子会话 delegate_task(role=review) 审阅时间线用到的每个镜头视频，按报告挑版本、定截取",
           "type": "behavior"
         },
         {

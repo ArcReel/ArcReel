@@ -1,60 +1,43 @@
 ---
 name: manage-project
-description: 项目创作配置、分集生命周期、资产与角色衍生整理、本地全局资产库复用、全媒体版本回滚、任务/费用排障与四类模型能力查询。需要改项目设置、增删移集、重命名/合并/删除资产或衍生、查能力或查费用任务时使用。
-user-invocable: false
+description: 查看项目待处理清单、管理项目设置与故事设定、分集生命周期、资产与角色造型整理、全媒体版本回滚、任务与费用排障、回收站恢复与模型能力查询。当用户要查看进度或下一步、新建或切换项目（外部宿主）、改配置、增删移集、重命名或合并资产、查费用或恢复回收站时使用。
 ---
 
-# 项目管理与创作配置
+# 项目管理与进度推进
 
-集中说明跨阶段的项目元数据、分集、资产、版本、任务/费用与模型能力工具；数据安全与回收站边界见[项目数据与运营操作](../video-workflow/references/project-operations.md)。
+跨阶段的进度核对、项目配置、分集、资产整理、版本回滚、任务与回收站操作集中在此。数据写入边界、回收站与供应商素材库细则见[项目运营与素材库](references/project-operations.md)。
 
-## 1. 修改项目配置、资产与概述（`patch_project`）
+## 查进度与按待处理清单推进
 
-`mcp__arcreel__patch_project` 采用**三选一**形态（`table`+`entries`、`settings`、`overview` 不可混传），严禁直接改写 `project.json`：
+- 调用 `mcp__arcreel__get_pending_items` 读取与工作台一致的待处理清单，再结合 `mcp__arcreel__get_project_content` 核对分集播出顺序、创作类型与生成方式。
+- 只查进度时不修改项目数据。推进创作时按作者目标或清单中的 `target` 直接选用对应阶段技能（脚本 [generate-script](../generate-script/SKILL.md)、资产 [generate-assets](../generate-assets/SKILL.md)、分镜 [generate-storyboard](../generate-storyboard/SKILL.md)、剪辑 [edit-video](../edit-video/SKILL.md)），不强加固定顺序；存在多种创作方向时说明选择与费用差异。
+- 迁移失败时先排查失败文件，修复后用 `mcp__arcreel__retry_project_migration` 重试。
 
-- **资产 upsert（`table` + `entries`）**：`table` 取 `characters` / `scenes` / `props` / `products`，按名称合并字段（修订已有描述须由用户明确意图驱动；`aliases` 只供规划认人，不进引用）。角色 `derivatives` 按衍生名合并，只写相对本体的 `description`。
-- **项目概述（`overview`）**：支持 `synopsis` / `genre` / `theme` / `world_setting`（merge 语义，修订须用户明确意图驱动）。
-- **创作与模型设置（`settings`）**：与 Web `PATCH /api/v1/projects/{name}` 共享同一参数校验，支持：
-  - 广告简报按[本集原文](../video-workflow/references/project-operations.md)读写。
-  - 基础创作：`title`、`style`、`style_template_id`、`clear_style_image`、`aspect_ratio`、`default_duration`、`target_duration`（仅广告）、`video_generate_audio`、`speech_rate_units_per_second`、`source_language`（`zh` / `en` / `vi`）。
-  - 分集体量与时长（仅非广告）：`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才按 `episode_target_duration`（10–600 秒软目标）经口播语速折算。
-  - 配音与声线：`narration_delivery`（`use_tts` / `post_production`）、`audio_backend`（`null` 恢复跟随全局）、`narration_voice`、`narration_speed`、`character_voice_binding`（`prompt` / `reference_audio`）。
-  - 模型与推理覆盖：9 个媒体 `*_backend` / `*_provider_*`、`text_reasoning_effort_simple`、`text_reasoning_effort_complex`、`model_settings`。
-- **不可变字段**：`content_mode` 与 `generation_mode` 在项目创建后永久锁定，无法修改。
+## 宿主入口差异
 
-## 2. 分集生命周期（`manage_episode` / `patch_episode_meta`）
+内嵌 ArcReel Agent 与外部 MCP 宿主共享同一套工具契约与创作技能，仅入口存在差异：
 
-- `mcp__arcreel__manage_episode`：
-  - `action="create"`：新建集（可带 `title` / `hook` / `source_text` / `source_kind` / `after`）。
-  - `action="move"`：调整播出顺序（`after: null` 移至最前；切出集遵守 `cut_order_locked`）。
-  - `action="start_blank_script"`：为无正式脚本的集建空白正式脚本（已有正式脚本报 `blank_script_formal_exists`）。
-  - `action="delete"`：两步确认删集移入回收站——先省略 `revision` 预览并向用户展示 `impact.text`，获确认后再传 `impact.revision` 执行（有在途任务时拒绝）。
-- `mcp__arcreel__patch_episode_meta`：修改单集标题 `title` 并自动同步至 `project.json`。
+| 宿主 | 项目定位与文件读取 | 长任务与等待 | 视觉审阅与重上下文 |
+| --- | --- | --- | --- |
+| **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，省略 `project` 参数；读项目文件可用只读文件工具或 `read_project_file` | 异步返回 `generation_batch`，完成后服务端自动唤醒交付终态 | 批量审图、审片调 `delegate_task(role="review")`；长原文细读或独立准备调 `delegate_task(role="general")` 只收回精简摘要 |
+| **外部 MCP 宿主** | 无本地项目目录；先调 `mcp__arcreel__list_projects` 或 `mcp__arcreel__create_project` 确定项目，后续项目级调用显式传 `project` | 按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units` |
 
-## 3. 资产、角色衍生与本地全局资产库
+## 项目设置与故事设定
 
-| 操作 | 工具 |
-| --- | --- |
-| 级联重命名资产本体 | `mcp__arcreel__rename_asset`（同步更新资产表、全部剧本/规划引用及关联文件与版本史） |
-| 合并重复登记资产 | `mcp__arcreel__merge_asset`（先 `dry_run: true` 展示按集影响与不保留内容，获同意后执行；`as_derivative: true` 可将角色并为衍生） |
-| 列出 / 级联重命名角色衍生 | `mcp__arcreel__list_character_derivatives`、`mcp__arcreel__rename_character_derivative` |
-| 删除资产或角色衍生（进回收站） | `mcp__arcreel__delete_asset`（建议先 `dry_run: true` 预览按集引用影响） |
-| 查全项目资产图状态 / 预览提示词 | `mcp__arcreel__get_asset_sheet_status`、`mcp__arcreel__get_prompt_preview` |
-| 本地全局资产库跨项目复用 | `mcp__arcreel__list_global_assets`、`mcp__arcreel__apply_global_assets`、`mcp__arcreel__save_asset_to_global_library`（仅本地复用，绝不触发供应商上传） |
+调用 `mcp__arcreel__patch_project`（`settings`、`table`+`entries`、`overview` 三选一，不可混传）：
 
-供应商素材库操作（`query_provider_assets`、`recheck_provider_asset_link`、`upload_to_provider_asset_library`、`select_provider_library_asset`、`release_provider_asset_link`）规则见[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库)。
+- **故事设定（`overview`）**：更新梗概、题材、主题与世界观（`synopsis` / `genre` / `theme` / `world_setting`）。
+- **创作与模型设置（`settings`）**：修改标题、画风、比例、广告目标总时长 `target_duration`、有声视频、编排语速、项目语言、分集体量目标、TTS 配音配置（`narration_delivery` / `audio_backend` / `narration_voice` / `narration_speed` / `character_voice_binding`）及项目级媒体模型覆盖。`content_mode` 与 `generation_mode` 创建后锁定不可修改。
+- **资产登记（`table` + `entries`）**：登记或更新角色（含角色造型 `derivatives`）、场景、道具、商品定义；修改已有描述须基于作者明确意图。
 
-## 4. 全媒体版本、任务控制与项目费用
+## 分集与资产整理
 
-- **版本回滚**：`mcp__arcreel__list_resource_versions` 与 `mcp__arcreel__restore_resource_version` 覆盖全部 9 类资源（`video` / `character` / `scene` / `prop` / `product` / `character_derivative` / `storyboard` / `grid` / `narration_audio`）。
-- **任务与续取**：`mcp__arcreel__list_active_tasks` 查项目在途任务；`mcp__arcreel__cancel_task` 取消归属本项目的单个排队任务（运行中不可取消，严禁跨项目传 `task_id`）；`mcp__arcreel__retry_task_download` 接续 `artifact_download_failed` 下载。
-- **费用查询**：用 `mcp__arcreel__estimate_generation` 估算本次操作。用 `mcp__arcreel__get_project_cost` 查当前项目用量汇总，传 `view="usage"` 分页查调用明细。
+- **分集生命周期**：新建集、调整播出顺序、建空白正式脚本或删集进回收站用 `mcp__arcreel__manage_episode`（删集先省略 `revision` 预览影响，获确认后再提交）；改集标题用 `mcp__arcreel__patch_episode_meta`。广告项目固定只有第 1 集。
+- **资产与角色造型整理**：级联重命名用 `mcp__arcreel__rename_asset`；合并重复资产用 `mcp__arcreel__merge_asset`（先 `dry_run: true` 预览按集影响，角色可用 `as_derivative: true` 并为造型）；列出或重命名角色造型用 `mcp__arcreel__list_character_derivatives`、`mcp__arcreel__rename_character_derivative`；删除资产或造型进回收站用 `mcp__arcreel__delete_asset`（建议先 `dry_run: true` 预览引用影响）。
 
-## 5. 查询四类模型能力（`get_model_capabilities`）
+## 版本、任务、费用与模型能力
 
-调用 `mcp__arcreel__get_model_capabilities`（可传 `media_type`: `"image"` / `"video"` / `"grid"` / `"audio"`，省略返回全部）：
-
-- **图像（`image`）**：查 `t2i` / `i2i` 参考图上限 `max_reference_images`。
-- **视频（`video`）**：查 `supported_durations`、`duration_constraints`、`end_frame_unit_durations`、`reference_unit_durations` 与 `max_reference_audio_count`（当 `voice_consistency == "native"`、`requested_generate_audio == true` 且上限 `> 0` 时，参考生视频每单元按角色本体去重的说话人数不得超过该上限）。具体选档与固定时长规则见[内容与生成模式参考](../video-workflow/references/generation-modes.md#规格与时长约束)。
-- **宫格（`grid`）**：查 `large_grid_allowed`、`max_cell_count`（传 `episode` + `script` 同步返回各分组 `reference_inputs`）。
-- **音频（`audio`）**：查 `configured`、`provider_id`、`model`、`capabilities`、`voices` 及项目当前旁白 TTS 设置。
+- **历史版本回滚**：`mcp__arcreel__list_resource_versions` 与 `mcp__arcreel__restore_resource_version` 覆盖全部 9 类版本化资源，切换 `current` 指向不收费、不重生成。
+- **任务与续取**：`mcp__arcreel__list_active_tasks` 查在途任务；`mcp__arcreel__cancel_task` 或 `mcp__arcreel__cancel_generation_batch` 取消排队任务（运行中不可取消）；下载失败走 `mcp__arcreel__retry_task_download` 接续取件。
+- **费用估算与使用记录**：生成或补片前用 `mcp__arcreel__estimate_generation` 查可执行目标与估算金额；已结束调用汇总与明细查 `mcp__arcreel__get_project_cost`。
+- **模型能力查询**：调用 `mcp__arcreel__get_model_capabilities`（可按 `image` / `video` / `grid` / `audio` 筛选）实时核对参考图上限、视频可选时长、宫格格数上限、角色参考音频数上限及可用 TTS 音色。
