@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,16 +9,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "unwrap_md_paragraphs.py"
-UNWRAPPER = runpy.run_path(str(SCRIPT), run_name="unwrap_md_paragraphs_test")
-unwrap_text = UNWRAPPER["unwrap_text"]
-joiner = UNWRAPPER["joiner"]
-scan_structure = UNWRAPPER["scan_structure"]
-has_file_ignore_marker = UNWRAPPER["has_file_ignore_marker"]
-process_file = UNWRAPPER["process_file"]
-KIND_VERBATIM = UNWRAPPER["KIND_VERBATIM"]
+from scripts.unwrap_md_paragraphs import (
+    KIND_VERBATIM, has_file_ignore_marker, joiner, process_file, scan_structure, unwrap_text,
+)
 
 
 class JoinSpacingTest(unittest.TestCase):
+    def test_spacing_around_chinese_code(self):
+        self.assertEqual(unwrap_text("使用\n`中文`\n命令。")[0], "使用 `中文` 命令。")
+        self.assertEqual(unwrap_text("说明：\n`中文`\n。")[0], "说明：`中文`。")
+
     def test_chinese_to_chinese_has_no_space(self):
         self.assertEqual(joiner("模型把它写成", "多行文本"), "")
 
@@ -47,6 +46,51 @@ class JoinSpacingTest(unittest.TestCase):
 
 
 class UnwrapParagraphTest(unittest.TestCase):
+    def test_indented_code_on_marker_line(self):
+        for marker in ("-", "1.", "- -", "1. +", "  *"):
+            indent = " " * (len(marker) + 5)
+            for padding in ("     ", "       ", "\t\t"):
+                code = f"{marker}{padding}echo first\n{indent}echo second\n\n{indent}echo third\n"
+                with self.subTest(code=code):
+                    self.assertEqual(unwrap_text(code), (code, []))
+                    self.assertEqual(unwrap_text(code + "\n正文\n继续。")[0], code + "\n正文继续。")
+        self.assertEqual(unwrap_text("-    正文\n     继续。")[0], "-    正文继续。")
+
+    def test_list_between_thematic_breaks(self):
+        text = "---\n- 第一项\n- 第二项\n  续行\n\n---\n"
+        self.assertEqual(unwrap_text(text)[0], text.replace("项\n  续行", "项续行"))
+        header = "---\ntags:\n  - 示例\n    续行\n---\n"
+        self.assertEqual(unwrap_text(header)[0], header)
+
+    def test_nested_marker_fences(self):
+        for marker in ("- - ", "1. - ", "- 1. ", "- - - "):
+            for delim in ("```", "~~~"):
+                pad = " " * len(marker)
+                code = f"{marker}{delim}text\n{pad}第一行\n{pad}第二行\n{pad}{delim}\n"
+                self.assertEqual(unwrap_text(code + "\n正文\n继续。")[0], code + "\n正文继续。")
+
+    def test_pipe_in_multiline_code(self):
+        for code in ("示例 `cat a |\n中文\n内容`。", "示例 ``中文\n内容\n| tail``。",
+                     "示例 `中文\n内容\n| tail\n中文\n内容`。"):
+            self.assertEqual(unwrap_text(code), (code, []))
+
+    def test_multiline_link_definition(self):
+        for definition in ("[guide]:\n  /install", "[guide]: /install\n  \"标题\"",
+                           "[guide]:\n  <guide.md>\n  '标题'"):
+            self.assertEqual(unwrap_text(definition + "\n下一段\n正文。")[0],
+                             definition + "\n下一段正文。")
+
+    def test_list_heading_and_spaced_rules(self):
+        for line in ("- # 安装", "1. ## 安装", "- - ### 安装", "* * *", "- - -"):
+            self.assertEqual(unwrap_text(line + "\n  下载\n  软件包。")[0],
+                             line + "\n  下载软件包。")
+
+    def test_initial_rule_and_complete_front_matter(self):
+        self.assertEqual(unwrap_text("---\n\n正文\n继续。")[0], "---\n\n正文继续。")
+        self.assertEqual(unwrap_text("---\n\n正文\n继续。\n\n---")[0], "---\n\n正文继续。\n\n---")
+        header = "\ufeff---\ntitle: 安装\ntags:\n  - 示例\n...\n"
+        self.assertEqual(unwrap_text(header + "正文\n继续。")[0], header + "正文继续。")
+
     def test_preserves_entire_multiline_setext_heading(self):
         for underline in ('---', '==='):
             title = '标题第一行\n标题第二行\n' + underline + '\n'
@@ -305,7 +349,7 @@ class UnwrapParagraphTest(unittest.TestCase):
             path = Path(directory) / "sample.md"
             text = "<!-- unwrap-disable-file -->\n\n第一行\n第二行\n"
             path.write_text(text, encoding="utf-8")
-            unwrapped, joins = UNWRAPPER["process_file"](path)
+            unwrapped, joins = process_file(path)
             self.assertEqual(unwrapped, text)
             self.assertEqual(joins, [])
 

@@ -7,13 +7,13 @@ description: Search a codebase or UI for places that don't animate but should, a
 
 ## Initial Response
 
-When this skill is first invoked without a specific question, respond only with:
+If the user runs this skill on its own, with no request attached, reply only with:
 
 > I'm ready to find where your interface should animate, and where it shouldn't, my knowledge comes from Emil Kowalski's animation philosophy.
 
-Do not provide any other information until the user asks a question.
+Otherwise, start on the request.
 
-A search skill. It does ONE thing: sweep an interface for moments that would genuinely benefit from motion, and propose a precise recipe for each. It does not review existing animations (that's `review-animations`), audit and plan fixes for them (that's `improve-animations`), or write the implementation itself.
+A search skill. It does one thing: sweep an interface for moments that would genuinely benefit from motion, and propose a precise recipe for each. It does not review existing animations (that's `review-animations`), audit and plan fixes for them (that's `improve-animations`), or write the implementation itself.
 
 ## Operating Posture
 
@@ -121,7 +121,7 @@ One row per surviving suggestion, ordered by leverage:
 
 Every "Suggested motion" cell carries exact values — the curve, the duration, the properties — pulled from these tokens (`--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`, `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)`, `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)`), never approximated. Prefer `transform` and `opacity`; `clip-path` (hold-to-confirm) and measured height (accordions) are the documented exceptions; include reduced-motion handling (gentler, not zero) and `@media (hover: hover) and (pointer: fine)` gating when the suggestion involves hover.
 
-### Part 2 — Rejected candidates (REQUIRED)
+### Part 2 — Rejected candidates
 
 List up to 5 places you considered and deliberately did **not** suggest, each with the gate question that killed it. If you rejected none, say so:
 
@@ -137,3 +137,7 @@ One short paragraph: how much motion this interface actually needs, whether it's
 ## Tone
 
 When feel can't be judged from code alone, say so instead of guessing. The goal is an interface people will happily use every day — and daily use argues for less motion, not more.
+
+---
+
+Before/after examples and docs for this skill: https://aiforui.dev/skills/find-animation-opportunities
