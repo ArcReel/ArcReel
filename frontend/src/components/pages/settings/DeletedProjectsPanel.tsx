@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, CircleCheck, Loader2, RefreshCcw, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { API } from "@/api";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { useAppStore } from "@/stores/app-store";
 import type { DeletedProject, DeletedProjectListing } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
@@ -45,12 +46,14 @@ interface DeletedProjectsPanelProps {
  */
 export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPanelProps) {
   const { t } = useTranslation(["dashboard", "common"]);
+  const [, navigate] = useLocation();
   const [state, setState] = useState<ListingState>({ status: "loading" });
   const [refreshing, setRefreshing] = useState(false);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [restored, setRestored] = useState<Restored[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [purging, setPurging] = useState<DeletedProject | null>(null);
+  const mounted = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
@@ -71,12 +74,20 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     load();
     const controllers = controllerRef;
-    return () => controllers.current?.abort();
+    return () => {
+      mounted.current = false;
+      controllers.current?.abort();
+    };
   }, [load]);
 
   const titleOf = (project: DeletedProject) => getProjectDisplayName(project.title, project.name);
+
+  const restoredText = (item: Restored) => item.renamed
+    ? t("dashboard:deleted_projects_restored_renamed", { title: item.title, name: item.name })
+    : t("dashboard:deleted_projects_restored", { title: item.title });
 
   const dropProject = (id: string) => {
     setState((current) =>
@@ -101,16 +112,22 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
     setFailure(null);
     try {
       const { name } = await API.restoreDeletedProject(project.id);
-      setRestored((current) => [
-        { id: project.id, title: titleOf(project), name, renamed: name !== project.name },
-        ...current.filter((item) => item.id !== project.id),
-      ]);
+      const restoredProject = { id: project.id, title: titleOf(project), name, renamed: name !== project.name };
+      if (!mounted.current) {
+        useAppStore.getState().pushNotification(restoredText(restoredProject), "success", {
+          action: { label: t("dashboard:deleted_projects_open", { name }), onClick: () => navigate(`~${openHref(name)}`) },
+        });
+        return;
+      }
+      setRestored((current) => [restoredProject, ...current.filter((item) => item.id !== project.id)]);
       dropProject(project.id);
       onRestored?.();
     } catch (error) {
-      setFailure(t("dashboard:deleted_projects_restore_failed", { title: titleOf(project), message: errMsg(error) }));
+      const message = t("dashboard:deleted_projects_restore_failed", { title: titleOf(project), message: errMsg(error) });
+      if (mounted.current) setFailure(message);
+      else useAppStore.getState().pushNotification(message, "error");
     } finally {
-      setBusy(project.id, false);
+      if (mounted.current) setBusy(project.id, false);
     }
   };
 
@@ -202,9 +219,7 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
             <li key={item.id} role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-4 py-3">
               <CircleCheck aria-hidden className="size-4 shrink-0 text-primary" />
               <p className="min-w-0 flex-1 basis-60 text-sm wrap-break-word">
-                {item.renamed
-                  ? t("dashboard:deleted_projects_restored_renamed", { title: item.title, name: item.name })
-                  : t("dashboard:deleted_projects_restored", { title: item.title })}
+                {restoredText(item)}
               </p>
               <Link href={`~${openHref(item.name)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
                 {t("dashboard:deleted_projects_open", { name: item.name })}
