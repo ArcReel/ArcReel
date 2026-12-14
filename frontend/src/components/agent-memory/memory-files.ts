@@ -6,7 +6,6 @@ const LEGACY_INDEX_FILENAME = "MEMORY.md";
 const WIKI_LOG_FILENAME = "log.md";
 export const INDEX_LINE_LIMIT = 200;
 
-export const MEMORY_FILE_PARAM = "file";
 export const NEW_MEMORY_FILE = "new";
 
 const FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._() -]*\.md$/;

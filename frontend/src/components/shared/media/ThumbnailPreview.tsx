@@ -213,11 +213,6 @@ export function ThumbnailPreviewGroup({
   );
 }
 
-export function useThumbnailPreviewFullscreen(): ((item: ThumbnailPreviewItem) => void) | null {
-  const ctx = useContext(ThumbnailPreviewContext);
-  return ctx?.openFullscreen ?? null;
-}
-
 export interface ThumbnailPreviewButtonProps {
   item: ThumbnailPreviewItem;
   children: ReactNode;

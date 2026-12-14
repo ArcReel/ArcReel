@@ -18,7 +18,7 @@ import type { AssetSheetStatusRow, AssetSheetType, Character, Product } from "@/
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { ASSET_SHEET_TYPE_ICON } from "@/components/assets/asset-type-icons";
 import { rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
-import { AssetMenu } from "./AssetBrowseCard";
+import { AssetMenu } from "./AssetMenu";
 import { type SheetSelection, KeepSheet, sheetReason, useSheetGeneration } from "./sheet-generation";
 import { AssetAliasesField } from "./AssetAliasesField";
 import { AssetImageDialog } from "./AssetImageDialog";

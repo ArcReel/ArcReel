@@ -2,7 +2,6 @@ import type { StoreApi } from "zustand";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
 import i18n from "@/i18n";
-import { isDemoProject } from "@/onboarding/demo-project";
 import type { ProjectData } from "@/types";
 import { errMsg } from "@/utils/async";
 import { useAppStore } from "../app-store";
@@ -126,7 +125,7 @@ export function createEpisodeScriptLoader(deps: {
     options: LoadEpisodeScriptOptions = {},
   ): Promise<RefreshProjectResult> => {
     const scriptFile = normalizeScriptFile(rawScriptFile);
-    if (!projectName || !scriptFile || isDemoProject(projectName)) return "cancelled";
+    if (!projectName || !scriptFile) return "cancelled";
 
     const current = get();
     const active = current.activeEpisodeScript;
@@ -331,9 +330,6 @@ export function createEpisodeScriptLoader(deps: {
   };
 
   const clearActiveEpisodeScript = () => {
-    const active = get().activeEpisodeScript;
-    if (active.projectName && isDemoProject(active.projectName)) return;
-    if (isDemoProject(get().currentProjectName)) return;
     rotateScriptScope();
     set((s) => ({
       currentScripts: {},

@@ -105,7 +105,7 @@ export const agentApi = {
     options: { signal?: AbortSignal } = {}
   ): Promise<string> {
     const url = `${agentMemoryBase(scope)}/files/${encodeURIComponent(filename)}`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth(url, { signal: options.signal }));
+    const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
     await throwIfNotOk(response, i18n.t("errors:memory_file_load_failed"));
     return response.text();
   },
@@ -118,7 +118,7 @@ export const agentApi = {
     const url = `${agentMemoryBase(scope)}/files/${encodeURIComponent(filename)}`;
     const response = await fetch(
       `${API_BASE}${url}`,
-      withAuth(url, {
+      withAuth({
         method: "PUT",
         headers: { "Content-Type": "text/plain" },
         body: content,

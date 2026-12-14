@@ -41,8 +41,8 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 
 1. **改动总结**：按片段编号说明改了什么、为什么改（含所选视频版本），列出剩余 blocking 与 warning 级 `issues` 及未能满足的要求。
 2. **「跳到这里看」链接**：每条问题附一条 `/app/` 开头、不带域名的 Markdown 链接（项目名按路径段 URL 编码）：
-   - 落在时间线片段上：`/app/projects/{项目名}/episodes/{集 ID}?view=edit&tl={剪辑时间线ID}&t={秒}`（`t = 片段 start + 问题时间点 − 片段入点`）。
-   - 落在未进时间线的镜头上：`/app/projects/{项目名}/episodes/{集 ID}?unit={单元ID}&t={秒}`（`t` 为该镜头视频自身时间）。
+   - 落在时间线片段上：`/app/studio/{项目名}/episodes/{集 ID}/edit?tl={剪辑时间线ID}&t={秒}`（`t = 片段 start + 问题时间点 − 片段入点`）。
+   - 落在未进时间线的镜头上：`/app/studio/{项目名}/episodes/{集 ID}/shots?shot={镜头ID}&preview=video&t={秒}`（`t` 为该镜头视频自身时间）。
 3. **勾选清单**：存在待决定事项时一次问完（内嵌宿主用 `AskUserQuestion` 多选 `multiSelect: true`，每类一题）：
    - **重新生成**：先用 `mcp__arcreel__preview_video_generation` 预检（`target` 取 `selected` 列出候选镜头，`force: true`）。每项写明镜头、问题与时间点、是否改提示词、预计费用与档位变化，并附「全部重新生成」及合计费用。若其他剪法也引用这些镜头，说明换版后可能出现的剪辑缺口。`blocked` 镜头不进选项而在总结中说明缺口。
    - **改写画外音**：每项写明原文 → 改后文字与预计缩短秒数。

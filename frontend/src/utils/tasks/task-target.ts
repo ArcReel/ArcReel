@@ -1,11 +1,5 @@
 import type { TFunction } from "i18next";
-import {
-  WORKSPACE_ROUTE_CHARACTERS,
-  WORKSPACE_ROUTE_PRODUCTS,
-  WORKSPACE_ROUTE_PROPS,
-  WORKSPACE_ROUTE_SCENES,
-} from "@/app-routes";
-import type { FocusTarget, ItemLocation, ProjectData, TaskItem, WorkspaceFocusTargetInput } from "@/types";
+import type { FocusTarget, ItemLocation, ProjectData, TaskItem } from "@/types";
 import {
   episodeDisplayName,
   episodeItemLabel,
@@ -15,20 +9,6 @@ import {
   type ProjectScripts,
 } from "@/utils/episode-display";
 
-
-const ASSET_ROUTES: Record<"character" | "scene" | "prop" | "product", string> = {
-  character: `/${WORKSPACE_ROUTE_CHARACTERS}`,
-  scene: `/${WORKSPACE_ROUTE_SCENES}`,
-  prop: `/${WORKSPACE_ROUTE_PROPS}`,
-  product: `/${WORKSPACE_ROUTE_PRODUCTS}`,
-};
-
-export function assetNotificationTarget(
-  assetType: keyof typeof ASSET_ROUTES,
-  name: string,
-): WorkspaceFocusTargetInput & { route: string } {
-  return { type: assetType, id: name, route: ASSET_ROUTES[assetType], highlight_style: "flash" };
-}
 
 const FAILURE_TEXT_KEYS: Partial<
   Record<TaskItem["task_type"], { key: string; idParam: "id" | "unitId" | "episode" }>

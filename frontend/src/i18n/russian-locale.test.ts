@@ -1,7 +1,5 @@
 import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
-import dashboard from "./ru/dashboard";
-import onboarding from "./ru/onboarding";
 import workflow from "./ru/workflow";
 
 type Messages = Record<string, unknown>;
@@ -66,20 +64,14 @@ describe("Russian locale", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("uses the visible model test button label in the provider tour", () => {
-    expect(onboarding.settings_providers_body).toContain(`«${dashboard.pm_test_row_button}»`);
-  });
-
-  it("selects Russian plural forms and interpolates asset counts", async () => {
+  it("selects Russian plural forms and interpolates video unit counts", async () => {
     const instance = createInstance();
-    await instance.init({ lng: "ru", resources: { ru: { workflow, dashboard } }, defaultNS: "workflow" });
+    await instance.init({ lng: "ru", resources: { ru: { workflow } }, defaultNS: "workflow" });
 
     for (const [count, category] of [[1, "one"], [2, "few"], [5, "many"], [21, "one"], [1.5, "other"]] as const) {
-      const key = `status_assets_missing_${category}` as const;
-      expect(instance.t("status_assets_missing", { count }))
+      const key = `tier_units_${category}` as const;
+      expect(instance.t("tier_units", { count }))
         .toBe(workflow[key].replace("{{count}}", String(count)));
     }
-    expect(instance.t("reference_batch_enqueue_interrupted_intro", { ns: "dashboard", count: 21 }))
-      .toContain("21 видеофрагмент");
   });
 });

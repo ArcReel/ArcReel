@@ -1,6 +1,5 @@
 import type { ChangeSource, FocusTarget } from "./focus";
 import type { ItemLocationStatus } from "../project";
-import type { PresentationResourceType } from "../generation/presentation";
 import type { SessionAttention, SessionStatus } from "../agent/assistant";
 
 export type ProjectEventSource = "webui" | "worker" | "filesystem";
@@ -82,35 +81,6 @@ export interface AssistantSessionActivityPayload {
   attention: SessionAttention | null;
   /** 引擎自行开始了新一轮（例如任务完成唤醒），当前打开的会话需要重新接上流。 */
   resumed: boolean;
-}
-
-export interface WorkspaceFocusTarget {
-  request_id: string;
-  type: "character" | "scene" | "prop" | "product" | "segment" | "grid" | "reference_unit";
-  id: string;
-  route: string;
-  highlight: true;
-  highlight_style: "flash";
-  expires_at: number;
-  project?: string;
-}
-
-export interface WorkspaceFocusTargetInput {
-  request_id?: string;
-  type: WorkspaceFocusTarget["type"];
-  id: string;
-  route?: string;
-  highlight?: boolean;
-  highlight_style?: WorkspaceFocusTarget["highlight_style"];
-  expires_at?: number;
-  project?: string;
-}
-
-export interface PlaybackStartRequest {
-  request_id: string;
-  resource_type: PresentationResourceType;
-  resource_id: string;
-  seconds: number | null;
 }
 
 export interface WorkspaceNotification {

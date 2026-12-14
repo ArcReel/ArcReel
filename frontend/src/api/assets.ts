@@ -22,14 +22,7 @@ import type {
   AssetListPage,
   AssetUpdatePayload,
 } from "@/types/assets/asset";
-import type {
-  AssetRegenerationImpact,
-  AssetSheetBatchPreview,
-  AssetSheetBatchScope,
-  AssetSheetBatchSubmitted,
-  AssetSheetStatusRow,
-  AssetSheetType,
-} from "@/types/assets/asset-sheet";
+import type { AssetRegenerationImpact, AssetSheetStatusRow, AssetSheetType } from "@/types/assets/asset-sheet";
 import i18n from "@/i18n";
 import {
   API_BASE,
@@ -207,32 +200,6 @@ export const assetsApi = {
     const query = options?.include ? `?include=${encodeURIComponent(options.include)}` : "";
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/asset-sheets/status${query}`, {
       signal: options?.signal,
-    });
-  },
-
-  async previewAssetSheetBatch(
-    projectName: string,
-    scope: AssetSheetBatchScope,
-    options?: { signal?: AbortSignal }
-  ): Promise<AssetSheetBatchPreview> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/asset-sheets/batch/preview`, {
-      method: "POST",
-      body: JSON.stringify(scope),
-      signal: options?.signal,
-    });
-  },
-
-  /**
-   * 提交一批，立即返回成员任务；整批终态由调用方按任务跟踪。
-   * @enqueue
-   */
-  async submitAssetSheetBatch(
-    projectName: string,
-    scope: AssetSheetBatchScope
-  ): Promise<AssetSheetBatchSubmitted> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/asset-sheets/batch`, {
-      method: "POST",
-      body: JSON.stringify(scope),
     });
   },
 
@@ -533,10 +500,6 @@ export const assetsApi = {
     return apiTransport.request<AssetListPage>(`/assets?${usp.toString()}`, options);
   },
 
-  async getAsset(id: string) {
-    return apiTransport.request<{ asset: Asset }>(`/assets/${encodeURIComponent(id)}`);
-  },
-
   async findAssetByName(type: AssetType, name: string, signal: AbortSignal) {
     const query = new URLSearchParams({ type, name });
     return apiTransport.request<{ asset: AssetIdentity | null }>(`/assets/by-name?${query}`, { signal });
@@ -551,7 +514,7 @@ export const assetsApi = {
     if (payload.image) form.append("image", payload.image);
     const endpoint = "/assets";
     const url = `${API_BASE}${endpoint}`;
-    const response = await fetch(url, withAuth(endpoint, { method: "POST", body: form }));
+    const response = await fetch(url, withAuth({ method: "POST", body: form }));
     if (!response.ok) {
       handleUnauthorized(response);
       const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {
@@ -574,7 +537,7 @@ export const assetsApi = {
     form.append("image", image);
     const endpoint = `/assets/${encodeURIComponent(id)}/image`;
     const url = `${API_BASE}${endpoint}`;
-    const response = await fetch(url, withAuth(endpoint, { method: "POST", body: form }));
+    const response = await fetch(url, withAuth({ method: "POST", body: form }));
     if (!response.ok) {
       handleUnauthorized(response);
       const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {

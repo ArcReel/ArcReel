@@ -1,9 +1,6 @@
-
 import { useEffect } from "react";
-import { Route, Switch, Redirect, useLocation, useParams } from "wouter";
-import { StudioLayout } from "@/components/layout";
-import { StudioCanvasRouter } from "@/components/canvas/StudioCanvasRouter";
-import { ProjectsPage } from "@/components/pages/ProjectsPage";
+import { Route, Switch, Redirect } from "wouter";
+import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { ToastOverlay } from "@/components/layout/ToastOverlay";
@@ -11,11 +8,9 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/shared/page-shell/return-to";
-import { DEMO_PROJECT_NAME, isDemoProject } from "@/onboarding/demo-project";
-import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import { useOnboardingStore } from "@/stores/onboarding-store";
+import { useStudioGlassScope } from "@/studio-glass";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
   ROUTE_APP,
@@ -23,22 +18,9 @@ import {
   ROUTE_APP_PROJECTS,
   ROUTE_APP_SETTINGS,
   ROUTE_APP_STUDIO,
-  ROUTE_APP_STUDIO_GLASS,
-  WORKSPACE_ROUTE_FILES,
-  WORKSPACE_ROUTE_SETTINGS,
-  projectSettingsPath,
-  projectWorkspacePath,
 } from "@/app-routes";
 
 const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfigPage"), "SystemConfigPage");
-const ProjectSettingsPage = lazyNamed(
-  () => import("@/components/pages/ProjectSettingsPage"),
-  "ProjectSettingsPage",
-);
-const StudioGlassPreviewPage = lazyNamed(
-  () => import("@/components/pages/StudioGlassPreviewPage"),
-  "StudioGlassPreviewPage",
-);
 const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
 const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
@@ -48,15 +30,6 @@ function ReturnToTracker() {
   useTrackReturnTo();
   return null;
 }
-
-function OnboardingChunkPreloader() {
-  const active = useOnboardingStore((s) => s.active);
-  useEffect(() => {
-    if (active) SystemConfigPage.preload();
-  }, [active]);
-  return null;
-}
-
 
 function ConfigStatusLoader() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -85,7 +58,6 @@ function ConfigStatusLoader() {
   return null;
 }
 
-
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
 
@@ -94,52 +66,24 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    // 用 `~` 前缀跳到顶层 /login：AuthGuard 可能渲染在 nest 嵌套路由内
-    // （/app/projects/:projectName），此时相对路径会被拼到嵌套 base 之后，
-    // 必须用绝对路径才能落到真正的 /login。
-    // 带上完整原始 URL（取 window.location，nest 内 useLocation 只是相对路径），
-    // 登录成功后据此回跳。
     const from = window.location.pathname + window.location.search + window.location.hash;
-    return <Redirect to={`~/login?from=${encodeURIComponent(from)}`} />;
+    return <Redirect to={`/login?from=${encodeURIComponent(from)}`} replace />;
   }
 
   return <>{children}</>;
 }
 
-
-function LegacyProjectFilesRedirect() {
-  const { projectName = "" } = useParams<{ projectName: string }>();
-  const to = isDemoProject(projectName) ? projectWorkspacePath(projectName) : projectSettingsPath(projectName, "files");
-  return <Redirect to={to} replace />;
+function LegacyProjectRedirect() {
+  const { href, origin } = window.location;
+  return <Redirect to={parseAppLink(href, origin) ?? ROUTE_APP_STUDIO} replace />;
 }
-
-function parseWorkspaceEpisode(location: string): number | null {
-  const match = /^\/episodes\/(\d+)(?:\/|$)/.exec(location);
-  if (!match) return null;
-  const num = Number(match[1]);
-  return Number.isInteger(num) && num > 0 ? num : null;
-}
-
-function StudioWorkspace() {
-  const params = useParams<{ projectName: string }>();
-  const projectName = params.projectName ?? null;
-  const [location] = useLocation();
-  useWorkspaceProjection(projectName, parseWorkspaceEpisode(location), location === "/");
-
-  return (
-    <StudioLayout>
-      <StudioCanvasRouter />
-    </StudioLayout>
-  );
-}
-
 
 export function AppRoutes() {
+  useStudioGlassScope();
   return (
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
-      <OnboardingChunkPreloader />
       <LazyBoundary variant="none">
         <OnboardingTour />
       </LazyBoundary>
@@ -148,18 +92,12 @@ export function AppRoutes() {
           <Route path="/login" component={LoginPage} />
 
           <Route path="/">
-            <Redirect to="/app/projects" />
+            <Redirect to={ROUTE_APP_STUDIO} replace />
           </Route>
-
           <Route path={ROUTE_APP}>
-            <Redirect to={ROUTE_APP_PROJECTS} />
+            <Redirect to={ROUTE_APP_STUDIO} replace />
           </Route>
-
-          <Route path={ROUTE_APP_PROJECTS}>
-            <AuthGuard>
-              <ProjectsPage />
-            </AuthGuard>
-          </Route>
+          <Route path={`${ROUTE_APP_PROJECTS}/*?`} component={LegacyProjectRedirect} />
 
           <Route path={ROUTE_APP_SETTINGS}>
             <AuthGuard>
@@ -173,13 +111,6 @@ export function AppRoutes() {
             </AuthGuard>
           </Route>
 
-          <Route path={ROUTE_APP_STUDIO_GLASS}>
-            <AuthGuard>
-              <StudioGlassPreviewPage />
-            </AuthGuard>
-          </Route>
-
-          {/* 新工作台（Studio Glass）：与旧工作台并存，H2（#4517）切换为默认入口。 */}
           <Route path={ROUTE_APP_STUDIO}>
             <AuthGuard>
               <StudioLobby />
@@ -189,29 +120,6 @@ export function AppRoutes() {
           <Route path={`${ROUTE_APP_STUDIO}/:projectName/*?`}>
             <AuthGuard>
               <StudioWorkbench />
-            </AuthGuard>
-          </Route>
-
-          {/* 演示项目没有可用的项目级设置（后端不存在该项目）——地址栏直达、书签或外部链接
-              都可能绕开 GlobalHeader 里已做的重定向，这里在路由层再挡一次，指向全局设置。
-              必须排在下面通用的项目设置路由之前，wouter 按声明顺序匹配。 */}
-          <Route path={`${ROUTE_APP_PROJECTS}/${DEMO_PROJECT_NAME}/${WORKSPACE_ROUTE_SETTINGS}`}>
-            <Redirect to={ROUTE_APP_SETTINGS} />
-          </Route>
-
-          <Route path={`${ROUTE_APP_PROJECTS}/:projectName/${WORKSPACE_ROUTE_FILES}`}>
-            <LegacyProjectFilesRedirect />
-          </Route>
-
-          <Route path={`${ROUTE_APP_PROJECTS}/:projectName/${WORKSPACE_ROUTE_SETTINGS}`}>
-            <AuthGuard>
-              <ProjectSettingsPage />
-            </AuthGuard>
-          </Route>
-
-          <Route path={`${ROUTE_APP_PROJECTS}/:projectName`} nest>
-            <AuthGuard>
-              <StudioWorkspace />
             </AuthGuard>
           </Route>
 

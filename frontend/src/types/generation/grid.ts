@@ -1,4 +1,3 @@
-
 export interface ReferenceImage {
   path: string;
   name: string;
@@ -13,12 +12,6 @@ export interface FrameCell {
   prev_scene_id: string | null;
   next_scene_id: string | null;
   image_path: string | null;
-}
-
-export interface GridCapability {
-  reference_inputs?: Array<{ scene_ids: string[]; count: number; limit: number | null; message?: string | null }>;
-  large_grid_allowed: boolean;
-  max_cell_count: number;
 }
 
 export interface GridGeneration {

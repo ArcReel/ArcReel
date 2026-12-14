@@ -1,7 +1,6 @@
 import type { StoreApi } from "zustand";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
-import { isDemoProject } from "@/onboarding/demo-project";
 import type { ArtifactCount, EpisodeScript, ProjectData, WorkspaceResponse } from "@/types";
 import { hasEpisodeDraft } from "@/utils/episode-display";
 import { useAppStore } from "../app-store";
@@ -201,7 +200,7 @@ export function createWorkspaceRefreshCoordinator(deps: {
     episode: number,
     options?: { onError?: (err: unknown) => void },
   ): Promise<RefreshProjectResult> => {
-    if (!projectName || isDemoProject(projectName)) return "cancelled";
+    if (!projectName) return "cancelled";
     const previewSignal = rotatePreviewScope();
     const signal = AbortSignal.any([projectScope.signal, previewSignal]);
     try {
@@ -231,7 +230,7 @@ export function createWorkspaceRefreshCoordinator(deps: {
     projectName: string,
     options?: { onError?: (err: unknown) => void },
   ): Promise<RefreshProjectResult> => {
-    if (!projectName || isDemoProject(projectName)) return "cancelled";
+    if (!projectName) return "cancelled";
     const previewSignal = rotatePreviewScope();
     const signal = AbortSignal.any([projectScope.signal, previewSignal]);
     try {
@@ -262,7 +261,6 @@ export function createWorkspaceRefreshCoordinator(deps: {
 
   const refreshProject = (name: string, options?: RefreshProjectOptions): Promise<RefreshProjectResult> => {
     if (!name) return Promise.resolve("cancelled");
-    if (isDemoProject(name)) return Promise.resolve("success");
     const invalidateKeys = options?.invalidateKeys ?? [];
     return new Promise<WorkspaceRefreshResult>((resolve) => {
       if (refreshRunning) {

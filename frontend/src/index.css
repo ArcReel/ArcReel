@@ -15,31 +15,6 @@
 
 :root {
     --radius: 0.625rem;
-    color-scheme: light;
-
-    --background: oklch(0.985 0.003 265);
-    --foreground: oklch(0.21 0.012 265);
-    --subtle-foreground: oklch(0.40 0.012 265);
-    --card: oklch(1 0 0);
-    --card-foreground: var(--foreground);
-    --popover: oklch(1 0 0);
-    --popover-foreground: var(--foreground);
-    --primary: oklch(0.50 0.15 295);
-    --primary-foreground: oklch(0.99 0 0);
-    --secondary: oklch(0.945 0.006 265);
-    --secondary-foreground: var(--foreground);
-    --muted: oklch(0.945 0.006 265);
-    --muted-foreground: oklch(0.52 0.012 265);
-    --accent: oklch(0.94 0.008 265);
-    --accent-foreground: var(--foreground);
-    --destructive: oklch(0.55 0.20 25);
-    --border: oklch(0.88 0.006 265);
-    --input: oklch(0.62 0.008 265);
-    --ring: oklch(0.50 0.15 295);
-
-    --good: oklch(0.50 0.12 155);
-    --warn: oklch(0.55 0.13 65);
-
     --chart-1: var(--primary);
     --chart-2: var(--good);
     --chart-3: var(--warn);
@@ -56,29 +31,14 @@
     --asset-scene: oklch(0.50 0.11 165);
     --asset-prop: oklch(0.53 0.12 85);
 
-    --sidebar: oklch(0.965 0.005 265);
-    --sidebar-foreground: var(--foreground);
-    --sidebar-primary: var(--primary);
-    --sidebar-primary-foreground: var(--primary-foreground);
-    --sidebar-accent: var(--accent);
-    --sidebar-accent-foreground: var(--accent-foreground);
-    --sidebar-border: var(--border);
-    --sidebar-ring: var(--ring);
-
     --scrim: oklch(0.25 0.02 265 / 0.45);
 
     --episode-lightness: 0.52;
     --shadow-ink: oklch(0.35 0.03 265 / 0.4);
-    --glow-primary: oklch(0.80 0.06 295 / 0.25);
-    --glow-secondary: oklch(0.85 0.04 260 / 0.2);
-    --scrollbar-thumb: oklch(0.70 0.010 265 / 0.6);
-    --scrollbar-thumb-hover: oklch(0.58 0.010 265 / 0.75);
-    --focus-flash-edge: color-mix(in oklab, var(--primary) 70%, transparent);
 
     --z-sticky: 10;
     --z-overlay: 50;
     --z-toast: 60;
-    --z-onboarding: 10000;
 
     --duration-fast: 150ms;
     --duration-base: 200ms;
@@ -86,31 +46,6 @@
 }
 
 .dark {
-    color-scheme: dark;
-
-    --background: oklch(0.168 0.009 265);
-    --foreground: oklch(0.975 0.004 265);
-    --subtle-foreground: oklch(0.820 0.008 265);
-    --card: oklch(0.182 0.011 270);
-    --card-foreground: var(--foreground);
-    --popover: oklch(0.205 0.011 265);
-    --popover-foreground: var(--foreground);
-    --primary: oklch(0.76 0.09 295);
-    --primary-foreground: oklch(0.14 0 0);
-    --secondary: oklch(0.250 0.012 265);
-    --secondary-foreground: var(--foreground);
-    --muted: oklch(0.250 0.012 265);
-    --muted-foreground: oklch(0.640 0.010 265);
-    --accent: oklch(0.26 0.012 265 / 0.5);
-    --accent-foreground: var(--foreground);
-    --destructive: oklch(0.70 0.18 25);
-    --border: oklch(0.40 0.012 265 / 0.35);
-    --input: oklch(0.55 0.014 265);
-    --ring: oklch(0.76 0.09 295);
-
-    --good: oklch(0.78 0.10 155);
-    --warn: oklch(0.80 0.12 70);
-
     --chart-1: var(--primary);
     --chart-2: var(--good);
     --chart-3: var(--warn);
@@ -127,24 +62,10 @@
     --asset-scene: oklch(0.85 0.14 165);
     --asset-prop: oklch(0.88 0.15 92);
 
-    --sidebar: oklch(0.148 0.009 260);
-    --sidebar-foreground: var(--foreground);
-    --sidebar-primary: var(--primary);
-    --sidebar-primary-foreground: var(--primary-foreground);
-    --sidebar-accent: var(--accent);
-    --sidebar-accent-foreground: var(--accent-foreground);
-    --sidebar-border: var(--border);
-    --sidebar-ring: var(--ring);
-
     --scrim: oklch(0.10 0.012 265 / 0.78);
 
     --episode-lightness: 0.72;
     --shadow-ink: oklch(0 0 0);
-    --glow-primary: oklch(0.32 0.05 295 / 0.28);
-    --glow-secondary: oklch(0.26 0.04 260 / 0.25);
-    --scrollbar-thumb: oklch(0.50 0.012 265 / 0.55);
-    --scrollbar-thumb-hover: oklch(0.62 0.012 265 / 0.75);
-    --focus-flash-edge: oklch(0.88 0.05 295 / 0.78);
 }
 
 
@@ -230,7 +151,6 @@
     --z-index-sticky: var(--z-sticky);
     --z-index-overlay: var(--z-overlay);
     --z-index-toast: var(--z-toast);
-    --z-index-onboarding: var(--z-onboarding);
 
     --transition-duration-fast: var(--duration-fast);
     --transition-duration-base: var(--duration-base);
@@ -249,11 +169,6 @@
 
 
 body {
-    background:
-        radial-gradient(1000px 500px at 8% -10%, var(--glow-primary), transparent 55%),
-        radial-gradient(900px 500px at 98% 110%, var(--glow-secondary), transparent 55%),
-        linear-gradient(180deg, var(--card), var(--sidebar));
-    background-attachment: fixed;
     color: var(--foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -295,81 +210,11 @@ body {
     font-family: var(--font-display);
 }
 
-@keyframes workspace-focus-flash {
-    0%, 32%, 66%, 100% {
-        box-shadow: 0 0 0 0 transparent;
-        background-color: transparent;
-    }
-    12% {
-        box-shadow:
-            0 0 0 1px var(--focus-flash-edge),
-            0 0 0 10px color-mix(in oklab, var(--primary) 12%, transparent),
-            0 18px 36px color-mix(in oklab, var(--shadow-ink) 38%, transparent);
-        background-color: color-mix(in oklab, var(--primary) 8%, transparent);
-    }
-    46% {
-        box-shadow:
-            0 0 0 1px color-mix(in oklab, var(--warn) 68%, transparent),
-            0 0 0 9px color-mix(in oklab, var(--warn) 12%, transparent),
-            0 16px 34px color-mix(in oklab, var(--shadow-ink) 34%, transparent);
-        background-color: color-mix(in oklab, var(--warn) 8%, transparent);
-    }
-    82% {
-        box-shadow:
-            0 0 0 1px color-mix(in oklab, var(--good) 72%, transparent),
-            0 0 0 8px color-mix(in oklab, var(--good) 12%, transparent),
-            0 14px 28px color-mix(in oklab, var(--shadow-ink) 28%, transparent);
-        background-color: color-mix(in oklab, var(--good) 8%, transparent);
-    }
-}
-
-.workspace-focus-flash {
-    animation: workspace-focus-flash 2.4s ease-in-out forwards;
-    will-change: box-shadow, background-color;
-}
-
-/* 滚动条：唯一一套样式，静止时可见，可见宽度 6px。
-   Chromium（含 Electron）与 Safari 用 ::-webkit-scrollbar 自绘，不随系统「滚动时显示」设置隐藏；
-   Chromium 121 起元素一旦设置 scrollbar-width / scrollbar-color 就改用标准属性、忽略这里的伪元素，
-   所以标准属性只给不支持伪元素的浏览器（Firefox）。 */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 10px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
-    border: 2px solid transparent;
-    background-clip: padding-box;
-}
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner { background: transparent; }
-
-@supports not selector(::-webkit-scrollbar) {
-    * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--scrollbar-thumb) transparent;
-    }
-}
-
 @utility focus-ring {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
 }
 
 /* 剪辑视图 BGM 片段：两端按实际淡入淡出画成渐变，--fade-in / --fade-out 是渐变平台的起止位置（百分比）。 */
-@utility bgm-fade {
-    background: linear-gradient(
-        90deg,
-        color-mix(in oklab, var(--color-bgm) 25%, transparent),
-        color-mix(in oklab, var(--color-bgm) 85%, transparent) var(--fade-in, 0%),
-        color-mix(in oklab, var(--color-bgm) 85%, transparent) var(--fade-out, 100%),
-        color-mix(in oklab, var(--color-bgm) 25%, transparent)
-    );
-}
-
-/* 剪辑视图播放器上的字幕：近似成片字幕（思源黑体粗体、黑色描边与投影）。字号按画面短边，由调用处经 --subtitle-size 写入。 */
 @utility burned-subtitle {
     font-family: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
     font-size: var(--subtitle-size);

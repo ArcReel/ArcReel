@@ -1,4 +1,3 @@
-
 export type TimelineNarration = "with_narration" | "without_narration";
 
 export type EditTimelineAuthorKind = "creator" | "arcreel_agent" | "external_agent";
@@ -152,13 +151,6 @@ export interface EditTimelineResult extends Omit<EditTimelineReadout, "latest_re
   base_revision: number;
   message: string;
   deleted_clip_ids: string[];
-}
-
-export interface EpisodeEditOverview {
-  episode: number;
-  timeline_count: number;
-  latest: (EditTimelineRef & { updated_at: string; issue_count: number }) | null;
-  stale_final_cuts: EditTimelineRef[];
 }
 
 export const EDIT_TRANSITIONS = ["dissolve", "fade_black", "fade_white"] as const;

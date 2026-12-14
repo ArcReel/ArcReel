@@ -176,8 +176,7 @@ describe("API", () => {
         mockResponse({ ok: false, status: 409, jsonData: { detail: admission } }),
       ));
 
-      const error: SpeechAdmissionError = await API.generateVideo("demo", "E1U2", "vid", "episode_1.json").catch((e) => e);
-
+      const error: SpeechAdmissionError = await API.submitGeneration("demo", { action: "video", episode_id: 1, scope: "single", unit_ids: ["E1U2"] }).catch((e) => e);
       expect(error).toBeInstanceOf(SpeechAdmissionError);
       expect(error.admission).toEqual(admission);
       expect(error.message).toContain("视频单元 2 在 utterances.0.text, utterances.1.text 同时包含角色台词和旁白");
@@ -222,11 +221,11 @@ describe("API", () => {
           .mockResolvedValueOnce(mockResponse({ ok: false, status: 400, jsonData: { detail: projection } })),
       );
 
-      const editErr: ScriptEditCommandError = await API.updateScene("demo", 1, "E1S01", "episode_1.json", { note: "keep" }).catch((e) => e);
+      const editErr: ScriptEditCommandError = await API.editScriptBatch("demo", { episode: 1, expected_revision: 1, operations: [] }).catch((e) => e);
       expect(editErr).toBeInstanceOf(ScriptEditCommandError);
       expect(editErr.result).toEqual(editResult);
 
-      const projCall = API.precheckReferenceVideoDuration("demo", 1, "E1U1");
+      const projCall = API.submitGeneration("demo", { action: "video", episode_id: 1, scope: "single", unit_ids: ["E1U1"] });
       await expect(projCall).rejects.toBeInstanceOf(ReferenceProjectionError);
       await expect(projCall).rejects.toMatchObject({ message: "请减少参考图", projection });
     });
@@ -324,32 +323,24 @@ describe("API", () => {
       const requestSpy = vi.spyOn(apiTransport, "request").mockResolvedValue({ task: { task_id: "t1", status: "failed" } } as never);
       const { signal } = new AbortController();
 
-      await API.generateVideo("demo", "seg-1", "vid", "episode_1.json");
-      await API.generateVideo("demo", "seg-1", "vid", "episode_1.json", 8);
       await API.getWorkspace("a b", { episodes: [3, 1, 3], signal });
       await API.getWorkspace("a b", { includeEpisodes: false });
       await API.previewProjectAssetDeletion("demo", "character", "Hero");
       await API.renameProjectAsset("demo", "product", "Phone", "Tablet", { dryRun: true });
       await API.editImage("a b", { resourceType: "character", resourceId: "Hero", instruction: "red hair" });
       await API.editImage("a b", { resourceType: "storyboard", resourceId: "E1S01", instruction: "clean", scriptFile: "episode_1.json" });
-      await API.saveScriptReviewContent("a b", 2, { segments: [] }, "fp 1");
-      await API.confirmScriptReview("a b", 3);
       await API.refreshMarketSources({ staleOnly: true, signal });
       await API.listTasks({ projectName: "demo", status: "running", taskType: "video", source: "webui", page: 2, pageSize: 10 }, { signal });
       const unwrapped = await API.getTask("task id", { signal });
 
       expect(unwrapped).toMatchObject({ task_id: "t1", status: "failed" });
       expect(requestSpy.mock.calls).toEqual([
-        ["/projects/demo/generate/video/seg-1", { method: "POST", body: JSON.stringify({ prompt: "vid", script_file: "episode_1.json", duration_seconds: 4 }) }],
-        ["/projects/demo/generate/video/seg-1", { method: "POST", body: JSON.stringify({ prompt: "vid", script_file: "episode_1.json", duration_seconds: 8 }) }],
         ["/projects/a%20b/workspace?episodes=1&episodes=3", { signal }],
         ["/projects/a%20b/workspace?include_episodes=false", { signal: undefined }],
         ["/projects/demo/characters/Hero?dry_run=true", { method: "DELETE", signal: undefined }],
         ["/projects/demo/products/Phone/rename", { method: "POST", body: JSON.stringify({ new_name: "Tablet", dry_run: true }), signal: undefined }],
         ["/projects/a%20b/edit/image", { method: "POST", body: JSON.stringify({ resource_type: "character", resource_id: "Hero", instruction: "red hair", script_file: null }) }],
         ["/projects/a%20b/edit/image", { method: "POST", body: JSON.stringify({ resource_type: "storyboard", resource_id: "E1S01", instruction: "clean", script_file: "episode_1.json" }) }],
-        ["/projects/a%20b/episodes/2/script-review/content?base_fingerprint=fp%201", { method: "PUT", body: JSON.stringify({ segments: [] }) }],
-        ["/projects/a%20b/episodes/3/script-review/confirm", { method: "POST", body: JSON.stringify({ overwrite_revision: null }) }],
         ["/market/refresh?stale_only=true", { method: "POST", signal }],
         ["/tasks?project_name=demo&status=running&task_type=video&source=webui&page=2&page_size=10", { signal }],
         ["/tasks/task%20id", { signal }],
@@ -438,51 +429,6 @@ describe("API", () => {
       });
     });
 
-    it("serializes reference-video unit/batch admission and preview payloads, handles 204 delete, and sends no query string on precheck/cost-estimate", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify({ task_id: "t-1", deduped: false }), { status: 202 }))
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ decision: "admitted", task_ids: ["t-1"], units: [], deduped: false }), { status: 200 }),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({ decision: "admitted", units: [], skipped_unit_ids: [], estimated_cost: null, unpriced_count: 0 }),
-            { status: 200 },
-          ),
-        )
-        .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }))
-        .mockResolvedValueOnce(new Response(null, { status: 204 }));
-      vi.stubGlobal("fetch", fetchMock);
-
-      const unitRes = await API.generateReferenceVideoUnit("proj", 1, "E1U1", {
-        confirmed_request_duration_seconds: 12,
-      });
-      const batchRes = await API.generateReferenceVideoBatch("proj", 1, {
-        unit_ids: ["E1U1", "E1U2"],
-        confirmed_request_durations: { E1U1: 8 },
-      });
-      const previewRes = await API.previewReferenceVideoBatch("proj", 1, { unit_ids: ["E1U1"] });
-      await API.precheckReferenceVideoDuration("proj", 1, "E1U1");
-      await API.getCostEstimate("proj");
-      await expect(API.deleteReferenceVideoUnit("proj", 1, "E1U1")).resolves.toBeUndefined();
-
-      expect(unitRes.task_id).toBe("t-1");
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ confirmed_request_duration_seconds: 12 });
-      expect(batchRes.decision).toBe("admitted");
-      expect(fetchMock.mock.calls[1][0]).toContain("/projects/proj/reference-videos/episodes/1/units/generate-batch");
-      expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
-        unit_ids: ["E1U1", "E1U2"],
-        confirmed_request_durations: { E1U1: 8 },
-      });
-      expect(previewRes.unpriced_count).toBe(0);
-      expect(fetchMock.mock.calls[2][0]).toContain("/projects/proj/reference-videos/episodes/1/units/generate-batch/preview");
-      expect(fetchMock.mock.calls[2][1].method).toBe("POST");
-      expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({ unit_ids: ["E1U1"] });
-      expect(fetchMock.mock.calls[3][0]).toMatch(/\/units\/E1U1\/duration-precheck$/);
-      expect(fetchMock.mock.calls[4][0]).toMatch(/\/cost-estimate$/);
-    });
   });
 
   describe("multipart, text, blob, and import/export endpoints", () => {
@@ -531,38 +477,16 @@ describe("API", () => {
       })).rejects.toMatchObject({ status: 409, message: i18n.t("errors:asset_resource_busy") });
     });
 
-    it("uploads shot media and reference unit video via multipart and throws detail on failure", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(mockResponse({ jsonData: { success: true, path: "storyboards/scene_E1S01.png", version: 2, asset_fingerprints: { "storyboards/scene_E1S01.png": 2 } } }))
-        .mockResolvedValueOnce(mockResponse({ jsonData: { success: true, path: "reference_videos/unit-1.mp4", version: 1, asset_fingerprints: {} } }))
-        .mockResolvedValueOnce(mockResponse({ ok: false, statusText: "Bad Request", jsonData: { detail: "不支持的视频格式" } }));
-      vi.stubGlobal("fetch", fetchMock);
-
-      const shot = await API.uploadShotMedia("my project", "scripts/ep 1.json", "E1S01", "storyboard", new File(["img"], "b.png"));
-      expect(shot.version).toBe(2);
-      expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/projects/my%20project/shots/E1S01/upload/storyboard?script_file=scripts%2Fep%201.json");
-      expect((fetchMock.mock.calls[0][1] as RequestInit).body).toBeInstanceOf(FormData);
-
-      const clip = new File(["vid"], "clip.mp4", { type: "video/mp4" });
-      expect((await API.uploadReferenceUnitVideo("demo", 1, "unit-1", clip)).path).toBe("reference_videos/unit-1.mp4");
-      await expect(API.uploadReferenceUnitVideo("demo", 1, "unit-1", clip)).rejects.toThrow("不支持的视频格式");
-    });
-
-    it("reads source text, falls back to statusText on non-JSON error, and fetches market entry icons as blobs", async () => {
+    it("fetches market entry icons as blobs", async () => {
       const blob = new Blob(["png"], { type: "image/png" });
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(mockResponse({ textData: "source content" }))
-        .mockResolvedValueOnce(mockResponse({ ok: false, statusText: "Not Found", jsonError: new Error("invalid json") }))
         .mockResolvedValueOnce(mockResponse({ blobData: blob }))
         .mockResolvedValueOnce(mockResponse({ ok: false, status: 502, jsonData: { detail: "无法取回" } }));
       vi.stubGlobal("fetch", fetchMock);
 
-      await expect(API.getSourceContent("demo", "source.txt")).resolves.toBe("source content");
-      await expect(API.getSourceContent("demo", "missing.txt")).rejects.toThrow("Not Found");
       await expect(API.getMarketEntryIcon(3, "kling-master", "1.0.0+b")).resolves.toBe(blob);
-      expect(fetchMock.mock.calls[2][0]).toBe("/api/v1/market/sources/3/entries/kling-master/icon?v=1.0.0%2Bb");
+      expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/market/sources/3/entries/kling-master/icon?v=1.0.0%2Bb");
       await expect(API.getMarketEntryIcon(3, "kling-master", "1.0.0")).rejects.toThrow("无法取回");
     });
 

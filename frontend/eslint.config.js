@@ -12,31 +12,15 @@ import { plugin as shadcn } from "@shadcn/lint";
 const TEST_FILES = ["src/**/*.test.{ts,tsx}"];
 
 export const ENQUEUE_METHODS = [
-  "authorPrompts",
   "editImage",
   "exportJianyingDraft",
   "exportStoryboards",
-  "generateCharacter",
   "generateCharacterDerivative",
   "generateCharacterVoiceSample",
-  "generateEpisodeNarrationAudio",
-  "generateGrid",
-  "generateNarrationAudio",
-  "generateProjectProduct",
-  "generateProjectProp",
-  "generateProjectScene",
-  "generateReferenceVideoBatch",
-  "generateReferenceVideoUnit",
-  "generateStoryboard",
-  "generateVideo",
   "planEpisodes",
   "writeScript",
-  "planScript",
-  "regenerateGrid",
   "renderFinalCut",
-  "submitAssetSheetBatch",
   "submitGeneration",
-  "submitStoryboardBatch",
 ];
 
 // flat config 对同一文件匹配到的同名规则是「后者整体替换前者的选项」而非合并：若拆成多个

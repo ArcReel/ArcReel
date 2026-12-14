@@ -1,15 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { setApiReadOnly } from "@/api";
-import { buildDemoProjectData, buildDemoScripts, isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
-import { useCostStore } from "@/stores/cost-store";
 import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
+import { ApiRequestError } from "@/api/errors";
 import { errMsg } from "@/utils/async";
 
 /**
- * 工作台的项目与按集投影加载（#4044），新旧工作台共用。
+ * 工作台的项目与按集投影加载（#4044）。
  *
  * - 进入项目：读 `/workspace` 广度投影（不含各集脚本正文）；直接打开某集时并行推测读取该集脚本，
  *   冷开时只请求该集的 `workspace?episodes=N`。
@@ -20,7 +18,8 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
   const { setCurrentProject, setProjectDetailLoading } = useProjectsStore();
   const currentProjectData = useProjectsStore((s) => s.currentProjectName === projectName ? s.currentProjectData : null);
   const retryEpisodeProjection = useProjectsStore((s) => s.currentProjectName === projectName && s.currentProjectData !== null && !s.currentProjectData.status && !s.projectDetailLoading);
-  const { t } = useTranslation("onboarding");
+  const { t } = useTranslation("dashboard");
+  const [missing, setMissing] = useState<string | null>(null);
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
@@ -36,24 +35,17 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
     assistantState.setSessionStatus(null);
     assistantState.setIsDraftSession(false);
 
-    if (isDemoProject(projectName)) {
-      setApiReadOnly(true);
-      setProjectDetailLoading(false);
-      return () => {
-        setApiReadOnly(false);
-        setCurrentProject(null, null);
-      };
-    }
-
     let disposed = false;
-    setApiReadOnly(false);
     setProjectDetailLoading(true);
     setCurrentProject(projectName, null);
     void useProjectsStore
       .getState()
       .refreshProject(projectName, {
-        onError: (err) =>
-          useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error"),
+        onError: (err) => {
+          if (disposed) return;
+          if (err instanceof ApiRequestError && err.status === 404) setMissing(projectName);
+          else useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error");
+        },
       })
       .then(() => {
         if (!disposed) setProjectDetailLoading(false);
@@ -61,13 +53,12 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
 
     return () => {
       disposed = true;
-      useCostStore.getState().clear();
       setCurrentProject(null, null);
     };
   }, [projectName, setCurrentProject, setProjectDetailLoading]);
 
   useEffect(() => {
-    if (!projectName || isDemoProject(projectName)) return;
+    if (!projectName) return;
     const store = useProjectsStore.getState();
     if (routeEpisode === null) {
       if (store.activeEpisodeScript.episode !== null || Object.keys(store.currentScripts).length > 0) {
@@ -109,8 +100,5 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
     });
   }, [projectName, routeEpisode, isOverviewRoute, currentProjectData, retryEpisodeProjection]);
 
-  useEffect(() => {
-    if (!projectName || !isDemoProject(projectName)) return;
-    setCurrentProject(projectName, buildDemoProjectData(t), buildDemoScripts(t));
-  }, [projectName, setCurrentProject, t]);
+  return missing !== null && missing === projectName && !currentProjectData;
 }

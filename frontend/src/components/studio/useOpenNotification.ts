@@ -2,7 +2,6 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { episodesApi } from "@/api/episodes";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
-import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget } from "@/types";
@@ -38,7 +37,7 @@ export function useOpenNotification(location: StudioLocation, openFocus: StudioC
         const file = normalizeScriptFile(episode.script_file);
         if (!file) return gone();
         let script = currentScripts[file];
-        if (!isDemoProject(location.project) && (!script || target.episode_id !== location.episode)) {
+        if (!script || target.episode_id !== location.episode) {
           try {
             const result = await episodesApi.getScript(location.project, file, { speculative: true, signal });
             if (signal.aborted) return;

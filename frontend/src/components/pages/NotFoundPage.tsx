@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
-import { ROUTE_APP_PROJECTS } from "@/app-routes";
+import { ROUTE_APP_STUDIO } from "@/app-routes";
 import { buttonVariants } from "@/components/ui/button";
 
 export function NotFoundPage() {
@@ -14,7 +14,7 @@ export function NotFoundPage() {
         </p>
         <h1 className="text-lg font-medium">{t("not_found_title")}</h1>
         <p className="text-sm text-muted-foreground">{t("not_found_description")}</p>
-        <Link href={`~${ROUTE_APP_PROJECTS}`} replace className={buttonVariants({ variant: "outline", className: "mt-5" })}>
+        <Link href={`~${ROUTE_APP_STUDIO}`} replace className={buttonVariants({ variant: "outline", className: "mt-5" })}>
           {t("not_found_back")}
         </Link>
       </div>

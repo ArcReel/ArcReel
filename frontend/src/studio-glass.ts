@@ -3,8 +3,6 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 /**
  * Studio Glass 作用域与无障碍偏好（本机偏好，不经后端保存）。
  *
- * - 作用域：useStudioGlassScope() 挂载期间给 <html> 加 data-studio-glass，css/studio-glass.css 的全部规则只在其下生效；
- *   卸载时移除，旧工作台不受影响。深浅主题沿用 theme.ts 的 .dark。
  * - 偏好：减少透明度与减弱动态各有「跟随系统 / 始终减少」两档。生效值 = 偏好为 reduce 或系统媒体查询命中，
  *   作用域内写成 data-sg-transparency / data-sg-motion（reduce 或 full），CSS 与 useStudioGlassReduced() 读同一结果。
  */
@@ -107,8 +105,7 @@ export function useStudioGlassReduced(aspect: StudioGlassAspect): boolean {
 }
 
 /**
- * 新工作台的路由根调用一次；路由切换时新旧根短暂重叠也只在最后一个卸载时移除。
- * 用 layout effect 在首帧绘制前挂上作用域，避免先以旧 token 与旧字号闪一帧。
+ * 在应用根挂载一次，统一同步主题偏好与系统设置。
  */
 export function useStudioGlassScope() {
   useLayoutEffect(() => {

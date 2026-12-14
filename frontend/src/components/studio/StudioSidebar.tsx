@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import {
   AlertCircle,
+  CircleUserRound,
   ChevronLeft,
   ChevronRight,
   CircleDot,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
-import { DeleteSessionDialog } from "@/components/copilot/SessionHistory";
+import { DeleteSessionDialog } from "@/components/copilot/DeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -193,7 +194,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
               data-episode={episode.episode}
               type="button"
               aria-current={isCurrent ? "true" : undefined}
-              aria-label={label}
+              aria-label={rail ? label : undefined}
               title={rail ? label : undefined}
               className={rowClass(isCurrent, rail)}
               onClick={() => go(switchEpisode(location, episode.episode))}
@@ -204,10 +205,10 @@ function EpisodeSection({ rail }: { rail: boolean }) {
                   isCurrent ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
                 )}
               >
-                {episode.episode}
+                {rail ? episode.episode : t("studio_episode_number", { episode: episode.episode })}
               </span>
-              {rail ? null : (
-                <span className="min-w-0 flex-1 truncate">{episode.title || t("studio_episode_number", { episode: episode.episode })}</span>
+              {rail || !episode.title ? null : (
+                <span className="min-w-0 flex-1 truncate">{episode.title}</span>
               )}
             </button>
           );
@@ -374,13 +375,13 @@ function AccountRow({ rail }: { rail: boolean }) {
     <button
       type="button"
       data-testid="studio-account"
-      aria-label={`${username} · ${t("studio_global_settings")}`}
+      aria-label={rail ? `${username} · ${t("studio_global_settings")}` : undefined}
       title={rail ? `${username} · ${t("studio_global_settings")}` : undefined}
       className={rowClass(false, rail)}
       onClick={() => navigate(ROUTE_APP_SETTINGS)}
     >
       <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-        {[...username][0]?.toUpperCase()}
+        <CircleUserRound aria-hidden className="size-4" />
       </span>
       {rail ? null : (
         <span className="flex min-w-0 flex-1 flex-col text-left">

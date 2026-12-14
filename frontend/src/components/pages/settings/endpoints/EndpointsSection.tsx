@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useSearch } from "wouter";
 import { FileJson2, Loader2, Lock, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { API, ApiRequestError, ReadOnlyModeError } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
 import { isoTimestampMicros } from "@/utils/date-format";
 import { useAuthStore } from "@/stores/auth-store";
@@ -198,8 +198,7 @@ export function EndpointsSection() {
       }
     } catch (error) {
       if (!sameSession()) return;
-      const rejected = error instanceof ReadOnlyModeError ||
-        (error instanceof ApiRequestError && error.status !== undefined && error.status >= 400 && error.status < 500);
+      const rejected = (error instanceof ApiRequestError && error.status !== undefined && error.status >= 400 && error.status < 500);
       if (rejected && attempt === importSeq.current) {
         pushToast(errMsg(error, t("ce_import_failed")), "error");
         return;

@@ -14,7 +14,6 @@ export {
   AgentFailureError,
   ApiRequestError,
   ConflictError,
-  ReadOnlyModeError,
   ReferenceProjectionError,
   ScriptEditCommandError,
   SpeechAdmissionError,
@@ -36,7 +35,6 @@ export type {
   UsageSummaryQuery,
   VersionInfo,
 } from "./types";
-export { setApiReadOnly } from "./transport";
 export { CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "./assets";
 
 const mergedDomainApi = {

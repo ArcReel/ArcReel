@@ -71,21 +71,6 @@ export function useDerivativeReferencesByCharacter(
   }, [rows]);
 }
 
-export function useSheetStatusByName(
-  rows: AssetSheetStatusRow[],
-  assetType: AssetSheetType,
-): Map<string, AssetSheetStatusRow> {
-  return useMemo(
-    () =>
-      new Map(
-        rows
-          .filter((row) => row.asset_type === assetType && row.derivative === null)
-          .map((row) => [row.name, row]),
-      ),
-    [rows, assetType],
-  );
-}
-
 export function pendingSheetCounts(
   rows: AssetSheetStatusRow[],
   assetType: AssetSheetType,

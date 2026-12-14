@@ -1,3 +1,4 @@
+import { MEMORY_FILE_PARAM } from "@/app-routes";
 import { useCallback, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -17,7 +18,6 @@ import { MemoryCreateForm } from "./MemoryCreateForm";
 import { MemoryFileEditor, type MemoryEditorLayout } from "./MemoryFileEditor";
 import {
   INDEX_LINE_LIMIT,
-  MEMORY_FILE_PARAM,
   NEW_MEMORY_FILE,
   isIndexFilename,
   memoryEntries,

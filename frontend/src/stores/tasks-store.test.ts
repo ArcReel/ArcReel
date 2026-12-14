@@ -2,7 +2,6 @@ import { seedTaskState } from "@/test/task-state";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { API } from "@/api";
-import { useAppStore } from "@/stores/app-store";
 import { createDeferred } from "@/test/deferred";
 import {
   defaultTaskStats,
@@ -194,82 +193,6 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
     expect(listSpy).toHaveBeenCalledWith({ projectName: undefined, pageSize: 200 }, { signal: expect.any(AbortSignal) });
   });
 
-  it("轮询看到参考生视频任务转成功时失效单元缓存，且不重复失效", async () => {
-    useAppStore.setState({ referenceVideoUnitsRevision: 0 });
-    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
-
-    mockFetch([task({ task_id: "rv1", task_type: "reference_video", status: "running" })]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(0);
-
-    vi.restoreAllMocks();
-    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
-    mockFetch([task({ task_id: "rv1", task_type: "reference_video", status: "succeeded" })]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(1);
-
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(1);
-  });
-
-  it("轮询看到参考单元旁白配音任务转成功时失效单元缓存", async () => {
-    useAppStore.setState({ referenceVideoUnitsRevision: 0 });
-    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
-
-    mockFetch([task({ task_id: "tts1", task_type: "tts", media_type: "audio", status: "running" })]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(0);
-
-    vi.restoreAllMocks();
-    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
-    mockFetch([task({ task_id: "tts1", task_type: "tts", media_type: "audio", status: "succeeded" })]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(1);
-  });
-
-  it("整个生命周期落在两次轮询之间的参考生视频任务也算完成", async () => {
-    useAppStore.setState({ referenceVideoUnitsRevision: 0 });
-    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
-
-    mockFetch([task({ task_id: "other", task_type: "storyboard", status: "succeeded" })]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(0);
-
-    vi.restoreAllMocks();
-    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
-    mockFetch([
-      task({ task_id: "other", task_type: "storyboard", status: "succeeded" }),
-      task({ task_id: "rv-fast", task_type: "reference_video", status: "succeeded" }),
-    ]);
-    await useTasksStore.getState().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(1);
-  });
-
-  it("切作用域后的第一轮只建基线，不把新作用域的历史成功任务当作刚完成", async () => {
-    useAppStore.setState({ referenceVideoUnitsRevision: 0 });
-    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
-    mockFetch([]);
-    await useTasksStore.getState().refreshTasks();
-
-    vi.restoreAllMocks();
-    vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
-    useTasksStore.getState().setRefreshScope({ projectName: "other-proj" });
-    mockFetch([task({ task_id: "rv-old", task_type: "reference_video", status: "succeeded" })]);
-    await useTasksStore.getState().refreshTasks();
-
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(0);
-  });
-
-  it("首轮拉取不把历史成功的参考生视频任务当作刚完成", async () => {
-    useAppStore.setState({ referenceVideoUnitsRevision: 0 });
-    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
-    mockFetch([task({ task_id: "rv-old", task_type: "reference_video", status: "succeeded" })]);
-
-    await useTasksStore.getState().refreshTasks();
-
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(0);
-  });
-
   it("在途期间到达的多次调用合并为结束后再跑一轮", async () => {
     const releases: Array<() => void> = [];
     const listSpy = vi.spyOn(API, "listTasks").mockImplementation(
@@ -409,24 +332,6 @@ describe("active snapshot reconciliation", () => {
     expect(state().tracked.get(row.task_id)?.status).toBe("resolved");
     expect(state().rowsById.get(row.task_id)?.status).toBe("succeeded");
     release();
-  });
-
-  it.each(["reference_video", "tts"] as const)("invalidates units when an off-page %s submission succeeds", async (type) => {
-    const initialRevision = useAppStore.getState().referenceVideoUnitsRevision;
-    await state().refreshTasks();
-    const submission = state().beginOptimisticActive("proj", type, row.resource_id, type);
-    submission.settle([row.task_id]);
-    vi.spyOn(API, "lookupTasks").mockResolvedValue({
-      items: [{ ...row, task_type: type, status: "succeeded" }],
-      missing_ids: [],
-    });
-
-    await state().refreshTasks();
-
-    expect(isResourceBusy(type, "proj", row.resource_id)).toBe(false);
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(initialRevision + 1);
-    await state().refreshTasks();
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(initialRevision + 1);
   });
 
   it("accepts a retry within the same millisecond and ignores the older failure in recent history", async () => {
@@ -573,7 +478,6 @@ describe("active snapshot reconciliation", () => {
   });
 
   it("merges the cancelled and skipped rows even when a stale active response follows", async () => {
-    const initialRevision = useAppStore.getState().referenceVideoUnitsRevision;
     const other = { ...row, task_id: "C", status: "queued" as const };
     vi.mocked(API.listTasks).mockResolvedValue(page([other, row]));
     vi.mocked(API.getActiveTasks).mockResolvedValue(active([other, row]));
@@ -589,7 +493,6 @@ describe("active snapshot reconciliation", () => {
     await pending;
     expect(selectRecentTasks(state()).map((t) => t.status)).toEqual(["cancelled", "succeeded"]);
     expect(busy()).toBe(false);
-    expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(initialRevision + 1);
   });
 });
 

@@ -156,12 +156,12 @@ describe("入队类 API 方法标记", () => {
       },
     ];
     const aliasedMessages = linter.verify(
-      'import { generationApi as generation } from "@/api/generation";\nexport const run = () => generation.generateVideo("p", 1, {});\n',
+      'import { generationApi as generation } from "@/api/generation";\nexport const run = () => generation.submitGeneration("p", {});\n',
       config,
       { filename: "src/router.tsx" },
     );
     const namespaceMessages = linter.verify(
-      'import * as gen from "@/api/generation";\nexport const run = () => gen.generationApi.generateVideo("p", 1, {});\n',
+      'import * as gen from "@/api/generation";\nexport const run = () => gen.generationApi.submitGeneration("p", {});\n',
       config,
       { filename: "src/router.tsx" },
     );

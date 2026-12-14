@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { useSearch } from "wouter";
+import { parseSeconds } from "@/utils/app-link";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AlertTriangle, Loader2, Pause, Play, Plus } from "lucide-react";
@@ -187,6 +189,11 @@ function ReadyStage({ view }: { view: EditView }) {
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
   const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl);
   const { setPlayhead } = session;
+  const start = parseSeconds(new URLSearchParams(useSearch()).get("t"));
+  const { seek } = player;
+  useEffect(() => {
+    if (start !== null) seek(start);
+  }, [seek, start]);
   const time = player.t;
   useEffect(() => setPlayhead(time), [setPlayhead, time]);
   useEffect(() => () => setPlayhead(0), [setPlayhead]);

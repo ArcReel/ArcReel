@@ -12,27 +12,19 @@ import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import { AppRoutes } from "@/router";
 
-vi.mock("@/components/layout", () => ({
-  StudioLayout: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="studio-layout">{children}</div>
-  ),
-}));
-
-vi.mock("@/components/canvas/StudioCanvasRouter", () => ({
-  StudioCanvasRouter: () => <div data-testid="studio-canvas-router">Studio Canvas</div>,
-}));
-
-vi.mock("@/components/pages/ProjectsPage", () => ({
-  ProjectsPage: () => <div data-testid="projects-page">Projects Page</div>,
-}));
-
-vi.mock("@/components/pages/SystemConfigPage", () => ({
-  SystemConfigPage: () => <div data-testid="system-config-page">System Config Page</div>,
-}));
-
-vi.mock("@/components/pages/ProjectSettingsPage", () => ({
-  ProjectSettingsPage: () => <div data-testid="project-settings-page">Project Settings Page</div>,
-}));
+vi.mock("@/components/studio/StudioWorkbench", async () => {
+  const { useWorkspaceProjection } = await import("@/hooks/useWorkspaceProjection");
+  const { useLocation } = await import("wouter");
+  const { parseStudioLocation } = await import("@/components/studio/studio-location");
+  return {
+    StudioWorkbench() {
+      const [path] = useLocation();
+      const { project, episode } = parseStudioLocation(path, "")!;
+      useWorkspaceProjection(project, episode, episode === null);
+      return null;
+    },
+  };
+});
 
 function renderAt(path: string) {
   const { hook } = memoryLocation({ path });
@@ -99,7 +91,7 @@ describe("AppRoutes", () => {
       return ep2Deferred.promise;
     });
 
-    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    const { hook, navigate } = memoryLocation({ path: "/app/studio/demo/episodes/1" });
     render(
       <Router hook={hook}>
         <AppRoutes />
@@ -114,7 +106,7 @@ describe("AppRoutes", () => {
     await act(async () => workspace.resolve(projection(1)));
     expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
     expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
-    act(() => navigate("/app/projects/demo/episodes/2"));
+    act(() => navigate("/app/studio/demo/episodes/2"));
     await waitFor(() => {
       expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_2.json", { signal: expect.any(AbortSignal) });
     });
@@ -172,7 +164,7 @@ describe("AppRoutes", () => {
       }
     });
 
-    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    const { hook, navigate } = memoryLocation({ path: "/app/studio/demo/episodes/1" });
     render(<Router hook={hook}><AppRoutes /></Router>);
 
     await waitFor(() => {
@@ -180,13 +172,13 @@ describe("AppRoutes", () => {
       expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(1);
     });
 
-    if (switchFirst) await act(async () => navigate("/app/projects/demo/episodes/2"));
+    if (switchFirst) await act(async () => navigate("/app/studio/demo/episodes/2"));
     const episodeTwoRequests = fetchSpy.mock.calls.filter(([url]) => url === "/api/v1/projects/demo/workspace?episodes=2");
     expect(episodeTwoRequests).toHaveLength(switchFirst ? 1 : 0);
     expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe(switchFirst ? "segmented" : undefined);
     await act(async () => broad.reject(new Error("timeout")));
     await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
-    if (!switchFirst) act(() => navigate("/app/projects/demo/episodes/2"));
+    if (!switchFirst) act(() => navigate("/app/studio/demo/episodes/2"));
     await waitFor(() => {
       expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe("segmented");
       expect(useProjectsStore.getState().activeEpisodeScript.episode).toBeNull();
@@ -217,7 +209,7 @@ describe("AppRoutes", () => {
       }
     });
 
-    const { hook } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
+    const { hook } = memoryLocation({ path: "/app/studio/demo/episodes/1" });
     render(<Router hook={hook}><AppRoutes /></Router>);
 
     await act(async () => broad.reject(new Error("boom")));
@@ -267,7 +259,7 @@ describe("AppRoutes", () => {
       revision: 2,
     });
 
-    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo" });
+    const { hook, navigate } = memoryLocation({ path: "/app/studio/demo" });
     render(<Router hook={hook}><AppRoutes /></Router>);
 
     await waitFor(() => {
@@ -283,7 +275,7 @@ describe("AppRoutes", () => {
     expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
     expect(useProjectsStore.getState().projectDetailLoading).toBe(true);
 
-    act(() => navigate("/app/projects/demo/episodes/2"));
+    act(() => navigate("/app/studio/demo/episodes/2"));
     await waitFor(() => {
       expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", { episodes: [2], signal: expect.any(AbortSignal) });
       expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_2.json", { signal: expect.any(AbortSignal) });
@@ -317,7 +309,7 @@ describe("AppRoutes", () => {
       seenTitles.push(s.currentProjectData?.title),
     );
 
-    const { hook, navigate } = memoryLocation({ path: "/app/projects/A" });
+    const { hook, navigate } = memoryLocation({ path: "/app/studio/A" });
     render(
       <Router hook={hook}>
         <AppRoutes />
@@ -327,7 +319,7 @@ describe("AppRoutes", () => {
       expect(API.getWorkspace).toHaveBeenCalledWith("A", { signal: expect.any(AbortSignal) });
     });
 
-    act(() => navigate("/app/projects/B"));
+    act(() => navigate("/app/studio/B"));
     await act(async () => {
       resolveA(
         makeWorkspaceResponse({ title: "A-迟到数据", content_mode: "narration", style: "", episodes: [], characters: {} }),
@@ -345,7 +337,7 @@ describe("AppRoutes", () => {
     expect(seenTitles).not.toContain("A-迟到数据");
   });
 
-  it.each(["/app/projects", "/app/projects/demo"])(
+  it.each(["/app/studio", "/app/studio/demo"])(
     "redirects unauthenticated route %s to top-level /login",
     async (path) => {
       useAuthStore.setState({ isAuthenticated: false, isLoading: false });
@@ -362,7 +354,7 @@ describe("AppRoutes", () => {
     vi.spyOn(API, "listCustomProviders").mockRejectedValue(new Error("backend not ready"));
     vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("backend not ready"));
 
-    renderAt("/app/projects");
+    renderAt("/app/studio");
 
     await vi.advanceTimersByTimeAsync(0);
     expect(API.getProviders).toHaveBeenCalledTimes(1);

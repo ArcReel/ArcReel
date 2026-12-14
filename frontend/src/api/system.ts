@@ -132,7 +132,7 @@ export const systemApi = {
   async downloadDiagnostics(): Promise<{ blob: Blob; filename: string }> {
     const response = await fetch(
       `${API_BASE}/system/logs/download`,
-      withAuth("/system/logs/download", { method: "GET" }),
+      withAuth({ method: "GET" }),
     );
     await throwIfNotOk(response, `HTTP ${response.status}`);
     const disposition = response.headers.get("Content-Disposition") ?? "";
