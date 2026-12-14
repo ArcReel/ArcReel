@@ -60,12 +60,10 @@ function episodeLocation(project: string, episode: number, session: string | nul
 
 export function NewProjectDialog({
   onClose,
-  onCreated,
   onImportBackup,
   importing,
 }: {
   onClose: () => void;
-  onCreated: () => void;
   /** 打开备份选择；选好文件后由调用方关闭本弹窗并接管导入流程。 */
   onImportBackup: () => void;
   importing: boolean;
@@ -156,7 +154,6 @@ export function NewProjectDialog({
     });
     const next = { name: resp.name, project: resp.project };
     setCreated(next);
-    if (visible.current) onCreated();
     return next;
   }
 
@@ -201,6 +198,8 @@ export function NewProjectDialog({
       project = await ensureProject();
       const { target, existingSource } = await finish(project);
       if (!visible.current) {
+        // 工作台还在加载时后退会恢复原大厅，不能留下仍在提交的弹窗。
+        onClose();
         const message = existingSource ? t("studio_new_existing_source") : t("studio_new_created", { title: basics.title });
         useAppStore.getState().pushToast(message, existingSource ? "warning" : "success", {
           action: { label: t("studio_new_open_created"), onClick: () => navigate(target) },
@@ -220,9 +219,12 @@ export function NewProjectDialog({
       const detail = project
         ? t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message })
         : t("create_project_failed", { message });
-      if (visible.current) setFailure(detail);
-      else useAppStore.getState().pushToast(detail, "error");
+      setFailure(detail);
+      if (!visible.current) useAppStore.getState().pushToast(detail, "error");
       setBusy(false);
+    } finally {
+      // 首集或原文写入后再读列表。后续步骤失败时，已建的项目也要可见。
+      if (project) useAppStore.getState().invalidateProjectList();
     }
   }
 

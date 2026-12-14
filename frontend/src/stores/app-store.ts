@@ -112,6 +112,9 @@ interface AppState {
   gridsRevision: number;
   invalidateGrids: () => void;
 
+  projectListRevision: number;
+  invalidateProjectList: () => void;
+
   trashRevision: number;
   invalidateTrash: () => void;
 
@@ -241,6 +244,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   gridsRevision: 0,
   invalidateGrids: () => set((s) => ({ gridsRevision: s.gridsRevision + 1 })),
+
+  projectListRevision: 0,
+  invalidateProjectList: () => set((s) => ({ projectListRevision: s.projectListRevision + 1 })),
 
   trashRevision: 0,
   invalidateTrash: () => set((s) => ({ trashRevision: s.trashRevision + 1 })),

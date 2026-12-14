@@ -1,12 +1,15 @@
+import { lazy } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Router } from "wouter";
+import { Route, Router, Switch } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectSummary } from "@/types";
 import { StudioLobby } from "./StudioLobby";
@@ -129,6 +132,44 @@ it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", asy
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
   expect(router.history.at(-1)).toBe("/app/settings?section=arcreel-agent");
   expect(create).not.toHaveBeenCalled();
+});
+
+it("别的项目加载期间建好首集，返回大厅可看到新项目和集数，创建弹窗已关闭", async () => {
+  const router = memoryLocation({ path: "/app/studio", record: true });
+  const Workbench = lazy(() => new Promise<never>(() => {}));
+  const episode = createDeferred<{ episode: number }>();
+  const list = vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "night", project: emptyProject("夜巡") });
+  vi.spyOn(API, "createEpisode").mockReturnValue(episode.promise);
+  render(
+    <Router hook={router.hook}>
+      <LeaveGuardProvider>
+        <LazyBoundary variant="screen">
+          <Switch>
+            <Route path="/app/studio" component={StudioLobby} />
+            <Route path="/app/studio/:project" component={Workbench} />
+          </Switch>
+        </LazyBoundary>
+      </LeaveGuardProvider>
+    </Router>,
+  );
+  const dialog = await fillBasics("夜巡");
+  fireEvent.click(within(dialog).getByRole("radio", { name: /空白项目/ }));
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建空白项目" })));
+  await act(async () => router.navigate("/app/studio/old"));
+  expect(dialog).not.toBeVisible();
+
+  const card = summary("night", "夜巡");
+  card.status = {
+    assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
+    episodes_summary: { total: 1, scripted: 0, in_production: 0, completed: 0 },
+  };
+  list.mockResolvedValue({ projects: [card] });
+  await act(async () => episode.resolve({ episode: 1 }));
+  expect(router.history.at(-1)).toBe("/app/studio/old");
+  await act(async () => router.navigate("/app/studio"));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: /夜巡/ })).toHaveTextContent("已完成 0 / 1 集");
 });
 
 it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
