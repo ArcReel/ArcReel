@@ -129,31 +129,43 @@ Run a small batch first so you can check the provider quota, turnaround time, an
 
 ## 4. Create Your First Project {#create-first-project}
 
-On the project list page, click **New Project**.
+In the lobby, click **New project**. Search existing projects by name. A project opens at its first episode on your first visit. Later visits open the most recent episode you viewed on this device that still exists. The **Agent** menu in the top bar lists running sessions and those waiting for your answer or approval. Select a session to return to its project and conversation. If the referenced episode still exists, it opens too.
 
-### 4.1 Choose a Project Source {#choose-project-source}
+### 4.1 Choose a Starting Point {#choose-project-source}
 
 #### Novel {#source-novel}
 
-In **Script**, open **Episode source**. Choose a file, drop it onto the text area, or paste text. Review and save. On the first import, ArcReel tries to generate story settings with the text model. The source stays saved if generation fails.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, split the full source into episodes. The first import attempts to generate story settings with the text model and may incur charges. The source stays saved if generation fails.
 
-#### Finished Screenplay {#source-screenplay}
+#### Existing Screenplay {#source-screenplay}
 
-If the original includes characters, scenes and dialogue, select **Screenplay**. You can change the source type for any episode independently of the project’s creative mode.
+If the original already contains scenes and dialogue, choose **Existing screenplay** and import it the same way. Each episode has an independent copy of its source. You can change its source type separately.
+
+#### One-line Idea {#source-idea}
+
+Enter your idea and click **Create and start shaping**. Review or edit the prefilled message in the new Agent session for Episode 1, then send it. The Agent asks questions and proposes an outline. Once you confirm it, the Agent saves the prose as a novel under **Script → Episode source**. If prompted to approve the write, check the text and episode first.
+
+#### Blank Project {#source-blank}
+
+Choose **Blank project** to start in the Episode 1 script draft. Add the first shot manually or fill in the episode source later. Only **One-line idea** requires an Agent.
 
 #### Ad {#source-ad}
 
-An ad has one episode. Enter the brief and target duration in the wizard. You can leave the brief blank and add it later in **Script → Episode source**. To show a product, add it in **Assets** and upload its original photos.
+An ad has one episode. Starting from **Blank project** saves your optional ad brief as the episode source. With **One-line idea**, the Agent asks about your audience and selling points and saves the ad brief after you confirm the concept. To show a product, add it in **Assets** and upload its original photos.
+
+#### Import from Backup {#source-backup}
+
+Choose **Import from backup** and select your project ZIP. Review any upgrade notices. If the project ID is already in use, import under a new ID to keep the existing project. Check the episodes, files, and cuts after import.
 
 ### 4.2 Choose a Content Mode {#choose-content-mode}
 
-The content mode determines how the script is structured. The generation route determines whether to generate storyboard images first or generate clips directly from references. Both choices are fixed after creation. See the [mode selection table](./workflows.md#mode-selection-table).
+Enter the project title and choose a content mode, aspect ratio, and video generation method. The content mode determines the script structure independently of the source type. The generation method determines whether to create storyboard images first or generate video directly from references. **You cannot change the content mode or video generation method after creation.** See the [mode selection table](./workflows.md#mode-selection-table).
 
-The new-project wizard has two steps. First set the project basics: title, content mode, aspect ratio, and generation route. Then pick a visual style and target length. Models follow global defaults while narration defaults to post-production voiceover (switching to TTS narration inherits the global model, voice, and speed unless overridden); these options stay folded into a one-line summary and can be expanded when this project needs its own settings.
+You can adjust the visual style, models, and voiceover in project settings. If source import or episode creation fails after the project has been created, retry in the dialog or open the existing project to check its contents.
 
 ## 5. Run the Workflow with the Agent {#run-workflow-with-assistant}
 
-Open the Agent panel on the right side of the project workbench. Send a short message and check that the Agent responds.
+Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
 Work through the process in stages instead of asking it to "generate the entire final video" at once.
 
