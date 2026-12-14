@@ -1,5 +1,6 @@
 import type {
   ActiveAgentSession,
+  ActiveAgentSessionsResponse,
   SessionMeta,
   AgentSessionConfigPatch,
   AgentSessionConfigSwitchResponse,
@@ -48,6 +49,7 @@ import type {
   ApprovalDecision,
   EngineCapabilities,
 } from "@/types/agent/assistant";
+import { isSessionAttention, isSessionStatus } from "@/types/agent/assistant";
 import i18n from "@/i18n";
 import {
   openSseStream,
@@ -75,6 +77,18 @@ function agentMemoryBase(scope: AgentMemoryScope): string {
 
 function assistantBase(projectName: string): string {
   return `/projects/${encodeURIComponent(projectName)}/assistant`;
+}
+
+function isActiveAgentSession(value: unknown): value is ActiveAgentSession {
+  if (!value || typeof value !== "object") return false;
+  return "id" in value && typeof value.id === "string" && !!value.id.trim()
+    && "project_name" in value && typeof value.project_name === "string" && !!value.project_name.trim()
+    && "title" in value && typeof value.title === "string"
+    && "updated_at" in value && typeof value.updated_at === "string"
+    && "status" in value && isSessionStatus(value.status)
+    && "attention" in value && isSessionAttention(value.attention)
+    && "episode_id" in value && (value.episode_id === null
+      || (typeof value.episode_id === "number" && Number.isSafeInteger(value.episode_id) && value.episode_id > 0));
 }
 
 export const agentApi = {
@@ -147,8 +161,13 @@ export const agentApi = {
   },
 
   /** 跨项目运行中或等你确认的会话，供大厅顶栏胶囊直达。 */
-  listActiveAgentSessions(options: { signal?: AbortSignal } = {}): Promise<{ sessions: ActiveAgentSession[] }> {
-    return apiTransport.request("/agent/sessions/active", { signal: options.signal });
+  async listActiveAgentSessions(options: { signal?: AbortSignal } = {}): Promise<ActiveAgentSessionsResponse> {
+    const data = await apiTransport.request<unknown>("/agent/sessions/active", { signal: options.signal });
+    if (!data || typeof data !== "object" || !("sessions" in data)
+      || !Array.isArray(data.sessions) || !data.sessions.every(isActiveAgentSession)) {
+      throw new TypeError("Invalid active agent sessions response");
+    }
+    return { sessions: data.sessions };
   },
 
   async listAssistantSessions(

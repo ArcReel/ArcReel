@@ -11,10 +11,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { ActiveAgentSession, TaskItem } from "@/types";
-import { isAbortError } from "@/utils/async";
+import { reportNonAbortError } from "@/utils/async";
 import { buildStudioPath, studioProjectPath } from "../studio-location";
 
 const ACTIVITY_POLL_MS = 10_000;
+const ACTIVITY_TIMEOUT_MS = 8_000;
 
 interface LobbyActivity {
   sessions: ActiveAgentSession[];
@@ -25,41 +26,35 @@ interface LobbyActivity {
 function useLobbyActivity(): LobbyActivity {
   const [activity, setActivity] = useState<LobbyActivity>({ sessions: [], tasks: [] });
   useEffect(() => {
-    let disposed = false;
-    let controller: AbortController | null = null;
+    let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
+    const stop = () => {
+      clearTimeout(timer);
+      controller?.abort();
+    };
+    const refresh = () => {
+      stop();
       if (document.visibilityState === "hidden") return;
-      controller?.abort();
-      const current = new AbortController();
-      controller = current;
-      const [sessions, tasks] = await Promise.allSettled([
-        API.listActiveAgentSessions({ signal: current.signal }),
-        API.getActiveTasks(null, { signal: current.signal }),
-      ]);
-      if (current.signal.aborted) return;
-      setActivity((previous) => ({
-        sessions: sessions.status === "fulfilled" ? sessions.value.sessions : [],
-        tasks: tasks.status === "fulfilled" ? tasks.value.items : previous.tasks,
-      }));
-      for (const result of [sessions, tasks]) {
-        if (result.status === "rejected" && !isAbortError(result.reason)) console.warn("[lobby] activity refresh failed", result.reason);
-      }
+      controller = new AbortController();
+      const scope = controller.signal;
+      const signal = AbortSignal.any([scope, AbortSignal.timeout(ACTIVITY_TIMEOUT_MS)]);
+      // 两个读取独立发布，任何一个挂起都不阻塞下一轮。
+      void API.listActiveAgentSessions({ signal }).then(({ sessions }) => {
+        if (!signal.aborted) setActivity((prev) => ({ ...prev, sessions }));
+      }).catch((error: unknown) => {
+        if (!scope.aborted) setActivity((prev) => ({ ...prev, sessions: [] }));
+        reportNonAbortError("lobby sessions", error, scope);
+      });
+      void API.getActiveTasks(null, { signal }).then(({ items }) => {
+        if (!signal.aborted) setActivity((prev) => ({ ...prev, tasks: items }));
+      }).catch((error: unknown) => reportNonAbortError("lobby tasks", error, scope));
+      timer = setTimeout(refresh, ACTIVITY_POLL_MS);
     };
-    const loop = async () => {
-      await load();
-      if (!disposed) timer = setTimeout(() => void loop(), ACTIVITY_POLL_MS);
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    void loop();
-    document.addEventListener("visibilitychange", onVisible);
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
     return () => {
-      disposed = true;
-      controller?.abort();
-      if (timer) clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
   return activity;
