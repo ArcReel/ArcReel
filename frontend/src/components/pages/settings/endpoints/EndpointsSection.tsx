@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { FileJson2, Loader2, Lock, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { API } from "@/api";
+import { API, ApiRequestError, ReadOnlyModeError } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { endpointSettingsPath, providerSettingsPath } from "@/app-routes";
@@ -27,10 +28,17 @@ import type { ComfyuiImportDraft } from "./comfyui-import";
 import { EndpointDetail, type EndpointSelection } from "./EndpointDetail";
 import type { EndpointBackTarget } from "./EndpointHeader";
 import { EndpointImport, type Reimport } from "./EndpointImport";
+import { notifySavedEndpoint } from "./notify-saved-endpoint";
 import { groupUsagesByEndpoint } from "./endpoint-usages";
 
 const COMFYUI_DRAFT_KEY = "comfyui-new";
 const NEW_KEY = "new";
+
+// 用户可能在写入完成前重新进入设置。只向当前端点页交付导入的记录，不保留上次挂载的页面。
+let activeList: {
+  receive: (record: CustomEndpointInfo) => void;
+  reload: () => Promise<void>;
+} | undefined;
 
 function detailInstanceKey(selectedKey: string | null, selection: EndpointSelection, resetEpoch: number): string {
   const key = `${selectedKey ?? ""}:${resetEpoch}`;
@@ -105,16 +113,31 @@ export function EndpointsSection() {
     [navigate, hrefOf],
   );
 
+  const importsDuringLoad = useRef<Map<string, CustomEndpointInfo> | null>(null);
   const reload = useCallback(async (signal?: AbortSignal) => {
+    // 重进页面时，首屏读取可能早于导入，且比写后读取更晚返回。
+    const imports = new Map<string, CustomEndpointInfo>();
+    importsDuringLoad.current = imports;
+    const { sessionVersion } = useAuthStore.getState();
     const [endpointsRes, providersRes] = await Promise.all([
       API.listCustomEndpoints({ signal }),
       API.listCustomProviders({ signal }),
     ]);
-    if (signal?.aborted) return;
-    setCustomEndpoints(endpointsRes.endpoints);
+    if (signal?.aborted || importsDuringLoad.current !== imports || sessionVersion !== useAuthStore.getState().sessionVersion) return;
+    importsDuringLoad.current = null;
+    setCustomEndpoints([...endpointsRes.endpoints.filter((item) => !imports.has(item.key)), ...imports.values()]);
     setProviders(providersRes.providers);
     await refreshCatalog();
   }, [refreshCatalog]);
+
+  useLayoutEffect(() => {
+    const receive = (record: CustomEndpointInfo) => {
+      importsDuringLoad.current?.set(record.key, record);
+      setCustomEndpoints((items) => [...items.filter((item) => item.key !== record.key), record]);
+    };
+    activeList = { receive, reload };
+    return () => { if (activeList?.receive === receive) activeList = undefined; };
+  }, [reload]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,6 +157,66 @@ export function EndpointsSection() {
       controller.abort();
     };
   }, [reload, reloadKey]);
+
+  // 写入可跨页完成。离开后即使回到同一个地址，也不能再替用户选择端点。
+  const importSeq = useRef(0);
+  useLayoutEffect(() => () => { importSeq.current++; }, [search]);
+
+  const importDefinition = async (definition: EndpointDefinition, overwrite?: number) => {
+    const attempt = ++importSeq.current;
+    const { sessionVersion } = useAuthStore.getState();
+    const sameSession = () => sessionVersion === useAuthStore.getState().sessionVersion;
+    let saved: CustomEndpointInfo;
+    try {
+      saved = overwrite === undefined
+        ? await API.createCustomEndpoint(definition)
+        : await API.updateCustomEndpoint(overwrite, definition);
+      if (!saved?.key || !saved.definition || (overwrite !== undefined && saved.id !== overwrite)) {
+        throw new Error("Invalid endpoint receipt");
+      }
+    } catch (error) {
+      if (!sameSession()) return;
+      const rejected = error instanceof ReadOnlyModeError ||
+        (error instanceof ApiRequestError && error.status !== undefined && error.status >= 400 && error.status < 500);
+      if (rejected && attempt === importSeq.current) {
+        pushToast(errMsg(error, t("ce_import_failed")), "error");
+        return;
+      }
+      if (!rejected) {
+        if (attempt === importSeq.current) setImporting(null);
+        voidCall(activeList?.reload() ?? refreshCatalog());
+      }
+      const message = rejected ? "ce_import_rejected" : "ce_import_unknown";
+      useAppStore.getState().pushNotification(t(message, { name: definition.meta.name }), rejected ? "error" : "warning", {
+        scope: "global",
+        action: {
+          label: t(rejected ? "ce_new_endpoint" : "ce_rail_label"),
+          onClick: () => { if (sameSession()) navigate(hrefOf(rejected ? NEW_KEY : null)); },
+        },
+      });
+      return;
+    }
+    if (!sameSession()) return;
+    if (attempt === importSeq.current) setImporting(null);
+
+    const refresh = async () => {
+      const [list, available] = await Promise.all([
+        API.listCustomEndpoints().catch(() => null),
+        useEndpointCatalogStore.getState().refreshAfterWrite(saved.key),
+      ]);
+      const record = list?.endpoints.find((item) => item.key === saved.key);
+      // 覆盖保留原键，旧定义也会命中，必须与回执核对。
+      if (!sameSession() || !record || JSON.stringify(record.definition) !== JSON.stringify(saved.definition)) return false;
+      activeList?.receive(record);
+      return available && useEndpointCatalogStore.getState().endpoints.some((item) =>
+        item.key === saved.key && item.display_name === saved.display_name && item.media_type === saved.media_type,
+      );
+    };
+    const available = await refresh();
+    if (!sameSession()) return;
+    if (available && attempt === importSeq.current) select(saved.key);
+    else notifySavedEndpoint(saved, available, () => navigate(hrefOf(saved.key)), sessionVersion, refresh);
+  };
 
   const usagesByEndpoint = useMemo(() => groupUsagesByEndpoint(providers), [providers]);
 
@@ -333,7 +416,10 @@ export function EndpointsSection() {
           }}
           onCreateProvider={handleCreateProvider}
           onNavigateToModel={handleNavigateToModel}
-          onImport={() => setImporting("new")}
+          onImport={() => {
+            importSeq.current++;
+            setImporting("new");
+          }}
           onUpdateFromMarket={(installation, currentDefinition, hasUnsavedChanges) =>
             void handleUpdateFromMarket(installation, currentDefinition, hasUnsavedChanges)
           }
@@ -366,10 +452,7 @@ export function EndpointsSection() {
         <EndpointImport
           reimport={importing === "new" ? undefined : importing}
           onCancel={() => setImporting(null)}
-          onSaved={(record) => {
-            setImporting(null);
-            voidCall(reload().then(() => select(record.key)), (error) => pushToast(errMsg(error), "error"));
-          }}
+          onImport={importDefinition}
           onReview={(draft) => {
             setImporting(null);
             setComfyuiDraft({ ...draft, token: String(++draftSeq.current) });

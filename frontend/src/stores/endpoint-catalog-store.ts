@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useAuthStore } from "./auth-store";
 import { API } from "@/api";
 import type { EndpointConstraints, EndpointDescriptor, ImageCap, MediaType } from "@/types";
 import { reportNonAbortError } from "@/utils/async";
@@ -65,20 +66,30 @@ function deriveMaps(endpoints: EndpointDescriptor[]): {
   };
 }
 
-export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) => {
+export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get, store) => {
   let inFlight: Promise<EndpointDescriptor[] | undefined> | null = null;
 
+  useAuthStore.subscribe((state, previous) => {
+    if (state.sessionVersion === previous.sessionVersion) return;
+    inFlight = null;
+    set(store.getInitialState(), true);
+  });
+
   async function readCatalog() {
+    const { sessionVersion } = useAuthStore.getState();
     set({ loading: true });
     try {
       const { endpoints } = await API.listEndpointCatalog();
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       set({ endpoints, ...deriveMaps(endpoints), initialized: true });
       return endpoints;
     } catch (err) {
       reportNonAbortError("endpoint-catalog:load", err);
     } finally {
-      inFlight = null;
-      set({ loading: false });
+      if (sessionVersion === useAuthStore.getState().sessionVersion) {
+        inFlight = null;
+        set({ loading: false });
+      }
     }
   }
 
@@ -105,8 +116,11 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
 
     refreshAfterWrite: async (key) => {
       // 写入前开始的读取可能看不到新端点。同一轮等待期间的写入可共用下一次读取。
+      const { sessionVersion } = useAuthStore.getState();
       if (inFlight) await inFlight;
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return false;
       const endpoints = await refresh();
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return false;
       if (endpoints?.some((item) => item.key === key)) return true;
       // 保留已有选项，重开模型选择时允许 fetch 再试。
       set({ initialized: false });
