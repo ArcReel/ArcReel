@@ -35,6 +35,7 @@ import {
   workflowNodes,
   type ComfyuiSaveBlocker,
 } from "./comfyui-bindings";
+import { isComfyuiDefinition } from "./comfyui-import";
 import { ComfyuiBindingTable } from "./ComfyuiBindingTable";
 import { ComfyuiEndpointTestSection } from "./ComfyuiEndpointTestSection";
 import { EndpointHeader, type EndpointBackTarget } from "./EndpointHeader";
@@ -104,16 +105,16 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   );
   const [touched, setTouched] = useState<ReadonlySet<ComfyuiBindingKey>>(() => new Set());
   const [inference, setInference] = useState<ComfyuiInferResponse | null>(initialInference);
-  const [inferError, setInferError] = useState<{ message: string; key: ComfyuiBindingKey | null } | null>(null);
+  const [inferError, setInferError] = useState<{ message: string; key: ComfyuiBindingKey | null; restore: boolean } | null>(null);
   const [reinferring, setReinferring] = useState<ComfyuiBindingKey | null>(null);
   const [saveState, setSaveState] = useState<{ status: SaveStatus; error: string | null }>({
     status: "idle",
     error: null,
   });
   const saving = saveState.status === "saving";
-  const [savedJson, setSavedJson] = useState<string | null>(() =>
-    record ? definitionFingerprint(record.definition) : null,
-  );
+  const [testEpoch, setTestEpoch] = useState(0);
+  const [persisted, setPersisted] = useState(record?.definition);
+  const savedJson = useMemo(() => persisted && definitionFingerprint(persisted), [persisted]);
 
   const inferRef = useRef<AbortController | null>(null);
   const manualSeq = useRef(new Map<ComfyuiBindingKey, number>());
@@ -122,6 +123,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
     async (
       payload: ComfyuiEndpointDefinition,
       focusKey: ComfyuiBindingKey | null = null,
+      restore = false,
     ) => {
       const sinceEdit = focusKey && manualSeq.current.get(focusKey);
       inferRef.current?.abort();
@@ -131,14 +133,11 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
         const result = await API.inferComfyuiBindings(payload, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setInference(result);
+        // 放弃修改时只恢复候选列表，不能再次把刚放弃的推断写入草稿。
+        if (restore) return;
         const inferred = bindingsFromInference(result, payload.media_type);
         if (focusKey === null) {
-          // 全量识别时表格尚未显示。派生的 consumer 不算用户编辑，新增推断仍需确认。
-          const confirmed = refreshConsumers(payload.bindings, inferred);
-          setBindings({ ...inferred, ...confirmed });
-          setSavedJson((saved) => saved === definitionFingerprint(payload)
-            ? definitionFingerprint({ ...payload, bindings: confirmed })
-            : saved);
+          setBindings({ ...inferred, ...refreshConsumers(payload.bindings, inferred) });
         } else if (manualSeq.current.get(focusKey) === sinceEdit) {
           setBindings((current) => {
             const next = { ...current };
@@ -154,7 +153,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
           });
         }
       } catch (e) {
-        if (!controller.signal.aborted) setInferError({ message: errMsg(e), key: focusKey });
+        if (!controller.signal.aborted) setInferError({ message: errMsg(e), key: focusKey, restore });
       } finally {
         if (inferRef.current === controller) {
           inferRef.current = null;
@@ -254,7 +253,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
       if (blockers.length > 0) throw new Error(t("ce_cf_save_blocked"));
       const saved =
         record === null ? await API.createCustomEndpoint(draft) : await API.updateCustomEndpoint(record.id, draft);
-      setSavedJson(definitionFingerprint(saved.definition));
+      setPersisted(saved.definition);
       await onSaved(saved);
       setSaveState({ status: "saved", error: null });
       return true;
@@ -270,6 +269,21 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
     return () => clearTimeout(timer);
   }, [saveState.status]);
 
+  const discard = () => {
+    if (initialInference !== null || !isComfyuiDefinition(persisted)) {
+      onDiscard();
+      return;
+    }
+    setTestEpoch((epoch) => epoch + 1);
+    setDefinition(persisted);
+    setBindings(persisted.bindings);
+    setTouched(new Set());
+    setSaveState({ status: "idle", error: null });
+    setInference(null);
+    setInferError(null);
+    voidCall(load(persisted, null, true));
+  };
+
   useLeaveGuard({ scope: "scope" in props ? props.scope : undefined, dirty, saving, save: saveDefinition, discard: onDiscard });
 
   const controls = {
@@ -278,7 +292,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
     error: saveState.error,
     externallyUpdated: false,
     save: saveDefinition,
-    discard: onDiscard,
+    discard,
   };
 
   return (
@@ -390,7 +404,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
                 if (inferError.key !== null) reinfer(inferError.key);
                 else {
                   setInferError(null);
-                  voidCall(load(draft));
+                  voidCall(load(draft, null, inferError.restore));
                 }
               }}>{t("common:retry")}</Button>
             </div>
@@ -465,7 +479,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
             </Section>
 
             <Section title={t("ce_cf_test_title")} description={t("ce_cf_test_desc")}>
-              <ComfyuiEndpointTestSection definition={draft} providers={page.providers} blocked={testRefused(blockers)} />
+              <ComfyuiEndpointTestSection key={testEpoch} definition={draft} providers={page.providers} blocked={testRefused(blockers)} />
             </Section>
           </>
         )}
