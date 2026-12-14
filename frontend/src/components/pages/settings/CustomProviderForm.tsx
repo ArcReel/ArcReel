@@ -144,7 +144,12 @@ export function CustomProviderForm({
 
   const [connectionVersion, setConnectionVersion] = useState(0);
   const deletedRef = useRef(false);
-  const allowNavigation = useCallback(() => deletedRef.current, []);
+  const openCreated = useRef(false);
+  const allowNavigation = useCallback(() => {
+    // 保存期间的跳转由 LeaveGuard 暂存，创建成功时不能用详情地址覆盖它。
+    openCreated.current = false;
+    return deletedRef.current;
+  }, []);
 
   const save = useCallback(
     async (
@@ -241,12 +246,17 @@ export function CustomProviderForm({
           useAppStore.getState().pushToast(message, "error");
         }
       }
-      onSaved(created);
+      onSaved(openCreated.current ? created : undefined);
     },
     [formatOf, deriveModels, t, existing, catalogInitialized, catalogEndpoints, initialEndpoint, savedMultiplier, onSaved],
   );
 
   const unit = useEditUnit({ source, save, allowNavigation });
+  // 只有表单内的保存需要接着打开新方案。「保存并离开」沿用原目的地。
+  const saveHere = () => {
+    openCreated.current = true;
+    return unit.save();
+  };
   const value = unit.value;
   const setValue = unit.setValue;
   const discoveryFormat = formatOf(value);
@@ -573,7 +583,7 @@ export function CustomProviderForm({
   );
 
   return (
-    <DetailPane header={header} footer={<SaveBar unit={unit} className="max-w-6xl" />}>
+    <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} className="max-w-6xl" />}>
       <div className="flex flex-col gap-6 px-6 py-5">
         <section aria-labelledby={connectionHeadingId} className="flex max-w-178 flex-col gap-4">
           <h3 id={connectionHeadingId} className="text-base font-medium">
