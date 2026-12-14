@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { WizardStepBasics, type WizardBasicsValue } from "@/components/pages/create-project/WizardStepBasics";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -98,6 +99,16 @@ export function NewProjectDialog({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [sourceExists, setSourceExists] = useState(false);
+
+  const confirmLeave = useConfirmLeave();
+  const requestClose = () => confirmLeave(onClose);
+  useLeaveGuard({
+    dirty: Boolean(basics.title.trim() || basics.brief?.trim() || sourceText.trim() || sourceFile || idea.trim()),
+    // 主动提交后仍可切页，在途请求由原有的完成通知接管。
+    allowNavigation: () => busy,
+    // 创建可能触发计费的原文导入，不能当成离开时的保存操作。
+    save: null,
+  });
 
   const sourceKind = SOURCE_KIND[start];
   const isAd = basics.contentMode === "ad";
@@ -302,7 +313,7 @@ export function NewProjectDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+        if (!open && !busy) requestClose();
       }}
     >
       <DialogContent size="xl" initialFocus={titleRef}>
@@ -351,7 +362,7 @@ export function NewProjectDialog({
               {start === "backup" ? (
                 <div className="flex flex-col items-start gap-3">
                   <p className="text-sm">{t("studio_new_backup_hint")}</p>
-                  <Button disabled={importing} onClick={onImportBackup}>
+                  <Button disabled={importing} onClick={() => confirmLeave(onImportBackup)}>
                     {importing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Archive aria-hidden data-icon="inline-start" />}
                     {t("studio_new_backup_pick")}
                   </Button>
@@ -372,10 +383,7 @@ export function NewProjectDialog({
                             size="sm"
                             variant="outline"
                             disabled={busy}
-                            onClick={() => {
-                              onClose();
-                              navigate(studioProjectPath(created.name));
-                            }}
+                            onClick={() => navigate(studioProjectPath(created.name))}
                           >
                             {t("studio_new_open_created")}
                           </Button>
@@ -402,7 +410,7 @@ export function NewProjectDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={requestClose} disabled={busy}>
             {t("common:cancel")}
           </Button>
           <p id={hintId} className="min-w-0 flex-1 text-right text-xs text-muted-foreground">

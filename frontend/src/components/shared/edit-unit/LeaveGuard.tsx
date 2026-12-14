@@ -37,6 +37,7 @@ export type { ConfirmLeaveOptions, LeaveAction, LeaveGuardOptions };
 
 interface LeaveRequest extends ConfirmLeaveOptions {
   unitIds: string[];
+  canSave: boolean;
   title?: string;
   proceed: LeaveAction;
 }
@@ -181,7 +182,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
         return;
       }
       const singleUnit = unitIds.length === 1 ? unitsRef.current.get(unitIds[0]) : undefined;
-      setRequest({ unitIds, title: singleUnit?.title, proceed, saveLabel: options.saveLabel ?? singleUnit?.saveLabel });
+      const canSave = units.every(([, unit]) => !unit.dirty || unit.save !== null);
+      setRequest({ unitIds, canSave, title: singleUnit?.title, proceed, saveLabel: options.saveLabel ?? singleUnit?.saveLabel });
       setOpen(true);
     },
     [leavingUnits],
@@ -279,7 +281,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
     try {
       for (const id of request.unitIds) {
         const unit = unitsRef.current.get(id);
-        if (unit && !(await unit.save())) {
+        if (unit && !(await unit.save?.())) {
           saved = false;
           break;
         }
@@ -312,10 +314,12 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
             <AlertDialogAction variant="destructive" disabled={saving} onClick={discardAll}>
               {t("discard_changes")}
             </AlertDialogAction>
-            <AlertDialogAction disabled={saving} onClick={() => void saveAll()}>
-              {saving ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
-              {request?.saveLabel ?? t("save_and_leave")}
-            </AlertDialogAction>
+            {request?.canSave && (
+              <AlertDialogAction disabled={saving} onClick={() => void saveAll()}>
+                {saving ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
+                {request.saveLabel ?? t("save_and_leave")}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
