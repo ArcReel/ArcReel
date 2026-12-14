@@ -21,6 +21,7 @@ export function ResizeHandle({ label, edge, width, min, max, onResize, className
     delete event.currentTarget.dataset.dragging;
   }
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- ARIA 窗格分隔条可聚焦，方向键调节 aria-valuenow
     <div role="separator" tabIndex={0} aria-label={label} aria-orientation="vertical"
       aria-valuenow={width} aria-valuemin={min} aria-valuemax={max} data-resize={name}
       className={`sg-resize ${className ?? ""}`}

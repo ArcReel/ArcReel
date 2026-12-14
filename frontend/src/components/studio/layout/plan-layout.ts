@@ -153,7 +153,8 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   for (let i = taken.length - 2; i >= 0; i--) {
     const keep = draft;
     const trial = taken.filter((_, j) => i !== j);
-    draft = Object.assign({ ...base }, ...trial.map((id) => yields[id]));
+    draft = { ...base };
+    for (const id of trial) Object.assign(draft, yields[id]);
     if (stage() >= want) taken = trial;
     else draft = keep;
   }

@@ -36,7 +36,7 @@ function stageColumns(
   return {
     stage,
     inspectorKind: !visible ? "none" : stage === "script" ? "outline" : "detail",
-    wideStage: stage === "shots" && aspectRatio === "16:9",
+    wideStage: stage === "shots" && (typeof aspectRatio === "string" ? aspectRatio : aspectRatio?.video ?? aspectRatio?.storyboard) === "16:9",
   };
 }
 
