@@ -190,6 +190,20 @@ export function bindingsFromInference(
   return bindings;
 }
 
+// 保留已确认的顺序、落点和手工参数。仅同一落点成功重匹配时才采用服务端的 consumer（含移除）。
+export function refreshConsumers(confirmed: ComfyuiBindings, inferred: ComfyuiBindings): ComfyuiBindings {
+  const next = { ...confirmed };
+  for (const key of ["reference_images", "reference_audio"] as const) {
+    const targets = confirmed[key];
+    if (!targets) continue;
+    next[key] = targets.map((target) => {
+      const match = inferred[key]?.find((item) => sameTarget(item, target));
+      return match ? { ...target, consumer: match.consumer } : target;
+    });
+  }
+  return next;
+}
+
 export function pruneBindings(bindings: ComfyuiBindings, mediaType: ComfyuiMediaType): ComfyuiBindings {
   const allowed = new Set<string>(bindingKeysFor(mediaType));
   const next: ComfyuiBindings = {};

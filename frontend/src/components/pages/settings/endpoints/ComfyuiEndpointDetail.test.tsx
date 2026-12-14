@@ -129,12 +129,12 @@ describe("ComfyuiEndpointDetail", () => {
     vi.restoreAllMocks();
   });
 
-  it("leaves a pick made while recognition was still running in place", async () => {
+  it("keeps a new pick when retrying recognition of a single row", async () => {
     let release: (value: ComfyuiInferResponse) => void = () => {};
     const pending = new Promise<ComfyuiInferResponse>((resolve) => {
       release = resolve;
     });
-    vi.spyOn(API, "inferComfyuiBindings").mockReturnValue(pending);
+    const infer = vi.spyOn(API, "inferComfyuiBindings").mockRejectedValueOnce(new Error("offline")).mockReturnValue(pending);
     renderDetail({
       inference: inference({
         bindings: {
@@ -144,8 +144,10 @@ describe("ComfyuiEndpointDetail", () => {
       }),
     });
 
-    await userEvent.click(screen.getAllByRole("button", { name: "重新识别" })[0]);
     const group = screen.getByRole("radiogroup", { name: "候选落点" });
+    await userEvent.click(within(group).getAllByRole("radio")[0]);
+    await userEvent.click(screen.getAllByRole("button", { name: "重新识别" })[0]);
+    await userEvent.click(await screen.findByRole("button", { name: "重试" }));
     await userEvent.click(within(group).getAllByRole("radio")[1]);
     release(inference({ bindings: { prompt: picked(PROMPT), output: picked(OUTPUT) } }));
     await act(async () => {
@@ -154,6 +156,7 @@ describe("ComfyuiEndpointDetail", () => {
 
     expect(within(row("prompt")).getByText("手动指定")).toBeInTheDocument();
     expect(within(row("prompt")).getByText(/#7/)).toBeInTheDocument();
+    expect(infer.mock.calls[1][0]).toEqual(expect.objectContaining({ bindings: { output: [OUTPUT] } }));
   });
 
   it("saves the definition with the confirmed bindings, then has nothing left to save", async () => {
