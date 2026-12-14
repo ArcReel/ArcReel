@@ -80,7 +80,7 @@ A model-discovery warning does not necessarily block message calls, but you shou
 
 These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
 
-1. Confirm that the selected unified provider credential and text model are enabled (or that the OAuth / local ACP direct connection is ready), its CLI is installed (Claude Code, Codex, and Antigravity can install managed releases from Settings; Pi must be installed manually or configured via an explicit path), and the model ID matches an ID actually exposed by the service.
+1. Confirm that the provider credential and text model are enabled, the subscription is signed in or the local ACP command works. Check that the model ID matches one available on the server. You can [install managed releases](./agent-engines.md#cli-lifecycle) of Claude Code, Codex, Pi and Antigravity under **Settings → Agent**.
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download the diagnostic bundle from Settings → General and inspect the specific upstream status code near the time of the error.

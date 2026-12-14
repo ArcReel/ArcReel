@@ -42,7 +42,17 @@ You can send more messages while the agent works. The server keeps pending messa
 
 ### CLI Detection and Managed Installation {#cli-lifecycle}
 
-ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → Agent you can inspect installation status, manage OAuth subscription / local ACP direct connections, and configure new-session defaults: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
+Choose an engine under **Settings → Agent → New Agent**. You can also select an existing connection under **Subscriptions & local** or **Provider models**.
+
+1. Check **Engine status**. If Claude Code, Codex, Pi or Antigravity is missing, click **Install Managed**. Download and verification progress appear in place. Custom local ACP uses your own command.
+2. For a new Agent, choose a connection method supported by the engine. Sign in with a subscription or enter a local ACP command and its arguments. For **Provider models**, select an existing provider connection and a compatible model. If none are available, configure credentials and enable a text model under **Providers**. Manage the API key only there.
+3. Click **Set as default for new sessions**. Adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged. Expand **Advanced** to adjust session concurrency and the cleanup delay.
+
+ArcReel downloads managed releases from official sources, verifies SHA-256 and installs them under `runtime/managed-cli` in the data directory. Pi uses [official releases](https://github.com/earendil-works/pi/releases). Click **Update** to update a managed installation. A failed check leaves the previous version in place. Sessions using the old version can continue running.
+
+The Docker runtime image includes Node.js. The desktop app supplies it on desktop. Source deployments look for system Node.js on the service and login shell `PATH`. The official standalone Pi release runs directly. For a manual npm installation, use `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`.
+
+ArcReel checks explicit paths first, then managed installations, then the login shell `PATH`. Clear any explicit path to use the managed version. ArcReel checks explicit paths with `realpath` and rejects paths inside projects or anywhere in the ArcReel data directory outside managed storage.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -70,7 +80,7 @@ Both hosts show the same risk information for shared tools. MCP annotations iden
 
 If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
 
-Under Settings → Agent → MCP Services, you can register and toggle third-party MCP servers once and share them across all embedded engines:
+Under **Settings → Agent → Third-party MCP**, select the service scope first. **Entire instance** affects all projects. To change one project, verify the project name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.
