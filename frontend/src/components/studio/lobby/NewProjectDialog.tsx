@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { useLayoutEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from "lucide-react";
@@ -72,10 +72,11 @@ export function NewProjectDialog({
 }) {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const [, navigate] = useLocation();
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+  // 切到懒加载页面时，Suspense 会先隐藏弹窗，等新页面就绪才卸载。
+  const visible = useRef(false);
+  useLayoutEffect(() => {
+    visible.current = true;
+    return () => { visible.current = false; };
   }, []);
   const titleRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -155,7 +156,7 @@ export function NewProjectDialog({
     });
     const next = { name: resp.name, project: resp.project };
     setCreated(next);
-    if (mounted.current) onCreated();
+    if (visible.current) onCreated();
     return next;
   }
 
@@ -199,7 +200,7 @@ export function NewProjectDialog({
     try {
       project = await ensureProject();
       const { target, existingSource } = await finish(project);
-      if (!mounted.current) {
+      if (!visible.current) {
         const message = existingSource ? t("studio_new_existing_source") : t("studio_new_created", { title: basics.title });
         useAppStore.getState().pushToast(message, existingSource ? "warning" : "success", {
           action: { label: t("studio_new_open_created"), onClick: () => navigate(target) },
@@ -219,7 +220,7 @@ export function NewProjectDialog({
       const detail = project
         ? t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message })
         : t("create_project_failed", { message });
-      if (mounted.current) setFailure(detail);
+      if (visible.current) setFailure(detail);
       else useAppStore.getState().pushToast(detail, "error");
       setBusy(false);
     }
