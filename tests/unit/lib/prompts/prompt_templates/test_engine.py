@@ -32,7 +32,7 @@ def write_template(directory: Path, body: str, **metadata: object) -> Path:
     return path
 
 
-def test_render_list_and_read_source(tmp_path):
+def test_render_and_list_templates(tmp_path):
     write_template(tmp_path, "你好，{{ name }}。", output_schema="lib.script.script_models:Script")
     templates = PromptTemplates(tmp_path)
     assert templates.render("text/example", name="林清") == "你好，林清。"
@@ -41,7 +41,6 @@ def test_render_list_and_read_source(tmp_path):
     assert metadata.output_schema == "lib.script.script_models:Script"
     assert metadata.stage == "episode_plan"
     assert metadata.invoked_by.model_dump() == {"kind": "agent_tool", "name": "plan_episodes"}
-    assert templates.read_source("text/example") == ("你好，{{ name }}。", [])
 
 
 @pytest.mark.parametrize(
@@ -65,44 +64,12 @@ def test_stage_and_invoked_by_are_required_from_closed_sets(tmp_path, override, 
         PromptTemplates(tmp_path)
 
 
-def test_partial_catalog_carries_protected_flag_and_referencing_templates(tmp_path):
+def test_partial_frontmatter_is_stripped_before_render(tmp_path):
     write_template(tmp_path, '{{ partial("shared/overview") }}{{ partial("text/example/tail") }}{{ name }}')
-    other = tmp_path / "other.md"
-    other.write_text(
-        (tmp_path / "entry.md")
-        .read_text(encoding="utf-8")
-        .replace("text/example", "text/other")
-        .replace('{{ partial("text/other/tail") }}', ""),
-        encoding="utf-8",
-    )
     write_partial(tmp_path, "shared/overview", "---\nprotected: true\n---\n概述：")
     write_partial(tmp_path, "text/example/tail", "尾句")
     templates = PromptTemplates(tmp_path)
     assert templates.render("text/example", name="林清") == "概述：尾句林清"
-    _, partials = templates.read_source("text/example")
-    assert [partial.model_dump() for partial in partials] == [
-        {
-            "name": "shared/overview",
-            "source": "概述：",
-            "protected": True,
-            "referenced_by": ["text/example", "text/other"],
-        },
-        {"name": "text/example/tail", "source": "尾句", "protected": False, "referenced_by": ["text/example"]},
-    ]
-
-
-def test_read_partial_returns_single_catalog_entry_by_name(tmp_path):
-    write_template(tmp_path, '{{ partial("shared/overview") }}{{ name }}')
-    write_partial(tmp_path, "shared/overview", "---\nprotected: true\n---\n概述：")
-    templates = PromptTemplates(tmp_path)
-    assert templates.read_partial("shared/overview").model_dump() == {
-        "name": "shared/overview",
-        "source": "概述：",
-        "protected": True,
-        "referenced_by": ["text/example"],
-    }
-    with pytest.raises(TemplateError, match="shared/missing"):
-        templates.read_partial("shared/missing")
 
 
 def test_partial_frontmatter_accepts_only_boolean_protected(tmp_path):
@@ -181,9 +148,6 @@ def test_variant_partials_are_complete_and_readable(tmp_path):
     templates = PromptTemplates(tmp_path)
     assert templates.render("text/example", source_kind="novel", name="林清") == "小说\n林清"
     assert templates.render("text/example", source_kind="screenplay", name="林清") == "林清"
-    source, partials = templates.read_source("text/example")
-    assert source == body
-    assert {partial.source for partial in partials} == {'{{ partial("shared/label") }}\n', "小说\n", ""}
     with pytest.raises(TemplateError, match="source_kind"):
         templates.render("text/example", source_kind="unknown", name="林清")
 
