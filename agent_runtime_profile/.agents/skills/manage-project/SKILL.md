@@ -11,7 +11,7 @@ description: 查看项目待处理清单、管理项目设置与故事设定、�
 
 - 调用 `mcp__arcreel__get_pending_items` 读取与工作台一致的待处理清单，再结合 `mcp__arcreel__get_project_content` 核对分集播出顺序、创作类型与生成方式。
 - 只查进度时不修改项目数据。推进创作时按作者目标或清单中的 `target` 直接选用对应阶段技能（脚本 [generate-script](../generate-script/SKILL.md)、资产 [generate-assets](../generate-assets/SKILL.md)、分镜 [generate-storyboard](../generate-storyboard/SKILL.md)、剪辑 [edit-video](../edit-video/SKILL.md)），不强加固定顺序；存在多种创作方向时说明选择与费用差异。
-- 迁移失败时先排查失败文件，修复后用 `mcp__arcreel__retry_project_migration` 重试；项目备份导出、文件找回、升级保留副本取回与回收站清理在 Web「项目设置 → 文件与备份」完成。
+- 迁移失败时先排查失败文件，修复后用 `mcp__arcreel__retry_project_migration` 重试。找回整个项目、已删文件或升级保留的副本时，按[找回对象](references/project-operations.md#找回对象)选择入口。
 
 ## 宿主入口差异
 
