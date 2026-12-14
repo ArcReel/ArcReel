@@ -121,7 +121,7 @@ Add keys under Settings → Providers (different plans from the same vendor, suc
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 
-Before running ArcReel Agent with a unified provider text model, OAuth subscription, or managed engine, confirm under Settings → Agent that the matching agent CLI is installed and ready (Claude Code, Codex, and Antigravity support one-click managed installation; Pi requires local installation). The remaining items are optional: add an official subscription OAuth sign-in or a custom local ACP command (local ACP uses your own executable and does not require a managed CLI check), and choose the default provider text model or direct connection under New Session Defaults.
+Under **Settings → Agent**, click **New Agent**, choose an engine and select a connection method. You can [install managed versions](./agent-engines.md#cli-lifecycle) of Claude Code, Codex, Pi and Antigravity here. Provider models use existing credentials. Subscriptions require sign-in, and custom local ACP uses your own command. Then choose a default model, reasoning effort and permissions for new sessions.
 
 ### 3.3 Configure Concurrency and Cost {#configure-concurrency-and-cost}
 

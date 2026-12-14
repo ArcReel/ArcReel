@@ -121,7 +121,7 @@ http://localhost:1241
 
 ### 3.2 确认智能体 CLI 就绪与可选直连设置 {#configure-assistant}
 
-使用供应商文本模型、官方订阅 OAuth 或托管引擎运行 ArcReel Agent 前，先在「设置 → Agent」确认对应智能体 CLI 已安装并就绪（Claude Code、Codex、Antigravity 支持一键安装托管版本，Pi 需自行安装）。以下配置按需选用：添加官方订阅 OAuth 登录或自定义本地 ACP 命令（本地 ACP 使用用户自行提供的可执行命令，不依赖托管 CLI 检查），以及在「新会话默认设置」中选定新会话默认使用的供应商文本模型或直连。
+在「设置 → Agent」点击「新建 Agent」，选择引擎，再选择接入方式。Claude Code、Codex、Pi 和 Antigravity 都能在这里[安装托管版本](./agent-engines.md#cli-lifecycle)。供应商模型沿用已有凭证。订阅账号需要登录，自定义本地 ACP 使用你提供的命令。选定接入后，可以为新会话设置默认模型、推理强度和权限。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 

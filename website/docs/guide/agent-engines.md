@@ -42,7 +42,17 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 ### CLI 探测与托管安装 {#cli-lifecycle}
 
-ArcReel 按「显式配置路径 > ArcReel 托管目录（`runtime/managed-cli`） > 登录 Shell PATH」顺序解析智能体 CLI。在「设置 → Agent」可查看各引擎安装状态、管理 OAuth 订阅/本地 ACP 直连并配置新会话默认模型：Claude Code、Codex 与 Antigravity 支持一键安装或更新带校验和校验的托管发行版（升级采用活跃会话租约机制，不会中断正在进行的对话）；**Pi 不提供托管发行版自动安装**，需手动安装（如 `npm install -g @mariozechner/pi-coding-agent`）或配置显式可执行文件路径。显式配置的 CLI 路径经 `realpath` 校验，禁止指向任意项目目录或 `runtime/managed-cli` 之外的数据目录。
+在「设置 → Agent → 新建 Agent」选择引擎。也可以直接在左栏的「订阅与本地」或「供应商模型」中选择已有接入。
+
+1. 查看「引擎状态」。如果尚未安装 Claude Code、Codex、Pi 或 Antigravity，点击「安装托管版本」。页面会显示下载和校验进度。自定义本地 ACP 使用你提供的命令。
+2. 新建时，选择引擎支持的接入方式。订阅账号按提示登录，本地 ACP 填写命令和参数。选择「供应商模型」后，只需选择已有接入方案和兼容的模型。没有可选模型时，先到「供应商」配置凭证并启用文本模型。密钥只在供应商处维护。
+3. 点击「设为新会话默认」。在「新会话默认设置」调整推理强度和默认权限。已开始的会话和制作模型不受影响。要调整并发会话数和资源释放时间，展开「高级」。
+
+托管安装从官方发布源下载，校验 SHA-256 后装入数据目录的 `runtime/managed-cli`。Pi 使用[官方发行包](https://github.com/earendil-works/pi/releases)。点击「检查并更新」才会更新托管版本。校验失败时保留原版本，正在使用旧版的会话可以继续运行。
+
+Docker 运行镜像内置 Node.js，桌面端由桌面应用提供。源码部署会在服务进程和登录 Shell 的 `PATH` 中查找系统 Node.js。Pi 官方独立发行包可直接运行。若自行用 npm 安装，可使用 `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`。
+
+ArcReel 依次查找显式配置的路径、托管目录和登录 Shell 的 `PATH`。要改用托管版本，请先清除显式路径。显式路径经 `realpath` 校验，不能指向项目目录或托管目录以外的 ArcReel 数据目录。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 
@@ -70,7 +80,7 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
-在「设置 → Agent → MCP 服务」中可以统一登记、启停第三方 MCP 服务，一次配置即可被所有内嵌智能体引擎共享：
+在「设置 → Agent → 第三方 MCP」先选择服务生效范围。选择「整个实例」会影响所有项目。只想修改某个项目时，先核对项目名，再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
