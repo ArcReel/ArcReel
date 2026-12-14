@@ -87,6 +87,7 @@ function renderPage(path = "/app/settings", searchPath?: string) {
 describe("SystemConfigPage", () => {
   beforeEach(() => {
     useConfigStatusStore.setState(useConfigStatusStore.getInitialState(), true);
+    sessionStorage.clear();
     vi.restoreAllMocks();
 
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
@@ -111,7 +112,7 @@ describe("SystemConfigPage", () => {
     const user = userEvent.setup();
     renderPage("/app/settings", "section=default-models");
     const models = screen.getByRole("link", { name: "默认模型" });
-    const usage = screen.getByRole("link", { name: "使用记录" });
+    const usage = screen.getByRole("link", { name: "用量与费用" });
 
     const timeout = await screen.findByRole("textbox", { name: "视频轮询超时（秒）" });
     await user.clear(timeout);
@@ -123,5 +124,19 @@ describe("SystemConfigPage", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(usage).toHaveAttribute("aria-current", "page"));
+  });
+
+  it.each([
+    ["demo", "回到《掌声寄存处》", "/app/studio/demo/episodes/1/shots?shot=E1S02"],
+    ["other", "回到大厅", "/app/studio"],
+  ])("返回按钮写明来源；来源项目已不在时回到同一外壳的大厅（列表里有 %s）", async (listed, label, expected) => {
+    sessionStorage.setItem("arcreel:returnTo", "/app/studio/demo/episodes/1/shots?shot=E1S02");
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{ name: listed, title: "掌声寄存处" }] } as never);
+    const user = userEvent.setup();
+    const { history } = renderPage("/app/settings", "section=about");
+
+    await user.click(await screen.findByRole("button", { name: label }));
+
+    expect(history.at(-1)).toBe(expected);
   });
 });

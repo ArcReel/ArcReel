@@ -17,3 +17,16 @@ export function getAuthHeader(): string | null {
   const token = getToken();
   return token ? `Bearer ${token}` : null;
 }
+
+/** 读取登录令牌里的用户名（JWT 的 sub），只用于显示，不做校验；令牌由服务端在每次请求时校验。 */
+export function tokenSubject(token: string | null): string | null {
+  const payload = token?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const sub: unknown = (JSON.parse(json) as { sub?: unknown }).sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}

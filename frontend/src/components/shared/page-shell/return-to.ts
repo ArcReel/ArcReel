@@ -6,6 +6,7 @@ import {
   ROUTE_APP_ASSETS,
   ROUTE_APP_PROJECTS,
   ROUTE_APP_SETTINGS,
+  ROUTE_APP_STUDIO,
   WORKSPACE_ROUTE_FILES,
   WORKSPACE_ROUTE_SETTINGS,
   projectWorkspacePath,
@@ -77,4 +78,32 @@ export function useProjectSettingsReturn(projectName: string) {
     const sameProject = target !== null && workspaceProject(target) === projectName;
     navigate(sameProject ? target : projectWorkspacePath(projectName));
   }, [navigate, projectName]);
+}
+
+/**
+ * 全局设置的返回来源：进入前最后停留的应用地址。来自项目（新旧工作台或项目设置）时带项目名，
+ * 由调用方核对项目是否仍在；项目已删或改了目录名时退回同一外壳的大厅。没有记录时退回旧大厅，默认入口切换后改为新大厅。
+ */
+export type SettingsReturnSource =
+  | { kind: "project"; project: string; target: string; lobby: string }
+  | { kind: "lobby"; target: string }
+  | { kind: "other"; target: string };
+
+const SOURCE_PROJECT_PATH = new RegExp(`^(${ROUTE_APP_PROJECTS}|${ROUTE_APP_STUDIO})/([^/]+)`, "i");
+
+export function readSettingsReturnSource(): SettingsReturnSource {
+  const target = sessionStorage.getItem(RETURN_TO_KEY);
+  if (!target || !isAppPath(target)) return { kind: "lobby", target: ROUTE_APP_PROJECTS };
+  const pathname = normalizePath(target.split("?", 1)[0]);
+  if (pathname === ROUTE_APP_PROJECTS || pathname === ROUTE_APP_STUDIO) return { kind: "lobby", target };
+  const match = SOURCE_PROJECT_PATH.exec(target.split("?", 1)[0]);
+  if (match) {
+    try {
+      const lobby = match[1].toLowerCase() === ROUTE_APP_STUDIO ? ROUTE_APP_STUDIO : ROUTE_APP_PROJECTS;
+      return { kind: "project", project: decodeURIComponent(match[2]), target, lobby };
+    } catch {
+      return { kind: "lobby", target: ROUTE_APP_PROJECTS };
+    }
+  }
+  return { kind: "other", target };
 }

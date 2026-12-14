@@ -24,7 +24,7 @@ defineRegionScenarios("浅色主题", [
     colorScheme: "light",
     a11y: true,
     ready: async (page) => {
-      await page.getByRole("combobox", { name: "主题" }).waitFor();
+      await page.getByRole("combobox", { name: "界面语言" }).waitFor();
     },
   },
   {

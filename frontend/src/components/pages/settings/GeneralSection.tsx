@@ -1,12 +1,19 @@
-import { useId, type ReactNode } from "react";
-import { Play } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Download, Loader2, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { API } from "@/api";
+import type { SettingsSection } from "@/app-routes";
+import { studioProjectPath } from "@/components/studio/studio-location";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
-import { useOnboardingStore } from "@/stores/onboarding-store";
-import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
+import { useAuthStore } from "@/stores/auth-store";
+import { errMsg, isAbortError } from "@/utils/async";
+import { downloadBlob } from "@/utils/download";
+import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
+import { MediaStorageSection } from "./media-storage/MediaStorageSection";
+import { SettingCard, SettingRow, SettingsPageHeader } from "./SettingRows";
 
 const LANGUAGE_ITEMS = SUPPORTED_LANGUAGES.map((lang) => ({ value: lang, label: LANGUAGE_DISPLAY_LABELS[lang] }));
 
@@ -14,93 +21,166 @@ function isSupportedLanguage(value: unknown): value is SupportedLanguage {
   return SUPPORTED_LANGUAGES.includes(value as SupportedLanguage);
 }
 
-export function GeneralSection() {
-  const { t, i18n } = useTranslation(["dashboard", "onboarding"]);
-  const startTour = useOnboardingStore((s) => s.start);
-  const languageLabelId = useId();
-  const themeLabelId = useId();
-  const currentLanguage = i18n.language.split("-")[0];
-  const theme = useThemePreference();
-  const themeItems = THEME_PREFERENCES.map((value) => ({ value, label: t(`dashboard:settings_theme_${value}`) }));
+/** 通用页内的锚点分区：深链 section=media-storage / deleted-projects 打开通用页并滚到对应位置。 */
+const ANCHORS: Partial<Record<SettingsSection, string>> = {
+  "media-storage": "settings-media-storage",
+  "deleted-projects": "settings-deleted-projects",
+};
+
+export function GeneralSection({ anchor }: { anchor: SettingsSection }) {
+  const { t } = useTranslation("dashboard");
+  const anchorId = ANCHORS[anchor];
+  useEffect(() => {
+    if (!anchorId) return;
+    document.getElementById(anchorId)?.scrollIntoView?.({ block: "start" });
+  }, [anchorId]);
 
   return (
-    <div className="flex flex-col gap-6">
-      <h2 className="text-lg font-medium">{t("dashboard:settings_general")}</h2>
-      <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-        <SettingRow
-          label={
-            <span id={languageLabelId} className="text-sm font-medium">
-              {t("dashboard:settings_interface_language")}
-            </span>
-          }
-        >
-          <Select
-            items={LANGUAGE_ITEMS}
-            value={isSupportedLanguage(currentLanguage) ? currentLanguage : null}
-            onValueChange={(value) => {
-              if (isSupportedLanguage(value)) void i18n.changeLanguage(value);
-            }}
-          >
-            <SelectTrigger aria-labelledby={languageLabelId} className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LANGUAGE_ITEMS.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingRow>
-        <SettingRow
-          label={
-            <span id={themeLabelId} className="text-sm font-medium">
-              {t("dashboard:settings_theme")}
-            </span>
-          }
-        >
-          <Select
-            items={themeItems}
-            value={theme}
-            onValueChange={(value) => {
-              if (isThemePreference(value)) setThemePreference(value);
-            }}
-          >
-            <SelectTrigger aria-labelledby={themeLabelId} className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {themeItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingRow>
-        <SettingRow
-          label={<span className="text-sm font-medium">{t("onboarding:replay_title")}</span>}
-          description={t("onboarding:replay_desc")}
-        >
-          <Button variant="outline" onClick={startTour}>
-            <Play aria-hidden data-icon="inline-start" />
-            {t("onboarding:replay_action")}
-          </Button>
-        </SettingRow>
+    <div className="flex flex-col gap-8">
+      <SettingsPageHeader title={t("settings_nav_general")} description={t("settings_general_desc")} />
+      <SettingCard>
+        <LanguageRow />
+      </SettingCard>
+
+      <div id={ANCHORS["media-storage"]} className="scroll-mt-6">
+        <MediaStorageSection />
       </div>
+
+      <SettingCard title={t("settings_login_title")}>
+        <LoginRow />
+      </SettingCard>
+
+      <SettingCard title={t("diagnostics_section_title")}>
+        <DiagnosticsRow />
+      </SettingCard>
+
+      <DeletedProjectsSection id={ANCHORS["deleted-projects"]} />
     </div>
   );
 }
 
-function SettingRow({ label, description, children }: { label: ReactNode; description?: string; children: ReactNode }) {
+function LanguageRow() {
+  const { t, i18n } = useTranslation("dashboard");
+  const labelId = useId();
+  const currentLanguage = i18n.language.split("-")[0];
   return (
-    <div className="flex items-center justify-between gap-6 px-4 py-3">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        {label}
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
+    <SettingRow
+      label={
+        <span id={labelId} className="text-sm font-medium">
+          {t("settings_interface_language")}
+        </span>
+      }
+    >
+      <Select
+        items={LANGUAGE_ITEMS}
+        value={isSupportedLanguage(currentLanguage) ? currentLanguage : null}
+        onValueChange={(value) => {
+          if (isSupportedLanguage(value)) void i18n.changeLanguage(value);
+        }}
+      >
+        <SelectTrigger aria-labelledby={labelId} className="w-44">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {LANGUAGE_ITEMS.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingRow>
+  );
+}
+
+/** 登录：启用登录时显示当前账号并可登出；未启用时说明任何能访问本实例的人都可直接使用。 */
+function LoginRow() {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const username = useAuthStore((s) => s.username);
+  const logout = useAuthStore((s) => s.logout);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    API.getAuthStatus({ signal: controller.signal })
+      .then((status) => {
+        if (!controller.signal.aborted) setEnabled(status.enabled);
+      })
+      .catch((error: unknown) => {
+        if (!isAbortError(error)) setEnabled(null);
+      });
+    return () => controller.abort();
+  }, []);
+
+  if (enabled === false) {
+    return <SettingRow label={<span className="text-sm font-medium">{t("settings_login_disabled")}</span>} description={t("settings_login_disabled_desc")} />;
+  }
+  return (
+    <SettingRow
+      label={<span className="text-sm font-medium">{username ? t("settings_login_signed_in_as", { name: username }) : t("settings_login_signed_in")}</span>}
+      description={t("settings_login_desc")}
+    >
+      <Button variant="outline" onClick={logout}>
+        <LogOut aria-hidden data-icon="inline-start" />
+        {t("common:logout")}
+      </Button>
+    </SettingRow>
+  );
+}
+
+function DiagnosticsRow() {
+  const { t } = useTranslation("dashboard");
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
+
+  const download = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const { blob, filename } = await API.downloadDiagnostics();
+      downloadBlob(blob, filename);
+    } catch (err) {
+      if (mountedRef.current) setDownloadError(errMsg(err));
+    } finally {
+      if (mountedRef.current) setDownloading(false);
+    }
+  };
+
+  return (
+    <SettingRow
+      label={<span className="text-sm">{t("diagnostics_section_desc")}</span>}
+      description={
+        downloadError && (
+          <p role="alert" className="text-destructive">
+            {t("diagnostics_download_failed", { error: downloadError })}
+          </p>
+        )
+      }
+    >
+      <Button variant="outline" onClick={() => void download()} disabled={downloading}>
+        {downloading ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Download aria-hidden data-icon="inline-start" />}
+        {downloading ? t("diagnostics_downloading") : t("diagnostics_download")}
+      </Button>
+    </SettingRow>
+  );
+}
+
+function DeletedProjectsSection({ id }: { id?: string }) {
+  const { t } = useTranslation("dashboard");
+  const headingId = useId();
+  return (
+    <section id={id} aria-labelledby={headingId} className="flex scroll-mt-6 flex-col gap-3">
+      <h3 id={headingId} className="text-sm font-medium">
+        {t("lobby_deleted_projects")}
+      </h3>
+      <DeletedProjectsPanel openHref={studioProjectPath} />
+    </section>
   );
 }

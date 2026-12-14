@@ -20,7 +20,6 @@ import { errMsg, voidCall } from "@/utils/async";
 
 import { ConfigIssueNotice } from "./settings/ConfigIssueNotice";
 
-const AGENT_LANGUAGE_RULE_ID = "text/agent_language_rule";
 
 interface AgentRuntimeFields {
   cleanupDelaySeconds: string;
@@ -67,7 +66,7 @@ export function AgentConfigTab() {
             t={t}
             i18nKey="arcreel_agent_external_hint"
             components={{
-              guide: <Link href={settingsSectionPath("external-agent")} className="text-primary underline-offset-4 hover:underline" />,
+              guide: <Link href={settingsSectionPath("external-agent")} className="text-primary underline underline-offset-4" />,
             }}
           />
         </p>
@@ -77,20 +76,6 @@ export function AgentConfigTab() {
       <AgentSessionDefaultsSection key={connectionsRevision} />
       <AgentCliSection />
       <RuntimeSettings />
-      <p className="text-sm text-muted-foreground">
-        <Trans
-          t={t}
-          i18nKey="arcreel_agent_language_rule_hint"
-          components={{
-            templates: (
-              <Link
-                href={settingsSectionPath("prompt-templates", { template: AGENT_LANGUAGE_RULE_ID })}
-                className="text-primary underline-offset-4 hover:underline"
-              />
-            ),
-          }}
-        />
-      </p>
     </section>
   );
 }

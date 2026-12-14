@@ -11,7 +11,8 @@ import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-ti
 import type { UsageAgentSession, UsageAgentSessionRecord, UsageSummary } from "@/types";
 import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { usageCostParts } from "./usage-cost";
 import { formatShortDateTime } from "@/utils/date-format";
 import { UsagePager } from "./UsagePager";
 import {
@@ -45,15 +46,6 @@ function HintedText({ hint, children }: { hint: string; children: ReactNode }) {
       <InfoTipContent title={children}>{hint}</InfoTipContent>
     </InfoTip>
   );
-}
-
-function costText(cost: Record<string, number>): string {
-  const entries = costEntries(cost);
-  if (entries.length > 0) {
-    return entries.map(([currency, amount]) => formatCurrencyAmount(currency, amount, { maximumFractionDigits: 4 })).join(" + ");
-  }
-  const [currency] = Object.keys(cost);
-  return currency ? formatCurrencyAmount(currency, 0, { maximumFractionDigits: 4 }) : DASH;
 }
 
 export function UsageSessionsCard({
@@ -185,21 +177,7 @@ export function UsageSessionsCard({
                         {formatTokenAmount(session.input_tokens + session.output_tokens, i18n.language, t)}
                       </td>
                       <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
-                        {Object.keys(session.cost).length > 0 ? (
-                          costText(session.cost)
-                        ) : (session.subscription_calls ?? 0) > 0 ? (
-                          <span className="text-muted-foreground">
-                            {t("usage_subscription_badge")}
-                            {session.api_equivalent_cost && Object.keys(session.api_equivalent_cost).length > 0
-                              ? ` (${costText(session.api_equivalent_cost)})`
-                              : ""}
-                          </span>
-                        ) : (
-                          DASH
-                        )}
-                        {session.unpriced_calls > 0 && (
-                          <span className="block text-muted-foreground">{t("usage_session_partly_unpriced")}</span>
-                        )}
+                        <SessionCost session={session} />
                       </td>
                       <td className="num py-2 pr-3 text-xs whitespace-nowrap text-muted-foreground">
                         {formatShortDateTime(session.last_started_at) ?? DASH}
@@ -352,15 +330,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                 <td className="num px-2 py-1.5 text-right">{show(record.output_tokens)}</td>
                 <td className="num px-2 py-1.5 text-right whitespace-nowrap">
                   {record.billing_mode === "subscription" ? (
-                    <span className="whitespace-normal text-muted-foreground">
-                      {t("usage_subscription_badge")}
-                      {record.api_equivalent_cost != null && (
-                        <span className="block">
-                          {t("usage_subscription_api_equivalent")}{" "}
-                          {formatCurrencyAmount(record.currency, record.api_equivalent_cost, { maximumFractionDigits: 4 })}
-                        </span>
-                      )}
-                    </span>
+                    <span className="text-muted-foreground">{t("usage_cost_subscription_included")}</span>
                   ) : record.cost_amount === null ? (
                     <HintedText hint={t(unpricedReasonKey(record.unpriced_reason))}>
                       {t("usage_cost_unpriced")}
@@ -402,5 +372,19 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
         })}
       </tbody>
     </table>
+  );
+}
+
+function SessionCost({ session }: { session: UsageAgentSession }) {
+  const { t } = useTranslation("dashboard");
+  const { main, others, subscription, unpriced } = usageCostParts(session, null);
+  return (
+    <>
+      {main === null ? DASH : [main, ...others].join(" + ")}
+      {subscription > 0 && (
+        <span className="block text-muted-foreground">{t("usage_cost_subscription_calls", { count: subscription })}</span>
+      )}
+      {unpriced > 0 && <span className="block text-muted-foreground">{t("usage_session_partly_unpriced")}</span>}
+    </>
   );
 }

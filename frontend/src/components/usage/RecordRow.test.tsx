@@ -9,11 +9,7 @@ const providerLabel = (provider: string | null) =>
   provider === "google" ? "Google" : (provider ?? "—");
 
 describe("RecordRow", () => {
-  it.each([
-    [12.8, /^套餐包含\s*约 CN¥12\.80$/],
-    [0, /^套餐包含\s*约 CN¥0\.00$/],
-    [null, "套餐包含"],
-  ] as const)("shows the subscription cost cell for a %s estimate", (estimate, name) => {
+  it.each([12.8, 0, null] as const)("订阅调用只显示「订阅内」，不显示折算金额（等价估算 %s）", (estimate) => {
     render(
       <table>
         <tbody>
@@ -27,6 +23,6 @@ describe("RecordRow", () => {
         </tbody>
       </table>,
     );
-    expect(screen.getByRole("cell", { name })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "订阅内" })).toBeInTheDocument();
   });
 });

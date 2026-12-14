@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { getToken, setToken as saveToken, clearToken } from "@/utils/auth";
+import { getToken, setToken as saveToken, clearToken, tokenSubject } from "@/utils/auth";
 
 interface AuthState {
   token: string | null;
@@ -21,7 +21,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   initialize: () => {
     const token = getToken();
     if (token) {
-      set({ token, isAuthenticated: true, isLoading: false });
+      set({ token, username: tokenSubject(token), isAuthenticated: true, isLoading: false });
       return;
     }
     const controller = new AbortController();

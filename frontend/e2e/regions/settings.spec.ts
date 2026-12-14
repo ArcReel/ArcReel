@@ -47,22 +47,28 @@ async function assetLibraryReady(page: Page) {
   await page.getByRole("heading", { name: "供应商素材库", level: 2 }).waitFor();
 }
 
-const PROMPT_TEMPLATES = settings("prompt-templates");
-
 async function settingsReady(page: Page) {
   await page.getByRole("navigation", { name: "设置" }).getByRole("link", { name: "关于" }).waitFor();
 }
 
 defineRegionScenarios("全局设置", [
   {
-    name: "默认落在全出血档的供应商，侧栏与供应商列表各自滚动",
+    name: "默认落在通用页，导航只有六页，存储、登录、诊断包与已删除项目都在通用页",
     viewports: "both",
     a11y: true,
     path: "/app/settings",
     ready: async (page) => {
       await settingsReady(page);
       const sidebar = page.getByRole("navigation", { name: "设置" });
-      await expect(sidebar.getByRole("link", { name: /^供应商(?:\s|$)/ })).toHaveAttribute("aria-current", "page");
+      await expect(sidebar.getByRole("link")).toHaveText(["通用", "外观", "供应商", "Agent", "用量与费用", "关于"]);
+      await expect(sidebar.getByRole("link", { name: "通用" })).toHaveAttribute("aria-current", "page");
+      await page.getByRole("heading", { name: "已删除项目", level: 3 }).waitFor();
+    },
+    act: async (page) => {
+      const main = page.getByRole("main");
+      for (const name of ["媒体存储", "登录", "诊断包", "已删除项目"]) {
+        await expect(main.getByRole("heading", { name, level: 3 })).toBeVisible();
+      }
     },
   },
   {
@@ -80,8 +86,8 @@ defineRegionScenarios("全局设置", [
     },
   },
   {
-    name: "缺少供应商时提示只出现在供应商分区顶部，侧栏只标记问题所属的分区",
-    path: "/app/settings",
+    name: "缺少供应商时提示只出现在供应商分区顶部，侧栏只标记问题所属的页",
+    path: settings("providers"),
     ready: async (page) => {
       await settingsReady(page);
       await page.getByRole("note", { name: "配置不完整" }).waitFor();
@@ -89,7 +95,7 @@ defineRegionScenarios("全局设置", [
     act: async (page) => {
       const nav = page.getByRole("navigation", { name: "设置" });
       const flagged = nav.getByRole("link").filter({ has: page.getByRole("img", { name: "配置不完整" }) });
-      await expect(flagged).toHaveText(["供应商", "ArcReel Agent"]);
+      await expect(flagged).toHaveText(["供应商", "Agent"]);
       await expect(page.getByRole("note", { name: "配置不完整" })).toBeInViewport();
     },
   },
@@ -146,34 +152,6 @@ defineRegionScenarios("全局设置", [
       await expect(page.getByRole("heading", { name: "素材库账号", level: 3 })).toBeVisible();
       await expect(page.getByRole("heading", { name: "推理凭证绑定", level: 3 })).toBeVisible();
       await expect(page.getByRole("radiogroup", { name: "新增图片保存位置" })).toHaveCount(0);
-    },
-  },
-  {
-    name: "提示词模板列表按创作类型筛选",
-    path: PROMPT_TEMPLATES,
-    ready: async (page) => {
-      await settingsReady(page);
-      await page.getByRole("heading", { name: "提示词模板", level: 2 }).waitFor();
-    },
-    act: async (page) => {
-      const contentMode = page.getByRole("group", { name: "创作类型" });
-      await contentMode.getByRole("button", { name: "旁白/解说" }).click();
-      await expect(contentMode.getByRole("button", { name: "旁白/解说" })).toHaveAttribute("aria-pressed", "true");
-    },
-  },
-  {
-    name: "提示词模板详情：展开片段与输出结构后滚动到底",
-    path: `${PROMPT_TEMPLATES}&template=text/episode_plan`,
-    ready: async (page) => {
-      await settingsReady(page);
-      await page.getByRole("heading", { name: "分集规划", level: 2 }).waitFor();
-    },
-    act: async (page) => {
-      const main = page.getByRole("main");
-      await main.getByRole("button", { name: /variant\("text\/episode_plan\/intro"/ }).click();
-      await main.getByRole("button", { name: /输出结构/ }).click();
-      await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(main.getByRole("table")).toBeInViewport();
     },
   },
 ], { spec: "settings.spec.ts" });

@@ -153,7 +153,7 @@ export function CredentialsSection({ onChange }: { onChange?: () => void }) {
                 providers: (
                   <Link
                     href={settingsSectionPath("providers")}
-                    className="text-primary underline-offset-4 hover:underline"
+                    className="text-primary underline underline-offset-4"
                   />
                 ),
               }}

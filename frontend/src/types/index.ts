@@ -5,7 +5,6 @@ export * from "./agent/assistant";
 export * from "./projects/workspace";
 export * from "./projects/focus";
 export * from "./system/system";
-export * from "./projects/prompt-template";
 export * from "./system/api-key";
 export * from "./providers/provider";
 export * from "./providers/catalog";
