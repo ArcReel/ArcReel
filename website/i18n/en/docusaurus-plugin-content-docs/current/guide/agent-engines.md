@@ -26,7 +26,7 @@ ArcReel Agent supports two source categories:
   - **Anthropic Messages** → Claude Code by default (overrideable to Pi)
   - **OpenAI Responses** → Codex by default (overrideable to Pi)
   - **OpenAI Chat Completions / Gemini** → Pi
-- **Direct Agent connections**: configure official subscription OAuth sign-in or custom local ACP commands under Settings → ArcReel Agent; the composer displays the engine type explicitly for direct connections.
+- **Direct Agent connections**: configure official subscription OAuth sign-in or custom local ACP commands under Settings → Agent; the composer displays the engine type explicitly for direct connections.
 
 > Unified provider API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
 
@@ -42,7 +42,7 @@ You can send more messages while the agent works. The server keeps pending messa
 
 ### CLI Detection and Managed Installation {#cli-lifecycle}
 
-ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → ArcReel Agent you can inspect installation status, manage OAuth subscription / local ACP direct connections, and configure new-session defaults: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
+ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → Agent you can inspect installation status, manage OAuth subscription / local ACP direct connections, and configure new-session defaults: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -50,7 +50,7 @@ Subscription sign-in strictly delegates to each engine's official unmodified CLI
 
 ### 2.1 Local Browser Sign-In {#oauth-local}
 
-On a workstation with a desktop browser, open Settings → ArcReel Agent, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
+On a workstation with a desktop browser, open Settings → Agent, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
 
 ### 2.2 Headless Remote and Docker Sign-In {#oauth-remote}
 
@@ -60,7 +60,7 @@ To preserve sign-in state across container rebuilds, mount the per-engine state 
 
 ### 2.3 Team-Shared Instance Compliance Guidance {#team-compliance}
 
-> **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) unified provider API keys** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered unified provider keys also keep cash reference spend clearly tracked in Usage Records.
+> **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) unified provider API keys** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered unified provider keys also let you review estimated costs in Settings → Usage & cost.
 
 ## 3. Unified MCP Server Registry {#mcp-registry}
 
@@ -70,7 +70,7 @@ Both hosts show the same risk information for shared tools. MCP annotations iden
 
 If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
 
-Under Settings → MCP Services, you can register and toggle third-party MCP servers once and share them across all embedded engines:
+Under Settings → Agent → MCP Services, you can register and toggle third-party MCP servers once and share them across all embedded engines:
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.

@@ -41,13 +41,15 @@ sidebar_position: 1
 
 ArcReel 1.0.0 使用**统一供应商**管理全部 HTTP API 密钥，同时为个人订阅与本地工具提供独立的**智能体直连**。
 
+在项目大厅点击「设置」。在项目里，点击侧栏底部的账号行即可打开全局设置。「通用」里可以切换语言、配置存储、查看登录状态、下载诊断包和找回已删除的项目。要改主题、透明度或动效，请打开「外观」。
+
 #### 统一供应商凭据 {#media-and-text-credentials}
 
 在「设置 → 供应商」配置内置或自定义供应商的密钥即可同时驱动文本、图片、视频、旁白配音（TTS）与 ArcReel Agent。打开[供应商与模型配置](./providers.md#capability-matrix)查看内置厂商的分组与接入方案说明，并在「设置 → 供应商」查看当前版本开放的模型清单。
 
 #### 智能体直连（可选） {#assistant-credentials}
 
-若希望直接使用 Claude Code、Codex、Antigravity 的官方订阅 OAuth 账号，或接入自定义本地 ACP 命令驱动 ArcReel Agent，可在「设置 → ArcReel Agent」单独配置直连，无需填写 API 密钥。详细说明见[智能体引擎、MCP 与记忆](./agent-engines.md)。
+若希望直接使用 Claude Code、Codex、Antigravity 的官方订阅 OAuth 账号，或接入自定义本地 ACP 命令驱动 ArcReel Agent，可在「设置 → Agent」单独配置直连，无需填写 API 密钥。详细说明见[智能体引擎、MCP 与记忆](./agent-engines.md)。
 
 ## 2. 部署 ArcReel {#deploy-arcreel}
 
@@ -115,11 +117,11 @@ http://localhost:1241
 
 ### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → 供应商」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像未预装 Claude Code、Codex 或 Pi CLI；若准备用供应商文本模型驱动 ArcReel Agent，需先按第 3.2 节确认对应智能体 CLI 已安装并就绪。
+在「设置 → 供应商」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 供应商 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像未预装 Claude Code、Codex 或 Pi CLI；若准备用供应商文本模型驱动 ArcReel Agent，需先按第 3.2 节确认对应智能体 CLI 已安装并就绪。
 
 ### 3.2 确认智能体 CLI 就绪与可选直连设置 {#configure-assistant}
 
-使用供应商文本模型、官方订阅 OAuth 或托管引擎运行 ArcReel Agent 前，先在「设置 → ArcReel Agent」确认对应智能体 CLI 已安装并就绪（Claude Code、Codex、Antigravity 支持一键安装托管版本，Pi 需自行安装）。以下配置按需选用：添加官方订阅 OAuth 登录或自定义本地 ACP 命令（本地 ACP 使用用户自行提供的可执行命令，不依赖托管 CLI 检查），以及在「新会话默认设置」中选定新会话默认使用的供应商文本模型或直连。
+使用供应商文本模型、官方订阅 OAuth 或托管引擎运行 ArcReel Agent 前，先在「设置 → Agent」确认对应智能体 CLI 已安装并就绪（Claude Code、Codex、Antigravity 支持一键安装托管版本，Pi 需自行安装）。以下配置按需选用：添加官方订阅 OAuth 登录或自定义本地 ACP 命令（本地 ACP 使用用户自行提供的可执行命令，不依赖托管 CLI 检查），以及在「新会话默认设置」中选定新会话默认使用的供应商文本模型或直连。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 
