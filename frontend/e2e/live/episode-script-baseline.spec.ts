@@ -60,8 +60,15 @@ for (const initial of ["ready", "missing"] as const) {
       await subscribe.wait;
       await route.continue();
     });
-    await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1S01`, { waitUntil: "domcontentloaded" });
+    const credentials = "/api/v1/providers/gemini-aistudio/credentials";
+    const fixture = await request.post(credentials, {
+      data: { name: `Script ${initial} image fixture`, api_key: "local-smoke-key" },
+    });
+    await expect(fixture).toBeOK();
+    const { id, is_active } = await fixture.json() as { id: number; is_active: boolean };
     try {
+      if (!is_active) await write(request, `${credentials}/${id}/activate`);
+      await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1S01`, { waitUntil: "domcontentloaded" });
       await Promise.all([firstRead.wait, workspaceStarted.wait]);
       if (initial === "missing") await createScript();
       await setPrompt("新提示词");
@@ -88,6 +95,7 @@ for (const initial of ["ready", "missing"] as const) {
       subscribe.open();
       releaseWorkspace.open();
       releaseScript.open();
+      await expect(await request.delete(`${credentials}/${id}`)).toBeOK();
     }
   });
 }
