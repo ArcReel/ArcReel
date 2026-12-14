@@ -91,3 +91,23 @@ for (const initial of ["ready", "missing"] as const) {
     }
   });
 }
+
+test("a workspace refresh cannot move the base of a story setting draft", async ({ page, request }) => {
+  const name = "live-story-conflict";
+  const project = `/api/v1/projects/${name}`;
+  await write(request, "/api/v1/onboarding/seen", {});
+  await write(request, "/api/v1/projects", { name, title: name, generation_mode: "storyboard" });
+  await page.goto(`/app/studio/${name}/settings`);
+  const synopsis = page.getByRole("textbox", { name: "梗概" });
+  await synopsis.fill("本地草稿");
+  const remote = await request.patch(`${project}/overview`, { data: { synopsis: "另窗修改", base: { synopsis: "" } } });
+  await expect(remote).toBeOK();
+  await expect(page.getByRole("button", { name: "采用新内容" })).toBeVisible();
+
+  const reply = page.waitForResponse((response) => new URL(response.url()).pathname === `${project}/overview`);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await reply).status()).toBe(409);
+  await expect(synopsis).toHaveValue("本地草稿");
+  await page.getByRole("button", { name: "放弃修改" }).click();
+  await expect(synopsis).toHaveValue("另窗修改");
+});

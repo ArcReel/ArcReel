@@ -144,7 +144,7 @@ export function storyEdit(
   value: ProjectSettingsForm,
   saved: ProjectSettingsForm,
 ): { changes: Partial<StorySetting>; base: Partial<StorySetting> } | null {
-  const changed = STORY_FIELDS.filter((field) => value.story[field].trim() !== saved.story[field]);
+  const changed = STORY_FIELDS.filter((field) => value.story[field] !== saved.story[field] && value.story[field].trim() !== saved.story[field]);
   if (changed.length === 0) return null;
   return {
     changes: Object.fromEntries(changed.map((field) => [field, value.story[field].trim()])),

@@ -10,7 +10,9 @@ This page explains how to browse project files in the project settings, where de
 
 ## File view {#file-view}
 
-Open **Project Settings** at the bottom of the workspace sidebar and go to the **Files & backup** tab to browse every file in the project as a directory tree that mirrors the disk. Each file and directory shows its size, and large directories expand on demand. Infrastructure files such as lock files, migration backups, and internal metadata are not shown.
+In the project sidebar, open **Project Settings → Files & backup**. Click **Export backup** to download a project ZIP. Download the original final cut or Jianying draft separately in the Edit stage.
+
+Browse the directory tree under **Project files**. Each file and directory shows its size, and large directories expand on demand. Infrastructure files such as lock files, migration backups, and internal metadata are not shown.
 
 Select a file to preview images, video, audio, and text (including JSON). Large files are not previewed in the page. Any file can be downloaded.
 
@@ -26,7 +28,7 @@ Each file is labeled with its role in the project:
 | Agent configuration | `CLAUDE.md` and the skills under `.claude/` | No |
 | Project memory | The Agent's project memory | No; you can jump to the project memory screen to edit it |
 
-From a referenced file you can jump to the screen that owns it (assets, storyboards, the grid view, episodes, the edit timeline, or project settings); types with item-level focus (assets, storyboards, episodes, and edit timelines) also focus the matching entry. Click **Back** on the project settings page to return to the episode or view you came from. That screen explains the impact of a change, so edits and deletions happen there.
+From a referenced file you can jump to the screen that owns it (assets, storyboards, the grid view, episodes, the edit timeline, or project settings); types with item-level focus (assets, storyboards, episodes, and edit timelines) also focus the matching entry. Review the impact of a deletion on the screen that owns the file. In project settings, click **Back to workbench** in the sidebar to return to the same episode and view.
 
 To delete an unreferenced file or a past version, select it and click **Move to project trash**. No confirmation dialog appears; the notification has a **Restore** button so you can undo right away. When you select several files, each file becomes its own deletion record, so you can restore one of them later. The snapshot of the current version cannot be deleted.
 

@@ -122,6 +122,7 @@ interface EditorOptions {
   /** 当前读到的项目设置；外部改动后更新它，编辑单元据此提示或接上新内容。 */
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
+  refresh?: () => Promise<boolean>;
 }
 
 export interface ProjectSettingsEditor {
@@ -138,6 +139,7 @@ export function useProjectSettingsEditor({
   facts,
   source,
   allowNavigation,
+  refresh,
 }: EditorOptions): ProjectSettingsEditor {
   const { t, i18n } = useTranslation("dashboard");
   const { globals } = context;
@@ -158,7 +160,7 @@ export function useProjectSettingsEditor({
     candidates,
   );
 
-  const save = useCallback(
+  const persist = useCallback(
     async (value: ProjectSettingsForm, saved: ProjectSettingsForm): Promise<ProjectSettingsForm> => {
       if (basicsInvalid(value, facts)) {
         throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
@@ -207,7 +209,24 @@ export function useProjectSettingsEditor({
     [projectName, facts, globals, t, i18n],
   );
 
-  const unit = useEditUnit({ source, save, isEqual: formEqual, allowNavigation });
+  const save = useCallback(
+    async (value: ProjectSettingsForm, saved: ProjectSettingsForm) => {
+      let next: ProjectSettingsForm;
+      try {
+        next = await persist(value, saved);
+      } catch (error) {
+        // 冲突或部分成功时也回读，供作者放弃草稿后查看。
+        await refresh?.();
+        throw error;
+      }
+      if (refresh && !(await refresh())) {
+        throw new PartialSaveError(t("common:write_refresh_failed"), { saved: next, value: next });
+      }
+      return next;
+    },
+    [persist, refresh, t],
+  );
+  const unit = useEditUnit({ source, save, isEqual: formEqual, allowNavigation, preserveDraftBase: true });
   const { value, savedValue, setValue } = unit;
 
   const stylePreview = value.style.kind === "image" ? value.style.preview : null;

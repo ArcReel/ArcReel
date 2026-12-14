@@ -262,7 +262,7 @@ Deleting a whole project moves it to **Deleted projects** in Settings → Genera
 
 ### What is the difference between a project ZIP and a full-instance backup? {#project-zip-vs-full-backup}
 
-A project ZIP imports or migrates a single project. Create one with **Export backup** under **Project Settings → Files & backup**. To import it, create a project in the lobby and choose to import from a backup; you get a separate new project and the original project is not changed. There are two export scopes:
+A project ZIP imports or migrates a single project. Create one with **Export backup** under **Project Settings → Files & backup**. To import it, choose **Import from backup** when creating a project in the lobby. If the project ID already exists, choose **Auto Rename and Import** to keep both copies. Choose one of two export scopes.
 
 - **Current Version Only**: generated media keeps only the versions currently in use, while edit revisions are kept in full. The file is smaller.
 - **All Data**: includes every version of generated media and all edit revisions.

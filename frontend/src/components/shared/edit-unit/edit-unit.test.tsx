@@ -538,7 +538,7 @@ describe("外部更新", () => {
     rerender(<NoteEditor source="Agent 改写的备注" save={save} inline />);
 
     expect(note()).toHaveValue("Agent 改写的备注");
-    expect(screen.queryByText("此内容已被 Agent 更新")).not.toBeInTheDocument();
+    expect(screen.queryByText("此内容已在别处更新")).not.toBeInTheDocument();
   });
 
   it("有未保存修改时保留修改并提示，可以采用新内容", async () => {
@@ -550,11 +550,11 @@ describe("外部更新", () => {
     rerender(<NoteEditor source="Agent 改写的备注" save={save} inline />);
 
     expect(note()).toHaveValue("原始备注，补充");
-    expect(screen.getByText("此内容已被 Agent 更新")).toBeInTheDocument();
+    expect(screen.getByText("此内容已在别处更新")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "采用新内容" }));
 
     expect(note()).toHaveValue("Agent 改写的备注");
-    expect(screen.queryByText("此内容已被 Agent 更新")).not.toBeInTheDocument();
+    expect(screen.queryByText("此内容已在别处更新")).not.toBeInTheDocument();
   });
 });
