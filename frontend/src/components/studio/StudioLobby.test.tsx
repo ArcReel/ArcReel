@@ -7,8 +7,13 @@ import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { ProjectData, ProjectSummary, WorkspaceResponse } from "@/types";
+import { makeWorkspaceResponse } from "@/test/factories";
+import type { ProjectData, ProjectSummary } from "@/types";
 import { StudioLobby } from "./StudioLobby";
+
+const emptyProject = (title: string): ProjectData => ({
+  title, content_mode: "drama", style: "", characters: {}, episodes: [],
+});
 
 const summary = (name: string, title: string): ProjectSummary => ({
   name,
@@ -127,7 +132,7 @@ it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", asy
 
 it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
-  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "idea", project: { episodes: [] } as unknown as ProjectData });
+  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "idea", project: emptyProject("送信人") });
   const episode = vi.spyOn(API, "createEpisode").mockResolvedValue({ episode: 1 });
   const send = vi.spyOn(API, "sendAssistantMessage");
   const router = await openLobby();
@@ -138,7 +143,7 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并开始构思" })));
 
   expect(create).toHaveBeenCalledOnce();
-  expect(episode).toHaveBeenCalledWith("idea", { source_kind: "novel" });
+  expect(episode).toHaveBeenCalledWith("idea", { if_empty: true });
   expect(send).not.toHaveBeenCalled();
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain("替未来寄信的快递员");
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
@@ -147,8 +152,9 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
 
 it("原文导入失败后重试沿用已建项目，成功后落到整本原文", async () => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
-  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "book", project: { episodes: [] } as unknown as ProjectData });
-  vi.spyOn(API, "getWorkspace").mockResolvedValue({ project: { episodes: [] } } as unknown as WorkspaceResponse);
+  const project = emptyProject("长篇");
+  const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "book", project });
+  vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
   const upload = vi.spyOn(API, "uploadFile").mockRejectedValueOnce(new Error("磁盘已满")).mockResolvedValue({ success: true });
   const router = await openLobby();
 

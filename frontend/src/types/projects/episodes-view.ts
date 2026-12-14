@@ -10,6 +10,7 @@ export interface StopEpisodePlanningResponse {
 }
 
 export interface CreateEpisodeBody {
+  if_empty?: boolean;
   after?: number | null;
   title?: string;
   hook?: string;

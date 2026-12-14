@@ -63,6 +63,18 @@ def _order(pm: ProjectManager) -> list[int]:
     return [entry["episode"] for entry in pm.load_project("demo")["episodes"]]
 
 
+def test_first_episode_retry_reuses_the_original_without_overwriting_or_blocking_normal_creation(tmp_path, monkeypatch):
+    client, pm = _client(monkeypatch, tmp_path, [])
+    url = "/api/v1/projects/demo/episodes"
+    with client:
+        assert client.post(url, json={"if_empty": True, "title": "首稿"}).json()["episode"] == 1
+        assert client.post(url, json={}).json()["episode"] == 2
+        client.post(f"{url}/2/move", json={"after": None})
+        assert client.post(url, json={"if_empty": True}).json()["episode"] == 1
+    assert _order(pm) == [2, 1]
+    assert pm.load_project("demo")["episodes"][1]["title"] == "首稿"
+
+
 def test_move_is_independent_of_split_order(tmp_path, monkeypatch):
     client, pm = _client(monkeypatch, tmp_path, [_cut(1, 0, 5), _cut(2, 5, 10)])
 

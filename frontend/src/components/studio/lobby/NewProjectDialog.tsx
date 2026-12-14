@@ -173,28 +173,22 @@ export function NewProjectDialog({
 
   async function finish(project: Created) {
     const { name } = project;
-    // 响应丢失时写入可能已完成。只读取项目清单，避免重试重复上传或另建一集。
-    const data = created ? (await API.getWorkspace(name, { includeEpisodes: false })).project : project.project;
     if (sourceKind) {
-      if (data.whole_source_files?.length) {
-        setSourceExists(true);
-        setFailure(t("studio_new_existing_source"));
-        setBusy(false);
-        return null;
-      }
+      // 上次上传可能已落盘，重试前先核对原文清单。
+      const data = created ? (await API.getWorkspace(name, { includeEpisodes: false })).project : project.project;
+      if (data.whole_source_files?.length) return { target: studioProjectPath(name), existingSource: true };
       const file = sourceFile ?? new File([sourceText], "source.txt", { type: "text/plain" });
       const result = await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
       if (result.overview_error) {
         useAppStore.getState().pushToast(t("studio_new_story_skipped", { message: result.overview_error }), "warning");
       }
       // 整本原文落在项目根的原文视图，从这里续切分集。
-      return studioProjectPath(name);
+      return { target: studioProjectPath(name) };
     }
-    const episode = data.episodes[0]?.episode ??
-      (await API.createEpisode(name, start === "idea" ? { source_kind: "novel" } : {})).episode;
-    if (start === "blank") return buildStudioPath(episodeLocation(name, episode));
-    prefillIdea(name, episode);
-    return buildStudioPath(episodeLocation(name, episode, NEW_SESSION));
+    // 广告项目自带一集。其余起点由服务端在项目锁内复用或新建首集。
+    const episode = project.project.episodes[0]?.episode ?? (await API.createEpisode(name, { if_empty: true })).episode;
+    if (start === "idea") prefillIdea(name, episode);
+    return { target: buildStudioPath(episodeLocation(name, episode, start === "idea" ? NEW_SESSION : null)) };
   }
 
   async function submit() {
@@ -204,12 +198,18 @@ export function NewProjectDialog({
     let project: Created | null = created;
     try {
       project = await ensureProject();
-      const target = await finish(project);
-      if (!target) return;
+      const { target, existingSource } = await finish(project);
       if (!mounted.current) {
-        useAppStore.getState().pushToast(t("studio_new_created", { title: basics.title }), "success", {
+        const message = existingSource ? t("studio_new_existing_source") : t("studio_new_created", { title: basics.title });
+        useAppStore.getState().pushToast(message, existingSource ? "warning" : "success", {
           action: { label: t("studio_new_open_created"), onClick: () => navigate(target) },
         });
+        return;
+      }
+      if (existingSource) {
+        setSourceExists(true);
+        setFailure(t("studio_new_existing_source"));
+        setBusy(false);
         return;
       }
       onClose();
