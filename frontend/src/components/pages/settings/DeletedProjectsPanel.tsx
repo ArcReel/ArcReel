@@ -35,13 +35,14 @@ interface Restored {
   /** 恢复后的目录名；原名被占用时服务端加了后缀。 */
   name: string;
   renamed: boolean;
-  needsRefresh: boolean;
+  receipt: number;
 }
 
 // 按删除记录而非项目名互斥，跨面板重挂载。只向完成时仍可见的面板交付结果。
 type Operation = "restore" | "purge";
 const pending = new Map<string, Operation>();
 const deletedList = createListRefresh();
+let latestReceipt = 0;
 useAuthStore.subscribe((state, previous) => {
   if (state.sessionVersion !== previous.sessionVersion) pending.clear();
 });
@@ -51,6 +52,7 @@ const panels = new Set<{
   setFailure: (id: string, message: string) => void;
   dropProject: (id: string) => void;
   restored: (item: Restored) => void;
+  refreshed: (through: number) => void;
 }>();
 
 function setBusy(id: string, operation: Operation | null) {
@@ -60,8 +62,12 @@ function setBusy(id: string, operation: Operation | null) {
 }
 
 async function refreshLists() {
+  // 只放行发起读取时已确认的恢复。后到的回执仍要等自己的回读。
+  const through = latestReceipt;
   const results = await Promise.all([deletedList.refresh(), invalidateProjectList()]);
-  return results.every((result) => result === undefined || result === "success");
+  if (results.some((result) => result !== undefined && result !== "success")) return false;
+  for (const panel of panels) panel.refreshed(through);
+  return true;
 }
 
 function useDeletedProjectsAction() {
@@ -89,6 +95,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [busyIds, setBusyIds] = useState<ReadonlyMap<string, Operation>>(() => new Map(pending));
   const [restored, setRestored] = useState<Restored[]>([]);
+  const [refreshedThrough, setRefreshedThrough] = useState(0);
   const [failures, setFailures] = useState(() => new Map<string, string>());
   const returnAction = useDeletedProjectsAction();
   const [purging, setPurging] = useState<DeletedProject | null>(null);
@@ -112,14 +119,11 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
     }
   }, []);
 
-  const waiting = restored.filter((item) => item.needsRefresh);
+  const waiting = restored.filter((item) => item.receipt > refreshedThrough);
   async function retry() {
     setRefreshing(true);
-    if (!waiting.length) {
-      await deletedList.refresh();
-    } else if (await refreshLists()) {
-      setRestored((items) => items.map((item) => waiting.includes(item) ? { ...item, needsRefresh: false } : item));
-    }
+    if (waiting.length) await refreshLists();
+    else await deletedList.refresh();
     setRefreshing(false);
   }
 
@@ -151,6 +155,9 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
           ? { status: "ready", listing: { ...current.listing, projects: current.listing.projects.filter((p) => p.id !== id) } }
           : current);
       },
+      refreshed(through: number) {
+        setRefreshedThrough((current) => Math.max(current, through));
+      },
       restored(item: Restored) {
         setRestored((current) => [item, ...current.filter((other) => other.id !== item.id)]);
       },
@@ -176,9 +183,9 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
       if (!name) throw new Error("Missing restored project name");
       if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       for (const panel of panels) panel.dropProject(id);
+      const item = { id, title, name, renamed: name !== project.name, receipt: ++latestReceipt };
       const needsRefresh = !(await refreshLists());
       if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
-      const item = { id, title, name, renamed: name !== project.name, needsRefresh };
       if (panels.size) {
         for (const panel of panels) panel.restored(item);
       } else {
@@ -308,7 +315,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
       )}
       {restored.length > waiting.length && (
         <ul aria-label={t("dashboard:deleted_projects_restored_list")} className="flex flex-col gap-2">
-          {restored.filter((item) => !item.needsRefresh).map((item) => (
+          {restored.filter((item) => item.receipt <= refreshedThrough).map((item) => (
             <li key={item.id} role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-4 py-3">
               <CircleCheck aria-hidden className="size-4 shrink-0 text-primary" />
               <p className="min-w-0 flex-1 basis-60 text-sm wrap-break-word">
