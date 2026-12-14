@@ -251,7 +251,7 @@ async def get_workspace(
             summary["repair_reason"] = present_episode_diagnostics(data.repair_reason, project, _t)
         payload = {"project": project, "summary": summary, "asset_fingerprints": fingerprints}
         if report is not None:
-            payload["migration_report"] = report.model_dump(mode="json")
+            payload["migration_report"] = report.public_payload()
         response = JSONResponse(payload)
         logger.info(
             "workspace %s summary=%.4fs fingerprints=%.4fs serialization=%.4fs",

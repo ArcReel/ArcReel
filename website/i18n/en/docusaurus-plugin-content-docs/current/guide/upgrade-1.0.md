@@ -66,7 +66,7 @@ Startup, project import, and restoration of deleted projects follow the same upg
 
 - **After startup or project restoration**, open the project and select **Upgrade report** in the top bar. In narrow spaces, look for a document icon and a count. **Close** or Esc keeps the notice. **Got it, don't show again** acknowledges only the current report. The button disappears when there is nothing left to review.
 - **When importing a ZIP**, review any changes and copy paths in the preview. Canceling leaves the original ZIP intact. Once you confirm the import, Studio does not show the same notice again.
-- **To retrieve a copy**, follow the backup path under **Changed**, relative to the project folder. For example, look for `source/episode_1.txt.kept.v22-1`. **Not carried over** lists files left in place but unregistered. Administrators can review `.migration_report.json` in the project folder. Copy the files outside the project to inspect them, then save edits through Studio.
+- **To retrieve a copy**, follow the backup path under **Changed**, relative to the project folder. For example, look for `source/episode_1.txt.kept.v22-1`. **Not carried over** lists files left in place by their paths relative to the project folder. Check whether the files are readable and upload or generate them again if needed. Administrators can find diagnostic details in `.migration_report.json` in the project folder. Copy the files outside the project to inspect them, then save edits through Studio.
 
 #### Check scripts, sources, and media {#check-content}
 
