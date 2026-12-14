@@ -69,10 +69,10 @@ node $S/drive.mjs --data-dir <D> --evidence-dir <E>            # 认证实例加
 
 `drive.mjs` 先运行一次 Doctor 作为门禁，未通过则不打开浏览器。之后用 Playwright（Chromium，`zh-CN`，`reducedMotion: reduce`，`deviceScaleFactor: 1`）按 [features/](features/README.md) 地图驱动真实入口，依次执行：
 
-1. **种子主路径**（1440×900，浅色）：打开大厅，度量首次引导浮层后点「跳过」，经两步向导新建项目（断言标题框获得初始焦点），新建一集并填写原文。然后刷新页面，回读标题和原文，并核对 `project.json` 与 `source/episode_1.txt` 的落盘内容。
+1. **种子主路径**（浅色 1440×900）从 `/` 进入大厅，度量并跳过首次引导。新建空白旁白项目时检查标题初始焦点。在第一集保存原文，手动添加一镜，刷新后回读镜头、原文、项目标题和大厅卡片，核对磁盘上的项目与原文。
 2. **主题持久化**：在「设置 → 外观」通过「主题」单选组切换到浅色或深色，刷新后确认 `.dark` 类与 `localStorage` 均保持不变。
-3. **视觉矩阵**：浅色和深色两种主题，分别跑 `1280×800`、`1440×900`、`1920×1080`、`2560×1440` 四个桌面档和 `3840×2160` 4K 抽检。每格使用全新的浏览器上下文，依次走查大厅、新建项目向导（取消后项目数不变）、项目概览、「添加一集」菜单、新建一集弹窗、分集页，共 6 屏。每屏先截图并度量常态，最后做键盘焦点探针。
-4. **窄窗探针**（`1024×768`，两种主题）：只检查 `<1280` 侧栏折叠断点是否仍可操作，包括自动折叠、展开、导航与主操作可点、无横向溢出。美学判定以桌面档为准。
+3. **视觉矩阵**覆盖浅色和深色，每种主题走查 1180×800、1280×800、1440×900、1920×1080、2560×1440 和 3840×2160。每格在新上下文打开大厅、新建项目对话框、脚本、资产、分镜和剪辑。取消新建后核对项目数和地址。每屏先度量常态，再用键盘检查焦点。
+4. **窄窗探针**在两种主题的 1024×768 下检查侧栏开合、检查器与会话抽屉、主操作可点性和横向溢出。
 
 常用参数：`--themes light`、`--viewports 1440x900`、`--no-narrow`，以及 `--project <项目名>`（复用已有种子项目，跳过种子主路径；只能用于已跑过种子的同一数据根，新数据根上首次引导未跳过，浮层会让后续阶段失败）。主题须为 `light`/`dark` 的非空子集，视口须为非空的 `<宽>x<高>` 列表，否则以退出码 2 结束。全量 QA 使用默认矩阵；报告的 `matrix.full` 标明本次是否为全量矩阵。
 
@@ -119,7 +119,7 @@ uv run python $S/instance.py stop --data-dir <D>      # 排障需要保留日志
 | 前端构建输入：`frontend/vite.config.*`、`package.json`、新增的构建输入目录 | `instance.py` 的 `FRONTEND_INPUTS` |
 | 认证：`server/auth.py`、`server/routers/auth.py`、`frontend/src/utils/auth.ts` 的 token 键 | doctor 的 `auth_state`、`drive.mjs` 的登录注入 |
 | 路由：`frontend/src/app-routes.ts`、`frontend/src/router.tsx` | `drive.mjs` 的 `screens()` 路径与 `features/` 中的入口 |
-| 外壳与断点：`GlobalHeader`、`StudioLayout`、`workspace-layout.ts`（`80rem`）、首次引导与其锚点 | 首屏主画面与 CTA 的选择器、窄窗探针、[主题与外壳](features/theme-and-shell.md) |
+| 外壳与断点（`StudioWorkbench`、`plan-layout.ts`）及首次引导 | 首屏主画面与 CTA 的选择器、窄窗探针、[主题与外壳](features/theme-and-shell.md) |
 | 主题：`frontend/src/theme.ts`（`arcreel_theme`、`.dark`） | 主题注入与主题持久化检查 |
 | 主路径文案：`frontend/src/i18n/zh/` 中向导、分集、侧栏、主题的按钮与标签 | 全部 `getByRole` 名称 |
 | 布局探针：`frontend/e2e/support/layout-probe.ts` 的 `inspectLayout` | `drive.mjs` 直接 import 该函数，签名变化时同步调整 |

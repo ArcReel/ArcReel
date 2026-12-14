@@ -14,14 +14,12 @@ const ROOT = resolve(SCRIPTS, "../../../..");
 const { chromium, expect } = createRequire(join(ROOT, "frontend/package.json"))("@playwright/test");
 const { inspectLayout } = await import(pathToFileURL(join(ROOT, "frontend/e2e/support/layout-probe.ts")).href);
 
-const DESKTOP = ["1280x800", "1440x900", "1920x1080", "2560x1440"];
+const DESKTOP = ["1180x800", "1280x800", "1440x900", "1920x1080", "2560x1440"];
 const SPOT_4K = "3840x2160";
 const NARROW = "1024x768";
 const THEMES = ["light", "dark"];
-const EPISODE = { title: "雨夜重逢", body: "雨停了。她推开门，看见他站在路灯下。" };
+const EPISODE = { body: "雨停了。她推开门，看见他站在路灯下。" };
 const MAX_FOCUS_PROBES = 10;
-const CREATE_ANCHOR = '[data-onboarding="lobby-create-project"]';
-
 const usage = (message) => {
   console.error(`${message}\n用法：node drive.mjs --data-dir <DATA_DIR> [--evidence-dir <DIR>] [--themes light,dark] [--viewports 1280x800,...] [--no-narrow] [--project <name>] [--password <P>]`);
   process.exit(EXIT.INVALID);
@@ -183,7 +181,7 @@ function onboardingSeen(page) {
     .then((body) => body.seen, () => null);
 }
 
-const createButton = (page) => page.getByRole("button", { name: "新建项目" }).and(page.locator(CREATE_ANCHOR));
+const createButton = (page) => page.getByRole("button", { name: "新建项目" });
 const projectCards = (page) => page.getByRole("list", { name: "项目" }).getByRole("listitem");
 const projectsOnDisk = () => {
   const dir = join(dataDir, "data", "projects");
@@ -192,21 +190,22 @@ const projectsOnDisk = () => {
 
 const ONBOARDING = {
   name: "onboarding",
-  main: (page) => page.locator(".driver-popover"),
-  cta: (page) => page.locator(".driver-popover").getByRole("button", { name: "下一步" }),
+  main: (page) => page.getByRole("dialog", { name: /欢迎使用/ }),
+  cta: (page) => page.getByRole("dialog", { name: /欢迎使用/ }).getByRole("button", { name: "下一步" }),
   focusProbe: false,
 };
 
 async function openLobbySkippingOnboarding(page) {
   const status = onboardingSeen(page);
-  await page.goto(`${BASE}/app/projects`);
+  await page.goto(`${BASE}/`);
   const seen = await status;
-  await createButton(page).waitFor();
   if (seen === false) {
-    const popover = page.locator(".driver-popover");
+    const popover = page.getByRole("dialog", { name: /欢迎使用/ });
     await ONBOARDING.cta(page).waitFor();
     report.seed_overlays = [await capture(page, "seed", ONBOARDING, size("1440x900"), "seed")];
+    const marked = page.waitForResponse((r) => r.url().endsWith("/onboarding/seen"));
     await popover.getByRole("button", { name: "跳过" }).click();
+    expect((await marked).ok()).toBe(true);
     await popover.waitFor({ state: "hidden" });
     return true;
   }
@@ -232,39 +231,46 @@ async function seed() {
   checks.wizard_initial_focus = await expect(titleBox).toBeFocused({ timeout: 5_000 }).then(() => true, () => false);
   const title = `验收项目 ${runId.slice(5, 16)}`;
   await titleBox.fill(title);
-  for (const name of [/旁白\/解说/, /分镜图生视频/]) {
+  for (const name of [/空白项目/, /旁白\/解说/, /分镜图生视频/]) {
     const radio = wizard.getByRole("radio", { name });
     await radio.locator("xpath=ancestor::label[1]").click();
     await expect(radio).toBeChecked();
   }
-  await expect(wizard.getByRole("button", { name: "下一步" })).toBeEnabled();
-  await step("wizard-basics");
-  await wizard.getByRole("button", { name: "下一步" }).click();
-  await wizard.getByRole("button", { name: "创建项目" }).click();
-  await page.waitForURL(/\/app\/projects\/[^/]+$/);
-  const project = new URL(page.url()).pathname.split("/").pop();
-  await page.getByRole("heading", { name: new RegExp(title) }).waitFor();
-  await step("overview-created");
-
-  await page.getByRole("button", { name: "添加一集" }).click();
-  await page.getByRole("menuitem", { name: "新建一集" }).click();
-  const episodeDialog = page.getByRole("dialog", { name: "新建一集" });
-  await episodeDialog.getByRole("textbox", { name: "标题" }).fill(EPISODE.title);
-  await episodeDialog.getByRole("textbox", { name: /集原文/ }).fill(EPISODE.body);
-  await step("episode-dialog");
-  await episodeDialog.getByRole("button", { name: "新建" }).click();
-  await page.waitForURL(/\/episodes\/1$/);
-  const source = page.getByRole("textbox", { name: "本集原文" });
-  await expect(source).toHaveValue(EPISODE.body);
-  await step("episode-created");
-
+  const create = wizard.getByRole("button", { name: "创建空白项目" });
+  await expect(create).toBeEnabled();
+  await step("new-project");
+  await create.click();
+  await page.waitForURL(/\/app\/studio\/[^/]+\/episodes\/1\/script$/);
+  const project = new URL(page.url()).pathname.split("/")[3];
+  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await step("first-episode");
+  const sourceTab = page.getByRole("button", { name: "本集原文", exact: true });
+  await sourceTab.click();
+  const source = page.getByRole("textbox", { name: /在本集原文中选中/ });
+  await source.fill(EPISODE.body);
+  await step("source-draft");
+  const saved = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/episodes/1/source"));
+  await page.getByRole("button", { name: /^保存/ }).click();
+  expect((await saved).ok()).toBe(true);
+  await page.getByRole("button", { name: "正文", exact: true }).click();
+  await page.getByRole("button", { name: "手动添加第一镜" }).click();
+  await page.getByRole("textbox", { name: "旁白原文" }).fill(EPISODE.body);
+  await page.getByRole("spinbutton").first().fill("3");
+  await page.getByRole("textbox", { name: "分镜图提示词" }).fill("雨后的街道，一盏路灯");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  const shotText = page.locator("article").getByText(EPISODE.body, { exact: true }).first();
+  await shotText.waitFor();
+  await step("shot-saved");
   await page.reload();
   const shows = (locator) => locator.waitFor({ timeout: 15_000 }).then(() => true, () => false);
   const persisted = {
-    episode_title: await shows(page.getByText(EPISODE.title, { exact: true }).first()),
-    episode_body: await expect(source).toHaveValue(EPISODE.body, { timeout: 15_000 }).then(() => true, () => false),
+    project_title: await shows(page.getByRole("heading", { name: title, exact: true })),
+    episode_shot: await shows(shotText),
   };
-  await page.goto(`${BASE}/app/projects`);
+  await sourceTab.click();
+  persisted.episode_body = await expect(source).toHaveValue(EPISODE.body).then(() => true, () => false);
+  await step("source-reloaded");
+  await page.goto(BASE);
   persisted.lobby_card = await shows(projectCards(page).filter({ hasText: title }));
   await step("lobby-after-reload");
   const projectDir = join(dataDir, "data", "projects", project);
@@ -307,7 +313,7 @@ function screens(project) {
   return [
     {
       name: "lobby",
-      open: (page) => page.goto(`${BASE}/app/projects`),
+      open: (page) => page.goto(`${BASE}/`),
       main: (page) => page.getByRole("list", { name: "项目" }),
       cta: createButton,
     },
@@ -321,57 +327,38 @@ function screens(project) {
         await page.getByRole("dialog", { name: "新建项目" }).getByRole("textbox", { name: "项目标题" }).waitFor();
       },
       main: (page) => page.getByRole("dialog", { name: "新建项目" }),
-      cta: (page) => page.getByRole("dialog", { name: "新建项目" }).getByRole("button", { name: "下一步" }),
+      cta: (page) => page.getByRole("dialog", { name: "新建项目" }).getByRole("button", { name: /创建并导入小说/ }),
       close: async (page, where) => {
         await page.getByRole("dialog", { name: "新建项目" }).getByRole("button", { name: "取消" }).click();
         await page.getByRole("dialog", { name: "新建项目" }).waitFor({ state: "hidden" });
         const after = { cards: await projectCards(page).count(), disk: projectsOnDisk(), url: new URL(page.url()).pathname };
-        if (after.cards !== wizardCount.cards || after.disk !== wizardCount.disk || after.url !== "/app/projects") {
+        if (after.cards !== wizardCount.cards || after.disk !== wizardCount.disk || after.url !== "/app/studio") {
           finding(where, "wizard_cancel_changed_projects", { before: { ...wizardCount }, after });
         }
       },
     },
-    {
-      name: "overview",
-      open: (page) => page.goto(`${BASE}/app/projects/${project}`),
-      main: (page) => page.getByRole("textbox", { name: "梗概" }),
-      cta: (page) => page.getByRole("button", { name: "添加一集" }),
-      sidebar: true,
-    },
-    {
-      name: "episode-menu",
+    ...[
+      ["script", "脚本", "本集原文"],
+      ["assets", "资产", "补本集设定图"],
+      ["shots", "分镜", "全集"],
+      ["edit", "剪辑", "按脚本建立剪辑时间线"],
+    ].map(([name, stage, action]) => ({
+      name,
       open: async (page) => {
-        await page.getByRole("button", { name: "添加一集" }).click();
-        await page.getByRole("menuitem", { name: "新建一集" }).waitFor();
+        if (name === "script") await page.locator(`a[href="/app/studio/${project}"]`).click();
+        else await page.getByRole("button", { name: stage, exact: true }).click();
+        await expect(page.locator(`[data-stage="${name}"]`)).toHaveAttribute("aria-current", "page");
+        if (name === "shots") {
+          await page.getByRole("button", { name: "E1S01", exact: true }).click();
+          const inspector = page.getByTestId("studio-inspector");
+          await inspector.getByRole("combobox", { name: "视频模型" }).waitFor();
+          await inspector.getByText("需要视频模型", { exact: true }).waitFor();
+        }
       },
-      main: (page) => page.getByRole("menu"),
-      cta: (page) => page.getByRole("menuitem", { name: "新建一集" }),
-      focusProbe: false,
-      close: async (page) => {
-        await page.keyboard.press("Escape");
-        await page.getByRole("menu").waitFor({ state: "hidden" });
-      },
-    },
-    {
-      name: "episode-dialog",
-      open: async (page) => {
-        await page.getByRole("button", { name: "添加一集" }).click();
-        await page.getByRole("menuitem", { name: "新建一集" }).click();
-        await page.getByRole("dialog", { name: "新建一集" }).waitFor();
-      },
-      main: (page) => page.getByRole("dialog", { name: "新建一集" }),
-      cta: (page) => page.getByRole("dialog", { name: "新建一集" }).getByRole("button", { name: "新建" }),
-      close: async (page) => {
-        await page.getByRole("dialog", { name: "新建一集" }).getByRole("button", { name: "取消" }).click();
-        await page.getByRole("dialog", { name: "新建一集" }).waitFor({ state: "hidden" });
-      },
-    },
-    {
-      name: "episode",
-      open: (page) => page.goto(`${BASE}/app/projects/${project}/episodes/1`),
-      main: (page) => page.getByRole("textbox", { name: "本集原文" }),
-      cta: (page) => page.getByRole("button", { name: "AI 规划" }),
-    },
+      main: (page) => page.getByTestId("studio-stage"),
+      cta: (page) => page.getByRole("button", { name: action, exact: true }),
+      sidebar: name === "script",
+    })),
   ];
 }
 
@@ -507,32 +494,39 @@ async function runNarrow(project, theme) {
   };
   let completedProbe = false;
   try {
-    await page.goto(`${BASE}/app/projects`);
+    await page.goto(`${BASE}/`);
     const create = createButton(page);
     await create.waitFor();
     probe.checks.lobby_cta_operable = (await operability(create, viewport, { role: "cta" })).operable === true;
     probe.checks.lobby_no_overflow_x = (await page.evaluate(inspectLayout)).documentScrollWidth <= viewport.width;
     await record("lobby");
 
-    await page.goto(`${BASE}/app/projects/${project}`);
-    const expand = page.getByRole("button", { name: "展开侧栏" });
-    await page.getByRole("button", { name: "添加一集" }).or(expand).first().waitFor();
-    probe.checks.sidebar_auto_collapsed = await expand.isVisible();
-    await record("overview-collapsed");
-    await expand.click();
-    await page.getByRole("button", { name: "折叠侧栏" }).waitFor();
-    const nav = page.getByRole("button", { name: "项目概览" }).or(page.getByRole("link", { name: "项目概览" }));
-    probe.checks.sidebar_expands_and_nav_operable = (await operability(nav, viewport, { role: "cta" })).operable === true;
-    const add = page.getByRole("button", { name: "添加一集" });
-    probe.checks.primary_action_operable = (await operability(add, viewport, { role: "cta" })).operable === true;
-    await add.click();
-    probe.checks.primary_action_opens_menu = await page
-      .getByRole("menuitem", { name: "新建一集" })
-      .waitFor({ timeout: 5_000 })
-      .then(() => true, () => false);
+    await page.locator(`a[href="/app/studio/${project}"]`).click();
+    const shell = page.getByTestId("studio-shell");
+    await expect(shell).toHaveAttribute("data-layout-mode", "drawers");
+    await page.getByRole("button", { name: "分镜", exact: true }).click();
+    const nav = page.getByRole("button", { name: "展开侧栏" });
+    const collapse = page.getByRole("button", { name: "收起侧栏" });
+    if (await collapse.isVisible()) await collapse.click();
+    await expect(shell).toHaveAttribute("data-sidebar", "rail");
+    await record("rail");
+    await nav.click();
+    await collapse.waitFor();
+    probe.checks.sidebar_expands_and_nav_operable = (await operability(collapse, viewport, { role: "cta" })).operable === true;
+    const open = page.getByRole("button", { name: "打开检查器" });
+    probe.checks.primary_action_operable = (await operability(open, viewport, { role: "cta" })).operable === true;
+    await open.click();
+    await expect(page.getByTestId("studio-inspector")).toBeVisible();
+    await record("inspector");
     await page.keyboard.press("Escape");
-    probe.checks.overview_no_overflow_x = (await page.evaluate(inspectLayout)).documentScrollWidth <= viewport.width;
-    await record("overview-expanded");
+    await expect(page.getByTestId("studio-inspector")).toBeHidden();
+    await page.getByRole("button", { name: "新会话", exact: true }).click();
+    await expect(page.getByTestId("studio-agent")).toBeVisible();
+    await record("agent");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("studio-agent")).toBeHidden();
+    probe.checks.drawers_open_and_close = true;
+    probe.checks.workbench_no_overflow_x = (await page.evaluate(inspectLayout)).documentScrollWidth <= viewport.width;
     completedProbe = true;
   } catch (error) {
     probe.checks.drive_completed = false;

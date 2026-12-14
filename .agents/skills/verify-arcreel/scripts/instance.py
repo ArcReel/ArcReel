@@ -400,7 +400,7 @@ def doctor(args: argparse.Namespace) -> dict[str, Any]:
         auth_ok = auth_ok and verify_status == 200
     check("auth_state", auth_ok, detail)
 
-    status, page = http(f"{base_url}/app/projects")
+    status, page = http(f"{base_url}/app/studio")
     dist = ROOT / local_instance.FRONTEND_DIST_INDEX
     entry = re.search(r'src="(/assets/index-[^"]+\.js)"', dist.read_text(encoding="utf-8")) if dist.is_file() else None
     served = isinstance(page, str) and entry is not None and entry.group(1) in page
