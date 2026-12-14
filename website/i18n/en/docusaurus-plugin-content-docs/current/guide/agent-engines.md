@@ -32,6 +32,8 @@ ArcReel Agent supports two source categories:
 
 You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying engine, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current engine does not support the selected permission mode, the session uses a safer mode the engine supports, and the chat composer shows the mode in effect and why; if the engine cannot enforce `approval-required`, the session refuses to start instead of downgrading.
 
+When the Agent requests approval to generate storyboard grids, the card lists eligible shots and explains any skips. If a selected shot is missing a storyboard prompt, `generate_grid` submits no tasks for the entire batch. The card shows zero eligible shots. Add the missing prompt and try again. With `submit_generation`, other eligible groups can still run, and only those groups count toward the estimate.
+
 ### Queue, steer, and rewrite messages {#queued-messages}
 
 You can send more messages while the agent works. The server keeps pending messages across restarts. You can edit, delete, or reorder them until delivery starts. The server sends the first message once the current turn ends and all questions and approvals have been resolved.

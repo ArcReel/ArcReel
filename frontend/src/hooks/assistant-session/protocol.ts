@@ -379,6 +379,18 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   return action === "asset" || ((action === "storyboard" || action === "video") && episode !== undefined);
 }
 
+function approvalEstimate(tool: string, value: unknown): PendingApproval["estimate_request"] {
+  if (!/^(?:mcp__arcreel__|mcp_arcreel_)?generate_grid$/.test(tool)) {
+    return isEstimateRequest(value) ? value : null;
+  }
+  if (!isRecord(value)) return null;
+  // 旧会话只有工具名和通用宫格请求。只为该工具补上整批估算标记。
+  const { approval_tool: source = "generate_grid", ...request } = value;
+  if (source !== "generate_grid" || !isEstimateRequest(request) || request.action !== "storyboard"
+    || request.storyboard_method !== "grid" || !!request.force !== !!request.unit_ids) return null;
+  return { ...request, approval_tool: source };
+}
+
 export function getPendingApprovalFromEvent(payload: Record<string, unknown>): PendingApproval | null {
   if (typeof payload.approval_id !== "string" || typeof payload.tool_name !== "string") {
     return null;
@@ -400,7 +412,7 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
     decision_reason: typeof payload.decision_reason === "string" ? payload.decision_reason : null,
     tool_use_id: typeof payload.tool_use_id === "string" ? payload.tool_use_id : null,
     created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
-    estimate_request: isEstimateRequest(payload.estimate_request) ? payload.estimate_request : null,
+    estimate_request: approvalEstimate(payload.tool_name, payload.estimate_request),
   };
 }
 
