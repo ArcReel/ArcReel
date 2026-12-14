@@ -7,11 +7,12 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80 in-data-[studio-glass]:hover:bg-primary/90",
+        default:
+          "bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/.28),0_1px_2px_var(--sg-brand-glow),0_6px_16px_-6px_var(--sg-brand-glow)] hover:brightness-106",
         outline:
-          "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/12 dark:hover:bg-input/20",
+          "border-border bg-(image:--sg-btn-glass) text-foreground backdrop-blur-md shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] hover:bg-(image:--sg-btn-glass-hover) aria-expanded:bg-(image:--sg-btn-glass-hover)",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "bg-(image:--sg-btn-soft) text-secondary-foreground shadow-[inset_0_1px_0_var(--sg-btn-rim),0_1px_2px_rgb(20_24_32/.05)] hover:bg-(image:--sg-btn-soft-hover) aria-expanded:bg-(image:--sg-btn-soft-hover)",
         ghost:
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         destructive:

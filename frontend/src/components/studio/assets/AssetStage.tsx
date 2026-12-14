@@ -194,7 +194,7 @@ export function AssetStage() {
   const available = rows.filter((row) => row.status === "current" || row.status === "stale").length;
   return (
     <>
-      <main data-testid="studio-stage" inert={overlay && !!selected} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+      <main data-testid="studio-stage" inert={overlay && !!selected} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden pt-[68px]">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
           <div className="flex flex-wrap items-baseline gap-x-3">
             <h2 className="text-lg font-semibold">{t("sheet_project")}</h2>
@@ -216,8 +216,8 @@ export function AssetStage() {
           data-studio-drawer={overlay ? "inspector" : undefined}
           style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
           className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden",
-            overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-sticky w-(--studio-drawer-w) shadow-overlay" : "relative")}>
-          <Button variant="ghost" size="icon-sm" className="absolute top-4 right-2"
+            overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-20 w-(--studio-drawer-w) shadow-overlay" : "relative pt-[68px]")}>
+          <Button variant="ghost" size="icon-sm" className={cn("absolute right-2", overlay ? "top-4" : "top-[74px]")}
             aria-label={t("dashboard:studio_inspector_close")} onClick={close}><X aria-hidden /></Button>
           <RetainedEditUnit identity={asset ? owner : ""} value={asset} message={t("editor_asset_removed")}>
             {(shown) => shown ? (

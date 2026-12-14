@@ -153,9 +153,13 @@ export function StudioLobby() {
   }
 
   return (
-    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-      <GlobalTopBar labels={labels} />
-      <main className="surface-island relative min-h-0 flex-1 overflow-y-auto">
+    <div className="surface-canvas relative h-dvh overflow-hidden p-2">
+      <div className="pointer-events-none absolute inset-x-4 top-4 z-sticky">
+        <div className="pointer-events-auto">
+          <GlobalTopBar labels={labels} />
+        </div>
+      </div>
+      <main className="surface-island relative h-full overflow-y-auto pt-[68px]">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-xl font-semibold">{t("studio_lobby_title")}</h1>
