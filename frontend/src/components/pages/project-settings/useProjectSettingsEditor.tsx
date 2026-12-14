@@ -168,10 +168,8 @@ export function useProjectSettingsEditor({
       value: ProjectSettingsForm,
       saved: ProjectSettingsForm,
       patch: ReturnType<typeof buildProjectPatch>,
-    ): Promise<ProjectSettingsForm | null> => {
-      const file = pendingStyleUpload(value, saved);
-      if (Object.keys(patch).length === 0 && !file) return null;
-
+      file: File | null,
+    ): Promise<ProjectSettingsForm> => {
       const res = await API.updateProject(projectName, patch);
       useAppStore.getState().invalidateCapabilities();
       const next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
@@ -197,7 +195,7 @@ export function useProjectSettingsEditor({
   );
 
   const saveStory = useCallback(
-    async (draft: ProjectSettingsForm, base: ProjectSettingsForm) => {
+    async (draft: ProjectSettingsForm, base: ProjectSettingsForm, storyOnly: boolean) => {
       let saved = base;
       let value = draft;
       const pending = draft.pendingStory;
@@ -213,7 +211,7 @@ export function useProjectSettingsEditor({
 
       // 先按原值与已确认的提交识别续写，再接入另窗改过的其余字段。
       const edit = storyEdit(value, saved);
-      if (!edit) return external ?? saved;
+      if (!edit) return { saved: external ?? saved, external, refreshed: !!external };
       if (external) {
         for (const field of STORY_FIELDS) {
           if (edit.changes[field] !== undefined) continue;
@@ -223,7 +221,7 @@ export function useProjectSettingsEditor({
       }
       try {
         const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
-        return { ...saved, story: storySetting(receipt.overview) };
+        return { saved: { ...saved, story: storySetting(receipt.overview) }, external, refreshed: false };
       } catch (error) {
         const status = error instanceof ApiRequestError ? error.status : undefined;
         const observed = await refresh();
@@ -234,6 +232,7 @@ export function useProjectSettingsEditor({
         }
         const attempt = { changes: edit.changes, rejected: status === 409 };
         const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, observed?.story ?? null);
+        if (confirmed && observed && storyOnly) return { saved: observed, external: observed, refreshed: true };
         throw new PartialSaveError(errMsg(error), {
           saved: confirmed ? { ...saved, story: confirmed } : saved,
           value: { ...value, story: confirmed ?? value.story, pendingStory },
@@ -246,7 +245,7 @@ export function useProjectSettingsEditor({
   );
 
   const save = useCallback(
-    async (value: ProjectSettingsForm, base: ProjectSettingsForm) => {
+    async (value: ProjectSettingsForm, base: ProjectSettingsForm, external?: ProjectSettingsForm) => {
       if (basicsInvalid(value, facts)) {
         throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
       }
@@ -258,19 +257,30 @@ export function useProjectSettingsEditor({
       }
 
       // 故事设定先按原值提交，成功后才交付画幅和文件。
-      const saved = await saveStory(value, base);
-      const remaining = { ...value, story: saved.story, pendingStory: undefined };
-      let next: ProjectSettingsForm | null;
-      try {
-        next = await persistProject(remaining, saved, patch);
-      } catch (error) {
-        await refresh();
-        if (error instanceof PartialSaveError || saved === base) throw error;
-        throw new PartialSaveError(errMsg(error), { saved, value: remaining, cause: error });
+      const file = pendingStyleUpload(value, base);
+      const storyOnly = Object.keys(patch).length === 0 && !file;
+      const story = await saveStory(value, base, storyOnly);
+      const { saved } = story;
+      if (storyOnly) {
+        if (saved === base) return NO_CHANGES;
+        return story.refreshed || (await refresh()) ? saved : new SavedWithoutRefresh(saved);
       }
-      if (!next && saved === base) return NO_CHANGES;
-      const receipt = next ?? saved;
-      return (await refresh()) ? receipt : new SavedWithoutRefresh(receipt);
+      const remaining = { ...value, story: saved.story, pendingStory: undefined };
+      let next: ProjectSettingsForm;
+      try {
+        next = await persistProject(remaining, saved, patch, file);
+      } catch (error) {
+        const observed = await refresh();
+        if (error instanceof PartialSaveError || saved === base) throw error;
+        // 只有故事已提交。放弃时合入它的回执，不推进其他字段的编辑起点。
+        throw new PartialSaveError(errMsg(error), {
+          saved,
+          value: remaining,
+          external: observed ?? { ...(story.external ?? external ?? saved), story: saved.story },
+          cause: error,
+        });
+      }
+      return (await refresh()) ? next : new SavedWithoutRefresh(next);
     },
     [facts, globals, saveStory, persistProject, refresh, t],
   );

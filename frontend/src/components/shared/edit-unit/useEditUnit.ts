@@ -32,7 +32,7 @@ export class SavedWithoutRefresh<T> {
 
 export interface EditUnitOptions<T> {
   source: T;
-  save: (value: T, savedValue: T) => Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
+  save: (value: T, savedValue: T, external?: T) => Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
   isEqual?: (a: T, b: T) => boolean;
   /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
   preserveDraftBase?: boolean;
@@ -183,7 +183,9 @@ export function useEditUnit<T>({
     };
     setState((prev) => ({ ...prev, status: "saving", error: null }));
     try {
-      const result = await submit(submitted, saved);
+      const result = preserveDraftBase && current.external
+        ? await submit(submitted, saved, current.external.value)
+        : await submit(submitted, saved);
       if (result instanceof SavedWithoutRefresh) {
         settle(result.saved, result.saved, "idle");
         return false;
