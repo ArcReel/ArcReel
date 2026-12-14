@@ -11,8 +11,7 @@ import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-ti
 import type { UsageAgentSession, UsageAgentSessionRecord, UsageSummary } from "@/types";
 import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { formatCurrencyAmount } from "@/utils/providers/cost-format";
-import { usageCostParts } from "./usage-cost";
+import { formatUsageAmount, usageCostParts } from "./usage-cost";
 import { formatShortDateTime } from "@/utils/date-format";
 import { UsagePager } from "./UsagePager";
 import {
@@ -101,7 +100,7 @@ export function UsageSessionsCard({
               <col className="w-28" />
             </colgroup>
             <thead>
-              <tr className="border-t border-border text-left text-xs font-medium whitespace-nowrap text-muted-foreground">
+              <tr className="border-t border-border text-left text-xs font-medium wrap-anywhere text-muted-foreground">
                 <th scope="col" className="py-2 pl-3 font-medium">
                   {t("usage_col_session")}
                 </th>
@@ -176,7 +175,7 @@ export function UsageSessionsCard({
                       <td className="num px-2 py-2 text-right text-xs whitespace-nowrap text-subtle-foreground">
                         {formatTokenAmount(session.input_tokens + session.output_tokens, i18n.language, t)}
                       </td>
-                      <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
+                      <td className="num px-2 py-2 text-right text-xs wrap-anywhere">
                         <SessionCost session={session} />
                       </td>
                       <td className="num py-2 pr-3 text-xs whitespace-nowrap text-muted-foreground">
@@ -254,7 +253,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
   return (
     <table
       aria-label={t("usage_session_detail_label", { title })}
-      className="w-full table-fixed border-collapse text-xs"
+      className="w-full min-w-4xl table-fixed border-collapse text-xs"
     >
       <colgroup>
         <col className="w-28" />
@@ -264,11 +263,11 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
         <col className="w-20" />
         <col className="w-20" />
         <col className="w-16" />
-        <col className="w-24" />
-        <col className="w-14" />
+        <col className="w-32" />
+        <col className="w-28" />
       </colgroup>
       <thead>
-        <tr className="text-left font-medium whitespace-nowrap text-muted-foreground">
+        <tr className="text-left font-medium wrap-anywhere text-muted-foreground">
           <th scope="col" className="px-2 py-1.5 font-medium">
             {t("usage_col_time")}
           </th>
@@ -328,7 +327,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                   {hasWrite ? formatCount((write5m ?? 0) + (write1h ?? 0), i18n.language) : DASH}
                 </td>
                 <td className="num px-2 py-1.5 text-right">{show(record.output_tokens)}</td>
-                <td className="num px-2 py-1.5 text-right whitespace-nowrap">
+                <td className="num px-2 py-1.5 text-right wrap-anywhere">
                   {record.billing_mode === "subscription" ? (
                     <span className="text-muted-foreground">{t("usage_cost_subscription_included")}</span>
                   ) : record.cost_amount === null ? (
@@ -336,7 +335,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                       {t("usage_cost_unpriced")}
                     </HintedText>
                   ) : (
-                    formatCurrencyAmount(record.currency, record.cost_amount, { maximumFractionDigits: 4 })
+                    formatUsageAmount(record.currency, record.cost_amount)
                   )}
                 </td>
                 <td className="px-2 py-1.5 text-right">
@@ -380,11 +379,12 @@ function SessionCost({ session }: { session: UsageAgentSession }) {
   const { main, others, subscription, unpriced } = usageCostParts(session, null);
   return (
     <>
-      {main === null ? DASH : [main, ...others].join(" + ")}
+      {main ?? DASH}
+      {others.map((amount) => <span key={amount} className="block">{amount}</span>)}
       {subscription > 0 && (
         <span className="block text-muted-foreground">{t("usage_cost_subscription_calls", { count: subscription })}</span>
       )}
-      {unpriced > 0 && <span className="block text-muted-foreground">{t("usage_session_partly_unpriced")}</span>}
+      {unpriced > 0 && <span className="block text-muted-foreground">{t("usage_breakdown_unpriced", { count: unpriced })}</span>}
     </>
   );
 }

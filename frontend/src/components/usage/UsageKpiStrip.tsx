@@ -17,8 +17,8 @@ function Cell({ label, value, sub }: { label: string; value: string; sub: ReactN
   return (
     <div className="flex min-w-0 flex-col gap-1 px-4 py-3">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="num text-2xl leading-tight text-foreground">{value}</dd>
-      <dd className="truncate text-xs text-muted-foreground">{sub}</dd>
+      <dd className="num wrap-anywhere text-2xl leading-tight text-foreground">{value}</dd>
+      <dd className="text-xs wrap-anywhere text-muted-foreground">{sub}</dd>
     </div>
   );
 }

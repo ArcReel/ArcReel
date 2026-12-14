@@ -1,4 +1,4 @@
-import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 
 /** 汇总金额保留服务端的 6 位小数精度，避免把小额按两位显示成 0。 */
 export function formatUsageAmount(currency: string, amount: number): string {
@@ -26,12 +26,14 @@ export interface UsageCostParts {
  * 不当作 0。按量调用都算出 0 时才显示 0。
  */
 export function usageCostParts(stats: CostStats, primary: string | null): UsageCostParts {
-  const entries = costEntries(stats.cost);
-  const ordered = [...entries.filter(([currency]) => currency === primary), ...entries.filter(([currency]) => currency !== primary)];
+  // 会话账单保留金额为零的币种。汇总只返回正数，不能借用全局主币种给其他分组补零。
+  const ordered = Object.entries(stats.cost).sort(([a], [b]) =>
+    a === primary ? -1 : b === primary ? 1 : a.localeCompare(b),
+  );
   const subscription = stats.subscription_calls ?? 0;
   const unpriced = stats.unpriced_calls;
   const [first, ...rest] = ordered.map(([currency, amount]) => formatUsageAmount(currency, amount));
   const pricedMetered = stats.calls - subscription - unpriced;
-  const zero = pricedMetered > 0 ? (primary ? formatUsageAmount(primary, 0) : "0") : null;
+  const zero = pricedMetered > 0 ? "0" : null;
   return { main: first ?? zero, others: rest, subscription, unpriced };
 }

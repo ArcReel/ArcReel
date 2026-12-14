@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { UsageRecordDetail } from "@/types";
-import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { formatUsageAmount } from "./usage-cost";
 import { formatShortDateTime } from "@/utils/date-format";
 import { isPositionedItemId } from "@/utils/episode-item";
 import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
@@ -494,7 +494,7 @@ export function UsageRecordDetailModal({
                   ) : (
                     <>
                       <p className="num text-xl text-foreground">
-                        {formatCurrencyAmount(detail.currency, detail.cost_amount, { maximumFractionDigits: 4 })}
+                        {formatUsageAmount(detail.currency, detail.cost_amount)}
                         <span className="ml-1.5 text-xs text-muted-foreground">{detail.currency}</span>
                       </p>
                       <p className="text-xs text-muted-foreground">{t("dashboard:usage_detail_cost_hint")}</p>

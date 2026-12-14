@@ -16,7 +16,7 @@ import { selectActiveTasks, useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import type { TaskItem, UsageSummary } from "@/types";
 import { voidPromise } from "@/utils/async";
-import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { usageCostParts } from "./usage-cost";
 import { CancelConfirmDialog } from "./CancelConfirmDialog";
 import { RecordRow } from "./RecordRow";
 import { UsageActiveRow } from "./UsageActiveRow";
@@ -45,8 +45,8 @@ function KpiCell({ label, value, sub }: { label: string; value: string; sub: str
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="num text-base text-foreground">{value}</dd>
-      <dd className="truncate text-xs text-muted-foreground">{sub}</dd>
+      <dd className="num text-base wrap-anywhere text-foreground">{value}</dd>
+      <dd className="text-xs wrap-anywhere text-muted-foreground">{sub}</dd>
     </div>
   );
 }
@@ -55,9 +55,7 @@ function KpiStrip({ summary }: { summary: UsageSummary | null }) {
   const { t, i18n } = useTranslation("dashboard");
   const kpi = summary?.kpi ?? null;
   const primary = summary?.primary_currency ?? null;
-  const otherCosts = Object.entries(kpi?.cost ?? {}).filter(
-    ([currency, amount]) => currency !== primary && amount > 0,
-  );
+  const cost = kpi && usageCostParts(kpi, primary);
   return (
     <dl className="grid grid-cols-4 divide-x divide-border rounded-lg border border-border">
       <KpiCell
@@ -81,17 +79,12 @@ function KpiStrip({ summary }: { summary: UsageSummary | null }) {
       />
       <KpiCell
         label={t("usage_kpi_cost")}
-        value={
-          kpi && primary ? formatCurrencyAmount(primary, kpi.cost[primary] ?? 0) : "—"
-        }
-        sub={
-          [
-            ...otherCosts.map(([currency, amount]) => `+ ${formatCurrencyAmount(currency, amount)}`),
-            ...(kpi && kpi.unpriced_calls > 0
-              ? [t("usage_kpi_unpriced_count", { count: kpi.unpriced_calls })]
-              : []),
-          ].join("  ") || "—"
-        }
+        value={cost?.main ?? "—"}
+        sub={[
+          ...(cost?.others.map((amount) => `+ ${amount}`) ?? []),
+          ...(cost?.subscription ? [t("usage_cost_subscription_calls", { count: cost.subscription })] : []),
+          ...(cost?.unpriced ? [t("usage_kpi_unpriced_count", { count: cost.unpriced })] : []),
+        ].join("  ") || "—"}
       />
     </dl>
   );

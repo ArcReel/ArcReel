@@ -10,7 +10,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { useNowTick } from "@/hooks/useNowTick";
 import { isActiveStatus, useTasksStore } from "@/stores/tasks-store";
-import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { formatUsageAmount } from "./usage-cost";
 import { formatShortDateTime } from "@/utils/date-format";
 import {
   MEDIA_META,
@@ -68,7 +68,7 @@ function ActiveTextStatusLabel({ taskId }: { taskId: string }) {
     return (
       <span className="flex min-w-0 items-center gap-1.5">
         <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASSES.pending)} />
-        <span className={cn("shrink-0 whitespace-nowrap", STATUS_TEXT_CLASSES.pending)}>
+        <span className={cn("min-w-0 wrap-anywhere", STATUS_TEXT_CLASSES.pending)}>
           {t(STATUS_LABEL_KEYS.pending)}
         </span>
       </span>
@@ -106,7 +106,7 @@ function StatusLabel({
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASSES[record.status])} />
-      <span className={cn("shrink-0 whitespace-nowrap", STATUS_TEXT_CLASSES[record.status])}>
+      <span className={cn("min-w-0 wrap-anywhere", STATUS_TEXT_CLASSES[record.status])}>
         {t(STATUS_LABEL_KEYS[record.status])}
       </span>
       {phraseKey && <TruncatedText text={t(phraseKey)} focusable={focusable} className="text-muted-foreground" />}
@@ -132,7 +132,7 @@ function CostLabel({ record }: { record: UsageRecordView }) {
   if (record.status === "pending") return "—";
   if (record.billingMode === "subscription") return t("usage_cost_subscription_included");
   if (record.costAmount === null) return t("usage_cost_unpriced");
-  const amount = formatCurrencyAmount(record.currency, record.costAmount, { maximumFractionDigits: 4 });
+  const amount = formatUsageAmount(record.currency, record.costAmount);
   return <span className="num">{amount}</span>;
 }
 
@@ -217,7 +217,7 @@ export function RecordRow({
       <td className="px-2 py-2">
         <StatusLabel record={record} showPhrase />
       </td>
-      <td className="num px-2 py-2 text-right text-xs whitespace-nowrap text-muted-foreground">
+      <td className="num px-2 py-2 text-right text-xs wrap-anywhere text-muted-foreground">
         <DurationLabel record={record} />
       </td>
       <td className="num px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">
