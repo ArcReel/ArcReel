@@ -29,6 +29,7 @@ import {
   classTypeCounts,
   definitionFingerprint,
   pruneBindings,
+  refreshConsumers,
   saveBlockers,
   testRefused,
   workflowNodes,
@@ -103,7 +104,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   );
   const [touched, setTouched] = useState<ReadonlySet<ComfyuiBindingKey>>(() => new Set());
   const [inference, setInference] = useState<ComfyuiInferResponse | null>(initialInference);
-  const [inferError, setInferError] = useState<string | null>(null);
+  const [inferError, setInferError] = useState<{ message: string; key: ComfyuiBindingKey | null } | null>(null);
   const [reinferring, setReinferring] = useState<ComfyuiBindingKey | null>(null);
   const [saveState, setSaveState] = useState<{ status: SaveStatus; error: string | null }>({
     status: "idle",
@@ -120,12 +121,9 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   const load = useCallback(
     async (
       payload: ComfyuiEndpointDefinition,
-      {
-        focusKey = null,
-        keep = {},
-        sinceEdit = 0,
-      }: { focusKey?: ComfyuiBindingKey | null; keep?: ComfyuiBindings; sinceEdit?: number } = {},
+      focusKey: ComfyuiBindingKey | null = null,
     ) => {
+      const sinceEdit = focusKey && manualSeq.current.get(focusKey);
       inferRef.current?.abort();
       const controller = new AbortController();
       inferRef.current = controller;
@@ -135,8 +133,13 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
         setInference(result);
         const inferred = bindingsFromInference(result, payload.media_type);
         if (focusKey === null) {
-          setBindings({ ...inferred, ...keep });
-        } else if ((manualSeq.current.get(focusKey) ?? 0) === sinceEdit) {
+          // 全量识别时表格尚未显示。派生的 consumer 不算用户编辑，新增推断仍需确认。
+          const confirmed = refreshConsumers(payload.bindings, inferred);
+          setBindings({ ...inferred, ...confirmed });
+          setSavedJson((saved) => saved === definitionFingerprint(payload)
+            ? definitionFingerprint({ ...payload, bindings: confirmed })
+            : saved);
+        } else if (manualSeq.current.get(focusKey) === sinceEdit) {
           setBindings((current) => {
             const next = { ...current };
             const fresh = inferred[focusKey];
@@ -151,7 +154,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
           });
         }
       } catch (e) {
-        if (!controller.signal.aborted) setInferError(errMsg(e));
+        if (!controller.signal.aborted) setInferError({ message: errMsg(e), key: focusKey });
       } finally {
         if (inferRef.current === controller) {
           inferRef.current = null;
@@ -166,7 +169,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   useEffect(() => {
     if (initialInference !== null) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- mount-only 初始化，load 在首个 await 前不写 state
-    voidCall(load(mountDefinition, { keep: mountDefinition.bindings }));
+    voidCall(load(mountDefinition));
   }, [initialInference, mountDefinition, load]);
 
   useEffect(
@@ -204,9 +207,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
       delete without[key];
       setReinferring(key);
       setInferError(null);
-      voidCall(
-        load({ ...definition, bindings: without }, { focusKey: key, sinceEdit: manualSeq.current.get(key) ?? 0 }),
-      );
+      voidCall(load({ ...definition, bindings: without }, key));
     },
     [bindings, definition, load],
   );
@@ -219,7 +220,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
       setBindings(kept);
       setInference(null);
       setInferError(null);
-      voidCall(load({ ...definition, media_type: next, bindings: kept }, { keep: kept }));
+      voidCall(load({ ...definition, media_type: next, bindings: kept }));
     },
     [bindings, definition, load, touched],
   );
@@ -384,10 +385,13 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
         <Section title={t("ce_cf_bindings_title")}>
           {inferError !== null && (
             <div role="alert" className="flex items-center gap-2 text-sm text-warn">
-              {t("ce_cf_infer_failed", { reason: inferError })}
+              {t("ce_cf_infer_failed", { reason: inferError.message })}
               <Button variant="outline" onClick={() => {
-                setInferError(null);
-                voidCall(load(draft, { keep: bindings }));
+                if (inferError.key !== null) reinfer(inferError.key);
+                else {
+                  setInferError(null);
+                  voidCall(load(draft));
+                }
               }}>{t("common:retry")}</Button>
             </div>
           )}
