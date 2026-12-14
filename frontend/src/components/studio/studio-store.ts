@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import type { StudioSidebarPreference } from "./layout/plan-layout";
 
 /**
@@ -46,12 +47,12 @@ interface StudioShellState {
 }
 
 function readPreference(): StudioSidebarPreference {
-  const value = typeof localStorage === "undefined" ? null : localStorage.getItem(SIDEBAR_KEY);
+  const value = safeLocalStorageGet(SIDEBAR_KEY);
   return value === "rail" ? "rail" : "auto";
 }
 
 function readSessionsCollapsed(): boolean {
-  return typeof localStorage !== "undefined" && localStorage.getItem(SESSIONS_KEY) === "1";
+  return safeLocalStorageGet(SESSIONS_KEY) === "1";
 }
 
 const LAST_EPISODES_KEY = "arcreel_studio_last_episodes";
@@ -59,7 +60,7 @@ const LAST_EPISODES_LIMIT = 50;
 
 function readLastEpisodes(): [string, number][] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(LAST_EPISODES_KEY) ?? "[]");
+    const value: unknown = JSON.parse(safeLocalStorageGet(LAST_EPISODES_KEY) ?? "[]");
     return Array.isArray(value)
       ? value.filter((item): item is [string, number] => Array.isArray(item) && typeof item[0] === "string" && Number.isInteger(item[1]))
       : [];
@@ -71,7 +72,7 @@ function readLastEpisodes(): [string, number][] {
 /** 本机记住每个项目最近停留的集；从大厅或胶囊进入项目根时优先回到这里。 */
 export function rememberEpisode(project: string, episode: number) {
   const rest = readLastEpisodes().filter(([name]) => name !== project);
-  localStorage.setItem(LAST_EPISODES_KEY, JSON.stringify([[project, episode], ...rest].slice(0, LAST_EPISODES_LIMIT)));
+  safeLocalStorageSet(LAST_EPISODES_KEY, JSON.stringify([[project, episode], ...rest].slice(0, LAST_EPISODES_LIMIT)));
 }
 
 /** 最近停留的集仍在项目里才采用，否则落到播出顺序首集；分集已删或换了项目时不会跳错集。 */
@@ -100,11 +101,11 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   setPendingShotHref: (pendingShotHref) => set({ pendingShotHref }),
   pendingScroll: {},
   setSidebarPreference: (preference) => {
-    localStorage.setItem(SIDEBAR_KEY, preference);
+    safeLocalStorageSet(SIDEBAR_KEY, preference);
     set({ sidebarPreference: preference });
   },
   setSessionsCollapsed: (collapsed) => {
-    localStorage.setItem(SESSIONS_KEY, collapsed ? "1" : "0");
+    safeLocalStorageSet(SESSIONS_KEY, collapsed ? "1" : "0");
     set({ sessionsCollapsed: collapsed });
   },
   setInspectorDrawerOpen: (open) => set({ inspectorDrawerOpen: open }),
