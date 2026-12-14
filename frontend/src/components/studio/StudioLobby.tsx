@@ -7,6 +7,7 @@ import { settingsSectionPath } from "@/app-routes";
 import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
 import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
 import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
+import { subscribeProjectRestored } from "@/components/pages/settings/project-restored";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -67,6 +68,7 @@ export function StudioLobby() {
   useStudioGlassScope();
   const { t } = useTranslation("dashboard");
   const { state, refreshEpoch, reload, reloadSettled, retry } = useStudioProjects();
+  useEffect(() => subscribeProjectRestored(reload), [reload]);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const cardActions = useProjectCardActions({ reload, reloadSettled });
