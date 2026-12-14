@@ -47,7 +47,7 @@ function useStudioProjects() {
 
   useEffect(() => {
     const unsubscribe = subscribeProjectList(load);
-    void invalidateProjectList();
+    void invalidateProjectList("initial");
     return () => {
       unsubscribe();
       controllerRef.current?.abort();
@@ -58,7 +58,7 @@ function useStudioProjects() {
     setState(null);
     void invalidateProjectList();
   }
-  return { state, refreshEpoch, reloadSettled: load, retry };
+  return { state, refreshEpoch, retry };
 }
 
 /**
@@ -68,10 +68,10 @@ function useStudioProjects() {
 export function StudioLobby() {
   useStudioGlassScope();
   const { t } = useTranslation("dashboard");
-  const { state, refreshEpoch, reloadSettled, retry } = useStudioProjects();
+  const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
-  const cardActions = useProjectCardActions(reloadSettled);
+  const cardActions = useProjectCardActions();
   const projectImport = useProjectImport({
     onPicked: () => setCreating(false),
     projectPath: studioProjectPath,

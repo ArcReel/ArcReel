@@ -17,7 +17,7 @@ import { ProjectCard } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
 import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
-import { invalidateProjectList, subscribeProjectList } from "./lobby/list-refresh";
+import { invalidateProjectList, subscribeProjectList, type ListMode } from "./lobby/list-refresh";
 import { useProjectImport } from "./lobby/useProjectImport";
 
 function useLobbyProjects() {
@@ -28,7 +28,7 @@ function useLobbyProjects() {
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(
-    async (mode: "initial" | "refresh" | "repair"): Promise<RefreshProjectResult> => {
+    async (mode: ListMode): Promise<RefreshProjectResult> => {
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -54,21 +54,20 @@ function useLobbyProjects() {
   );
 
   useEffect(() => {
-    const unsubscribe = subscribeProjectList(() => load("refresh"));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 首次加载同步显示加载态，刷新序号仅在列表请求成功后递增
-    void load("initial");
+    const unsubscribe = subscribeProjectList(load);
+    void invalidateProjectList("initial");
     return () => {
       unsubscribe();
       controllerRef.current?.abort();
     };
   }, [load]);
 
-  return { projects, loading: projectsLoading, error, refreshEpoch, reloadSettled: () => load("repair") };
+  return { projects, loading: projectsLoading, error, refreshEpoch };
 }
 
 export function ProjectsPage() {
   const { t } = useTranslation("dashboard");
-  const { projects, loading, error, reloadSettled, refreshEpoch } = useLobbyProjects();
+  const { projects, loading, error, refreshEpoch } = useLobbyProjects();
   const showCreateModal = useProjectsStore((s) => s.showCreateModal);
   const setShowCreateModal = useProjectsStore((s) => s.setShowCreateModal);
   const tourActive = useOnboardingStore((s) => s.active);
@@ -76,7 +75,7 @@ export function ProjectsPage() {
   const [query, setQuery] = useState("");
   const [showDeleted, setShowDeleted] = useState(false);
   const projectImport = useProjectImport();
-  const cardActions = useProjectCardActions(reloadSettled);
+  const cardActions = useProjectCardActions();
 
   const counts = useMemo(() => {
     const out: Record<LobbyFilter, number> = { all: 0, in_progress: 0, not_started: 0, completed: 0, repair: 0 };

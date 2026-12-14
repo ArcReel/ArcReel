@@ -2,7 +2,8 @@ import { ROUTE_APP_STUDIO } from "@/app-routes";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 
 type ListResult = RefreshProjectResult | undefined;
-type ReadList = () => Promise<RefreshProjectResult>;
+export type ListMode = "initial" | "refresh" | "repair";
+type ReadList = (mode: ListMode) => Promise<RefreshProjectResult>;
 
 // 一次只显示一个大厅（或已删除项目面板）。写入可以跨页，读取只交给此刻可见的宿主。
 // 新读取取消旧读取时，所有在等回执的操作都跟随最新一次读取，不能丢掉先完成的那份。
@@ -18,9 +19,9 @@ export function createListRefresh() {
   }
 
   // 没有列表宿主时只交付写入回执，不虚报读取成功。
-  function refresh(): Promise<ListResult> | undefined {
+  function refresh(mode: ListMode = "refresh"): Promise<ListResult> | undefined {
     if (!read) return;
-    const request: Promise<ListResult> = read().then((result) => {
+    const request: Promise<ListResult> = read(mode).then((result) => {
       if (latest && request !== latest) return latest;
       return read ? result : undefined;
     });
