@@ -198,6 +198,7 @@ class TestProjectsRouter:
                 overview_url, json={"synopsis": "new synopsis", "genre": "悬疑", "base": {"synopsis": "", "genre": ""}}
             )
             assert saved.status_code == 200
+            assert saved.json()["updated_at"] == pm.load_project("ready")["metadata"]["updated_at"]
             # 另一窗口按旧原值改同一字段：整体拒绝，已保存的值与未提交的字段都不变。
             stale = client.patch(
                 overview_url,

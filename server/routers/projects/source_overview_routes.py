@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -158,7 +157,6 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
 
         def _sync():
             manager = get_project_manager()
-            captured: dict[str, Any] = {}
 
             def _mutate(project: dict) -> None:
                 overview = project.get("overview")
@@ -166,11 +164,10 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
                 if any(str(current.get(field) or "") != req.base[field] for field in changes):
                     raise ConflictError("overview_changed_elsewhere")
                 project["overview"] = {**current, **changes}
-                captured["overview"] = project["overview"]
 
             with project_change_source("webui"):
-                manager.update_project(name, _mutate)
-            return {"success": True, "overview": captured["overview"]}
+                saved = manager.update_project(name, _mutate)
+            return {"success": True, "overview": saved["overview"], "updated_at": saved["metadata"]["updated_at"]}
 
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:

@@ -12,6 +12,7 @@ import type {
   ProjectData,
 } from "@/types";
 import { DEFAULT_CHARACTER_VOICE_BINDING } from "@/types";
+import { parseIsoTimestamp } from "@/utils/date-format";
 import { normalizeRoute, type GenerationRoute } from "@/utils/generation-mode";
 
 export interface GlobalModelDefaults {
@@ -46,6 +47,8 @@ export type StorySetting = Record<StoryField, string>;
 type StoryAttempt = { changes: Partial<StorySetting>; rejected: boolean };
 
 export interface ProjectSettingsForm {
+  /** 项目快照的写入时间，仅用于核对回执顺序，不参与草稿比较。 */
+  updatedAt?: number;
   aspectRatio: string;
   story: StorySetting;
   /** 回读失败时保留待核对的提交。已观察到冲突后只保留字段名，不能再认领后来的相同内容。 */
@@ -101,7 +104,7 @@ const ALL_FIELDS = Object.keys({
   narration: 0,
   voiceBinding: 0,
   modelSettings: 0,
-} satisfies Record<keyof ProjectSettingsForm, 0>) as (keyof ProjectSettingsForm)[];
+} satisfies Record<Exclude<keyof ProjectSettingsForm, "updatedAt">, 0>) as (keyof ProjectSettingsForm)[];
 
 export function formEqual(a: ProjectSettingsForm, b: ProjectSettingsForm): boolean {
   return a === b || sameFields(a, b, ALL_FIELDS);
@@ -205,6 +208,15 @@ export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
   return { saved: { ...saved, story }, value: draft };
 };
 
+/** 项目锁内写入的 ISO 时间。同一毫秒内的多次写入还要比较剩余三位微秒。 */
+export function projectWriteTime(stamp?: string): number | undefined {
+  if (!stamp) return undefined;
+  const millis = parseIsoTimestamp(stamp).getTime();
+  if (!Number.isFinite(millis)) return undefined;
+  const fraction = /\.(\d+)/.exec(stamp)?.[1] ?? "";
+  return millis * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
+}
+
 export function deriveForm(
   projectData: ProjectData,
   projectName: string,
@@ -252,6 +264,7 @@ export function deriveForm(
   const templateId = str(project.style_template_id);
 
   return {
+    updatedAt: projectWriteTime(projectData.metadata?.updated_at),
     aspectRatio: str(project.aspect_ratio) || "9:16",
     story: storySetting(project.overview),
     speechRate: finiteOrNull(project.speech_rate_units_per_second),

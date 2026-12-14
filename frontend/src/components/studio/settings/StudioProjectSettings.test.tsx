@@ -13,6 +13,7 @@ import { parseStudioLocation } from "../studio-location";
 import { StudioProjectSettings } from "./StudioProjectSettings";
 
 const saveButton = () => screen.getByRole("button", { name: "保存" });
+const writtenAt = "2026-01-01T00:00:00.000500+00:00";
 const conflict = new ApiRequestError("故事设定冲突", undefined, 409);
 
 function openSettings(overview: ProjectOverview) {
@@ -62,7 +63,14 @@ it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续"
   expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿" }, { synopsis: "初稿" });
 });
 
-it.each(["保存前", "保存中", "回执后"])("%s收到外部修改，画幅和刷新失败后放弃，保留已确认的梗概和另窗时长", async (timing) => {
+it.each([
+  ["保存前", "新稿"],
+  ["保存中", "新稿"],
+  ["写前读取迟到", "新稿"],
+  ["画幅也写入", "新稿"],
+  ["写后改回原文", ""],
+  ["回执后另写", "后稿"],
+])("%s，刷新失败后保留最新梗概和另窗时长", async (timing, expected) => {
   const { project, read, story, update } = openSettings({});
   const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
   const ratio = createDeferred<Awaited<ReturnType<typeof API.updateProject>>>();
@@ -73,19 +81,41 @@ it.each(["保存前", "保存中", "回执后"])("%s收到外部修改，画幅�
   fireEvent.change(synopsis, { target: { value: "新稿" } });
   const landscape = screen.getByRole("radio", { name: /横屏 16:9/ });
   fireEvent.click(landscape);
-  const receive = (text = "") => act(() => useProjectsStore.getState().setCurrentProject("demo", {
-    ...project, overview: { synopsis: text }, episode_target_duration: 123,
-  }));
-  if (timing === "保存前") receive();
+  const newer = timing === "写后改回原文" || timing === "回执后另写";
+  const full = timing === "画幅也写入";
+  const snapshot = makeWorkspaceResponse({
+    ...project, overview: { synopsis: timing === "回执后另写" ? "后稿" : "" }, episode_target_duration: 123,
+    metadata: {
+      created_at: "2025-12-31T00:00:00+00:00",
+      updated_at: newer ? "2025-12-31T16:00:00.000501-08:00" : "2026-01-01T08:00:00.000499+08:00",
+    },
+  });
+  const deferred = createDeferred<typeof snapshot>();
+  read.mockReturnValueOnce(deferred.promise);
+  const refresh = () => useProjectsStore.getState().refreshProject("demo");
+  const delayed = timing === "写前读取迟到" || full ? refresh() : null;
+  const receive = async () => act(async () => {
+    deferred.resolve(snapshot);
+    await (delayed ?? refresh());
+  });
+  if (timing === "保存前") await receive();
   fireEvent.click(saveButton());
-  if (timing === "保存中") receive();
-  await act(async () => pending.resolve({ success: true, overview: { synopsis: "新稿" } }));
-  if (timing === "回执后") receive("后稿");
-  ratio.reject(new Error("画幅失败"));
-  await screen.findByText(/画幅失败/);
-  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
-  expect(synopsis).toHaveValue(timing === "回执后" ? "后稿" : "新稿");
-  expect(landscape).not.toBeChecked();
+  if (timing === "保存中") await receive();
+  await act(async () => pending.resolve({ success: true, updated_at: writtenAt, overview: { synopsis: "新稿" } }));
+  if (delayed || newer) await receive();
+  if (full) {
+    await act(async () => ratio.resolve({ success: true, project: {
+      ...snapshot.project, overview: { synopsis: "新稿" }, aspect_ratio: "16:9",
+      metadata: { created_at: "2025-12-31T00:00:00+00:00", updated_at: "2026-01-01T00:00:01+00:00" },
+    } }));
+  } else {
+    ratio.reject(new Error("画幅失败"));
+    await screen.findByText(/画幅失败/);
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  }
+  expect(synopsis).toHaveValue(expected);
+  expect(screen.getByRole("radio", { name: full ? /横屏 16:9/ : /竖屏 9:16/ })).toBeChecked();
+  expect(saveButton()).toBeDisabled();
   expect(screen.getByLabelText(/单集目标时长/)).toHaveValue(123);
 });
 
@@ -95,7 +125,7 @@ it.each(["画幅保存失败", "梗概响应丢失"])("梗概已落盘但%s，�
   const final = { ...project, overview, aspect_ratio: "16:9" };
   read.mockResolvedValueOnce(makeWorkspaceResponse({ ...project, overview })).mockResolvedValue(makeWorkspaceResponse(final));
   if (failure === "画幅保存失败") {
-    story.mockResolvedValue({ success: true, overview });
+    story.mockResolvedValue({ success: true, updated_at: writtenAt, overview });
     update.mockRejectedValueOnce(new Error(failure));
   } else {
     story.mockRejectedValue(new TypeError(failure));
@@ -133,7 +163,7 @@ it.each(["仅保存梗概", "梗概保存后画幅失败", "梗概响应丢失"]
   fireEvent.change(synopsis, { target: { value: "续稿" } });
   fireEvent.change(genre, { target: { value: "科幻" } });
   if (scenario === "梗概响应丢失") pending.reject(new TypeError("失联"));
-  else pending.resolve({ success: true, overview });
+  else pending.resolve({ success: true, updated_at: writtenAt, overview });
 
   await waitFor(() => expect(saveButton()).toBeEnabled());
   fireEvent.click(saveButton());
@@ -185,7 +215,7 @@ it.each(["立即回读", "首次回读失败"])("失联后%s，仍能把保存�
   const { project, read, story } = openSettings({ synopsis: " 原文 " });
   const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
   const overview = { synopsis: "原文" };
-  story.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ success: true, overview });
+  story.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ success: true, updated_at: writtenAt, overview });
   if (scenario === "首次回读失败") read.mockRejectedValueOnce(new TypeError("断网"));
   read.mockResolvedValueOnce(makeWorkspaceResponse({ ...project, overview: { synopsis: "中间稿" } }))
     .mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
@@ -267,7 +297,7 @@ it("仅去掉梗概首尾空格时不写入，下一次编辑采用已读到的�
   expect(story).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
   const overview = { ...remote.overview, theme: "合稿" };
-  story.mockResolvedValue({ success: true, overview });
+  story.mockResolvedValue({ success: true, updated_at: writtenAt, overview });
   read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
   fireEvent.change(screen.getByLabelText("主题"), { target: { value: "合稿" } });
   fireEvent.click(saveButton());
@@ -276,7 +306,7 @@ it("仅去掉梗概首尾空格时不写入，下一次编辑采用已读到的�
 
 it("写入成功但回读失败时保留回执，外部刷新恢复后不再提示保存失败", async () => {
   const { project, read, story } = openSettings({ synopsis: "原文" });
-  story.mockResolvedValue({ success: true, overview: { synopsis: "新稿" } });
+  story.mockResolvedValue({ success: true, updated_at: writtenAt, overview: { synopsis: "新稿" } });
   read.mockRejectedValue(new TypeError("断网"));
   fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: "新稿" } });
   fireEvent.click(saveButton());
