@@ -36,17 +36,17 @@ async function sectionReady(page: Page) {
 
 defineRegionScenarios("全局设置 · ArcReel Agent", [
   {
-    name: "没有智能体接入时，本分区就地提示内嵌 Agent 未配置",
+    name: "没有 Agent 时，本分区就地提示内嵌 Agent 未配置",
     a11y: true,
     path: PATH,
     ready: async (page) => {
       await sectionReady(page);
       await page.getByText("ArcReel Agent 尚未配置").waitFor();
-      await page.getByText(/还没有智能体接入/).waitFor();
+      await page.getByText(/新建 Agent，或在供应商中启用文本模型/).waitFor();
     },
   },
   {
-    name: "智能体接入多且名称长时展开高级运行参数，修改后外壳底行的保存按钮可见可用",
+    name: "Agent 多且名称长时展开高级运行参数，修改后外壳底行的保存按钮可见可用",
     path: PATH,
     api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
@@ -65,7 +65,7 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     },
   },
   {
-    name: "添加智能体接入对话框切换到本地 ACP 后，内容可滚动到底，底部按钮始终可见",
+    name: "新建 Agent 选择本地 ACP 后，内容可滚动到底，底部按钮始终可见",
     viewports: "both",
     a11y: true,
     path: PATH,
@@ -91,7 +91,7 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
     },
   },
   {
-    name: "删除智能体接入前弹出确认，说明删除的对象",
+    name: "删除 Agent 前弹出确认，说明删除的对象",
     path: PATH,
     api: MANY_AGENT_CONNECTIONS,
     ready: async (page) => {
