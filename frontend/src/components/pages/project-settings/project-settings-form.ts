@@ -43,12 +43,13 @@ export type ProjectStyle =
 export const STORY_FIELDS = ["synopsis", "genre", "theme", "world_setting"] as const;
 export type StoryField = (typeof STORY_FIELDS)[number];
 export type StorySetting = Record<StoryField, string>;
+type StoryAttempt = { changes: Partial<StorySetting>; rejected: boolean };
 
 export interface ProjectSettingsForm {
   aspectRatio: string;
   story: StorySetting;
   /** 回读失败时保留待核对的提交。已观察到冲突后只保留字段名，不能再认领后来的相同内容。 */
-  pendingStory?: { changes: Partial<StorySetting> } | { conflicts: StoryField[] };
+  pendingStory?: StoryAttempt | { conflicts: StoryField[] };
   speechRate: number | null;
   episodeTargetDuration: number | null;
   adTargetDuration: number | null;
@@ -166,12 +167,16 @@ export function storyEdit(
 /** 一次写入的字段在同一份回读中全部吻合，才确认这一批。未提交字段仍按编辑前的原值校验。 */
 export function reconcileStory(
   base: StorySetting,
-  changes: Partial<StorySetting>,
+  attempt: StoryAttempt,
   observed: StorySetting | null,
 ): { confirmed?: StorySetting; pendingStory?: ProjectSettingsForm["pendingStory"] } {
-  if (!observed) return { pendingStory: { changes } };
+  if (!observed) return { pendingStory: attempt };
+  const { changes, rejected } = attempt;
   const fields = STORY_FIELDS.filter((field) => changes[field] !== undefined);
-  if (fields.every((field) => changes[field] === observed[field])) return { confirmed: { ...base, ...changes } };
+  // 409 后即使另窗写了同样的内容，也只核对冲突字段，不把它当作自己的回执。
+  if (!rejected && fields.every((field) => changes[field] === observed[field])) {
+    return { confirmed: { ...base, ...changes } };
+  }
   const conflicts = fields.filter((field) => observed[field] !== base[field]);
   return conflicts.length ? { pendingStory: { conflicts } } : {};
 }

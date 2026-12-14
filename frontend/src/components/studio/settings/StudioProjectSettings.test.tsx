@@ -151,22 +151,32 @@ it.each(["只吻合一项", "明确冲突"])("%s时不确认失联的整批修�
   expect(update).not.toHaveBeenCalled();
 });
 
-it("保存中改回原文，失联回读已被另窗覆盖，重试仍校验原值，放弃才采用另窗内容", async () => {
-  const { project, read, story } = openSettings({ synopsis: "原文" });
+it.each(["失联", "明确冲突", "冲突后首次回读失败"])("保存中改回原文，%s时只重验被另窗改写的字段，放弃才采用另窗内容", async (scenario) => {
+  const { project, read, story } = openSettings({ synopsis: "原文", genre: "冒险" });
   const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
   story.mockReturnValueOnce(pending.promise).mockRejectedValue(conflict);
-  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "另窗梗概" } }));
+  const offline = scenario === "冲突后首次回读失败";
+  if (offline) read.mockRejectedValueOnce(new TypeError("断网"));
+  const overview = { synopsis: "另窗梗概", genre: "冒险", theme: "另窗主题" };
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
   const synopsis = await screen.findByLabelText("梗概");
+  const genre = screen.getByLabelText("题材");
   fireEvent.change(synopsis, { target: { value: "中间稿" } });
+  if (offline) fireEvent.change(genre, { target: { value: "科幻" } });
   fireEvent.click(saveButton());
   fireEvent.change(synopsis, { target: { value: "原文" } });
-  pending.reject(new TypeError("失联"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("失联");
+  if (offline) fireEvent.change(genre, { target: { value: "冒险" } });
+  const failure = scenario === "失联" ? new TypeError("失联") : conflict;
+  pending.reject(failure);
+  expect(await screen.findByRole("alert")).toHaveTextContent(failure.message);
   expect(synopsis).toHaveValue("原文");
+  expect(saveButton()).toBeEnabled();
   fireEvent.click(saveButton());
-  expect(await screen.findByText(/故事设定冲突/)).toBeInTheDocument();
-  expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "原文" }, { synopsis: "原文" });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("故事设定冲突");
+  expect(story).toHaveBeenNthCalledWith(2, "demo", { synopsis: "原文" }, { synopsis: "原文" });
   expect(synopsis).toHaveValue("原文");
   fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
   expect(synopsis).toHaveValue("另窗梗概");
+  expect(screen.getByLabelText("主题")).toHaveValue("另窗主题");
 });

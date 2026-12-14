@@ -150,12 +150,14 @@ export function useEditUnit<T>({
         const merged = isEqual(prev.value, submitted)
           ? result
           : mergeEdits?.({ base: saved, submitted, current: prev.value, ...result }) ?? { saved: next, value: prev.value };
+        // 冲突重试可能读到与上次相同的外部版本。基线未推进时，放弃草稿仍要能回到它。
+        const external = preserveDraftBase && message !== null && isEqual(prev.saved, next) ? prev.external : null;
         return {
           ...prev,
           ...merged,
           status: message === null ? "saved" : "error",
           error: message,
-          external: isEqual(merged.saved, next) ? null : { value: next },
+          external: isEqual(merged.saved, next) ? external : { value: next },
         };
       });
     };
@@ -174,7 +176,7 @@ export function useEditUnit<T>({
       setState((prev) => ({ ...prev, status: "error", error: errMsg(err) }));
       return false;
     }
-  }, [dirty, value, saved, submit, isEqual, mergeEdits]);
+  }, [dirty, value, saved, submit, isEqual, mergeEdits, preserveDraftBase]);
 
   const saveAndGenerate = useCallback(
     async (generate: () => unknown, options?: SaveAndGenerateOptions) => {
