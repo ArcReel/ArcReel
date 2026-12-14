@@ -21,12 +21,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
-  BillingMode,
   ConnectivityCheckResult,
   CustomProviderInfo,
   EndpointKey,
@@ -43,6 +41,8 @@ import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
 import { DURATION_ERROR_KEY } from "./durationErrors";
 import { FetchModelsDialog, type FetchSelection } from "./FetchModelsDialog";
+import { BillingModeSelect } from "./BillingModeSelect";
+import { ComfyuiWorkflowImport } from "./ComfyuiWorkflowImport";
 import { ProviderModelList } from "./ProviderModelList";
 import {
   isComfyuiEndpoint,
@@ -85,6 +85,7 @@ interface CustomProviderFormProps {
   providerMultiplier?: ProviderMultiplierInfo;
   initialBaseUrl?: string;
   initialEndpoint?: EndpointKey;
+  comfyui?: boolean;
   focusModelId?: string;
   autoVerify?: boolean;
   onAutoVerifyConsumed?: () => void;
@@ -97,6 +98,7 @@ export function CustomProviderForm({
   providerMultiplier,
   initialBaseUrl,
   initialEndpoint,
+  comfyui = false,
   focusModelId,
   autoVerify = false,
   onAutoVerifyConsumed,
@@ -122,9 +124,10 @@ export function CustomProviderForm({
   );
 
   const wiredFormat: DiscoveryFormat | null = useMemo(() => {
+    if (comfyui) return "comfyui";
     const descriptor = catalogEndpoints.find((item) => item.key === initialEndpoint);
     return descriptor && isComfyuiEndpoint(descriptor) ? "comfyui" : null;
-  }, [catalogEndpoints, initialEndpoint]);
+  }, [catalogEndpoints, initialEndpoint, comfyui]);
   const formatOf = useCallback(
     (value: CustomProviderFormValue): DiscoveryFormat => value.pickedFormat ?? wiredFormat ?? "openai",
     [wiredFormat],
@@ -139,6 +142,7 @@ export function CustomProviderForm({
     [catalogInitialized, catalogEndpoints, formatOf],
   );
 
+  const [connectionVersion, setConnectionVersion] = useState(0);
   const deletedRef = useRef(false);
   const allowNavigation = useCallback(() => deletedRef.current, []);
 
@@ -188,13 +192,16 @@ export function CustomProviderForm({
 
       const workers = { image_max_workers: imageMax ?? null, video_max_workers: videoMax ?? null, audio_max_workers: audioMax ?? null };
       if (existing) {
-        await API.fullUpdateCustomProvider(existing.id, {
+        const updated = await API.fullUpdateCustomProvider(existing.id, {
           display_name: value.displayName,
           base_url: value.baseUrl,
           billing_mode: value.billingMode,
           ...(value.noApiKey ? { api_key: "" } : value.apiKey ? { api_key: value.apiKey } : {}),
           ...workers,
         });
+        if (value.apiKey || value.noApiKey || value.baseUrl !== savedValue.baseUrl || value.billingMode !== savedValue.billingMode) {
+          setConnectionVersion((version) => version + 1);
+        }
         let multiplierInfo = savedMultiplier;
         let multiplierError: unknown = null;
         if (value.providerMultiplier !== savedValue.providerMultiplier) {
@@ -204,26 +211,13 @@ export function CustomProviderForm({
             multiplierError = e;
           }
         }
-        let updated: CustomProviderInfo | undefined;
-        try {
-          updated = await API.getCustomProvider(existing.id);
-        } catch (err) {
-          reportNonAbortError("custom-provider:reload", err);
-          updated = undefined;
-        }
         setSavedMultiplier(multiplierInfo);
         onSaved(updated);
-        const savedForm = updated
-          ? formFromProvider(updated, multiplierInfo)
-          : {
-              ...value,
-              apiKey: "",
-              models,
-              providerMultiplier: multiplierError ? savedValue.providerMultiplier : value.providerMultiplier,
-            };
+        const savedForm = formFromProvider(updated, multiplierInfo);
         if (multiplierError) {
           throw new PartialSaveError(t("cp_provider_multiplier_save_failed", { message: errMsg(multiplierError) }), {
             saved: savedForm,
+            value: { ...savedForm, providerMultiplier: value.providerMultiplier },
             cause: multiplierError,
           });
         }
@@ -283,11 +277,13 @@ export function CustomProviderForm({
 
   const comfyuiEndpoints = useMemo(() => catalogEndpoints.filter(isComfyuiEndpoint), [catalogEndpoints]);
   const noComfyuiEndpointYet = isComfyui && comfyuiEndpoints.length === 0;
-  const addModel = () => {
+  const addModel = (workflow?: { key: string; display_name: string }) => {
     let endpoint: EndpointKey | undefined;
     if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
     else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
-    const row = newModelRow(endpoint ? { endpoint } : undefined);
+    const row = newModelRow(workflow
+      ? { endpoint: workflow.key, model_id: workflow.display_name }
+      : endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));
   };
@@ -529,7 +525,7 @@ export function CustomProviderForm({
   const protocolName = t(DISCOVERY_FORMAT_OPTIONS.find((o) => o.value === discoveryFormat)?.labelKey ?? "");
 
   const header = (
-    <div className="flex items-start gap-3">
+    <div className="flex flex-wrap items-start gap-3">
       <span
         aria-hidden
         className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-sm text-subtle-foreground"
@@ -538,10 +534,10 @@ export function CustomProviderForm({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <h2 className="min-w-0 text-lg font-medium">
-          {existing ? <TruncatedText text={existing.display_name} /> : t("add_custom_provider_title")}
+          {existing ? <TruncatedText text={existing.display_name} /> : comfyui ? "ComfyUI" : t("add_custom_provider_title")}
         </h2>
         {existing && (
-          <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+          <p className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span className="shrink-0">{protocolName}</span>
             <span aria-hidden>·</span>
             <TruncatedText text={existing.base_url} className="font-mono" />
@@ -578,7 +574,7 @@ export function CustomProviderForm({
 
   return (
     <DetailPane header={header} footer={<SaveBar unit={unit} className="max-w-6xl" />}>
-      <div className="flex flex-col gap-10 px-6 py-6">
+      <div className="flex flex-col gap-6 px-6 py-5">
         <section aria-labelledby={connectionHeadingId} className="flex max-w-178 flex-col gap-4">
           <h3 id={connectionHeadingId} className="text-base font-medium">
             {t("cp_connection_heading")}
@@ -592,29 +588,31 @@ export function CustomProviderForm({
               placeholder={t("cp_name_placeholder")}
             />
           </FieldRow>
-          <FieldRow
-            label={t("discovery_format_label")}
-            htmlFor={formatId}
-            hint={<FieldHint>{existing ? t("cp_protocol_locked_hint") : t("discovery_format_help")}</FieldHint>}
-          >
-            <Select<DiscoveryFormat>
-              value={discoveryFormat}
-              onValueChange={(next) => next && setConnectionField("pickedFormat", next)}
-              disabled={!!existing}
-              items={DISCOVERY_FORMAT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+          {!comfyui && (
+            <FieldRow
+              label={t("discovery_format_label")}
+              htmlFor={formatId}
+              hint={<FieldHint>{existing ? t("cp_protocol_locked_hint") : t("discovery_format_help")}</FieldHint>}
             >
-              <SelectTrigger id={formatId} className="w-56">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DISCOVERY_FORMAT_OPTIONS.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    {t(o.labelKey)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FieldRow>
+              <Select<DiscoveryFormat>
+                value={discoveryFormat}
+                onValueChange={(next) => next && setConnectionField("pickedFormat", next)}
+                disabled={!!existing}
+                items={DISCOVERY_FORMAT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+              >
+                <SelectTrigger id={formatId} className="w-56">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DISCOVERY_FORMAT_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {t(o.labelKey)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FieldRow>
+          )}
           <FieldRow
             label={t("cp_base_url_label")}
             htmlFor={urlId}
@@ -648,8 +646,8 @@ export function CustomProviderForm({
             }
           >
             {!value.noApiKey && (
-              <InputGroup>
-                <InputGroupInput
+              <div className="flex min-w-0 items-center gap-1">
+                <Input
                   mono
                   id={keyId}
                   type={showApiKey ? "text" : "password"}
@@ -660,16 +658,15 @@ export function CustomProviderForm({
                     existing ? existing.api_key_masked || t("keep_existing_key_hint") : t("enter_api_key_placeholder")
                   }
                 />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={showApiKey ? t("common:hide") : t("common:show")}
-                    onClick={() => setShowApiKey((v) => !v)}
-                  >
-                    {showApiKey ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={showApiKey ? t("common:hide") : t("common:show")}
+                  onClick={() => setShowApiKey((v) => !v)}
+                >
+                  {showApiKey ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                </Button>
+              </div>
             )}
             <label className="flex items-center gap-2 text-sm text-subtle-foreground">
               <Checkbox
@@ -694,33 +691,17 @@ export function CustomProviderForm({
         </section>
 
         <section aria-labelledby={billingHeadingId} className="flex max-w-178 flex-col gap-4">
-          <div className="flex flex-col gap-1">
-            <h3 id={billingHeadingId} className="text-base font-medium">
-              {t("cp_billing_heading")}
-            </h3>
-            <p className="text-sm text-muted-foreground">{t("cp_provider_multiplier_help")}</p>
-          </div>
+          <h3 id={billingHeadingId} className="text-base font-medium">{t("cp_billing_heading")}</h3>
           <FieldRow
             label={t("billing_mode_label")}
             htmlFor={`${billingHeadingId}-mode`}
             hint={<FieldHint>{t("billing_mode_help")}</FieldHint>}
           >
-            <Select<BillingMode>
+            <BillingModeSelect
+              id={`${billingHeadingId}-mode`}
               value={value.billingMode}
-              onValueChange={(next) => next && setField("billingMode", next)}
-              items={[
-                { value: "metered", label: t("billing_mode_metered") },
-                { value: "subscription", label: t("billing_mode_subscription") },
-              ]}
-            >
-              <SelectTrigger id={`${billingHeadingId}-mode`} className="w-56">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
-                <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
-              </SelectContent>
-            </Select>
+              onChange={(next) => setField("billingMode", next)}
+            />
           </FieldRow>
           <FieldRow
             label={t("cp_provider_multiplier_label")}
@@ -728,7 +709,7 @@ export function CustomProviderForm({
             hint={
               providerMultiplierInvalid ? (
                 <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>
-              ) : undefined
+              ) : value.billingMode === "metered" ? <FieldHint>{t("cp_provider_multiplier_help")}</FieldHint> : undefined
             }
           >
             <Input
@@ -741,6 +722,7 @@ export function CustomProviderForm({
               placeholder={t("cp_provider_multiplier_placeholder", {
                 value: existing ? savedMultiplier.default : newProviderDefaultMultiplier(isComfyui),
               })}
+              disabled={value.billingMode === "subscription" && !providerMultiplierInvalid}
               aria-invalid={providerMultiplierInvalid}
             />
           </FieldRow>
@@ -749,11 +731,13 @@ export function CustomProviderForm({
         {existing ? (
           <div className="max-w-178">
             <ProviderModelList
+              key={connectionVersion}
               providerId={customProviderKey(existing.id)}
               providerName={existing.display_name}
               custom={{ id: existing.id, baseUrl: existing.base_url, protocol: existing.discovery_format }}
-              initialModelId={focusModelId}
+              initialModelId={connectionVersion === 0 ? focusModelId : undefined}
               onModelsChanged={refreshAfterModelChange}
+              subscription={existing.billing_mode === "subscription"}
               providerMultiplier={savedMultiplier.multiplier}
             />
           </div>
@@ -764,13 +748,13 @@ export function CustomProviderForm({
                 {t("model_list")}
                 {models.length > 0 && <span className="ml-2 text-muted-foreground tabular-nums">{models.length}</span>}
               </h3>
-              {!isComfyui && (
+              {isComfyui ? <ComfyuiWorkflowImport onImported={addModel} /> : (
                 <Button variant="outline" size="sm" onClick={openFetch}>
                   <CloudDownload aria-hidden data-icon="inline-start" />
                   {t("pm_fetch_models")}
                 </Button>
               )}
-              <Button variant="outline" size="sm" disabled={noComfyuiEndpointYet} onClick={addModel}>
+              <Button variant="outline" size="sm" disabled={noComfyuiEndpointYet} onClick={() => addModel()}>
                 <Plus aria-hidden data-icon="inline-start" />
                 {t("add_model_manually")}
               </Button>

@@ -38,7 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { BillingModeSelect } from "./settings/BillingModeSelect";
 import { ConnectivityDiagnosticCard } from "@/components/pages/settings/ConnectivityDiagnosticCard";
 import type {
   BillingMode,
@@ -81,6 +81,7 @@ interface Props {
   secretFields: CredentialSecretField[];
   secretFieldGroups: string[][];
   onChanged?: () => void;
+  onBillingChange?: (subscription: boolean) => void;
 }
 
 type DialogState = { mode: "add" } | { mode: "edit"; cred: ProviderCredential } | null;
@@ -104,6 +105,7 @@ export function CredentialList({
   secretFields,
   secretFieldGroups,
   onChanged,
+  onBillingChange,
 }: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -212,6 +214,8 @@ export function CredentialList({
       const { credentials: creds } = await API.listCredentials(providerId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setCredentials(creds);
+      const active = creds.find((c) => c.is_active);
+      onBillingChange?.((active?.billing_mode ?? defaultBillingMode) === "subscription");
       setLoadError(null);
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -219,7 +223,7 @@ export function CredentialList({
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [providerId]);
+  }, [providerId, onBillingChange, defaultBillingMode]);
 
   const handleChanged = useCallback(async () => {
     await load();
@@ -273,6 +277,7 @@ export function CredentialList({
         </Button>
       </div>
 
+      <p className="text-sm text-muted-foreground">{t("provider_shared_credential")}</p>
       {loading ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
@@ -296,7 +301,6 @@ export function CredentialList({
               key={cred.id}
               cred={cred}
               secretFields={secretFields}
-              canEdit={true}
               testState={testStates[cred.id]}
               onTest={() => void runTest(cred.id)}
               onActivate={activate}
@@ -342,7 +346,6 @@ export function CredentialList({
 interface RowProps {
   cred: ProviderCredential;
   secretFields: CredentialSecretField[];
-  canEdit: boolean;
   testState?: CredentialTestState;
   onTest: () => void;
   onActivate: (cred: ProviderCredential) => Promise<void>;
@@ -350,7 +353,7 @@ interface RowProps {
   onDelete: () => void;
 }
 
-function CredentialRow({ cred, secretFields, canEdit, testState, onTest, onActivate, onEdit, onDelete }: RowProps) {
+function CredentialRow({ cred, secretFields, testState, onTest, onActivate, onEdit, onDelete }: RowProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [activating, setActivating] = useState(false);
   const testing = testState?.testing ?? false;
@@ -389,12 +392,12 @@ function CredentialRow({ cred, secretFields, canEdit, testState, onTest, onActiv
         </button>
 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <TruncatedText text={cred.name} className="text-sm font-medium" />
             {cred.is_active && <Badge variant="secondary">{t("active_label")}</Badge>}
-            {cred.billing_mode === "subscription" && (
-              <Badge variant="outline">{t("billing_mode_subscription")}</Badge>
-            )}
+            <Badge variant="outline">
+              {t(cred.billing_mode === "subscription" ? "billing_mode_subscription" : "billing_mode_metered")}
+            </Badge>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
             {masked.map(({ field, value }) => (
@@ -429,15 +432,11 @@ function CredentialRow({ cred, secretFields, canEdit, testState, onTest, onActiv
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {canEdit && (
-              <>
-                <DropdownMenuItem onClick={onEdit}>
-                  <Pencil />
-                  {t("common:edit")}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
+            <DropdownMenuItem onClick={onEdit}>
+              <Pencil />
+              {t("common:edit")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={onDelete}>
               <Trash2 />
               {t("common:delete")}
@@ -716,22 +715,7 @@ function CredentialDialog({
                 <label htmlFor={`${idPrefix}-billing-mode`} className={LABEL_CLS}>
                   {t("billing_mode_label")}
                 </label>
-                <Select<BillingMode>
-                  value={billingMode}
-                  onValueChange={(next) => next && setBillingMode(next)}
-                  items={[
-                    { value: "metered", label: t("billing_mode_metered") },
-                    { value: "subscription", label: t("billing_mode_subscription") },
-                  ]}
-                >
-                  <SelectTrigger id={`${idPrefix}-billing-mode`} className="w-56">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
-                    <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
-                  </SelectContent>
-                </Select>
+                <BillingModeSelect id={`${idPrefix}-billing-mode`} value={billingMode} onChange={setBillingMode} />
                 <p className="text-xs text-muted-foreground">{t("billing_mode_help")}</p>
               </div>
 

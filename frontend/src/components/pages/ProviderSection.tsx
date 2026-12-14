@@ -1,158 +1,102 @@
-import { useEffect, useMemo, useCallback, useState } from "react";
-import { useLocation, useSearch } from "wouter";
-import { Loader2, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useSearch } from "wouter";
+import { Loader2, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { providerSettingsPath } from "@/app-routes";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
-import type { CatalogRefreshResult } from "@/hooks/useProviderCatalog";
 import { useAppStore } from "@/stores/app-store";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
-import { DetailPane } from "@/components/shared/master-detail/DetailPane";
-import { SecondaryRail, type SecondaryRailGroup } from "@/components/shared/master-detail/SecondaryRail";
-import { Button } from "@/components/ui/button";
+import { SecondaryRailList } from "@/components/shared/master-detail/SecondaryRail";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProviderDetail } from "./ProviderDetail";
 import { CustomProviderDetail } from "./settings/CustomProviderDetail";
 import { CustomProviderForm } from "./settings/CustomProviderForm";
-import {
-  buildPresetRailEntries,
-  resolvePresetRailActiveId,
-  resolveVendorChannels,
-} from "./settings/providerGroups";
-import type { ProviderInfo } from "@/types";
+import { providerGroups, type Vendor } from "./settings/providerGroups";
 
-type Selection =
-  | { kind: "preset"; id: string }
-  | { kind: "custom"; id: number }
-  | { kind: "new-custom" }
-  | null;
-
-function railId(selection: Selection, providers: readonly ProviderInfo[]): string | null {
-  if (!selection) return null;
-  if (selection.kind === "preset") return resolvePresetRailActiveId(providers, selection.id);
-  if (selection.kind === "custom") return `custom:${selection.id}`;
-  return "custom:new";
-}
-
-function CustomProviderGlyph({ name }: { name: string }) {
+function VendorList({ vendors, label, active, needle }: {
+  vendors: Vendor[];
+  label: string;
+  active?: string;
+  needle: string;
+}) {
+  const { t } = useTranslation("dashboard");
+  if (!vendors.length) return null;
+  const items = vendors.map((vendor) => {
+    const { id, plans } = vendor;
+    const match = needle && !vendor.label.toLowerCase().includes(needle)
+      ? plans.find((item) => item.label.toLowerCase().includes(needle))
+      : undefined;
+    const plan = match ?? plans.find((item) => item.id === active) ?? plans.find((item) => item.configured) ?? plans[0];
+    return {
+      id,
+      label: vendor.label,
+      description: plans.length > 1 ? plan.label : t(plan.configured ? "status_ready" : "status_unconfigured"),
+      href: plan.href,
+      icon: vendor.icon ? (
+        <ProviderIcon providerId={vendor.icon} className="size-5" />
+      ) : id === "comfyui" ? (
+        <Workflow className="size-5" />
+      ) : (
+        <span className="inline-flex size-5 items-center justify-center rounded-md bg-muted text-xs">
+          {Array.from(vendor.label)[0]}
+        </span>
+      ),
+    };
+  });
   return (
-    <span className="inline-flex size-4 items-center justify-center rounded-sm border border-border bg-muted text-xs leading-none text-subtle-foreground">
-      {Array.from(name)[0] ?? "?"}
-    </span>
+    <div className="flex flex-col gap-1">
+      <h3 className="px-2.5 text-xs font-medium text-muted-foreground">{label}</h3>
+      <SecondaryRailList group={{ id: label, label, items }} activeId={vendors.find((v) => v.plans.some((p) => p.id === active))?.id ?? null} replace />
+    </div>
   );
 }
 
 export function ProviderSection() {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
-  const { providers, customProviders, loading, error: loadError, reload, refresh } = useProviderCatalog(i18n.language);
+  const { providers, customProviders, loading, error, reload, refresh } = useProviderCatalog(i18n.language);
   const [autoVerifyCustomId, setAutoVerifyCustomId] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
   const [, navigate] = useLocation();
-  const search = useSearch();
-
-  const selection: Selection = useMemo(() => {
-    const params = new URLSearchParams(search);
-    const preset = params.get("provider");
-    const custom = params.get("custom");
-    if (custom === "new") return { kind: "new-custom" };
-    if (custom) {
-      const id = parseInt(custom, 10);
-      if (!isNaN(id)) return { kind: "custom", id };
-    }
-    if (preset) return { kind: "preset", id: preset };
-    return null;
-  }, [search]);
-  const modelId = new URLSearchParams(search).get("model") ?? undefined;
+  const params = new URLSearchParams(useSearch());
+  const preset = params.get("provider");
+  const custom = params.get("custom");
+  const creating = custom === "new";
+  const comfy = creating && preset === "comfyui";
+  const active = creating ? (comfy ? "comfyui-new" : "new") : custom ? `custom-${custom}` : preset ?? "";
+  const model = params.get("model") ?? undefined;
+  const endpoint = params.get("endpoint") ?? undefined;
+  const baseUrl = params.get("base_url") ?? undefined;
+  const groups = useMemo(
+    () => providerGroups(providers, customProviders, t("provider_new_plan")),
+    [providers, customProviders, t],
+  );
+  const vendor = [...groups.builtin, ...groups.connections].find((v) => v.plans.some((p) => p.id === active));
+  const first = groups.builtin[0]?.plans[0].href;
+  const selectFirst = useCallback(() => {
+    if (first) navigate(first, { replace: true });
+  }, [first, navigate]);
+  useEffect(() => {
+    if (!loading && !active) selectFirst();
+  }, [loading, active, selectFirst]);
 
   const pushToast = useAppStore((s) => s.pushToast);
-  const notifyRefreshFailure = useCallback(
-    (result: CatalogRefreshResult) => {
-      if (result.status === "failed") pushToast(t("provider_saved_refresh_failed"), "warning");
-    },
-    [pushToast, t],
-  );
   const refreshAfterSave = useCallback(() => {
-    void refresh().then(notifyRefreshFailure);
-  }, [refresh, notifyRefreshFailure]);
+    void refresh().then((result) => {
+      if (result.status === "failed") pushToast(t("provider_saved_refresh_failed"), "warning");
+    });
+  }, [refresh, pushToast, t]);
 
-  const selectFirstPreset = useCallback(() => {
-    const firstTarget = buildPresetRailEntries(providers, null)[0]?.targetProviderId;
-    if (firstTarget) navigate(providerSettingsPath({ preset: firstTarget }), { replace: true });
-  }, [providers, navigate]);
-
-  const prefill = useMemo(() => {
-    const params = new URLSearchParams(search);
-    return {
-      baseUrl: params.get("base_url") ?? undefined,
-      endpoint: params.get("endpoint") ?? undefined,
-    };
-  }, [search]);
-
-  useEffect(() => {
-    if (loading || selection) return;
-    selectFirstPreset();
-  }, [loading, selection, selectFirstPreset]);
-
-  const activePresetId = selection?.kind === "preset" ? selection.id : null;
-  const activeVendorChannels = useMemo(
-    () => (activePresetId ? resolveVendorChannels(providers, activePresetId) : undefined),
-    [providers, activePresetId],
-  );
-  const selectPresetChannel = useCallback(
-    (nextProviderId: string) => {
-      navigate(providerSettingsPath({ preset: nextProviderId }), { replace: true });
-    },
-    [navigate],
-  );
-
-  const railGroups = useMemo<SecondaryRailGroup[]>(
-    () => [
-      {
-        id: "preset",
-        label: t("provider_rail_preset"),
-        items: buildPresetRailEntries(providers, activePresetId).map((entry) => ({
-          id: entry.railItemId,
-          label: entry.displayName,
-          description:
-            entry.credentialCount > 0
-              ? t("provider_credential_count", { count: entry.credentialCount })
-              : t("status_unconfigured"),
-          icon: <ProviderIcon providerId={entry.iconProviderId} className="size-4" />,
-          href: providerSettingsPath({ preset: entry.targetProviderId }),
-        })),
-      },
-      {
-        id: "custom",
-        label: t("provider_rail_custom"),
-        items: customProviders.map((p) => ({
-          id: `custom:${p.id}`,
-          label: p.display_name,
-          description: t("custom_provider_model_count", { count: p.models.length }),
-          icon: <CustomProviderGlyph name={p.display_name} />,
-          href: providerSettingsPath({ custom: p.id }),
-        })),
-        action: {
-          id: "custom:new",
-          label: t("add_custom_provider"),
-          icon: <Plus className="size-4" />,
-          href: providerSettingsPath({ newCustom: {} }),
-        },
-        emptyText: t("custom_providers_empty"),
-      },
-    ],
-    [t, providers, activePresetId, customProviders],
-  );
-
-  if (loadError) {
+  if (error) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3 p-6">
         <p className="text-sm font-medium text-warn">{t("common:load_failed")}</p>
-        <p className="text-sm text-subtle-foreground">{loadError}</p>
-        <Button variant="outline" size="sm" onClick={reload}>
-          {t("common:retry")}
-        </Button>
+        <p className="text-sm text-subtle-foreground">{error}</p>
+        <Button variant="outline" size="sm" onClick={reload}>{t("common:retry")}</Button>
       </div>
     );
   }
-
   if (loading) {
     return (
       <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
@@ -162,54 +106,86 @@ export function ProviderSection() {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const matches = (v: Vendor) =>
+    [v.label, ...v.plans.map((p) => p.label)].some((name) => name.toLowerCase().includes(needle));
+  const builtin = groups.builtin.filter(matches);
+  const connections = groups.connections.filter(matches);
+  const detail = creating ? (
+    <CustomProviderForm
+      key={JSON.stringify([active, endpoint, baseUrl])}
+      initialBaseUrl={baseUrl}
+      initialEndpoint={endpoint}
+      comfyui={comfy}
+      onSaved={(created) => {
+        if (created) {
+          setAutoVerifyCustomId(created.id);
+          setQuery("");
+          navigate(providerSettingsPath({ custom: created.id }), { replace: true });
+        }
+        refreshAfterSave();
+      }}
+    />
+  ) : custom && /^[1-9]\d*$/.test(custom) ? (
+    <CustomProviderDetail
+      key={JSON.stringify([active, model])}
+      providerId={Number(custom)}
+      initialModelId={model}
+      autoVerify={autoVerifyCustomId === Number(custom)}
+      onAutoVerifyConsumed={() => setAutoVerifyCustomId(null)}
+      onDeleted={() => {
+        refreshAfterSave();
+        selectFirst();
+      }}
+      onSaved={refreshAfterSave}
+    />
+  ) : preset ? (
+    <ProviderDetail
+      key={JSON.stringify([active, model])}
+      providerId={preset}
+      initialModelId={model}
+      onSaved={refreshAfterSave}
+    />
+  ) : <p className="p-6 text-sm text-muted-foreground">{t("select_provider")}</p>;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <SecondaryRail label={t("provider_list")} groups={railGroups} activeId={railId(selection, providers)} replace />
-
-      {selection?.kind === "preset" && (
-        <ProviderDetail
-          key={`${selection.id}:${modelId ?? ""}`}
-          providerId={selection.id}
-          initialModelId={modelId}
-          channels={activeVendorChannels}
-          onSelectChannel={selectPresetChannel}
-          onSaved={refreshAfterSave}
-        />
-      )}
-      {selection?.kind === "custom" && (
-        <CustomProviderDetail
-          key={`${selection.id}:${modelId ?? ""}`}
-          providerId={selection.id}
-          initialModelId={modelId}
-          autoVerify={autoVerifyCustomId === selection.id}
-          onAutoVerifyConsumed={() => setAutoVerifyCustomId((cur) => (cur === selection.id ? null : cur))}
-          onDeleted={() => {
-            setAutoVerifyCustomId((cur) => (cur === selection.id ? null : cur));
-            void refresh();
-            selectFirstPreset();
-          }}
-          onSaved={refreshAfterSave}
-        />
-      )}
-      {selection?.kind === "new-custom" && (
-        <CustomProviderForm
-          key={`new:${prefill.endpoint ?? ""}:${prefill.baseUrl ?? ""}`}
-          initialBaseUrl={prefill.baseUrl}
-          initialEndpoint={prefill.endpoint}
-          onSaved={(created) => {
-            if (created) {
-              setAutoVerifyCustomId(created.id);
-              navigate(providerSettingsPath({ custom: created.id }), { replace: true });
-            }
-            refreshAfterSave();
-          }}
-        />
-      )}
-      {!selection && (
-        <DetailPane>
-          <p className="p-6 text-sm text-muted-foreground">{t("select_provider")}</p>
-        </DetailPane>
-      )}
+      <nav aria-label={t("provider_list")} className="flex w-44 shrink-0 @3xl/page:w-56 flex-col border-r border-border bg-muted/20 @5xl/page:w-68">
+        <div className="p-3">
+          <Input type="search" aria-label={t("provider_search")} placeholder={t("provider_search")}
+            value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+        <div className="relative flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 pb-4">
+          <VendorList vendors={connections} label={t("provider_rail_custom")} active={active} needle={needle} />
+          <VendorList vendors={builtin} label={t("provider_rail_preset")} active={active} needle={needle} />
+          {!builtin.length && !connections.length && <p role="status" className="px-3 text-sm text-muted-foreground">{t("provider_no_match")}</p>}
+        </div>
+        <div className="border-t border-border p-3">
+          <Link className={buttonVariants({ variant: "outline", size: "sm", className: "w-full" })}
+            href={providerSettingsPath({ newCustom: {} })} replace aria-current={active === "new" ? "page" : undefined}>
+            <Plus aria-hidden data-icon="inline-start" /><span className="truncate">{t("add_custom_provider")}</span>
+          </Link>
+        </div>
+      </nav>
+      {vendor && vendor.plans.length > 1 ? (
+        <Tabs className="min-h-0 min-w-0 flex-1" value={active} onValueChange={(id) => {
+          const plan = vendor.plans.find((p) => p.id === id);
+          if (plan) navigate(plan.href, { replace: true });
+        }}>
+          <div className="relative flex shrink-0 items-center gap-4 overflow-x-auto px-6 pt-4">
+            <span className="shrink-0 text-base font-medium">{vendor.label}</span>
+            <TabsList aria-label={t("provider_channels_aria")} className="shrink-0">
+              {vendor.plans.map((plan) => (
+                <TabsTrigger key={plan.id} value={plan.id}>
+                  {plan.configured && <span aria-hidden className="size-1.5 rounded-full bg-good" />}
+                  <span className="max-w-56 truncate">{plan.label}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col">{detail}</TabsContent>
+        </Tabs>
+      ) : detail}
     </div>
   );
 }

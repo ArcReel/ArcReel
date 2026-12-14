@@ -373,6 +373,7 @@ async function openModelSheet(page: Page, modelId: string) {
   await row.click();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("heading", { name: "供应商设置" }).waitFor();
+  await sheet.getByRole("button", { name: /高级/ }).click();
   return sheet;
 }
 
@@ -409,6 +410,7 @@ defineRegionScenarios("供应商", [
     act: async (page) => {
       await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "获取模型" }).click();
       const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "高级", exact: true }).click();
       const catalogMatched = dialog.getByRole("region", { name: /目录名匹配/ });
       const unlisted = dialog.getByRole("region", { name: /未收录/ });
       await expect(catalogMatched.getByRole("checkbox", { name: /gpt-5\.5/ })).toBeChecked();

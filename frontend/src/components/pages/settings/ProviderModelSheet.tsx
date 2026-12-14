@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ExternalLink, Loader2, Play, Square, Trash2 } from "lucide-react";
+import { ChevronRight, ExternalLink, Loader2, Play, Square, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { API } from "@/api";
@@ -21,6 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -513,185 +514,6 @@ function ModelSheetForm({
             </FieldRow>
           )}
 
-          {isCustom && custom && (
-            <FieldRow
-              label={t("endpoint_label")}
-              htmlFor={`${idPrefix}-endpoint`}
-              hint={
-                endpointChanged && detail.path_overrides ? (
-                  <FieldHint tone="warn">{t("cp_endpoint_change_resets_paths")}</FieldHint>
-                ) : undefined
-              }
-            >
-              <EndpointSelect
-                id={`${idPrefix}-endpoint`}
-                value={draft.endpoint}
-                protocol={custom.protocol}
-                onChange={(endpoint) =>
-                  unit.setValue((prev) => {
-                    const back = endpoint === detail.endpoint;
-                    const nextSupported = back
-                      ? Boolean(detail.image_url_input_supported)
-                      : Boolean(endpointToImageUrlSupported[endpoint]);
-                    return {
-                      ...prev,
-                      endpoint,
-                      pathOverrides: back ? source.pathOverrides : null,
-                      overrides: back ? source.overrides : {},
-                      resolution: back ? source.resolution : "",
-                      imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
-                    };
-                  })
-                }
-              />
-              {draft.endpoint && (
-                <Link
-                  href={endpointSettingsPath(draft.endpoint, { fromCustomProvider: custom.id })}
-                  className={buttonVariants({ variant: "link", size: "sm", className: "self-start px-0" })}
-                >
-                  <ExternalLink aria-hidden data-icon="inline-start" />
-                  {t("cp_open_endpoint")}
-                </Link>
-              )}
-            </FieldRow>
-          )}
-
-          {builtinEndpoint && (
-            <FieldRow label={t("endpoint_label")} htmlFor={`${idPrefix}-endpoint`}>
-              <BuiltinEndpointSelect
-                id={`${idPrefix}-endpoint`}
-                value={draft.endpoint}
-                options={detail.endpoint_options}
-                onChange={(endpoint) =>
-                  unit.setValue((prev) => {
-                    const back = endpoint === detail.endpoint;
-                    const nextSupported = back
-                      ? Boolean(detail.image_url_input_supported)
-                      : Boolean(detail.endpoint_options.find((option) => option.key === endpoint)?.image_url_input_supported);
-                    return {
-                      ...prev,
-                      endpoint,
-                      overrides: back ? source.overrides : {},
-                      imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
-                    };
-                  })
-                }
-              />
-            </FieldRow>
-          )}
-
-          {userOwned && (
-            <FieldRow
-              label={t("pm_multiplier_label")}
-              htmlFor={`${idPrefix}-multiplier`}
-              hint={
-                multiplier === undefined ? (
-                  <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>
-                ) : detail.provider_multiplier !== 1 ? (
-                  <FieldHint>
-                    {t("pm_sheet_multiplier_final", {
-                      provider: detail.provider_multiplier,
-                      final: finalMultiplier(detail.provider_multiplier, multiplier),
-                    })}
-                  </FieldHint>
-                ) : undefined
-              }
-            >
-              <Input
-                id={`${idPrefix}-multiplier`}
-                inputMode="decimal"
-                autoComplete="off"
-                className="w-24"
-                value={draft.multiplierText}
-                aria-invalid={multiplier === undefined}
-                onChange={(e) => setDraft({ multiplierText: e.target.value })}
-              />
-            </FieldRow>
-          )}
-
-          {isCustom && (media === "image" || media === "video") && (
-            <FieldRow
-              label={t("resolution_label")}
-              hint={endpointConstraints?.sizeFixed ? <FieldHint>{t("resolution_fixed_hint")}</FieldHint> : undefined}
-            >
-              <ResolutionPicker
-                mode="combobox"
-                options={media === "image" ? IMAGE_STANDARD_RESOLUTIONS : VIDEO_STANDARD_RESOLUTIONS}
-                value={draft.resolution || null}
-                onChange={(v) => setDraft({ resolution: v ?? "" })}
-                placeholder={resolutionPlaceholder(endpointConstraints, t)}
-                aria-label={t("resolution_label")}
-                disabled={endpointConstraints?.sizeFixed ?? false}
-              />
-            </FieldRow>
-          )}
-
-          {(media === "image" || media === "video") && (
-            <FieldRow
-              label={t("pm_sheet_image_input_mode_label")}
-              htmlFor={`${idPrefix}-image-input-mode`}
-              hint={
-                imageUrlInputSupported ? (
-                  <FieldHint>{t("pm_sheet_image_input_mode_hint")}</FieldHint>
-                ) : (
-                  <FieldHint>{t("pm_sheet_image_input_mode_unsupported_hint")}</FieldHint>
-                )
-              }
-            >
-              <Select<ImageInputMode>
-                value={imageUrlInputSupported ? draft.imageInputMode : "default"}
-                onValueChange={(next) => {
-                  if (next === "default" || next === "url") setDraft({ imageInputMode: next });
-                }}
-                disabled={!imageUrlInputSupported}
-              >
-                <SelectTrigger id={`${idPrefix}-image-input-mode`} className="w-full">
-                  <SelectValue>
-                    {(selected) => (
-                      <span className="truncate">
-                        {selected === "url"
-                          ? t("pm_sheet_image_input_mode_url")
-                          : t("pm_sheet_image_input_mode_default")}
-                      </span>
-                    )}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectItem value="default">{t("pm_sheet_image_input_mode_default")}</SelectItem>
-                  <SelectItem value="url">{t("pm_sheet_image_input_mode_url")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </FieldRow>
-          )}
-
-          {showCapabilities && (
-            <Subsection
-              title={t("pm_sheet_capabilities")}
-              hint={capabilitiesHint}
-            >
-              {!endpointChanged && (
-                <ProviderCapabilityOverrides
-                  capabilities={detail.capabilities}
-                  value={draft.overrides}
-                  onChange={(overrides) => setDraft({ overrides })}
-                  onValidityChange={setValidity}
-                />
-              )}
-            </Subsection>
-          )}
-
-          {isCustom && custom && requests.length > 0 && (
-            <Subsection title={t("cp_request_address")} hint={t("pm_sheet_request_address_hint")}>
-              <RequestAddresses
-                requests={requests}
-                baseUrl={custom.baseUrl}
-                modelId={draft.modelId}
-                overrides={draft.pathOverrides}
-                onChange={(pathOverrides) => setDraft({ pathOverrides })}
-              />
-            </Subsection>
-          )}
-
           {userOwned && (
             <RemoveModel
               providerId={providerId}
@@ -706,20 +528,209 @@ function ModelSheetForm({
           )}
         </section>
 
-        <ProviderModelEntryInfo
-          detail={detail}
-          value={draft.entry}
-          onChange={(entry) => setDraft({ entry })}
-          userOwned={userOwned}
-          mediaType={media}
-          pending={draft.pending}
-          onPendingChange={(pending) => {
-            setInvalidKeys((prev) => new Set([...prev].filter((key) => !key.startsWith(ENTRY_INVALID_PREFIX))));
-            setDraft({ pending, entry: unit.savedValue.entry });
-          }}
-          onValidityChange={setValidity}
-          onRestored={handleRestored}
-        />
+        <Collapsible>
+          <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-start" />}>
+            <ChevronRight aria-hidden className="group-aria-expanded/button:rotate-90" />
+            <span className="truncate">{t("provider_model_advanced")}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent keepMounted>
+            <div className="flex flex-col gap-4 pt-4">
+              {isCustom && custom && (
+                <FieldRow
+                  label={t("endpoint_label")}
+                  htmlFor={`${idPrefix}-endpoint`}
+                  hint={
+                    endpointChanged && detail.path_overrides ? (
+                      <FieldHint tone="warn">{t("cp_endpoint_change_resets_paths")}</FieldHint>
+                    ) : undefined
+                  }
+                >
+                  <EndpointSelect
+                    id={`${idPrefix}-endpoint`}
+                    value={draft.endpoint}
+                    protocol={custom.protocol}
+                    onChange={(endpoint) =>
+                      unit.setValue((prev) => {
+                        const back = endpoint === detail.endpoint;
+                        const nextSupported = back
+                          ? Boolean(detail.image_url_input_supported)
+                          : Boolean(endpointToImageUrlSupported[endpoint]);
+                        return {
+                          ...prev,
+                          endpoint,
+                          pathOverrides: back ? source.pathOverrides : null,
+                          overrides: back ? source.overrides : {},
+                          resolution: back ? source.resolution : "",
+                          imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
+                        };
+                      })
+                    }
+                  />
+                  {draft.endpoint && (
+                    <Link
+                      href={endpointSettingsPath(draft.endpoint, { fromCustomProvider: custom.id })}
+                      className={buttonVariants({ variant: "link", size: "sm", className: "self-start px-0" })}
+                    >
+                      <ExternalLink aria-hidden data-icon="inline-start" />
+                      {t("cp_open_endpoint")}
+                    </Link>
+                  )}
+                </FieldRow>
+              )}
+
+              {builtinEndpoint && (
+                <FieldRow label={t("endpoint_label")} htmlFor={`${idPrefix}-endpoint`}>
+                  <BuiltinEndpointSelect
+                    id={`${idPrefix}-endpoint`}
+                    value={draft.endpoint}
+                    options={detail.endpoint_options}
+                    onChange={(endpoint) =>
+                      unit.setValue((prev) => {
+                        const back = endpoint === detail.endpoint;
+                        const nextSupported = back
+                          ? Boolean(detail.image_url_input_supported)
+                          : Boolean(detail.endpoint_options.find((option) => option.key === endpoint)?.image_url_input_supported);
+                        return {
+                          ...prev,
+                          endpoint,
+                          overrides: back ? source.overrides : {},
+                          imageInputMode: back ? source.imageInputMode : nextSupported ? prev.imageInputMode : "default",
+                        };
+                      })
+                    }
+                  />
+                </FieldRow>
+              )}
+
+              {userOwned && (
+                <FieldRow
+                  label={t("pm_multiplier_label")}
+                  htmlFor={`${idPrefix}-multiplier`}
+                  hint={
+                    multiplier === undefined ? (
+                      <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>
+                    ) : detail.provider_multiplier !== 1 ? (
+                      <FieldHint>
+                        {t("pm_sheet_multiplier_final", {
+                          provider: detail.provider_multiplier,
+                          final: finalMultiplier(detail.provider_multiplier, multiplier),
+                        })}
+                      </FieldHint>
+                    ) : undefined
+                  }
+                >
+                  <Input
+                    id={`${idPrefix}-multiplier`}
+                    inputMode="decimal"
+                    autoComplete="off"
+                    className="w-24"
+                    value={draft.multiplierText}
+                    aria-invalid={multiplier === undefined}
+                    onChange={(e) => setDraft({ multiplierText: e.target.value })}
+                  />
+                </FieldRow>
+              )}
+
+              {isCustom && (media === "image" || media === "video") && (
+                <FieldRow
+                  label={t("resolution_label")}
+                  hint={endpointConstraints?.sizeFixed ? <FieldHint>{t("resolution_fixed_hint")}</FieldHint> : undefined}
+                >
+                  <ResolutionPicker
+                    mode="combobox"
+                    options={media === "image" ? IMAGE_STANDARD_RESOLUTIONS : VIDEO_STANDARD_RESOLUTIONS}
+                    value={draft.resolution || null}
+                    onChange={(v) => setDraft({ resolution: v ?? "" })}
+                    placeholder={resolutionPlaceholder(endpointConstraints, t)}
+                    aria-label={t("resolution_label")}
+                    disabled={endpointConstraints?.sizeFixed ?? false}
+                  />
+                </FieldRow>
+              )}
+
+              {(media === "image" || media === "video") && (
+                <FieldRow
+                  label={t("pm_sheet_image_input_mode_label")}
+                  htmlFor={`${idPrefix}-image-input-mode`}
+                  hint={
+                    imageUrlInputSupported ? (
+                      <FieldHint>{t("pm_sheet_image_input_mode_hint")}</FieldHint>
+                    ) : (
+                      <FieldHint>{t("pm_sheet_image_input_mode_unsupported_hint")}</FieldHint>
+                    )
+                  }
+                >
+                  <Select<ImageInputMode>
+                    value={imageUrlInputSupported ? draft.imageInputMode : "default"}
+                    onValueChange={(next) => {
+                      if (next === "default" || next === "url") setDraft({ imageInputMode: next });
+                    }}
+                    disabled={!imageUrlInputSupported}
+                  >
+                    <SelectTrigger id={`${idPrefix}-image-input-mode`} className="w-full">
+                      <SelectValue>
+                        {(selected) => (
+                          <span className="truncate">
+                            {selected === "url"
+                              ? t("pm_sheet_image_input_mode_url")
+                              : t("pm_sheet_image_input_mode_default")}
+                          </span>
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value="default">{t("pm_sheet_image_input_mode_default")}</SelectItem>
+                      <SelectItem value="url">{t("pm_sheet_image_input_mode_url")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FieldRow>
+              )}
+
+              {showCapabilities && (
+                <Subsection
+                  title={t("pm_sheet_capabilities")}
+                  hint={capabilitiesHint}
+                >
+                  {!endpointChanged && (
+                    <ProviderCapabilityOverrides
+                      capabilities={detail.capabilities}
+                      value={draft.overrides}
+                      onChange={(overrides) => setDraft({ overrides })}
+                      onValidityChange={setValidity}
+                    />
+                  )}
+                </Subsection>
+              )}
+
+              {isCustom && custom && requests.length > 0 && (
+                <Subsection title={t("cp_request_address")} hint={t("pm_sheet_request_address_hint")}>
+                  <RequestAddresses
+                    requests={requests}
+                    baseUrl={custom.baseUrl}
+                    modelId={draft.modelId}
+                    overrides={draft.pathOverrides}
+                    onChange={(pathOverrides) => setDraft({ pathOverrides })}
+                  />
+                </Subsection>
+              )}
+
+              <ProviderModelEntryInfo
+                detail={detail}
+                value={draft.entry}
+                onChange={(entry) => setDraft({ entry })}
+                userOwned={userOwned}
+                mediaType={media}
+                pending={draft.pending}
+                onPendingChange={(pending) => {
+                  setInvalidKeys((prev) => new Set([...prev].filter((key) => !key.startsWith(ENTRY_INVALID_PREFIX))));
+                  setDraft({ pending, entry: unit.savedValue.entry });
+                }}
+                onValidityChange={setValidity}
+                onRestored={handleRestored}
+              />
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       </SheetBody>
 
       <SheetFooter className="flex-col items-stretch">
