@@ -5,11 +5,11 @@
 - 列出或只读查看项目业务文本文件（`project.json`、`source/`、`scripts/`）可用 `mcp__arcreel__list_project_files` 与 `mcp__arcreel__read_project_file`；修改正式脚本或本集原文必须走各自专用读写工具，以严格校验修订号。
 - 删除未引用文件或非当前历史版本用 `mcp__arcreel__delete_project_file`（移入项目回收站）。
 
-## 项目回收站
+## 回收站、文件与备份及升级找回
 
 - `delete_asset`、`delete_timeline`、`delete_project_file`、`manage_episode(action="delete")`、`patch_episode_script` 的 `remove`、`redo_script` 与 `merge_asset` 删除的内容均移入项目回收站，不彻底删除。
-- 恢复前先用 `mcp__arcreel__list_trash_records` 确认 `record_id`，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（加回的镜头分配新镜号，重名自动换名）；若返回 `degraded=true`，告知作者已恢复内容并引导其在 Web「项目设置 → 文件与备份」下载结构文件。
-- 清空回收站与彻底删除仅限作者在 Web 端操作，Agent 不代执行。
+- 恢复前先用 `mcp__arcreel__list_trash_records` 确认 `record_id`，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（加回的镜头分配新镜号，重名自动换名）；若返回 `degraded=true`，告知作者已恢复内容并引导其在 Web「项目设置 → 文件与备份」下载 `download_only` 结构文件。
+- 导出项目备份、找回项目文件、清空回收站与彻底删除均在 Web「项目设置 → 文件与备份」操作（清空回收站与彻底删除仅限作者自行执行，Agent 不代执行）。旧项目升级产生的升级报告及无法自动转换的保留副本，亦可在 Web 项目设置中查看并从「项目设置 → 文件与备份」取回；整体删除的项目由作者在全局设置「已删除项目」找回。
 
 ## 本地全局资产库 vs 供应商素材库
 
