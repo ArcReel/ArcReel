@@ -20,11 +20,13 @@ from typing import Literal, Protocol
 import httpx2
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.agent.cli_lifecycle import (
     CLI_ENGINE_SPECS,
     MANAGED_ENGINE_KINDS,
     CliChecksumVerificationError,
+    CliEngineSpec,
     CliInstallChannel,
     CliJobConflictError,
     CliLease,
@@ -42,6 +44,7 @@ from lib.agent.cli_lifecycle import (
     managed_version_for_path,
     read_managed_current,
     resolve_cli_executable,
+    validate_explicit_cli_path,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
@@ -422,6 +425,26 @@ class CliLifecycleManager:
     ) -> ResolvedCli:
         chosen = (explicit_path or "").strip() or (instance_explicit_path or "").strip() or None
         return resolve_cli_executable(engine_kind, explicit_path=chosen, data_root=self.data_root)
+
+    async def set_explicit_path(self, spec: CliEngineSpec, path: str | None, db: AsyncSession) -> None:
+        bridge = EventLoopBridge.capture()
+
+        async def persist() -> None:
+            repo = SystemSettingRepository(db)
+            if path:
+                await repo.upsert(spec.setting_path_key, path)
+            else:
+                await repo.delete(spec.setting_path_key)
+            await db.commit()
+
+        def validate_and_commit() -> None:
+            # 安装和释放租约都在这把锁内读取固定路径、回收旧版。提交前不能让回收越过校验。
+            with self.leases.transaction():
+                if path:
+                    validate_explicit_cli_path(path, data_root=self.data_root)
+                bridge.run(persist())
+
+        await run_sync_transaction(validate_and_commit)
 
     async def release_lease(self, lease: CliLease) -> None:
         keep = _saved_managed_versions(lease.engine_kind, self.data_root, EventLoopBridge.capture())
