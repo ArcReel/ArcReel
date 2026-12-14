@@ -386,7 +386,7 @@ async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_li
         for name, expected_token in (("legacy-v21", MIN_SUPPORTED_APP_VERSION), ("future-v23", "v23")):
             resp = client.patch(
                 f"/api/v1/projects/{name}/overview",
-                json={"synopsis": "should not persist"},
+                json={"synopsis": "should not persist", "base": {"synopsis": "unchanged"}},
             )
             assert resp.status_code == 409, resp.text
             assert expected_token in resp.json()["detail"]

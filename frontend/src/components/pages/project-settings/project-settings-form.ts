@@ -38,8 +38,14 @@ export type ProjectStyle =
       file: File | null;
     };
 
+/** 故事设定：分集规划与写稿的上下文，首次导入原文时自动生成一次，之后由作者编辑。 */
+export const STORY_FIELDS = ["synopsis", "genre", "theme", "world_setting"] as const;
+export type StoryField = (typeof STORY_FIELDS)[number];
+export type StorySetting = Record<StoryField, string>;
+
 export interface ProjectSettingsForm {
   aspectRatio: string;
+  story: StorySetting;
   speechRate: number | null;
   episodeTargetDuration: number | null;
   adTargetDuration: number | null;
@@ -54,7 +60,7 @@ export interface ProjectSettingsForm {
 }
 
 export const FORM_TAB_FIELDS = {
-  basics: ["aspectRatio", "speechRate", "episodeTargetDuration", "adTargetDuration"],
+  basics: ["aspectRatio", "story", "speechRate", "episodeTargetDuration", "adTargetDuration"],
   style: ["style"],
   models: ["models"],
   voice: ["narration", "voiceBinding"],
@@ -81,6 +87,7 @@ function sameFields(a: ProjectSettingsForm, b: ProjectSettingsForm, fields: read
 
 const ALL_FIELDS = Object.keys({
   aspectRatio: 0,
+  story: 0,
   speechRate: 0,
   episodeTargetDuration: 0,
   adTargetDuration: 0,
@@ -125,6 +132,24 @@ function finiteOrNull(value: unknown): number | null {
 
 function settingEntry(value: unknown): ModelSettingEntry {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+export function storySetting(overview: unknown): StorySetting {
+  const record = overview !== null && typeof overview === "object" ? (overview as Record<string, unknown>) : {};
+  return Object.fromEntries(STORY_FIELDS.map((field) => [field, str(record[field])])) as StorySetting;
+}
+
+/** 本次改动的故事设定字段，以及编辑前读到的原值（服务端按原值核对是否已被别处修改）。 */
+export function storyEdit(
+  value: ProjectSettingsForm,
+  saved: ProjectSettingsForm,
+): { changes: Partial<StorySetting>; base: Partial<StorySetting> } | null {
+  const changed = STORY_FIELDS.filter((field) => value.story[field].trim() !== saved.story[field]);
+  if (changed.length === 0) return null;
+  return {
+    changes: Object.fromEntries(changed.map((field) => [field, value.story[field].trim()])),
+    base: Object.fromEntries(changed.map((field) => [field, saved.story[field]])),
+  };
 }
 
 export function deriveForm(
@@ -175,6 +200,7 @@ export function deriveForm(
 
   return {
     aspectRatio: str(project.aspect_ratio) || "9:16",
+    story: storySetting(project.overview),
     speechRate: finiteOrNull(project.speech_rate_units_per_second),
     episodeTargetDuration: finiteOrNull(project.episode_target_duration),
     adTargetDuration: typeof rawTarget === "number" && Number.isInteger(rawTarget) && rawTarget > 0 ? rawTarget : null,

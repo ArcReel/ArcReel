@@ -70,11 +70,6 @@ export function formatCost(breakdown: CostBreakdown | undefined): string {
   return entries.map(([cur, amt]) => formatCurrencyAmount(cur, amt)).join(" + ");
 }
 
-export function formatCostTotal(breakdown: CostBreakdown | undefined, complete: boolean): string {
-  if (costEntries(breakdown).length > 0) return formatCost(breakdown);
-  return complete ? "0" : EMPTY_COST_PLACEHOLDER;
-}
-
 export function formatCostOrZero(breakdown: CostBreakdown | undefined): string {
   return formatCost(breakdown);
 }

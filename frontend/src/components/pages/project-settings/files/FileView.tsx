@@ -12,7 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppStore } from "@/stores/app-store";
-import type { FileViewEntry } from "@/types";
+import type { FileViewEntry, FileViewOwner } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 import { downloadBlob } from "@/utils/download";
@@ -100,7 +100,10 @@ function findEntry(directories: Record<string, DirectoryState>, path: string): F
 
 type FileViewSection = "files" | "trash";
 
-export function FileView({ projectName }: { projectName: string }) {
+/** 新工作台传入 openOwner，把「打开所属对象」换成工作台内的定位；缺省时按旧工作台地址跳转。 */
+export type OpenFileOwner = (owner: FileViewOwner) => (() => void) | null;
+
+export function FileView({ projectName, openOwner }: { projectName: string; openOwner?: OpenFileOwner }) {
   const { t } = useTranslation("dashboard");
   const [section, setSection] = useState<FileViewSection>("files");
   const [trashMounted, setTrashMounted] = useState(false);
@@ -148,7 +151,7 @@ export function FileView({ projectName }: { projectName: string }) {
         </div>
       </header>
       <div {...panelProps("files")}>
-        <FilesSection projectName={projectName} refreshKey={refreshKey} />
+        <FilesSection projectName={projectName} refreshKey={refreshKey} openOwner={openOwner} />
       </div>
       {trashMounted ? (
         <div {...panelProps("trash")}>
@@ -159,7 +162,15 @@ export function FileView({ projectName }: { projectName: string }) {
   );
 }
 
-function FilesSection({ projectName, refreshKey }: { projectName: string; refreshKey: number }) {
+function FilesSection({
+  projectName,
+  refreshKey,
+  openOwner,
+}: {
+  projectName: string;
+  refreshKey: number;
+  openOwner?: OpenFileOwner;
+}) {
   const { t } = useTranslation("dashboard");
   const { directories, load, retry, dropEntry } = useDirectories(projectName, refreshKey);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -255,7 +266,7 @@ function FilesSection({ projectName, refreshKey }: { projectName: string; refres
         />
       </nav>
       {selected ? (
-        <FileDetail key={selected.path} projectName={projectName} entry={selected} deleting={deleting} onDelete={() => void moveToTrash([selected])} />
+        <FileDetail key={selected.path} projectName={projectName} entry={selected} deleting={deleting} onDelete={() => void moveToTrash([selected])} openOwner={openOwner} />
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center">
           <Empty>
@@ -377,15 +388,18 @@ function FileDetail({
   entry,
   deleting,
   onDelete,
+  openOwner,
 }: {
   projectName: string;
   entry: FileViewEntry;
   deleting: boolean;
   onDelete: () => void;
+  openOwner?: OpenFileOwner;
 }) {
   const { t } = useTranslation("dashboard");
   const [downloading, setDownloading] = useState(false);
   const target = ownerTarget(entry.owner, projectName);
+  const openInHost = openOwner && entry.owner ? openOwner(entry.owner) : null;
   const unreferencedSource = entry.role === "unreferenced" && entry.owner?.kind === "source";
   const deletable = canDeleteFile(entry);
   const description = entry.role
@@ -421,7 +435,13 @@ function FileDetail({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {target ? (
+        {target && openOwner ? (
+          openInHost ? (
+            <Button variant="outline" size="sm" onClick={openInHost}>
+              {t(target.labelKey)}
+            </Button>
+          ) : null
+        ) : target ? (
           <Link
             href={target.href}
             className={buttonVariants({ variant: "outline", size: "sm" })}

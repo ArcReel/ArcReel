@@ -29,8 +29,8 @@
 
 1. 删除项目资产或角色衍生用 `mcp__arcreel__delete_asset`（建议先 `dry_run=true` 预览按集引用影响）；删除剪辑时间线用 `mcp__arcreel__delete_timeline(timeline=...)`；删除未引用文件或非当前历史版本用 `mcp__arcreel__delete_project_file`。上述删除一律移入项目回收站（默认保留 30 天），不彻底删除。
 2. `patch_episode_script` 的 `remove`、正式脚本覆盖及 `merge_asset`均会写入删除记录。
-3. 恢复前用 `mcp__arcreel__list_trash_records` 确认记录 ID，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（分镜/单元分配新 ID、重名自动换名）；若返回 `degraded=true`，告知用户已恢复内容并引导其在 Web「项目设置 → 项目文件」下载 `download_only` 结构文件。
-4. 清空回收站与彻底删除仅限用户在 Web「项目设置 → 项目文件」操作，Agent 永不代执行。
+3. 恢复前用 `mcp__arcreel__list_trash_records` 确认记录 ID，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（分镜/单元分配新 ID、重名自动换名）；若返回 `degraded=true`，告知用户已恢复内容并引导其在 Web「项目设置 → 文件与备份」下载 `download_only` 结构文件。
+4. 清空回收站与彻底删除仅限用户在 Web「项目设置 → 文件与备份」操作，Agent 永不代执行。
 
 ## 本地全局资产库 vs 供应商素材库
 

@@ -2,12 +2,10 @@
 // Keep frozen workbench scenarios passing until B-line replaces them; do not add new workbench coverage here.
 // Lobby-only welcome, empty-lobby, and wizard keyboard-focus scenarios remain @non-workbench (`protected`) and actively maintained.
 import type { Page } from "@playwright/test";
-import { clearAgentOverlay } from "../support/region-helpers.ts";
 import { PROTECTED_CONTRACT_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
-import { buildWorkspaceBody, workspaceOverride } from "../support/workspace-override.ts";
 
 
 const LOBBY_PATH = "/app/projects";
@@ -63,17 +61,6 @@ async function advance(page: Page, steps: number) {
   for (let i = 0; i < steps; i++) await next(page);
 }
 
-const OVERVIEW = {
-  synopsis: "灯塔守夜人在雾季收到一封三十年前寄出的信，循着邮戳找回失踪的邮差。",
-  genre: "悬疑",
-  theme: "迟到的消息与没说出口的话",
-  world_setting: "常年起雾的港口小城，灯塔、邮局与渡轮码头。",
-};
-const SOURCE_ONLY: ApiOverrides = {
-  "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
-  ...workspaceOverride({ overview: undefined, whole_source_files: [{ source_file: "source/novel.txt" }] }),
-};
-
 defineRegionScenarios("新手引导", [
   {
     name: "首次进入大厅：欢迎气泡居中，遮罩盖住页面",
@@ -120,12 +107,12 @@ defineRegionScenarios("新手引导", [
     },
   },
   {
-    name: "第 10 步：落到集页的分镜视图",
+    name: "第 9 步：落到集页的分镜视图",
     path: LOBBY_PATH,
     api: UNSEEN,
     ready: tourReady,
     act: async (page) => {
-      await advance(page, 9);
+      await advance(page, 8);
       await expect(tourTitle(page)).toHaveText("分镜");
       await expect(page).toHaveURL(/\/episodes\/1\?view=board$/);
       await expect(tour(page)).toBeInViewport({ ratio: 1 });
@@ -146,7 +133,7 @@ defineRegionScenarios("新手引导", [
     act: async (page: Page) => {
       await expect(tourTitle(page)).toHaveText(welcomeTitle);
       await expect(tour(page)).toBeInViewport({ ratio: 1 });
-      for (let step = 2; step <= 12; step++) {
+      for (let step = 2; step <= 11; step++) {
         await next(page);
         await expect(tour(page)).toBeInViewport({ ratio: 1 });
       }
@@ -164,27 +151,6 @@ defineRegionScenarios("新手引导", [
       await page.keyboard.press("Tab");
       await expect(page.getByText("演示 · 只读")).toBeFocused();
       await expect(page.locator("[data-slot=tooltip-content]")).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "故事设定从原文生成后，底部出现一次性提示",
-    path: "/app/projects/demo",
-    api: SOURCE_ONLY,
-    ready: async (page) => {
-      await page.getByRole("button", { name: "从原文生成" }).waitFor();
-    },
-    act: async (page) => {
-      await page.route("**/api/v1/projects/demo/generate-overview", (route) =>
-        route.fulfill({ json: { success: true, overview: OVERVIEW } }),
-      );
-      await page.route("**/api/v1/projects/demo/workspace", (route) =>
-        route.fulfill({ json: buildWorkspaceBody({ overview: OVERVIEW }) }),
-      );
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "从原文生成" }).click();
-      const tip = page.getByRole("status").filter({ hasText: "故事设定已提炼完成" });
-      await tip.scrollIntoViewIfNeeded();
-      await expect(tip).toBeInViewport({ ratio: 1 });
     },
   },
 ], { spec: "onboarding.spec.ts" });

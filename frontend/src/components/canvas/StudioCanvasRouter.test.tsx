@@ -36,10 +36,6 @@ vi.mock("./edit/EditTimelineView", () => ({
   ),
 }));
 
-vi.mock("./overview/OverviewCanvas", () => ({
-  OverviewCanvas: () => <div data-testid="overview-canvas">Overview</div>,
-}));
-
 
 vi.mock("./timeline/TimelineCanvas", () => ({
   TimelineCanvas: ({
@@ -524,7 +520,7 @@ describe("StudioCanvasRouter", () => {
     });
   });
 
-  it("sends ad projects away from the episodes view to the overview", () => {
+  it("sends ad projects away from the episodes view to the project root", () => {
     useProjectsStore.setState({
       currentProjectName: "demo",
       currentProjectData: makeProjectData({ content_mode: "ad" }),
@@ -532,17 +528,17 @@ describe("StudioCanvasRouter", () => {
 
     renderAt("/episodes");
 
-    expect(screen.getByTestId("overview-canvas")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "脚本" })).toHaveAttribute("href", "/app/studio/demo");
   });
 
-  it("shows an empty state for an unknown workspace path and leads back to the overview", async () => {
+  it("shows an empty state for an unknown workspace path and leads back to the project root", async () => {
     useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: makeProjectData() });
 
     renderAt("/lorebook");
 
     expect(screen.getByRole("heading", { name: "这个页面不存在" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: "回到概览" }));
-    expect(await screen.findByTestId("overview-canvas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "回到项目首页" }));
+    expect(await screen.findByRole("link", { name: "脚本" })).toBeInTheDocument();
   });
 
   it("clears cached provider/backend duration capabilities when switching from a real project into the demo route", async () => {

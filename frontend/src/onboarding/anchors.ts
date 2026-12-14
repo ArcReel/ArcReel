@@ -5,7 +5,6 @@ export const ONBOARDING_ANCHORS = {
   lobbySettings: "lobby-settings",
   settingsProviders: "settings-providers",
   settingsAgent: "settings-agent",
-  workbenchOverview: "workbench-overview",
   workbenchAgent: "workbench-agent",
   workbenchLorebook: "workbench-lorebook",
   workbenchTimeline: "workbench-timeline",

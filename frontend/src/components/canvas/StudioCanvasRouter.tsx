@@ -2,7 +2,7 @@ import { hasEpisodeDraft } from "@/utils/episode-display";
 import { stripScriptsPrefix } from "@/utils/tasks/task-target";
 import { useCallback, useRef } from "react";
 import { errMsg, voidPromise } from "@/utils/async";
-import { Route, Switch, Redirect, useRoute } from "wouter";
+import { Link, Route, Switch, Redirect, useRoute } from "wouter";
 import {
   WORKSPACE_ROUTE_CHARACTERS,
   WORKSPACE_ROUTE_SCENES,
@@ -19,7 +19,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useActiveResourceIds } from "@/stores/tasks-store";
 import { TimelineCanvas } from "./timeline/TimelineCanvas";
-import { OverviewCanvas } from "./overview/OverviewCanvas";
+import { studioProjectPath } from "@/components/studio/studio-location";
 import { WorkspaceNotFound } from "./WorkspaceNotFound";
 import { CharactersPage } from "./lorebook/CharactersPage";
 import { ScenesPage } from "./lorebook/ScenesPage";
@@ -98,7 +98,7 @@ export function StudioCanvasRouter() {
     activeEpisodeScript,
     projectDetailLoading,
   } = useProjectsStore();
-  const [isOverviewRoute] = useRoute("/");
+  const [isProjectRoot] = useRoute("/");
   const [, episodeParams] = useRoute(EPISODE_ROUTE_PATH);
   const demoMode = useDemoWorkbench();
 
@@ -393,8 +393,8 @@ export function StudioCanvasRouter() {
 
   const targetEpisode = currentProjectData?.episodes.find((ep) => ep.episode === Number(episodeParams?.episodeId));
   const episodeReady = canPreviewEpisode(targetEpisode, activeEpisodeScript);
-  const overviewReady = isOverviewRoute && currentProjectData !== null;
-  if (!currentProjectName || (projectDetailLoading && !episodeReady && !overviewReady)) {
+  const rootReady = isProjectRoot && currentProjectData !== null;
+  if (!currentProjectName || (projectDetailLoading && !episodeReady && !rootReady)) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground">
         {t("loading_placeholder")}
@@ -405,11 +405,10 @@ export function StudioCanvasRouter() {
   return (
     <Switch>
       <Route path="/">
-        <OverviewCanvas
-          projectName={currentProjectName}
-          projectData={currentProjectData}
-          readOnly={demoMode}
-        />
+        {/* 项目设置与故事设定已移到新工作台；旧工作台根只保留进入新工作台的入口，整体退场见 #4517。 */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto p-6">
+          <Link href={`~${studioProjectPath(currentProjectName)}`}>{t("studio_stage_script")}</Link>
+        </div>
       </Route>
 
       <Route path={`/${WORKSPACE_ROUTE_EPISODES}`}>

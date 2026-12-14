@@ -9,12 +9,18 @@ import { MemorySearchPanel } from "./MemorySearchPanel";
 import { MemoryDetail, MemoryLoadState, useMemoryWorkspace } from "./MemoryWorkspace";
 import { MEMORY_FILE_PARAM } from "./memory-files";
 
-export function ProjectMemoryFiles({ projectName }: { projectName: string }) {
+/** pageHref：记忆分页自身的地址（不含查询参数外的文件选择）；缺省为旧工作台的项目设置地址。 */
+export function ProjectMemoryFiles({ projectName, pageHref }: { projectName: string; pageHref?: string }) {
   const { t } = useTranslation("dashboard");
   const scope = useMemo<AgentMemoryScope>(() => ({ level: "project", projectName }), [projectName]);
   const hrefFor = useCallback(
-    (file: string) => projectSettingsPath(projectName, "memory", { [MEMORY_FILE_PARAM]: file }),
-    [projectName],
+    (file: string) => {
+      if (!pageHref) return projectSettingsPath(projectName, "memory", { [MEMORY_FILE_PARAM]: file });
+      const url = new URL(pageHref, "http://memory.invalid");
+      url.searchParams.set(MEMORY_FILE_PARAM, file);
+      return `${url.pathname}${url.search}`;
+    },
+    [projectName, pageHref],
   );
   const workspace = useMemoryWorkspace(scope, hrefFor);
   const loadState = <MemoryLoadState workspace={workspace} />;

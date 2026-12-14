@@ -60,12 +60,6 @@ export function buildTourSteps(t: TFunction<"onboarding">): TourStep[] {
       route: DEMO_WORKBENCH,
     },
     {
-      anchor: ONBOARDING_ANCHORS.workbenchOverview,
-      title: t("workbench_overview_title"),
-      body: t("workbench_overview_body"),
-      route: DEMO_WORKBENCH,
-    },
-    {
       anchor: ONBOARDING_ANCHORS.workbenchLorebook,
       title: t("workbench_lorebook_title"),
       body: t("workbench_lorebook_body"),
