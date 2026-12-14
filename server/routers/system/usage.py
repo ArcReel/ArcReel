@@ -325,6 +325,8 @@ class UsageDailyBucket(BaseModel):
     success: int
     failed: int
     cancelled: int
+    subscription_calls: int
+    unpriced_calls: int
     cost_by_media_type: dict[str, float]
 
 

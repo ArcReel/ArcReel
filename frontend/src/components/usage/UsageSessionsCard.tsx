@@ -13,6 +13,7 @@ import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
 import { formatUsageAmount, usageCostParts } from "./usage-cost";
 import { formatShortDateTime } from "@/utils/date-format";
+import { UsageCostCell } from "./UsageCostCell";
 import { UsagePager } from "./UsagePager";
 import {
   STATUS_LABEL_KEYS,
@@ -176,7 +177,7 @@ export function UsageSessionsCard({
                         {formatTokenAmount(session.input_tokens + session.output_tokens, i18n.language, t)}
                       </td>
                       <td className="num px-2 py-2 text-right text-xs wrap-anywhere">
-                        <SessionCost session={session} />
+                        <UsageCostCell {...usageCostParts(session, null)} />
                       </td>
                       <td className="num py-2 pr-3 text-xs whitespace-nowrap text-muted-foreground">
                         {formatShortDateTime(session.last_started_at) ?? DASH}
@@ -371,20 +372,5 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
         })}
       </tbody>
     </table>
-  );
-}
-
-function SessionCost({ session }: { session: UsageAgentSession }) {
-  const { t } = useTranslation("dashboard");
-  const { main, others, subscription, unpriced } = usageCostParts(session, null);
-  return (
-    <>
-      {main ?? DASH}
-      {others.map((amount) => <span key={amount} className="block">{amount}</span>)}
-      {subscription > 0 && (
-        <span className="block text-muted-foreground">{t("usage_cost_subscription_calls", { count: subscription })}</span>
-      )}
-      {unpriced > 0 && <span className="block text-muted-foreground">{t("usage_breakdown_unpriced", { count: unpriced })}</span>}
-    </>
   );
 }

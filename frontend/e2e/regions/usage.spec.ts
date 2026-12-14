@@ -94,6 +94,8 @@ const SUMMARY = {
     success: 200 + ((i * 37) % 180),
     failed: (i * 13) % 40,
     cancelled: i % 7,
+    subscription_calls: 1,
+    unpriced_calls: 0,
     cost_by_media_type: { image: 30 + i, video: 120 + ((i * 17) % 90), audio: 8, text: 3 },
   })),
   breakdown: {
