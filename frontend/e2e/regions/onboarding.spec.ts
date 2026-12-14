@@ -15,6 +15,9 @@ defineRegionScenarios("首次使用", [
       await expect(page).toHaveURL("/app/studio");
     },
     act: async (page) => {
+      const settings = page.getByTitle("全局设置");
+      await settings.focus();
+      await expect(settings).not.toBeFocused();
       await page.getByRole("button", { name: "下一步" }).press("Enter");
       await expect(page.getByRole("dialog", { name: "新建项目" })).toContainText("从备份导入");
       await page.getByRole("button", { name: "上一步" }).press("Enter");
