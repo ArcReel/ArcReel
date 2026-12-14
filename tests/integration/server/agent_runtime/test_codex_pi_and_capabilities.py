@@ -135,7 +135,12 @@ for line in sys.stdin:
 
 
 def _make_pi_stub(
-    tmp_path: Path, capture_path: Path, *, reported_url: str | None = None, shadowed: bool = False
+    tmp_path: Path,
+    capture_path: Path,
+    *,
+    version: str = "pi 0.73.1-stub",
+    reported_url: str | None = None,
+    shadowed: bool = False,
 ) -> Path:
     script = f"""#!{sys.executable}
 import json, os, sys
@@ -145,7 +150,7 @@ override_url = {reported_url!r}
 override_shadowed = {shadowed!r}
 args = sys.argv[1:]
 if args == ["--version"]:
-    print("pi 0.73.1-stub")
+    print({version!r})
     raise SystemExit(0)
 
 cfg_path = os.environ.get("ARCREEL_PI_BRIDGE_CONFIG_PATH")
@@ -522,8 +527,11 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("version", "key_ref"), [("pi 0.73.1-stub", "ARCREEL_PI_API_KEY"), ("1.10.0", "$ARCREEL_PI_API_KEY")]
+)
 async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, key_ref: str
 ) -> None:
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///secret.db")
@@ -560,7 +568,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     )
 
     capture = tmp_path / "pi-capture.json"
-    fake_pi = _make_pi_stub(tmp_path, capture)
+    fake_pi = _make_pi_stub(tmp_path, capture, version=version)
     approvals: list[ApprovalRequest] = []
     questions: list[dict[str, Any]] = []
 
@@ -612,6 +620,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert "DATABASE_URL" not in captured["env"]
     assert "KLING_API_KEY" not in captured["env"]
     assert captured["env"]["ARCREEL_PI_API_KEY"] == "sk-pi-gateway-secret"
+    assert json.loads(captured["models_text"])["providers"]["arcreel"]["apiKey"] == key_ref
     assert "sk-pi-gateway-secret" not in captured["models_text"]
     assert "arcreel-sess-token-pi" not in json.dumps(captured["bridge_cfg"])
     assert not Path(captured["env"]["PI_CODING_AGENT_DIR"]).is_relative_to((Path.home() / ".pi").resolve())

@@ -5,6 +5,7 @@ import contextlib
 import logging
 import os
 import platform
+import re
 import secrets
 import shutil
 import signal
@@ -49,14 +50,14 @@ from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, 
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
-from server.agent_runtime.process_env import build_allowlisted_base_env, build_claude_cli_env
+from server.agent_runtime.process_env import build_agent_cli_env, build_allowlisted_base_env, build_claude_cli_env
 
 logger = logging.getLogger(__name__)
 
 _CLAUDE_DIST_BASE = (
     "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
 )
-_CODEX_RELEASES_API = "https://api.github.com/repos/openai/codex/releases/latest"
+_PI_REPOSITORY = "earendil-works/pi"
 
 CliJobState = Literal["queued", "running", "completed", "failed"]
 
@@ -109,6 +110,7 @@ class CliEngineStatus:
     active_lease_count: int
     update_command: tuple[str, ...] | None
     manual_install_hint: str
+    node_available: bool | None = None
     active_job: CliJobStatus | None = None
 
 
@@ -182,33 +184,56 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
                 binary_name=binary_name,
             )
 
-        if engine_kind == "codex":
-            url = (
-                f"https://api.github.com/repos/openai/codex/releases/tags/{version.strip()}"
-                if version and version.strip()
-                else _CODEX_RELEASES_API
-            )
+        if engine_kind in {"codex", "pi"}:
+            requested = (version or "").strip()
+            if engine_kind == "pi":
+                repository = _PI_REPOSITORY
+                if requested:
+                    requested = "v" + requested.removeprefix("v")
+                    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", requested):
+                        raise CliLifecycleError("Invalid Pi release version")
+                system = platform.system().lower()
+                arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(
+                    platform.machine().lower()
+                )
+                if not arch or system not in {"darwin", "linux", "windows"}:
+                    raise CliManualUpdateRequiredError("Unsupported Pi platform")
+                suffix = "zip" if system == "windows" else "tar.gz"
+                asset_name = f"pi-{system}-{arch}.{suffix}"
+                inner_binary = "pi.exe" if system == "windows" else "pi"
+            else:
+                repository = "openai/codex"
+                asset_name, inner_binary = _current_codex_asset_target()
+            endpoint = f"tags/{requested}" if requested else "latest"
+            url = f"https://api.github.com/repos/{repository}/releases/{endpoint}"
             resp = await client.get(url, headers={"Accept": "application/vnd.github+json"})
             resp.raise_for_status()
             release = resp.json()
-            tag = str(release.get("tag_name") or "").strip().lstrip("rust-v").lstrip("v")
-            asset_name, inner_binary = _current_codex_asset_target()
-            assets = release.get("assets") or []
-            matched = next((a for a in assets if isinstance(a, dict) and a.get("name") == asset_name), None)
+            tag = str(release.get("tag_name") or "").strip()
+            if engine_kind == "pi" and (
+                not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag) or (requested and tag != requested)
+            ):
+                raise CliLifecycleError("Unexpected Pi release tag")
+            matched = next(
+                (a for a in release.get("assets") or [] if isinstance(a, dict) and a.get("name") == asset_name), None
+            )
             if matched is None:
-                raise CliLifecycleError(f"Codex release {tag} has no matching asset {asset_name}")
+                raise CliLifecycleError(f"Release {tag} has no matching asset {asset_name}")
             digest = str(matched.get("digest") or "").strip()
-            if digest.startswith("sha256:"):
-                digest = digest[7:].strip()
-            if not digest:
-                raise CliChecksumVerificationError(f"Codex release asset {asset_name} lacks a verified SHA-256 digest")
-            archive_type: Literal["tar.gz", "zip"] = "zip" if asset_name.endswith(".zip") else "tar.gz"
+            if not digest or (engine_kind == "pi" and not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)):
+                raise CliChecksumVerificationError(f"Release asset {asset_name} lacks a verified SHA-256 digest")
+            download_url = str(matched["browser_download_url"])
+            if (
+                engine_kind == "pi"
+                and download_url != f"https://github.com/{repository}/releases/download/{tag}/{asset_name}"
+            ):
+                raise CliLifecycleError("Unexpected Pi download URL")
             return ManagedReleaseArtifact(
-                engine_kind="codex",
-                version=tag,
-                url=str(matched["browser_download_url"]),
-                sha256=digest,
-                archive_type=archive_type,
+                engine_kind=engine_kind,
+                version=tag.removeprefix("rust-").removeprefix("v"),
+                url=download_url,
+                sha256=digest.removeprefix("sha256:"),
+                archive_type="zip" if asset_name.endswith(".zip") else "tar.gz",
                 binary_name=inner_binary,
             )
 
@@ -271,9 +296,7 @@ def _default_download_to(url: str, destination: Path) -> None:
 
 
 async def _probe_cli_version(executable_path: str, version_args: tuple[str, ...], *, engine_kind: str) -> str | None:
-    env = (
-        await asyncio.to_thread(build_claude_cli_env) if engine_kind == "claude_code" else build_allowlisted_base_env()
-    )
+    env = await asyncio.to_thread(build_claude_cli_env if engine_kind == "claude_code" else build_agent_cli_env)
     try:
         proc = await asyncio.create_subprocess_exec(
             executable_path,
@@ -458,6 +481,11 @@ class CliLifecycleManager:
             active_lease_count=active_count,
             update_command=resolved.update_command,
             manual_install_hint=spec.manual_install_hint,
+            node_available=await asyncio.to_thread(
+                lambda: shutil.which("node", path=build_agent_cli_env().get("PATH")) is not None
+            )
+            if engine_kind == "pi"
+            else None,
             active_job=self.latest_job_for(engine_kind),
         )
 

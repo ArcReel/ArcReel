@@ -3,6 +3,7 @@
 import hashlib
 import os
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from lib.agent.acp_registry import (
 from lib.agent.cli_lifecycle import (
     CliChecksumVerificationError,
     CliLeaseManager,
+    CliLifecycleError,
     CliManualUpdateRequiredError,
     CliPathInvalidError,
     CliPathUnsafeError,
@@ -177,19 +179,27 @@ def test_active_session_lease_protects_running_version_during_upgrade(tmp_path: 
     assert list_managed_versions("claude_code", data_root=data_root) == ["2.1.200"]
 
 
-def test_unverified_engines_never_allow_managed_auto_install(tmp_path: Path) -> None:
-    artifact = ManagedReleaseArtifact(
-        engine_kind="pi",
-        version="1.0.0",
-        url="https://example.invalid/pi",
-        sha256="a" * 64,
-    )
-    with pytest.raises(CliManualUpdateRequiredError):
-        install_managed_artifact(
-            artifact,
-            download_to=lambda _url, dest: dest.write_bytes(b"x"),
-            data_root=tmp_path,
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shebang")
+def test_pi_validates_the_staged_bundle_before_replacing_the_running_version(tmp_path: Path) -> None:
+    payload = tmp_path / "bundle.zip"
+
+    def install(version: str, reported: str) -> Path:
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("pi", '#!/bin/sh\ncat "$(dirname "$0")/native/version"\n')
+            archive.writestr("native/version", reported)
+            archive.writestr("package.json", '{"version":"' + version + '"}')
+        artifact = ManagedReleaseArtifact(
+            "pi", version, "https://example.invalid/pi", hashlib.sha256(payload.read_bytes()).hexdigest(), "zip", "pi"
         )
+        return install_managed_artifact(
+            artifact, download_to=lambda _, dest: dest.write_bytes(payload.read_bytes()), data_root=tmp_path
+        )[0]
+
+    binary = install("1.0.0", "1.0.0")
+    with pytest.raises(CliLifecycleError):
+        install("1.1.0", "0.0.0")
+    assert resolve_cli_executable("pi", data_root=tmp_path, env={}).executable_path == str(binary)
+    assert (binary.parent / "native/version").read_text() == "1.0.0"
 
 
 def test_acp_managed_distribution_verifies_checksum_and_honors_active_leases(tmp_path: Path) -> None:

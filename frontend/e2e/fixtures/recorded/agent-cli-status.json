@@ -21,6 +21,7 @@
         "active_lease_count": 0,
         "update_command": null,
         "manual_install_hint": "curl -fsSL https://claude.ai/install.sh | bash",
+        "node_available": null,
         "active_job": null
       },
       {
@@ -40,6 +41,7 @@
         "active_lease_count": 0,
         "update_command": null,
         "manual_install_hint": "npm install -g @openai/codex",
+        "node_available": null,
         "active_job": null
       },
       {
@@ -59,6 +61,7 @@
         "active_lease_count": 0,
         "update_command": null,
         "manual_install_hint": "Install Antigravity CLI (`agy`) or configure an explicit local ACP executable path.",
+        "node_available": null,
         "active_job": null
       },
       {
@@ -71,13 +74,14 @@
         "explicit_path": null,
         "version": null,
         "install_channel": "none",
-        "update_policy": "manual_only",
-        "supports_managed_distribution": false,
+        "update_policy": "managed_verified",
+        "supports_managed_distribution": true,
         "managed_version": null,
         "managed_versions": [],
         "active_lease_count": 0,
         "update_command": null,
-        "manual_install_hint": "npm install -g @mariozechner/pi-coding-agent",
+        "manual_install_hint": "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+        "node_available": true,
         "active_job": null
       }
     ]
