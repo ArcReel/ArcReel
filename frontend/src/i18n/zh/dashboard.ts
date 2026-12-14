@@ -33,6 +33,7 @@ export default {
   deleted_projects_open: "打开 {{name}}",
   deleted_projects_restore_action: "恢复为新项目",
   deleted_projects_purge_action: "彻底删除…",
+  deleted_projects_purge_failed: "无法彻底删除「{{title}}」：{{message}}",
   deleted_projects_purge_confirm: "彻底删除项目",
   usage_cost_subscription_calls: "订阅内 {{count}} 次",
   usage_cost_subscription_note: "由订阅覆盖，不计入金额。",

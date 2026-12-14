@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, CircleCheck, Loader2, RefreshCcw, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { API } from "@/api";
+import { settingsSectionPath } from "@/app-routes";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -34,18 +35,20 @@ interface Restored {
   renamed: boolean;
 }
 
-// 恢复请求可跨越面板的卸载与重挂载。只保留在途 ID，结果交给完成时仍在显示的面板。
-const restoringIds = new Set<string>();
+// 按删除记录而非项目名互斥，跨面板重挂载。只向完成时仍可见的面板交付结果。
+type Operation = "restore" | "purge";
+const pending = new Map<string, Operation>();
 const panels = new Set<{
-  setBusyIds: (ids: ReadonlySet<string>) => void;
+  setBusyIds: (ids: ReadonlyMap<string, Operation>) => void;
   setFailure: (message: string) => void;
+  purged: (id: string) => void;
   restored: (item: Restored) => void;
 }>();
 
-function setBusy(id: string, busy: boolean) {
-  if (busy) restoringIds.add(id);
-  else restoringIds.delete(id);
-  for (const panel of panels) panel.setBusyIds(new Set(restoringIds));
+function setBusy(id: string, operation: Operation | null) {
+  if (operation) pending.set(id, operation);
+  else pending.delete(id);
+  for (const panel of panels) panel.setBusyIds(new Map(pending));
 }
 
 interface DeletedProjectsPanelProps {
@@ -62,7 +65,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
   const [, navigate] = useLocation();
   const [state, setState] = useState<ListingState>({ status: "loading" });
   const [refreshing, setRefreshing] = useState(false);
-  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const [busyIds, setBusyIds] = useState<ReadonlyMap<string, Operation>>(() => new Map(pending));
   const [restored, setRestored] = useState<Restored[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [purging, setPurging] = useState<DeletedProject | null>(null);
@@ -76,7 +79,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
     API.listDeletedProjects({ signal })
       .then((listing) => {
         if (signal.aborted) return;
-        setBusyIds(new Set(restoringIds));
+        setBusyIds(new Map(pending));
         setState({ status: "ready", listing });
       })
       .catch((error: unknown) => {
@@ -86,14 +89,6 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
         if (!signal.aborted) setRefreshing(false);
       });
   }, []);
-
-  useEffect(() => {
-    load();
-    const controllers = controllerRef;
-    return () => {
-      controllers.current?.abort();
-    };
-  }, [load]);
 
   const titleOf = (project: DeletedProject) => getProjectDisplayName(project.title, project.name);
 
@@ -110,8 +105,11 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
     load();
   }, [load]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    load();
+    const controllers = controllerRef;
     const panel = {
+      purged: dropProject,
       setBusyIds,
       setFailure,
       restored(item: Restored) {
@@ -122,13 +120,14 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
     panels.add(panel);
     return () => {
       panels.delete(panel);
+      controllers.current?.abort();
     };
-  }, [dropProject]);
+  }, [dropProject, load]);
 
   // 恢复写入项目数据，不挂页面卸载的取消信号（前端规范：计费或写请求不随视图取消）。
   const restore = async (project: DeletedProject) => {
-    if (restoringIds.has(project.id)) return;
-    setBusy(project.id, true);
+    if (pending.has(project.id)) return;
+    setBusy(project.id, "restore");
     setFailure(null);
     try {
       const { name } = await API.restoreDeletedProject(project.id);
@@ -146,7 +145,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
       if (panels.size === 0) useAppStore.getState().pushNotification(message, "error");
       for (const panel of panels) panel.setFailure(message);
     } finally {
-      setBusy(project.id, false);
+      setBusy(project.id, null);
     }
   };
 
@@ -168,7 +167,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
     body = (
       <ul className="flex flex-col divide-y divide-border">
         {state.listing.projects.map((project) => {
-          const busy = busyIds.has(project.id);
+          const operation = busyIds.get(project.id);
           const title = titleOf(project);
           return (
             <li key={project.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
@@ -186,11 +185,11 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={busy}
+                  disabled={Boolean(operation)}
                   aria-label={t("dashboard:deleted_projects_restore_label", { title })}
                   onClick={() => void restore(project)}
                 >
-                  {busy ? (
+                  {operation === "restore" ? (
                     <Loader2 data-icon="inline-start" aria-hidden className="animate-spin" />
                   ) : (
                     <RotateCcw data-icon="inline-start" aria-hidden />
@@ -200,10 +199,14 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={busy}
+                  disabled={Boolean(operation)}
                   aria-label={t("dashboard:deleted_projects_purge_label", { title })}
-                  onClick={() => setPurging(project)}
+                  onClick={() => {
+                    setFailure(null);
+                    setPurging(project);
+                  }}
                 >
+                  {operation === "purge" && <Loader2 data-icon="inline-start" aria-hidden className="animate-spin" />}
                   {t("dashboard:deleted_projects_purge_action")}
                 </Button>
               </div>
@@ -259,7 +262,6 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
         title={purging ? titleOf(purging) : ""}
         blocked={purging !== null && busyIds.has(purging.id)}
         onClose={() => setPurging(null)}
-        onPurged={dropProject}
       />
     </div>
   );
@@ -270,15 +272,19 @@ function PurgeDeletedProjectDialog({
   title,
   blocked,
   onClose,
-  onPurged,
 }: {
   project: DeletedProject | null;
   title: string;
   blocked: boolean;
   onClose: () => void;
-  onPurged: (id: string) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
+  const [, navigate] = useLocation();
+  const visible = useRef(false);
+  useLayoutEffect(() => {
+    visible.current = true;
+    return () => { visible.current = false; };
+  }, []);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState({ project, title });
@@ -288,16 +294,30 @@ function PurgeDeletedProjectDialog({
   }
 
   const confirm = async () => {
-    if (!shown.project || running || blocked || restoringIds.has(shown.project.id)) return;
+    if (!shown.project || running || blocked || pending.has(shown.project.id)) return;
+    const { id } = shown.project;
+    setBusy(id, "purge");
     setRunning(true);
     setError(null);
     try {
-      await API.purgeDeletedProject(shown.project.id);
-      onPurged(shown.project.id);
+      await API.purgeDeletedProject(id);
+      for (const panel of panels) panel.purged(id);
       onClose();
     } catch (err) {
-      setError(t("dashboard:trash_action_failed", { message: errMsg(err) }));
+      const message = t("dashboard:deleted_projects_purge_failed", { title: shown.title, message: errMsg(err) });
+      if (visible.current) setError(message);
+      else if (panels.size) {
+        for (const panel of panels) panel.setFailure(message);
+      } else {
+        useAppStore.getState().pushNotification(message, "error", {
+          action: {
+            label: t("dashboard:lobby_deleted_projects"),
+            onClick: () => navigate(`~${settingsSectionPath("general", { focus: "deleted-projects" })}`),
+          },
+        });
+      }
     } finally {
+      setBusy(id, null);
       setRunning(false);
     }
   };
