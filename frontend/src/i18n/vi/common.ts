@@ -55,7 +55,7 @@ export default {
   'save_and_leave': 'Lưu và rời đi',
   'save_and_switch': 'Lưu và chuyển',
   'save_and_generate': 'Lưu và tạo',
-  'updated_by_agent': 'Agent đã cập nhật nội dung này',
+  'updated_elsewhere': 'Nội dung này đã được cập nhật ở nơi khác',
   'adopt_new_content': 'Dùng nội dung mới',
   'leave_dialog_description': 'Không thể khôi phục các thay đổi đã hủy.',
   'undo': 'Hoàn tác',

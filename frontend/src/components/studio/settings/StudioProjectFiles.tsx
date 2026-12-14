@@ -9,13 +9,14 @@ import { Button } from "@/components/ui/button";
 import type { FileViewOwner } from "@/types";
 
 import { useStudio, useStudioProject } from "../studio-context";
-import { STUDIO_ASSET_TYPES, type StudioLocation } from "../studio-location";
+import { useStudioStore } from "../studio-store";
+import { parseStudioLocation, STUDIO_ASSET_TYPES, type StudioLocation } from "../studio-location";
 
 /** 文件所属对象 → 新工作台位置。无法定位（缺集号、缺对象）时返回 null，不提供按钮。 */
 export function fileOwnerLocation(
   owner: FileViewOwner,
   current: StudioLocation,
-  firstEpisode: number | null,
+  fallbackEpisode: number | null,
 ): StudioLocation | null {
   const workbench = (episode: number | null, stage: StudioLocation["stage"], selection: StudioLocation["selection"]) =>
     ({ ...current, view: "workbench", settingsTab: null, episode, stage, selection }) satisfies StudioLocation;
@@ -23,7 +24,7 @@ export function fileOwnerLocation(
   switch (owner.kind) {
     case "asset": {
       const type = STUDIO_ASSET_TYPES.find((value) => value === owner.asset_type);
-      return type && owner.id ? workbench(firstEpisode, "assets", { kind: "asset", asset_type: type, asset_id: owner.id }) : null;
+      return type && owner.id ? workbench(fallbackEpisode, "assets", { kind: "asset", asset_type: type, asset_id: owner.id }) : null;
     }
     case "segment":
     case "reference_unit":
@@ -39,7 +40,7 @@ export function fileOwnerLocation(
         ? workbench(owner.episode, "edit", { kind: "timeline", timeline_id: owner.id })
         : null;
     case "source":
-      return workbench(owner.episode ?? firstEpisode, "script", null);
+      return workbench(owner.episode ?? fallbackEpisode, "script", null);
     case "memory":
       return settings("memory");
     case "project":
@@ -53,15 +54,20 @@ export function StudioProjectFiles() {
   const { location, go } = useStudio();
   const project = useStudioProject();
   const firstEpisode = project?.episodes[0]?.episode ?? null;
+  const lastHref = useStudioStore((state) => state.lastWorkbenchHref);
+  const last = lastHref ? new URL(lastHref, "http://studio.invalid") : null;
+  const origin = last && parseStudioLocation(last.pathname, last.search);
+  const fromProject = origin?.project === location.project ? origin : null;
+  const episode = project?.episodes.find((entry) => entry.episode === fromProject?.episode)?.episode ?? firstEpisode;
   const projectExport = useProjectExport();
   const exporting = projectExport.isExporting(location.project);
 
   const openOwner = useCallback<OpenFileOwner>(
     (owner) => {
-      const next = fileOwnerLocation(owner, location, firstEpisode);
+      const next = fileOwnerLocation(owner, location, episode);
       return next ? () => go(next) : null;
     },
-    [firstEpisode, go, location],
+    [episode, go, location],
   );
 
   return (
@@ -81,12 +87,12 @@ export function StudioProjectFiles() {
               <Scissors aria-hidden className="mt-0.5 size-4 shrink-0" />
               <div className="flex min-w-0 flex-col items-start gap-1">
                 <p>{t("project_settings_backup_renders")}</p>
-                {firstEpisode !== null ? (
+                {episode !== null && fromProject?.stage !== "edit" ? (
                   <Button
                     variant="link"
                     size="sm"
                     onClick={() =>
-                      go({ ...location, view: "workbench", settingsTab: null, episode: firstEpisode, stage: "edit", selection: null })
+                      go({ ...location, view: "workbench", settingsTab: null, episode, stage: "edit", selection: null })
                     }
                   >
                     {t("project_settings_backup_open_edit")}

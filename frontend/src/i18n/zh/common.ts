@@ -55,7 +55,7 @@ export default {
   'save_and_leave': '保存并离开',
   'save_and_switch': '保存并切换',
   'save_and_generate': '保存并生成',
-  'updated_by_agent': '此内容已被 Agent 更新',
+  'updated_elsewhere': '此内容已在别处更新',
   'adopt_new_content': '采用新内容',
   'leave_dialog_description': '放弃的修改无法恢复。',
   'undo': '撤销',

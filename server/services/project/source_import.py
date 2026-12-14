@@ -133,7 +133,7 @@ async def generate_initial_overview(
     """原文已保存。Web 与工具只附上故事设定或本地化提示，不透出异常原文。"""
     params: dict[str, Any] = {}
     try:
-        return {"overview": await manager.generate_overview(name, initial=True)}
+        return {"overview": await manager.generate_overview(name)}
     except OverviewInputsChangedError:
         key = "overview_inputs_changed"
     except (TextWaitTimeout, UnsupportedReasoningEffortError) as exc:

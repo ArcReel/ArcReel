@@ -1070,7 +1070,7 @@ class ProjectStore(AgentProfileSync):
 
         return "\n\n".join(contents)
 
-    async def generate_overview(self, project_name: str, *, initial: bool = False) -> dict:
+    async def generate_overview(self, project_name: str) -> dict:
         """生成故事设定，返回提交时实际保存的设定。
 
         首次导入时优先保留已有设定。若尚无设定且模型输入已变化，
@@ -1117,11 +1117,10 @@ class ProjectStore(AgentProfileSync):
         overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
         def _mutate(project: dict) -> None:
-            if initial:
-                if project.get("overview"):
-                    return
-                if inputs(project) != baseline:
-                    raise OverviewInputsChangedError
+            if project.get("overview"):
+                return
+            if inputs(project) != baseline:
+                raise OverviewInputsChangedError
             project["overview"] = overview_dict
             if target_language is None and project_source_language(project) is None:
                 project["source_language"] = overview_dict["language"]

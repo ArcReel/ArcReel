@@ -14,6 +14,8 @@ export interface EditUnitOptions<T> {
   source: T;
   save: (value: T, savedValue: T) => Promise<T | void>;
   isEqual?: (a: T, b: T) => boolean;
+  /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
+  preserveDraftBase?: boolean;
   leaveTitle?: string;
   allowNavigation?: (to: string) => boolean;
 }
@@ -65,6 +67,7 @@ export function useEditUnit<T>({
   source,
   save: submit,
   isEqual = jsonEqual,
+  preserveDraftBase = false,
   leaveTitle,
   allowNavigation,
 }: EditUnitOptions<T>): EditUnit<T> {
@@ -79,16 +82,17 @@ export function useEditUnit<T>({
 
   let current = state;
   // 保存期间回改到原值也是一次输入，不能被先到的已提交快照覆盖。
-  if (state.status !== "saving" && !isEqual(source, state.seenSource)) {
+  const revertedDraft = preserveDraftBase && state.externallyUpdated && isEqual(state.value, state.saved);
+  if (state.status !== "saving" && (revertedDraft || !isEqual(source, state.seenSource))) {
     if (isEqual(source, state.saved)) {
-      current = { ...state, seenSource: source };
-    } else if (isEqual(state.value, state.saved)) {
+      current = { ...state, seenSource: source, externallyUpdated: false };
+    } else if (isEqual(state.value, state.saved) || (preserveDraftBase && isEqual(state.value, source))) {
       current = { ...state, seenSource: source, saved: source, value: source, externallyUpdated: false };
     } else {
       current = {
         ...state,
         seenSource: source,
-        saved: source,
+        saved: preserveDraftBase ? state.saved : source,
         externallyUpdated: !isEqual(state.value, source),
       };
     }
@@ -117,7 +121,10 @@ export function useEditUnit<T>({
   }, []);
 
   const discard = useCallback(() => {
-    setState((prev) => ({ ...prev, value: prev.saved, status: "idle", error: null, externallyUpdated: false }));
+    setState((prev) => {
+      const saved = prev.externallyUpdated ? prev.seenSource : prev.saved;
+      return { ...prev, saved, value: saved, status: "idle", error: null, externallyUpdated: false };
+    });
   }, []);
 
   const save = useCallback(async () => {

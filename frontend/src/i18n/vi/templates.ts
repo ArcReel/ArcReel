@@ -124,7 +124,7 @@ export default {
   text_tier_complex_label: "Tác vụ phức tạp",
   text_tier_complex_caption: "Bao gồm tạo kịch bản, lập kế hoạch tập và trích xuất & phân tách nội dung.",
   text_tier_plan_risk_hint: "Mô hình văn bản đã chọn thuộc kênh gói thuê bao dùng cho luồng xử lý ngoài Agent. Điều khoản một số nhà cung cấp có thể giới hạn việc dùng ngoài công cụ chỉ định; vui lòng tự đánh giá rủi ro tuân thủ.",
-  text_tier_agent_boundary: "Kết nối Agent xác định mô hình dùng để trò chuyện và suy luận của subagent.",
+  text_tier_agent_boundary: "Cấu hình mô hình cho cuộc trò chuyện và Agent con trên trang Agent trong phần cài đặt chung.",
   reasoning_effort_label: "Mức độ suy luận",
   reasoning_effort_aria_label: "Mức độ suy luận ({{tier}})",
   reasoning_effort_default: "Mặc định của mô hình",

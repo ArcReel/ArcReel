@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
 import { AgentProfileStatusRow } from "@/components/pages/project-settings/AgentProfileStatusRow";
 import { deriveForm, isFormTab } from "@/components/pages/project-settings/project-settings-form";
@@ -28,10 +29,8 @@ import { StudioProjectFiles } from "./StudioProjectFiles";
 export const STUDIO_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
 export type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
 
-const TAB_ALIASES: Record<string, StudioSettingsTab> = { agent: "memory" };
-
 export function studioSettingsTab(value: string | null): StudioSettingsTab {
-  return STUDIO_SETTINGS_TABS.find((tab) => tab === value) ?? (value ? TAB_ALIASES[value] : undefined) ?? "basics";
+  return STUDIO_SETTINGS_TABS.find((tab) => tab === value) ?? (value === "agent" ? "memory" : "basics");
 }
 
 const TABS: Record<StudioSettingsTab, { labelKey: string; icon: LucideIcon }> = {
@@ -117,11 +116,12 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     (to: string) => {
       const target = new URL(to, "http://studio.invalid").pathname;
       const here = new URL(settingsPath, "http://studio.invalid").pathname;
-      return decodeURIComponent(target).toLowerCase() === decodeURIComponent(here).toLowerCase();
+      return decodeURIComponent(target) === decodeURIComponent(here);
     },
     [settingsPath],
   );
-  const editor = useProjectSettingsEditor({ projectName, context, facts, source, allowNavigation });
+  const refresh = useCallback(async () => (await refreshAfterWrite(projectName, t)) === "success", [projectName, t]);
+  const editor = useProjectSettingsEditor({ projectName, context, facts, source, allowNavigation, refresh });
 
   let content: ReactNode;
   if (isFormTab(tab)) {
@@ -143,7 +143,7 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     content = <StudioProjectFiles />;
   }
 
-  const showSaveBar = isFormTab(tab) || editor.unit.dirty;
+  const showSaveBar = isFormTab(tab) || (tab === "files" && editor.unit.dirty);
   const nav = (
     <nav
       aria-label={t("studio_project_settings")}
@@ -167,12 +167,14 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
             )}
           >
             <Icon aria-hidden className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{t(TABS[id].labelKey)}</span>
-            {overrides > 0 ? (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("project_settings_overrides_badge", { count: overrides })}
-              </span>
-            ) : null}
+            <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 @3xl/settings:whitespace-normal">
+              <span>{t(TABS[id].labelKey)}</span>
+              {overrides > 0 ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("project_settings_overrides_badge", { count: overrides })}
+                </span>
+              ) : null}
+            </span>
             {dirty ? <span role="img" aria-label={t("common:unsaved_changes")} className="size-1.5 shrink-0 rounded-full bg-warn" /> : null}
           </button>
         );
@@ -200,7 +202,6 @@ function SettingsFrame({ nav, children }: { nav: ReactNode; children: ReactNode 
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-(--studio-gap) @3xl/settings:grid-cols-[13rem_minmax(0,1fr)] @3xl/settings:grid-rows-1">
         <aside className="surface-island relative flex min-w-0 flex-col gap-2 p-2 @3xl/settings:min-h-0 @3xl/settings:overflow-y-auto">
           <div className="hidden flex-col gap-0.5 px-2.5 pt-2 pb-1 @3xl/settings:flex">
-            <span className="text-sm font-semibold">{t("studio_project_settings")}</span>
             <span className="text-xs text-muted-foreground">{t("project_settings_scope_hint")}</span>
           </div>
           {nav}

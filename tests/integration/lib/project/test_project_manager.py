@@ -9,6 +9,7 @@ import pytest
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.backends.providers import CallPurpose
 from lib.project.project_manager import ProjectManager
+from lib.project.project_store import OverviewInputsChangedError
 from lib.script.script_structure_validator import ScriptStructureValidationError
 from tests.fakes import FakeTextGenerator, use_text_generator
 
@@ -359,9 +360,13 @@ class TestProjectManager:
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", create_backend)
 
-        overview = await pm.generate_overview("demo")
-
-        assert overview["language"] == "en"
+        if when == "during":
+            with pytest.raises(OverviewInputsChangedError):
+                await pm.generate_overview("demo")
+            assert not pm.load_project("demo").get("overview")
+        else:
+            overview = await pm.generate_overview("demo")
+            assert overview["language"] == "en"
         assert pm.load_project("demo")["source_language"] == "vi"
         assert backend.last_request is not None
         assert ("概述使用的语言：vi" if when == "before" else "概述使用的语言：源文语言") in backend.last_request.prompt
