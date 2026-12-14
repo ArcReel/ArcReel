@@ -76,9 +76,10 @@ export function ShotsStage() {
     pendingStart.current = null;
     const element = videoRef.current;
     if (!element || document.hidden) return;
+    // 元数据就绪前先设起播位置，放大时也能接手这个时间。遮挡只取消自动播放。
+    element.currentTime = time;
     const play = () => {
       if (videoRef.current !== element || document.hidden) return;
-      element.currentTime = time;
       void element.play().catch(() => {});
     };
     if (element.readyState >= HTMLMediaElement.HAVE_METADATA) return play();
