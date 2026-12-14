@@ -75,6 +75,17 @@ def require_admitted_storyboard_references(project: dict, items: Iterable[object
         raise BadRequestError(SHEET_MISSING_CODE, missing_text=admission.without_sheet_text())
 
 
+def prompt_pending_problem(unit_id: str) -> GenerationProblem:
+    """条目仍处于待编写状态时的统一阻断问题。"""
+
+    return GenerationProblem(
+        code=PROMPT_PENDING_CODE,
+        detail=f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成",
+        action=GenerationAction.FIX_INPUT,
+        params={"segment_id": unit_id},
+    )
+
+
 def reference_admission_problems(admission: ReferenceAdmission, *, unit_id: str) -> tuple[GenerationProblem, ...]:
     """把引用准入的缺口抬进逐目标的生成问题契约。
 

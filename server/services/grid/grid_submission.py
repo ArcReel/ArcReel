@@ -27,6 +27,7 @@ from typing import Any
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ConfigResolver
 from lib.generation.batch_admission import batch_admission_withheld_problem
@@ -722,10 +723,10 @@ class _Planner:
         pending_ids = pending_grid_prompt_ids(chunk, self._id_field)
         if pending_ids:
             problem = GenerationProblem(
-                code=GenerationProblemCode.UNIT_REQUEST_INVALID,
+                code=PROMPT_PENDING_CODE,
                 detail=f"同组分镜 {pending_ids} 的 image_prompt 尚未填写，整张宫格无法生成",
                 action=GenerationAction.FIX_INPUT,
-                params={"pending_ids": pending_ids},
+                params={"pending_ids": pending_ids, "segment_id": ", ".join(pending_ids)},
             )
             self._block_chunk(index, chunk, layout, report_ids, problem)
             return

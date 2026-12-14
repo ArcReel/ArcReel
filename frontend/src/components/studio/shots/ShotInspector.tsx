@@ -14,7 +14,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest, SystemConfigOptions } from "@/types";
 import { errMsg } from "@/utils/async";
-import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
 import { ShotSummary } from "../script/ScriptHistory";
 import { ShotDuration, ShotExcerpt, ShotForm } from "../script/ShotForm";
@@ -308,7 +308,7 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
       const { generation_batch: batch } = await enqueueGeneration(project, request);
       const member = batch.members[0];
       const submitted = member?.receipt === "submitted" && !!member.task_id;
-      pushToast(`${shot.id} · ${member ? memberReceiptText(member) : skipReasonText("reuse")}`, submitted ? "success" : "info");
+      pushToast(`${shot.id} · ${member ? memberReceiptText(member, (reason) => shotSkipReasonText(reason, action)) : skipReasonText("reuse")}`, submitted ? "success" : "info");
     } catch (error) {
       pushToast(errMsg(error), "error");
     } finally {
@@ -334,7 +334,7 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
       {dirty && !disabled ? (
         <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>
       ) : skipped && !running && !skipped.request_duration_seconds ? (
-        <p className="text-xs text-muted-foreground wrap-anywhere">{skipReasonText(skipped.reason)}</p>
+        <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
       ) : null}
     </div>
   );

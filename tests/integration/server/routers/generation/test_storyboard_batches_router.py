@@ -167,7 +167,7 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert response.status_code == 200
     body = response.json()
     assert body["targets"] == [{"unit_id": "E1S01", "kind": "new"}, {"unit_id": "E1S02", "kind": "new"}]
-    assert body["skipped"] == [{"unit_id": "E1S03", "reason": "generation_unit_request_invalid"}]
+    assert body["skipped"] == [{"unit_id": "E1S03", "reason": "script_prompt_pending"}]
     assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 + 0.2 * 2)}
     assert body["unpriced_count"] == 0
     tasks = await board_queue.get_active_tasks_for_resources(
