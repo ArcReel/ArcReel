@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, Server, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
 
 import { API } from "@/api";
 import { parseProjectSettingsTab, projectSettingsPath, type ProjectSettingsTab } from "@/app-routes";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
-import { McpServersSection } from "@/components/agent-settings/McpServersSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
@@ -38,13 +37,12 @@ const TABS: Record<ProjectSettingsTab, { labelKey: string; icon: LucideIcon }> =
   models: { labelKey: "project_settings_tab_models", icon: Film },
   voice: { labelKey: "project_settings_tab_voice", icon: Mic },
   memory: { labelKey: "agent_memory_project_title", icon: Brain },
-  mcp: { labelKey: "settings_mcp_servers", icon: Server },
   files: { labelKey: "project_settings_tab_files", icon: FolderTree },
 };
 
 const TAB_GROUPS: { id: string; labelKey?: string; tabs: ProjectSettingsTab[] }[] = [
   { id: "project", labelKey: "project_settings_group_project", tabs: ["basics", "style", "models", "voice"] },
-  { id: "agent", labelKey: "project_settings_group_agent", tabs: ["memory", "mcp"] },
+  { id: "agent", labelKey: "project_settings_group_agent", tabs: ["memory"] },
   { id: "files", tabs: ["files"] },
 ];
 
@@ -265,7 +263,6 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
         <ProjectMemoryFiles projectName={projectName} />
       </div>
     );
-  else if (tab === "mcp") content = <McpServersSection scope="project" scopeId={projectName} />;
 
   return (
     <SettingsShell projectName={projectName} title={projectTitle(loaded, t)} badges={badges}>

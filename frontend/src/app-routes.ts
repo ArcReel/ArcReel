@@ -114,7 +114,7 @@ export const APP_TOP_LEVEL_ROUTES = [ROUTE_APP, ROUTE_APP_PROJECTS, ROUTE_APP_SE
 
 export const WORKSPACE_ROUTE_SETTINGS = "settings";
 
-export const PROJECT_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "mcp", "files"] as const;
+export const PROJECT_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "files"] as const;
 export type ProjectSettingsTab = (typeof PROJECT_SETTINGS_TABS)[number];
 
 const PROJECT_SETTINGS_TAB_ALIASES = new Map<string, ProjectSettingsTab>([["agent", "memory"]]);

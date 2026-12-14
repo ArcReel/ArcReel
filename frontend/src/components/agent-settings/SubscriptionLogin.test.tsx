@@ -97,10 +97,10 @@ describe("subscription login", () => {
   it.each(["success", "error"])("preserves the current error when an obsolete login returns %s", async (outcome) => {
     const obsolete = createDeferred<OAuthLoginStart>();
     start.mockReturnValueOnce(obsolete.promise).mockResolvedValueOnce({ ...pending, status: "failed", error: "Current error" });
-    openSubscription();
+    const first = openSubscription();
     browserLogin();
-    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
-    fireEvent.click(screen.getByTestId("auth-mode-oauth"));
+    first.unmount();
+    openSubscription();
     await act(async () => browserLogin());
     await act(async () => {
       if (outcome === "success") obsolete.resolve(pending);
