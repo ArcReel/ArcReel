@@ -12,9 +12,24 @@ import {
   projectWorkspacePath,
 } from "@/app-routes";
 import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
+import { safeSessionStorageGet, safeSessionStorageRemove, safeSessionStorageSet } from "@/utils/storage";
 
 const RETURN_TO_KEY = "arcreel:returnTo";
 const WORKSPACE_RETURN_TO_KEY = "arcreel:workspaceReturnTo";
+
+// 写入失败时只在当前页面保留来源，并清掉上一次的地址，避免刷新后跳回另一项目。
+let unsavedReturnTo: string | null = null;
+let unsavedWorkspaceReturnTo: string | null = null;
+
+function rememberReturnTo(key: string, target: string): string | null {
+  if (safeSessionStorageSet(key, target)) return null;
+  safeSessionStorageRemove(key);
+  return target;
+}
+
+function readReturnTo() {
+  return unsavedReturnTo ?? safeSessionStorageGet(RETURN_TO_KEY);
+}
 
 const RETURN_TO_PAGES = [ROUTE_APP_SETTINGS, ROUTE_APP_ASSETS];
 
@@ -58,15 +73,17 @@ export function useTrackReturnTo() {
   useEffect(() => {
     if (!isAppPath(location) || !isReturnTarget(location)) return;
     const target = search ? `${location}?${search}` : location;
-    sessionStorage.setItem(RETURN_TO_KEY, target);
-    if (workspaceProject(location) !== null) sessionStorage.setItem(WORKSPACE_RETURN_TO_KEY, target);
+    unsavedReturnTo = rememberReturnTo(RETURN_TO_KEY, target);
+    if (workspaceProject(location) !== null) {
+      unsavedWorkspaceReturnTo = rememberReturnTo(WORKSPACE_RETURN_TO_KEY, target);
+    }
   }, [location, search]);
 }
 
 export function useReturnTo() {
   const [, navigate] = useLocation();
   return useCallback(() => {
-    const target = sessionStorage.getItem(RETURN_TO_KEY);
+    const target = readReturnTo();
     navigate(target && isAppPath(target) ? target : ROUTE_APP_PROJECTS);
   }, [navigate]);
 }
@@ -74,7 +91,7 @@ export function useReturnTo() {
 export function useProjectSettingsReturn(projectName: string) {
   const [, navigate] = useLocation();
   return useCallback(() => {
-    const target = sessionStorage.getItem(WORKSPACE_RETURN_TO_KEY);
+    const target = unsavedWorkspaceReturnTo ?? safeSessionStorageGet(WORKSPACE_RETURN_TO_KEY);
     const sameProject = target !== null && workspaceProject(target) === projectName;
     navigate(sameProject ? target : projectWorkspacePath(projectName));
   }, [navigate, projectName]);
@@ -92,7 +109,7 @@ export type SettingsReturnSource =
 const SOURCE_PROJECT_PATH = new RegExp(`^(${ROUTE_APP_PROJECTS}|${ROUTE_APP_STUDIO})/([^/]+)`, "i");
 
 export function readSettingsReturnSource(): SettingsReturnSource {
-  const target = sessionStorage.getItem(RETURN_TO_KEY);
+  const target = readReturnTo();
   if (!target || !isAppPath(target)) return { kind: "lobby", target: ROUTE_APP_PROJECTS };
   const pathname = normalizePath(target.split("?", 1)[0]);
   if (pathname === ROUTE_APP_PROJECTS || pathname === ROUTE_APP_STUDIO) return { kind: "lobby", target };
