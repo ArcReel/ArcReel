@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { settingsSectionPath } from "@/app-routes";
 import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
 import { API } from "@/api";
+import { settingsSectionPath } from "@/app-routes";
 import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
 import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
 import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
@@ -14,6 +14,7 @@ import { useStudioGlassScope } from "@/studio-glass";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
 import { LobbyTopBar } from "./lobby/LobbyTopBar";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
@@ -72,10 +73,22 @@ export function StudioLobby() {
     projectPath: studioProjectPath,
   });
   const projects = state && "projects" in state ? state.projects : null;
-  const shown = useMemo(() => {
+  // 卡片与顶栏用同一个显示名。附在重名项目后的 ID 不参与搜索。
+  const { labels, shown } = useMemo(() => {
+    const titles = new Map<string, string>();
+    const counts = new Map<string, number>();
+    for (const project of projects ?? []) {
+      const title = getProjectDisplayName(project.title, t("untitled_project"));
+      titles.set(project.name, title);
+      counts.set(title, (counts.get(title) ?? 0) + 1);
+    }
     const q = query.trim().toLocaleLowerCase();
-    return (projects ?? []).filter((project) => !q || (project.title || project.name).toLocaleLowerCase().includes(q));
-  }, [projects, query]);
+    const shown = (projects ?? []).filter(({ name }) => !q || titles.get(name)?.toLocaleLowerCase().includes(q));
+    for (const [name, title] of titles) {
+      if ((counts.get(title) ?? 0) > 1) titles.set(name, t("studio_lobby_project_with_id", { title, name }));
+    }
+    return { labels: titles, shown };
+  }, [projects, query, t]);
   const hasProjects = !!projects?.length;
 
   let content;
@@ -125,6 +138,7 @@ export function StudioLobby() {
             <ProjectCard
               project={project}
               href={studioProjectPath(project.name)}
+              displayName={labels.get(project.name)}
               actions={cardActions.actions}
               operation={cardActions.operations.get(project.name)}
               exporting={cardActions.exportingProjects.has(project.name)}
@@ -138,7 +152,7 @@ export function StudioLobby() {
 
   return (
     <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-      <LobbyTopBar projects={projects ?? []} />
+      <LobbyTopBar labels={labels} />
       <main className="surface-island relative min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
           <div className="flex flex-wrap items-center gap-3">

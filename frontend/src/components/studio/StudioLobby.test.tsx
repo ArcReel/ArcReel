@@ -73,7 +73,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
 
-  fireEvent.click(await screen.findByTestId("lobby-agents"));
+  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 1 · 等你确认 1" }));
   const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("夜巡（night-a） · 运行中"),
