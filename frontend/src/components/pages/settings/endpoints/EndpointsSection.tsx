@@ -4,6 +4,7 @@ import { FileJson2, Loader2, Lock, Plus, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, ApiRequestError, ReadOnlyModeError } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
+import { isoTimestampMicros } from "@/utils/date-format";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -36,9 +37,33 @@ const NEW_KEY = "new";
 
 // 用户可能在写入完成前重新进入设置。只向当前端点页交付导入的记录，不保留上次挂载的页面。
 let activeList: {
-  receive: (record: CustomEndpointInfo) => void;
+  receive: (record: CustomEndpointInfo, order: number) => void;
   reload: () => Promise<void>;
 } | undefined;
+
+// 读取可能跨端点页重挂载。按键比较服务端写入时间，时间相同或缺失时按读取发起顺序。
+let readSequence = 0;
+type EndpointList = Map<string, { record: CustomEndpointInfo; order: number }>;
+
+function compareWrites(a: CustomEndpointInfo, b: CustomEndpointInfo) {
+  const left = isoTimestampMicros(a.updated_at);
+  const right = isoTimestampMicros(b.updated_at);
+  return left === undefined || right === undefined ? 0 : left - right;
+}
+
+function mergeEndpoints(current: EndpointList, incoming: CustomEndpointInfo[] | CustomEndpointInfo, order: number) {
+  const full = Array.isArray(incoming);
+  const records = full ? incoming : [incoming];
+  const next: EndpointList = new Map(records.map((record) => [record.key, { record, order }]));
+  for (const [key, previous] of current) {
+    const item = next.get(key);
+    const keep = item
+      ? (compareWrites(previous.record, item.record) || previous.order - order) > 0
+      : !full || previous.order > order;
+    if (keep) next.set(key, previous);
+  }
+  return next;
+}
 
 function detailInstanceKey(selectedKey: string | null, selection: EndpointSelection, resetEpoch: number): string {
   const key = `${selectedKey ?? ""}:${resetEpoch}`;
@@ -64,7 +89,7 @@ export function EndpointsSection() {
   const catalog = useEndpointCatalogStore((s) => s.endpoints);
   const refreshCatalog = useEndpointCatalogStore((s) => s.refresh);
 
-  const [customEndpoints, setCustomEndpoints] = useState<CustomEndpointInfo[]>([]);
+  const [customEndpoints, setCustomEndpoints] = useState<EndpointList>(() => new Map());
   const [providers, setProviders] = useState<CustomProviderInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -113,27 +138,24 @@ export function EndpointsSection() {
     [navigate, hrefOf],
   );
 
-  const importsDuringLoad = useRef<Map<string, CustomEndpointInfo> | null>(null);
+  const latestReload = useRef(0);
   const reload = useCallback(async (signal?: AbortSignal) => {
-    // 重进页面时，首屏读取可能早于导入，且比写后读取更晚返回。
-    const imports = new Map<string, CustomEndpointInfo>();
-    importsDuringLoad.current = imports;
+    const order = ++readSequence;
+    latestReload.current = order;
     const { sessionVersion } = useAuthStore.getState();
     const [endpointsRes, providersRes] = await Promise.all([
       API.listCustomEndpoints({ signal }),
       API.listCustomProviders({ signal }),
     ]);
-    if (signal?.aborted || importsDuringLoad.current !== imports || sessionVersion !== useAuthStore.getState().sessionVersion) return;
-    importsDuringLoad.current = null;
-    setCustomEndpoints([...endpointsRes.endpoints.filter((item) => !imports.has(item.key)), ...imports.values()]);
+    if (signal?.aborted || latestReload.current !== order || sessionVersion !== useAuthStore.getState().sessionVersion) return;
+    setCustomEndpoints((items) => mergeEndpoints(items, endpointsRes.endpoints, order));
     setProviders(providersRes.providers);
     await refreshCatalog();
   }, [refreshCatalog]);
 
   useLayoutEffect(() => {
-    const receive = (record: CustomEndpointInfo) => {
-      importsDuringLoad.current?.set(record.key, record);
-      setCustomEndpoints((items) => [...items.filter((item) => item.key !== record.key), record]);
+    const receive = (record: CustomEndpointInfo, order: number) => {
+      setCustomEndpoints((items) => mergeEndpoints(items, record, order));
     };
     activeList = { receive, reload };
     return () => { if (activeList?.receive === receive) activeList = undefined; };
@@ -200,16 +222,19 @@ export function EndpointsSection() {
     if (attempt === importSeq.current) setImporting(null);
 
     const refresh = async () => {
+      const order = ++readSequence;
       const [list, available] = await Promise.all([
         API.listCustomEndpoints().catch(() => null),
         useEndpointCatalogStore.getState().refreshAfterWrite(saved.key),
       ]);
       const record = list?.endpoints.find((item) => item.key === saved.key);
-      // 覆盖保留原键，旧定义也会命中，必须与回执核对。
-      if (!sameSession() || !record || JSON.stringify(record.definition) !== JSON.stringify(saved.definition)) return false;
-      activeList?.receive(record);
+      if (!sameSession() || !record) return false;
+      // 迟到的回执或重试可能已读到下一次保存。只有无法区分先后时才核对整份定义。
+      const change = compareWrites(record, saved);
+      if (change < 0 || (change === 0 && JSON.stringify(record.definition) !== JSON.stringify(saved.definition))) return false;
+      activeList?.receive(record, order);
       return available && useEndpointCatalogStore.getState().endpoints.some((item) =>
-        item.key === saved.key && item.display_name === saved.display_name && item.media_type === saved.media_type,
+        item.key === record.key && item.display_name === record.display_name && item.media_type === record.media_type,
       );
     };
     const available = await refresh();
@@ -273,6 +298,7 @@ export function EndpointsSection() {
     ];
   }, [sectionCatalog, usagesByEndpoint, comfyuiDraft, selectedKey, hrefOf, t]);
 
+  const selectedRecord = selectedKey ? customEndpoints.get(selectedKey)?.record ?? null : null;
   const selection = useMemo((): EndpointSelection | null => {
     if (comfyuiDraft && (comfyuiDraft.record?.key ?? COMFYUI_DRAFT_KEY) === selectedKey) {
       return { mode: "comfyui-draft", draft: comfyuiDraft };
@@ -280,7 +306,7 @@ export function EndpointsSection() {
     if (selectedKey === NEW_KEY) {
       return { mode: "new", definition: newEndpointDefinition("") };
     }
-    const record = customEndpoints.find((e) => e.key === selectedKey);
+    const record = selectedRecord;
     if (record) {
       return isDeclarativeDefinition(record.definition)
         ? { mode: "custom", record, definition: record.definition }
@@ -291,7 +317,7 @@ export function EndpointsSection() {
     return descriptor.kind === "python"
       ? { mode: "python", descriptor }
       : { mode: "builtin", descriptor };
-  }, [selectedKey, customEndpoints, sectionCatalog, comfyuiDraft]);
+  }, [selectedKey, selectedRecord, sectionCatalog, comfyuiDraft]);
 
   const firstKey = railGroups.find((group) => group.items.length > 0)?.items[0]?.id ?? null;
   const needsFallback = selectedKey === null || (selectedKey === COMFYUI_DRAFT_KEY && selection === null);
@@ -425,7 +451,7 @@ export function EndpointsSection() {
           }
           marketUpdatePending={marketUpdatePending}
           onReimportComfyui={(definition) => setImporting({
-            record: customEndpoints.find((item) => item.key === selectedKey) ?? null,
+            record: selectedRecord,
             definition,
           })}
           onDiscardComfyui={handleDiscardComfyui}

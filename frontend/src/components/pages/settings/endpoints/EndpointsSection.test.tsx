@@ -14,8 +14,15 @@ import {
   validation,
 } from "./endpoints-section-test-utils";
 
-
-
+async function importDuplicate(definition: typeof MINE.definition, action: "覆盖" | "导入为副本") {
+  vi.mocked(API.validateCustomEndpoint).mockResolvedValue(validation({
+    duplicates: [{ id: 7, key: "ce-7", display_name: MINE.display_name, version: "1.0.0", relation: "same" }],
+  }));
+  await userEvent.click(await screen.findByRole("button", { name: "导入定义" }));
+  fireEvent.change(screen.getByLabelText("粘贴端点定义或 workflow"), { target: { value: JSON.stringify(definition) } });
+  await userEvent.click(screen.getByRole("button", { name: "识别" }));
+  await userEvent.click(await screen.findByRole("button", { name: action }));
+}
 
 describe("EndpointsSection", () => {
   beforeEach(stubEndpointsSection);
@@ -24,14 +31,8 @@ describe("EndpointsSection", () => {
     const write = createDeferred<typeof MINE>();
     vi.spyOn(API, "createCustomEndpoint").mockReturnValue(write.promise);
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [descriptor({}), descriptor({ key: "ce-8" })] });
-    vi.mocked(API.validateCustomEndpoint).mockResolvedValue(validation({
-      duplicates: [{ id: 7, key: "ce-7", display_name: MINE.display_name, version: "1.0.0", relation: "same" }],
-    }));
     const { location } = renderSection("section=endpoints&endpoint=new&from=4");
-    await userEvent.click(await screen.findByRole("button", { name: "导入定义" }));
-    fireEvent.change(screen.getByLabelText("粘贴端点定义或 workflow"), { target: { value: JSON.stringify(MINE.definition) } });
-    await userEvent.click(screen.getByRole("button", { name: "识别" }));
-    await userEvent.click(await screen.findByRole("button", { name: "导入为副本" }));
+    await importDuplicate(MINE.definition, "导入为副本");
     act(() => location.navigate("/app/studio"));
     const target = "/app/settings?section=endpoints&endpoint=new&from=4";
     act(() => location.navigate(target));
@@ -47,6 +48,26 @@ describe("EndpointsSection", () => {
     act(() => note.action?.onClick());
     expect(location.history.at(-1)).toBe("/app/settings?section=endpoints&endpoint=ce-8&from=4");
     expect(await screen.findByDisplayValue("Example Video API")).toBeVisible();
+  });
+
+  it("keeps the later overwrite when a previous import reads back late with the same version", async () => {
+    const first = createDeferred<{ endpoints: typeof MINE[] }>();
+    const updated = { ...MINE, definition: makeDefinition({
+      meta: { ...MINE.definition.meta, hints: { base_url: "https://latest.example" } },
+    }) };
+    vi.spyOn(API, "updateCustomEndpoint").mockResolvedValueOnce(MINE).mockResolvedValueOnce(updated);
+    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [descriptor({})] });
+    renderSection("section=endpoints&endpoint=new");
+    await screen.findByRole("button", { name: "导入定义" });
+    vi.mocked(API.listCustomEndpoints).mockReturnValueOnce(first.promise).mockResolvedValue({ endpoints: [updated] });
+
+    await importDuplicate(MINE.definition, "覆盖");
+    await importDuplicate(updated.definition, "覆盖");
+    await screen.findByRole("heading", { name: MINE.display_name });
+    const address = () => screen.getByRole("textbox", { name: /默认接口地址/ });
+    expect(address()).toHaveValue("https://latest.example");
+    await act(async () => first.resolve({ endpoints: [MINE] }));
+    expect(address()).toHaveValue("https://latest.example");
   });
 
   it.each(["{", '{"meta": {}}'])("keeps invalid JSON edits in the leave guard and discards the raw text: %s", async (text) => {
