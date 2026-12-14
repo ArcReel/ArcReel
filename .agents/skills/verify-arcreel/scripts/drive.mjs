@@ -182,6 +182,7 @@ function onboardingSeen(page) {
 }
 
 const createButton = (page) => page.getByRole("button", { name: "新建项目" });
+const episodeShot = (page) => page.locator("article").getByText(EPISODE.body, { exact: true }).first();
 const projectCards = (page) => page.getByRole("list", { name: "项目" }).getByRole("listitem");
 const projectsOnDisk = () => {
   const dir = join(dataDir, "data", "projects");
@@ -258,7 +259,7 @@ async function seed() {
   await page.getByRole("spinbutton").first().fill("3");
   await page.getByRole("textbox", { name: "分镜图提示词" }).fill("雨后的街道，一盏路灯");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  const shotText = page.locator("article").getByText(EPISODE.body, { exact: true }).first();
+  const shotText = episodeShot(page);
   await shotText.waitFor();
   await step("shot-saved");
   await page.reload();
@@ -348,6 +349,7 @@ function screens(project) {
         if (name === "script") await page.locator(`a[href="/app/studio/${project}"]`).click();
         else await page.getByRole("button", { name: stage, exact: true }).click();
         await expect(page.locator(`[data-stage="${name}"]`)).toHaveAttribute("aria-current", "page");
+        if (name === "script") await episodeShot(page).waitFor();
         if (name === "shots") {
           await page.getByRole("button", { name: "E1S01", exact: true }).click();
           const inspector = page.getByTestId("studio-inspector");
