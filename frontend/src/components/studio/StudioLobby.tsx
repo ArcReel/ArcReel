@@ -7,12 +7,11 @@ import { settingsSectionPath } from "@/app-routes";
 import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
 import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
 import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
-import { subscribeProjectRestored } from "@/components/pages/settings/project-restored";
+import { invalidateProjectList, subscribeProjectList } from "@/components/pages/lobby/list-refresh";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useStudioGlassScope } from "@/studio-glass";
-import { useAppStore } from "@/stores/app-store";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
@@ -23,10 +22,8 @@ import { studioProjectPath } from "./studio-location";
 
 type ListState = { projects: ProjectSummary[] } | { error: string } | null;
 
-/** 项目列表：首次加载显示加载态，之后的刷新（导入、改名、删除）静默替换，失败时保留原列表。 */
+/** 项目列表：首次加载显示加载态，之后的刷新（导入、改名、删除）静默替换，读取失败时隐藏可能失效的卡片。 */
 function useStudioProjects() {
-  // 创建请求可能来自已卸载的大厅，由当前大厅回读最新列表。
-  const projectListRevision = useAppStore((s) => s.projectListRevision);
   const [state, setState] = useState<ListState>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -43,21 +40,25 @@ function useStudioProjects() {
       return "success";
     } catch (error) {
       if (controller.signal.aborted || isAbortError(error)) return "cancelled";
-      setState((previous) => (previous && "projects" in previous ? previous : { error: errMsg(error) }));
+      setState({ error: errMsg(error) });
       return "failed";
     }
   }, []);
 
   useEffect(() => {
-    void load();
-    return () => controllerRef.current?.abort();
-  }, [load, projectListRevision]);
-
-  const retry = useCallback(() => {
-    setState(null);
-    void load();
+    const unsubscribe = subscribeProjectList(load);
+    void invalidateProjectList();
+    return () => {
+      unsubscribe();
+      controllerRef.current?.abort();
+    };
   }, [load]);
-  return { state, refreshEpoch, reload: useCallback(() => void load(), [load]), reloadSettled: load, retry };
+
+  function retry() {
+    setState(null);
+    void invalidateProjectList();
+  }
+  return { state, refreshEpoch, reloadSettled: load, retry };
 }
 
 /**
@@ -67,13 +68,11 @@ function useStudioProjects() {
 export function StudioLobby() {
   useStudioGlassScope();
   const { t } = useTranslation("dashboard");
-  const { state, refreshEpoch, reload, reloadSettled, retry } = useStudioProjects();
-  useEffect(() => subscribeProjectRestored(reload), [reload]);
+  const { state, refreshEpoch, reloadSettled, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
-  const cardActions = useProjectCardActions({ reload, reloadSettled });
+  const cardActions = useProjectCardActions(reloadSettled);
   const projectImport = useProjectImport({
-    onImported: reload,
     onPicked: () => setCreating(false),
     projectPath: studioProjectPath,
   });

@@ -36,7 +36,7 @@ interface ProjectDialogProps {
   onFinish: (name: string) => void;
   project: ProjectSummary | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: () => Promise<void>;
 }
 
 function useShownProject(project: ProjectSummary | null, onOpen: (project: ProjectSummary) => void) {
@@ -72,7 +72,7 @@ export function RenameProjectDialog({ project, operation, onStart, onFinish, onC
     try {
       if (trimmed !== project.title) {
         await API.updateProject(project.name, { title: trimmed });
-        onDone();
+        await onDone();
       }
       onClose();
     } catch (err) {
@@ -131,7 +131,7 @@ export function DeleteProjectDialog({ project, operation, onStart, onFinish, onC
     setError(null);
     try {
       await API.deleteProject(project.name);
-      onDone();
+      await onDone();
       onClose();
     } catch (err) {
       setError(errMsg(err));

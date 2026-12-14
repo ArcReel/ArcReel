@@ -5,6 +5,7 @@ import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from
 import { cn } from "cn";
 import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
+import { invalidateProjectList } from "@/components/pages/lobby/list-refresh";
 import { WizardStepBasics, type WizardBasicsValue } from "@/components/pages/create-project/WizardStepBasics";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_TEMPLATE_ID } from "@/data/style-templates";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { ProjectData } from "@/types";
@@ -81,6 +83,7 @@ export function NewProjectDialog({
   const hintId = useId();
   const sourceId = useId();
   const ideaId = useId();
+  const sessionVersion = useAuthStore((s) => s.sessionVersion);
   const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
   const agentKnown = useConfigStatusStore((s) => s.initialized);
 
@@ -179,7 +182,7 @@ export function NewProjectDialog({
       if (project.whole_source_files?.length) return { target: studioProjectPath(name), existingSource: true };
       const file = sourceFile ?? new File([sourceText], "source.txt", { type: "text/plain" });
       const result = await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
-      if (result.overview_error) {
+      if (result.overview_error && sessionVersion === useAuthStore.getState().sessionVersion) {
         useAppStore.getState().pushToast(t("studio_new_story_skipped", { message: result.overview_error }), "warning");
       }
       // 整本原文落在项目根的原文视图，从这里续切分集。
@@ -187,7 +190,7 @@ export function NewProjectDialog({
     }
     // 广告项目自带一集。其余起点由服务端在项目锁内复用或新建首集。
     const episode = project.episodes[0]?.episode ?? (await API.createEpisode(name, { if_empty: true })).episode;
-    if (start === "idea") prefillIdea(name, episode);
+    if (start === "idea" && sessionVersion === useAuthStore.getState().sessionVersion) prefillIdea(name, episode);
     return { target: buildStudioPath(episodeLocation(name, episode, start === "idea" ? NEW_SESSION : null)) };
   }
 
@@ -202,13 +205,15 @@ export function NewProjectDialog({
     let project: Created | null = null;
     try {
       project = await ensureProject();
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       const { target, existingSource } = await finish(project);
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       if (!visible.current) {
         // 工作台还在加载时后退会恢复原大厅，不能留下仍在提交的弹窗。
         onClose();
         const message = existingSource ? t("studio_new_existing_source") : t("studio_new_created", { title: basics.title });
-        useAppStore.getState().pushToast(message, existingSource ? "warning" : "success", {
-          action: openProjectAction(target),
+        useAppStore.getState().pushNotification(message, existingSource ? "warning" : "success", {
+          scope: "global", action: openProjectAction(target),
         });
         return;
       }
@@ -221,6 +226,7 @@ export function NewProjectDialog({
       onClose();
       navigate(target);
     } catch (error) {
+      if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       // 重试时读不到原文清单，不能据此判定上次上传失败。
       const knownProject = project ?? created;
       const checkingSource = created !== null && project === null;
@@ -239,14 +245,14 @@ export function NewProjectDialog({
       }
       setFailure(detail);
       if (!visible.current) {
-        useAppStore.getState().pushToast(detail, rejected ? "error" : "warning", {
-          action: knownProject ? openProjectAction(studioProjectPath(knownProject.name)) : undefined,
+        useAppStore.getState().pushNotification(detail, rejected ? "error" : "warning", {
+          scope: "global", action: knownProject ? openProjectAction(studioProjectPath(knownProject.name)) : undefined,
         });
       }
       setBusy(false);
     } finally {
       // 首集或原文请求结束后再读列表。即使建项回执丢失，也能在大厅核对。
-      useAppStore.getState().invalidateProjectList();
+      if (sessionVersion === useAuthStore.getState().sessionVersion) void invalidateProjectList();
     }
   }
 

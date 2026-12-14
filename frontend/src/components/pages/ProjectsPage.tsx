@@ -17,30 +17,34 @@ import { ProjectCard } from "./lobby/ProjectCard";
 import { DeletedProjectsDialog } from "./lobby/DeletedProjectsDialog";
 import { LOBBY_FILTERS, asProjectStatus, matchesFilter, projectState, type LobbyFilter } from "./lobby/lobby-projects";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
-import { subscribeProjectRestored } from "./settings/project-restored";
+import { invalidateProjectList, subscribeProjectList } from "./lobby/list-refresh";
 import { useProjectImport } from "./lobby/useProjectImport";
 
 function useLobbyProjects() {
   const { t } = useTranslation("dashboard");
   const { projects, projectsLoading, setProjects, setProjectsLoading } = useProjectsStore();
+  const [error, setError] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(
-    async (quiet: boolean): Promise<RefreshProjectResult> => {
+    async (mode: "initial" | "refresh" | "repair"): Promise<RefreshProjectResult> => {
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
-      if (!quiet) setProjectsLoading(true);
+      if (mode === "initial") setProjectsLoading(true);
       try {
         const res = await API.listProjects({ signal: controller.signal });
         if (controller.signal.aborted) return "cancelled";
+        setError(null);
         setProjects(res.projects);
         setRefreshEpoch((value) => value + 1);
         return "success";
       } catch (err) {
         if (controller.signal.aborted) return "cancelled";
-        useAppStore.getState().pushToast(t("lobby_load_failed", { message: errMsg(err) }), "error");
+        const message = t("lobby_load_failed", { message: errMsg(err) });
+        if (mode !== "repair") setError(message);
+        if (mode !== "refresh") useAppStore.getState().pushToast(message, "error");
         return "failed";
       } finally {
         if (!controller.signal.aborted) setProjectsLoading(false);
@@ -50,28 +54,29 @@ function useLobbyProjects() {
   );
 
   useEffect(() => {
+    const unsubscribe = subscribeProjectList(() => load("refresh"));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 首次加载同步显示加载态，刷新序号仅在列表请求成功后递增
-    void load(false);
-    return () => controllerRef.current?.abort();
+    void load("initial");
+    return () => {
+      unsubscribe();
+      controllerRef.current?.abort();
+    };
   }, [load]);
 
-  const reload = useCallback(() => void load(true), [load]);
-  useEffect(() => subscribeProjectRestored(reload), [reload]);
-  const reloadSettled = useCallback(() => load(true), [load]);
-  return { projects, loading: projectsLoading, reload, reloadSettled, refreshEpoch };
+  return { projects, loading: projectsLoading, error, refreshEpoch, reloadSettled: () => load("repair") };
 }
 
 export function ProjectsPage() {
   const { t } = useTranslation("dashboard");
-  const { projects, loading, reload, reloadSettled, refreshEpoch } = useLobbyProjects();
+  const { projects, loading, error, reloadSettled, refreshEpoch } = useLobbyProjects();
   const showCreateModal = useProjectsStore((s) => s.showCreateModal);
   const setShowCreateModal = useProjectsStore((s) => s.setShowCreateModal);
   const tourActive = useOnboardingStore((s) => s.active);
   const [filter, setFilter] = useState<LobbyFilter>("all");
   const [query, setQuery] = useState("");
   const [showDeleted, setShowDeleted] = useState(false);
-  const projectImport = useProjectImport({ onImported: reload });
-  const cardActions = useProjectCardActions({ reload, reloadSettled });
+  const projectImport = useProjectImport();
+  const cardActions = useProjectCardActions(reloadSettled);
 
   const counts = useMemo(() => {
     const out: Record<LobbyFilter, number> = { all: 0, in_progress: 0, not_started: 0, completed: 0, repair: 0 };
@@ -184,7 +189,13 @@ export function ProjectsPage() {
     >
       <h1 className="pb-4 text-xl font-medium">{t("lobby_heading")}</h1>
       {tourActive && <OnboardingDemoCard />}
-      {content}
+      {error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <Button variant="outline" size="sm" onClick={() => void invalidateProjectList()}>{t("common:retry")}</Button>
+        </div>
+      )}
+      {!error && content}
 
       {projectImport.element}
       {cardActions.element}
