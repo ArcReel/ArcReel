@@ -52,6 +52,8 @@ ArcReel downloads managed releases from official sources, verifies SHA-256 and i
 
 The Docker runtime image includes Node.js. The desktop app supplies it on desktop. Source deployments look for system Node.js on the service and login shell `PATH`. The official standalone Pi release runs directly. For a manual npm installation, use `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`.
 
+When you use a provider API key, ArcReel chooses the key reference format based on the Pi version. If you use a wrapper script, make sure it forwards `--version` and prints the Pi version number. If ArcReel cannot identify the version, use the Pi executable directly or switch to the managed version.
+
 ArcReel checks explicit paths first, then managed installations, then the login shell `PATH`. Clear any explicit path to use the managed version. ArcReel checks explicit paths with `realpath` and rejects paths inside projects or anywhere in the ArcReel data directory outside managed storage.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}

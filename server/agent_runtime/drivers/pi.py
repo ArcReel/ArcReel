@@ -15,7 +15,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from lib.agent.cli_lifecycle import CliLease, CliPathInvalidError, CliPathUnsafeError, resolve_cli_executable
+from lib.agent.cli_lifecycle import (
+    CliLease,
+    CliPathInvalidError,
+    CliPathUnsafeError,
+    get_engine_cli_spec,
+    resolve_cli_executable,
+)
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
@@ -33,6 +39,7 @@ from server.agent_runtime.driver import (
     EngineAuthProbe,
     EngineCapabilities,
     EngineCLINotFoundError,
+    EngineCLIVersionUnknownError,
     EngineConnectionError,
     EngineError,
     EngineInputNotSentError,
@@ -117,7 +124,7 @@ def _require_pi_cli_path(
         raise EngineConnectionError(str(exc)) from exc
     if not path:
         raise EngineCLINotFoundError(
-            "Pi CLI not found. Install Pi manually via `npm install -g @mariozechner/pi-coding-agent`, "
+            f"Pi CLI not found. Install Pi via `{get_engine_cli_spec('pi').manual_install_hint}`, "
             "or specify the CLI path in settings."
         )
     return path
@@ -157,19 +164,16 @@ def build_pi_models_config(
     protocol: str | None,
     base_url: str,
     model_ids: list[str],
-    cli_version: str | None = None,
+    explicit_key_ref: bool,
 ) -> dict[str, Any]:
     """Build Pi ``models.json`` referencing ``ARCREEL_PI_API_KEY`` by env var name (zero plaintext key)."""
-    # Pi 0.77 introduced explicit interpolation. Unversioned local wrappers retain the legacy syntax.
-    match = re.search(r"\b(?:v)?([0-9]+)[.]([0-9]+)[.][0-9]+", cli_version or "")
-    explicit = match and (int(match[1]), int(match[2])) >= (0, 77)
     api_type = pi_api_type_for_protocol(protocol)
     normalized_url = _normalize_pi_base_url(base_url, protocol)
     unique_models = list(dict.fromkeys(m.strip() for m in model_ids if m and m.strip())) or ["default"]
     provider_cfg: dict[str, Any] = {
         "baseUrl": normalized_url,
         "api": api_type,
-        "apiKey": f"${_PI_API_KEY_ENV_VAR}" if explicit else _PI_API_KEY_ENV_VAR,
+        "apiKey": f"${_PI_API_KEY_ENV_VAR}" if explicit_key_ref else _PI_API_KEY_ENV_VAR,
         "models": [
             {
                 "id": model_id,
@@ -358,7 +362,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
-        self._cli_version: str | None = None
+        self._explicit_key_ref = False
         self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
         self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -434,7 +438,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             model_ids = [m for m in (self._current_model,) if m and m.strip()]
             models_cfg = build_pi_models_config(
                 protocol=api_binding.wire_protocol,
-                cli_version=self._cli_version,
+                explicit_key_ref=self._explicit_key_ref,
                 base_url=api_binding.base_url,
                 model_ids=model_ids,
             )
@@ -559,10 +563,18 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
             cli_path = await run_sync_transaction(acquire_cli)
 
-        if self._spec.api_binding is not None:
-            self._cli_version = self._cli_lease.version if self._cli_lease else None
-            if not self._cli_version:
-                self._cli_version = await _probe_version(cli_path, await asyncio.to_thread(build_agent_cli_env))
+        if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
+            version = self._cli_lease.version if self._cli_lease else None
+            if not version:
+                version = await _probe_version(cli_path, await asyncio.to_thread(build_agent_cli_env))
+            match = re.search(r"\bv?([0-9]+)[.]([0-9]+)[.][0-9]+\b", version or "")
+            if not match:
+                raise EngineCLIVersionUnknownError(
+                    "Cannot determine the Pi version. Configure a CLI that reports its version with --version "
+                    "or use the managed Pi installation."
+                )
+            # Pi 0.77 introduced explicit environment variable references.
+            self._explicit_key_ref = (int(match[1]), int(match[2])) >= (0, 77)
         cli_args, env = await run_sync_transaction(self._prepare_runtime_files_and_env)
         cmd = [cli_path, *cli_args]
 
@@ -984,7 +996,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if api_binding is not None and self._agent_dir:
             models_cfg = build_pi_models_config(
                 protocol=api_binding.wire_protocol,
-                cli_version=self._cli_version,
+                explicit_key_ref=self._explicit_key_ref,
                 base_url=api_binding.base_url,
                 model_ids=[cleaned],
             )
@@ -1051,7 +1063,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
 
 class PiDriver:
-    """``AgentEngineDriver`` implementation backed by ``@mariozechner/pi-coding-agent`` CLI."""
+    """``AgentEngineDriver`` implementation backed by the Pi CLI."""
 
     def __init__(
         self,
