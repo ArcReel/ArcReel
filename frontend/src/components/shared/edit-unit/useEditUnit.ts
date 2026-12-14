@@ -10,12 +10,22 @@ export type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 const SAVED_DISPLAY_MS = 2000;
 
+export type MergeEdits<T> = (input: {
+  base: T;
+  submitted: T;
+  current: T;
+  saved: T;
+  value: T;
+}) => { saved: T; value: T };
+
 export interface EditUnitOptions<T> {
   source: T;
   save: (value: T, savedValue: T) => Promise<T | void>;
   isEqual?: (a: T, b: T) => boolean;
   /** 按原值校验的写入要保留实际编辑起点。放弃草稿时才采用最新内容。 */
   preserveDraftBase?: boolean;
+  /** 保存期间又有输入时，将它合入成功或部分成功的结果，并保留冲突校验需要的原值。 */
+  mergeEdits?: MergeEdits<T>;
   leaveTitle?: string;
   allowNavigation?: (to: string) => boolean;
 }
@@ -44,7 +54,8 @@ interface UnitState<T> {
   seenSource: T;
   status: SaveStatus;
   error: string | null;
-  externallyUpdated: boolean;
+  /** 放弃草稿时采用的最新内容，可能先由保存回执带回，早于 source 刷新。 */
+  external: { value: T } | null;
 }
 
 export class PartialSaveError<T> extends Error {
@@ -68,6 +79,7 @@ export function useEditUnit<T>({
   save: submit,
   isEqual = jsonEqual,
   preserveDraftBase = false,
+  mergeEdits,
   leaveTitle,
   allowNavigation,
 }: EditUnitOptions<T>): EditUnit<T> {
@@ -77,25 +89,27 @@ export function useEditUnit<T>({
     seenSource: source,
     status: "idle",
     error: null,
-    externallyUpdated: false,
+    external: null,
   }));
 
   let current = state;
   // 保存期间回改到原值也是一次输入，不能被先到的已提交快照覆盖。
-  const revertedDraft = preserveDraftBase && state.externallyUpdated && isEqual(state.value, state.saved);
-  if (state.status !== "saving" && (revertedDraft || !isEqual(source, state.seenSource))) {
+  if (state.status !== "saving" && !isEqual(source, state.seenSource)) {
     if (isEqual(source, state.saved)) {
-      current = { ...state, seenSource: source, externallyUpdated: false };
+      current = { ...state, seenSource: source, external: null };
     } else if (isEqual(state.value, state.saved) || (preserveDraftBase && isEqual(state.value, source))) {
-      current = { ...state, seenSource: source, saved: source, value: source, externallyUpdated: false };
+      current = { ...state, seenSource: source, saved: source, value: source, external: null };
     } else {
       current = {
         ...state,
         seenSource: source,
         saved: preserveDraftBase ? state.saved : source,
-        externallyUpdated: !isEqual(state.value, source),
+        external: isEqual(state.value, source) ? null : { value: source },
       };
     }
+    setState(current);
+  } else if (state.status !== "saving" && preserveDraftBase && state.external && isEqual(state.value, state.saved)) {
+    current = { ...state, saved: state.external.value, value: state.external.value, external: null };
     setState(current);
   }
 
@@ -122,44 +136,45 @@ export function useEditUnit<T>({
 
   const discard = useCallback(() => {
     setState((prev) => {
-      const saved = prev.externallyUpdated ? prev.seenSource : prev.saved;
-      return { ...prev, saved, value: saved, status: "idle", error: null, externallyUpdated: false };
+      const saved = prev.external ? prev.external.value : prev.saved;
+      return { ...prev, saved, value: saved, status: "idle", error: null, external: null };
     });
   }, []);
 
   const save = useCallback(async () => {
     if (!dirty) return true;
     const submitted = value;
+    const settle = (next: T, draft: T, message: string | null) => {
+      setState((prev) => {
+        const result = { saved: next, value: draft };
+        const merged = isEqual(prev.value, submitted)
+          ? result
+          : mergeEdits?.({ base: saved, submitted, current: prev.value, ...result }) ?? { saved: next, value: prev.value };
+        return {
+          ...prev,
+          ...merged,
+          status: message === null ? "saved" : "error",
+          error: message,
+          external: isEqual(merged.saved, next) ? null : { value: next },
+        };
+      });
+    };
     setState((prev) => ({ ...prev, status: "saving", error: null }));
     try {
       const result = await submit(submitted, saved);
       const next = result === undefined ? submitted : (result as T);
-      setState((prev) => ({
-        ...prev,
-        saved: next,
-        value: isEqual(prev.value, submitted) ? next : prev.value,
-        status: "saved",
-        error: null,
-        externallyUpdated: false,
-      }));
+      settle(next, next, null);
       return true;
     } catch (err) {
       if (err instanceof PartialSaveError) {
         const { saved: partial, value: unsaved } = err as PartialSaveError<T>;
-        setState((prev) => ({
-          ...prev,
-          saved: partial,
-          value: unsaved !== undefined && isEqual(prev.value, submitted) ? unsaved : prev.value,
-          status: "error",
-          error: errMsg(err),
-          externallyUpdated: false,
-        }));
+        settle(partial, unsaved === undefined ? submitted : unsaved, errMsg(err));
         return false;
       }
       setState((prev) => ({ ...prev, status: "error", error: errMsg(err) }));
       return false;
     }
-  }, [dirty, value, saved, submit, isEqual]);
+  }, [dirty, value, saved, submit, isEqual, mergeEdits]);
 
   const saveAndGenerate = useCallback(
     async (generate: () => unknown, options?: SaveAndGenerateOptions) => {
@@ -181,7 +196,7 @@ export function useEditUnit<T>({
     dirty,
     status,
     error,
-    externallyUpdated: (current.externallyUpdated || Boolean(retention?.message)) && dirty,
+    externallyUpdated: Boolean(current.external || retention?.message) && dirty,
     externalChangeMessage: retention?.message,
     save,
     discard,
