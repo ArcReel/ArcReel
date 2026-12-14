@@ -1610,6 +1610,8 @@ export default {
   provider_included: "Запросы в рамках подписки учитываются в статистике использования, но не в расходах.",
   provider_import_workflow: "Импортировать процесс",
   provider_choose_workflow: "Выбрать готовый процесс",
+  provider_workflow_load_failed: "Процесс «{{name}}» ({{key}}) сохранён, но список процессов не загрузился. Повторите попытку.",
+  provider_workflow_loaded: "Список процессов обновлён. Можно открыть «{{name}}» ({{key}}).",
   provider_workflow_refresh_failed: "Процесс сохранён, но загрузить список процессов не удалось. Повторите попытку, чтобы продолжить добавление модели.",
   provider_workflow_hint: "Выберите JSON в формате API из ComfyUI. Перед сохранением проверьте привязки узлов.",
   'provider_list': 'Список провайдеров',
