@@ -8,7 +8,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/.28),0_1px_2px_var(--sg-brand-glow),0_6px_16px_-6px_var(--sg-brand-glow)] hover:brightness-106",
+          "bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/.22),inset_0_-1px_0_rgb(0_0_0/.14),var(--sg-btn-shadow)] hover:brightness-106",
         outline:
           "border-border bg-(image:--sg-btn-glass) text-foreground backdrop-blur-md shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] hover:bg-(image:--sg-btn-glass-hover) aria-expanded:bg-(image:--sg-btn-glass-hover)",
         secondary:
