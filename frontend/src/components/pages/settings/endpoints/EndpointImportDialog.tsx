@@ -32,6 +32,7 @@ const MEDIA_TYPES: readonly ComfyuiMediaType[] = ["video", "image"];
 
 export function EndpointImportDialog({
   open,
+  workflowOnly,
   fileName,
   definition,
   validation,
@@ -47,6 +48,7 @@ export function EndpointImportDialog({
   onCancel,
 }: {
   open: boolean;
+  workflowOnly?: boolean;
   fileName: string;
   definition: AnyEndpointDefinition | null;
   validation: EndpointValidateResponse | null;
@@ -84,7 +86,8 @@ export function EndpointImportDialog({
   const errors = (result?.errors ?? []).filter(
     (issue) => !(isRawWorkflow && issue.code === "comfyui_binding_required"),
   );
-  const hasErrors = errors.length > 0;
+  const wrongKind = workflowOnly && result && !toBindings && errors.length === 0;
+  const hasErrors = errors.length > 0 || !!wrongKind;
 
   const subtitle = [
     fileName || (result || pending ? t("ce_import_pasted") : ""),
@@ -103,13 +106,13 @@ export function EndpointImportDialog({
     >
       <DialogContent size="lg" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>{t("ce_import_title")}</DialogTitle>
+          <DialogTitle>{t(workflowOnly ? "provider_import_workflow" : "ce_import_title")}</DialogTitle>
           {subtitle && <DialogDescription>{subtitle}</DialogDescription>}
         </DialogHeader>
         <DialogBody>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <p className="text-sm text-muted-foreground">{t("ce_import_source_desc")}</p>
+              <p className="text-sm text-muted-foreground">{t(workflowOnly ? "provider_workflow_hint" : "ce_import_source_desc")}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="outline"
@@ -149,6 +152,7 @@ export function EndpointImportDialog({
                 placeholder={t("ce_import_paste_placeholder")}
                 spellCheck={false}
                 translate="no"
+                readOnly={busy && !pending}
                 value={source.text}
                 onChange={(event) => {
                   sourceSeq.current += 1;
@@ -256,7 +260,8 @@ export function EndpointImportDialog({
               </div>
             )}
 
-            {result && !toBindings && (
+            {wrongKind && <p role="alert" className="text-sm text-warn">{t("provider_workflow_hint")}</p>}
+            {result && !toBindings && !workflowOnly && (
               <EndpointDuplicateChoices
                 duplicates={result.duplicates}
                 disabled={busy || hasErrors}

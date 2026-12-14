@@ -150,8 +150,7 @@ describe("CustomProviderForm", () => {
   });
 
   it("saves an existing provider without its models, so toggles made in the model list are kept", async () => {
-    vi.spyOn(API, "fullUpdateCustomProvider").mockResolvedValue(undefined as never);
-    vi.spyOn(API, "getCustomProvider").mockRejectedValue(new Error("refetch skipped"));
+    vi.spyOn(API, "fullUpdateCustomProvider").mockResolvedValue(provider([model(1, "gpt-4o")]));
     renderForm({ existing: provider([model(1, "gpt-4o")]) });
     await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
 

@@ -339,8 +339,8 @@ export function ComfyuiBindingTable({
 
           return (
             <div key={key} className="py-2.5">
-              <div className="grid grid-cols-[minmax(9rem,12rem)_6rem_minmax(0,1fr)_auto] items-center gap-x-3">
-                <span className="inline-flex items-baseline gap-1.5 text-sm">
+              <div className="grid grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto] items-center gap-x-3">
+                <span className="inline-flex flex-wrap items-baseline gap-x-1.5 text-sm">
                   <span className="font-mono text-xs text-primary" translate="no">
                     {key}
                   </span>
@@ -354,14 +354,14 @@ export function ComfyuiBindingTable({
 
                 <span
                   className={cn(
-                    "inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
+                    "inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-center text-xs font-medium",
                     STATUS_CLS[status],
                   )}
                 >
                   {t(`ce_cf_status_${status}`)}
                 </span>
 
-                <span className="flex min-w-0 items-center gap-1.5 truncate text-xs">
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs wrap-anywhere">
                   {targets && targets.length > 0 ? (
                     <>
                       {isListBindingKey(key) && targets.length > 1 ? (
@@ -403,7 +403,7 @@ export function ComfyuiBindingTable({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-[minmax(9rem,12rem)_6rem_minmax(0,1fr)_auto] gap-x-3">
+              <div className="grid grid-cols-[minmax(9rem,12rem)_minmax(6rem,9rem)_minmax(0,1fr)_auto] gap-x-3">
                 {result && result.notes.length > 0 && (
                   <ul className="col-span-3 col-start-2 mt-1 flex flex-col gap-0.5">
                     {result.notes.map((note) => (

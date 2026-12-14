@@ -197,6 +197,7 @@ test("manually added video model keeps its duration range through reload and re-
   await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
   const models = page.getByRole("region", { name: "模型" });
   await models.getByRole("button", { name: "添加模型" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   await page.getByRole("button", { name: "手动填写", exact: true }).click();
   const manual = page.getByRole("dialog", { name: "手动填写模型信息" });
   await manual.getByLabel("模型厂商").fill("live");
@@ -207,12 +208,14 @@ test("manually added video model keeps its duration range through reload and re-
   const confirm = manual.getByRole("button", { name: "确定" });
   await expect(confirm).toBeEnabled();
   await confirm.click();
+  await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   const durations = page.getByRole("textbox", { name: "「可选时长」的值" });
   await expect(durations).toHaveValue("2-45");
   expect(await savedFacts()).toMatchObject({ durations: expected });
 
   await page.reload();
   await models.getByRole("button", { name: new RegExp(name) }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   await expect(durations).toHaveValue("2-45");
   await durations.fill("2-30,31-45");
   await page.getByRole("textbox", { name: "720p的可选时长" }).fill("2-45");
@@ -223,6 +226,7 @@ test("manually added video model keeps its duration range through reload and re-
   });
   await page.reload();
   await models.getByRole("button", { name: new RegExp(name) }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   await expect(durations).toHaveValue("2-45");
   await expect(page.getByRole("textbox", { name: "720p的可选时长" })).toHaveValue("2-45");
 });

@@ -1,10 +1,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
 import { Loader2 } from "lucide-react";
 import { API } from "@/api";
-import { settingsSectionPath } from "@/app-routes";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -103,7 +101,7 @@ function ChannelCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
+    <section className="flex flex-col gap-4 border-t border-border pt-5">
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-medium">{title}</h3>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
@@ -114,15 +112,7 @@ function ChannelCard({
 }
 
 function NoProviders({ message }: { message: string }) {
-  const { t } = useTranslation("dashboard");
-  return (
-    <p className="rounded-md border border-dashed border-border px-3 py-2.5 text-sm text-muted-foreground">
-      {message}{" "}
-      <Link href={settingsSectionPath("providers")} className="text-primary underline underline-offset-4">
-        {t("default_models_configure_providers")}
-      </Link>
-    </p>
-  );
+  return <p className="text-sm text-muted-foreground">{message}</p>;
 }
 
 function FieldHint({ id, children }: { id?: string; children: React.ReactNode }) {

@@ -108,7 +108,6 @@ describe("CustomProviderForm（计费）", () => {
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [CHAT_ENDPOINT, VIDEO_ENDPOINT] });
     vi.spyOn(API, "fullUpdateCustomProvider").mockResolvedValue(provider([]));
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [], discoverable: false });
-    vi.spyOn(API, "getCustomProvider").mockRejectedValue(new Error("refetch not under test"));
     vi.spyOn(API, "setProviderMultiplier").mockImplementation((_, multiplier) =>
       Promise.resolve({ multiplier: multiplier ?? 1, default: 1 }),
     );
