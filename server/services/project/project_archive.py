@@ -238,7 +238,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                                 diagnostics=diagnostics,
                                 extra={
                                     "confirmation_required": True,
-                                    "migration_report": report.model_dump(mode="json"),
+                                    "migration_report": report.public_payload(),
                                     "episodes": self._ledger_titles(staging_dir),
                                 },
                             )

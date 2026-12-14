@@ -8,8 +8,11 @@ from fastapi.testclient import TestClient
 
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_report import (
+    ArtifactBackfillOutcome,
     MigrationAdjustment,
+    MigrationSkippedArtifact,
     build_migration_report,
+    load_migration_report,
     visible_migration_report,
     write_migration_report,
 )
@@ -36,10 +39,15 @@ def test_acknowledging_the_report_hides_it(tmp_path: Path, monkeypatch) -> None:
     pm.create_project("demo")
     pm.create_project_metadata("demo", title="Demo", style="Anime")
     project_dir = pm.get_project_path("demo")
+    media = "videos/scene_1.mp4"
+    reason = str(PermissionError(13, "File in use", str(project_dir / media)))
+    skipped = MigrationSkippedArtifact(
+        kind="episode-video", episode=1, resource_id="1", artifact_path=media, reason=reason, category="unreadable"
+    )
     write_migration_report(
         project_dir,
         build_migration_report(
-            None,
+            ArtifactBackfillOutcome(registered={}, skipped=(skipped,)),
             from_schema_version=14,
             to_schema_version=18,
             adjusted=[MigrationAdjustment(code="placeholder_asset_added", params={"asset_type": "prop", "name": "伞"})],
@@ -51,12 +59,18 @@ def test_acknowledging_the_report_hides_it(tmp_path: Path, monkeypatch) -> None:
         assert "migration_report" not in workspace["project"]
         shown = workspace["migration_report"]
         assert shown["adjusted"][0]["params"]["name"] == "伞"
+        assert shown["skipped"][0]["artifact_path"] == media
+        assert shown["skipped"][0]["category"] == "unreadable"
+        assert str(project_dir) not in shown["skipped"][0]["reason"]
         response = client.post(
             "/projects/demo/migration-report/acknowledge", json={"migrated_at": shown["migrated_at"]}
         )
         assert response.status_code == 200
         assert response.json()["acknowledged"] is True
         assert visible_migration_report(project_dir) is None
+        local = load_migration_report(project_dir)
+        assert local is not None
+        assert local.skipped[0].reason == reason
         refreshed = client.get("/projects/demo/workspace")
         assert refreshed.status_code == 200
         assert "migration_report" not in refreshed.json()

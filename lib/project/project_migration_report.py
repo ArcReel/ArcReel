@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -154,6 +154,17 @@ class MigrationReport(BaseModel):
     """Artifacts that were not carried over: left on disk, not registered."""
     acknowledged_at: str | None = None
     """When the user dismissed the notice or confirmed the import that showed this report."""
+
+    def public_payload(self) -> dict[str, Any]:
+        """保留旧响应的 reason 字段，文件诊断原文（可能含本机路径）只留在本地报告。"""
+        payload = self.model_dump(mode="json")
+        for item in payload["skipped"]:
+            item["reason"] = (
+                "Legacy narration settings are missing"
+                if item["category"] == "legacy_audio_basis"
+                else "File could not be read"
+            )
+        return payload
 
     @property
     def item_count(self) -> int:
