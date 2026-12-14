@@ -185,22 +185,22 @@ export function reconcileStory(
 export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
   base, submitted, current, saved, value,
 }) => {
-  if (value.pendingStory || !sameFields(value, saved, ["story"])) {
-    // 本次故事写入未经确认，不能把提交值当作续写的基线。
-    return { saved, value: { ...current, pendingStory: value.pendingStory } };
-  }
   const draft = { ...value, story: { ...value.story } };
   for (const field of ALL_FIELDS) {
     if (field !== "story" && !sameFields(current, submitted, [field])) {
       Object.assign(draft, { [field]: current[field] });
     }
   }
-  const written = storyEdit(submitted, base)?.changes;
+  // 失败时只有已确认的上一次提交可以推进原值。其余字段仍要接上回读，不能整份换回旧草稿。
+  const confirmed = !value.pendingStory && sameFields(value, saved, ["story"]);
+  const written = confirmed ? storyEdit(submitted, base)?.changes : undefined;
   const story = { ...saved.story };
   for (const field of STORY_FIELDS) {
-    if (current.story[field] === submitted.story[field] || current.story[field] === saved.story[field]) continue;
+    if (current.story[field] === submitted.story[field]) continue;
     draft.story[field] = current.story[field];
-    story[field] = written?.[field] ?? base.story[field];
+    if (current.story[field] === saved.story[field]) continue;
+    if (confirmed) story[field] = written?.[field] ?? base.story[field];
+    else if (submitted.story[field] === base.story[field]) story[field] = base.story[field];
   }
   return { saved: { ...saved, story }, value: draft };
 };
