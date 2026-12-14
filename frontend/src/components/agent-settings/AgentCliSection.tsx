@@ -70,7 +70,7 @@ function CliJobProgress({
 }: {
   job: CliJobStatus;
   onJob: (latest: CliJobStatus) => void;
-  reload: () => Promise<void>;
+  reload: () => Promise<boolean | undefined>;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const jobActive = job.status === "queued" || job.status === "running";
@@ -88,14 +88,13 @@ function CliJobProgress({
         if (signal.aborted) return;
         onJob(latest);
         if (latest.status === "completed" || latest.status === "failed") {
-          if (latest.status === "completed") {
+          if (await reload() && latest.status === "completed") {
             useAppStore.getState().pushToast(
               t("dashboard:agent_cli_job_completed", { name: latest.engine_kind }), "success",
             );
           } else if (latest.error) {
             useAppStore.getState().pushToast(latest.error, "error");
           }
-          await reload();
           return;
         }
       } catch (err) {
@@ -118,7 +117,7 @@ function CliJobProgress({
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground">
           {jobActive
-            ? t("dashboard:agent_cli_job_running", { stage: job.stage })
+            ? t(`dashboard:agent_stage_${job.stage}`, { defaultValue: t("common:loading") })
             : t("dashboard:agent_cli_job_failed")}
         </span>
         <span className="tabular-nums text-muted-foreground">{job.progress_percent}%</span>
@@ -139,12 +138,12 @@ function CliJobProgress({
   );
 }
 
-export function AgentCliSection() {
+export function AgentCliSection({ engineKind }: { engineKind: string }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [engines, setEngines] = useState<CliEngineStatus[]>([]);
   const [loadingToken, setLoadingToken] = useState<number | null>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busyEngines, setBusyEngines] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
   const [pathDraft, setPathDraft] = useState("");
   const [savingPath, setSavingPath] = useState(false);
@@ -164,6 +163,7 @@ export function AgentCliSection() {
       if (controller.signal.aborted) return;
       setEngines(res.engines ?? []);
       setLoadError(null);
+      return true;
     } catch (err) {
       if (controller.signal.aborted) return;
       setLoadError(errMsg(err));
@@ -188,18 +188,14 @@ export function AgentCliSection() {
   }, []);
 
   const runAction = async (engine: string, action: "install" | "update") => {
-    setBusyEngines((previous) => new Set(previous).add(engine));
+    setBusy(true);
     try {
       const job = action === "install" ? await API.installAgentCli(engine) : await API.updateAgentCli(engine);
       applyJob(job);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
-      setBusyEngines((previous) => {
-        const next = new Set(previous);
-        next.delete(engine);
-        return next;
-      });
+      setBusy(false);
     }
   };
 
@@ -228,6 +224,7 @@ export function AgentCliSection() {
   const confirmLeave = useConfirmLeave();
   const closePath = () => setPathTarget(null);
   useLeaveGuard({
+    scope: "engine-path",
     dirty: pathTarget !== null && pathDraft.trim() !== (pathTarget.explicit_path ?? ""),
     saving: savingPath,
     save: handleSavePath,
@@ -241,7 +238,6 @@ export function AgentCliSection() {
           <h3 id="agent-cli-section-title" className="text-base font-medium">
             {t("dashboard:agent_cli_section_title")}
           </h3>
-          <p className="text-sm text-muted-foreground">{t("dashboard:agent_cli_section_desc")}</p>
         </div>
         <Button variant="outline" size="sm" className="shrink-0" onClick={() => void loadStatuses(true)} disabled={loading}>
           <RefreshCw aria-hidden data-icon="inline-start" className={loading ? "animate-spin" : undefined} />
@@ -268,10 +264,10 @@ export function AgentCliSection() {
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {engines.map((engine) => {
+          {engines.filter((engine) => engine.engine_kind === engineKind).map((engine) => {
             const job = engine.active_job;
             const jobActive = job?.status === "queued" || job?.status === "running";
-            const actionBusy = busyEngines.has(engine.engine_kind) || jobActive;
+            const actionBusy = busy || jobActive;
             const canControlledUpdate =
               engine.installed &&
               (engine.update_policy === "managed_verified" || engine.update_policy === "controlled_channel");
@@ -300,7 +296,7 @@ export function AgentCliSection() {
                       {engine.installed && (
                         <Badge variant="outline">{t(`dashboard:${sourceBadgeKey(engine.resolved_source)}`)}</Badge>
                       )}
-                      {engine.installed && engine.install_channel !== "none" && (
+                      {engine.installed && engine.install_channel !== "none" && engine.install_channel !== "managed" && (
                         <Badge variant="outline">{t(`dashboard:${channelBadgeKey(engine.install_channel)}`)}</Badge>
                       )}
                       {engine.active_lease_count > 0 && (
@@ -321,9 +317,8 @@ export function AgentCliSection() {
                         <span className="shrink-0">{t("dashboard:agent_cli_path_label")}</span>
                         <TruncatedText text={engine.resolved_path} className="min-w-0" />
                       </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground wrap-break-word">{engine.manual_install_hint}</p>
-                    )}
+                    ) : null}
+                    {engine.node_available === false && <p className="text-xs text-warn">{t("dashboard:agent_node_missing")}</p>}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -373,7 +368,7 @@ export function AgentCliSection() {
         </div>
       )}
 
-      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath)}>
+      <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}>
         <DialogContent size="default">
           <DialogHeader>
             <DialogTitle>
@@ -399,7 +394,7 @@ export function AgentCliSection() {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" onClick={() => confirmLeave(closePath)} disabled={savingPath}>
+            <Button variant="outline" onClick={() => confirmLeave(closePath, { scope: "engine-path" })} disabled={savingPath}>
               {t("common:cancel")}
             </Button>
             {pathTarget?.explicit_path && (

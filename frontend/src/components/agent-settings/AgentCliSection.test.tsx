@@ -60,24 +60,11 @@ it("resumes a running job on mount and after a poll error without duplicating po
   const active = job("codex");
   const list = vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex", active)] });
   const poll = vi.spyOn(API, "getAgentCliJob").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(active);
-  await act(async () => { render(<AgentCliSection />); });
+  await act(async () => { render(<AgentCliSection engineKind="codex" />); });
   await tick();
   expect(list).toHaveBeenCalledTimes(2);
   await tick();
   expect(poll.mock.calls.map(([id]) => id)).toEqual([active.job_id, active.job_id]);
-});
-
-it("keeps polling both engines after two installations start", async () => {
-  vi.useFakeTimers();
-  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("claude_code"), engine("codex")] });
-  vi.spyOn(API, "installAgentCli").mockImplementation(async (name) => job(name));
-  const poll = vi.spyOn(API, "getAgentCliJob").mockImplementation(async (id) => job(id.split("-")[0]));
-  await act(async () => { render(<AgentCliSection />); });
-  for (const button of screen.getAllByRole("button", { name: "安装托管版本" })) {
-    await act(async () => { fireEvent.click(button); });
-  }
-  await tick();
-  expect(poll.mock.calls.map(([id]) => id).sort()).toEqual(["claude_code-install", "codex-install"]);
 });
 
 it("aborts an in-flight poll on unmount and ignores its late completion", async () => {
@@ -87,7 +74,7 @@ it("aborts an in-flight poll on unmount and ignores its late completion", async 
   const list = vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
   vi.spyOn(API, "installAgentCli").mockResolvedValue(active);
   const poll = vi.spyOn(API, "getAgentCliJob").mockReturnValue(pending.promise);
-  const view = render(<AgentCliSection />);
+  const view = render(<AgentCliSection engineKind="codex" />);
   await act(async () => {});
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "安装托管版本" })); });
   await tick();
@@ -111,7 +98,7 @@ it("keeps the edited path when save-and-leave fails and permits a successful ret
   }
   render(
     <LeaveGuardProvider>
-      <AgentCliSection />
+      <AgentCliSection engineKind="codex" />
       <Navigation />
     </LeaveGuardProvider>,
   );

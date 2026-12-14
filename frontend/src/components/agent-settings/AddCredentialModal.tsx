@@ -1,4 +1,4 @@
-import { CheckCircle, Loader2, RefreshCw, Terminal, UserCheck } from "lucide-react";
+import { CheckCircle, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,10 +14,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { useCredentialForm } from "@/hooks/useCredentialForm";
 import type {
-  AgentAuthMode,
   CreateAgentConnectionRequest,
   EngineAuthProbe,
   OAuthLoginStart,
@@ -27,20 +26,6 @@ import { errMsg } from "@/utils/async";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
 const ANTIGRAVITY_PRESET_ID = "antigravity";
-type OAuthEngineChoice = "claude_code" | "codex" | "antigravity";
-
-function engineDisplayName(engineKind: string, t: (key: string) => string): string {
-  if (engineKind === "claude_code") return t("agent_engine_name_claude_code");
-  if (engineKind === "codex") return t("agent_engine_name_codex");
-  return engineKind;
-}
-
-function initialOAuthChoice(initial?: Partial<CreateAgentConnectionRequest>): OAuthEngineChoice {
-  if (initial?.engine_kind === "codex") return "codex";
-  if (initial?.engine_kind === "acp") return "antigravity";
-  return "claude_code";
-}
-
 interface Props {
   open: boolean;
   mode?: "create" | "edit";
@@ -67,16 +52,16 @@ export function AddCredentialModal({
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
-  const [oauthChoice, setOauthChoice] = useState<OAuthEngineChoice>(() => initialOAuthChoice(initial));
+  const confirmLeave = useConfirmLeave();
   const oauthBusy = busyLoginOperation !== null;
 
   const loginOperation = useRef(0);
   const probeController = useRef<AbortController | null>(null);
 
   const isLocalAcp = form.authMode === "local_acp";
-  const isAntigravity = !isLocalAcp && oauthChoice === "antigravity";
-  const isCodexOAuth = !isLocalAcp && oauthChoice === "codex";
-  const activeOAuthEngine = oauthChoice === "claude_code" ? "claude_code" : oauthChoice === "codex" ? "codex" : "acp";
+  const isAntigravity = !isLocalAcp && form.engineKind === "acp";
+  const isCodexOAuth = !isLocalAcp && form.engineKind === "codex";
+  const activeOAuthEngine = form.engineKind;
 
   const oauthScope = useMemo(
     () => ({
@@ -213,44 +198,6 @@ export function AddCredentialModal({
     (key) => (account?.[key] ?? null) !== (initial?.[key] ?? null),
   );
 
-  const resetOAuthState = () => {
-    loginOperation.current += 1;
-    probeController.current?.abort();
-    setOauthLogin(null);
-    setOauthCallbackInput("");
-    setBusyLoginOperation(null);
-    setOauthProbe(null);
-    setOauthProbeError(null);
-    setProbingOAuth(false);
-    setSubmitError(null);
-  };
-
-  const handleAuthModeChange = (nextMode: AgentAuthMode) => {
-    if (nextMode === form.authMode) return;
-    resetOAuthState();
-    form.setAuthMode(nextMode);
-    if (nextMode === "local_acp") {
-      form.setPresetId(ACP_CUSTOM_PRESET_ID);
-    } else {
-      setOauthChoice("claude_code");
-      form.setEngineKind("claude_code");
-      form.setPresetId("");
-    }
-  };
-
-  const handleOAuthChoiceChange = (nextChoice: OAuthEngineChoice) => {
-    if (nextChoice === oauthChoice) return;
-    resetOAuthState();
-    setOauthChoice(nextChoice);
-    if (nextChoice === "antigravity") {
-      form.setEngineKind("acp");
-      form.setPresetId(ANTIGRAVITY_PRESET_ID);
-    } else {
-      form.setEngineKind(nextChoice);
-      form.setPresetId("");
-    }
-  };
-
   const handleSubmit = async () => {
     setSubmitting(true);
     setSubmitError(null);
@@ -279,8 +226,10 @@ export function AddCredentialModal({
         });
       }
       onClose();
+      return true;
     } catch (err) {
       setSubmitError(errMsg(err));
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -296,12 +245,17 @@ export function AddCredentialModal({
       (mode === "create" && (probingOAuth || !detectedAccount)) ||
       (mode === "edit" && !form.isDirty(initial) && !accountChanged);
 
-  const closeUnlessSubmitting = (nextOpen: boolean) => {
-    if (!nextOpen && !submitting) onClose();
-  };
+  useLeaveGuard({
+    scope: "direct-agent",
+    dirty: open && (form.isDirty(initial) || !!oauthCallbackInput || !!completedLogin),
+    saving: submitting,
+    save: async () => !submitDisabled && handleSubmit(),
+    discard: onClose,
+  });
+  const cancel = () => confirmLeave(onClose, { scope: "direct-agent" });
 
   return (
-    <Dialog open={open} onOpenChange={closeUnlessSubmitting}>
+    <Dialog open={open} onOpenChange={(next) => !next && !submitting && cancel()}>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{mode === "edit" ? t("edit_credential_title") : t("add_credential")}</DialogTitle>
@@ -309,62 +263,7 @@ export function AddCredentialModal({
         </DialogHeader>
         <DialogBody>
           <div className="flex flex-col gap-5">
-            {mode === "create" && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium">{t("agent_auth_mode_label")}</span>
-                <ToggleGroup
-                  variant="outline"
-                  value={[form.authMode]}
-                  onValueChange={(next: string[]) => {
-                    const chosen = next[0];
-                    if (chosen === "oauth" || chosen === "local_acp") {
-                      handleAuthModeChange(chosen);
-                    }
-                  }}
-                  spacing={1.5}
-                  className="grid w-full grid-cols-2"
-                >
-                  <ToggleGroupItem value="oauth" data-testid="auth-mode-oauth" className="justify-start">
-                    <UserCheck aria-hidden className="size-4" />
-                    <span>{t("agent_auth_mode_oauth")}</span>
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="local_acp" data-testid="auth-mode-local-acp" className="justify-start">
-                    <Terminal aria-hidden className="size-4" />
-                    <span>{t("agent_auth_mode_local_acp")}</span>
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              </div>
-            )}
-
             <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
-              {!isLocalAcp && mode === "create" && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-sm font-medium">{t("agent_subscription_engine_label")}</span>
-                  <ToggleGroup
-                    variant="outline"
-                    value={[oauthChoice]}
-                    onValueChange={(next: string[]) => {
-                      const chosen = next[0];
-                      if (chosen === "claude_code" || chosen === "codex" || chosen === "antigravity") {
-                        handleOAuthChoiceChange(chosen);
-                      }
-                    }}
-                    spacing={1.5}
-                    className="grid w-full grid-cols-3"
-                  >
-                    <ToggleGroupItem value="claude_code" data-testid="oauth-engine-claude">
-                      <span className="truncate">{engineDisplayName("claude_code", t)}</span>
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="codex" data-testid="oauth-engine-codex">
-                      <span className="truncate">{engineDisplayName("codex", t)}</span>
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="antigravity" data-testid="oauth-engine-antigravity">
-                      <span className="truncate">{t("agent_engine_antigravity_option")}</span>
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                </div>
-              )}
-
               {isLocalAcp ? (
                 <AcpLocalCommandEditor
                   mode={mode}
@@ -573,7 +472,7 @@ export function AddCredentialModal({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={submitting}>
+          <Button variant="outline" onClick={cancel} disabled={submitting}>
             {t("common:cancel")}
           </Button>
           <Button onClick={() => void handleSubmit()} disabled={submitDisabled}>

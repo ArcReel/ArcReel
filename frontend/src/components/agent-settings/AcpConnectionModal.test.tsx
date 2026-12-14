@@ -105,9 +105,7 @@ describe("ACP & Antigravity connection modal", () => {
 
   it("builds a custom local ACP connection with literal argv array", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
-    render(<AddCredentialModal open onSubmit={onSubmit} onClose={vi.fn()} />);
-
-    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
+    render(<AddCredentialModal open initial={{ auth_mode: "local_acp" }} onSubmit={onSubmit} onClose={vi.fn()} />);
 
     fireEvent.change(screen.getByTestId("acp-command-input"), { target: { value: "/usr/local/bin/my-acp" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
@@ -139,9 +137,7 @@ describe("ACP & Antigravity connection modal", () => {
       allow_silent_auto_update: false,
     }));
 
-    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
-
-    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
+    render(<AddCredentialModal open initial={{ auth_mode: "local_acp" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
 
     fireEvent.click(await screen.findByTestId("acp-registry-entry-gemini-cli-acp"));
     const installBtn = screen.getByTestId("acp-install-registry-entry");

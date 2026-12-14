@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Loader2, RotateCw } from "lucide-react";
-import { Trans, useTranslation } from "react-i18next";
-import { Link } from "wouter";
+import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
-import { settingsSectionPath } from "@/app-routes";
-import { AgentCliSection } from "@/components/agent-settings/AgentCliSection";
-import { AgentSessionConfigBar } from "@/components/copilot/AgentSessionConfigBar";
 import { CredentialsSection } from "@/components/agent-settings/CredentialsSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
@@ -14,12 +10,9 @@ import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
-import type { AgentSessionConfigPatch, AgentSessionDefaultsResponse, GetSystemConfigResponse, SystemConfigPatch } from "@/types";
+import type { GetSystemConfigResponse, SystemConfigPatch } from "@/types";
+import { useConfigStatusStore } from "@/stores/config-status-store";
 import { errMsg, voidCall } from "@/utils/async";
-
-import { ConfigIssueNotice } from "./settings/ConfigIssueNotice";
-
 
 interface AgentRuntimeFields {
   cleanupDelaySeconds: string;
@@ -49,90 +42,10 @@ function buildPatch(fields: AgentRuntimeFields, saved: AgentRuntimeFields): Syst
 }
 
 export function AgentConfigTab() {
-  const { t } = useTranslation("dashboard");
-  const [connectionsRevision, setConnectionsRevision] = useState(0);
-  const refreshDefaults = useCallback(() => setConnectionsRevision((value) => value + 1), []);
-  const issues = useSectionConfigIssues("arcreel-agent");
-
   return (
-    <section aria-labelledby="arcreel-agent-title" className="flex flex-col gap-8">
-      <header className="flex flex-col gap-1">
-        <h2 id="arcreel-agent-title" className="text-lg font-medium">
-          {t("settings_arcreel_agent")}
-        </h2>
-        <p className="text-sm text-muted-foreground">{t("arcreel_agent_section_desc")}</p>
-        <p className="text-sm text-muted-foreground">
-          <Trans
-            t={t}
-            i18nKey="arcreel_agent_external_hint"
-            components={{
-              guide: <Link href={settingsSectionPath("external-agent")} className="text-primary underline underline-offset-4" />,
-            }}
-          />
-        </p>
-      </header>
-      <ConfigIssueNotice issues={issues} />
-      <CredentialsSection onChange={refreshDefaults} />
-      <AgentSessionDefaultsSection key={connectionsRevision} />
-      <AgentCliSection />
+    <section className="flex max-w-280 flex-col gap-6">
+      <CredentialsSection />
       <RuntimeSettings />
-    </section>
-  );
-}
-
-function AgentSessionDefaultsSection() {
-  const { t } = useTranslation("dashboard");
-  const [defaults, setDefaults] = useState<AgentSessionDefaultsResponse | null>(null);
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    API.getAgentSessionDefaults({ signal: controller.signal }).then(
-      (data) => {
-        if (!controller.signal.aborted) setDefaults(data);
-      },
-      (err: unknown) => {
-        if (!controller.signal.aborted) setError(errMsg(err));
-      },
-    );
-    return () => controller.abort();
-  }, []);
-
-  async function save(patch: AgentSessionConfigPatch) {
-    setSaving(true);
-    setError(null);
-    try {
-      setDefaults(await API.updateAgentSessionDefaults(patch));
-      return true;
-    } catch (err) {
-      setError(errMsg(err));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <section aria-labelledby="agent-defaults-title" className="flex flex-col gap-3">
-      <h3 id="agent-defaults-title" className="text-base font-medium">{t("agent_default_session_settings")}</h3>
-      <AgentSessionConfigBar
-        sessionConfig={defaults && {
-          ...defaults,
-          capabilities: defaults.capabilities ?? null,
-          engine_kind: defaults.engine_kind ?? undefined,
-          account_changed: false,
-          archived_readonly: false,
-          connection_missing: false,
-        }}
-        hasExistingSession={false}
-        disabled={!defaults}
-        switching={saving}
-        pickerOpen={open}
-        onPickerOpenChange={setOpen}
-        onSwitchConfig={save}
-      />
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
   );
 }
