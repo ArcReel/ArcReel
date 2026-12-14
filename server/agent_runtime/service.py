@@ -31,7 +31,7 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
 from lib.i18n import DEFAULT_LOCALE, _
 from lib.infra.data_root_layout import DataRootLayout
-from lib.project.project_manager import ProjectManager
+from lib.project.project_manager import ProjectManager, find_episode
 from server.agent_runtime.driver import (
     ApprovalResolution,
     DriverRegistry,
@@ -45,6 +45,7 @@ from server.agent_runtime.event_log import (
 )
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import (
+    ActiveSession,
     ContextUsageSnapshot,
     Heartbeat,
     LiveMessage,
@@ -409,31 +410,51 @@ class AssistantService:
             updated.append(meta)
         return await self._enrich_sessions(updated)
 
-    async def list_active_sessions(self) -> list[SessionMeta]:
-        """跨项目列出正在运行或等你确认（审批、提问）的驻留会话，最近活动在前。
+    async def list_active_sessions(self, user_id: str) -> list[ActiveSession]:
+        """以驻留会话为准。落库的 running 可能来自上次启动。"""
+        candidates = {
+            sid: managed
+            for sid, managed in self.session_manager.sessions.items()
+            if managed.status == "running" or managed.attention()
+        }
+        sessions = await self.meta_store.active_candidates(user_id, list(candidates))
+        # 删除会把数据库记录转到墓碑名。先核对归属，不能把墓碑名当项目目录或跟到同名新项目。
+        names = {s.project_name for s in sessions if s.project_name == candidates[s.id].project_name}
+        if not names:
+            return []
 
-        状态只认驻留会话的实时值：落库的 running 可能是重启前的残留，休眠历史不算活跃。
-        已被分支替代、只读归档或所属项目已不存在的会话不列出，避免把人带到无法继续的位置。
-        """
-        candidates = [
-            (session_id, managed.status, managed.attention())
-            for session_id, managed in list(self.session_manager.sessions.items())
-        ]
-        active: list[SessionMeta] = []
-        for session_id, status, attention in candidates:
-            if status != "running" and attention is None:
+        def read_projects() -> dict[str, dict]:
+            projects = {}
+            for name in names:
+                try:
+                    projects[name] = self.pm.load_project(name)
+                except OSError, ValueError:
+                    # 列表刷新时项目可能已移走或暂时不可读，不影响其他项目。
+                    continue
+            return projects
+
+        existing = await asyncio.to_thread(read_projects)
+        active = []
+        for meta in sessions:
+            managed = candidates[meta.id]
+            if self.session_manager.sessions.get(meta.id) is not managed or managed.project_name != meta.project_name:
                 continue
-            meta = await self.meta_store.get(session_id)
-            if meta is None or meta.superseded_by or meta.archived_readonly:
-                continue
-            active.append(meta.model_copy(update={"status": status, "attention": attention}))
-        names = {meta.project_name for meta in active}
-        existing = await asyncio.to_thread(lambda: {name for name in names if self.pm.project_exists(name)})
-        return sorted(
-            (meta for meta in active if meta.project_name in existing),
-            key=lambda meta: meta.updated_at,
-            reverse=True,
-        )
+            attention = managed.attention()
+            if meta.project_name in existing and (managed.status == "running" or attention):
+                active.append(
+                    ActiveSession(
+                        id=meta.id,
+                        project_name=meta.project_name,
+                        title=meta.title,
+                        updated_at=meta.updated_at,
+                        status=managed.status,
+                        attention=attention,
+                        episode_id=managed.active_episode
+                        if find_episode(existing[meta.project_name], managed.active_episode)
+                        else None,
+                    )
+                )
+        return active
 
     async def get_session(self, session_id: str) -> SessionMeta | None:
         meta = await self.meta_store.get(session_id)
@@ -510,6 +531,7 @@ class AssistantService:
         images: list[ImageAttachment] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
+        episode_id: int | None = None,
         source_kind_provided: bool = False,
         source_kind: str | None = None,
         connection_id_provided: bool = False,
@@ -552,11 +574,13 @@ class AssistantService:
                     meta=meta,
                     locale=locale,
                     user_entry=self._build_user_log_entry(prompt),
+                    episode_id=episode_id,
                     client_key=client_key,
                 )
             return self._accepted_response(session_id, accepted)
 
         new_session_kwargs: dict[str, Any] = {
+            "episode_id": episode_id,
             "source_kind_provided": source_kind_provided,
             "source_kind": source_kind,
             "connection_id_provided": connection_id_provided,
@@ -709,6 +733,7 @@ class AssistantService:
         locale: str,
         client_key: str | None,
         *,
+        episode_id: int | None = None,
         source_kind_provided: bool = False,
         source_kind: str | None = None,
         connection_id_provided: bool = False,
@@ -750,6 +775,7 @@ class AssistantService:
             prompt,
             locale=locale,
             user_entry=self._build_user_log_entry(prompt),
+            episode_id=episode_id,
             client_key=client_key,
             source_kind=config.source_kind,
             connection_id=config.connection_id,
@@ -1181,6 +1207,8 @@ class AssistantService:
             await self.session_manager.inputs.change(
                 session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
             )
+            if (delete or text is not None) and (managed := self.session_manager.sessions.get(session_id)):
+                managed.queued_episodes.pop(message_id, None)
             await self.session_manager.publish_queue(session_id)
             return {"session_id": session_id, "id": message_id}
 

@@ -324,6 +324,10 @@ class ManagedSession:
     entry_pipeline: SessionEntryPipeline | None = None
     initial_user_log_entry: dict[str, Any] | None = None
     last_user_prompt: str = ""
+    # 大厅定位只随本次驻留期间引擎接纳的消息变化，不写入会话或提示词。
+    active_episode: int | None = None
+    pending_episode: tuple[str, int | None] | None = None
+    queued_episodes: dict[str, int] = field(default_factory=dict)
     agent_pricing: AgentPricing = field(default_factory=AgentPricing)
     billing_mode: str = "metered"
     credential_fingerprint: str | None = None
@@ -368,6 +372,11 @@ class ManagedSession:
     @property
     def permission_mode(self) -> PermissionMode:
         return self.permissions.mode
+
+    def accept_episode(self, command: str) -> None:
+        if self.pending_episode and self.pending_episode[0] == command:
+            self.active_episode = self.pending_episode[1]
+            self.pending_episode = None
 
     def enter_running(self) -> bool:
         self._running_epoch += 1

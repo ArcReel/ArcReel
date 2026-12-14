@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from "lucide-react";
@@ -59,16 +59,23 @@ function episodeLocation(project: string, episode: number, session: string | nul
 
 export function NewProjectDialog({
   onClose,
+  onCreated,
   onImportBackup,
   importing,
 }: {
   onClose: () => void;
+  onCreated: () => void;
   /** 打开备份选择；选好文件后由调用方关闭本弹窗并接管导入流程。 */
   onImportBackup: () => void;
   importing: boolean;
 }) {
   const { t, i18n } = useTranslation(["dashboard", "common"]);
   const [, navigate] = useLocation();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const titleRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
@@ -90,6 +97,7 @@ export function NewProjectDialog({
   const [created, setCreated] = useState<Created | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [sourceExists, setSourceExists] = useState(false);
 
   const sourceKind = SOURCE_KIND[start];
   const isAd = basics.contentMode === "ad";
@@ -136,6 +144,7 @@ export function NewProjectDialog({
     });
     const next = { name: resp.name, project: resp.project };
     setCreated(next);
+    if (mounted.current) onCreated();
     return next;
   }
 
@@ -143,31 +152,36 @@ export function NewProjectDialog({
   function prefillIdea(project: string, episode: number) {
     const assistant = useAssistantStore.getState();
     const draftKey = composerDraftKey(project, null);
-    if (!assistant.composerDrafts[draftKey]?.text.trim()) {
+    const current = assistant.composerDrafts[draftKey]?.text.trimEnd();
+    const request = t(isAd ? "studio_ad_idea_request" : "studio_idea_request", { idea: idea.trim(), episode });
+    if (!current) {
       assistant.setComposerReference(draftKey, { kind: "episode", episode_id: episode });
     }
-    assistant.setInput(t("studio_idea_request", { idea: idea.trim(), episode }));
+    assistant.setComposerDraft(draftKey, current ? `${current}\n${request}` : request);
   }
 
   async function finish(project: Created) {
     const { name } = project;
+    // 响应丢失时写入可能已完成。只读取项目清单，避免重试重复上传或另建一集。
+    const data = created ? (await API.getWorkspace(name, { includeEpisodes: false })).project : project.project;
     if (sourceKind) {
+      if (data.whole_source_files?.length) {
+        setSourceExists(true);
+        setFailure(t("studio_new_existing_source"));
+        setBusy(false);
+        return null;
+      }
       const file = sourceFile ?? new File([sourceText], "source.txt", { type: "text/plain" });
-      const result = await API.uploadFile(name, "source", file, null, { onConflict: "rename", sourceKind });
+      const result = await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
       if (result.overview_error) {
         useAppStore.getState().pushToast(t("studio_new_story_skipped", { message: result.overview_error }), "warning");
       }
       // 整本原文落在项目根的原文视图，从这里续切分集。
       return studioProjectPath(name);
     }
-    if (start === "blank") {
-      if (isAd) return studioProjectPath(name);
-      const { episode } = await API.createEpisode(name, {});
-      return buildStudioPath(episodeLocation(name, episode));
-    }
-    const episode = isAd
-      ? (project.project.episodes[0]?.episode ?? 1)
-      : (await API.createEpisode(name, { source_kind: "novel" })).episode;
+    const episode = data.episodes[0]?.episode ??
+      (await API.createEpisode(name, start === "idea" ? { source_kind: "novel" } : {})).episode;
+    if (start === "blank") return buildStudioPath(episodeLocation(name, episode));
     prefillIdea(name, episode);
     return buildStudioPath(episodeLocation(name, episode, NEW_SESSION));
   }
@@ -180,12 +194,22 @@ export function NewProjectDialog({
     try {
       project = await ensureProject();
       const target = await finish(project);
+      if (!target) return;
+      if (!mounted.current) {
+        useAppStore.getState().pushToast(t("studio_new_created", { title: basics.title }), "success", {
+          action: { label: t("studio_new_open_created"), onClick: () => navigate(target) },
+        });
+        return;
+      }
       onClose();
       navigate(target);
     } catch (error) {
       const message = errMsg(error);
-      if (project) setFailure(t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message }));
-      else useAppStore.getState().pushToast(t("create_project_failed", { message }), "error");
+      const detail = project
+        ? t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message })
+        : t("create_project_failed", { message });
+      if (mounted.current) setFailure(detail);
+      else useAppStore.getState().pushToast(detail, "error");
       setBusy(false);
     }
   }
@@ -258,7 +282,7 @@ export function NewProjectDialog({
           value={idea}
           disabled={busy}
           onChange={(event) => setIdea(event.target.value)}
-          placeholder={t("studio_new_idea_placeholder")}
+          placeholder={t(isAd ? "studio_new_ad_placeholder" : "studio_new_idea_placeholder")}
           className="min-h-16"
         />
         {ideaBlocked ? (
@@ -269,7 +293,7 @@ export function NewProjectDialog({
             </Link>
           </p>
         ) : (
-          <p className="text-sm text-muted-foreground">{t("studio_new_idea_hint")}</p>
+          <p className="text-sm text-muted-foreground">{t(isAd ? "studio_new_ad_idea_hint" : "studio_new_idea_hint")}</p>
         )}
       </div>
     ) : null;
@@ -288,91 +312,93 @@ export function NewProjectDialog({
         </DialogHeader>
         <DialogBody>
           <div className="@container">
-          <div className="grid gap-5 @2xl:grid-cols-[13rem_minmax(0,1fr)]">
-            <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex flex-col gap-1">
-              <span className="pb-1 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
-              {STARTS.map(({ start: value, Icon }) => {
-                const selected = value === start;
-                return (
-                  <label
-                    key={value}
-                    className={cn(
-                      "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
-                      selected ? "border-primary/60 bg-primary/10" : "border-transparent hover:bg-accent",
-                      locked && !selected && "cursor-not-allowed opacity-60",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name={`${hintId}-start`}
-                      value={value}
-                      checked={selected}
-                      disabled={locked && !selected}
-                      onChange={() => {
-                        setStart(value);
-                        setFailure(null);
-                      }}
-                      className="sr-only"
-                    />
-                    <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="text-sm font-medium">{t(`studio_new_start_${value}`)}</span>
-                      <span className="text-xs text-muted-foreground">{t(`studio_new_start_${value}_desc`)}</span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+            <div className="grid gap-5 @2xl:grid-cols-[13rem_minmax(0,1fr)]">
+              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex flex-col gap-1">
+                <span className="pb-1 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
+                {STARTS.map(({ start: value, Icon }) => {
+                  const selected = value === start;
+                  return (
+                    <label
+                      key={value}
+                      className={cn(
+                        "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+                        selected ? "border-primary/60 bg-primary/10" : "border-transparent hover:bg-accent",
+                        locked && !selected && "cursor-not-allowed opacity-60",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name={`${hintId}-start`}
+                        value={value}
+                        checked={selected}
+                        disabled={locked && !selected}
+                        onChange={() => {
+                          setStart(value);
+                          setFailure(null);
+                        }}
+                        className="sr-only"
+                      />
+                      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-sm font-medium">{t(`studio_new_start_${value}`)}</span>
+                        <span className="text-xs text-muted-foreground">{t(`studio_new_start_${value}_desc`)}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
 
-            {start === "backup" ? (
-              <div className="flex flex-col items-start gap-3">
-                <p className="text-sm">{t("studio_new_backup_hint")}</p>
-                <Button disabled={importing} onClick={onImportBackup}>
-                  {importing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Archive aria-hidden data-icon="inline-start" />}
-                  {t("studio_new_backup_pick")}
-                </Button>
-              </div>
-            ) : (
-              <div className="flex min-w-0 flex-col gap-5">
-                {failure && (
-                  <div role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm wrap-anywhere">
-                    <p>{failure}</p>
-                    {created && (
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="sm" disabled={busy || blocked} onClick={() => void submit()}>
-                          {t("common:retry")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => {
-                            onClose();
-                            navigate(studioProjectPath(created.name));
-                          }}
-                        >
-                          {t("studio_new_open_created")}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <fieldset disabled={locked} className="min-w-0">
-                  <WizardStepBasics
-                    value={basics}
-                    onChange={setBasics}
-                    titleRef={titleRef}
-                    showBrief={start === "blank"}
-                    routeNote={<p className="text-base font-medium text-foreground">{t("studio_new_route_locked")}</p>}
-                  />
-                </fieldset>
-                {sourceField}
-                {ideaField}
-                {start === "blank" && <p className="text-sm text-muted-foreground">{t(isAd ? "studio_new_blank_ad_hint" : "studio_new_blank_hint")}</p>}
-                <p className="text-sm text-muted-foreground">{t("studio_new_settings_later")}</p>
-              </div>
-            )}
-          </div>
+              {start === "backup" ? (
+                <div className="flex flex-col items-start gap-3">
+                  <p className="text-sm">{t("studio_new_backup_hint")}</p>
+                  <Button disabled={importing} onClick={onImportBackup}>
+                    {importing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Archive aria-hidden data-icon="inline-start" />}
+                    {t("studio_new_backup_pick")}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex min-w-0 flex-col gap-5">
+                  {(failure || (created && !busy)) && (
+                    <div role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm wrap-anywhere">
+                      <p>{failure ?? t("studio_new_created", { title: basics.title })}</p>
+                      {created && (
+                        <div className="flex flex-wrap gap-2">
+                          {!sourceExists && (
+                            <Button size="sm" disabled={busy || blocked} onClick={() => void submit()}>
+                              {t("common:retry")}
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => {
+                              onClose();
+                              navigate(studioProjectPath(created.name));
+                            }}
+                          >
+                            {t("studio_new_open_created")}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <fieldset disabled={locked} className="min-w-0">
+                    <WizardStepBasics
+                      value={basics}
+                      onChange={setBasics}
+                      titleRef={titleRef}
+                      showBrief={start === "blank"}
+                      routeNote={<p className="text-base font-medium text-foreground">{t("studio_new_route_locked")}</p>}
+                    />
+                  </fieldset>
+                  {!sourceExists && sourceField}
+                  {ideaField}
+                  {start === "blank" && <p className="text-sm text-muted-foreground">{t(isAd ? "studio_new_blank_ad_hint" : "studio_new_blank_hint")}</p>}
+                  <p className="text-sm text-muted-foreground">{t("studio_new_settings_later")}</p>
+                </div>
+              )}
+            </div>
           </div>
         </DialogBody>
         <DialogFooter>

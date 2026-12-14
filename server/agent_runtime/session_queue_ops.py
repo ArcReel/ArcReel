@@ -46,6 +46,20 @@ class SessionQueueOps:
     def __init__(self, host: SessionManager) -> None:
         self._host = host
 
+    @staticmethod
+    async def _send_turn(
+        managed: ManagedSession, content: str | list[dict[str, Any]], command: str, episode_id: int | None
+    ) -> None:
+        # 部分驱动同步回执，另一些稍后通过 command_lifecycle 或 user 帧确认。
+        managed.pending_episode = (command, episode_id)
+        try:
+            receipt = await managed.handle.send_message(content, message_uuid=command)
+        except BaseException:
+            managed.pending_episode = None
+            raise
+        if receipt.accepted_by_engine and not receipt.queued:
+            managed.accept_episode(receipt.message_uuid)
+
     async def send_new_session(
         self,
         project_name: str,
@@ -53,6 +67,7 @@ class SessionQueueOps:
         *,
         locale: str = DEFAULT_LOCALE,
         user_entry: dict[str, Any] | None = None,
+        episode_id: int | None = None,
         client_key: str | None = None,
         source_kind: AgentSourceKind = "direct",
         connection_id: int | None = None,
@@ -137,7 +152,7 @@ class SessionQueueOps:
             managed.enter_running()
             await self._host.persist_status(session_id, "running")
             try:
-                await managed.handle.send_message(content, message_uuid=cli_uuid)
+                await self._send_turn(managed, content, cli_uuid, episode_id)
             except EngineInputNotSentError:
                 raise
             except BaseException:
@@ -168,6 +183,7 @@ class SessionQueueOps:
         meta: SessionMeta,
         locale: str = DEFAULT_LOCALE,
         user_entry: dict[str, Any] | None = None,
+        episode_id: int | None = None,
         client_key: str | None = None,
         resumable: bool = True,
         fork_from_thread_id: str | None = None,
@@ -201,6 +217,8 @@ class SessionQueueOps:
 
             if managed.status == "running" or managed.attention() or await self._host.active_inputs(session_id):
                 row = await self._host.inputs.enqueue(session_id, entry, client_key)
+                if episode_id is not None:
+                    managed.queued_episodes[row.id] = episode_id
                 message = payload(row)
                 managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": message})
                 return {"queued_message": message}
@@ -211,7 +229,7 @@ class SessionQueueOps:
             if not created:
                 return {"entry": authoritative}
             try:
-                await managed.handle.send_message(content, message_uuid=cli_uuid)
+                await self._send_turn(managed, content, cli_uuid, episode_id)
             except EngineInputNotSentError:
                 await self._host.event_log_store.retract_unsent_entry(session_id, authoritative["seq"])
                 raise
