@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from "lucide-react";
 import { cn } from "cn";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { WizardStepBasics, type WizardBasicsValue } from "@/components/pages/create-project/WizardStepBasics";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -141,7 +141,12 @@ export function NewProjectDialog({
   }
 
   async function ensureProject(): Promise<Created> {
-    if (created) return created;
+    if (created) {
+      if (!sourceKind) return created;
+      // 上次上传可能已落盘，重试前先核对原文清单。
+      const { project } = await API.getWorkspace(created.name, { includeEpisodes: false });
+      return { name: created.name, project };
+    }
     const { contentMode, generationRoute } = basics;
     if (!contentMode || !generationRoute) throw new Error(t("wizard_missing", { items: t("content_mode") }));
     const resp = await API.createProject({
@@ -169,12 +174,9 @@ export function NewProjectDialog({
     assistant.setComposerDraft(draftKey, current ? `${current}\n${request}` : request);
   }
 
-  async function finish(project: Created) {
-    const { name } = project;
+  async function finish({ name, project }: Created) {
     if (sourceKind) {
-      // 上次上传可能已落盘，重试前先核对原文清单。
-      const data = created ? (await API.getWorkspace(name, { includeEpisodes: false })).project : project.project;
-      if (data.whole_source_files?.length) return { target: studioProjectPath(name), existingSource: true };
+      if (project.whole_source_files?.length) return { target: studioProjectPath(name), existingSource: true };
       const file = sourceFile ?? new File([sourceText], "source.txt", { type: "text/plain" });
       const result = await API.uploadFile(name, "source", file, null, { onConflict: "fail", sourceKind });
       if (result.overview_error) {
@@ -184,16 +186,20 @@ export function NewProjectDialog({
       return { target: studioProjectPath(name) };
     }
     // 广告项目自带一集。其余起点由服务端在项目锁内复用或新建首集。
-    const episode = project.project.episodes[0]?.episode ?? (await API.createEpisode(name, { if_empty: true })).episode;
+    const episode = project.episodes[0]?.episode ?? (await API.createEpisode(name, { if_empty: true })).episode;
     if (start === "idea") prefillIdea(name, episode);
     return { target: buildStudioPath(episodeLocation(name, episode, start === "idea" ? NEW_SESSION : null)) };
+  }
+
+  function openProjectAction(target: string) {
+    return { label: t("studio_new_open_created"), onClick: () => navigate(target) };
   }
 
   async function submit() {
     if (blocked || busy || start === "backup") return;
     setBusy(true);
     setFailure(null);
-    let project: Created | null = created;
+    let project: Created | null = null;
     try {
       project = await ensureProject();
       const { target, existingSource } = await finish(project);
@@ -202,7 +208,7 @@ export function NewProjectDialog({
         onClose();
         const message = existingSource ? t("studio_new_existing_source") : t("studio_new_created", { title: basics.title });
         useAppStore.getState().pushToast(message, existingSource ? "warning" : "success", {
-          action: { label: t("studio_new_open_created"), onClick: () => navigate(target) },
+          action: openProjectAction(target),
         });
         return;
       }
@@ -215,16 +221,32 @@ export function NewProjectDialog({
       onClose();
       navigate(target);
     } catch (error) {
-      const message = errMsg(error);
-      const detail = project
-        ? t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message })
-        : t("create_project_failed", { message });
+      // 重试时读不到原文清单，不能据此判定上次上传失败。
+      const knownProject = project ?? created;
+      const checkingSource = created !== null && project === null;
+      const rejected = !checkingSource && error instanceof ApiRequestError
+        && error.status !== undefined && error.status >= 400 && error.status < 500;
+      let detail: string;
+      if (rejected) {
+        const message = errMsg(error);
+        detail = knownProject
+          ? t(sourceKind ? "studio_new_source_failed" : "studio_new_episode_failed", { message })
+          : t("create_project_failed", { message });
+      } else {
+        detail = knownProject
+          ? t(sourceKind ? "studio_new_source_unknown" : "studio_new_episode_unknown", { title: basics.title })
+          : t("studio_new_project_unknown");
+      }
       setFailure(detail);
-      if (!visible.current) useAppStore.getState().pushToast(detail, "error");
+      if (!visible.current) {
+        useAppStore.getState().pushToast(detail, rejected ? "error" : "warning", {
+          action: knownProject ? openProjectAction(studioProjectPath(knownProject.name)) : undefined,
+        });
+      }
       setBusy(false);
     } finally {
-      // 首集或原文写入后再读列表。后续步骤失败时，已建的项目也要可见。
-      if (project) useAppStore.getState().invalidateProjectList();
+      // 首集或原文请求结束后再读列表。即使建项回执丢失，也能在大厅核对。
+      useAppStore.getState().invalidateProjectList();
     }
   }
 

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Route, Router, Switch } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
@@ -197,13 +197,15 @@ it("原文导入失败后重试沿用已建项目，成功后落到整本原文"
   const project = emptyProject("长篇");
   const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "book", project });
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
-  const upload = vi.spyOn(API, "uploadFile").mockRejectedValueOnce(new Error("磁盘已满")).mockResolvedValue({ success: true });
+  const upload = vi.spyOn(API, "uploadFile")
+    .mockRejectedValueOnce(new ApiRequestError("请求过于频繁", undefined, 429))
+    .mockResolvedValue({ success: true });
   const router = await openLobby();
 
   const dialog = await fillBasics("长篇");
   fireEvent.change(within(dialog).getByLabelText("原文"), { target: { value: "第一章 夜色" } });
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: /创建并导入小说/ })));
-  expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：磁盘已满");
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：请求过于频繁");
 
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "重试" })));
   expect(create).toHaveBeenCalledOnce();
