@@ -304,7 +304,10 @@ it("仅去掉梗概首尾空格时不写入，下一次编辑采用已读到的�
   await waitFor(() => expect(story).toHaveBeenCalledWith("demo", { theme: "合稿" }, { theme: "新主题" }));
 });
 
-it("写入成功但回读失败时保留回执，外部刷新恢复后不再提示保存失败", async () => {
+it.each([
+  ["新稿", "另窗主题"],
+  ["原文", ""],
+])("写入成功但回读失败时保留回执，刷新恢复后显示另窗确认的%s", async (synopsis, theme) => {
   const { project, read, story } = openSettings({ synopsis: "原文" });
   story.mockResolvedValue({ success: true, updated_at: writtenAt, overview: { synopsis: "新稿" } });
   read.mockRejectedValue(new TypeError("断网"));
@@ -314,9 +317,11 @@ it("写入成功但回读失败时保留回执，外部刷新恢复后不再提�
   expect(screen.getByLabelText("梗概")).toHaveValue("新稿");
   expect(saveButton()).toBeDisabled();
   act(() => useProjectsStore.getState().setCurrentProject("demo", {
-    ...project, overview: { synopsis: "新稿", theme: "另窗主题" },
+    ...project, overview: { synopsis, theme },
+    metadata: { created_at: "2025-12-31T00:00:00Z", updated_at: "2026-01-01T00:00:00.000501Z" },
   }));
-  expect(screen.getByLabelText("主题")).toHaveValue("另窗主题");
+  expect(screen.getByLabelText("梗概")).toHaveValue(synopsis);
+  expect(screen.getByLabelText("主题")).toHaveValue(theme);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(story).toHaveBeenCalledOnce();
 });
