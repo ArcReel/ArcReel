@@ -7,6 +7,14 @@ export type SessionStatus = "idle" | "running" | "completed" | "error" | "interr
 /** 驻留会话里等用户处理的事项，审批优先；面板关闭时侧栏据此显示「等你确认」。 */
 export type SessionAttention = "approval" | "question";
 
+export function isSessionStatus(value: unknown): value is SessionStatus {
+  return value === "idle" || value === "running" || value === "completed" || value === "error" || value === "interrupted";
+}
+
+export function isSessionAttention(value: unknown): value is SessionAttention | null {
+  return value === null || value === "approval" || value === "question";
+}
+
 export type PermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
 export const ALL_PERMISSION_MODES: readonly PermissionMode[] = [
@@ -81,6 +89,10 @@ export interface ActiveAgentSession {
   status: SessionStatus;
   attention: SessionAttention | null;
   updated_at: string;
+}
+
+export interface ActiveAgentSessionsResponse {
+  sessions: ActiveAgentSession[];
 }
 
 export interface SessionMeta {

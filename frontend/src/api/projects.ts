@@ -53,6 +53,7 @@ import type {
 import type {
   SourceKind,
 } from "@/types/projects/episodes-view";
+import { isSessionAttention, isSessionStatus } from "@/types/agent/assistant";
 import i18n from "@/i18n";
 import {
   openSseStream,
@@ -96,8 +97,7 @@ function parseSessionActivity(
 ): AssistantSessionActivityPayload | null {
   const { project_name, session_id, status, attention, resumed } = payload;
   if (project_name !== projectName || typeof session_id !== "string" || !session_id.trim()) return null;
-  if (status !== "idle" && status !== "running" && status !== "completed" && status !== "error" && status !== "interrupted") return null;
-  if (attention !== null && attention !== "approval" && attention !== "question") return null;
+  if (!isSessionStatus(status) || !isSessionAttention(attention)) return null;
   if (typeof resumed !== "boolean") return null;
   return { project_name, session_id, status, attention, resumed };
 }

@@ -64,6 +64,7 @@ it("区分项目列表加载、失败和空列表，重试后清除失败信息"
 });
 
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
+  vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({
     projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡"), summary("sun", "白昼")],
   });
