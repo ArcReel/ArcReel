@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { UsageStatsBlock, UsageSummary } from "@/types";
 import { viewPatch } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { usageCostParts } from "./usage-cost";
 import { formatRatio, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
 
 type BreakdownDim = "project" | "provider" | "model";
@@ -141,7 +141,7 @@ function BreakdownRow({
       >
         {formatRatio(row.stats.success_rate, i18n.language)}
       </span>
-      <CostCell cost={row.stats.cost} unpricedCalls={row.stats.unpriced_calls} primary={primary} />
+      <CostCell stats={row.stats} primary={primary} />
     </>
   );
 
@@ -168,38 +168,24 @@ function BreakdownRow({
   );
 }
 
-function CostCell({
-  cost,
-  unpricedCalls,
-  primary,
-}: {
-  cost: Record<string, number>;
-  unpricedCalls: number;
-  primary: string | null;
-}) {
+function CostCell({ stats, primary }: { stats: UsageStatsBlock; primary: string | null }) {
   const { t } = useTranslation("dashboard");
-  const entries = costEntries(cost);
-  const others = entries.filter(([currency]) => currency !== primary);
-  const main = primary ? formatCurrencyAmount(primary, cost[primary] ?? 0) : "—";
-  const othersText = others
-    .map(([currency, amount]) => formatCurrencyAmount(currency, amount))
-    .join(" + ");
+  const { main, others, subscription, unpriced } = usageCostParts(stats, primary);
   return (
     <span className="num relative text-right">
-      {main}
-      {unpricedCalls > 0 && (
-        <span className="block text-xs text-muted-foreground">
-          {t("usage_breakdown_unpriced", { count: unpricedCalls })}
-        </span>
+      {main ?? "—"}
+      {subscription > 0 && (
+        <span className="block text-xs text-muted-foreground">{t("usage_cost_subscription_calls", { count: subscription })}</span>
+      )}
+      {unpriced > 0 && (
+        <span className="block text-xs text-muted-foreground">{t("usage_breakdown_unpriced", { count: unpriced })}</span>
       )}
       {others.length > 0 && (
         <>
           <span aria-hidden="true" className="ml-1 text-xs text-muted-foreground">
             +{others.length}
           </span>
-          <span className="sr-only">
-            {` ${t("usage_breakdown_cost_others", { amounts: othersText })}`}
-          </span>
+          <span className="sr-only">{` ${t("usage_breakdown_cost_others", { amounts: others.join(" + ") })}`}</span>
         </>
       )}
     </span>

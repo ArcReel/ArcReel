@@ -95,13 +95,6 @@ const RECORDINGS: Recording[] = [
   },
   { file: "usage-records-pending", method: "GET", path: "/api/v1/usage/records?limit=20&status=pending" },
   { file: "official-service", method: "GET", path: "/api/v1/official-service" },
-  { file: "prompt-templates", method: "GET", path: "/api/v1/prompt-templates" },
-  { file: "prompt-template-episode-plan", method: "GET", path: "/api/v1/prompt-templates/text/episode_plan" },
-  {
-    file: "prompt-partial-additional-instructions",
-    method: "GET",
-    path: "/api/v1/prompt-templates/partials/shared/additional_instructions",
-  },
   { file: "custom-endpoints", method: "GET", path: "/api/v1/custom-endpoints" },
   {
     file: "custom-providers-endpoint-newapi-video-definition",

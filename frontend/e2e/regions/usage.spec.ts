@@ -238,7 +238,7 @@ const AGENT_STRESS: ApiOverrides = {
 };
 
 async function usageReady(page: Page) {
-  await page.getByRole("heading", { name: "使用记录", level: 2 }).waitFor();
+  await page.getByRole("heading", { name: "用量与费用", level: 2 }).waitFor();
 }
 
 async function recordsReady(page: Page) {
@@ -263,14 +263,14 @@ defineRegionScenarios("使用记录", [
     api: STRESS,
     ready: recordsReady,
     act: async (page) => {
-      const estimate = page.getByRole("cell", { name: /套餐包含.*12\.80/ });
+      const estimate = page.getByRole("cell", { name: "订阅内" });
       const fits = await estimate.evaluate((cell) => {
         const range = document.createRange();
         range.selectNodeContents(cell);
         const bounds = cell.getBoundingClientRect();
         return [...range.getClientRects()].every((rect) => rect.left >= bounds.left && rect.right <= bounds.right);
       });
-      expect(fits, "套餐说明与估算金额应完整显示在费用列内").toBe(true);
+      expect(fits, "「订阅内」应完整显示在费用列内").toBe(true);
       for (const header of await page.getByRole("columnheader").all()) {
         const box = await header.boundingBox();
         expect(box?.height ?? 0).toBeLessThan(40);

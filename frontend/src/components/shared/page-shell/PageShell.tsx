@@ -19,6 +19,19 @@ interface PageShellProps {
 }
 
 export function PageShell({ header, sidebar, tier, children }: PageShellProps) {
+  return (
+    <div className="relative flex h-dvh flex-col overflow-hidden text-foreground">
+      {header}
+      <div className="flex min-h-0 flex-1">
+        {sidebar}
+        <PageBody tier={tier}>{children}</PageBody>
+      </div>
+    </div>
+  );
+}
+
+/** 页面主体：按容器档位排版正文，非全出血档在底部提供 PageShellFooter 的保存栏插槽。 */
+export function PageBody({ tier, children }: { tier: ContainerTier; children: ReactNode }) {
   const [footerElement, setFooterElement] = useState<HTMLDivElement | null>(null);
   const footerSlot = useMemo<FooterSlot | null>(
     () => (tier === "bleed" ? null : { tier, element: footerElement }),
@@ -26,32 +39,26 @@ export function PageShell({ header, sidebar, tier, children }: PageShellProps) {
   );
 
   return (
-    <div className="relative flex h-dvh flex-col overflow-hidden text-foreground">
-      {header}
-      <div className="flex min-h-0 flex-1">
-        {sidebar}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <FooterSlotContext.Provider value={footerSlot}>
-            {tier === "bleed" ? (
-              <main className="@container/page relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
-            ) : (
-              <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-                <div className="p-6 xl:p-8">
-                  <div className={cn("@container/page min-w-0", tier === "constrained" && "max-w-190")}>
-                    {children}
-                  </div>
-                </div>
-              </main>
-            )}
-          </FooterSlotContext.Provider>
-          {tier !== "bleed" && (
-            <div
-              ref={setFooterElement}
-              className="shrink-0 border-t border-border bg-card px-6 py-3 empty:hidden xl:px-8"
-            />
-          )}
-        </div>
-      </div>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <FooterSlotContext.Provider value={footerSlot}>
+        {tier === "bleed" ? (
+          <main className="@container/page relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
+        ) : (
+          <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            <div className="p-6 xl:p-8">
+              <div className={cn("@container/page min-w-0", tier === "constrained" && "max-w-190")}>
+                {children}
+              </div>
+            </div>
+          </main>
+        )}
+      </FooterSlotContext.Provider>
+      {tier !== "bleed" && (
+        <div
+          ref={setFooterElement}
+          className="shrink-0 border-t border-border bg-card px-6 py-3 empty:hidden xl:px-8"
+        />
+      )}
     </div>
   );
 }

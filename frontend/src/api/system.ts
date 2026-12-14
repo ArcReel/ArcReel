@@ -9,9 +9,6 @@ import type {
   TextModelTestRequest,
   TextModelTestResponse,
   TtsModelCapabilitiesResponse,
-  PromptTemplateDetail,
-  PromptTemplateListResponse,
-  PromptTemplatePartial,
   ModelCandidatesResponse,
   OnboardingStatus,
   SystemConfigPatch,
@@ -115,28 +112,6 @@ export const systemApi = {
     return apiTransport.request("/system/version");
   },
 
-  async listPromptTemplates(
-    options: { signal?: AbortSignal } = {}
-  ): Promise<PromptTemplateListResponse> {
-    return apiTransport.request("/prompt-templates", { signal: options.signal });
-  },
-
-  async getPromptTemplate(
-    templateId: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<PromptTemplateDetail> {
-    const path = templateId.split("/").map(encodeURIComponent).join("/");
-    return apiTransport.request(`/prompt-templates/${path}`, { signal: options.signal });
-  },
-
-  async getPromptPartial(
-    name: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<PromptTemplatePartial> {
-    const path = name.split("/").map(encodeURIComponent).join("/");
-    return apiTransport.request(`/prompt-templates/partials/${path}`, { signal: options.signal });
-  },
-
   async getOnboardingStatus(
     options: { signal?: AbortSignal } = {}
   ): Promise<OnboardingStatus> {
@@ -145,6 +120,11 @@ export const systemApi = {
 
   async markOnboardingSeen(): Promise<OnboardingStatus> {
     return apiTransport.request("/onboarding/seen", { method: "POST" });
+  },
+
+  /** 是否启用登录（公开接口，无需令牌）。 */
+  async getAuthStatus(options: { signal?: AbortSignal } = {}): Promise<{ enabled: boolean }> {
+    return apiTransport.request("/auth/status", { signal: options.signal });
   },
 
   async downloadDiagnostics(): Promise<{ blob: Blob; filename: string }> {

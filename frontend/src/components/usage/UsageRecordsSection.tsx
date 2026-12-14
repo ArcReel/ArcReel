@@ -205,7 +205,7 @@ export function UsageRecordsSection() {
   return (
     <section className="flex flex-col gap-4">
       <header className="flex flex-col gap-1">
-        <h2 className="text-lg font-medium">{t("usage_records_title")}</h2>
+        <h2 className="text-lg font-medium">{t("settings_nav_usage")}</h2>
         <p className="text-sm text-muted-foreground">{t("usage_records_desc")}</p>
       </header>
 

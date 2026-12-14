@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ChevronRight, ExternalLink, Loader2, RefreshCcw } from "lucide-react";
+import { AlertTriangle, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { getDocsUrl } from "@/branding";
@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { formatDate } from "@/utils/date-format";
-import { downloadBlob } from "@/utils/download";
+import { useOnboardingStore } from "@/stores/onboarding-store";
 import type { GetSystemVersionResponse } from "@/types";
 
 const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
@@ -20,13 +20,12 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
 };
 
 export function AboutSection() {
-  const { t, i18n } = useTranslation(["dashboard", "common"]);
+  const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
+  const startTour = useOnboardingStore((s) => s.start);
   const [data, setData] = useState<GetSystemVersionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const versionLabelId = useId();
 
@@ -36,23 +35,6 @@ export function AboutSection() {
     },
     [],
   );
-
-  const handleDownloadDiagnostics = useCallback(async () => {
-    if (!mountedRef.current) return;
-    setDownloading(true);
-    setDownloadError(null);
-    try {
-      const { blob, filename } = await API.downloadDiagnostics();
-      downloadBlob(blob, filename);
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setDownloadError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (mountedRef.current) {
-        setDownloading(false);
-      }
-    }
-  }, []);
 
   const fetchVersion = useCallback(async () => {
     setError(null);
@@ -184,17 +166,13 @@ export function AboutSection() {
 
       <section className="flex flex-col items-start gap-3 rounded-lg border border-border bg-card p-4">
         <div className="flex flex-col gap-1">
-          <h3 className="text-sm font-medium">{t("diagnostics_section_title")}</h3>
-          <p className="text-sm text-muted-foreground">{t("diagnostics_section_desc")}</p>
+          <h3 className="text-sm font-medium">{t("onboarding:replay_title")}</h3>
+          <p className="text-sm text-muted-foreground">{t("onboarding:replay_desc")}</p>
         </div>
-        <Button variant="outline" onClick={() => void handleDownloadDiagnostics()} disabled={downloading}>
-          {downloading ? t("diagnostics_downloading") : t("diagnostics_download")}
+        <Button variant="outline" onClick={startTour}>
+          <Play aria-hidden data-icon="inline-start" />
+          {t("onboarding:replay_action")}
         </Button>
-        {downloadError && (
-          <p role="alert" className="text-sm text-destructive">
-            {t("diagnostics_download_failed", { error: downloadError })}
-          </p>
-        )}
       </section>
 
       <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">

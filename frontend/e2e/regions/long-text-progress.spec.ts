@@ -243,7 +243,7 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
     path: USAGE_PATH,
     api: GLOBAL_ACTIVE_TEXT_TASKS,
     ready: async (page) => {
-      await page.getByRole("heading", { name: "使用记录" }).waitFor();
+      await page.getByRole("heading", { name: "用量与费用" }).waitFor();
       await page.getByText("正在接收生成内容 · 已接收约 920 字").waitFor();
     },
     act: async (page) => {

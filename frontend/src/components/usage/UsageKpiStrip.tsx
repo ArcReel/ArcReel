@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { UsageSummary } from "@/types";
-import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { usageCostParts } from "./usage-cost";
 import { formatCalendarDay, formatCount, formatRatio } from "./usage-record-format";
 
 const DASH = "—";
@@ -29,13 +29,12 @@ export function UsageKpiStrip({ summary }: { summary: UsageSummary | null }) {
 
   const kpi = summary?.kpi;
   const primary = summary?.primary_currency ?? null;
-  const costEntries = Object.entries(kpi?.cost ?? {}).filter(([, amount]) => amount > 0);
-  const primaryAmount = primary ? (kpi?.cost[primary] ?? 0) : 0;
-  const others = costEntries.filter(([currency]) => currency !== primary);
+  const cost = kpi ? usageCostParts(kpi, primary) : null;
   const costSub =
     [
-      ...others.map(([currency, amount]) => `+ ${formatCurrencyAmount(currency, amount)}`),
-      ...(kpi && kpi.unpriced_calls > 0 ? [t("usage_kpi_unpriced_count", { count: kpi.unpriced_calls })] : []),
+      ...(cost?.others.map((amount) => `+ ${amount}`) ?? []),
+      ...(cost && cost.subscription > 0 ? [t("usage_cost_subscription_calls", { count: cost.subscription })] : []),
+      ...(cost && cost.unpriced > 0 ? [t("usage_kpi_unpriced_count", { count: cost.unpriced })] : []),
     ].join("  ") || DASH;
 
   return (
@@ -61,7 +60,7 @@ export function UsageKpiStrip({ summary }: { summary: UsageSummary | null }) {
       />
       <Cell
         label={primary ? `${t("usage_kpi_cost")} · ${primary}` : t("usage_kpi_cost")}
-        value={primary ? formatCurrencyAmount(primary, primaryAmount) : DASH}
+        value={cost?.main ?? DASH}
         sub={costSub}
       />
     </dl>
