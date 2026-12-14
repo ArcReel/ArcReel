@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { getToken, setToken as saveToken, clearToken, tokenSubject } from "@/utils/auth";
+import { getToken, setToken as saveToken, clearToken, parseAuthStatus, tokenSubject } from "@/utils/auth";
 
 interface AuthState {
   token: string | null;
@@ -29,15 +29,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     fetch("/api/v1/auth/status", { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`status ${res.status}`);
-        const payload: unknown = await res.json();
-        if (
-          typeof payload !== "object" ||
-          payload === null ||
-          typeof (payload as { enabled?: unknown }).enabled !== "boolean"
-        ) {
-          throw new Error("invalid /auth/status payload");
-        }
-        const { enabled } = payload as { enabled: boolean };
+        const { enabled } = parseAuthStatus(await res.json());
         if (!enabled) {
           set({ isAuthenticated: true });
         }
