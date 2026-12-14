@@ -26,6 +26,7 @@ import {
   keepSavedStylePreview,
   mergeSettingsEdits,
   pendingStyleUpload,
+  projectWriteTime,
   reconcileStory,
   storedImageQuality,
   STORY_FIELDS,
@@ -221,7 +222,8 @@ export function useProjectSettingsEditor({
       }
       try {
         const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
-        return { saved: { ...saved, story: storySetting(receipt.overview) }, external, refreshed: false };
+        const next = { ...saved, story: storySetting(receipt.overview), updatedAt: projectWriteTime(receipt.updated_at) };
+        return { saved: next, external, refreshed: false };
       } catch (error) {
         const status = error instanceof ApiRequestError ? error.status : undefined;
         const observed = await refresh();
@@ -261,34 +263,42 @@ export function useProjectSettingsEditor({
       const storyOnly = Object.keys(patch).length === 0 && !file;
       const story = await saveStory(value, base, storyOnly);
       const { saved } = story;
+      // 工作台的补偿刷新排在已有读取之后。失败时也要核对这期间才交付的快照。
+      // 故事回执只确认故事，项目回执确认整个表单。续写仍按实际提交的原值校验。
+      const latest = (receipt: ProjectSettingsForm, scope: "story" | "project") => {
+        const snapshot = captureSource?.() ?? story.external;
+        if (!snapshot) return receipt;
+        if (snapshot.updatedAt !== undefined && receipt.updatedAt !== undefined && snapshot.updatedAt > receipt.updatedAt) {
+          return snapshot;
+        }
+        return scope === "project" ? receipt : { ...snapshot, story: receipt.story, updatedAt: receipt.updatedAt };
+      };
       if (storyOnly) {
         if (saved === base) return NO_CHANGES;
-        return story.refreshed || (await refresh()) ? saved : new SavedWithoutRefresh(saved);
+        return story.refreshed || (await refresh()) ? saved : new SavedWithoutRefresh(saved, latest(saved, "story"));
       }
-      const external = saved === base || story.refreshed ? story.external : captureSource?.() ?? story.external;
       const remaining = { ...value, story: saved.story, pendingStory: undefined };
       let next: ProjectSettingsForm;
       try {
         next = await persistProject(remaining, saved, patch, file);
       } catch (error) {
         const observed = await refresh();
-        if (error instanceof PartialSaveError || saved === base) throw error;
-        // 回执到达前可能已收到旧故事，也可能已读到别人在写入后又改过的内容。
-        // 只在仍是原值时叠加已确认的写入，不改变续写的校验基线。
-        const discard = { ...(external ?? saved), story: { ...saved.story } };
-        if (external) {
-          for (const field of STORY_FIELDS) {
-            if (external.story[field] !== base.story[field]) discard.story[field] = external.story[field];
-          }
+        if (error instanceof PartialSaveError) {
+          if (observed) throw error;
+          const partial = error as PartialSaveError<ProjectSettingsForm>;
+          throw new PartialSaveError(partial.message, {
+            saved: partial.saved, value: partial.value, external: latest(partial.saved, "project"), cause: partial,
+          });
         }
+        if (saved === base) throw error;
         throw new PartialSaveError(errMsg(error), {
           saved,
           value: remaining,
-          external: observed ?? discard,
+          external: observed ?? latest(saved, "story"),
           cause: error,
         });
       }
-      return (await refresh()) ? next : new SavedWithoutRefresh(next);
+      return (await refresh()) ? next : new SavedWithoutRefresh(next, latest(next, "project"));
     },
     [facts, globals, saveStory, persistProject, refresh, t],
   );

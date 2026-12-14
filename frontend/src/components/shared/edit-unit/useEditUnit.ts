@@ -25,14 +25,17 @@ export const NO_CHANGES = Symbol("no changes");
 export class SavedWithoutRefresh<T> {
   readonly saved: T;
 
-  constructor(saved: T) {
+  readonly external: T | undefined;
+
+  constructor(saved: T, external?: T) {
     this.saved = saved;
+    this.external = external;
   }
 }
 
 export interface EditUnitOptions<T> {
   source: T;
-  /** 多步保存收到回执时可取走此前的外部快照。此后到达的更新仍会在结算后应用。 */
+  /** 多步保存结算时可取走此前的外部快照。此后到达的更新仍会在结算后应用。 */
   save: (value: T, savedValue: T, captureSource?: () => T | undefined) =>
     Promise<T | void | typeof NO_CHANGES | SavedWithoutRefresh<T>>;
   isEqual?: (a: T, b: T) => boolean;
@@ -168,7 +171,8 @@ export function useEditUnit<T>({
     let seenSource = current.seenSource;
     const captureSource = () => {
       seenSource = latestSource.current;
-      return isEqual(seenSource, current.seenSource) ? current.external?.value : seenSource;
+      // 新快照可能恰好改回原文，交给提交方按快照版本判断先后。
+      return seenSource === current.seenSource ? current.external?.value : seenSource;
     };
     const settle = (
       next: T, draft: T, status: "saved" | "idle" | "error", message: string | null = null, observed?: T,
@@ -198,7 +202,7 @@ export function useEditUnit<T>({
         ? await submit(submitted, saved, captureSource)
         : await submit(submitted, saved);
       if (result instanceof SavedWithoutRefresh) {
-        settle(result.saved, result.saved, "idle");
+        settle(result.saved, result.saved, "idle", null, result.external);
         return false;
       }
       const next = result === NO_CHANGES

@@ -461,7 +461,7 @@ export const episodesApi = {
     projectName: string,
     changes: Omit<ProjectOverview, "generated_at">,
     base: Omit<ProjectOverview, "generated_at">
-  ): Promise<{ success: boolean; overview: ProjectOverview }> {
+  ): Promise<{ success: boolean; overview: ProjectOverview; updated_at: string }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/overview`,
       {
