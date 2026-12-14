@@ -1,5 +1,6 @@
 import { API } from "@/api";
 import type { ProjectSettingsTab } from "@/app-routes";
+import type { MergeEdits } from "@/components/shared/edit-unit/useEditUnit";
 import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
 import type { ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
 import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
@@ -151,6 +152,26 @@ export function storyEdit(
     base: Object.fromEntries(changed.map((field) => [field, saved.story[field]])),
   };
 }
+
+/** 回执中的其他窗口改动只接到未继续编辑的字段。续写以本次实际写入值或原先读到的值为准。 */
+export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
+  base, submitted, current, saved, value,
+}) => {
+  const draft = { ...value, story: { ...value.story } };
+  for (const field of ALL_FIELDS) {
+    if (field !== "story" && !sameFields(current, submitted, [field])) {
+      Object.assign(draft, { [field]: current[field] });
+    }
+  }
+  const written = storyEdit(submitted, base)?.changes;
+  const story = { ...saved.story };
+  for (const field of STORY_FIELDS) {
+    if (current.story[field] === submitted.story[field] || current.story[field] === saved.story[field]) continue;
+    draft.story[field] = current.story[field];
+    story[field] = written?.[field] ?? base.story[field];
+  }
+  return { saved: { ...saved, story }, value: draft };
+};
 
 export function deriveForm(
   projectData: ProjectData,

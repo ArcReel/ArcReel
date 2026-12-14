@@ -4,10 +4,10 @@ import type { NarrationDelivery, WorkflowMigrationReport } from "@/types/workflo
 import type { GenerationRoute } from "@/utils/generation-mode";
 
 export interface ProjectOverview {
-  synopsis: string;
-  genre: string;
-  theme: string;
-  world_setting: string;
+  synopsis?: string;
+  genre?: string;
+  theme?: string;
+  world_setting?: string;
   generated_at?: string;
 }
 

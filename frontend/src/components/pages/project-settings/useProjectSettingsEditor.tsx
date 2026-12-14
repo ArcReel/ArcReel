@@ -24,6 +24,7 @@ import {
   deriveForm,
   formEqual,
   keepSavedStylePreview,
+  mergeSettingsEdits,
   pendingStyleUpload,
   storedImageQuality,
   storyEdit,
@@ -186,7 +187,11 @@ export function useProjectSettingsEditor({
         next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
       } catch (error) {
         if (!story) throw error;
-        throw new PartialSaveError(errMsg(error), { saved: { ...saved, story: savedStory }, cause: error });
+        throw new PartialSaveError(errMsg(error), {
+          saved: { ...saved, story: savedStory },
+          value: { ...value, story: savedStory },
+          cause: error,
+        });
       }
       if (!file) return next;
       let uploaded;
@@ -226,7 +231,14 @@ export function useProjectSettingsEditor({
     },
     [persist, refresh, t],
   );
-  const unit = useEditUnit({ source, save, isEqual: formEqual, allowNavigation, preserveDraftBase: true });
+  const unit = useEditUnit({
+    source,
+    save,
+    isEqual: formEqual,
+    allowNavigation,
+    preserveDraftBase: true,
+    mergeEdits: mergeSettingsEdits,
+  });
   const { value, savedValue, setValue } = unit;
 
   const stylePreview = value.style.kind === "image" ? value.style.preview : null;

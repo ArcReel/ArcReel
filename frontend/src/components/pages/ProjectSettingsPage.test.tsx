@@ -9,6 +9,7 @@ import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { ProjectSettingsPage } from "@/components/pages/ProjectSettingsPage";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData } from "@/types";
 
@@ -465,6 +466,60 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
 });
 
 describe("ProjectSettingsPage – 基础", () => {
+
+  it("梗概已保存但画幅失败，重试只补交画幅，保留另窗的题材", async () => {
+    const overview = { synopsis: "本地梗概", genre: "悬疑" };
+    const update = mockProject({ overview: { genre: "冒险" } })
+      .mockRejectedValueOnce(new Error("画幅保存失败"))
+      .mockResolvedValueOnce({
+        success: true,
+        project: { title: "Demo", content_mode: "narration", style: "", episodes: [], characters: {}, aspect_ratio: "16:9", overview },
+      });
+    const story = vi.spyOn(API, "updateOverview").mockResolvedValue({ success: true, overview });
+    renderAt("/app/projects/demo/settings");
+    fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: "本地梗概" } });
+    const landscape = screen.getByRole("radio", { name: /横屏 16:9/ });
+    fireEvent.click(landscape);
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/画幅保存失败/)).toBeInTheDocument();
+    expect(landscape).toBeChecked();
+    expect(screen.getByLabelText("题材")).toHaveValue("悬疑");
+    fireEvent.click(saveButton());
+
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+    expect(story.mock.calls).toEqual([["demo", { synopsis: "本地梗概" }, { synopsis: "" }]]);
+    expect(update).toHaveBeenNthCalledWith(2, "demo", { aspect_ratio: "16:9" });
+  });
+
+  it.each(["仅保存梗概", "梗概保存后画幅失败"])("%s，保存中续写按原值校验，冲突保留输入且不回写另窗的世界观", async (scenario) => {
+    const update = mockProject({ overview: { genre: "冒险" } }).mockRejectedValue(new Error("画幅保存失败"));
+    const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
+    const story = vi.spyOn(API, "updateOverview")
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new ApiRequestError("故事设定冲突", undefined, 409));
+    renderAt("/app/projects/demo/settings");
+    const synopsis = await screen.findByLabelText("梗概");
+    const genre = screen.getByLabelText("题材");
+    if (scenario === "梗概保存后画幅失败") fireEvent.click(screen.getByRole("radio", { name: /横屏 16:9/ }));
+    fireEvent.change(synopsis, { target: { value: "初稿" } });
+    fireEvent.click(saveButton());
+    fireEvent.change(synopsis, { target: { value: "续稿" } });
+    fireEvent.change(genre, { target: { value: "科幻" } });
+    pending.resolve({ success: true, overview: { synopsis: "初稿", genre: "悬疑", world_setting: "另窗世界观" } });
+
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/故事设定冲突/)).toBeInTheDocument();
+    expect(update).toHaveBeenCalledTimes(scenario === "梗概保存后画幅失败" ? 1 : 0);
+    expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿", genre: "科幻" }, { synopsis: "初稿", genre: "冒险" });
+    expect(synopsis).toHaveValue("续稿");
+    expect(genre).toHaveValue("科幻");
+    expect(screen.getByLabelText("世界观")).toHaveValue("另窗世界观");
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(synopsis).toHaveValue("初稿");
+    expect(genre).toHaveValue("悬疑");
+  });
 
   it("does not save while the episode target duration is out of range", async () => {
     const updateSpy = mockProject({ generation_mode: "storyboard" });

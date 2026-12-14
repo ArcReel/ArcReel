@@ -459,8 +459,8 @@ export const episodesApi = {
   /** 只提交改动的故事设定字段，并附上编辑前读到的原值；被别处改过时返回 409。 */
   async updateOverview(
     projectName: string,
-    changes: Partial<Omit<ProjectOverview, "generated_at">>,
-    base: Partial<Omit<ProjectOverview, "generated_at">>
+    changes: Omit<ProjectOverview, "generated_at">,
+    base: Omit<ProjectOverview, "generated_at">
   ): Promise<{ success: boolean; overview: ProjectOverview }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/overview`,
