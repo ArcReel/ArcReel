@@ -246,7 +246,7 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
       const workspace = await API.getWorkspace(projectName);
       const next = deriveForm(workspace.project, projectName, loaded.context.globals, workspace.asset_fingerprints ?? null);
       setSource(next);
-      return next.story;
+      return next;
     } catch (error) {
       useAppStore.getState().pushToast(t("project_settings_load_failed", { message: errMsg(error) }), "warning");
       return null;

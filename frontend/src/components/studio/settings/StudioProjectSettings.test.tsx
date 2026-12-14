@@ -108,6 +108,37 @@ it.each(["仅保存梗概", "梗概保存后画幅失败", "梗概响应丢失"]
   expect(screen.getByLabelText("世界观")).toHaveValue("另窗世界观");
 });
 
+it.each(["核对已写入的梗概", "重试时续写题材", "重试前已改题材"])("回执和首次回读都失联，%s时保留已读到的外部版本", async (scenario) => {
+  const { project, read, story } = openSettings({ genre: "冒险" });
+  const remote = { ...project, overview: { synopsis: "初稿", genre: "悬疑", theme: "另窗主题" } };
+  const retry = createDeferred<Awaited<ReturnType<typeof API.getWorkspace>>>();
+  read.mockRejectedValueOnce(new TypeError("断网")).mockReturnValueOnce(retry.promise)
+    .mockResolvedValue(makeWorkspaceResponse(remote));
+  story.mockRejectedValueOnce(new TypeError("失联")).mockRejectedValue(conflict);
+  fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: "初稿" } });
+  fireEvent.click(saveButton());
+  await screen.findByText(/失联/);
+  act(() => useProjectsStore.getState().setCurrentProject("demo", remote));
+  const genre = screen.getByLabelText("题材");
+  const editGenre = () => fireEvent.change(genre, { target: { value: "科幻" } });
+  if (scenario === "重试前已改题材") editGenre();
+  fireEvent.click(saveButton());
+  if (scenario === "重试时续写题材") editGenre();
+  if (scenario === "重试前已改题材") fireEvent.change(screen.getByLabelText("梗概"), { target: { value: "续稿" } });
+  await act(async () => retry.resolve(makeWorkspaceResponse(remote)));
+
+  const clean = scenario === "核对已写入的梗概";
+  if (scenario === "重试时续写题材") fireEvent.click(saveButton());
+  await screen.findByText(clean ? "已保存" : /故事设定冲突/);
+  expect(story.mock.calls.slice(1)).toEqual(clean ? [] : [["demo", { genre: "科幻" }, { genre: "冒险" }]]);
+  expect(genre).toHaveValue(clean ? "悬疑" : "科幻");
+  if (clean) editGenre();
+  expect(screen.getByLabelText("梗概")).toHaveValue(scenario === "重试前已改题材" ? "续稿" : "初稿");
+  expect(screen.getByLabelText("主题")).toHaveValue("另窗主题");
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  expect(genre).toHaveValue("悬疑");
+});
+
 it.each(["立即回读", "首次回读失败"])("失联后%s，仍能把保存时改回的原文写到中间稿上", async (scenario) => {
   const { project, read, story } = openSettings({ synopsis: " 原文 " });
   const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();

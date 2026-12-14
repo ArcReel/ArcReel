@@ -28,6 +28,7 @@ import {
   pendingStyleUpload,
   reconcileStory,
   storedImageQuality,
+  STORY_FIELDS,
   storyEdit,
   storySetting,
   styleImageUrl,
@@ -36,7 +37,6 @@ import {
   type GlobalModelDefaults,
   type ProjectFacts,
   type ProjectSettingsForm,
-  type StorySetting,
 } from "./project-settings-form";
 import { TabHeader } from "./SettingsBlock";
 import { StyleTab } from "./StyleTab";
@@ -125,7 +125,7 @@ interface EditorOptions {
   /** 当前读到的项目设置；外部改动后更新它，编辑单元据此提示或接上新内容。 */
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
-  refresh: () => Promise<StorySetting | null>;
+  refresh: () => Promise<ProjectSettingsForm | null>;
 }
 
 export interface ProjectSettingsEditor {
@@ -201,32 +201,43 @@ export function useProjectSettingsEditor({
       let saved = base;
       let value = draft;
       const pending = draft.pendingStory;
-      const needsRead = pending && "changes" in pending;
-      if (needsRead) {
+      let external: ProjectSettingsForm | undefined;
+      if (pending && "changes" in pending) {
         const observed = await refresh();
         if (!observed) throw new Error(t("common:write_refresh_failed"));
-        const { confirmed, pendingStory } = reconcileStory(base.story, pending, observed);
-        saved = { ...base, story: confirmed ?? base.story };
-        value = { ...draft, pendingStory };
+        external = observed;
+        const { confirmed, pendingStory } = reconcileStory(base.story, pending, observed.story);
+        saved = { ...base, story: { ...(confirmed ?? base.story) } };
+        value = { ...draft, story: { ...draft.story }, pendingStory };
       }
 
+      // 先按原值与已确认的提交识别续写，再接入另窗改过的其余字段。
       const edit = storyEdit(value, saved);
-      if (!edit) return saved;
+      if (!edit) return external ?? saved;
+      if (external) {
+        for (const field of STORY_FIELDS) {
+          if (edit.changes[field] !== undefined) continue;
+          saved.story[field] = external.story[field];
+          value.story[field] = external.story[field];
+        }
+      }
       try {
         const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
         return { ...saved, story: storySetting(receipt.overview) };
       } catch (error) {
         const status = error instanceof ApiRequestError ? error.status : undefined;
+        const observed = await refresh();
+        external = observed ?? external;
         if (status !== undefined && status < 500 && status !== 409) {
-          await refresh();
-          if (!needsRead) throw error;
-          throw new PartialSaveError(errMsg(error), { saved, value, cause: error });
+          if (saved === base) throw error;
+          throw new PartialSaveError(errMsg(error), { saved, value, external, cause: error });
         }
         const attempt = { changes: edit.changes, rejected: status === 409 };
-        const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, await refresh());
+        const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, observed?.story ?? null);
         throw new PartialSaveError(errMsg(error), {
           saved: confirmed ? { ...saved, story: confirmed } : saved,
           value: { ...value, story: confirmed ?? value.story, pendingStory },
+          external,
           cause: error,
         });
       }

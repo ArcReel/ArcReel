@@ -74,11 +74,15 @@ export class PartialSaveError<T> extends Error {
   readonly saved: T;
   readonly value: T | undefined;
 
-  constructor(message: string, { saved, value, cause }: { saved: T; value?: T; cause?: unknown }) {
+  /** 已知的完整快照。续写校验用的 saved 可能只推进了部分字段。 */
+  readonly external: T | undefined;
+
+  constructor(message: string, { saved, value, external, cause }: { saved: T; value?: T; external?: T; cause?: unknown }) {
     super(message, { cause });
     this.name = "PartialSaveError";
     this.saved = saved;
     this.value = value;
+    this.external = external;
   }
 }
 
@@ -156,20 +160,24 @@ export function useEditUnit<T>({
   const save = useCallback(async () => {
     if (!dirty) return true;
     const submitted = value;
-    const settle = (next: T, draft: T, status: "saved" | "idle" | "error", message: string | null = null) => {
+    const settle = (
+      next: T, draft: T, status: "saved" | "idle" | "error", message: string | null = null, observed?: T,
+    ) => {
       setState((prev) => {
         const result = { saved: next, value: draft };
         const merged = isEqual(prev.value, submitted)
           ? result
           : mergeEdits?.({ base: saved, submitted, current: prev.value, ...result }) ?? { saved: next, value: prev.value };
         // 冲突重试可能读到与上次相同的外部版本。基线未推进时，放弃草稿仍要能回到它。
-        const external = preserveDraftBase && message !== null && isEqual(prev.saved, next) ? prev.external : null;
+        const latest = observed === undefined ? next : observed;
+        const keepPrevious = observed === undefined && preserveDraftBase && message !== null && isEqual(prev.saved, next);
+        const previous = keepPrevious ? prev.external : null;
         return {
           ...prev,
           ...merged,
           status,
           error: message,
-          external: isEqual(merged.saved, next) ? external : { value: next },
+          external: isEqual(merged.saved, latest) ? previous : { value: latest },
         };
       });
     };
@@ -187,8 +195,8 @@ export function useEditUnit<T>({
       return true;
     } catch (err) {
       if (err instanceof PartialSaveError) {
-        const { saved: partial, value: unsaved } = err as PartialSaveError<T>;
-        settle(partial, unsaved === undefined ? submitted : unsaved, "error", errMsg(err));
+        const { saved: partial, value: unsaved, external } = err as PartialSaveError<T>;
+        settle(partial, unsaved === undefined ? submitted : unsaved, "error", errMsg(err), external);
         return false;
       }
       setState((prev) => ({ ...prev, status: "error", error: errMsg(err) }));
