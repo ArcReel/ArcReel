@@ -20,16 +20,16 @@ const deletedDemo = {
 
 const other = { ...deletedDemo, id: "other#deleted", name: "other", title: "Other" };
 
-function renderPanel(onRestored = vi.fn()) {
+function renderPanel() {
   const location = memoryLocation({ path: "/app/settings", record: true });
   render(
     <Router hook={location.hook}>
       <Route path="/app/settings">
-        <DeletedProjectsPanel openHref={studioProjectPath} onRestored={onRestored} />
+        <DeletedProjectsPanel openHref={studioProjectPath} />
       </Route>
     </Router>,
   );
-  return { location, onRestored };
+  return { location };
 }
 
 describe("DeletedProjectsPanel", () => {
@@ -42,7 +42,7 @@ describe("DeletedProjectsPanel", () => {
       .mockResolvedValueOnce({ projects: [deletedDemo], retention_days: 30 })
       .mockResolvedValue({ projects: [], retention_days: 30 });
     vi.spyOn(API, "restoreDeletedProject").mockResolvedValue({ name: "demo-2" });
-    const { onRestored } = renderPanel();
+    renderPanel();
     const user = userEvent.setup();
 
     expect(await screen.findByText(/占用 3\.0 MB$/)).toBeInTheDocument();
@@ -53,14 +53,13 @@ describe("DeletedProjectsPanel", () => {
     expect(result).toHaveTextContent("原名已被占用，「Old」已恢复为 demo-2");
     expect(within(result).getByRole("link", { name: "打开 demo-2" })).toHaveAttribute("href", "/app/studio/demo-2");
     expect(await screen.findByText("没有已删除项目")).toBeInTheDocument();
-    expect(onRestored).toHaveBeenCalledTimes(1);
   });
 
   it("恢复中切走再回来时同一行仍锁定，完成后刷新列表并可打开新项目", async () => {
     const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
     const restore = createDeferred<{ name: string }>();
     vi.spyOn(API, "restoreDeletedProject").mockReturnValue(restore.promise);
-    const { location, onRestored } = renderPanel();
+    const { location } = renderPanel();
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "恢复「Old」" }));
@@ -74,20 +73,18 @@ describe("DeletedProjectsPanel", () => {
     expect(await screen.findByRole("button", { name: "恢复「Other」" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "恢复「Old」" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "打开 demo-2" })).toHaveAttribute("href", "/app/studio/demo-2");
-    expect(onRestored).toHaveBeenCalledOnce();
   });
 
   it("恢复失败时保留这一行并说明原因", async () => {
     vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
     vi.spyOn(API, "restoreDeletedProject").mockRejectedValue(new Error("磁盘已满"));
-    const { onRestored } = renderPanel();
+    renderPanel();
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "恢复「Old」" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("「Old」恢复失败：磁盘已满");
     expect(screen.getByRole("button", { name: "恢复「Old」" })).toBeEnabled();
-    expect(onRestored).not.toHaveBeenCalled();
   });
 
   it("切页后仍能收到每次恢复的结果，点击通知才进入恢复后的项目，不再刷新旧列表", async () => {
@@ -96,7 +93,7 @@ describe("DeletedProjectsPanel", () => {
     const first = createDeferred<{ name: string }>();
     const second = createDeferred<{ name: string }>();
     vi.spyOn(API, "restoreDeletedProject").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const { location, onRestored } = renderPanel();
+    const { location } = renderPanel();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "恢复「Old」" }));
     await user.click(screen.getByRole("button", { name: "恢复「Other」" }));
@@ -113,7 +110,6 @@ describe("DeletedProjectsPanel", () => {
     ]));
     expect(location.history.at(-1)).toBe("/app/studio");
     expect(list).toHaveBeenCalledOnce();
-    expect(onRestored).not.toHaveBeenCalled();
     act(() => notes.find((note) => note.tone === "success")?.action?.onClick());
     expect(location.history.at(-1)).toBe("/app/studio/demo-2");
   });

@@ -138,6 +138,28 @@ describe("ProjectsPage", () => {
     vi.restoreAllMocks();
   });
 
+  it("恢复请求返回前关闭已删除项目弹窗，大厅仍显示恢复出的项目", async () => {
+    const list = vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+    vi.spyOn(API, "listDeletedProjects").mockResolvedValue({
+      projects: [{
+        id: "demo#deleted", name: "demo", title: "旧项目", size: 10,
+        deleted_at: "2026-10-20T08:00:00Z", expires_at: "2026-11-19T08:00:00Z",
+      }],
+      retention_days: 30,
+    });
+    const restore = createDeferred<{ name: string }>();
+    vi.spyOn(API, "restoreDeletedProject").mockReturnValue(restore.promise);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "已删除项目" }));
+    await user.click(await screen.findByRole("button", { name: "恢复「旧项目」" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    list.mockResolvedValue({ projects: [summary("demo", { title: "旧项目" })] });
+    await act(async () => restore.resolve({ name: "demo" }));
+    expect(await screen.findByText("旧项目")).toBeInTheDocument();
+  });
+
   it("shows a loading status while projects are being fetched", () => {
     vi.spyOn(API, "listProjects").mockImplementation(() => new Promise(() => {}));
 

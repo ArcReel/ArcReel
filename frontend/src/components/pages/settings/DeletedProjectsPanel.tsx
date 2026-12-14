@@ -21,6 +21,7 @@ import type { DeletedProject, DeletedProjectListing } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 import { formatFileSize } from "@/utils/file-size";
+import { notifyProjectRestored } from "./project-restored";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 
 type ListingState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; listing: DeletedProjectListing };
@@ -50,15 +51,13 @@ function setBusy(id: string, busy: boolean) {
 interface DeletedProjectsPanelProps {
   /** 恢复后打开项目的地址（按恢复后的名字）。 */
   openHref: (name: string) => string;
-  /** 恢复成功后通知调用方刷新自己的项目列表。 */
-  onRestored?: () => unknown;
 }
 
 /**
  * 已删除项目：整体恢复只新增项目，原名被占用时服务端改用新名字，不覆盖现有项目（ADR 0024）。
  * 恢复结果留在列表上方，可直接打开恢复出的项目。
  */
-export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPanelProps) {
+export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [, navigate] = useLocation();
   const [state, setState] = useState<ListingState>({ status: "loading" });
@@ -118,14 +117,13 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
       restored(item: Restored) {
         setRestored((current) => [item, ...current.filter((other) => other.id !== item.id)]);
         dropProject(item.id);
-        onRestored?.();
       },
     };
     panels.add(panel);
     return () => {
       panels.delete(panel);
     };
-  }, [dropProject, onRestored]);
+  }, [dropProject]);
 
   // 恢复写入项目数据，不挂页面卸载的取消信号（前端规范：计费或写请求不随视图取消）。
   const restore = async (project: DeletedProject) => {
@@ -135,6 +133,7 @@ export function DeletedProjectsPanel({ openHref, onRestored }: DeletedProjectsPa
     try {
       const { name } = await API.restoreDeletedProject(project.id);
       const restoredProject = { id: project.id, title: titleOf(project), name, renamed: name !== project.name };
+      notifyProjectRestored();
       if (panels.size === 0) {
         useAppStore.getState().pushNotification(restoredText(restoredProject), "success", {
           action: { label: t("dashboard:deleted_projects_open", { name }), onClick: () => navigate(`~${openHref(name)}`) },
