@@ -271,7 +271,9 @@ defineRegionScenarios("工作区顶栏", [
       await page.getByRole("heading", { name: "这个页面不存在" }).waitFor();
     },
     act: async (page) => {
-      await expect(page.getByRole("link", { name: "回到概览" })).toBeInViewport({ ratio: 1 });
+      const home = page.getByRole("link", { name: "回到项目首页", exact: true });
+      await expect(home).toBeInViewport({ ratio: 1 });
+      await expect(home).toHaveAttribute("href", "/app/projects/demo/");
     },
   },
   { name: "旧入口 lorebook 在画布里显示空状态", path: "/app/projects/demo/lorebook", api: EVENT_STREAM, ready: notFoundReady },
