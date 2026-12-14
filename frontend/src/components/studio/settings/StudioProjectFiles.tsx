@@ -13,7 +13,7 @@ import { useStudioStore } from "../studio-store";
 import { parseStudioLocation, STUDIO_ASSET_TYPES, type StudioLocation } from "../studio-location";
 
 /** 文件所属对象 → 新工作台位置。无法定位（缺集号、缺对象）时返回 null，不提供按钮。 */
-export function fileOwnerLocation(
+function fileOwnerLocation(
   owner: FileViewOwner,
   current: StudioLocation,
   fallbackEpisode: number | null,
@@ -42,7 +42,7 @@ export function fileOwnerLocation(
     case "source":
       return workbench(owner.episode ?? fallbackEpisode, "script", null);
     case "memory":
-      return settings("memory");
+      return { ...settings("memory"), memoryFile: owner.id };
     case "project":
       return settings("basics");
   }
