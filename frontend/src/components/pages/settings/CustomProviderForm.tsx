@@ -741,11 +741,11 @@ export function CustomProviderForm({
         {existing ? (
           <div className="max-w-178">
             <ProviderModelList
-              key={connectionVersion}
+              connectionVersion={connectionVersion}
               providerId={customProviderKey(existing.id)}
               providerName={existing.display_name}
               custom={{ id: existing.id, baseUrl: existing.base_url, protocol: existing.discovery_format }}
-              initialModelId={connectionVersion === 0 ? focusModelId : undefined}
+              initialModelId={focusModelId}
               onModelsChanged={refreshAfterModelChange}
               subscription={existing.billing_mode === "subscription"}
               providerMultiplier={savedMultiplier.multiplier}

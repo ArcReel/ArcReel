@@ -39,6 +39,7 @@ interface Props {
   providerName: string;
   custom?: CustomProviderContext;
   initialModelId?: string;
+  connectionVersion?: number;
   onModelsChanged?: () => void;
   providerMultiplier?: number;
   subscription?: boolean;
@@ -59,6 +60,7 @@ export function ProviderModelList({
   providerName,
   custom,
   initialModelId,
+  connectionVersion = 0,
   onModelsChanged,
   providerMultiplier,
   subscription,
@@ -78,21 +80,24 @@ export function ProviderModelList({
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [trackedProviderId, setTrackedProviderId] = useState(providerId);
+  const [connection, setConnection] = useState({ providerId, connectionVersion });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmState, setConfirmState] = useState<{
     targets: readonly ProviderModelItem[];
     isBatch: boolean;
     hasUnsavedChanges?: boolean;
   } | null>(null);
-  if (trackedProviderId !== providerId) {
-    setTrackedProviderId(providerId);
-    setModels(null);
-    setLoadError(null);
-    setSelectedIds(new Set());
+  if (connection.providerId !== providerId || connection.connectionVersion !== connectionVersion) {
+    setConnection({ providerId, connectionVersion });
+    if (connection.providerId !== providerId) {
+      setModels(null);
+      setLoadError(null);
+      setSelectedIds(new Set());
+    }
+    setFetchOpen(false);
     setConfirmState(null);
   }
-  const testRunner = useModelConnectionTests(providerId);
+  const testRunner = useModelConnectionTests(providerId, { connectionVersion });
   const headingId = useId();
   const sheetKeyRef = useRef(0);
   const [openModel, setOpenModel] = useState<OpenProviderModel | null>(() =>
@@ -123,7 +128,7 @@ export function ProviderModelList({
         }),
     );
     return () => controller.abort();
-  }, [providerId, reloadKey, providerMultiplier, subscription]);
+  }, [providerId, connectionVersion, reloadKey, providerMultiplier, subscription]);
 
   const hasEndpoints = models?.some((m) => m.endpoint) ?? false;
   useEffect(() => {

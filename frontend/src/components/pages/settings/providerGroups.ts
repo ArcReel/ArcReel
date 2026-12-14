@@ -40,7 +40,7 @@ export function providerGroups(
       id: provider.id,
       label: provider.plan_label || provider.display_name,
       href: providerSettingsPath({ preset: provider.id }),
-      configured: provider.credential_count > 0,
+      configured: provider.status === "ready",
     });
   }
 
