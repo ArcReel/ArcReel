@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { PartialSaveError, useEditUnit, type EditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
 import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
@@ -26,6 +26,7 @@ import {
   keepSavedStylePreview,
   mergeSettingsEdits,
   pendingStyleUpload,
+  reconcileStory,
   storedImageQuality,
   storyEdit,
   storySetting,
@@ -35,6 +36,7 @@ import {
   type GlobalModelDefaults,
   type ProjectFacts,
   type ProjectSettingsForm,
+  type StorySetting,
 } from "./project-settings-form";
 import { TabHeader } from "./SettingsBlock";
 import { StyleTab } from "./StyleTab";
@@ -123,7 +125,7 @@ interface EditorOptions {
   /** 当前读到的项目设置；外部改动后更新它，编辑单元据此提示或接上新内容。 */
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
-  refresh?: () => Promise<boolean>;
+  refresh?: () => Promise<StorySetting | null>;
 }
 
 export interface ProjectSettingsEditor {
@@ -161,38 +163,28 @@ export function useProjectSettingsEditor({
     candidates,
   );
 
-  const persist = useCallback(
-    async (value: ProjectSettingsForm, saved: ProjectSettingsForm): Promise<ProjectSettingsForm> => {
-      if (basicsInvalid(value, facts)) {
-        throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
-      }
-      const patch = buildProjectPatch(value, saved, facts, globals);
-      const changesTts = "audio_backend" in patch || "narration_voice" in patch || "narration_speed" in patch;
-      const narrationProblem = changesTts ? narrationDeliveryProblem(value.narration) : null;
-      if (narrationProblem) {
-        throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
-      }
-      // 故事设定先按读到的原值提交：被别处改过时整次不写，输入原样保留。
-      const story = storyEdit(value, saved);
-      const savedStory = story
-        ? storySetting((await API.updateOverview(projectName, story.changes, story.base)).overview)
-        : saved.story;
-      const file = pendingStyleUpload(value, saved);
-      if (Object.keys(patch).length === 0 && !file) return { ...value, story: savedStory };
+  const readStory = useCallback(async () => {
+    if (refresh) return refresh();
+    // 独立设置页没有工作台投影。
+    try {
+      return storySetting((await API.getWorkspace(projectName)).project.overview);
+    } catch {
+      return null;
+    }
+  }, [projectName, refresh]);
 
-      let next: ProjectSettingsForm;
-      try {
-        const res = await API.updateProject(projectName, patch);
-        useAppStore.getState().invalidateCapabilities();
-        next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
-      } catch (error) {
-        if (!story) throw error;
-        throw new PartialSaveError(errMsg(error), {
-          saved: { ...saved, story: savedStory },
-          value: { ...value, story: savedStory },
-          cause: error,
-        });
-      }
+  const persistProject = useCallback(
+    async (
+      value: ProjectSettingsForm,
+      saved: ProjectSettingsForm,
+      patch: ReturnType<typeof buildProjectPatch>,
+    ): Promise<ProjectSettingsForm> => {
+      const file = pendingStyleUpload(value, saved);
+      if (Object.keys(patch).length === 0 && !file) return value;
+
+      const res = await API.updateProject(projectName, patch);
+      useAppStore.getState().invalidateCapabilities();
+      const next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
       if (!file) return next;
       let uploaded;
       try {
@@ -211,25 +203,75 @@ export function useProjectSettingsEditor({
       const preview = styleImageUrl(projectName, uploaded.style_image, Date.now());
       return { ...next, style: { kind: "image", preview, description: uploaded.style_description, file: null } };
     },
-    [projectName, facts, globals, t, i18n],
+    [projectName, globals, t, i18n],
+  );
+
+  const saveStory = useCallback(
+    async (draft: ProjectSettingsForm, base: ProjectSettingsForm) => {
+      let saved = base;
+      let value = draft;
+      const pending = draft.pendingStory;
+      const needsRead = pending && "changes" in pending;
+      if (needsRead) {
+        const observed = await readStory();
+        if (!observed) throw new Error(t("common:write_refresh_failed"));
+        const { confirmed, pendingStory } = reconcileStory(base.story, pending.changes, observed);
+        saved = { ...base, story: confirmed ?? base.story };
+        value = { ...draft, pendingStory };
+      }
+
+      const edit = storyEdit(value, saved);
+      if (!edit) return saved;
+      try {
+        const receipt = await API.updateOverview(projectName, edit.changes, edit.base);
+        return { ...saved, story: storySetting(receipt.overview) };
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status !== undefined && error.status < 500) {
+          // 明确拒绝（尤其是 409）不能凭别人的相同内容认领回执。
+          await refresh?.();
+          if (!needsRead) throw error;
+          throw new PartialSaveError(errMsg(error), { saved, value, cause: error });
+        }
+        const { confirmed, pendingStory } = reconcileStory(saved.story, edit.changes, await readStory());
+        throw new PartialSaveError(errMsg(error), {
+          saved: confirmed ? { ...saved, story: confirmed } : saved,
+          value: { ...value, story: confirmed ?? value.story, pendingStory },
+          cause: error,
+        });
+      }
+    },
+    [projectName, readStory, refresh, t],
   );
 
   const save = useCallback(
-    async (value: ProjectSettingsForm, saved: ProjectSettingsForm) => {
+    async (value: ProjectSettingsForm, base: ProjectSettingsForm) => {
+      if (basicsInvalid(value, facts)) {
+        throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
+      }
+      const patch = buildProjectPatch(value, base, facts, globals);
+      const changesTts = "audio_backend" in patch || "narration_voice" in patch || "narration_speed" in patch;
+      const narrationProblem = changesTts ? narrationDeliveryProblem(value.narration) : null;
+      if (narrationProblem) {
+        throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
+      }
+
+      // 故事设定先按原值提交，成功后才交付画幅和文件。
+      const saved = await saveStory(value, base);
+      const remaining = { ...value, story: saved.story, pendingStory: undefined };
       let next: ProjectSettingsForm;
       try {
-        next = await persist(value, saved);
+        next = await persistProject(remaining, saved, patch);
       } catch (error) {
-        // 冲突或部分成功时也回读，供作者放弃草稿后查看。
         await refresh?.();
-        throw error;
+        if (error instanceof PartialSaveError || saved === base) throw error;
+        throw new PartialSaveError(errMsg(error), { saved, value: remaining, cause: error });
       }
       if (refresh && !(await refresh())) {
         throw new PartialSaveError(t("common:write_refresh_failed"), { saved: next, value: next });
       }
       return next;
     },
-    [persist, refresh, t],
+    [facts, globals, saveStory, persistProject, refresh, t],
   );
   const unit = useEditUnit({
     source,

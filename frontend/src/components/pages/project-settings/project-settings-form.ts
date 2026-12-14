@@ -47,6 +47,8 @@ export type StorySetting = Record<StoryField, string>;
 export interface ProjectSettingsForm {
   aspectRatio: string;
   story: StorySetting;
+  /** 回读失败时保留待核对的提交。已观察到冲突后只保留字段名，不能再认领后来的相同内容。 */
+  pendingStory?: { changes: Partial<StorySetting> } | { conflicts: StoryField[] };
   speechRate: number | null;
   episodeTargetDuration: number | null;
   adTargetDuration: number | null;
@@ -61,7 +63,7 @@ export interface ProjectSettingsForm {
 }
 
 export const FORM_TAB_FIELDS = {
-  basics: ["aspectRatio", "story", "speechRate", "episodeTargetDuration", "adTargetDuration"],
+  basics: ["aspectRatio", "story", "pendingStory", "speechRate", "episodeTargetDuration", "adTargetDuration"],
   style: ["style"],
   models: ["models"],
   voice: ["narration", "voiceBinding"],
@@ -89,6 +91,7 @@ function sameFields(a: ProjectSettingsForm, b: ProjectSettingsForm, fields: read
 const ALL_FIELDS = Object.keys({
   aspectRatio: 0,
   story: 0,
+  pendingStory: 0,
   speechRate: 0,
   episodeTargetDuration: 0,
   adTargetDuration: 0,
@@ -145,18 +148,42 @@ export function storyEdit(
   value: ProjectSettingsForm,
   saved: ProjectSettingsForm,
 ): { changes: Partial<StorySetting>; base: Partial<StorySetting> } | null {
-  const changed = STORY_FIELDS.filter((field) => value.story[field] !== saved.story[field] && value.story[field].trim() !== saved.story[field]);
+  // 在途改回原值，回读时却已被另窗改写，仍需按原值校验，不能跳过它继续保存画幅。
+  const pending = value.pendingStory;
+  const changed = STORY_FIELDS.filter((field) =>
+    (pending && "conflicts" in pending && pending.conflicts.includes(field)) ||
+    (value.story[field] !== saved.story[field] && value.story[field].trim() !== saved.story[field]),
+  );
   if (changed.length === 0) return null;
   return {
-    changes: Object.fromEntries(changed.map((field) => [field, value.story[field].trim()])),
+    changes: Object.fromEntries(changed.map((field) => [
+      field, value.story[field] === saved.story[field] ? saved.story[field] : value.story[field].trim(),
+    ])),
     base: Object.fromEntries(changed.map((field) => [field, saved.story[field]])),
   };
+}
+
+/** 一次写入的字段在同一份回读中全部吻合，才确认这一批。未提交字段仍按编辑前的原值校验。 */
+export function reconcileStory(
+  base: StorySetting,
+  changes: Partial<StorySetting>,
+  observed: StorySetting | null,
+): { confirmed?: StorySetting; pendingStory?: ProjectSettingsForm["pendingStory"] } {
+  if (!observed) return { pendingStory: { changes } };
+  const fields = STORY_FIELDS.filter((field) => changes[field] !== undefined);
+  if (fields.every((field) => changes[field] === observed[field])) return { confirmed: { ...base, ...changes } };
+  const conflicts = fields.filter((field) => observed[field] !== base[field]);
+  return conflicts.length ? { pendingStory: { conflicts } } : {};
 }
 
 /** 回执中的其他窗口改动只接到未继续编辑的字段。续写以本次实际写入值或原先读到的值为准。 */
 export const mergeSettingsEdits: MergeEdits<ProjectSettingsForm> = ({
   base, submitted, current, saved, value,
 }) => {
+  if (value.pendingStory || !sameFields(value, saved, ["story"])) {
+    // 本次故事写入未经确认，不能把提交值当作续写的基线。
+    return { saved, value: { ...current, pendingStory: value.pendingStory } };
+  }
   const draft = { ...value, story: { ...value.story } };
   for (const field of ALL_FIELDS) {
     if (field !== "story" && !sameFields(current, submitted, [field])) {
