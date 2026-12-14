@@ -69,6 +69,8 @@ flowchart TB
 
 从 `/` 或 `/app` 进入 `/app/studio` 大厅。项目工作台使用 `/app/studio/:project/episodes/:episode/:stage`，阶段为 `script`、`assets`、`shots` 或 `edit`。旧书签和会话链接由 `utils/app-link.ts` 转换，共用 `components/studio/studio-location.ts` 的定位规则。审片链接中，`edit?tl=…&t=…` 按整条时间线的秒数定位，`shots?shot=…&preview=video&t=…` 按单镜视频的秒数定位。
 
+旧剪辑链接指定了时间线和片段时，若 `t` 落在该片段内，就保留精确时间，否则定位到片段起点。找不到时间线或片段时，仍使用有效的 `t`。没有有效时间的旧片段链接转换时会加上 `preview=clip`，以区别于 Studio 中仅表示选中的 `tl` 和 `clip`。
+
 工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent、只读审查会话和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。

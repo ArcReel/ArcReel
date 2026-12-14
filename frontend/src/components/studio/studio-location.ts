@@ -126,7 +126,8 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
       const raw = query.get(PARAM.time);
       const time = parseSeconds(raw) === null ? null : raw;
       const video = shot && query.get(PARAM.preview) === "video";
-      if (video || time !== null) location.review = { target: reviewTarget(location), time, video };
+      const clip = stage === "edit" && location.selection?.kind === "clip" && query.get(PARAM.preview) === "clip";
+      if (video || clip || time !== null) location.review = { target: reviewTarget(location), time, video };
     }
     return location;
   }
@@ -156,6 +157,7 @@ export function buildStudioPath(location: StudioLocation): string {
     if (review && review.target === reviewTarget(location)) {
       if (review.video) query.set(PARAM.preview, "video");
       if (review.time !== null) query.set(PARAM.time, review.time);
+      else if (selection?.kind === "clip") query.set(PARAM.preview, "clip");
     }
   }
   if (location.session) {

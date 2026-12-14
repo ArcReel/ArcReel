@@ -181,12 +181,17 @@ test("字幕选择随导出缺口定位到另一个片段而失效", async ({ pa
   await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c1");
 });
 
-test("预览安排读取失败可重试，重试成功才允许导出", async ({ page, request }) => {
+test("预览安排重试成功后才允许导出，并恢复旧审片链接的片段位置", async ({ page, request }) => {
   const name = "live-edit-preview-retry";
   const { created, timeline } = await seed(request, name);
+  await post(request, `${timeline}/edit`, {
+    base_revision: created.revision, summary: "复用第一镜",
+    operations: [{ op: "insert", unit_id: "E1S01", after: "c1" }],
+  });
+  const link = `/app/projects/${name}/episodes/1?view=edit&tl=${created.timeline.id}&clip=c2`;
   const preview = `**${timeline}/preview-media?*`;
   await page.route(preview, (route) => route.fulfill({ status: 503 }));
-  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.goto(link);
   const retry = page.getByTestId("studio-stage").getByRole("button", { name: "重试", exact: true });
   await expect(retry).toBeVisible();
   const exportButton = page.locator('[data-studio-mount="export"] button');
@@ -194,6 +199,13 @@ test("预览安排读取失败可重试，重试成功才允许导出", async ({
   await page.unroute(preview);
   await retry.click();
   await expect(exportButton).toBeEnabled();
+  const clock = page.getByTestId("edit-playback-clock");
+  await expect(page.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await expect(clock).toHaveText("00:01.0");
+  await page.goto(link + "&t=0");
+  await expect(clock).toHaveText("00:01.0");
+  await page.goto(link + "&t=1.5");
+  await expect(clock).toHaveText("00:01.5");
 });
 
 test("保存并离开时写入后读回失败仍留在剪辑，重试不重提", async ({ page, request }) => {
