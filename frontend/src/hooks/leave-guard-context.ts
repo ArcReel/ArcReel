@@ -4,7 +4,8 @@ export interface LeaveGuardOptions {
   scope?: string;
   dirty: boolean;
   saving?: boolean;
-  save: () => Promise<boolean>;
+  /** 无法单独保存的草稿传 null，离开时只可继续编辑或放弃。 */
+  save: (() => Promise<boolean>) | null;
   discard?: () => void;
   title?: string;
   saveLabel?: string;

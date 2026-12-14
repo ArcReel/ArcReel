@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { ProjectData, ProjectSummary, WorkspaceResponse } from "@/types";
@@ -31,7 +33,7 @@ afterEach(() => {
 async function openLobby() {
   const router = memoryLocation({ path: "/app/studio", record: true });
   await act(async () => {
-    render(<Router hook={router.hook}><StudioLobby /></Router>);
+    render(<Router hook={router.hook}><LeaveGuardProvider><StudioLobby /></LeaveGuardProvider></Router>);
   });
   return router;
 }
@@ -81,6 +83,46 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   ]);
   fireEvent.click(rows[1]!);
   expect(router.history.at(-1)).toBe("/app/studio/night-b/episodes/3/script?session=s-b");
+});
+
+it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明确放弃才关闭", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  const create = vi.spyOn(API, "createProject");
+  const user = userEvent.setup();
+  await openLobby();
+  await user.click(screen.getByRole("button", { name: "新建项目" }));
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await user.click(screen.getByRole("button", { name: "新建项目" }));
+  await user.click(screen.getByLabelText("原文"));
+  await user.paste("第一章 夜色");
+  await user.keyboard("{Escape}");
+
+  const leave = within(await screen.findByRole("alertdialog"));
+  expect(leave.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
+  await user.click(leave.getByRole("button", { name: "继续编辑" }));
+  expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
+  await user.click(screen.getByRole("button", { name: "关闭" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  const create = vi.spyOn(API, "createProject");
+  useConfigStatusStore.setState({ isEmbeddedAgentConfigured: false });
+  const router = await openLobby();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "新建项目" }));
+  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  await user.click(screen.getByLabelText("你的灵感"));
+  await user.paste("替未来寄信的快递员");
+  await user.click(screen.getByRole("link", { name: "配置 Agent" }));
+
+  expect(router.history.at(-1)).toBe("/app/studio");
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
+  expect(router.history.at(-1)).toBe("/app/settings?section=arcreel-agent");
+  expect(create).not.toHaveBeenCalled();
 });
 
 it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
