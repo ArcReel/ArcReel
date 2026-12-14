@@ -49,6 +49,7 @@
 - [术语与排版](references/terminology-and-typography.md)
 - [API 状态与错误文案](references/api-status-copy.md)
 - [受控中文技术写作](references/controlled-technical-chinese.md)
+- [自然中文表达](references/natural-chinese.md)
 - [项目覆盖模板](references/project-overrides-example.md)
 
 ## 受控中文技术写作

@@ -7,11 +7,11 @@ description: Reverse-lookup glossary that turns a vague description of a web ani
 
 ## Initial Response
 
-When this skill is first invoked without a specific question, respond only with:
+If the user runs this skill on its own, with no request attached, reply only with:
 
 > I'm ready to put a name to any motion effect you describe, my knowledge comes from Emil Kowalski's animation philosophy.
 
-Do not provide any other information until the user asks a question.
+Otherwise, start on the request.
 
 Turn a vague description of a motion or effect into the precise term, so the user knows what to ask for.
 
@@ -177,3 +177,7 @@ Output:
 - **Spatial consistency** — Animating so an element keeps its identity and position across states, so users never lose track of where things went.
 - **Hardware acceleration** — Animating transform and opacity lets the GPU keep motion smooth.
 - **Reduced motion** — Respecting the user's prefers-reduced-motion setting by toning down or removing motion.
+
+---
+
+Before/after examples and docs for this skill: https://aiforui.dev/skills/animation-vocabulary

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -9,14 +8,46 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LINTER = runpy.run_path(
-    str(ROOT / "scripts" / "lint_copy_rules.py"),
-    run_name="lint_copy_rules_test",
-)
-scan_markdown = LINTER["scan_markdown"]
+from scripts.lint_copy_rules import scan_markdown
 
 
 class CopyLintRulesTest(unittest.TestCase):
+    def test_unclosed_html_code_keeps_following_text_visible(self):
+        for tag in ("code", "PRE"):
+            text = f"示例 <{tag}>标签。\n\n阀值错误。\n<{tag}>阀值</{tag}>阀值"
+            self.assertEqual([v.line for v in self.scan(text)], [3, 4])
+            self.assertEqual([v.line for v in self.scan(text.splitlines()[0] + "\n阀值")], [2])
+
+    def test_list_between_rules_is_not_metadata(self):
+        for line in ("- 第一项", "- key: 示例", "[指南](guide.md)"):
+            self.assertEqual([v.line for v in self.scan(f"---\n{line}\n- 阀值\n\n---")], [3])
+        self.assertEqual([v.line for v in self.scan("---\ntags:\n  - 阀值\n---\n阀值")], [5])
+
+    def test_nested_marker_fences(self):
+        for prefix in ("- - ", "1. - ", "- 1. "):
+            pad = " " * len(prefix)
+            text = f"{prefix}```text\n{pad}阀值\n{pad}```\n阀值"
+            self.assertEqual([v.line for v in self.scan(text)], [4])
+
+    def test_query_ends_before_chinese_punctuation(self):
+        for mark in "。；，！？）」":
+            text = f"查询 /items?id=1&key=api{mark}阀值错误。"
+            self.assertEqual([v.col for v in self.scan(text)], [text.index("阀值") + 1])
+        self.assertEqual(self.scan("[文档](/items?q=中文，阀值)"), [])
+
+    def test_initial_rule_does_not_hide_prose(self):
+        for tail in ("", "\n\n---"):
+            self.assertEqual([v.line for v in self.scan("---\n\n阀值" + tail)], [3])
+        for end in ("---", "..."):
+            self.assertEqual([v.line for v in self.scan(f"\ufeff---\ntitle: 阀值\n{end}\n阀值")], [4])
+
+    def test_html_code_and_visible_text(self):
+        for text in ("<pre><code>\n阀值\n</code></pre>阀值", "<CODE>阀值</CODE>阀值",
+                     "示例 `<pre>` 后的阀值", "<pre>\n```\n阀值\n</pre>阀值"):
+            with self.subTest(text=text):
+                self.assertEqual([(v.line, v.col) for v in self.scan(text)],
+                                 [(len(text.splitlines()), text.splitlines()[-1].rindex("阀值") + 1)])
+
     def test_multiline_inline_code_keeps_outside_diagnostics(self):
         for code in ('`中文\n阀值`', '``中文 `\n阀值``'):
             with self.subTest(code=code):
