@@ -118,11 +118,6 @@ export function CredentialList({
   const headingId = useId();
   const isVertex = providerId === "gemini-vertex";
 
-  const onChangedRef = useRef(onChanged);
-  useEffect(() => {
-    onChangedRef.current = onChanged;
-  }, [onChanged]);
-
   const scopeGenRef = useRef(0);
   const testGenByIdRef = useRef<Map<number, number>>(new Map());
   const testAbortByIdRef = useRef<Map<number, AbortController>>(new Map());
@@ -225,10 +220,11 @@ export function CredentialList({
     }
   }, [providerId, onBillingChange, defaultBillingMode]);
 
-  const handleChanged = useCallback(async () => {
-    await load();
-    onChangedRef.current?.();
-  }, [load]);
+  const handleChanged = useCallback(() => {
+    // 写入完成后旧连接的测试结果立即失效，无需等待凭证列表返回。
+    onChanged?.();
+    return load();
+  }, [load, onChanged]);
 
   useEffect(() => {
     setTestStates({});

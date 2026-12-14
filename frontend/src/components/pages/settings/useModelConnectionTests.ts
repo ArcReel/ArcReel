@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { API, ApiRequestError } from "@/api";
 import type { ConnectivityErrorCode, ProviderModelItem, ProviderModelTestResult, TrialRunInfo } from "@/types";
 import { errMsg, isAbortError, reportNonAbortError } from "@/utils/async";
@@ -128,16 +128,17 @@ export function needsBillingConfirmation(
 
 export function useModelConnectionTests(
   providerId: string,
-  options: { pollIntervalMs?: number } = {},
+  options: { pollIntervalMs?: number; connectionVersion?: number } = {},
 ): ModelConnectionTestsHandle {
   const pollIntervalMs = options.pollIntervalMs ?? MODEL_TEST_POLL_INTERVAL_MS;
-  const [trackedProviderId, setTrackedProviderId] = useState(providerId);
+  const { connectionVersion } = options;
+  const [connection, setConnection] = useState({ providerId, connectionVersion });
   const [rowStates, setRowStates] = useState<Record<string, ModelTestRowState>>({});
   const [running, setRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState<ModelTestBatchProgress | null>(null);
 
-  if (trackedProviderId !== providerId) {
-    setTrackedProviderId(providerId);
+  if (connection.providerId !== providerId || connection.connectionVersion !== connectionVersion) {
+    setConnection({ providerId, connectionVersion });
     setRowStates({});
     setRunning(false);
     setBatchProgress(null);
@@ -221,7 +222,7 @@ export function useModelConnectionTests(
     }
   }, [cancelActiveTrialRuns]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedProviderRef.current = providerId;
     return () => {
       mountedProviderRef.current = null;
@@ -232,7 +233,7 @@ export function useModelConnectionTests(
       cancelActiveTrialRuns(null);
       activeBatchIdsRef.current = [];
     };
-  }, [providerId, cancelActiveTrialRuns]);
+  }, [providerId, connectionVersion, cancelActiveTrialRuns]);
 
   const invalidateModel = useCallback((modelId: string) => {
     modelGenRef.current[modelId] = (modelGenRef.current[modelId] ?? 0) + 1;

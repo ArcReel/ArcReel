@@ -120,6 +120,7 @@ export function ProviderSection() {
     [v.label, ...v.plans.map((p) => p.label)].some((name) => name.toLowerCase().includes(needle));
   const builtin = groups.builtin.filter(matches);
   const connections = groups.connections.filter(matches);
+  const showPlans = vendor && vendor.plans.length > 1;
   const detail = creating ? (
     <CustomProviderForm
       key={JSON.stringify([active, endpoint, baseUrl])}
@@ -176,11 +177,11 @@ export function ProviderSection() {
           </Link>
         </div>
       </nav>
-      {vendor && vendor.plans.length > 1 ? (
-        <Tabs className="min-h-0 min-w-0 flex-1" value={active} onValueChange={(id) => {
-          const plan = vendor.plans.find((p) => p.id === id);
-          if (plan) navigate(plan.href, { replace: true });
-        }}>
+      <Tabs className="min-h-0 min-w-0 flex-1" value={active} onValueChange={(id) => {
+        const plan = vendor?.plans.find((p) => p.id === id);
+        if (plan) navigate(plan.href, { replace: true });
+      }}>
+        {showPlans && (
           <div className="relative flex shrink-0 items-center gap-4 overflow-x-auto px-6 pt-4">
             <span className="shrink-0 text-base font-medium">{vendor.label}</span>
             <TabsList aria-label={t("provider_channels_aria")} className="shrink-0">
@@ -192,9 +193,12 @@ export function ProviderSection() {
               ))}
             </TabsList>
           </div>
-          <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col">{detail}</TabsContent>
-        </Tabs>
-      ) : detail}
+        )}
+        <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col"
+          role={showPlans ? "tabpanel" : "group"} tabIndex={showPlans ? 0 : -1}>
+          {detail}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

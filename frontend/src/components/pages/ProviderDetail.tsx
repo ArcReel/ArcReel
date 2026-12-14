@@ -297,8 +297,8 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
         <ProviderModelList
           providerId={providerId}
           providerName={detail.display_name}
-          key={connectionVersion}
-          initialModelId={connectionVersion === 0 ? initialModelId : undefined}
+          connectionVersion={connectionVersion}
+          initialModelId={initialModelId}
           onModelsChanged={onSaved}
           providerMultiplier={multiplier.multiplier}
           subscription={subscription ?? detail.default_billing_mode === "subscription"}
