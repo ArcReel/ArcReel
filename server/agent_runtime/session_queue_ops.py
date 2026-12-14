@@ -54,7 +54,8 @@ class SessionQueueOps:
         managed.pending_episode = (command, episode_id)
         try:
             receipt = await managed.handle.send_message(content, message_uuid=command)
-        except BaseException:
+        except EngineInputNotSentError:
+            # 其他中断可能发生在写入之后，仍需等待相同命令的接纳回执。
             managed.pending_episode = None
             raise
         if receipt.accepted_by_engine and not receipt.queued:

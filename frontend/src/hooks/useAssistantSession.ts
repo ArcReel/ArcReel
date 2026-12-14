@@ -53,8 +53,8 @@ export function useAssistantSession(projectName: string | null, options: { selec
   }, [projectName, pendingResumeSignals, runtime]);
 
   const sendMessage = useCallback(
-    (content: string, images?: AttachedImage[], draftKey?: string) =>
-      runtime.actions.sendMessage(projectName, content, t, images, draftKey),
+    (content: string, images?: AttachedImage[], draftKey?: string, episodeId?: number) =>
+      runtime.actions.sendMessage(projectName, content, t, images, draftKey, episodeId),
     [projectName, runtime, t],
   );
 

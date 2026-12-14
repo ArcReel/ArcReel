@@ -1207,7 +1207,7 @@ class AssistantService:
             await self.session_manager.inputs.change(
                 session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
             )
-            if (delete or text is not None) and (managed := self.session_manager.sessions.get(session_id)):
+            if delete and (managed := self.session_manager.sessions.get(session_id)):
                 managed.queued_episodes.pop(message_id, None)
             await self.session_manager.publish_queue(session_id)
             return {"session_id": session_id, "id": message_id}
