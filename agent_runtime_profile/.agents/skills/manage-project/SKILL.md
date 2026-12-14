@@ -20,7 +20,7 @@ description: 查看项目待处理清单、管理项目设置与故事设定、�
 | 宿主 | 项目定位与文件读取 | 长任务与等待 | 视觉审阅与重上下文 |
 | --- | --- | --- | --- |
 | **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，省略 `project` 参数；读项目文件可用只读文件工具或 `read_project_file` | 异步返回 `generation_batch`，完成后服务端自动唤醒交付终态 | 批量审图、审片调 `delegate_task(role="review")`；长原文细读或独立准备调 `delegate_task(role="general")` 只收回精简摘要 |
-| **外部 MCP 宿主** | 无本地项目目录；先调 `mcp__arcreel__list_projects` 或 `mcp__arcreel__create_project` 确定项目，后续项目级调用显式传 `project` | 按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units` |
+| **外部 MCP 宿主** | 无本地项目目录；先调 `list_projects` 或 `create_project` 确定项目，后续项目级调用显式传 `project` | 按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true` | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units` |
 
 ## 项目设置与故事设定
 
