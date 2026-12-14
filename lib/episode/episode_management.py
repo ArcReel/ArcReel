@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from lib.episode.episode_ids import allocate_episode_ids
+from lib.episode.episode_ids import allocate_episode_ids, ledger_episode_ids
 from lib.episode.episode_paths import episode_script_relpath
 from lib.episode.episode_source_commands import write_episode_source_file
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
@@ -43,6 +43,7 @@ def create_episode(
     pm: ProjectManager,
     project_name: str,
     *,
+    if_empty: bool = False,
     after: int | None = None,
     title: str = "",
     hook: str = "",
@@ -51,6 +52,7 @@ def create_episode(
 ) -> int:
     """新建一集，返回新集 ID。``after`` 是插在哪一集之后，None 时放在播出顺序末尾。
 
+    ``if_empty`` 用于项目起稿：已有分集时返回最早创建的现存集，不受播出调序影响，也不改写内容。
     ``source_text`` 去掉首尾空白后非空时写成集原文，这一集是自带原文的集，同时记 ``source_kind``
     （缺省为小说）；否则是无原文的集，没有类型。
     """
@@ -60,6 +62,11 @@ def create_episode(
         if project.get("content_mode") == "ad":
             raise EpisodeManagementError("ad_episode_locked", "广告/短片项目只有一集，不能新建或删除集")
         entries = _ledger(project)
+        if if_empty and entries:
+            ids = ledger_episode_ids(project)
+            if not ids:
+                raise EpisodeManagementError("ledger_invalid", "分集账本缺少有效集号")
+            return min(ids)
         insert_at = len(entries) if after is None else _index_of(entries, after) + 1
         (episode,) = allocate_episode_ids(project, 1)
         origin = SourceOrigin.NONE

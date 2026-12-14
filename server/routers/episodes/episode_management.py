@@ -31,6 +31,7 @@ _STATUS: dict[str, int] = {"episode_not_found": 404}
 class CreateEpisodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    if_empty: bool = False
     after: int | None = None
     title: Annotated[str, Field(max_length=200)] = ""
     hook: Annotated[str, Field(max_length=2000)] = ""
@@ -75,6 +76,7 @@ async def create_episode_endpoint(name: str, req: CreateEpisodeRequest, _t: Tran
         lambda manager: create_episode(
             manager,
             name,
+            if_empty=req.if_empty,
             after=req.after,
             title=req.title,
             hook=req.hook,
