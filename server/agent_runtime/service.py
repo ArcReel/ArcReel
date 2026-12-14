@@ -415,7 +415,7 @@ class AssistantService:
         candidates = {
             sid: managed
             for sid, managed in self.session_manager.sessions.items()
-            if managed.status == "running" or managed.attention()
+            if managed.status in {"running", "error"} or managed.attention()
         }
         sessions = await self.meta_store.active_candidates(user_id, list(candidates))
         # 删除会把数据库记录转到墓碑名。先核对归属，不能把墓碑名当项目目录或跟到同名新项目。
@@ -442,7 +442,7 @@ class AssistantService:
             if self.session_manager.sessions.get(meta.id) is not managed or managed.project_name != meta.project_name:
                 continue
             attention = managed.attention()
-            if meta.project_name in existing and (managed.status == "running" or attention):
+            if meta.project_name in existing and (managed.status in {"running", "error"} or attention):
                 active.append(
                     ActiveSession(
                         id=meta.id,

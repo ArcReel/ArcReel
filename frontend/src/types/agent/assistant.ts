@@ -80,7 +80,7 @@ export interface ContextUsageSnapshot {
   updated_at?: string | null;
 }
 
-/** 大厅活跃胶囊：跨项目运行中或等你确认的会话，只含定位与状态。 */
+/** 大厅活跃胶囊：跨项目运行中、出错或等你确认的会话，只含定位与状态。 */
 export interface ActiveAgentSession {
   episode_id: number | null;
   id: string;
