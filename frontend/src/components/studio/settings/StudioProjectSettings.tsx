@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
 import { AgentProfileStatusRow } from "@/components/pages/project-settings/AgentProfileStatusRow";
-import { deriveForm, isFormTab } from "@/components/pages/project-settings/project-settings-form";
+import { deriveForm, isFormTab, storySetting } from "@/components/pages/project-settings/project-settings-form";
 import { TabHeader } from "@/components/pages/project-settings/SettingsBlock";
 import {
   loadProjectSettingsContext,
@@ -120,7 +120,11 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     },
     [settingsPath],
   );
-  const refresh = useCallback(async () => (await refreshAfterWrite(projectName, t)) === "success", [projectName, t]);
+  const refresh = useCallback(async () => {
+    if ((await refreshAfterWrite(projectName, t)) !== "success") return null;
+    const { currentProjectName, currentProjectData } = useProjectsStore.getState();
+    return currentProjectName === projectName && currentProjectData ? storySetting(currentProjectData.overview) : null;
+  }, [projectName, t]);
   const editor = useProjectSettingsEditor({ projectName, context, facts, source, allowNavigation, refresh });
 
   let content: ReactNode;

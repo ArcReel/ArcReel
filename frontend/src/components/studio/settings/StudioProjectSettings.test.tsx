@@ -1,0 +1,172 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import "@/i18n";
+import { API, ApiRequestError } from "@/api";
+import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
+import { makeWorkspaceResponse } from "@/test/factories";
+import type { ProjectData, ProjectOverview } from "@/types";
+import { StudioContext, type StudioContextValue } from "../studio-context";
+import { parseStudioLocation } from "../studio-location";
+import { StudioProjectSettings } from "./StudioProjectSettings";
+
+const saveButton = () => screen.getByRole("button", { name: "保存" });
+const conflict = new ApiRequestError("故事设定冲突", undefined, 409);
+
+function openSettings(overview: ProjectOverview) {
+  const project: ProjectData = { title: "Demo", content_mode: "drama", style: "", episodes: [], characters: {}, overview };
+  useProjectsStore.getState().setCurrentProject("demo", project);
+  vi.spyOn(API, "getSystemConfig").mockResolvedValue({ settings: {}, options: {} } as Awaited<ReturnType<typeof API.getSystemConfig>>);
+  vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(API, "getNarrationDefaults").mockResolvedValue({ audio_backend: "", narration_voice: "", narration_speed: 1 });
+  vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null, text: null });
+  const media = { default: [], buckets: {}, filtered: {} };
+  vi.spyOn(API, "getModelCandidates").mockResolvedValue({
+    image: media, video: media, provider_names: {}, model_names: {}, lifecycle: {},
+  });
+  const read = vi.spyOn(API, "getWorkspace");
+  const story = vi.spyOn(API, "updateOverview");
+  const update = vi.spyOn(API, "updateProject");
+  const context = { location: parseStudioLocation("/app/studio/demo/settings", "") } as StudioContextValue;
+  render(
+    <LeaveGuardProvider>
+      <StudioContext.Provider value={context}>
+        <StudioProjectSettings />
+      </StudioContext.Provider>
+    </LeaveGuardProvider>,
+  );
+  return { project, read, story, update };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  useProjectsStore.setState(useProjectsStore.getInitialState(), true);
+  useAppStore.setState(useAppStore.getInitialState(), true);
+});
+
+it.each(["画幅保存失败", "梗概响应丢失"])("梗概已落盘但%s，重试只补交画幅，保留另窗的题材", async (failure) => {
+  const { project, read, story, update } = openSettings({ genre: "冒险" });
+  const overview = { synopsis: "本地梗概", genre: "悬疑" };
+  const final = { ...project, overview, aspect_ratio: "16:9" };
+  read.mockResolvedValueOnce(makeWorkspaceResponse({ ...project, overview })).mockResolvedValue(makeWorkspaceResponse(final));
+  if (failure === "画幅保存失败") {
+    story.mockResolvedValue({ success: true, overview });
+    update.mockRejectedValueOnce(new Error(failure));
+  } else {
+    story.mockRejectedValue(new TypeError(failure));
+  }
+  update.mockResolvedValue({ success: true, project: final });
+  fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: " 本地梗概 " } });
+  const landscape = screen.getByRole("radio", { name: /横屏 16:9/ });
+  fireEvent.click(landscape);
+  fireEvent.click(saveButton());
+  expect(await screen.findByText(new RegExp(failure))).toBeInTheDocument();
+  expect(landscape).toBeChecked();
+  expect(update).toHaveBeenCalledTimes(failure === "画幅保存失败" ? 1 : 0);
+  expect(screen.getByLabelText("题材")).toHaveValue(failure === "画幅保存失败" ? "悬疑" : "冒险");
+  fireEvent.click(saveButton());
+
+  expect(await screen.findByText("已保存")).toBeInTheDocument();
+  expect(saveButton()).toBeDisabled();
+  expect(story.mock.calls).toEqual([["demo", { synopsis: "本地梗概" }, { synopsis: "" }]]);
+  expect(update).toHaveBeenLastCalledWith("demo", { aspect_ratio: "16:9" });
+  expect(screen.getByLabelText("题材")).toHaveValue("悬疑");
+});
+
+it.each(["仅保存梗概", "梗概保存后画幅失败", "梗概响应丢失"])("%s，保存中续写按原值校验，冲突保留输入且不回写另窗的世界观", async (scenario) => {
+  const { project, read, story, update } = openSettings({ genre: "冒险" });
+  const overview = { synopsis: "初稿", genre: "悬疑", world_setting: "另窗世界观" };
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
+  update.mockRejectedValue(new Error("画幅保存失败"));
+  const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
+  story.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(conflict);
+  const synopsis = await screen.findByLabelText("梗概");
+  const genre = screen.getByLabelText("题材");
+  if (scenario !== "仅保存梗概") fireEvent.click(screen.getByRole("radio", { name: /横屏 16:9/ }));
+  fireEvent.change(synopsis, { target: { value: "初稿" } });
+  fireEvent.click(saveButton());
+  fireEvent.change(synopsis, { target: { value: "续稿" } });
+  fireEvent.change(genre, { target: { value: "科幻" } });
+  if (scenario === "梗概响应丢失") pending.reject(new TypeError("失联"));
+  else pending.resolve({ success: true, overview });
+
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  fireEvent.click(saveButton());
+  expect(await screen.findByText(/故事设定冲突/)).toBeInTheDocument();
+  expect(update).toHaveBeenCalledTimes(scenario === "梗概保存后画幅失败" ? 1 : 0);
+  expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿", genre: "科幻" }, { synopsis: "初稿", genre: "冒险" });
+  expect(synopsis).toHaveValue("续稿");
+  expect(genre).toHaveValue("科幻");
+  expect(screen.getByLabelText("世界观")).toHaveValue(scenario === "梗概响应丢失" ? "" : "另窗世界观");
+
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  expect(synopsis).toHaveValue("初稿");
+  expect(genre).toHaveValue("悬疑");
+  expect(screen.getByLabelText("世界观")).toHaveValue("另窗世界观");
+});
+
+it.each(["立即回读", "首次回读失败"])("失联后%s，仍能把保存时改回的原文写到中间稿上", async (scenario) => {
+  const { project, read, story } = openSettings({ synopsis: " 原文 " });
+  const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
+  const overview = { synopsis: "原文" };
+  story.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ success: true, overview });
+  if (scenario === "首次回读失败") read.mockRejectedValueOnce(new TypeError("断网"));
+  read.mockResolvedValueOnce(makeWorkspaceResponse({ ...project, overview: { synopsis: "中间稿" } }))
+    .mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
+  const synopsis = await screen.findByLabelText("梗概");
+  fireEvent.change(synopsis, { target: { value: "中间稿" } });
+  fireEvent.click(saveButton());
+  fireEvent.change(synopsis, { target: { value: " 原文 " } });
+  pending.reject(new TypeError("失联"));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("失联");
+  expect(synopsis).toHaveValue(" 原文 ");
+  expect(saveButton()).toBeEnabled();
+  fireEvent.click(saveButton());
+  expect(await screen.findByText("已保存")).toBeInTheDocument();
+  expect(story.mock.calls).toEqual([
+    ["demo", { synopsis: "中间稿" }, { synopsis: " 原文 " }],
+    ["demo", { synopsis: "原文" }, { synopsis: "中间稿" }],
+  ]);
+});
+
+it.each(["只吻合一项", "明确冲突"])("%s时不确认失联的整批修改，也不越过故事冲突交付画幅", async (scenario) => {
+  const { project, read, story, update } = openSettings({ synopsis: "原文", genre: "冒险" });
+  const changes = { synopsis: "初稿", genre: "科幻" };
+  const overview = scenario === "明确冲突" ? changes : { ...changes, genre: "悬疑" };
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview }));
+  story.mockRejectedValueOnce(scenario === "明确冲突" ? conflict : new TypeError("失联")).mockRejectedValue(conflict);
+  fireEvent.change(await screen.findByLabelText("梗概"), { target: { value: "初稿" } });
+  fireEvent.change(screen.getByLabelText("题材"), { target: { value: "科幻" } });
+  fireEvent.click(screen.getByRole("radio", { name: /横屏 16:9/ }));
+  fireEvent.click(saveButton());
+  await screen.findByText(/失联|故事设定冲突/);
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(screen.getByText(/故事设定冲突/)).toBeInTheDocument();
+  expect(story).toHaveBeenNthCalledWith(2, "demo", changes, { synopsis: "原文", genre: "冒险" });
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("保存中改回原文，失联回读已被另窗覆盖，重试仍校验原值，放弃才采用另窗内容", async () => {
+  const { project, read, story } = openSettings({ synopsis: "原文" });
+  const pending = createDeferred<Awaited<ReturnType<typeof API.updateOverview>>>();
+  story.mockReturnValueOnce(pending.promise).mockRejectedValue(conflict);
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "另窗梗概" } }));
+  const synopsis = await screen.findByLabelText("梗概");
+  fireEvent.change(synopsis, { target: { value: "中间稿" } });
+  fireEvent.click(saveButton());
+  fireEvent.change(synopsis, { target: { value: "原文" } });
+  pending.reject(new TypeError("失联"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("失联");
+  expect(synopsis).toHaveValue("原文");
+  fireEvent.click(saveButton());
+  expect(await screen.findByText(/故事设定冲突/)).toBeInTheDocument();
+  expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "原文" }, { synopsis: "原文" });
+  expect(synopsis).toHaveValue("原文");
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  expect(synopsis).toHaveValue("另窗梗概");
+});
