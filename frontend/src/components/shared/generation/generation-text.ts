@@ -42,6 +42,14 @@ export function skipReasonText(reason: string, fallback = "workflow:problem_fall
     : i18n.t(`workflow:problem_${reason}`, { defaultValue: i18n.t(fallback) });
 }
 
+/** 视频也使用待填写码。只有分镜图请求能确认缺的是图像提示词，联合图还可能被同组其他镜头阻塞。 */
+export function shotSkipReasonText(reason: string, action: "storyboard" | "video", grid = false): string {
+  if (action === "storyboard" && reason === "script_prompt_pending") {
+    return i18n.t(grid ? "dashboard:storyboard_batch_skip.grid_missing_prompt" : "dashboard:storyboard_batch_skip.missing_prompt");
+  }
+  return skipReasonText(reason);
+}
+
 /** 逐目标回执：只有带真实任务号的 submitted / existing 才算任务，冲突与无任务号的项不算本次新建。 */
 export function memberReceiptText(member: GenerationMember, reason: (code: string) => string = skipReasonText): string {
   if (member.receipt === "conflict") return i18n.t("workflow:problem_generation_active_task_conflict");

@@ -54,7 +54,7 @@ from server.services.admission.image_references import (
     reference_image_limit,
     storyboard_reference_images,
 )
-from server.services.admission.reference_admission import reference_admission_problems
+from server.services.admission.reference_admission import prompt_pending_problem, reference_admission_problems
 
 STORYBOARD_BATCH_OPERATION = "generate_storyboards"
 
@@ -114,15 +114,6 @@ def load_episode_storyboard_script(
         script_file=script_file,
         episode=episode,
     )
-
-
-def storyboard_image_prompt(segment: dict[str, Any], style: str, style_description: str, id_field: str) -> str:
-    """一张分镜图实发的提示词；提示词缺失时抛 ``ValueError``。"""
-
-    image_prompt = segment.get("image_prompt", "")
-    if not image_prompt:
-        raise ValueError(f"分镜 {segment[id_field]} 缺少 image_prompt 字段")
-    return render_storyboard_image_prompt(image_prompt, style=style, style_description=style_description)
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,9 +216,12 @@ async def plan_storyboard_image_batch(
             iter(reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=state.unit_id)),
             None,
         )
+        prompt = item.get("image_prompt")
+        if problem is None and (prompt is None or (isinstance(prompt, str) and not prompt.strip())):
+            problem = prompt_pending_problem(state.unit_id)
         if problem is None:
             try:
-                storyboard_image_prompt(item, style, style_description, id_field)
+                render_storyboard_image_prompt(prompt, style=style, style_description=style_description)
             except (KeyError, TypeError, ValueError) as exc:
                 problem = GenerationProblem(
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,

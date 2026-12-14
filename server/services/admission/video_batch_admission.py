@@ -25,7 +25,6 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
-from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.config.resolver import ConfigResolver, video_bucket_for_generation_mode
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -78,7 +77,7 @@ from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
-from server.services.admission.reference_admission import reference_admission_problems
+from server.services.admission.reference_admission import prompt_pending_problem, reference_admission_problems
 from server.services.tasks.video_caps import (
     AudioSwitchConflict,
     assert_audio_switch_supported,
@@ -398,17 +397,6 @@ class PromptPendingAuthoringError(ValueError):
     def __init__(self, unit_id: str) -> None:
         self.unit_id = unit_id
         super().__init__(f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成")
-
-
-def prompt_pending_problem(unit_id: str) -> GenerationProblem:
-    """条目仍处于待编写状态时的统一阻断问题。"""
-
-    return GenerationProblem(
-        code=PROMPT_PENDING_CODE,
-        detail=f"单元 {unit_id} 的提示词待编写，请先完成提示词编写后再生成",
-        action=GenerationAction.FIX_INPUT,
-        params={"segment_id": unit_id},
-    )
 
 
 def prompt_pending_ticket(unit_id: str) -> UnitAdmissionTicket:

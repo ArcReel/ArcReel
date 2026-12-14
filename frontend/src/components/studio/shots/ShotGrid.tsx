@@ -12,7 +12,7 @@ import { useShotEstimate, ShotDurationConfirmation, ShotEstimateFailure } from "
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimate, GenerationEstimateRequest, GenerationSubmission } from "@/types";
-import { estimateTotalText, memberReceiptText, skipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
+import { estimateTotalText, memberReceiptText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useBatchReceipt } from "../useBatchReceipt";
 import { NEW_SESSION } from "../agent/useStudioSessionRoute";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -211,7 +211,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
       if (approved.length) batch.confirmed_request_durations = Object.fromEntries(approved);
       else delete batch.confirmed_request_durations;
     }
-    void submit(batch, (result) => shotReceipt(result, chosen, estimate.skipped, t), ({ title, rows }) => ({
+    void submit(batch, (result) => shotReceipt(result, chosen, estimate.skipped, t, (reason) => shotSkipReasonText(reason, action, grid)), ({ title, rows }) => ({
       text: [`${t("studio_episode_number", { episode })} · ${title}`, ...rows.map(({ id, text }) => `${id} · ${text}`)].join("\n"),
       target: { kind: "shot", episode_id: episode, shot_id: unit_ids[0] },
     }));
@@ -278,7 +278,7 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
                 {estimate.skipped.map((row) => (
                   <li key={row.unit_id} className="wrap-anywhere"><span className="font-mono">{row.unit_id}</span> · {row.request_duration_seconds
                     ? t("agent_approval_confirm_duration", { seconds: row.request_duration_seconds, cost: quotedCostText(row) })
-                    : skipReasonText(row.reason)}</li>
+                    : shotSkipReasonText(row.reason, action, grid)}</li>
                 ))}
               </ul>
             </details>
@@ -308,17 +308,17 @@ function BatchBar({ picked: chosen, shots, reference }: { picked: string[]; shot
 
 type ShotReceipt = ReturnType<typeof shotReceipt>;
 
-function shotReceipt(result: GenerationSubmission, chosen: string[], preview: GenerationEstimate["skipped"], t: TFunction<"dashboard">) {
+function shotReceipt(result: GenerationSubmission, chosen: string[], preview: GenerationEstimate["skipped"], t: TFunction<"dashboard">, reasonText: (code: string) => string) {
   const { members, skipped } = result.generation_batch;
   // 一张联合图对应多镜：按真实任务号去重计数，复用的已有任务不算本次新建。
   const created = new Set(members.filter((m) => m.receipt === "submitted" && m.task_id).map((m) => m.task_id));
   const blocked = result.batch_admission && result.batch_admission.decision !== "admitted" ? result.batch_admission : null;
   const reasons = new Map(preview.map((row) => [row.unit_id, row.reason]));
   for (const row of skipped) reasons.set(row.unit_id, "reuse");
-  const submitted = new Map(members.map((member) => [member.unit_id, memberReceiptText(member)]));
+  const submitted = new Map(members.map((member) => [member.unit_id, memberReceiptText(member, reasonText)]));
   const rows = chosen.map((id) => {
     const reason = reasons.get(id);
-    return { id, text: submitted.get(id) ?? (reason ? skipReasonText(reason) : t("assets:sheet_not_submitted")), skipped: !!reason };
+    return { id, text: submitted.get(id) ?? (reason ? reasonText(reason) : t("assets:sheet_not_submitted")), skipped: !!reason };
   });
   return { title: t("shots_batch_receipt", { tasks: created.size, count: rows.length }), rows, blocked };
 }
@@ -351,7 +351,7 @@ function handoffText(
   ];
   if (estimate.skipped.length) {
     lines.push(t("shots_handoff_skipped"));
-    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: skipReasonText(row.reason) }));
+    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: shotSkipReasonText(row.reason, scope.action, scope.grid) }));
     lines.push(t("shots_handoff_diagnose"));
   }
   return lines.join("\n");
