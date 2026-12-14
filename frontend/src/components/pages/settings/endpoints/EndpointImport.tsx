@@ -103,6 +103,13 @@ export function EndpointImport({ reimport, onSaved, onReview, onCancel }: Props)
       saving={busy === "save"}
       pending={busy === "validate"}
       mediaType={mediaType}
+      onSourceChange={() => {
+        run.current++;
+        setBusy(null);
+        setValidation(null);
+        setSource(null);
+        setFileName("");
+      }}
       onSource={read}
       onMediaTypeChange={(media) => void validate(source, media)}
       onCreateCopy={() => void submit()}

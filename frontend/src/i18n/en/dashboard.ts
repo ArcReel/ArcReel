@@ -1570,7 +1570,7 @@ export default {
   provider_included: "Calls included in the subscription count towards usage only.",
   provider_import_workflow: "Import workflow",
   provider_choose_workflow: "Use an existing workflow",
-  provider_workflow_refresh_failed: "Workflow saved. Reload the page and select this workflow to add the model.",
+  provider_workflow_refresh_failed: "The workflow was saved, but the workflow list could not be loaded. Retry to continue adding the model.",
   provider_workflow_hint: "Choose a JSON file exported from ComfyUI in API format. Check the node bindings before saving.",
   'provider_list': 'Provider list',
   'select_provider': 'Please select a provider',

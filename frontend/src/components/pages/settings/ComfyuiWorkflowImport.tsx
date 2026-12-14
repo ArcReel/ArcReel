@@ -9,7 +9,6 @@ import { FieldRow } from "./CustomProviderFieldRow";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type { CustomEndpointInfo, ProviderModelItem } from "@/types";
 import { ComfyuiEndpointDetail } from "./endpoints/ComfyuiEndpointDetail";
@@ -17,20 +16,22 @@ import type { ComfyuiImportDraft } from "./endpoints/comfyui-import";
 import { EndpointImport } from "./endpoints/EndpointImport";
 
 export function ComfyuiWorkflowImport({ onImported }: { onImported: (workflow: CustomEndpointInfo) => void }) {
-  const { t } = useTranslation("dashboard");
+  const { t } = useTranslation(["dashboard", "common"]);
+  const [pending, setPending] = useState<CustomEndpointInfo | null>(null);
+  const refreshing = useEndpointCatalogStore((s) => s.loading);
   const [importing, setImporting] = useState(false);
   const [draft, setDraft] = useState<Omit<ComfyuiImportDraft, "token"> | null>(null);
   const scope = useId();
   const confirmLeave = useConfirmLeave();
   const close = () => setDraft(null);
-  const saved = async (record: CustomEndpointInfo) => {
-    const catalog = useEndpointCatalogStore.getState();
-    await catalog.refresh();
+  const loadSavedWorkflow = async (record: CustomEndpointInfo) => {
+    await useEndpointCatalogStore.getState().refresh();
     close();
     if (!useEndpointCatalogStore.getState().endpoints.some((item) => item.key === record.key)) {
-      useAppStore.getState().pushToast(t("provider_workflow_refresh_failed"), "warning");
+      setPending(record);
       return;
     }
+    setPending(null);
     onImported(record);
   };
   return (
@@ -60,8 +61,22 @@ export function ComfyuiWorkflowImport({ onImported }: { onImported: (workflow: C
               definition={draft.definition}
               initialInference={draft.inference}
               onDiscard={close}
-              onSaved={saved}
+              onSaved={loadSavedWorkflow}
             />
+          </DialogContent>
+        </Dialog>
+      )}
+      {pending && (
+        <Dialog open onOpenChange={(open) => { if (!open && !refreshing) setPending(null); }}>
+          <DialogContent showCloseButton={false}>
+            <DialogHeader><DialogTitle>{pending.display_name}</DialogTitle></DialogHeader>
+            <DialogBody>
+              <p role="alert" className="text-sm text-warn">{t("provider_workflow_refresh_failed")}</p>
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="outline" disabled={refreshing} onClick={() => setPending(null)}>{t("common:cancel")}</Button>
+              <Button disabled={refreshing} onClick={() => void loadSavedWorkflow(pending)}>{t("common:retry")}</Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       )}
