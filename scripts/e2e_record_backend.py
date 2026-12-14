@@ -15,7 +15,6 @@
 """
 
 import argparse
-import asyncio
 import json
 import os
 import tempfile
@@ -92,108 +91,6 @@ def pin_agent_clis() -> None:
     cli_lifecycle._find_in_search_path = no_cli_on_path
 
 
-def install_progress_recording() -> None:
-    from lib.backends.text_backends.base import TextProgress
-    from lib.backends.text_backends.streaming import current_text_task
-    from lib.generation.generation_queue import GenerationQueue
-    from lib.generation.generation_worker import GenerationWorker
-    from server import app as backend
-
-    ready = asyncio.Event()
-    release = asyncio.Event()
-    finished = asyncio.Event()
-
-    class _RecordingQueue(GenerationQueue):
-        """Gate worker claims to the explicit progress-recording window.
-
-        Only the progress sample needs a worker claim.
-        """
-
-        def __init__(self) -> None:
-            super().__init__()
-            self.claim_enabled = False
-
-        async def claim_next_task(
-            self,
-            media_type: str,
-            *,
-            pool_full_providers: frozenset[str] | None = None,
-            owned_task_ids: frozenset[str] = frozenset(),
-        ) -> dict[str, Any] | None:
-            if not self.claim_enabled:
-                return None
-            return await super().claim_next_task(
-                media_type,
-                pool_full_providers=pool_full_providers,
-                owned_task_ids=owned_task_ids,
-            )
-
-    recording_queue = _RecordingQueue()
-    progress_task_id: str | None = None
-
-    async def execute(task: dict[str, Any], *, claimed_provider_id: str | None) -> dict[str, Any]:
-        del claimed_provider_id
-        context = current_text_task()
-        if context is None or context.on_progress is None or task["project_name"] != "progress-demo":
-            raise RuntimeError("Unexpected task in fixture recorder")
-        context.on_progress(TextProgress("waiting", "claude-sonnet-4"))
-        ready.set()
-        try:
-            await asyncio.wait_for(release.wait(), timeout=15)
-            return {}
-        finally:
-            finished.set()
-
-    backend.create_generation_worker = lambda: GenerationWorker(
-        queue=recording_queue,
-        executor=execute,
-        resume_executor=backend.execute_resume_video_task,
-    )
-
-    @backend.app.post("/__record/start-progress", include_in_schema=False)
-    async def start_progress() -> None:
-        nonlocal progress_task_id
-        worker = backend.app.state.generation_worker
-        ready.clear()
-        release.clear()
-        finished.clear()
-        recording_queue.claim_enabled = True
-        try:
-            enqueued = await worker.queue.enqueue_task(
-                project_name="progress-demo",
-                task_type="text_episode_plan",
-                media_type="text",
-                resource_id="episode-planning",
-                payload={},
-            )
-            progress_task_id = str(enqueued["task_id"])
-            worker.wake()
-            await asyncio.wait_for(ready.wait(), timeout=15)
-        finally:
-            recording_queue.claim_enabled = False
-
-    @backend.app.post("/__record/finish-progress", include_in_schema=False)
-    async def finish_progress() -> None:
-        worker = backend.app.state.generation_worker
-        recording_queue.claim_enabled = False
-        release.set()
-        await asyncio.wait_for(finished.wait(), timeout=15)
-        if progress_task_id is None:
-            return
-        deadline = asyncio.get_running_loop().time() + 15.0
-        while asyncio.get_running_loop().time() < deadline:
-            row = await worker.queue.get_task(progress_task_id)
-            if row is not None:
-                if row["status"] == "succeeded":
-                    return
-                if row["status"] in {"failed", "cancelled"}:
-                    raise RuntimeError(
-                        f"Progress recording task {progress_task_id} ended with {row['status']}: {row.get('error')}"
-                    )
-            await asyncio.sleep(0.05)
-        raise TimeoutError(f"Progress recording task {progress_task_id} did not settle")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
@@ -229,7 +126,6 @@ def main() -> None:
 
         get_driver_registry().register(ClaudeCodeDriver(default_cli_path=str(Path(workdir) / "missing-claude")))
         pin_agent_clis()
-        install_progress_recording()
         uvicorn.run(app, host=args.host, port=args.port)
 
 

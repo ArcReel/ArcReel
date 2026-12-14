@@ -47,6 +47,8 @@ async function release(request: APIRequestContext, taskIds: string[], outcome: "
   await post(request, "/__playwright/release", { task_ids: taskIds, outcome });
 }
 
+type Submission = { generation_batch: { members: { task_id: string }[] } };
+
 async function submit<T>(button: Locator, path: string): Promise<T> {
   const [response] = await Promise.all([
     button.page().waitForResponse((reply) => reply.request().method() === "POST" && new URL(reply.url()).pathname === path),
@@ -77,7 +79,7 @@ function assetMenu(page: Page, name: string) {
 
 async function openCharacter(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
-  return page.getByRole("dialog", { name, exact: true });
+  return page.getByTestId("studio-inspector");
 }
 
 function derivative(sheet: Locator, name: string) {
@@ -92,14 +94,11 @@ test("an older active image appears in usage and blocks asset writes while allow
   await post(request, `/__playwright/history/${project}`);
   expect(await recentIds(request, project)).not.toContain(task_id);
 
-  await page.goto(`/app/projects/${project}/characters`);
-  await page.getByRole("button", { name: /^使用记录 · 参考费用/ }).click();
-  const usage = page.getByRole("dialog", { name: "使用记录" });
-  await expect(usage.getByRole("region", { name: "进行中" }).getByRole("img", { name: "图片" })).toBeVisible();
-  await usage.getByRole("link", { name: "查看全部记录" }).click();
+  await page.goto(`/app/studio/${project}/assets`);
+  await page.goto("/app/settings?section=usage");
   await expect(page.getByRole("table").getByText("进行中 · 1", { exact: true })).toBeVisible();
   await page.goBack();
-
+  const sheet = await openCharacter(page, HERO);
   await assetMenu(page, HERO).click();
   await expect(page.getByRole("menuitem", { name: "加入资产库" })).toBeDisabled();
   await page.keyboard.press("Escape");
@@ -110,16 +109,16 @@ test("an older active image appears in usage and blocks asset writes while allow
   await post(request, `${characterApi}/rename`, rename);
   await expectBusy(await request.post(`${characterApi}/rename`, { data: { ...rename, dry_run: false } }));
 
-  const sheet = await openCharacter(page, HERO);
   await sheet.getByRole("button", { name: "添加别名" }).click();
   const alias = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "别名" }) });
   await alias.getByRole("textbox", { name: "别名" }).fill("讲解员");
   await alias.getByRole("button", { name: "添加", exact: true }).click();
   await expect(sheet.getByRole("button", { name: "删除别名「讲解员」" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await sheet.getByRole("button", { name: "关闭检查器" }).click();
   await expect(sheet).toBeHidden();
 
   await release(request, [task_id]);
+  await openCharacter(page, HERO);
   await assetMenu(page, HERO).click();
   const exportItem = page.getByRole("menuitem", { name: "加入资产库" });
   await expect(exportItem).toBeEnabled();
@@ -191,19 +190,19 @@ test("sibling derivatives can run together and voice can finish off the first ta
   const a = await post<{ task_id: string }>(request, generateDerivative(HERO.normalize("NFD"), first.normalize("NFD")));
   await expectBusy(await request.post(generateBase));
 
-  await page.goto(`/app/projects/${project}/characters`);
+  await page.goto(`/app/studio/${project}/assets`);
   const sheet = await openCharacter(page, HERO);
   await expect(derivative(sheet, first).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
-  const { task_id: siblingId } = await submit<{ task_id: string }>(
+  const { generation_batch: { members: [{ task_id: siblingId }] } } = await submit<Submission>(
     derivative(sheet, second).getByRole("button", { name: "生成造型设定图" }),
-    generateDerivative(HERO, second),
+    `${projectApi}/generation/submit`,
   );
   await expectRunningTogether(request, projectApi, [a.task_id, siblingId]);
   await expect(derivative(sheet, second).getByRole("button", { name: "生成中…", exact: true })).toBeDisabled();
   await release(request, [a.task_id, siblingId]);
 
   await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeEnabled();
-  const base = await submit<{ task_id: string }>(sheet.getByRole("button", { name: "重新生成设定图" }), generateBase);
+  const { generation_batch: { members: [base] } } = await submit<Submission>(sheet.getByRole("button", { name: "重新生成设定图" }), `${projectApi}/generation/submit`);
   await expect(derivative(sheet, second).getByRole("button", { name: "生成造型设定图" })).toBeDisabled();
   await expectBusy(await request.post(generateDerivative(HERO.normalize("NFD"), first.normalize("NFD"))));
 
@@ -237,6 +236,7 @@ test("sibling derivatives can run together and voice can finish off the first ta
 
 test("batch settlement sends a notification after task results fall off the recent page", async ({ page, request }) => {
   const project = "batch-workflow";
+  await post(request, `${API}/providers/gemini-aistudio/credentials`, { name: "Batch image fixture", api_key: "local-smoke-key" });
   const projectApi = await createProject(request, project, "批次与制作进度");
   await post(request, `${projectApi}/episodes`, { title: "第一集" });
   await addCharacter(request, projectApi, "角色甲");
@@ -253,21 +253,21 @@ test("batch settlement sends a notification after task results fall off the rece
     data: { script_file, base_revision: edit_result.revision, characters_in_segment: ["角色甲", "角色乙"] },
   })).toBeOK();
 
-  await page.goto(`/app/projects/${project}/characters`);
-  await page.getByRole("button", { name: "生成待生成的角色（2）" }).click();
-  const batch = page.getByRole("dialog", { name: "生成待生成的设定图" });
-  await expect(batch.getByText("将生成 2 张")).toBeVisible();
-  const { members } = await submit<{ members: { task_id: string }[] }>(
-    batch.getByRole("button", { name: "开始生成" }), `${projectApi}/asset-sheets/batch`,
+  await page.goto(`/app/studio/${project}/assets`);
+  await page.getByRole("button", { name: "补本集设定图" }).click();
+  const batch = page.getByRole("dialog", { name: /补本集设定图/ });
+  const { generation_batch: { members } } = await submit<Submission>(
+    batch.getByRole("button", { name: /生成 2 张/ }), `${projectApi}/generation/submit`,
   );
   expect(members).toHaveLength(2);
   const ids = members.map(({ task_id }) => task_id);
+  await page.getByRole("dialog", { name: /提交结果/ }).getByRole("button", { name: "关闭", exact: true }).last().click();
   await expect(batch).toBeHidden();
 
   await post(request, `/__playwright/history/${project}`);
   const before = await recentIds(request, project);
   for (const id of ids) expect(before).not.toContain(id);
-  await page.getByRole("button", { name: /^1 第一集/ }).click();
+  await page.getByRole("button", { name: "脚本", exact: true }).click();
   const studio = await page.context().newPage();
   const original = `/app/studio/${project}/episodes/1/shots`;
   await expectRunningTogether(request, projectApi, ids);
@@ -281,7 +281,7 @@ test("batch settlement sends a notification after task results fall off the rece
 
   await page.getByRole("button", { name: /^工作区通知/ }).click();
   const notifications = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "工作区通知" }) });
-  await expect(notifications.getByText("设定图批量生成结束：0 张已生成，2 张失败")).toHaveCount(1);
+  await expect(notifications.getByText(/失败 2/)).toHaveCount(1);
   await expect(notifications.getByRole("listitem")).toHaveCount(1);
 
   await studio.getByRole("button", { name: "工作区通知，未读 1 条" }).click();

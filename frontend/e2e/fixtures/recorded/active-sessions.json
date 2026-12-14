@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "path": "/api/v1/agent/sessions/active",
+  "status": 200,
+  "body": {
+    "sessions": []
+  }
+}

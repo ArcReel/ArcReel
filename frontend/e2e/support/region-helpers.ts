@@ -1,5 +1,4 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect } from "@playwright/test";
 
 export function viewport(page: Page) {
   const size = page.viewportSize();
@@ -28,11 +27,4 @@ export async function waitForEntrance(target: Locator) {
       await Promise.allSettled(animations.map((animation) => animation.finished));
     }
   });
-}
-
-export async function clearAgentOverlay(page: Page) {
-  if (viewport(page).width >= 1280) return;
-  const toggle = page.getByRole("button", { name: "Agent", exact: true });
-  if (await toggle.getAttribute("aria-pressed") === "true") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
 }

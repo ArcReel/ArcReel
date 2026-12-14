@@ -44,6 +44,7 @@ const RECORDINGS: Recording[] = [
   { file: "custom-providers", method: "GET", path: "/api/v1/custom-providers" },
   { file: "custom-providers-endpoints", method: "GET", path: "/api/v1/custom-providers/endpoints" },
   { file: "onboarding-status", method: "GET", path: "/api/v1/onboarding/status" },
+  { file: "active-sessions", method: "GET", path: "/api/v1/agent/sessions/active" },
   { file: "projects", method: "GET", path: "/api/v1/projects" },
   { file: "deleted-projects", method: "GET", path: "/api/v1/deleted-projects" },
   { file: "project-demo-workspace", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/workspace` },
@@ -60,13 +61,6 @@ const RECORDINGS: Recording[] = [
   { file: "tasks-lookup", method: "POST", path: "/api/v1/tasks/lookup", json: { task_ids: [] } },
   { file: "tasks-stats", method: "GET", path: "/api/v1/tasks/stats" },
   { file: "project-demo-tasks-stats", method: "GET", path: `/api/v1/tasks/stats?project_name=${DEMO_PROJECT}` },
-  { file: "project-demo-usage-summary", method: "GET", path: `/api/v1/usage/summary?project_name=${DEMO_PROJECT}` },
-  {
-    file: "project-demo-usage-records-recent",
-    method: "GET",
-    path: `/api/v1/usage/records?limit=10&project_name=${DEMO_PROJECT}&status=success,failed,cancelled`,
-  },
-  { file: "project-demo-usage-records-pending", method: "GET", path: `/api/v1/usage/records?project_name=${DEMO_PROJECT}&status=pending` },
   { file: "project-demo-video-capabilities", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/video-capabilities`, status: 422 },
   { file: "project-demo-assistant-skills", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/assistant/skills` },
   { file: "project-demo-assistant-sessions", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/assistant/sessions` },
@@ -123,8 +117,6 @@ const RECORDINGS: Recording[] = [
   { file: "project-demo-file-view", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/file-view?path=` },
   { file: "project-demo-file-view-scripts", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/file-view?path=scripts` },
   { file: "project-demo-trash", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/trash` },
-  { file: "project-demo-episode-grid-capability", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/grid-capability?episode=1&script_file=episode_1.json` },
-  { file: "project-demo-grids", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/grids` },
   { file: "project-demo-grids-review-1", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/grids?review_episode=1` },
   { file: "project-demo-edit-timelines", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/edit-timelines?episode=1` },
   { file: "comfyui-audio-aspect-create", method: "POST", path: "/api/v1/custom-endpoints", json: COMFYUI_AUDIO_ASPECT },
@@ -307,10 +299,6 @@ async function record(perturb: boolean): Promise<Map<string, string>> {
       files.set(`${recording.file}.json`, `${JSON.stringify(recorded, null, 2)}\n`);
     }
     for (const recording of RECORDINGS) await recordResponse(recording);
-    await postJson(baseUrl, token, "/api/v1/projects", { name: "progress-demo", title: "文本进展", generation_mode: "storyboard" });
-    await postJson(baseUrl, token, "/__record/start-progress", {});
-    await recordResponse({ file: "running-text-task", method: "GET", path: "/api/v1/projects/progress-demo/tasks/active" });
-    await postJson(baseUrl, token, "/__record/finish-progress", {});
     return files;
   } finally {
     if (!exited) backend.kill("SIGTERM");

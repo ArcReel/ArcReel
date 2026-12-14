@@ -133,4 +133,4 @@ defineRegionScenarios("资产库", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-], { spec: "asset-library.spec.ts" });
+]);
