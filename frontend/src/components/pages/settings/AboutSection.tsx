@@ -29,12 +29,12 @@ export function AboutSection() {
   const mountedRef = useRef(true);
   const versionLabelId = useId();
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const fetchVersion = useCallback(async () => {
     setError(null);

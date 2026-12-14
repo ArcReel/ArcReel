@@ -10,12 +10,11 @@ export const ROUTE_APP_STUDIO = "/app/studio";
 
 /**
  * 设置深链的目的地（`?section=`）。全局设置只有六页（SETTINGS_PAGES），供应商与 Agent 两页内含多个分区，
- * 通用页内的 media-storage、deleted-projects 是页内锚点；旧链接按 settingsPageOf() 落到所属页。
+ * 通用页内的 media-storage 保留原链接，focus=deleted-projects 定位到已删除项目；旧链接按 settingsPageOf() 落到所属页。
  */
 export const SETTINGS_SECTIONS = [
   "general",
   "media-storage",
-  "deleted-projects",
   "appearance",
   "providers",
   "default-models",
@@ -38,7 +37,6 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   general: "general",
   "media-storage": "general",
-  "deleted-projects": "general",
   appearance: "appearance",
   providers: "providers",
   "default-models": "providers",

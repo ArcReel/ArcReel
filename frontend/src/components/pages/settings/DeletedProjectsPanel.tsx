@@ -291,7 +291,14 @@ function PurgeDeletedProjectDialog({
         </AlertDialogBody>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={running}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={running || blocked} onClick={() => void confirm()}>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={running || blocked}
+            onClick={(event) => {
+              event.preventDefault();
+              void confirm();
+            }}
+          >
             {running && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
             {t("dashboard:deleted_projects_purge_confirm")}
           </AlertDialogAction>

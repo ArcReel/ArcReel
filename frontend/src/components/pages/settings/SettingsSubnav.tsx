@@ -52,6 +52,7 @@ export function SubnavPage({
               )}
               <Link
                 href={settingsSectionPath(item.section)}
+                onClick={selected ? (event) => event.preventDefault() : undefined}
                 replace
                 aria-current={selected ? "page" : undefined}
                 className={cn(
