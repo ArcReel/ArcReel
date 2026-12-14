@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { ScriptEditOperation } from "@/api/types";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";

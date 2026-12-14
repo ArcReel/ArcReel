@@ -12,8 +12,8 @@ import { hasActiveAssetName } from "@/components/canvas/lorebook/assetBusyGuard"
 import { markerOf, toGalleryAsset, type GalleryAssetSource } from "@/components/canvas/lorebook/gallery-model";
 import { GalleryStatusMarker } from "@/components/canvas/lorebook/GalleryStatusMarker";
 import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { Button } from "@/components/ui/button";

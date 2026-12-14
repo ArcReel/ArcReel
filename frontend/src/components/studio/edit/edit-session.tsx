@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LayoutGrid, Scissors } from "lucide-react";
 import { API } from "@/api";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle,

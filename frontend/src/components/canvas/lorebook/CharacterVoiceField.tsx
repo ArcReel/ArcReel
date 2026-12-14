@@ -23,7 +23,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { CharacterVoiceBinding } from "@/types";
 import { errMsg } from "@/utils/async";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 import { useTrackWrite } from "./useAssetWrites";
 import { VoiceSampleButton } from "./VoiceSampleButton";

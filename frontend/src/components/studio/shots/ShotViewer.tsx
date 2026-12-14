@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Maximize, Minus, Plus, Scan } from "lucide-react";
 import { cn } from "cn";
 import { API, type VersionInfo } from "@/api";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";

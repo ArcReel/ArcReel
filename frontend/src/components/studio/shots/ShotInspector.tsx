@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Clapperboard, Expand, Film, ImageIcon, Settings2 } from "lucide-react";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
+import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { Button } from "@/components/ui/button";
 import { ReferenceVideoCard } from "@/components/canvas/reference/ReferenceVideoCard";

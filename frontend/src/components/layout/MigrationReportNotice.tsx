@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { FileText, Loader2 } from "lucide-react";
 
 import { API } from "@/api";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { MigrationReportContent } from "@/components/shared/project-diagnostics/MigrationReportContent";
 import { Button } from "@/components/ui/button";
 import {

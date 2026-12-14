@@ -7,7 +7,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { rejectIfAssetBusy } from "./assetBusyGuard";
 import { AssetImageDialog } from "./AssetImageDialog";
 import { useTrackWrite } from "./useAssetWrites";

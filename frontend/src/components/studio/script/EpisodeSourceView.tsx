@@ -5,7 +5,7 @@ import { episodesApi } from "@/api/episodes";
 import { ApiRequestError } from "@/api/errors";
 import { projectsApi } from "@/api/projects";
 import { SourceKindSelect } from "@/components/canvas/episodes/SourceKindSelect";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Bot, CheckSquare, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
+import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSummary";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
