@@ -61,7 +61,7 @@ export function UsageHeaderEntry({ projectName }: { projectName: string }) {
         <span className="num">{primaryText}</span>
         {others.map(([currency, amount]) => (
           <span key={currency} className="num text-xs font-normal text-muted-foreground">
-            {formatCurrencyAmount(currency, amount)}
+            {" "}{formatCurrencyAmount(currency, amount)}
           </span>
         ))}
         {activeCount > 0 && (
@@ -69,7 +69,7 @@ export function UsageHeaderEntry({ projectName }: { projectName: string }) {
             aria-hidden="true"
             className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground"
           >
-            {activeCount > 9 ? "9+" : activeCount}
+            {" "}{activeCount > 9 ? "9+" : activeCount}
           </span>
         )}
       </PopoverTrigger>

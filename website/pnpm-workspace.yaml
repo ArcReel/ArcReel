@@ -4,3 +4,7 @@ allowBuilds:
 overrides:
   qs: "^6.16.0"
   serialize-javascript: "^7.0.5"
+  "css-what@6": "8.1.0"
+  "katex@0.16": "0.18.2"
+  "tinypool@1": "2.1.2"
+  "websocket-driver@0.7": "0.8.3"

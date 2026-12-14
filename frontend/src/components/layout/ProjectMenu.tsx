@@ -83,10 +83,10 @@ export function ProjectMenu() {
           <Button
             variant="ghost"
             className="h-9 min-w-0 shrink justify-start text-left"
-            aria-label={t("dashboard:project_switcher_label", { name: projectTitle })}
           />
         }
       >
+        <span className="sr-only">{t("dashboard:project_switcher_label")}</span>
         <span className="flex min-w-0 flex-col">
           <TruncatedText text={projectTitle} focusable={false} className="text-sm font-medium" />
           {modeLine && <span className="truncate text-xs font-normal text-muted-foreground">{modeLine}</span>}
