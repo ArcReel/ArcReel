@@ -99,17 +99,6 @@ class _PartialHeader(BaseModel):
     protected: bool = False
 
 
-class PartialEntry(BaseModel):
-    """片段清单条目：去掉 frontmatter 的正文、锁定标记与引用它的模版 id（按注册顺序）。"""
-
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    name: str
-    source: str
-    protected: bool
-    referenced_by: list[str]
-
-
 class PromptTemplates:
     def __init__(self, directory: Path) -> None:
         self._env = SandboxedEnvironment(
@@ -125,8 +114,7 @@ class PromptTemplates:
         self._newline_marker = f"\x00{uuid4().hex}\x00"
         self._partials_dir = (directory / "partials").resolve()
         self._partials: dict[str, Template] = {}
-        self._partial_sources: dict[str, tuple[str, bool]] = {}
-        self._sources: dict[str, list[str]] = {}
+        self._partial_sources: dict[str, str] = {}
         self._registry: dict[str, tuple[TemplateMeta, str, Template]] = {}
         if not directory.is_dir():
             raise TemplateError(f"模版目录不存在: {directory}")
@@ -148,9 +136,7 @@ class PromptTemplates:
             raise TemplateError(f"{path}: 模版 id 使用了保留前缀 partials/: {metadata.id}")
         if metadata.id in self._registry:
             raise TemplateError(f"{path}: 重复模版 id {metadata.id}")
-        partials: dict[str, str] = {}
-        referenced = self._collect(metadata, body, partials, set(), ())
-        self._sources[metadata.id] = list(partials)
+        referenced = self._collect(metadata, body, set(), ())
         if undeclared := referenced - metadata.slots.keys():
             raise TemplateError(f"{metadata.id}: 未声明槽位 {sorted(undeclared)}")
         if unused := metadata.slots.keys() - referenced:
@@ -204,22 +190,6 @@ class PromptTemplates:
     def list_templates(self) -> list[TemplateMeta]:
         return [metadata.model_copy(deep=True) for metadata, _, _ in self._registry.values()]
 
-    def read_source(self, template_id: str) -> tuple[str, list[PartialEntry]]:
-        """模版正文与它引用的片段清单，按首次引用顺序；变体族展开为全部轴值。"""
-        _, body, _ = self._get(template_id)
-        return body, [self._partial_entry(name) for name in self._sources[template_id]]
-
-    def read_partial(self, name: str) -> PartialEntry:
-        """按片段名取单个清单条目；只认得被至少一份模版引用的片段。"""
-        if name not in self._partial_sources:
-            raise TemplateError(f"未知片段: {name}")
-        return self._partial_entry(name)
-
-    def _partial_entry(self, name: str) -> PartialEntry:
-        source, protected = self._partial_sources[name]
-        referenced_by = [template_id for template_id, names in self._sources.items() if name in names]
-        return PartialEntry(name=name, source=source, protected=protected, referenced_by=referenced_by)
-
     def _protect_newlines(self, value: Any) -> Any:
         """槽位值里的换行换成占位符，塌缩与块级判定只看模版自身的换行，渲染末尾再还原。"""
         if isinstance(value, str) and not isinstance(value, _Fragment):
@@ -241,24 +211,22 @@ class PromptTemplates:
         return path
 
     def _read_partial(self, name: str) -> str:
-        """读取片段正文；文件以 frontmatter 开头时只取其中的 ``protected``。"""
+        """读取片段正文；文件以 frontmatter 开头时校验后去掉，frontmatter 只允许 ``protected``。"""
         if name not in self._partial_sources:
             raw = self._partial_path(name).read_text(encoding="utf-8")
-            protected = False
             if raw.startswith("---\n") and "\n---\n" in raw[4:]:
                 header, raw = raw[4:].split("\n---\n", 1)
                 try:
-                    protected = _PartialHeader.model_validate(yaml.safe_load(header) or {}).protected
+                    _PartialHeader.model_validate(yaml.safe_load(header) or {})
                 except ValidationError as exc:
                     raise TemplateError(f"片段 {name}: frontmatter 无效: {exc}") from exc
-            self._partial_sources[name] = raw, protected
-        return self._partial_sources[name][0]
+            self._partial_sources[name] = raw
+        return self._partial_sources[name]
 
     def _collect(
         self,
         metadata: TemplateMeta,
         source: str,
-        partials: dict[str, str],
         provided: set[str],
         stack: tuple[str, ...],
     ) -> set[str]:
@@ -293,11 +261,9 @@ class PromptTemplates:
                 if partial_name in stack:
                     raise TemplateError(f"{metadata.id}: 片段循环引用: {partial_name}")
                 text = self._read_partial(partial_name)
-                partials[partial_name] = text
                 variables |= self._collect(
                     metadata,
                     text,
-                    partials,
                     provided | {kw.key for kw in call.kwargs},
                     (*stack, partial_name),
                 )

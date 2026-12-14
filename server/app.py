@@ -138,7 +138,7 @@ from server.routers.providers import (
     provider_models,
     providers,
 )
-from server.routers.system import api_keys, object_storage, onboarding, prompt_templates, system, system_config, usage
+from server.routers.system import api_keys, object_storage, onboarding, system, system_config, usage
 from server.routers.system import auth as auth_router
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
@@ -612,9 +612,6 @@ app.include_router(
     tags=["Agent 记忆"],
 )
 app.include_router(onboarding.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["首次使用引导"])
-app.include_router(
-    prompt_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["提示词模版"]
-)
 
 app.include_router(auth_router.public_router, prefix="/api/v1", tags=["认证"])
 app.include_router(files.public_router, prefix="/api/v1", tags=["文件管理"])
