@@ -235,21 +235,23 @@ export function AddCredentialModal({
     }
   };
 
-  const submitDisabled = isLocalAcp
-    ? submitting || !form.cliPath.trim() || (mode === "edit" && !form.isDirty(initial))
-    : submitting ||
-      oauthBusy ||
-      Boolean(pendingLoginId) ||
-      Boolean(oauthProbeError && !detectedAccount) ||
-      Boolean(completedLogin && !account?.account_ref && !account?.account_label) ||
-      (mode === "create" && (probingOAuth || !detectedAccount)) ||
-      (mode === "edit" && !form.isDirty(initial) && !accountChanged);
+  const changed = form.isDirty(initial) || (mode === "edit" && accountChanged);
+  const submitDisabled =
+    submitting ||
+    (mode === "edit" && !changed) ||
+    (isLocalAcp
+      ? !form.cliPath.trim()
+      : oauthBusy ||
+        Boolean(pendingLoginId) ||
+        Boolean(oauthProbeError && !detectedAccount) ||
+        Boolean(completedLogin && !account?.account_ref && !account?.account_label) ||
+        (mode === "create" && (probingOAuth || !detectedAccount)));
 
   useLeaveGuard({
     scope: "direct-agent",
-    dirty: open && (form.isDirty(initial) || !!oauthCallbackInput || !!completedLogin),
+    dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
-    save: async () => !submitDisabled && handleSubmit(),
+    save: submitDisabled ? null : handleSubmit,
     discard: onClose,
   });
   const cancel = () => confirmLeave(onClose, { scope: "direct-agent" });
