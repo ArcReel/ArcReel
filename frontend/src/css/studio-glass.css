@@ -424,7 +424,7 @@ html[data-studio-glass] [data-change-dot]::after {
     .sg-popup { opacity: 0; scale: .96; }
 }
 .sg-press { transition-property: transform, scale, color, background-color, box-shadow; }
-html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled) { scale: .97; }
+html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visible) { scale: .97; }
 @media (hover: hover) and (pointer: fine) {
     html:not([data-sg-motion="reduce"]) .sg-press.bg-primary:hover:not(:disabled) {
         transform: translateY(-1px);
@@ -506,3 +506,34 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled) { scale: .97
 }
 .sg-resize:is(:hover, :focus-visible, [data-dragging])::after { opacity: 1; }
 .sg-resize[data-dragging]::after { background: var(--sg-brand); box-shadow: 0 0 7px var(--sg-brand-glow); }
+
+.sg-progress {
+    appearance: none;
+    border: none;
+    border-radius: 4px;
+    background: linear-gradient(90deg, transparent, var(--sg-brand), transparent) 0 0 / 55% 100% no-repeat var(--sg-brand-soft);
+    animation: sg-progress 1.4s ease-in-out infinite alternate;
+}
+.sg-progress::-webkit-progress-bar { background: transparent; }
+@keyframes sg-progress { from { background-position-x: -50%; } to { background-position-x: 150%; } }
+
+.sg-topbar { container: studio-top / inline-size; }
+.sg-topbar .sg-seg { background: color-mix(in srgb, var(--sg-well-2) 74%, transparent); }
+.sg-topbar .sg-seg button { font-size: .93rem; height: min(2.43rem, 38px); padding-inline: .57rem .93rem; }
+.sg-pending-short { display: none; }
+@container studio-top (width < 65rem) {
+    .sg-topbar .sg-seg-meta { display: none; }
+    .sg-topbar .sg-seg button { padding-inline: .5rem; gap: .35rem; }
+}
+@container studio-top (width < 54rem) {
+    .sg-topbar .sg-pending-label { display: none; }
+    .sg-topbar .sg-pending-short { display: inline; }
+    .sg-topbar:not(:lang(zh)) .sg-seg button:not([data-selected]) .sg-seg-label { display: none; }
+}
+@container studio-top (width < 46rem) {
+    .sg-topbar .sg-seg button:not([data-selected]) .sg-seg-label { display: none; }
+}
+@container studio-top (width < 38rem) {
+    .sg-topbar .sg-seg-label { display: none; }
+    .sg-topbar .sg-seg button { padding-inline: .25rem; }
+}

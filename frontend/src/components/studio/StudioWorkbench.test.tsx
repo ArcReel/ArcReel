@@ -3,8 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
 import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
@@ -124,4 +126,61 @@ it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层�
   const dialog = await screen.findByRole("dialog");
   expect.soft(dialog.querySelector("video")).toHaveAttribute("src", expect.stringContaining("/videos/a.mp4"));
   expect(pause.mock.contexts).toContain(video);
+});
+
+it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留旧标题", async () => {
+  mockEpisodes().mockResolvedValue(null);
+  const rename = vi.spyOn(episodesApi, "updateEpisodeTitle").mockResolvedValue({ success: true, episode: { episode: 1, title: "初雪" } });
+  const router = await openWorkbench("live/episodes/1/script");
+  const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const bar = within(screen.getByTestId("studio-topbar"));
+  const edit = () => {
+    fireEvent.click(bar.getByRole("button", { name: "编辑分集标题" }));
+    const input = bar.getByRole("textbox");
+    fireEvent.change(input, { target: { value: " 初雪 " } });
+    return input;
+  };
+  fireEvent.keyDown(edit(), { key: "Escape" });
+  expect(rename).not.toHaveBeenCalled();
+  const input = edit();
+  await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+  expect(rename).toHaveBeenCalledExactlyOnceWith("live", 1, "初雪");
+  expect(refresh).toHaveBeenCalledWith("live", { scope: { episodes: [1] } });
+  const script = bar.getByRole("button", { name: "脚本" });
+  expect(script).toHaveAttribute("aria-current", "page");
+  fireEvent.keyDown(script, { key: "ArrowRight" });
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/assets$/);
+  expect(bar.getByRole("button", { name: "资产" })).toHaveAttribute("aria-current", "page");
+  expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
+});
+
+it("待处理项按阶段跳转并提供返回入口，收起的侧栏保留会话短标题", async () => {
+  mockEpisodes().mockResolvedValue(null);
+  vi.mocked(API.listAssistantSessions).mockResolvedValue({
+    sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
+  });
+  vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
+    { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "write_script", shot_number: null },
+  ] });
+  const router = await openWorkbench("live/episodes/1/script");
+  expect(screen.getByRole("button", { name: /修正夜景灯光/ })).toHaveTextContent("修正夜景");
+  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  expect(router.history.at(-1)).toMatch(/episodes\/2\/script$/);
+  expect(screen.getByTestId("studio-return")).toHaveTextContent("返回原处");
+  fireEvent.click(screen.getByRole("button", { name: "不再返回" }));
+  expect(screen.getByRole("button", { name: "下一步" })).toBeInTheDocument();
+});
+
+it("下一步在当前位置时显示原因与操作，避免无反馈地跳回当前页", async () => {
+  mockEpisodes().mockResolvedValue(null);
+  vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
+    { stage: "script", target: { kind: "episode", episode_id: 1 }, reason: "empty_script", action: "add_shot", shot_number: null },
+  ] });
+  const router = await openWorkbench("live/episodes/1/script");
+  const length = router.history.length;
+  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  const panel = await screen.findByRole("dialog", { name: "待处理清单" });
+  expect(panel).toHaveTextContent("本集还没有镜头");
+  expect(panel).toHaveTextContent("添加镜头");
+  expect(router.history).toHaveLength(length);
 });

@@ -1,6 +1,14 @@
 import type enDashboard from "@/i18n/en/dashboard";
 
 export default {
+  studio_edit_title: "Sửa tiêu đề tập",
+  studio_script_draft: "Bản nháp kịch bản",
+  studio_agents_error: "Lỗi {{n}}",
+  studio_tasks_empty: "Chưa có tác vụ",
+  studio_task_locked: "Đã chạy, không thể hủy",
+  studio_pending_count: "{{n}} việc cần xử lý",
+  studio_pending_cost: "Xem miễn phí. Hãy kiểm tra chi phí ước tính trước khi tạo.",
+  studio_task_recent: "Tác vụ gần đây",
   // 全局设置六页（#4512）
   settings_nav_general: "Chung",
   settings_nav_appearance: "Giao diện",

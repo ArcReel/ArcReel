@@ -97,8 +97,11 @@ export function useTaskCancellation(
           failureDetail: null,
         });
       } catch (err) {
-        // 任务已不在可取消状态（404/409）或预览被更新的操作接管时静默放弃；其余错误记入日志
-        if (!(err instanceof ApiRequestError && (err.status === 404 || err.status === 409))) {
+        // 排队项可能在点击前刚开始执行，立即对账以撤下过期的取消按钮。
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiRequestError && (err.status === 404 || err.status === 409)) {
+          await useTasksStore.getState().refreshTasks();
+        } else {
           reportNonAbortError("task-cancellation:preview-single", err, controller.signal);
         }
       }

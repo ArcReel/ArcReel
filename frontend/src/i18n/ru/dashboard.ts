@@ -1,6 +1,14 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
+  studio_edit_title: "Изменить название серии",
+  studio_script_draft: "Черновик сценария",
+  studio_agents_error: "Ошибки {{n}}",
+  studio_tasks_empty: "Задач пока нет",
+  studio_task_locked: "Уже запущено, отмена недоступна",
+  studio_pending_count: "Осталось {{n}}",
+  studio_pending_cost: "Просмотр бесплатный. Перед генерацией проверьте оценку стоимости.",
+  studio_task_recent: "Недавние задачи",
   // 全局设置六页（#4512）
   settings_nav_general: "Общие",
   settings_nav_appearance: "Оформление",

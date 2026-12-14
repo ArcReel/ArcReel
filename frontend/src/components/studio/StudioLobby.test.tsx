@@ -8,6 +8,7 @@ import { API, ApiRequestError } from "@/api";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
+import { defaultTaskStats } from "@/stores/tasks-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
@@ -31,6 +32,8 @@ beforeEach(() => {
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true });
   vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
+  vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+  vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
   vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
 });
 
@@ -103,6 +106,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
     sessions: [
       { id: "s-a", episode_id: null, project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
       { id: "s-b", episode_id: 3, project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
+      { id: "s-c", episode_id: 1, project_name: "sun", title: "构思", status: "error", attention: null, updated_at: "" },
     ],
   });
   const router = await openLobby();
@@ -112,11 +116,12 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 1 · 等你确认 1" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 1 · 等你确认 1 · 出错 1" }));
   const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("夜巡（night-a） · 运行中"),
     expect.stringContaining("夜巡（night-b） · 等你确认"),
+    expect.stringContaining("白昼 · 出错"),
   ]);
   fireEvent.click(rows[1]!);
   expect(router.history.at(-1)).toBe("/app/studio/night-b/episodes/3/script?session=s-b");

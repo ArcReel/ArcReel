@@ -1,30 +1,27 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
-import { ChevronRight, FolderOpen, Hand, Library, ListChecks, Loader2, LogOut, Settings, Sparkles } from "lucide-react";
+import { AlertCircle, ChevronRight, FolderOpen, Hand, Library, Loader2, Settings } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
-import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS } from "@/app-routes";
+import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
 import { BRAND } from "@/branding";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useAuthStore } from "@/stores/auth-store";
+import { BrandOrb } from "@/components/ui/orb";
+import { useTaskRefresh } from "@/hooks/useTaskRefresh";
+import { AccountRow } from "./AccountRow";
+import { TaskCenterPopover } from "./TaskCenterPopover";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { ActiveAgentSession, TaskItem } from "@/types";
+import type { ActiveAgentSession } from "@/types";
 import { reportNonAbortError } from "@/utils/async";
-import { buildStudioPath, studioProjectPath } from "../studio-location";
+import { buildStudioPath } from "../studio-location";
 
 const ACTIVITY_POLL_MS = 10_000;
 const ACTIVITY_TIMEOUT_MS = 8_000;
 
-interface LobbyActivity {
-  sessions: ActiveAgentSession[];
-  tasks: TaskItem[];
-}
-
-/** 各项目的活跃会话与任务：大厅打开且页面可见时定时刷新，会话读取失败时隐藏过期状态。 */
-function useLobbyActivity(): LobbyActivity {
-  const [activity, setActivity] = useState<LobbyActivity>({ sessions: [], tasks: [] });
+function useActiveAgents() {
+  const [sessions, setSessions] = useState<ActiveAgentSession[]>([]);
   useEffect(() => {
     let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -38,16 +35,12 @@ function useLobbyActivity(): LobbyActivity {
       controller = new AbortController();
       const scope = controller.signal;
       const signal = AbortSignal.any([scope, AbortSignal.timeout(ACTIVITY_TIMEOUT_MS)]);
-      // 两个读取独立发布，任何一个挂起都不阻塞下一轮。
       void API.listActiveAgentSessions({ signal }).then(({ sessions }) => {
-        if (!signal.aborted) setActivity((prev) => ({ ...prev, sessions }));
+        if (!signal.aborted) setSessions(sessions);
       }).catch((error: unknown) => {
-        if (!scope.aborted) setActivity((prev) => ({ ...prev, sessions: [] }));
+        if (!scope.aborted) setSessions([]);
         reportNonAbortError("lobby sessions", error, scope);
       });
-      void API.getActiveTasks(null, { signal }).then(({ items }) => {
-        if (!signal.aborted) setActivity((prev) => ({ ...prev, tasks: items }));
-      }).catch((error: unknown) => reportNonAbortError("lobby tasks", error, scope));
       timer = setTimeout(refresh, ACTIVITY_POLL_MS);
     };
     refresh();
@@ -57,41 +50,43 @@ function useLobbyActivity(): LobbyActivity {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  return activity;
+  return sessions;
 }
 
 const navClass = (current: boolean) =>
   cn(
-    "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-    current ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+    "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+    current ? "bg-(--sg-glass-thumb) text-foreground shadow-(--sg-glass-thumb-shadow)" : "text-muted-foreground hover:text-foreground",
   );
 
-export function LobbyTopBar({ labels }: { labels: ReadonlyMap<string, string> }) {
+export function GlobalTopBar({ labels }: { labels?: ReadonlyMap<string, string> }) {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
   const configComplete = useConfigStatusStore((s) => s.isComplete);
-  const activity = useLobbyActivity();
-  const label = (name: string) => labels.get(name) ?? name;
+  const [path] = useLocation();
+  const sessions = useActiveAgents();
+  useTaskRefresh(null);
+  const label = (name: string) => labels?.get(name) ?? name;
 
   return (
-    <header data-testid="lobby-topbar" className="glass-surface flex h-12 shrink-0 items-center gap-2 rounded-xl px-2">
+    <header data-testid="lobby-topbar" className="glass-surface flex h-[52px] shrink-0 items-center gap-2 rounded-[1.125rem] px-3">
       <div className="flex shrink-0 items-center gap-2 px-1">
         <img src="/logo-light.svg" alt="" className="size-7 dark:hidden" />
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
-        <span className="text-sm font-semibold">{BRAND.name}</span>
+        <span className="hidden text-base font-semibold md:inline">{BRAND.name}</span>
       </div>
-      <nav aria-label={t("studio_lobby_nav")} className="flex min-w-0 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
-        <span aria-current="page" className={navClass(true)}>
+      <nav aria-label={t("studio_lobby_nav")} className="flex min-w-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
+        <Link href={ROUTE_APP_STUDIO} aria-current={path === ROUTE_APP_STUDIO ? "page" : undefined} className={navClass(path === ROUTE_APP_STUDIO)}>
           <FolderOpen aria-hidden className="size-4" />
           {t("studio_lobby_projects")}
-        </span>
-        <Link href={ROUTE_APP_ASSETS} className={navClass(false)}>
+        </Link>
+        <Link href={ROUTE_APP_ASSETS} aria-current={path === ROUTE_APP_ASSETS ? "page" : undefined} className={navClass(path === ROUTE_APP_ASSETS)}>
           <Library aria-hidden className="size-4" />
           {t("studio_lobby_assets")}
         </Link>
       </nav>
       <span className="flex-1" />
-      <ActiveAgents sessions={activity.sessions.filter((s) => labels.has(s.project_name))} label={label} />
-      <LobbyTasks tasks={activity.tasks.filter((task) => labels.has(task.project_name))} label={label} />
+      <ActiveAgents sessions={sessions.filter((s) => !labels || labels.has(s.project_name))} label={label} />
+      <TaskCenterPopover labels={labels} />
       <Link
         href={ROUTE_APP_SETTINGS}
         aria-label={t("studio_global_settings")}
@@ -103,7 +98,7 @@ export function LobbyTopBar({ labels }: { labels: ReadonlyMap<string, string> })
           <span role="img" aria-label={t("common:config_incomplete")} className="absolute top-1 right-1 size-2 rounded-full bg-warn" />
         )}
       </Link>
-      <AccountMenu />
+      <AccountRow global />
     </header>
   );
 }
@@ -114,10 +109,12 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
   const [, navigate] = useLocation();
   if (sessions.length === 0) return null;
   const waiting = sessions.filter((s) => s.attention).length;
-  const running = sessions.length - waiting;
+  const errors = sessions.filter((s) => !s.attention && s.status === "error").length;
+  const running = sessions.length - waiting - errors;
   const summary = [
     running ? t("studio_lobby_agents_running", { n: running }) : null,
     waiting ? t("studio_lobby_agents_waiting", { n: waiting }) : null,
+    errors ? t("studio_agents_error", { n: errors }) : null,
   ].filter(Boolean);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -126,7 +123,7 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
         aria-label={`${t("studio_lobby_agents")} · ${summary.join(" · ")}`}
         className="inline-flex h-8 shrink-0 items-center gap-2 rounded-full border border-border bg-background/60 px-3 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <Sparkles aria-hidden className="size-4 text-primary" />
+        <BrandOrb size="sm" busy={running > 0} />
         <span className="font-medium">{t("studio_lobby_agents")}</span>
         {running ? (
           <span className="inline-flex items-center gap-1 text-xs text-primary">
@@ -134,6 +131,7 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
             {running}
           </span>
         ) : null}
+        {errors > 0 && <span className="sg-status" data-state="failed">{errors}</span>}
         {waiting ? (
           <span className="inline-flex items-center gap-1 text-xs text-warn">
             <Hand aria-hidden className="size-3" />
@@ -141,11 +139,11 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
           </span>
         ) : null}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80" data-testid="lobby-agents-popover">
+      <PopoverContent align="end" className="glass-surface w-80 rounded-2xl" data-testid="lobby-agents-popover">
         <p className="text-sm font-medium">{t("studio_lobby_agents_heading")}</p>
         <ul className="relative -mx-1 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
           {sessions.map((session) => {
-            const state = session.attention ? "attention" : "running";
+            const state = session.attention ? "attention" : session.status;
             const name = session.title || t("studio_session_untitled");
             return (
               <li key={`${session.project_name}\u0000${session.id}`}>
@@ -170,7 +168,7 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
                     );
                   }}
                 >
-                  {state === "attention" ? (
+                  {state === "error" ? <AlertCircle aria-hidden className="size-4 text-destructive" /> : state === "attention" ? (
                     <Hand aria-hidden className="size-3.5 shrink-0 text-warn" />
                   ) : (
                     <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
@@ -190,84 +188,6 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
             );
           })}
         </ul>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function LobbyTasks({ tasks, label }: { tasks: TaskItem[]; label: (name: string) => string }) {
-  const { t } = useTranslation("dashboard");
-  const byProject = new Map<string, { running: number; queued: number }>();
-  for (const task of tasks) {
-    const entry = byProject.get(task.project_name) ?? { running: 0, queued: 0 };
-    if (task.status === "running") entry.running += 1;
-    else if (task.status === "queued") entry.queued += 1;
-    byProject.set(task.project_name, entry);
-  }
-  const pending = [...byProject.values()].reduce((sum, entry) => sum + entry.running + entry.queued, 0);
-  return (
-    <Popover>
-      <PopoverTrigger
-        data-testid="lobby-tasks"
-        aria-label={pending ? `${t("studio_tasks")} · ${pending}` : t("studio_tasks")}
-        title={t("studio_tasks")}
-        className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
-      >
-        <ListChecks aria-hidden />
-        {pending > 0 ? (
-          <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-xs leading-none font-semibold text-primary-foreground tabular-nums">
-            {pending}
-          </span>
-        ) : null}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72" data-testid="lobby-tasks-popover">
-        <p className="text-sm font-medium">{t("studio_lobby_tasks_heading")}</p>
-        {byProject.size === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("studio_lobby_tasks_empty")}</p>
-        ) : (
-          <ul className="relative -mx-1 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
-            {[...byProject].map(([project, counts]) => (
-              <li key={project}>
-                <Link
-                  href={studioProjectPath(project)}
-                  className="flex min-w-0 flex-col rounded-lg px-2 py-1.5 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-                >
-                  <span className="truncate text-sm">{label(project)}</span>
-                  <span className="text-xs text-muted-foreground">{t("studio_tasks_summary", counts)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function AccountMenu() {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const username = useAuthStore((s) => s.username) || t("studio_account_fallback");
-  const signedIn = useAuthStore((s) => s.token !== null);
-  const logout = useAuthStore((s) => s.logout);
-  return (
-    <Popover>
-      <PopoverTrigger
-        data-testid="lobby-account"
-        aria-label={t("studio_lobby_account", { name: username })}
-        className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-xs font-semibold text-primary-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        {[...username][0]?.toUpperCase()}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-56">
-        <p className="truncate text-sm font-medium" title={username}>{username}</p>
-        {signedIn ? (
-          <Button variant="outline" size="sm" onClick={logout}>
-            <LogOut aria-hidden data-icon="inline-start" />
-            {t("common:logout")}
-          </Button>
-        ) : (
-          <p className="text-sm text-muted-foreground">{t("studio_lobby_auth_off")}</p>
-        )}
       </PopoverContent>
     </Popover>
   );

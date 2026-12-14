@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight } from "lucide-react";
 import { projectsApi } from "@/api/projects";
-import { RequestErrorNotice } from "@/components/shared/RequestErrorNotice";
+import { StudioErrorBanner } from "./shared/StudioErrorBanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -75,28 +75,38 @@ function CanvasItems({ items, scriptOnly }: { items: PendingItem[]; scriptOnly: 
   );
 }
 
-function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
-  const { t } = useTranslation("dashboard");
+type Items = PendingItem[] | { error: unknown } | null;
+const PendingContext = createContext<{ items: Items; retry: () => void }>({ items: null, retry: () => {} });
+
+export function StudioPendingProvider({ children }: { children: ReactNode }) {
   const { location } = useStudio();
   const project = useStudioProject();
   const scripts = useProjectsStore((s) => s.currentScripts);
   const [attempt, retry] = useState(0);
-  const [items, setItems] = useState<PendingItem[] | { error: unknown } | null>(null);
+  const [items, setItems] = useState<Items>(null);
   useEffect(() => {
+    if (!project || location.view !== "workbench") return;
     const controller = new AbortController();
     projectsApi.getPendingItems(location.project, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setItems(data.pending_items); },
       (error: unknown) => { if (!controller.signal.aborted) setItems({ error }); },
     );
     return () => controller.abort();
-  }, [location.project, project, scripts, attempt]);
+  }, [location.project, location.view, project, scripts, attempt]);
+
+  return <PendingContext.Provider value={{ items, retry: () => retry(attempt + 1) }}>{children}</PendingContext.Provider>;
+}
+
+function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const { items, retry } = useContext(PendingContext);
 
   if (!items) return "close" in props ? <p role="status">{t("common:loading")}</p> : null;
   if ("error" in items) return (
-    <RequestErrorNotice
+    <StudioErrorBanner
       error={items.error}
       summary={t("pending_error")}
-      action={{ label: t("common:retry"), onClick: () => retry(attempt + 1) }}
+      action={{ label: t("common:retry"), onClick: retry }}
     />
   );
   if ("scriptOnly" in props) return <CanvasItems items={items} scriptOnly={props.scriptOnly} />;
@@ -106,7 +116,7 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
     const group = items.filter((item) => item.stage === stage);
     return group.length ? (
       <section key={stage}>
-        <h3 className="px-2 text-xs font-medium text-muted-foreground">{t(`studio_stage_${stage}`)} · {group.length}</h3>
+        <h3 className="mb-1 rounded-lg bg-(--sg-idle-soft) px-2 py-1 text-xs font-semibold text-muted-foreground">{t(`studio_stage_${stage}`)} · {group.length}</h3>
         {group.map((item) => <PendingRow key={rowKey(item)} item={item} close={close} />)}
       </section>
     ) : null;
@@ -121,17 +131,37 @@ export function StudioFailureCanvas({ scriptOnly = false }: { scriptOnly?: boole
 export function StudioNextStep() {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
-  const { location } = useStudio();
+  const { location, openFocus } = useStudio();
+  const { items } = useContext(PendingContext);
+  const ready = Array.isArray(items);
+  const next = ready ? items.find((item) => item.stage === location.stage) ?? items[0] : null;
+  const atNext = next?.stage === location.stage && next.target.kind === "episode" &&
+    next.target.episode_id === location.episode && !location.selection;
+  const count = ready ? t("studio_pending_count", { n: items.length }) : t("pending_title");
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="sm" />} data-testid="studio-next-step">
-        {t("studio_next_step")}
-        <ArrowRight aria-hidden data-icon="inline-end" />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-88 max-w-[90vw]">
-        <PopoverTitle className="mx-2">{t("pending_title")}</PopoverTitle>
-        {open && <PendingList key={location.project} close={() => setOpen(false)} />}
-      </PopoverContent>
-    </Popover>
+    <div className="flex items-center rounded-full bg-primary/10 p-[3px] shadow-[inset_0_1px_0_var(--sg-glass-rim-hi)]">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<Button variant="ghost" size="sm" className="rounded-full" />}
+          aria-label={count} data-testid="studio-pending">
+          <span className="sg-pending-label">{count}</span>
+          <span className="sg-pending-short">{ready ? items.length : "…"}</span>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
+          <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
+          <div className="relative min-h-0 space-y-2 overflow-y-auto">
+            <PendingList close={() => setOpen(false)} />
+          </div>
+          {next && <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t("studio_pending_cost")}</p>}
+        </PopoverContent>
+      </Popover>
+      <Button size="sm" className="rounded-full" data-testid="studio-next-step" disabled={!next}
+        title={next ? t(`pending_${next.action}`) : undefined}
+        onClick={() => {
+          if (atNext) setOpen(true);
+          else if (next) openFocus(next.target, next.stage);
+        }}>
+        {t("studio_next_step")}<ArrowRight aria-hidden data-icon="inline-end" />
+      </Button>
+    </div>
   );
 }

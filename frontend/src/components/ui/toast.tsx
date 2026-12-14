@@ -21,7 +21,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
       data-slot="toast-viewport"
       aria-label={t("toast_region")}
       className={cn(
-        "pointer-events-none fixed top-16 left-1/2 z-toast flex w-sm max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-2 outline-none",
+        "pointer-events-none fixed top-[76px] left-1/2 z-toast flex w-sm max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-2 outline-none",
         className
       )}
       {...props}
@@ -34,7 +34,7 @@ function Toast({ className, ...props }: ToastPrimitive.Root.Props) {
     <ToastPrimitive.Root
       data-slot="toast"
       className={cn(
-        "group/toast pointer-events-auto relative flex max-h-48 w-full rounded-lg border bg-popover text-popover-foreground shadow-overlay outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+        "group/toast pointer-events-auto relative flex max-h-48 w-full glass-surface rounded-2xl outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
         "transition-[opacity,translate] duration-base ease-emphasized data-starting-style:-translate-y-2 data-starting-style:opacity-0 data-ending-style:opacity-0 data-limited:hidden",
         className
       )}

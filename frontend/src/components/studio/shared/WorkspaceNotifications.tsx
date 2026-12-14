@@ -85,9 +85,9 @@ export function WorkspaceNotifications({ onNavigate }: WorkspaceNotificationsPro
           </span>
         )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96">
+      <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] rounded-2xl p-3">
         <div className="flex shrink-0 items-baseline gap-2 px-1">
-          <PopoverTitle className="min-w-0 flex-1">{t("workspace_notifications_title")}</PopoverTitle>
+          <PopoverTitle className="min-w-0 flex-1 text-base font-semibold">{t("workspace_notifications_title")}</PopoverTitle>
           {notifications.length > 0 && (
             <span className="text-xs text-muted-foreground">
               {t("notifications_count", { count: notifications.length })}

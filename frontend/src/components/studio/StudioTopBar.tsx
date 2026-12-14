@@ -1,8 +1,15 @@
+import { useRef, useState } from "react";
+import { episodesApi } from "@/api/episodes";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import { useAppStore } from "@/stores/app-store";
+import { errMsg } from "@/utils/async";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import type { ArtifactCount, EpisodeMeta, ProjectData } from "@/types/project";
 import { useTranslation } from "react-i18next";
-import { CornerUpLeft, PanelRightOpen, X } from "lucide-react";
+import { Check, CornerUpLeft, Pencil, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
-import { MigrationReportNotice } from "@/components/layout/MigrationReportNotice";
-import { WorkspaceNotifications } from "@/components/layout/WorkspaceNotificationsDrawer";
+import { MigrationReportDialog } from "./shared/MigrationReportDialog";
+import { WorkspaceNotifications } from "./shared/WorkspaceNotifications";
 import { Button } from "@/components/ui/button";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "./studio-context";
@@ -20,7 +27,8 @@ const NO_EPISODES: never[] = [];
 export function StudioTopBar() {
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openNotification, canReturn, returnToOrigin, dismissReturn } = useStudio();
-  const episodes = useStudioProject()?.episodes ?? NO_EPISODES;
+  const project = useStudioProject();
+  const episodes = project?.episodes ?? NO_EPISODES;
   const report = useProjectsStore((s) => s.currentProjectName === location.project ? s.migrationReport : null);
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
@@ -38,12 +46,19 @@ export function StudioTopBar() {
   return (
     <header
       data-testid="studio-topbar"
-      className="glass-surface flex h-12 shrink-0 items-center gap-2 rounded-xl px-2"
+      className="glass-surface sg-topbar z-sticky flex h-[52px] shrink-0 items-center gap-3 rounded-[1.125rem] pr-2 pl-4"
     >
       <div className="@container/header flex min-w-0 flex-1 items-center gap-1">
-        <h2 className="min-w-0 truncate px-1 text-sm font-semibold">{heading}</h2>
+        <div className="min-w-0 flex-1 leading-tight">
+          <h2 className="truncate font-semibold">
+            {episode && location.view === "workbench" && location.stage === "script"
+              ? <EpisodeTitle key={episode.episode} episode={episode} heading={heading} />
+              : heading || project?.title || location.project}
+          </h2>
+          {layout.sidebar === "rail" && heading && <p className="truncate text-xs text-muted-foreground">{project?.title || location.project}</p>}
+        </div>
         {report && (
-          <MigrationReportNotice
+          <MigrationReportDialog
             key={`${location.project}:${report.migrated_at}`}
             projectName={location.project}
             report={report}
@@ -52,32 +67,29 @@ export function StudioTopBar() {
         )}
       </div>
       {location.view === "workbench" && location.episode !== null ? (
-        <nav aria-label={t("studio_stages")} className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
-          {STUDIO_STAGES.map((stage) => {
-            const current = stage === location.stage;
-            return (
-              <button
-                key={stage}
-                data-stage={stage}
-                type="button"
-                aria-current={current ? "page" : undefined}
-                onClick={() => go(switchStage(location, stage))}
-                className={cn(
-                  "h-8 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none",
-                  "focus-visible:ring-3 focus-visible:ring-ring/50",
-                  current ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t(`studio_stage_${stage}`)}
-              </button>
-            );
-          })}
+        <nav aria-label={t("studio_stages")} className="shrink-0">
+          <SegmentedControl navigation label={t("studio_stages")} value={location.stage}
+            onChange={(stage) => go(switchStage(location, stage))}
+            options={STUDIO_STAGES.map((stage, index) => {
+              const current = stage === location.stage;
+              const count = stageProgress(stage, project, episode);
+              const done = count && count.total > 0 && count.available === count.total && !count.stale;
+              return {
+                value: stage,
+                label: t(`studio_stage_${stage}`),
+                badge: <span aria-hidden className={cn("grid size-[1.43rem] shrink-0 place-items-center rounded-full text-xs font-bold",
+                  current ? "bg-primary text-primary-foreground" : done ? "bg-(--sg-ok-soft) text-good" : "bg-card/60 text-muted-foreground")}>
+                  {done ? <Check className="size-3.5" /> : index + 1}
+                </span>,
+                meta: !current && count?.total && stage !== "script" ? `${count.available}/${count.total}` : null,
+              };
+            })} />
         </nav>
       ) : null}
-      <div className="flex flex-1 items-center justify-end gap-1">
+      <div className="flex min-w-fit flex-1 items-center justify-end gap-1">
         {canReturn ? (
-          <span className="flex items-center gap-0.5" data-testid="studio-return">
-            <Button size="sm" onClick={returnToOrigin}>
+          <span className="flex items-center gap-0.5 rounded-full bg-primary/10 p-0.5" data-testid="studio-return">
+            <Button size="sm" className="rounded-full" onClick={returnToOrigin}>
               <CornerUpLeft aria-hidden data-icon="inline-start" />
               {t("studio_return_origin")}
             </Button>
@@ -106,5 +118,70 @@ export function StudioTopBar() {
         ) : null}
       </div>
     </header>
+  );
+}
+
+function stageProgress(stage: typeof STUDIO_STAGES[number], project: ProjectData | null, episode?: EpisodeMeta): ArtifactCount | undefined {
+  if (stage === "assets") {
+    return Object.values(project?.status?.assets ?? {}).reduce<ArtifactCount>((sum, item) => ({
+      total: sum.total + item.total, available: sum.available + item.available,
+      stale: (sum.stale ?? 0) + (item.stale ?? 0),
+    }), { total: 0, available: 0 });
+  }
+  if (!episode) return;
+  if (stage === "script") return { total: 1, available: Number(episode.script_status === "generated" && !episode.needs_replan) };
+  if (stage === "shots") return episode.storyboards?.total ? episode.storyboards : episode.videos;
+  return episode.status === "completed" ? { total: 1, available: 1 } : episode.videos;
+}
+
+function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: string }) {
+  const { location } = useStudio();
+  const { t } = useTranslation("dashboard");
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const label = t("studio_edit_title");
+
+  async function save() {
+    if (draft === null || saving) return;
+    const title = draft.trim();
+    setDraft(null);
+    if (title === episode.title) return;
+    setSaving(true);
+    try {
+      await episodesApi.updateEpisodeTitle(location.project, episode.episode, title);
+      if (useProjectsStore.getState().currentProjectName === location.project) {
+        await refreshAfterWrite(location.project, t, { scope: { episodes: [episode.episode] } });
+      }
+    } catch (error) {
+      useAppStore.getState().pushToast(t("episode_title_update_failed", { message: errMsg(error) }), "error");
+      setDraft(title);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return draft === null ? (
+    <button type="button" ref={trigger} aria-label={label} title={heading} disabled={saving}
+      className="group flex max-w-full items-center gap-1 rounded-md text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => setDraft(episode.title)}>
+      <span className="truncate">{heading}</span>
+      <Pencil aria-hidden className="size-3.5 shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
+    </button>
+  ) : (
+    <input aria-label={label} value={draft} className="w-full rounded-lg bg-card px-2 py-1 ring-2 ring-primary"
+      ref={(input) => { if (input && document.activeElement !== input) { input.focus(); input.select(); } }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          event.preventDefault();
+          setDraft(null);
+          requestAnimationFrame(() => trigger.current?.focus());
+        }
+      }} />
   );
 }

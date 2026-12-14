@@ -23,7 +23,7 @@ import type { WorkflowMigrationReport } from "@/types/workflow";
 import { errMsg } from "@/utils/async";
 import type { EpisodeLedger } from "@/utils/episode-display";
 
-export function MigrationReportNotice({
+export function MigrationReportDialog({
   projectName,
   report,
   episodes,
@@ -60,7 +60,7 @@ export function MigrationReportNotice({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
-        render={<Button variant="secondary" size="sm" className="text-primary" />}
+        render={<Button variant="ghost" size="xs" className="text-primary" />}
         aria-label={label}
         title={label}
       >
