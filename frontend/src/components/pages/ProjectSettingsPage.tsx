@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/shared/page-shell/PageHeader";
 import { PageShell, PageShellFooter, type ContainerTier } from "@/components/shared/page-shell/PageShell";
 import { PageSidebar, type PageSidebarGroup } from "@/components/shared/page-shell/PageSidebar";
 import { useProjectSettingsReturn } from "@/components/shared/page-shell/return-to";
+import { useAppStore } from "@/stores/app-store";
 import { errMsg, voidCall } from "@/utils/async";
 import { lazyNamed } from "@/utils/lazy-component";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
@@ -239,11 +240,24 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
     [projectName],
   );
 
+  const [source, setSource] = useState(loaded.source);
+  const refresh = useCallback(async () => {
+    try {
+      const workspace = await API.getWorkspace(projectName);
+      const next = deriveForm(workspace.project, projectName, loaded.context.globals, workspace.asset_fingerprints ?? null);
+      setSource(next);
+      return next.story;
+    } catch (error) {
+      useAppStore.getState().pushToast(t("project_settings_load_failed", { message: errMsg(error) }), "warning");
+      return null;
+    }
+  }, [projectName, loaded.context.globals, t]);
   const editor = useProjectSettingsEditor({
     projectName,
     context: loaded.context,
     facts: loaded.facts,
-    source: loaded.source,
+    source,
+    refresh,
     allowNavigation,
   });
   const badges = {

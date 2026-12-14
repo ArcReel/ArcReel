@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { API, ApiRequestError } from "@/api";
-import { PartialSaveError, useEditUnit, type EditUnit } from "@/components/shared/edit-unit/useEditUnit";
+import { NO_CHANGES, PartialSaveError, SavedWithoutRefresh, useEditUnit, type EditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
 import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
 import { countModelOverrides } from "@/components/shared/model-config/model-overrides";
@@ -125,7 +125,7 @@ interface EditorOptions {
   /** 当前读到的项目设置；外部改动后更新它，编辑单元据此提示或接上新内容。 */
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
-  refresh?: () => Promise<StorySetting | null>;
+  refresh: () => Promise<StorySetting | null>;
 }
 
 export interface ProjectSettingsEditor {
@@ -163,24 +163,14 @@ export function useProjectSettingsEditor({
     candidates,
   );
 
-  const readStory = useCallback(async () => {
-    if (refresh) return refresh();
-    // 独立设置页没有工作台投影。
-    try {
-      return storySetting((await API.getWorkspace(projectName)).project.overview);
-    } catch {
-      return null;
-    }
-  }, [projectName, refresh]);
-
   const persistProject = useCallback(
     async (
       value: ProjectSettingsForm,
       saved: ProjectSettingsForm,
       patch: ReturnType<typeof buildProjectPatch>,
-    ): Promise<ProjectSettingsForm> => {
+    ): Promise<ProjectSettingsForm | null> => {
       const file = pendingStyleUpload(value, saved);
-      if (Object.keys(patch).length === 0 && !file) return value;
+      if (Object.keys(patch).length === 0 && !file) return null;
 
       const res = await API.updateProject(projectName, patch);
       useAppStore.getState().invalidateCapabilities();
@@ -213,7 +203,7 @@ export function useProjectSettingsEditor({
       const pending = draft.pendingStory;
       const needsRead = pending && "changes" in pending;
       if (needsRead) {
-        const observed = await readStory();
+        const observed = await refresh();
         if (!observed) throw new Error(t("common:write_refresh_failed"));
         const { confirmed, pendingStory } = reconcileStory(base.story, pending, observed);
         saved = { ...base, story: confirmed ?? base.story };
@@ -228,12 +218,12 @@ export function useProjectSettingsEditor({
       } catch (error) {
         const status = error instanceof ApiRequestError ? error.status : undefined;
         if (status !== undefined && status < 500 && status !== 409) {
-          await refresh?.();
+          await refresh();
           if (!needsRead) throw error;
           throw new PartialSaveError(errMsg(error), { saved, value, cause: error });
         }
         const attempt = { changes: edit.changes, rejected: status === 409 };
-        const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, await readStory());
+        const { confirmed, pendingStory } = reconcileStory(saved.story, attempt, await refresh());
         throw new PartialSaveError(errMsg(error), {
           saved: confirmed ? { ...saved, story: confirmed } : saved,
           value: { ...value, story: confirmed ?? value.story, pendingStory },
@@ -241,7 +231,7 @@ export function useProjectSettingsEditor({
         });
       }
     },
-    [projectName, readStory, refresh, t],
+    [projectName, refresh, t],
   );
 
   const save = useCallback(
@@ -259,18 +249,17 @@ export function useProjectSettingsEditor({
       // 故事设定先按原值提交，成功后才交付画幅和文件。
       const saved = await saveStory(value, base);
       const remaining = { ...value, story: saved.story, pendingStory: undefined };
-      let next: ProjectSettingsForm;
+      let next: ProjectSettingsForm | null;
       try {
         next = await persistProject(remaining, saved, patch);
       } catch (error) {
-        await refresh?.();
+        await refresh();
         if (error instanceof PartialSaveError || saved === base) throw error;
         throw new PartialSaveError(errMsg(error), { saved, value: remaining, cause: error });
       }
-      if (refresh && !(await refresh())) {
-        throw new PartialSaveError(t("common:write_refresh_failed"), { saved: next, value: next });
-      }
-      return next;
+      if (!next && saved === base) return NO_CHANGES;
+      const receipt = next ?? saved;
+      return (await refresh()) ? receipt : new SavedWithoutRefresh(receipt);
     },
     [facts, globals, saveStory, persistProject, refresh, t],
   );
