@@ -110,7 +110,10 @@ export function createAssistantSessionActions(deps: {
     let { sessionId } = operation;
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     // 发送正文可能已附上画布引用，扣除已发部分时只认输入框原文。
-    const submitted = draftKey ? store.getState().composerDrafts[draftKey]?.text ?? "" : "";
+    const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
+    const submitted = draft?.text ?? "";
+    const ref = draft?.reference;
+    const episodeId = ref && ref !== "dismissed" && ref.kind !== "asset" ? ref.episode_id : undefined;
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
@@ -123,16 +126,9 @@ export function createAssistantSessionActions(deps: {
     const sessionConfigArg = buildDraftSessionConfigArg(draftConfig);
 
     try {
-      const result = sessionConfigArg
-        ? await API.sendAssistantMessage(
-            projectName,
-            content,
-            sessionId,
-            imagePayload,
-            clientKey,
-            sessionConfigArg,
-          )
-        : await API.sendAssistantMessage(projectName, content, sessionId, imagePayload, clientKey);
+      const result = await API.sendAssistantMessage(
+        projectName, content, sessionId, imagePayload, clientKey, sessionConfigArg, episodeId,
+      );
 
       if (!operation.isCurrent(sessionId)) return false;
       failedSend = null;

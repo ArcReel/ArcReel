@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -34,7 +33,7 @@ from lib.infra.api_errors import (
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
-from server.agent_runtime.models import SessionAttention, SessionMeta, SessionStatus
+from server.agent_runtime.models import ActiveSession, SessionMeta
 from server.agent_runtime.service import (
     AssistantService,
     InterruptSettleTimeoutError,
@@ -55,7 +54,7 @@ from server.agent_runtime.session_manager import (
     SessionTranscriptTransferError,
     UnrecordedMessageError,
 )
-from server.http.auth import reject_embedded_agent
+from server.http.auth import CurrentUser, reject_embedded_agent
 from server.http.i18n import Translator, get_locale
 from server.routers.agent.agent_config import raise_unsupported_agent_effort
 
@@ -165,6 +164,7 @@ class ImageRequest(BaseModel):
 
 
 class SendRequest(ImageRequest):
+    episode_id: int | None = Field(default=None, gt=0)
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
@@ -225,6 +225,8 @@ async def send_message(
             "locale": get_locale(request),
             "client_key": req.client_key,
         }
+        if req.episode_id is not None:
+            kwargs["episode_id"] = req.episode_id
         if "source_kind" in req.model_fields_set:
             kwargs["source_kind_provided"] = True
             kwargs["source_kind"] = req.source_kind
@@ -508,41 +510,12 @@ async def list_sessions(
     return {"sessions": [s.model_dump(mode="json") for s in sessions]}
 
 
-class ActiveSessionItem(BaseModel):
-    """大厅活跃胶囊只需要定位与状态，不带消息正文、凭据或引擎配置。"""
-
-    id: str
-    project_name: str
-    title: str
-    status: SessionStatus
-    attention: SessionAttention | None
-    updated_at: datetime
-
-
-class ActiveSessionsResponse(BaseModel):
-    sessions: list[ActiveSessionItem]
-
-
-# 跨项目的只读入口，挂在 /api/v1 下；与项目内会话路由共用内嵌 Agent 拒绝规则。
 global_router = APIRouter(dependencies=[Depends(reject_embedded_agent)])
 
 
-@global_router.get("/agent/sessions/active", response_model=ActiveSessionsResponse)
-async def list_active_sessions() -> ActiveSessionsResponse:
-    sessions = await get_assistant_service().list_active_sessions()
-    return ActiveSessionsResponse(
-        sessions=[
-            ActiveSessionItem(
-                id=s.id,
-                project_name=s.project_name,
-                title=s.title,
-                status=s.status,
-                attention=s.attention,
-                updated_at=s.updated_at,
-            )
-            for s in sessions
-        ]
-    )
+@global_router.get("/agent/sessions/active")
+async def list_active_sessions(current_user: CurrentUser) -> dict[str, list[ActiveSession]]:
+    return {"sessions": await get_assistant_service().list_active_sessions(current_user.id)}
 
 
 @router.get("/sessions/{session_id}")

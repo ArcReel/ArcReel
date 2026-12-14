@@ -5,7 +5,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { ProjectData, ProjectSummary } from "@/types";
+import type { ProjectData, ProjectSummary, WorkspaceResponse } from "@/types";
 import { StudioLobby } from "./StudioLobby";
 
 const summary = (name: string, title: string): ProjectSummary => ({
@@ -62,8 +62,8 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   });
   vi.mocked(API.listActiveAgentSessions).mockResolvedValue({
     sessions: [
-      { id: "s-a", project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
-      { id: "s-b", project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
+      { id: "s-a", episode_id: null, project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
+      { id: "s-b", episode_id: 3, project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
     ],
   });
   const router = await openLobby();
@@ -80,7 +80,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
     expect.stringContaining("夜巡（night-b） · 等你确认"),
   ]);
   fireEvent.click(rows[1]!);
-  expect(router.history.at(-1)).toBe("/app/studio/night-b?session=s-b");
+  expect(router.history.at(-1)).toBe("/app/studio/night-b/episodes/3/script?session=s-b");
 });
 
 it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
@@ -98,7 +98,7 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
   expect(create).toHaveBeenCalledOnce();
   expect(episode).toHaveBeenCalledWith("idea", { source_kind: "novel" });
   expect(send).not.toHaveBeenCalled();
-  expect(useAssistantStore.getState().input).toContain("替未来寄信的快递员");
+  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain("替未来寄信的快递员");
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
   expect(router.history.at(-1)).toBe("/app/studio/idea/episodes/1/script?session=new");
 });
@@ -106,6 +106,7 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
 it("原文导入失败后重试沿用已建项目，成功后落到整本原文", async () => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
   const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "book", project: { episodes: [] } as unknown as ProjectData });
+  vi.spyOn(API, "getWorkspace").mockResolvedValue({ project: { episodes: [] } } as unknown as WorkspaceResponse);
   const upload = vi.spyOn(API, "uploadFile").mockRejectedValueOnce(new Error("磁盘已满")).mockResolvedValue({ success: true });
   const router = await openLobby();
 

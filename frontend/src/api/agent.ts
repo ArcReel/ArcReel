@@ -195,10 +195,12 @@ export const agentApi = {
     sessionId?: string | null,
     images?: ImagePayload[],
     clientKey?: string,
-    sessionConfig?: AgentSessionConfigPatch
+    sessionConfig?: AgentSessionConfigPatch,
+    episodeId?: number,
   ): Promise<AcceptedMessageResponse> {
     const body: Record<string, unknown> = {
       content,
+      episode_id: episodeId,
       session_id: sessionId || undefined,
       images: images || [],
       client_key: clientKey || undefined,

@@ -141,6 +141,8 @@ class SessionEventLoop:
                     if accepted.cli_uuid == cli_uuid:
                         await self.record_accepted_input(managed, accepted)
                         break
+                if frame.get("engine_receipt"):
+                    managed.accept_episode(cli_uuid)
                 if frame.get("engine_receipt") and (message := managed.awaiting_receipts.get(cli_uuid)):
                     await self.record_accepted_input(managed, message)
             if isinstance(cli_uuid, str) and cli_uuid in managed.sent_message_entries:
@@ -177,6 +179,7 @@ class SessionEventLoop:
             await self._append_accepted_input(managed, message)
             return
         # The receipt is final even if the first write fails. Ignore any late "dropped".
+        managed.active_episode = managed.queued_episodes.pop(message.id, None)
         managed.awaiting_receipts.pop(command)
         managed.accepted_pending_log[command] = message
         try:
@@ -219,7 +222,11 @@ class SessionEventLoop:
 
     async def handle_command_lifecycle(self, managed: ManagedSession, frame: dict[str, Any]) -> None:
         command = frame.get("command_uuid")
-        if not isinstance(command, str) or not (message := managed.awaiting_receipts.get(command)):
+        if not isinstance(command, str):
+            return
+        if frame.get("state") in ("started", "accepted"):
+            managed.accept_episode(command)
+        if not (message := managed.awaiting_receipts.get(command)):
             return
         if frame.get("state") in ("started", "accepted"):
             await self.record_accepted_input(managed, message)

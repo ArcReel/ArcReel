@@ -21,10 +21,11 @@ interface LobbyActivity {
   tasks: TaskItem[];
 }
 
-/** 各项目的活跃会话与任务：大厅打开且页面可见时定时刷新，失败保留上一次结果。 */
+/** 各项目的活跃会话与任务：大厅打开且页面可见时定时刷新，会话读取失败时隐藏过期状态。 */
 function useLobbyActivity(): LobbyActivity {
   const [activity, setActivity] = useState<LobbyActivity>({ sessions: [], tasks: [] });
   useEffect(() => {
+    let disposed = false;
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
@@ -38,7 +39,7 @@ function useLobbyActivity(): LobbyActivity {
       ]);
       if (current.signal.aborted) return;
       setActivity((previous) => ({
-        sessions: sessions.status === "fulfilled" ? sessions.value.sessions : previous.sessions,
+        sessions: sessions.status === "fulfilled" ? sessions.value.sessions : [],
         tasks: tasks.status === "fulfilled" ? tasks.value.items : previous.tasks,
       }));
       for (const result of [sessions, tasks]) {
@@ -47,7 +48,7 @@ function useLobbyActivity(): LobbyActivity {
     };
     const loop = async () => {
       await load();
-      timer = setTimeout(() => void loop(), ACTIVITY_POLL_MS);
+      if (!disposed) timer = setTimeout(() => void loop(), ACTIVITY_POLL_MS);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") void load();
@@ -55,6 +56,7 @@ function useLobbyActivity(): LobbyActivity {
     void loop();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      disposed = true;
       controller?.abort();
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
@@ -90,6 +92,7 @@ export function LobbyTopBar({ projects }: { projects: readonly ProjectSummary[] 
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const activity = useLobbyActivity();
   const label = useProjectLabel(projects);
+  const existing = new Set(projects.map((project) => project.name));
 
   return (
     <header data-testid="lobby-topbar" className="glass-surface flex h-12 shrink-0 items-center gap-2 rounded-xl px-2">
@@ -109,7 +112,7 @@ export function LobbyTopBar({ projects }: { projects: readonly ProjectSummary[] 
         </Link>
       </nav>
       <span className="flex-1" />
-      <ActiveAgents sessions={activity.sessions} label={label} />
+      <ActiveAgents sessions={activity.sessions.filter((s) => existing.has(s.project_name))} label={label} />
       <LobbyTasks tasks={activity.tasks} label={label} />
       <Link
         href={ROUTE_APP_SETTINGS}
@@ -162,7 +165,7 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80" data-testid="lobby-agents-popover">
         <p className="text-sm font-medium">{t("studio_lobby_agents_heading")}</p>
-        <ul className="-mx-1 flex flex-col gap-0.5">
+        <ul className="relative -mx-1 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
           {sessions.map((session) => {
             const state = session.attention ? "attention" : "running";
             const name = session.title || t("studio_session_untitled");
@@ -179,7 +182,7 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
                       buildStudioPath({
                         project: session.project_name,
                         view: "workbench",
-                        episode: null,
+                        episode: session.episode_id,
                         stage: "script",
                         selection: null,
                         session: session.id,
@@ -195,7 +198,10 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
                     <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
                   )}
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm">{name}</span>
+                    <span className="truncate text-sm">
+                      {session.episode_id && <>{t("studio_episode_number", { episode: session.episode_id })} · </>}
+                      {name}
+                    </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {label(session.project_name)} · {t(`studio_session_status_${state}`)}
                     </span>
@@ -241,7 +247,7 @@ function LobbyTasks({ tasks, label }: { tasks: TaskItem[]; label: (name: string)
         {byProject.size === 0 ? (
           <p className="text-sm text-muted-foreground">{t("studio_lobby_tasks_empty")}</p>
         ) : (
-          <ul className="-mx-1 flex flex-col gap-0.5">
+          <ul className="relative -mx-1 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
             {[...byProject].map(([project, counts]) => (
               <li key={project}>
                 <Link

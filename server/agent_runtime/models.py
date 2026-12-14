@@ -65,6 +65,18 @@ SessionAttention = Literal["approval", "question"]
 """驻留会话里等待用户处理的事项，审批优先；只在列表与项目事件中投影，不落库。"""
 
 
+class ActiveSession(BaseModel):
+    """大厅只读投影，不包含引擎配置、消息和凭据。"""
+
+    id: str
+    project_name: str
+    episode_id: int | None
+    title: str
+    status: SessionStatus
+    attention: SessionAttention | None
+    updated_at: datetime
+
+
 class SessionMeta(BaseModel):
     """Session metadata persisted by ArcReel."""
 

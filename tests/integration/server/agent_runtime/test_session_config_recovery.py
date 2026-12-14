@@ -4,7 +4,9 @@ from contextlib import aclosing
 import pytest
 
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.project_records import retire_project_records
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
@@ -176,12 +178,14 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
     assert [(p["status"], p["attention"]) for _, p in activity][-2:] == [("running", None), ("completed", None)]
 
 
-async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_projects(runtime, tmp_path):
+async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_projects(runtime, tmp_path, file_db_factory):
     """大厅胶囊：同名会话按所属项目各自列出；落库残留的 running、已结束和项目已删除的会话不算活跃。"""
     service, driver = runtime
     for name in ("demo", "other"):
         await asyncio.to_thread((tmp_path / "projects" / name).mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread((tmp_path / "projects" / name / "project.json").write_text, "{}")
+        await asyncio.to_thread(
+            (tmp_path / "projects" / name / "project.json").write_text, '{"episodes":[{"episode":2}]}'
+        )
     release = asyncio.Event()
 
     async def turn(ctx: FakeTurnContext):
@@ -202,7 +206,7 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     dormant = await service.meta_store.create("demo", "dormant", title="重启前残留", model="model")
     await service.meta_store.update_status(dormant.id, "running")
     for meta, content in ((waiting, "ask"), (running, "hold"), (finished, "done")):
-        await service.send_or_create(meta.project_name, content, session_id=meta.id)
+        await service.send_or_create(meta.project_name, content, session_id=meta.id, episode_id=2)
 
     expected = {
         ("demo", waiting.id, "同名会话", "running", "approval"),
@@ -210,12 +214,24 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     }
 
     async def active() -> set[tuple[str, str, str, str, str | None]]:
-        return {(s.project_name, s.id, s.title, s.status, s.attention) for s in await service.list_active_sessions()}
+        return {
+            (s.project_name, s.id, s.title, s.status, s.attention)
+            for s in await service.list_active_sessions(DEFAULT_USER_ID)
+        }
 
     async with asyncio.timeout(5):
         while await active() != expected or await service.session_manager.get_status(finished.id) != "completed":
             await asyncio.sleep(0.02)
 
+    await service.send_or_create("demo", "later", session_id=waiting.id, episode_id=3)
+    assert {s.episode_id for s in await service.list_active_sessions(DEFAULT_USER_ID)} == {2}
+    assert await service.list_active_sessions("another-user") == []
     await asyncio.to_thread((tmp_path / "projects" / "other" / "project.json").unlink)
+    assert await active() == {("demo", waiting.id, "同名会话", "running", "approval")}
+    async with file_db_factory() as db:
+        await retire_project_records(db, "other")
+        await db.commit()
+    # 同名项目重新出现后，旧会话仍属于已删除项目。
+    await asyncio.to_thread((tmp_path / "projects" / "other" / "project.json").write_text, "{}")
     assert await active() == {("demo", waiting.id, "同名会话", "running", "approval")}
     release.set()

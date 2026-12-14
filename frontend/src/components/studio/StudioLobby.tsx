@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Clapperboard, Plus, Search } from "lucide-react";
+import { Link } from "wouter";
+import { settingsSectionPath } from "@/app-routes";
+import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
 import { API } from "@/api";
 import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
 import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
 import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useStudioGlassScope } from "@/studio-glass";
@@ -165,11 +167,19 @@ export function StudioLobby() {
             ) : null}
           </div>
           {content}
+          <Link
+            href={settingsSectionPath("general", { focus: "deleted-projects" })}
+            className={buttonVariants({ variant: "ghost", size: "sm", className: "self-end text-muted-foreground" })}
+          >
+            <Trash2 aria-hidden data-icon="inline-start" />
+            {t("lobby_deleted_projects")}
+          </Link>
         </div>
       </main>
       {creating && (
         <NewProjectDialog
           onClose={() => setCreating(false)}
+          onCreated={reload}
           onImportBackup={projectImport.openPicker}
           importing={projectImport.importing}
         />
