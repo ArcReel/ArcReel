@@ -114,6 +114,50 @@ describe("DeletedProjectsPanel", () => {
     expect(location.history.at(-1)).toBe("/app/studio/demo-2");
   });
 
+  it.each(["原地", "离页", "返回"])("彻底删除失败（%s）只在当前可见位置提示一次，不自动重试", async (where) => {
+    useAppStore.setState({ workspaceNotifications: [], toast: null });
+    vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo], retention_days: 30 });
+    const pending = createDeferred<{ success: boolean }>();
+    const purge = vi.spyOn(API, "purgeDeletedProject").mockReturnValue(pending.promise);
+    const { location } = renderPanel();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "彻底删除「Old」" }));
+    await user.click(await screen.findByRole("button", { name: "彻底删除项目" }));
+    if (where !== "原地") act(() => location.navigate("/app/studio"));
+    if (where === "返回") act(() => location.navigate("/app/settings"));
+    await act(async () => pending.reject(new Error("服务暂不可用")));
+
+    const notes = useAppStore.getState().workspaceNotifications;
+    expect(notes).toHaveLength(where === "离页" ? 1 : 0);
+    const message = where === "离页" ? notes[0].text : (await screen.findByRole("alert")).textContent;
+    expect(message).toMatch(/Old.*服务暂不可用/);
+    if (where === "离页") act(() => notes[0].action?.onClick());
+    expect(location.history.at(-1)).toBe(where === "离页" ? "/app/settings?section=general&focus=deleted-projects" : "/app/settings");
+    const name = where === "原地" ? "彻底删除项目" : "恢复「Old」";
+    expect(await screen.findByRole("button", { name })).toBeEnabled();
+    expect(purge).toHaveBeenCalledOnce();
+  });
+
+  it("彻底删除中返回时只锁住对应记录，成功后不再显示该行", async () => {
+    const sibling = { ...other, name: deletedDemo.name };
+    const list = vi.spyOn(API, "listDeletedProjects").mockResolvedValue({ projects: [deletedDemo, sibling], retention_days: 30 });
+    const pending = createDeferred<{ success: boolean }>();
+    vi.spyOn(API, "purgeDeletedProject").mockReturnValue(pending.promise);
+    const { location } = renderPanel();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "彻底删除「Old」" }));
+    await user.click(await screen.findByRole("button", { name: "彻底删除项目" }));
+    act(() => location.navigate("/app/studio"));
+    act(() => location.navigate("/app/settings"));
+    expect.soft(await screen.findByRole("button", { name: "恢复「Old」" })).toBeDisabled();
+    expect.soft(screen.getByRole("button", { name: "彻底删除「Old」" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "恢复「Other」" })).toBeEnabled();
+    list.mockResolvedValue({ projects: [sibling], retention_days: 30 });
+    await act(async () => pending.resolve({ success: true }));
+    expect(screen.queryByRole("button", { name: "恢复「Old」" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "恢复「Other」" })).toBeEnabled();
+  });
+
   it("彻底删除需要二次确认，取消后不删除", async () => {
     vi.spyOn(API, "listDeletedProjects")
       .mockResolvedValueOnce({ projects: [deletedDemo], retention_days: 30 })

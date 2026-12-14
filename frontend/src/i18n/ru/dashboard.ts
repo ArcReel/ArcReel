@@ -33,6 +33,7 @@ export default {
   deleted_projects_open: "Открыть {{name}}",
   deleted_projects_restore_action: "Восстановить проект",
   deleted_projects_purge_action: "Удалить навсегда…",
+  deleted_projects_purge_failed: "Не удалось навсегда удалить проект «{{title}}»: {{message}}",
   deleted_projects_purge_confirm: "Удалить проект навсегда",
   usage_cost_subscription_calls: "В подписке: {{count}}",
   usage_cost_subscription_note: "Покрывается подпиской и не входит в стоимость.",

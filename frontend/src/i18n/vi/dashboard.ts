@@ -33,6 +33,7 @@ export default {
   deleted_projects_open: "Mở {{name}}",
   deleted_projects_restore_action: "Khôi phục thành dự án",
   deleted_projects_purge_action: "Xóa vĩnh viễn…",
+  deleted_projects_purge_failed: "Không thể xóa vĩnh viễn “{{title}}”: {{message}}",
   deleted_projects_purge_confirm: "Xóa dự án vĩnh viễn",
   usage_cost_subscription_calls: "{{count}} lượt trong gói thuê bao",
   usage_cost_subscription_note: "Được gói thuê bao chi trả, không tính vào chi phí.",

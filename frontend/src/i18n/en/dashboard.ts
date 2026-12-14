@@ -32,6 +32,7 @@ export default {
   deleted_projects_open: "Open {{name}}",
   deleted_projects_restore_action: "Restore as project",
   deleted_projects_purge_action: "Delete permanently…",
+  deleted_projects_purge_failed: "Could not permanently delete “{{title}}”: {{message}}",
   deleted_projects_purge_confirm: "Delete project permanently",
   usage_cost_subscription_calls: "{{count}} included in subscription",
   usage_cost_subscription_note: "Covered by a subscription and not counted in cost.",
