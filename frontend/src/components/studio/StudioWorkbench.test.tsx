@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -10,6 +11,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
+import { createDeferred } from "@/test/deferred";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { stubMediaElementPlayback } from "@/test/media-element";
@@ -124,21 +126,112 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
 });
 
 it("从项目页返回已加载的分集时同步显示可编辑的脚本", async () => {
-  mockEpisodes().mockResolvedValue({
+  const snapshot = (revision: number) => ({
     script: {
-      episode: 1, title: "开篇", content_mode: "narration", novel: { title: "故事", chapter: "1" },
-      segments: [makeNarrationSegment()],
+      episode: 1, title: "开篇", content_mode: "narration" as const, novel: { title: "故事", chapter: "1" },
+      segments: [makeNarrationSegment({ novel_text: "旁白" + revision })],
     },
-    revision: 1,
+    revision,
   });
+  const get = mockEpisodes().mockResolvedValue(snapshot(1));
   await openWorkbench("live/episodes/1/script");
   const sidebar = within(screen.getByTestId("studio-sidebar"));
+  let revision = 1;
   for (const name of ["原文与分集", "项目资产"]) {
+    const next = createDeferred<ReturnType<typeof snapshot>>();
+    get.mockReturnValueOnce(next.promise);
     fireEvent.click(sidebar.getByRole("button", { name }));
     fireEvent.click(sidebar.getByRole("button", { name: /^第 1 集/ }));
-    const card = screen.getByRole("article", { name: "E1S01" });
-    expect(within(card).getByRole("spinbutton")).toBeEnabled();
+    const card = within(screen.getByRole("article", { name: "E1S01" }));
+    expect(card.getByRole("spinbutton")).toBeEnabled();
+    expect(card.getByDisplayValue("旁白" + revision)).toBeVisible();
+    await act(async () => next.resolve(snapshot(++revision)));
+    expect(screen.getByDisplayValue("旁白" + revision)).toBeVisible();
   }
+});
+
+it("新建成功但刷新失败时，两个入口共享回执，重试只刷新并保留新会话", async () => {
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  const create = vi.spyOn(episodesApi, "createEpisode").mockResolvedValue({ episode: 9 });
+  const router = await openWorkbench("live/source");
+  const refresh = vi.mocked(API.getWorkspace).mockClear().mockRejectedValueOnce(new Error("offline"));
+  const first = await screen.findByRole("button", { name: "直接新建第 1 集" });
+  await act(async () => fireEvent.click(first));
+  expect(router.history.at(-1)).toBe("/app/studio/live/source");
+  const workspace = createDeferred<Awaited<ReturnType<typeof API.getWorkspace>>>();
+  vi.mocked(API.getWorkspace).mockReturnValue(workspace.promise);
+  fireEvent.click(within(screen.getByTestId("studio-sidebar")).getByRole("button", { name: /刷新/ }));
+  await act(async () => router.navigate("/app/studio/live/source?session=new"));
+  await act(async () => workspace.resolve(makeWorkspaceResponse({
+    title: "故事", content_mode: "narration", style: "", characters: {},
+    episodes: [{ episode: 9, title: "", script_file: "", script_status: "none" }],
+  })));
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(router.history.at(-1)).toBe("/app/studio/live/episodes/9/script?session=new");
+});
+
+it("新建请求返回前切集时保留当前位置，并提示创建成功", async () => {
+  mockEpisodes().mockResolvedValue(null);
+  const created = createDeferred<{ episode: number }>();
+  vi.spyOn(episodesApi, "createEpisode").mockReturnValue(created.promise);
+  const router = await openWorkbench("live/episodes/1/script");
+  fireEvent.click(screen.getByRole("button", { name: "新建一集" }));
+  act(() => router.navigate("/app/studio/live/episodes/2/script"));
+  const project = useProjectsStore.getState().currentProjectData!;
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    ...project, episodes: [...project.episodes, { episode: 3, title: "", script_file: "" }],
+  }));
+  await act(async () => created.resolve({ episode: 3 }));
+  expect(router.history.at(-1)).toBe("/app/studio/live/episodes/2/script");
+  expect(useAppStore.getState().toast?.tone).toBe("success");
+});
+
+it.each([
+  ["/episodes/2/script", "/episodes/2/script"],
+  ["/episodes/1/script?session=new", "/source?session=new"],
+])("删除期间变更路由保留新位置或会话 %s", async (path, expected) => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1800);
+  mockEpisodes().mockResolvedValue(null);
+  const deletion = createDeferred<Awaited<ReturnType<typeof episodesApi.deleteEpisode>>>();
+  vi.spyOn(episodesApi, "deleteEpisode").mockReturnValue(deletion.promise);
+  const router = await openWorkbench("live/episodes/1/script");
+  const user = userEvent.setup();
+  screen.getByRole("button", { name: "「开篇」的操作" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "删除" }));
+  act(() => router.navigate("/app/studio/live" + path));
+  await act(async () => deletion.resolve({ status: "deleted", impact: { revision: "r1" } }));
+  expect(router.history.at(-1)).toBe("/app/studio/live" + expected);
+});
+
+it("原文读取失败可单独重试，窄侧栏下进度列表按播出顺序显示并可移动和删除", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(480);
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "故事", content_mode: "narration", style: "", characters: {},
+    whole_source_files: [{ source_file: "book.txt" }],
+    episodes: [{ episode: 9, title: "", script_file: "" }, { episode: 4, title: "结尾", script_file: "" }],
+  }));
+  vi.spyOn(episodesApi, "getWholeSource").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
+    text: "原文内容", source_kind: "novel", revision: "r1", source_file: "book.txt", offset: 0,
+  });
+  const router = await openWorkbench("live/source");
+  expect(await screen.findByText("offline")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("原文内容")).toBeVisible();
+  expect(screen.queryByText("offline")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "打开项目概览" }));
+  const list = within(screen.getByTestId("studio-inspector"));
+  const first = list.getByRole("button", { name: /^第 1 集/ });
+  expect(first).toHaveTextContent("01");
+  const user = userEvent.setup();
+  list.getByRole("button", { name: "「第 1 集」的操作" }).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("menuitem", { name: "下移" })).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "删除" })).toBeEnabled();
+  await user.keyboard("{Escape}");
+  fireEvent.click(first);
+  expect(router.history.at(-1)).toBe("/app/studio/live/episodes/9/script");
 });
 
 it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层播放", async () => {

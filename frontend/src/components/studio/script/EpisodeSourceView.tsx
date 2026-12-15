@@ -32,7 +32,7 @@ export default function EpisodeSourceView() {
   const edit = editing || !text || textChanged || kindChanged;
   function receive(input?: File) {
     if (editingText) setMessage(t("shot_detail_save_first"));
-    else if (!busy && !stale && !draft) setIncoming(input);
+    else if (base && !busy && !stale && !draft) setIncoming(input);
   }
   return (
     <fieldset disabled={busy || stale || !!draft} className="@container min-h-full min-w-0 space-y-2 p-2"

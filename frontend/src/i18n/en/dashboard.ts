@@ -3693,6 +3693,8 @@ export default {
   'episode_create_source_label': 'Episode source text',
   'episode_create_source_hint': 'Source text that belongs to this episode only, not cut from the whole source. You can leave it blank and add it later.',
   'episode_create_submit': 'Create',
+  episode_created: "Episode created",
+  episode_deleted: "Deleted “{{name}}”",
   'episode_create_failed': 'Could not create the episode: {{message}}',
   'episode_delete_title': 'Delete “{{name}}”',
   'episode_delete_confirm': 'Move to project trash',

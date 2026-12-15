@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Square } from "lucide-react";
+import { ApiRequestError } from "@/api/errors";
 import { episodesApi } from "@/api/episodes";
 import { Button } from "@/components/ui/button";
 import { useTasksStore } from "@/stores/tasks-store";
@@ -15,10 +16,19 @@ export function ScriptStreamingView() {
   const [stopping, setStopping] = useState(false);
   const stop = async () => {
     if (!task) return;
+    setNotice("");
     setStopping(true);
     try {
-      if (task.status === "queued") await useTasksStore.getState().cancelTask(task.task_id);
-      else await episodesApi.stopScriptWriting(task.project_name, task.task_id);
+      if (task.status === "queued") {
+        try {
+          await useTasksStore.getState().cancelTask(task.task_id);
+          return;
+        } catch (error) {
+          // 任务可能刚被 worker 领取，队列不可取消时改为停止同一写稿任务。
+          if (!(error instanceof ApiRequestError && error.status === 409)) throw error;
+        }
+      }
+      await episodesApi.stopScriptWriting(task.project_name, task.task_id);
     }
     catch (error) { setNotice(errMsg(error)); }
     finally { setStopping(false); }

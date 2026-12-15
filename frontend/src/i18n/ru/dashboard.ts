@@ -3767,6 +3767,8 @@ export default {
   'episode_create_source_label': 'Исходный текст серии',
   'episode_create_source_hint': 'Исходный текст, который относится только к этой серии и не вырезан из общего исходного текста. Его можно оставить пустым и добавить позже.',
   'episode_create_submit': 'Создать',
+  episode_created: "Серия создана",
+  episode_deleted: "Серия «{{name}}» удалена",
   'episode_create_failed': 'Не удалось создать серию: {{message}}',
   'episode_delete_title': 'Удалить «{{name}}»',
   'episode_delete_confirm': 'Переместить в корзину проекта',

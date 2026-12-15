@@ -27,7 +27,7 @@ export function ScriptOutlineInspector() {
     }
     return [...all.values()].sort((a,b) => b.count - a.count);
   }, [cards, kind, lookup]);
-  const sheets = useAssetSheetStatus(location.project, !!cast.length);
+  const { rows: sheets, loaded } = useAssetSheetStatus(location.project, !!cast.length);
   if (read.status === "loading" && !cards.length) return <InspectorSkeleton />;
   const max = Math.max(1, ...cards.map(({ row }) => row.duration_seconds ?? 0));
   return <div className="space-y-5 text-sm">
@@ -65,9 +65,9 @@ export function ScriptOutlineInspector() {
           key={type + name} onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name })}>
           <span className="min-w-0 flex-1 truncate">@{name}</span>
           <span className="font-mono text-xs text-muted-foreground">×{count}</span>
-          <span className="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">
+          {loaded && <span className="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">
             {sheet ? t(`script_sheet_${sheet.status}`) : t("script_sheet_missing")}
-          </span>
+          </span>}
         </button>;
       })}
     </section>

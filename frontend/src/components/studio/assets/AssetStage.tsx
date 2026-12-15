@@ -162,7 +162,7 @@ export function AssetStage() {
     return () => { live.current = null; };
   }, [studio]);
   const project = useStudioProject();
-  const rows = useAssetSheetStatus(location.project, !!project, "derivative_references");
+  const { rows } = useAssetSheetStatus(location.project, !!project, "derivative_references");
   const byId = new Map(rows.map((row) => [row.unit_id, row]));
   const [scope, setScope] = useState<number>();
   const episode = project?.episodes.find(e => e.episode === scope)?.episode ?? entryEpisode(location.project, project?.episodes ?? []);

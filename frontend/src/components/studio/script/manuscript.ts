@@ -1,5 +1,5 @@
 import type { AssetSheetType } from "@/types";
-import { extractMentions, lineSpeechMarks, type MentionLookup } from "@/utils/reference-mentions";
+import { extractMentions, lineSpeechMarks, splitScriptLines, type MentionLookup } from "@/utils/reference-mentions";
 import { identity, shotAssetFields, type Kind, type Shot } from "./content";
 
 export interface Paragraph {
@@ -38,7 +38,9 @@ export function references(shot: Shot, kind: Kind, lookup: MentionLookup) {
   for (const line of shot.utterances ?? []) if (line.speaker) add("character", line.speaker);
   if (kind === "video_units") {
     for (const name of extractMentions(shot.text ?? "")) if (lookup[name]) add(lookup[name], name);
-    for (const line of lineSpeechMarks(shot.text ?? "")) if (line.speaker) add("character", line.speaker);
+    for (const line of splitScriptLines(shot.text ?? "")) {
+      for (const mark of lineSpeechMarks(line)) if (mark.speaker) add("character", mark.speaker);
+    }
   }
   return [...refs.values()];
 }

@@ -286,42 +286,44 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
 // Initial read is a single batch. Editing only sends changed speech, never camera prompts or generated media.
 function useManuscriptTiming(project: string, cards: { id: string; row: Shot }[], kind: Kind,
   rate?: number | null, language?: string | null) {
-  const [timings, setTimings] = useState<Record<string, number>>({});
-  const estimates = useRef(new Map<string, { key: string; seconds: number }>());
+  const [estimates, setEstimates] = useState(() => new Map<string, { key: string; seconds: number }>());
+  const entries = useMemo(() => cards.map(({ id, row }) => {
+    const speech = { [shapes[kind].id]: id, novel_text: row.novel_text, utterances: row.utterances,
+      voiceover_text: row.voiceover_text, text: row.text };
+    const key = JSON.stringify([project, kind, rate, language, speech]);
+    return { id, key, speech };
+  }), [project, cards, kind, rate, language]);
+
   useEffect(() => {
-    if (!cards.length) return;
+    const missing = entries.filter(({ id, key }) => estimates.get(id)?.key !== key);
+    if (!missing.length) return;
     const controller = new AbortController();
     async function estimate() {
-      const entries = cards.map(({ id, row }) => {
-        const speech = { [shapes[kind].id]: id, novel_text: row.novel_text, utterances: row.utterances,
-          voiceover_text: row.voiceover_text, text: row.text };
-        const key = JSON.stringify([project, kind, rate, language, speech]);
-        return { id, key, speech };
-      });
-      const missing = entries.filter(({ id, key }) => estimates.current.get(id)?.key !== key);
-      if (!missing.length) return;
       try {
         const result = await episodesApi.estimateScriptTiming(project, { [kind]: missing.map(e => e.speech) }, controller.signal);
         if (controller.signal.aborted) return;
         const next = new Map<string, { key: string; seconds: number }>();
         for (const { id, key } of entries) {
-          const cached = estimates.current.get(id);
+          const cached = estimates.get(id);
           next.set(id, cached?.key === key ? cached : { key, seconds: result[id] ?? 0 });
         }
-        estimates.current = next;
-        setTimings(Object.fromEntries([...next].map(([id, e]) => [id, e.seconds])));
+        setEstimates(next);
       } catch {
-        if (!controller.signal.aborted) setTimings(prev => {
-          const next = { ...prev };
-          for (const { id } of missing) delete next[id];
-          return next;
-        });
+        // 估时不可用时保留上次成功结果，改回原文仍可立即展示。
       }
     }
     const timer = setTimeout(() => void estimate(), 200);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [project, cards, kind, rate, language]);
-  return timings;
+  }, [project, entries, kind, estimates]);
+
+  return useMemo(() => {
+    const timings: Record<string, number> = {};
+    for (const { id, key } of entries) {
+      const cached = estimates.get(id);
+      if (cached?.key === key) timings[id] = cached.seconds;
+    }
+    return timings;
+  }, [entries, estimates]);
 }
 
 export const ScriptContext = createContext<ReturnType<typeof useScriptManuscript> | null>(null);

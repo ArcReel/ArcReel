@@ -586,7 +586,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
     async def execute(task, **kwargs):
         return await execute_queued_text_task(task, services=services)
 
-    async def run():
+    async def run(*, stop_midway: bool):
         worker = await _start_text_worker(queue, execute)
         try:
             submitted = await write_script(
@@ -597,7 +597,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
             )
             assert submitted.value, submitted.problem
             task_id = submitted.value.members[0].task_id
-            if code == "stop" and not partial.is_set():
+            if stop_midway:
                 from server.services.tasks.text_tasks import stop_script_writer
 
                 await asyncio.wait_for(partial.wait(), timeout=5)
@@ -618,7 +618,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
         )
         assert ScriptBatchEditor(pm).execute("book", command).success
 
-    failed = await run()
+    failed = await run(stop_midway=code == "stop")
     if code == "stop":
         assert failed["status"] == "cancelled"
     else:
@@ -627,7 +627,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
     [morning] = read()["segments"]
     assert (morning["novel_text"], morning["image_prompt"]) == ("早晨。", "日出")
     edit(op="insert", item={**morning, "novel_text": "手改。"})
-    assert (await run())["status"] == "succeeded"
+    assert (await run(stop_midway=False))["status"] == "succeeded"
     assert len(prompts) == 2
     assert "早晨。" not in prompts[1]
     assert "午后。入夜。" in prompts[1]

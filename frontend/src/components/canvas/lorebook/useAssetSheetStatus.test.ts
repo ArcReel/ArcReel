@@ -26,10 +26,10 @@ describe("useAssetSheetStatus", () => {
     const { result, rerender } = renderHook(({ project }) => useAssetSheetStatus(project, true, "derivative_references"), {
       initialProps: { project: "alpha" },
     });
-    await waitFor(() => expect(result.current).toEqual(alpha));
+    await waitFor(() => expect(result.current).toEqual({ rows: alpha, loaded: true }));
 
     rerender({ project: "beta" });
 
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual({ rows: [], loaded: false });
   });
 });

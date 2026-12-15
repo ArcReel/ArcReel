@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
-import { ScriptEditCommandError } from "@/api/errors";
+import { ApiRequestError, ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
 import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
 import { seedTasks } from "@/test/task-state";
 import { makeNarrationSegment, makeTask } from "@/test/factories";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -14,7 +15,7 @@ import { ScriptContext, useScriptManuscript } from "./useScriptManuscript";
 import { ScriptEditor } from "./ScriptEditor";
 import { ScriptOutlineInspector } from "./ScriptOutlineInspector";
 import { extensionTier } from "./DialogueOverflowBanner";
-import { linkParagraphs } from "./manuscript";
+import { linkParagraphs, references } from "./manuscript";
 
 const file = "episode_1.json";
 const context = { location: { project: "demo", stage: "script", episode: 1 }, openFocus: vi.fn() } as unknown as StudioContextValue;
@@ -58,7 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   seedTasks([]);
-  useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+  useProjectsStore.setState({ currentProjectName: null, currentProjectData: null, assetRevisions: {} });
 });
 
 it("keeps other cards visible, preserves a conflicting draft and retries only its field against the reviewed revision", async () => {
@@ -201,4 +202,79 @@ it("pages old revisions separately from large shot changes", async () => {
   expect(timeline.queryByText("#1")).not.toBeInTheDocument();
   fireEvent.click(timeline.getByRole("button", { name: "显示更早版本" }));
   expect(timeline.getByText("#1")).toBeVisible();
+});
+
+it("keeps a scene mention separate from narration on the next line", () => {
+  expect(references({ text: "@[车站]\n{旁白}\n@[小雨]：{你好}" }, "video_units", { 车站: "scene" }))
+    .toEqual([{ type: "scene", name: "车站" }, { type: "character", name: "小雨" }]);
+});
+
+it("only marks a sheet missing after a successful lookup", async () => {
+  const first = createDeferred<{ assets: [] }>();
+  vi.spyOn(API, "getAssetSheetStatus").mockReturnValueOnce(first.promise).mockResolvedValue({ assets: [] });
+  const shot = shotFacts({ ...makeNarrationSegment({ characters_in_segment: ["小雨"] }) }, "segments");
+  render(<StudioContext.Provider value={context}>
+    <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots: [shot] }} />
+  </StudioContext.Provider>);
+  expect(screen.getByRole("button", { name: /@小雨.*×1/ })).toBeVisible();
+  expect(screen.queryByText("缺设定图")).not.toBeInTheDocument();
+  await act(async () => first.reject(new Error("offline")));
+  expect(screen.queryByText("缺设定图")).not.toBeInTheDocument();
+  act(() => useProjectsStore.setState({ assetRevisions: { demo: 1 } }));
+  expect(await screen.findByText("缺设定图")).toBeVisible();
+});
+
+it("hides stale overflow on speech edits and restores cached timing after a failed estimate", async () => {
+  const estimate = vi.mocked(episodesApi.estimateScriptTiming)
+    .mockResolvedValueOnce({ E1S01: 10 }).mockRejectedValue(new Error("offline"));
+  open();
+  const card = within(screen.getByRole("article", { name: "E1S01" }));
+  const overflow = { name: "延长到 10 秒" };
+  await card.findByRole("button", overflow);
+  fireEvent.change(card.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "黄昏" } });
+  expect(card.getByRole("button", overflow)).toBeVisible();
+  const speech = card.getByRole("textbox", { name: "旁白原文" });
+  fireEvent.change(speech, { target: { value: "短句" } });
+  expect.soft(card.queryByRole("button", overflow)).not.toBeInTheDocument();
+  await waitFor(() => expect(estimate).toHaveBeenCalledTimes(2));
+  fireEvent.change(speech, { target: { value: "旁白正文" } });
+  expect(card.getByRole("button", overflow)).toBeVisible();
+});
+
+it("retries stopping a queued script after the worker claims it, clearing the previous error", async () => {
+  const task = makeTask({ task_type: "text_script_writing", media_type: "text", resource_id: "episode-1",
+    project_name: "demo", status: "queued" });
+  seedTasks([task]);
+  vi.spyOn(API, "cancelTask").mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new ApiRequestError("running", undefined, 409));
+  const stop = vi.spyOn(episodesApi, "stopScriptWriting").mockResolvedValue(undefined);
+  open();
+  const button = screen.getByRole("button", { name: "停止写稿" });
+  await act(async () => fireEvent.click(button));
+  expect(screen.getByRole("alert")).toHaveTextContent("offline");
+  expect(stop).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(button));
+  expect(stop).toHaveBeenCalledExactlyOnceWith("demo", task.task_id);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("ignores drops before the first source read and imports after the baseline arrives", async () => {
+  const base = createDeferred<Awaited<ReturnType<typeof episodesApi.getEpisodeSource>>>();
+  const get = vi.spyOn(episodesApi, "getEpisodeSource").mockReturnValue(base.promise);
+  vi.spyOn(episodesApi, "previewSource").mockResolvedValue({ text: "新稿" });
+  open(true);
+  fireEvent.click(screen.getByRole("button", { name: "原文" }));
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  const target = screen.getByRole("status", { busy: true }).closest("fieldset")!;
+  const drop = (name: string) => fireEvent.drop(target, {
+    dataTransfer: { files: [new File(["新稿"], name)] },
+  });
+  await act(async () => { drop("early.txt"); await import("./SourceImportDialog"); });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await act(async () => base.resolve({ text: "", revision: "v1", source_kind: "novel" }));
+  drop("ready.txt");
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/ready.txt/)).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "确认导入" }));
+  expect(await screen.findByDisplayValue("新稿")).toBeVisible();
 });

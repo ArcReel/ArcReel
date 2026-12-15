@@ -12,6 +12,7 @@ import type { EpisodeMeta, ProjectData } from "@/types";
 import type { SourceKind, WholeSource } from "@/types/projects/episodes-view";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { errMsg } from "@/utils/async";
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 import { SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
@@ -22,7 +23,7 @@ import { SourceIntake } from "./SourceIntake";
 import { SourceDeskSkeleton, InspectorSkeleton } from "./shared/StudioSkeleton";
 import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
-import { NewEpisode } from "./EpisodeActions";
+import { EpisodeActions, NewEpisode } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
 import { STORY_FIELDS, storySetting } from "../pages/project-settings/project-settings-form";
 
@@ -36,6 +37,8 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   const activePlans = useActiveResourceIds("text_episode_plan", project);
   const planningBusy = EPISODE_PLANNING_SLOTS.some((slot) => activePlans.has(slot));
   const [incoming, setIncoming] = useState<File>();
+  const [readError, setReadError] = useState("");
+  const [retry, setRetry] = useState(0);
   const [book, setBook] = useState<WholeSource | null>();
   const paragraphs = useMemo(() => linkParagraphs(book?.text ?? "", [], "segments"), [book]);
   const [end, setEnd] = useState(0);
@@ -62,19 +65,20 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
     void episodesApi.getWholeSource(project).then(
       (result) => {
         if (active) {
+          setReadError("");
           setBook(result);
           setConfirm(false);
           setEnd(0);
         }
       },
       (error) => {
-        if (active) setMessage(errMsg(error));
+        if (active) setReadError(errMsg(error));
       },
     );
     return () => {
       active = false;
     };
-  }, [files, position?.source_file, position?.offset, project, busy, stale, setMessage]);
+  }, [files, position?.source_file, position?.offset, project, busy, stale, retry]);
 
   async function run(operation: () => Promise<{ message: string; warning?: string } | void>) {
     if (busy || stale) return false;
@@ -151,7 +155,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
 
   const filename = (book?.source_file ?? metadata.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
   const importLabel = t("source_import");
-  if (!importing && book === undefined && !message) return <SourceDeskSkeleton />;
+  if (!importing && book === undefined && !message && !readError) return <SourceDeskSkeleton />;
   return (
     <fieldset disabled={busy || stale}
       className="@container/desk flex min-h-0 min-w-0 flex-1 flex-col"
@@ -186,6 +190,12 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
       </header>
+      {readError && <div role="alert" className="flex items-center gap-2 px-5 pt-2 text-sm wrap-anywhere">
+        {readError}
+        <Button size="sm" variant="outline" onClick={() => { setReadError(""); setRetry(n => n + 1); }}>
+          {t("common:retry")}
+        </Button>
+      </div>}
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
         <>
@@ -351,17 +361,17 @@ function EpisodeLedger({ episodes }: { episodes: EpisodeMeta[] }) {
     </header>
     {!episodes.length && <p className="text-sm leading-relaxed text-muted-foreground">{t("source_empty_episodes")}</p>}
     <ol>
-      {episodes.map(ep => (
-        <li key={ep.episode}>
-          <button className="block w-full cursor-pointer rounded-lg px-2 py-2.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      {episodes.map((ep, index) => (
+        <li key={ep.episode} className="group flex items-center">
+          <button className="block min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-2.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => go(switchEpisode(location, ep.episode))}>
             <span className="flex items-center gap-2">
               <span aria-hidden className="font-mono text-xs text-muted-foreground">
-                {String(ep.episode).padStart(2, "0")}
+                {String(index + 1).padStart(2, "0")}
               </span>
-              {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: ep.episode })}</span>}
+              {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: index + 1 })}</span>}
               <span className="min-w-0 flex-1 truncate font-medium" title={ep.title}>
-                {ep.title || t("studio_episode_number", { episode: ep.episode })}
+                {episodeDisplayName(episodes, ep.episode, t)}
               </span>
               <span className="text-xs text-muted-foreground">{t(`episode_status_label_${ep.status ?? "draft"}`)}</span>
             </span>
@@ -370,6 +380,7 @@ function EpisodeLedger({ episodes }: { episodes: EpisodeMeta[] }) {
               <Progress label={t("video")} progress={ep.videos} />
             </span>
           </button>
+          <EpisodeActions episodes={episodes} index={index} />
         </li>
       ))}
     </ol>

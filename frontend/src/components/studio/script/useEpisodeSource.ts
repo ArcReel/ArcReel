@@ -129,7 +129,7 @@ export function useEpisodeSource() {
   });
 
   async function preview(input?: File) {
-    if (!input || busy || stale) return;
+    if (!base || !input || busy || stale) return;
     if (editingText) {
       setMessage(t("shot_detail_save_first"));
       return;

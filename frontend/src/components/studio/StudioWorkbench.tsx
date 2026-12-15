@@ -23,6 +23,7 @@ import { useStudioChanges } from "./useStudioChanges";
 import { useBatchNotifications } from "./useBatchNotifications";
 import { useOpenNotification } from "./useOpenNotification";
 import { entryEpisode, rememberEpisode, useStudioStore } from "./studio-store";
+import { EpisodeActionsProvider } from "./EpisodeActions";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
 
@@ -239,10 +240,12 @@ function StudioProject({
         style={shellVars}
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
-        <StudioSidebar />
-        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
-        {layout.agentPx > 0 && <ColumnResize column="agent" />}
-        <StudioWorkArea />
+        <EpisodeActionsProvider>
+          <StudioSidebar />
+          {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
+          {layout.agentPx > 0 && <ColumnResize column="agent" />}
+          <StudioWorkArea />
+        </EpisodeActionsProvider>
         {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
       </div>
       </StudioAgentContext.Provider>
