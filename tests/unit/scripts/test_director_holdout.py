@@ -8,10 +8,12 @@ from scripts.director_holdout import evaluate, graphs, prepare, samples, verify
 from scripts.director_screen import samples as prior_samples
 
 
-def test_holdout_is_paired_across_stages_and_disjoint_from_development():
-    rows = samples()
+@pytest.mark.parametrize("costume", [False, True])
+def test_holdout_is_paired_across_stages_and_disjoint_from_development(costume):
+    rows = samples(costume=costume)
     assert len({row["id"] for row in rows}) == 18
     assert not {r["seed"] for r in rows} & {r["seed"] for r in prior_samples()}
+    assert not {r["seed"] for r in rows} & {r["seed"] for r in samples(costume=not costume)}
     for a, c in zip(rows[::2], rows[1::2], strict=True):
         assert a["arm"] == "A"
         assert c["arm"] == "C"
@@ -28,6 +30,8 @@ def test_holdout_is_paired_across_stages_and_disjoint_from_development():
             assert "画面左" in stages[0]["35"]["inputs"]["prompt"]
         if c["case"] == "depth":
             assert stages[1]["21"]["inputs"]["image"].endswith(f"-{a['seed']}-base.png")
+            assert ("dress" in stages[0]["9"]["inputs"]["image"]) == costume
+            assert sum(v["class_type"] == "KSampler" for v in stages[1].values()) == (2 if costume else 1)
 
 
 def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
@@ -43,10 +47,13 @@ def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
     shoulders[0]["pose"] = True
     assert evaluate(ratings, key)["decision"] == "continue"
     with pytest.raises(ValueError, match="18"):
+        evaluate(ratings, key, costume=True)
+    with pytest.raises(ValueError, match="18"):
         evaluate(ratings, {**key, "0": prior_samples()[0]["id"]})
 
 
-def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path):
+@pytest.mark.parametrize(("costume", "control"), [(False, "jacket-z.png"), (True, "dress-ids.png")])
+def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, costume, control):
     for actor in ("lin", "gu", "su"):
         Image.new("RGB", (640, 800)).save(tmp_path / f"{actor}.png")
     frame = Image.new("RGB", (1024, 576))
@@ -58,18 +65,22 @@ def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path):
     ):
         ids = frame.copy()
         ImageDraw.Draw(ids).rectangle(bounds, fill=color)
+        if name == "depth-grounded":
+            ImageDraw.Draw(ids).rectangle((692, 251, 777, 457), fill="blue")
         ids.save(tmp_path / f"{name}-ids.png")
         ids.convert("L").save(tmp_path / f"{name}-z.png")
         frame.save(tmp_path / f"{name}.png")
     root = tmp_path / "screen"
-    prepare(tmp_path, root)
-    verify(root)
+    prepare(tmp_path, root, costume=costume)
+    verify(root, costume=costume)
+    with pytest.raises(ValueError, match="复评版本"):
+        verify(root, costume=not costume)
     manifest = root / "frozen.json"
     original = json.loads(manifest.read_text())
-    manifest.write_text(json.dumps({k: v for k, v in original.items() if k != "jacket-z.png"}))
-    with pytest.raises(ValueError, match="jacket-z"):
-        verify(root)
+    manifest.write_text(json.dumps({k: v for k, v in original.items() if k != control}))
+    with pytest.raises(ValueError, match="冻结清单缺少"):
+        verify(root, costume=costume)
     manifest.write_text(json.dumps(original))
-    frame.save(root / "jacket-z.png")
-    with pytest.raises(ValueError, match="jacket-z"):
-        verify(root)
+    frame.save(root / control)
+    with pytest.raises(ValueError, match="冻结后文件发生变化"):
+        verify(root, costume=costume)
