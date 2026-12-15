@@ -91,7 +91,10 @@ export function ShotsStage() {
         if (step && next) {
           event.preventDefault();
           go({ ...location, selection: { kind: "shot", shot_id: next.id } });
-        } else if (event.key === " " && !event.repeat && (shot?.image || shot?.video)) {
+        } else if (
+          event.key === " " && !event.repeat && (shot?.image || shot?.video) &&
+          !(event.target instanceof Element && event.target.closest("button, a, video, audio, summary, [role=button], [role=tab], [role=slider], [role=menuitem]"))
+        ) {
           event.preventDefault();
           updateView({ viewing: true, viewerMode: shot.video && (!shot.image || view.preview === "video") ? "video" : "image" });
         }

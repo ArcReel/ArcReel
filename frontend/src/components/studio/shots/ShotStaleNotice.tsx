@@ -11,7 +11,7 @@ import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 
 /** 分镜图过期闭环：收口在分镜图卡片内部，主按钮留在「更新分镜图」，此处仅提供查看改动与保留当前图。 */
-export function ShotStaleNotice({ shot, disabled }: { shot: ShotFacts; disabled: boolean }) {
+export function ShotStaleNotice({ shot, disabled, onRefresh }: { shot: ShotFacts; disabled: boolean; onRefresh?: () => void }) {
   const { t } = useTranslation("dashboard");
   const { location: { project, episode } } = useStudio();
   const [writingId, setWritingId] = useState<string>();
@@ -29,11 +29,17 @@ export function ShotStaleNotice({ shot, disabled }: { shot: ShotFacts; disabled:
     setWritingId(id);
     try {
       await API.keepStoryboardImage(project, { episode_id: episode, unit_id: id, keep_token: diff.keep_token });
-      await refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
-      setComparing((current) => (current === id ? undefined : current));
-      useAppStore.getState().pushToast(t("shots_keep_success"), "success");
+      const refreshed = await refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
+      onRefresh?.();
+      if (refreshed !== "failed") {
+        setComparing((current) => (current === id ? undefined : current));
+        useAppStore.getState().pushToast(t("shots_keep_success"), "success");
+      }
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
+      // CAS 冲突等场景立即回拉最新快照与 token，避免继续提交失效凭证。
+      onRefresh?.();
+      void refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
     } finally {
       setWritingId((current) => (current === id ? undefined : current));
     }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Film } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, type VersionInfo } from "@/api";
@@ -10,6 +10,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
+import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 
 type Resource = "storyboards" | "videos" | "reference_videos";
 
@@ -23,11 +24,22 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
   const task = resource === "storyboards" ? "storyboard" : resource === "videos" ? "video" : "reference_video";
   const active = useActiveResourceIds(task, project);
   const [writing, setWriting] = useState(false);
+  const writingRef = useRef(false);
   const blocked = disabled || writing || active.has(id);
   const restore = async (target: VersionInfo, undo = false) => {
-    if (blocked || target.restorable === false || isResourceBusy(task, project, id)) return;
+    if (writingRef.current || target.restorable === false || isResourceBusy(task, project, id)) return;
+    if (undo) {
+      const liveDraft = episode ? useShotDrafts.getState().drafts[shotDraftKey({ project, episode, id })] : undefined;
+      if (isDirty(liveDraft) || isShotDraftPending(liveDraft)) {
+        useAppStore.getState().pushToast(t("shots_unsaved"), "warning");
+        return;
+      }
+    } else if (blocked) {
+      return;
+    }
     const previous = versions.find((v) => v.is_current && v.restorable !== false);
     const toast = useAppStore.getState().pushToast;
+    writingRef.current = true;
     setWriting(true);
     try {
       const result = await API.restoreVersion(project, resource, id, target.version);
@@ -38,7 +50,10 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
       } : undefined);
     } catch (error) {
       toast(errMsg(error), "error");
-    } finally { setWriting(false); }
+    } finally {
+      writingRef.current = false;
+      setWriting(false);
+    }
   };
   return { restore, blocked };
 }

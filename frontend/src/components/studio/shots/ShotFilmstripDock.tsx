@@ -38,6 +38,8 @@ export function useShotAgent() {
 
 export function useShotOrder(read: EpisodeScriptRead) {
   const { location, go } = useStudio();
+  const locationRef = useRef(location);
+  useEffect(() => { locationRef.current = location; }, [location]);
   const [view, update] = useShotsView();
   const [busy, setBusy] = useState(false);
   const index = read.shots.findIndex((shot) => location.selection?.kind === "shot" && shot.id === location.selection.shot_id);
@@ -47,14 +49,18 @@ export function useShotOrder(read: EpisodeScriptRead) {
   const disabled = busy || !episode || !read.file || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
   const write = async (operation: ScriptEditOperation) => {
     if (disabled || !episode || !read.file || read.revision === null) return;
+    const originShotId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
     setBusy(true);
     try {
-      const result = await editShotOrder(project, episode, read.file, read.revision, operation);
-      if (!result || operation.op === "move_after") return;
+      const outcome = await editShotOrder(project, episode, read.file, read.revision, operation);
+      if (!outcome || outcome.refreshed === "failed" || operation.op === "move_after") return;
+      const latest = locationRef.current;
+      const latestShotId = latest.selection?.kind === "shot" ? latest.selection.shot_id : null;
+      if (latest.project !== project || latest.episode !== episode || latestShotId !== originShotId) return;
       const id = operation.op === "remove" ? (read.shots[index + 1] ?? read.shots[index - 1])?.id
-        : result.affected_ids.find((id) => !read.shots.some((shot) => shot.id === id));
+        : outcome.result.affected_ids.find((item) => !read.shots.some((row) => row.id === item));
       update({ grid: false, selecting: false, picked: [], query: "", filter: "all" });
-      go({ ...location, selection: id ? { kind: "shot", shot_id: id } : null });
+      go({ ...latest, selection: id ? { kind: "shot", shot_id: id } : null });
     } finally { setBusy(false); }
   };
   const insert = (position: "before" | "after" | "copy") => {

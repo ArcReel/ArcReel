@@ -201,8 +201,8 @@ export async function editShotOrder(
     const result = await episodesApi.editScriptBatch(project, {
       episode, expected_script_file: file, expected_revision: revision, operations: [operation],
     });
-    await refreshAfterWrite(project, i18n.t, { scope: { episodes: [episode] } });
-    return result;
+    const refreshed = await refreshAfterWrite(project, i18n.t, { scope: { episodes: [episode] } });
+    return { result, refreshed };
   } catch (error) {
     if (error instanceof ScriptEditCommandError && error.result.problems.some((p) => p.code === "revision_conflict")) {
       const ids = [...new Set(error.result.changes?.flatMap((row) => row.changed_ids))].join(", ");

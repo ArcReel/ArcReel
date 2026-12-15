@@ -26,7 +26,8 @@ export function CrossfadeImage({
   }));
 
   if (shown.src !== src) {
-    setShown({ src, loaded: !!src && decodedUrls.has(src), failed: false, previous: shown.loaded ? shown.src : shown.previous });
+    const cached = !!src && decodedUrls.has(src);
+    setShown({ src, loaded: cached, failed: false, previous: cached ? null : (shown.loaded ? shown.src : shown.previous) });
   }
 
   if (!src || (shown.src === src && shown.failed)) return <>{fallback}</>;

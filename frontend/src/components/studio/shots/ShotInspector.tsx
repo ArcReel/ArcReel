@@ -187,7 +187,10 @@ export function ShotInspector() {
   const reference = read.kind === "video_units";
   const castKey = shapes[read.kind].cast;
   const refList = (field: unknown) => Array.isArray(field) && field.length > 0;
+  const shotIndex = shot ? read.shots.findIndex((item) => item.id === shot.id) : -1;
+  const hasPrevStoryboard = shotIndex > 0 && !value.segment_break && Boolean(read.shots[shotIndex - 1]?.image);
   const hasRefs = !reference && (
+    hasPrevStoryboard ||
     (castKey ? refList(value[castKey]) : false) ||
     refList(value.scenes) ||
     refList(value.props) ||
@@ -321,6 +324,8 @@ export function ShotInspector() {
             dirty={dirty}
             videoReady={videoReady}
             capsLoading={caps.loading}
+            statusFailed={read.statusFailed}
+            onRefreshStatus={read.retryStatus}
           />
         )}
       </div>
@@ -351,8 +356,11 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  kind, value, patch, disabled, caps, shot, dirty, videoReady, capsLoading, ...modelMeta
-}: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean }) {
+  kind, value, patch, disabled, caps, shot, dirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
+}: EditorProps & ModelProps & {
+  disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean;
+  statusFailed?: boolean; onRefreshStatus?: () => void;
+}) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
   const lines = value.utterances ?? [];
@@ -373,7 +381,17 @@ function StoryboardFields({
           {t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}
         </span>
       </div>
-      <ShotStaleNotice shot={shot} disabled={disabled} />
+      {statusFailed && (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-warn/10 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <span>{t("common:load_failed")}</span>
+          {onRefreshStatus && (
+            <Button size="xs" variant="outline" className="h-6 rounded-full px-2 text-xs" onClick={onRefreshStatus}>
+              {t("common:retry")}
+            </Button>
+          )}
+        </div>
+      )}
+      <ShotStaleNotice shot={shot} disabled={disabled} onRefresh={onRefreshStatus} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
@@ -489,9 +507,16 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-muted-foreground">{t("shots_duration")}</span>
         {fixedSlot !== null ? (
-          <span className="rounded-full bg-background/85 px-2.5 py-1 font-mono text-xs tabular-nums ring-1 ring-border/50">
-            {fixedSlot}s
-          </span>
+          duration === fixedSlot ? (
+            <span className="rounded-full bg-background/85 px-2.5 py-1 font-mono text-xs tabular-nums ring-1 ring-border/50">
+              {fixedSlot}s
+            </span>
+          ) : (
+            <Button size="xs" variant="outline" className="h-7 rounded-full px-2.5 font-mono text-xs tabular-nums"
+              onClick={() => set(fixedSlot)}>
+              {t("shots_duration_use", { n: fixedSlot })}
+            </Button>
+          )
         ) : segmented ? (
           <SegmentedControl className="shot-seg" variant="square" label={t("script_seconds")}
             value={duration != null && slots.includes(duration) ? String(duration) : ""}
@@ -607,7 +632,7 @@ function MediaActionDock({
                     providerNames={options.provider_names ?? {}}
                     modelNames={options.model_names}
                     compactTrigger
-                    allowDefault={Boolean(defaultModel)}
+                    allowDefault={Boolean(defaultModel) || Boolean(value[field])}
                     defaultLabel={t("shots_model_inherit")}
                     defaultHint={defaultModel ? modelFullLabel(defaultModel, options) : undefined}
                     fallbackValue={defaultModel || undefined}
@@ -631,17 +656,19 @@ function MediaActionDock({
             <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
           )}
           {video && (
-            videoReady ? (
+            !reference && (!shot.image || shot.status?.storyboard_status === "stale") ? (
+              !capsLoading && (
+                <div className="w-full space-y-1">
+                  <Button variant="outline" className="h-auto min-h-9 w-full justify-center px-2" disabled>
+                    {t(`shots_video_${shot.video ? "redo" : "new"}`)}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    {t(shot.status?.storyboard_status === "stale" ? "shots_video_needs_fresh_image" : "shots_video_needs_image")}
+                  </p>
+                </div>
+              )
+            ) : (videoReady || !capsLoading) && (
               <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={disabled} dirty={dirty} snap={snap} />
-            ) : !capsLoading && (
-              <div className="w-full space-y-1">
-                <Button variant="outline" className="h-auto min-h-9 w-full justify-center px-2" disabled>
-                  {t(`shots_video_${shot.video ? "redo" : "new"}`)}
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  {t(shot.status?.storyboard_status === "stale" ? "shots_video_needs_fresh_image" : "shots_video_needs_image")}
-                </p>
-              </div>
             )
           )}
         </>

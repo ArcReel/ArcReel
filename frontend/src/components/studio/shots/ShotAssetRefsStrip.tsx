@@ -23,7 +23,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
   const groups = shotAssetFields(kind).map(({ key, label }) => {
     const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
     const options = type === "character" ? characterReferenceForms(project?.characters).map((form) => ({
-      name: form.name, id: form.ownerName, path: form.asset.character_sheet,
+      name: form.name, id: form.name, path: form.asset.character_sheet,
     })) : type === "scene" ? Object.entries(project?.scenes ?? {}).map(([name, row]) => ({ name, id: name, path: row.scene_sheet }))
       : type === "prop" ? Object.entries(project?.props ?? {}).map(([name, row]) => ({ name, id: name, path: row.prop_sheet }))
       : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, id: name, path: row.product_sheet }));

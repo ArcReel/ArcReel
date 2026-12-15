@@ -92,11 +92,15 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
       </div>
       <div className="flex items-center justify-between px-3 pt-2 text-xs text-muted-foreground">
         {t(view.selecting ? "shots_grid_picking" : isFiltered(view) ? "shots_grid_filtered" : "shots_grid_browse")}
-        {!view.selecting ? <InsertShot read={read} label /> :
-          <Button size="sm" variant="ghost" disabled={!visible.length}
-            onClick={() => updateView({ picked: picked.size === visible.length ? [] : visible.map((shot) => shot.id) })}>
-            {picked.size && picked.size === visible.length ? t("shots_select_clear") : t("shots_select_all_shown", { count: visible.length })}
-          </Button>}
+        {!view.selecting ? <InsertShot read={read} label /> : (() => {
+          const allPicked = visible.length > 0 && visible.every((shot) => picked.has(shot.id));
+          return (
+            <Button size="sm" variant="ghost" disabled={!visible.length}
+              onClick={() => updateView({ picked: allPicked ? [] : visible.map((shot) => shot.id) })}>
+              {allPicked ? t("shots_select_clear") : t("shots_select_all_shown", { count: visible.length })}
+            </Button>
+          );
+        })()}
       </div>
       <div ref={scroll} className="relative min-h-0 flex-1 overflow-y-auto p-3">
         {visible.length === 0 ? <p className="text-sm text-muted-foreground">{t("shots_no_results")}</p> : (

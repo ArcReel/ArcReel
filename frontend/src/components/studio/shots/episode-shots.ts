@@ -22,6 +22,8 @@ export interface EpisodeScriptRead {
   /** 只在读到本集完整脚本时才有，所有写入都带这个编号。 */
   revision: number | null;
   retry?: () => void;
+  statusFailed?: boolean;
+  retryStatus?: () => void;
 }
 
 export interface ShotFacts {
@@ -112,16 +114,26 @@ export function useShotRead() {
 export function useEpisodeShotStatus(project: string, episode: number | null, enabled: boolean) {
   const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   const revision = useProjectsStore((s) => s.activeEpisodeScript.revision);
-  const [result, setResult] = useState<{ project: string; data: EpisodeShotStatusResponse }>();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<
+    | { project: string; episode: number; ok: true; data: EpisodeShotStatusResponse }
+    | { project: string; episode: number; ok: false }
+  >();
   useEffect(() => {
     if (!enabled || episode === null) return;
     const controller = new AbortController();
     void API.getEpisodeShotStatus(project, episode, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setResult({ project, data }); })
-      .catch(() => { if (!controller.signal.aborted) setResult(undefined); });
+      .then((data) => { if (!controller.signal.aborted) setResult({ project, episode, ok: true, data }); })
+      .catch(() => { if (!controller.signal.aborted) setResult({ project, episode, ok: false }); });
     return () => controller.abort();
-  }, [project, episode, enabled, snapshot, revision]);
-  return enabled && result?.project === project && result.data.episode === episode ? result.data.shots : undefined;
+  }, [project, episode, enabled, snapshot, revision, attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const matched = enabled && episode !== null && result?.project === project && result.episode === episode ? result : undefined;
+  return {
+    shots: matched?.ok ? matched.data.shots : undefined,
+    failed: matched ? !matched.ok : false,
+    retry,
+  };
 }
 
 export function useShotStageRead(): EpisodeScriptRead {
@@ -136,9 +148,9 @@ export function useShotStageRead(): EpisodeScriptRead {
     const tasks = [images.get(shot.id), videos.get(shot.id)].filter((task): task is TaskItem => !!task);
     const task = tasks.find((row) => row.status === "running") ?? tasks.find((row) => row.status === "queued")
       ?? tasks.sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
-    return { ...shot, status: status?.[shot.id], task: task && progress.has(task.task_id) ? { ...task, progress: progress.get(task.task_id) } : task };
-  }), [read.shots, images, videos, status, progress]);
-  return enabled ? { ...read, shots } : read;
+    return { ...shot, status: status.shots?.[shot.id], task: task && progress.has(task.task_id) ? { ...task, progress: progress.get(task.task_id) } : task };
+  }), [read.shots, images, videos, status.shots, progress]);
+  return enabled ? { ...read, shots, statusFailed: status.failed, retryStatus: status.retry } : read;
 }
 
 export const SHOT_FILTERS = ["all", "attention", "no_image", "no_video", "has_video"] as const;

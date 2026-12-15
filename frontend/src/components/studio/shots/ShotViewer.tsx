@@ -350,9 +350,13 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
               position(pane, 100 * (e.clientX - rect.left) / rect.width);
             }}
             onKeyDown={(e) => {
-              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              const delta = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1
+                : e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : 0;
+              const next = e.key === "Home" ? 0 : e.key === "End" ? 100 : delta ? split + delta : null;
+              if (next === null) return;
               e.preventDefault();
-              position(e.currentTarget.closest<HTMLElement>("[data-pan]")!, split + (e.key === "ArrowLeft" ? -1 : 1));
+              e.stopPropagation();
+              position(e.currentTarget.closest<HTMLElement>("[data-pan]")!, next);
             }}>
             <GripVertical className="glass-media size-7 rounded-full p-1" />
           </div>
