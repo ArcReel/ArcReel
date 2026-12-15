@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import {
@@ -230,9 +231,10 @@ function EpisodeSection({ rail }: { rail: boolean }) {
         ) : null}
         {episodes.map((episode, index) => {
           const isCurrent = episode.episode === current;
-          const label = episode.title
-            ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
-            : t("studio_episode_number", { episode: episode.episode });
+          const name = episodeDisplayName(episodes, episode.episode, t);
+          const label = episode.title.trim()
+            ? t("studio_episode_full", { episode: index + 1, title: name })
+            : name;
           return (
             <div key={episode.episode} className="group flex shrink-0 items-center">
               <button
@@ -250,11 +252,11 @@ function EpisodeSection({ rail }: { rail: boolean }) {
                     isCurrent ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {episode.episode}
+                  {index + 1}
                 </span>
                 {rail ? null : (
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{episode.title || label}</span>
+                    <span className="block truncate font-medium">{name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {episode.item_count ? t("studio_shots_count", { count: episode.item_count }) : t("studio_script_draft")}
                     </span>

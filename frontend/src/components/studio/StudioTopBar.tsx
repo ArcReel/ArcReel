@@ -5,6 +5,7 @@ import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArtifactCount, EpisodeMeta } from "@/types/project";
+import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Check, CornerUpLeft, Pencil, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
@@ -37,9 +38,9 @@ export function StudioTopBar() {
     location.view === "settings"
       ? t("studio_project_settings")
       : episode
-        ? episode.title
-          ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
-          : t("studio_episode_number", { episode: episode.episode })
+        ? episode.title.trim()
+          ? t("studio_episode_full", { episode: episodePosition(episodes, episode.episode), title: episode.title.trim() })
+          : episodeDisplayName(episodes, episode.episode, t)
         : "";
   const showInspectorToggle = (location.view === "workbench" || location.view === "source") && layout.inspector === "drawer" && !drawerOpen;
   const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");

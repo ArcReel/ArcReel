@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Library, Plus, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
@@ -205,7 +206,7 @@ export function AssetStage() {
           {episode !== null && <div className="flex items-center gap-2">
             {project.episodes.length > 1 && <select aria-label={t("dashboard:studio_episodes")} className="max-w-40 truncate rounded-lg bg-muted p-1.5 text-sm"
               value={episode} onChange={e => setScope(Number(e.target.value))}>
-              {project.episodes.map(ep => <option key={ep.episode} value={ep.episode}>{t("dashboard:studio_episode_number", {episode: ep.episode})} {ep.title}</option>)}
+              {project.episodes.map(ep => <option key={ep.episode} value={ep.episode}>{episodeDisplayName(project.episodes, ep.episode, t)}</option>)}
             </select>}
             <Button size="sm" className="h-auto min-h-7 max-w-full whitespace-normal" onClick={() => confirmLeave(() => setBatch(true))}><Sparkles aria-hidden />{t("sheet_fill")}</Button></div>}
         </header>
