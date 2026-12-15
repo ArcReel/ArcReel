@@ -1,7 +1,7 @@
 import {
   stripScriptsPrefix,
 } from "@/utils/tasks/task-target";
-import type { ProjectOverview } from "@/types";
+import type { EpisodeShotStatusResponse, KeepStoryboardRequest, ProjectOverview } from "@/types";
 import type {
   CreateEpisodeBody,
   EpisodePlanningResponse,
@@ -22,6 +22,18 @@ import type {
 } from "./types";
 
 export const episodesApi = {
+  getEpisodeShotStatus(project: string, episode: number, options: { signal?: AbortSignal } = {}): Promise<EpisodeShotStatusResponse> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/episodes/${episode}/shot-status`, {
+      signal: options.signal, cache: "no-store",
+    });
+  },
+
+  keepStoryboardImage(project: string, request: KeepStoryboardRequest): Promise<{ unit_id: string }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/storyboards/keep`, {
+      method: "POST", body: JSON.stringify(request),
+    });
+  },
+
   async getScript(
     projectName: string,
     scriptFile: string,

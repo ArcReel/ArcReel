@@ -1,25 +1,30 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Clapperboard, Expand, Film, ImageIcon, Settings2 } from "lucide-react";
+import { Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Scissors, Settings2, Trash2 } from "lucide-react";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
-import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
+import { useShotOrder } from "./ShotFilmstripDock";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { Button } from "@/components/ui/button";
-import { ReferenceVideoCard } from "@/components/canvas/reference/ReferenceVideoCard";
+import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
-import { useModelCapabilities } from "@/hooks/useModelCapabilities";
+import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
-import { useProjectsStore } from "@/stores/projects-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest, SystemConfigOptions } from "@/types";
 import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
 import { ShotSummary } from "../script/ScriptHistory";
-import { ShotDuration, ShotExcerpt, ShotForm } from "../script/ShotForm";
-import type { Shot } from "../script/content";
-import { isFiltered, matchesShot, useEpisodeScript, useShotsView, type ShotFacts } from "./episode-shots";
+import { ShotLines, ShotExcerpt, useShotTiming } from "../script/ShotForm";
+import { shapes, type Shot } from "../script/content";
+import { isFiltered, matchesShot, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import {
   adoptLatest,
   discardShotDraft,
@@ -37,7 +42,7 @@ import { ShotGridSplit } from "./ShotGridSplit";
 
 function useCurrentShot() {
   const { location } = useStudio();
-  const read = useEpisodeScript();
+  const read = useShotRead();
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? (read.shots.find((item) => item.id === id) ?? null) : null;
   return { read, id, shot };
@@ -46,14 +51,56 @@ function useCurrentShot() {
 /** 检查器标题：镜号是身份，固定不截断；只截短后面的摘要。 */
 export function ShotInspectorTitle() {
   const { t } = useTranslation("dashboard");
-  const { id, shot } = useCurrentShot();
-  if (!id) return <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("studio_inspector")}</h2>;
-  return (
-    <h2 className="flex min-w-0 flex-1 items-baseline gap-2 text-sm font-semibold" aria-label={t("studio_shot_title", { id })}>
-      <span data-testid="shot-inspector-id" className="shrink-0 font-mono tabular-nums">{id}</span>
-      {shot?.excerpt ? <span className="min-w-0 truncate font-normal text-muted-foreground">{shot.excerpt}</span> : null}
-    </h2>
-  );
+  const { location } = useStudio();
+  const { read, id, shot } = useCurrentShot();
+  const [view] = useShotsView();
+  const { insert, write, disabled } = useShotOrder(read);
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const target = id && read.file && location.episode ? {
+    id, project: location.project, episode: location.episode, kind: read.kind, file: read.file,
+  } : null;
+  const draft = useShotDrafts((s) => target ? s.drafts[shotDraftKey(target)] : undefined);
+  if (!id || !target || !shot) return <h2 className="min-w-0 flex-1 truncate text-sm">{id ?? t("studio_inspector")}</h2>;
+  const value = draft ? { ...draft.original, ...draft.patch } : shot.row;
+  const readOnly = !matchesShot(shot, view) || read.revision === null || isShotDraftPending(draft);
+  return <>
+    <span data-testid="shot-inspector-id" className="shrink-0 rounded-lg bg-primary/10 px-2 py-1 font-mono text-xs font-semibold text-primary">{id}</span>
+    <input aria-label={t("studio_shot_title", { id })} value={value.note ?? ""} readOnly={readOnly}
+      placeholder={shot.excerpt || t("shots_title")} className="min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-sm font-medium placeholder:text-muted-foreground focus:bg-muted"
+      onChange={(e) => { if (!readOnly) editShotDraft(target, shot.row, read.revision!, { note: e.target.value || null }); }} />
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("shots_more")} />}><Ellipsis /></PopoverTrigger>
+      <PopoverContent align="end" className="glass-surface w-auto overflow-hidden rounded-xl p-0">
+        <div className="grid overflow-y-auto p-1.5">
+          <Button variant="ghost" className="justify-start" disabled={disabled || readOnly} onClick={() => { setOpen(false); void insert("copy"); }}>
+            <Copy />{t("shots_copy")}
+          </Button>
+          <Button variant="ghost" className="justify-start" disabled={readOnly} onClick={() => { setOpen(false); void splitShotDraft(target, value, read.revision!); }}>
+            <Scissors />{t("shots_split")}
+          </Button>
+          {shot.image && <a className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 hover:bg-muted" download href={API.getFileUrl(location.project, shot.image, null)}>
+            <Download className="size-4" />{t("shots_download")}
+          </a>}
+          <hr className="my-1" />
+          <Button variant="ghost" disabled={disabled || readOnly} className="justify-start text-destructive" onClick={() => { setOpen(false); setConfirm(true); }}>
+            <Trash2 />{t("shots_delete")}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+    <Dialog open={confirm} onOpenChange={setConfirm}>
+      <DialogContent size="sm" className="glass-surface">
+        <DialogHeader><DialogTitle>{t("script_delete", { id })}</DialogTitle></DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setConfirm(false)}>{t("common:cancel")}</Button>
+          <Button disabled={disabled || readOnly} variant="destructive" onClick={() => { setConfirm(false); void write({ op: "remove", id }); }}>
+            {t("script_action_remove")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>;
 }
 
 let optionsCache: { revision: number; promise: Promise<SystemConfigOptions | null> } | null = null;
@@ -96,6 +143,12 @@ export function ShotInspector() {
       : null;
   const draft = useShotDrafts((s) => (target ? s.drafts[shotDraftKey(target)] : undefined));
 
+  const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot?.row ?? {};
+  const caps = useModelCapabilities({
+    projectName: location.project, videoBackend: value.video_model ?? null, enabled: !!shot,
+    usesReferenceImages: read.kind === "video_units", usesEndFrame: !!value.end_frame_image,
+  });
+
   if (!id) return <p className="p-3 text-sm text-muted-foreground">{t("studio_shot_pick")}</p>;
   if (read.status !== "ready" || !target) return <p className="p-3 text-sm text-muted-foreground">{t("studio_script_loading")}</p>;
   if (!shot) return <p role="status" className="p-3 text-sm text-muted-foreground">{t("shots_missing", { id })}</p>;
@@ -105,7 +158,7 @@ export function ShotInspector() {
   const readOnly = outside || read.revision === null;
   const reference = read.kind === "video_units";
   const pending = isShotDraftPending(draft);
-  const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot.row;
+  const videoReady = !caps.videoModelUnresolved && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
   const patch = (fields: Shot) => {
     if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
@@ -116,8 +169,8 @@ export function ShotInspector() {
     <>
       <div className="relative min-h-0 flex-1 overflow-y-auto p-3">
         {outside && (
-          <div role="status" data-testid="shot-filtered-out" className="mb-3 space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
-            <p>{t(visible.length ? "shots_filtered_out" : "shots_no_results")}</p>
+          <div role="status" data-testid="shot-filtered-out" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
+            <p>{t("shots_filtered_out")}</p>
             <div className="flex flex-wrap gap-2">
               {visible.length > 0 && (
                 <Button size="sm" variant="outline"
@@ -125,16 +178,15 @@ export function ShotInspector() {
                   {t("shots_locate_first")}
                 </Button>
               )}
-              <Button size="sm" onClick={() => updateView({ query: "", filter: "all", selecting: false, picked: [] })}>
+              <Button size="sm" onClick={() => updateView({ query: "", filter: "all", grid: false, selecting: false, picked: [] })}>
                 {t("shots_continue_edit", { id })}
               </Button>
             </div>
           </div>
         )}
-        {!reference && <ShotMedia shot={shot} onView={() => updateView({ viewing: true })} />}
         {!reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
-          <div role="alert" className="mb-3 space-y-2 rounded-lg border border-border bg-muted p-3 text-sm wrap-anywhere">
+          <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
             {draft.written !== undefined && (
               <Button size="sm" variant="outline" onClick={() => void reloadShotDraft(target)}>{t("common:refresh")}</Button>
@@ -157,9 +209,9 @@ export function ShotInspector() {
         {reference ? (
           <div className="space-y-4">
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
-              <ReferenceVideoCard
+              <ShotReferencePromptEditor
                 key={shotDraftKey(target)}
-                unit={{ unit_id: shot.id }}
+                unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
                 projectName={target.project}
                 episode={target.episode}
                 value={value.text ?? ""}
@@ -170,20 +222,16 @@ export function ShotInspector() {
                 beforePreview={() => saveShotDraft(target)}
               />
             </fieldset>
-            <fieldset disabled={readOnly || pending} className="min-w-0">
-              <ShotExcerpt value={value} patch={patch} />
-            </fieldset>
           </div>
         ) : (
           <fieldset disabled={readOnly || pending} className="min-w-0">
-            <ShotForm kind={read.kind} value={value} patch={patch} firstPart duration={false} />
+            <StoryboardFields kind={read.kind} value={value} patch={patch} disabled={readOnly || pending} />
           </fieldset>
         )}
       </div>
-      <footer data-testid="shot-inspector-footer" className="shrink-0 space-y-3 border-t border-border p-3 text-sm">
-        <fieldset disabled={readOnly || pending} className="min-w-0 space-y-3">
-          <ShotDuration kind={read.kind} value={value} patch={patch} split={split} firstPart />
-          <ShotModels shotId={shot.id} kind={read.kind} value={value} patch={patch} />
+      <footer data-testid="shot-inspector-footer" className="max-h-[55%] shrink-0 space-y-2 overflow-y-auto border-t border-border p-3 text-sm">
+        <fieldset disabled={readOnly || pending} className="min-w-0 space-y-2">
+          <ShotControls caps={caps} kind={read.kind} value={value} patch={patch} split={split} id={shot.id} />
         </fieldset>
         {dirty && (
           <div className="flex flex-wrap items-center gap-2">
@@ -193,58 +241,99 @@ export function ShotInspector() {
           </div>
         )}
         <section aria-label={t(view.selecting ? "shots_only_this" : "shots_generate_group")} className="space-y-2">
-          {(!reference || view.selecting) && <h3 className="text-xs font-medium text-muted-foreground">
+          <h3 className="flex items-center justify-between text-xs font-medium">
             {t(view.selecting ? "shots_only_this" : "shots_generate_group")}
-          </h3>}
-          {!reference && <GenerateButton resource="storyboard" shot={shot} disabled={readOnly || pending} dirty={dirty} />}
-          <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={readOnly || pending} dirty={dirty}
-            snap={reference ? (duration_seconds) => patch({ duration_seconds }) : undefined} />
+            <span className="font-normal text-muted-foreground">{t("shots_retain_versions")}</span>
+          </h3>
+          <div className="flex flex-wrap items-start gap-2">
+            {!reference && <GenerateButton secondary={videoReady} resource="storyboard" shot={shot} disabled={readOnly || pending} dirty={dirty} />}
+            {videoReady &&
+              <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={readOnly || pending} dirty={dirty}
+                snap={reference ? (duration_seconds) => patch({ duration_seconds }) : undefined} />}
+          </div>
+          {dirty && <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>}
         </section>
       </footer>
     </>
   );
 }
 
-function ShotMedia({ shot, onView }: { shot: ShotFacts; onView: () => void }) {
+type EditorProps = { kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void };
+
+function StoryboardFields({ kind, value, patch, disabled }: EditorProps & { disabled: boolean }) {
   const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
-  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
-  const path = shot.thumbnail;
-  if (!path) return null;
-  return (
-    <button type="button" onClick={onView} aria-label={t("shots_view", { id: shot.id })}
-      className="group relative mb-3 flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-      <CrossfadeImage src={API.getFileUrl(location.project, path, fingerprint(path), { width: 640 })} alt="" className="object-contain" fallback={null} />
-      <span className="glass-media absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs">
-        <Expand aria-hidden className="size-3.5" />{t("shots_view_short")}
+  const { body } = shapes[kind];
+  return <div className="space-y-4 text-sm">
+    <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
+    <label className="grid gap-1.5">
+      <span className="flex items-center justify-between font-medium">{t("script_image_prompt")}
+        <span className="text-xs font-normal text-muted-foreground tabular-nums">{t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}</span>
       </span>
-    </button>
-  );
+      <Textarea aria-label={t("script_image_prompt")} className="min-h-32 rounded-xl bg-muted/50 leading-relaxed"
+        value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
+    </label>
+    {kind === "shots" && <label className="grid gap-1.5">{t("script_section")}
+      <Input value={value.section ?? ""} onChange={(e) => patch({ section: e.target.value })} /></label>}
+    <label className="grid gap-1.5">{t(`script_${body}`)}
+      <Textarea value={value[body] ?? ""} onChange={(e) => patch({ [body]: e.target.value })} /></label>
+    <label className="grid gap-1.5">{t("script_video_prompt")}
+      <Textarea value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} /></label>
+    <ShotLines kind={kind} value={value} patch={patch} />
+    {kind !== "segments" && <ShotExcerpt value={value} patch={patch} />}
+  </div>;
 }
 
-function ShotModels({ shotId, kind, value, patch }: { shotId: string; kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void }) {
+function ShotControls({ kind, value, patch, split, id, caps }: EditorProps & { id: string; split?: () => void; caps: ModelCapabilities }) {
+  const { t } = useTranslation("dashboard");
+  const slots = caps.supportedDurations ?? caps.rawDurations ?? [];
+  const estimate = useShotTiming(kind, value);
+  const duration = value.duration_seconds;
+  const snap = duration && slots.length && !slots.includes(duration)
+    ? slots.reduce((a, b) => Math.abs(a - duration) < Math.abs(b - duration) ? a : b) : null;
+  const set = (seconds: number | null) => patch({ duration_seconds: seconds });
+  return <>
+    <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+      <span className="shrink-0">{t("shots_duration")}</span>
+      {!!slots.length && slots.length <= 6 && <SegmentedControl className="shot-seg" variant="square" label={t("script_seconds")} value={String(duration)}
+        options={slots.map((n) => ({ value: String(n), label: n + "s" }))} onChange={(v) => set(Number(v))} />}
+      {(!duration || !slots.includes(duration) || slots.length > 6) && <Input className="h-7 w-16 shrink-0" type="number" min={1}
+        aria-label={t("script_seconds")} value={duration ?? ""} onChange={(e) => set(e.target.value ? Number(e.target.value) : null)} />}
+      {estimate > (duration ?? 0) && <Button size="xs" variant="secondary" onClick={() => set(estimate)}>
+        {t(duration ? "script_extend" : "script_estimate", { count: estimate })}</Button>}
+      {snap && <Button size="xs" variant="secondary" onClick={() => set(snap)}>{t("script_snap", { count: snap })}</Button>}
+      {split && <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={split} aria-label={t("script_split")}><Scissors /></Button>}
+    </div>
+    <ShotModels shotId={id} kind={kind} value={value} patch={patch} unresolved={caps.videoModelUnresolved} />
+  </>;
+}
+
+function ShotModels({ shotId, kind, value, patch, unresolved }: { unresolved: boolean; shotId: string; kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot) => void }) {
   const { t } = useTranslation("dashboard");
   const options = useMediaModelOptions(shotId);
+  const { location, go } = useStudio();
   const project = useStudioProject();
-  if (!options) return null;
+  if (!options && !unresolved) return null;
   const storyboard = kind !== "video_units" && project?.generation_mode !== "reference_video";
   // 未指定时只写「沿用项目设置」：实际模型取决于有无参考图、前镜等，由服务端按项目槽位解析，前端不推断。
   const chips = [
-    ...(storyboard ? [{ field: "image_model", label: t("shots_image_model"), list: options.image_backends, Icon: ImageIcon }] : []),
-    { field: "video_model", label: t("shots_video_model"), list: options.video_backends, Icon: Film },
+    ...(storyboard ? [{ field: "image_model", label: t("shots_image_model"), list: options?.image_backends ?? [], Icon: ImageIcon }] : []),
+    { field: "video_model", label: t("shots_video_model"), list: options?.video_backends ?? [], Icon: Film },
   ] as const;
   return (
-    <div className="grid gap-2">
-      {chips.map(({ field, label, list, Icon }) => (
-        <div key={field} className="flex min-w-0 items-center gap-2" title={label}>
+    <div className="flex gap-2">
+      {chips.map(({ field, label, list, Icon }) => field === "video_model" && unresolved && !value.video_model ? (
+        <Button key={field} size="sm" variant="ghost" className="min-w-0 flex-1 bg-warn/10 text-warn"
+          onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>{t("shots_needs_video_model")} →</Button>
+      ) : (
+        <div key={field} className="flex min-w-0 flex-1 items-center gap-1" title={label}>
           <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <ProviderModelSelect
-            className="min-w-0 flex-1"
+            className="model-chip min-w-0 flex-1"
             aria-label={label}
             value={typeof value[field] === "string" ? (value[field]) : ""}
             options={list}
-            providerNames={options.provider_names ?? {}}
-            modelNames={options.model_names}
+            providerNames={options?.provider_names ?? {}}
+            modelNames={options?.model_names}
             allowDefault
             defaultLabel={t("shots_model_inherit")}
             placeholder={t("shots_model_inherit")}
@@ -256,7 +345,9 @@ function ShotModels({ shotId, kind, value, patch }: { shotId: string; kind: Shot
   );
 }
 
-function GenerateButton({ resource, shot, disabled, dirty, snap }: {
+export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary }: {
+  secondary?: boolean;
+  retry?: boolean;
   resource: "storyboard" | "video" | "reference_video"; shot: ShotFacts; disabled: boolean; dirty: boolean; snap?: (seconds: number) => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -273,18 +364,14 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
     [action, disabled, dirty, episode, existing, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
-  const caps = useModelCapabilities({
-    projectName: project,
-    videoBackend: shot.row.video_model ?? null,
-    enabled: resource === "video",
-  });
   const estimate = state?.status === "ready" ? state.estimate : null;
   const skipped = estimate && estimate.targets.length === 0 ? estimate.skipped[0] : undefined;
   const needsModel =
     action === "video"
-      ? caps.videoModelUnresolved || (!!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason))
+      ? !!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)
       : skipped?.reason === "image_default_model_not_set";
-  const label = t(`shots_${action}_${existing ? "redo" : "new"}`);
+  const stale = shot.status?.storyboard_status === "stale";
+  const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
 
   if (needsModel) {
     return (
@@ -317,11 +404,11 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
   };
   const blocked = disabled || dirty || running || busy || !estimate?.targets.length;
   return (
-    <div className="space-y-1">
+    <div className="min-w-28 flex-1 space-y-1">
       {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
       <Button
-        variant={resource === "video" ? "outline" : "default"}
-        className="h-auto min-h-8 w-full flex-wrap justify-between whitespace-normal"
+        variant={secondary ? "outline" : "default"}
+        className="h-auto min-h-8 w-full flex-wrap justify-center px-2 whitespace-normal"
         disabled={blocked}
         onClick={() => void submit()}
       >
@@ -331,9 +418,7 @@ function GenerateButton({ resource, shot, disabled, dirty, snap }: {
         )}
       </Button>
       {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
-      {dirty && !disabled ? (
-        <p className="text-xs text-muted-foreground">{t("shots_save_first")}</p>
-      ) : skipped && !running && !skipped.request_duration_seconds ? (
+      {skipped && !running && !skipped.request_duration_seconds ? (
         <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
       ) : null}
     </div>

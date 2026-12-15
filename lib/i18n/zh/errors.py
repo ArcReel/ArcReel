@@ -691,6 +691,7 @@ MESSAGES = {
     "final_cut_blocked": "剪辑时间线有阻止渲染成片的问题，涉及视频单元：{units}。处理这些问题后再提交渲染",
     "final_cut_video_version_corrupted": "视频单元 {unit_id} 当前使用的第 {version} 版视频文件已损坏，无法出成片。你可以为此单元选择其他版本，或重新生成。",
     "final_cut_narration_version_corrupted": "视频单元 {unit_id} 当前使用的第 {version} 版旁白配音文件已损坏，无法出成片。你可以为此单元选择其他配音版本，或重新生成配音。",
+    "storyboard_changed": "分镜图或描述已更新，请刷新后重试。",
     "storyboard_export_changed": "排队期间素材已更新，请核对后重新导出。",
     "storyboard_export_missing": "请先补齐分镜图并确认片段区间（{units}）",
     "final_cut_empty": "剪辑时间线没有可渲染的剪辑片段",

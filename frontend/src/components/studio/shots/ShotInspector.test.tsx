@@ -1,0 +1,62 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
+import { useProjectsStore } from "@/stores/projects-store";
+import { StudioContext, type StudioContextValue } from "../studio-context";
+import { useStudioStore } from "../studio-store";
+import { shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
+import { shotDraftKey, useShotDrafts } from "./shot-draft";
+import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
+
+const target = { project: "demo", episode: 1, id: "E1S01" };
+const context = { location: { ...target, selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
+const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "旧画面" };
+const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
+  shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
+
+function inspector() {
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
+  </StudioContext.Provider>);
+}
+
+beforeEach(() => {
+  useStudioStore.setState(useStudioStore.getInitialState(), true);
+  useShotDrafts.setState({ drafts: {} });
+  vi.spyOn(API, "listGrids").mockResolvedValue([]);
+  vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("offline"));
+  vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("protects a filtered-out shot until the editor explicitly resumes", () => {
+  useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "E1S02", picked: [] });
+  inspector();
+  expect(screen.getByTestId("shot-filtered-out")).toHaveTextContent("只读");
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  expect(prompt).toBeDisabled();
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑 E1S01" }));
+  expect(prompt).toBeEnabled();
+  expect(screen.queryByTestId("shot-filtered-out")).not.toBeInTheDocument();
+});
+
+it("rebases the edited prompt on the remote revision and retries only the local change", async () => {
+  useShotDrafts.getState().put(shotDraftKey(target), {
+    base: 3, original, patch: { image_prompt: "我的画面" }, notice: "conflict",
+    conflict: { revision: 7, current: { ...original, novel_text: "新版正文" } },
+  });
+  const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true, revision: 8, before_revision: 7, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  inspector();
+  fireEvent.click(screen.getByRole("button", { name: /基于此版/ }));
+  expect(screen.getByDisplayValue("新版正文")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("我的画面")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    expected_revision: 7, operations: [{ op: "update", id: target.id, fields: { image_prompt: "我的画面" } }],
+  })));
+});

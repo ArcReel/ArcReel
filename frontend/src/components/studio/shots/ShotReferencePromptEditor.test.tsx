@@ -1,8 +1,9 @@
+import { MentionPicker } from "./ShotMentionPicker";
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ReferenceVideoCard } from "./ReferenceVideoCard";
+import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import type { ReferenceVideoUnit } from "@/types/generation/reference-video";
@@ -41,7 +42,7 @@ function ControlledCard({
 }) {
   const [val, setVal] = useState(initial ?? unit.text);
   return (
-    <ReferenceVideoCard
+    <ShotReferencePromptEditor
       unit={unit}
       projectName="proj"
       episode={1}
@@ -72,7 +73,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ReferenceVideoCard", () => {
+describe("ShotReferencePromptEditor", () => {
 
   it("offers each character form and inserts the derivative reference verbatim", async () => {
     useProjectsStore.setState({
@@ -116,7 +117,7 @@ describe("ReferenceVideoCard", () => {
   });
 });
 
-describe("ReferenceVideoCard current reference images strip", () => {
+describe("ShotReferencePromptEditor current reference images strip", () => {
 
   it("derives deduplicated 图 1 / 图 2 references in first visual mention order, excluding speaker-only mentions", async () => {
     const user = userEvent.setup();
@@ -167,4 +168,90 @@ describe("ReferenceVideoCard current reference images strip", () => {
       "/api/v1/files/proj/scenes/酒馆.png?v=34",
     );
   });
+});
+
+
+
+const CANDIDATES = {
+  character: [
+    { name: "主角", imagePath: null },
+    { name: "张三", imagePath: "/files/characters/zs.png" },
+  ],
+  scene: [{ name: "酒馆", imagePath: null }],
+  prop: [{ name: "长剑", imagePath: null }],
+};
+
+describe("MentionPicker", () => {
+
+  it("matches a candidate whose stored name and typed query differ in NFC/NFD form", () => {
+    const nameNfd = "Hiếu".normalize("NFD");
+    const queryNfc = "Hiếu".normalize("NFC");
+    expect(nameNfd).not.toBe(queryNfc);
+    const altCandidates = {
+      character: [{ name: nameNfd, imagePath: null }],
+      scene: [],
+      prop: [],
+    };
+    render(
+      <MentionPicker
+        open
+        query={queryNfc}
+        candidates={altCandidates}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(nameNfd)).toBeInTheDocument();
+  });
+
+  it("supports ArrowDown/ArrowUp/Enter keyboard navigation", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <MentionPicker
+        open
+        query=""
+        candidates={CANDIDATES}
+        onSelect={onSelect}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledWith({ type: "scene", name: "酒馆" });
+  });
+
+  it("Shift+Tab does not trigger selection nor preventDefault (keeps a11y focus reversal)", () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <MentionPicker
+        open
+        query=""
+        candidates={CANDIDATES}
+        onSelect={onSelect}
+        onClose={onClose}
+      />,
+    );
+    const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+    window.dispatchEvent(event);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+
+    const tabEvent = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+    window.dispatchEvent(tabEvent);
+    expect(onSelect).toHaveBeenCalled();
+    expect(tabEvent.defaultPrevented).toBe(true);
+  });
+});
+
+it("highlights speech, keeps the source read-only and closes suggestions with Escape", async () => {
+  const user = userEvent.setup();
+  render(<ControlledCard unit={mkUnit({ text: "@[主角]：{到家了}", source_text: "旧城的傍晚" })} />);
+  expect(screen.getByTitle("主角")).toHaveTextContent("到家了");
+  expect(screen.getByText("旧城的傍晚").closest("details")).not.toHaveAttribute("open");
+  await user.type(screen.getByRole("combobox"), " @");
+  await screen.findByRole("listbox");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });

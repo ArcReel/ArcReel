@@ -2,8 +2,8 @@ import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type
 import { AlertTriangle, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { MENTION_PICKER_DEFAULT_ID, MentionPicker, type MentionCandidate } from "./MentionPicker";
-import { ASSET_COLORS, assetColor } from "./asset-colors";
+import { MENTION_PICKER_DEFAULT_ID, MentionPicker, type MentionCandidate } from "./ShotMentionPicker";
+import { ASSET_COLORS, assetColor } from "@/utils/asset-colors";
 import { useUnitPromptHighlight, type Token } from "@/hooks/useUnitPromptHighlight";
 import {
   buildMentionLookup,
@@ -16,7 +16,6 @@ import {
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
 import { PromptPreviewButton } from "@/components/shared/PromptPreviewButton";
-import { SourceTextReadonly } from "@/components/shared/SourceTextReadonly";
 import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
@@ -91,7 +90,7 @@ function renderHighlightedTokens(
   return out;
 }
 
-export interface ReferenceVideoCardProps {
+export interface ShotReferencePromptEditorProps {
   unit: Pick<ReferenceVideoUnit, "unit_id" | "source_text" | "pending_authoring"> & { duration_seconds?: number | null };
   label?: string;
   projectName: string;
@@ -229,7 +228,7 @@ function CurrentReferenceListItem({
       : null;
 
   return (
-    <li className={cn("flex shrink-0 items-center gap-2 rounded-md border bg-card/80 px-2 py-1", styles.cardClass)}>
+    <li className={cn("flex shrink-0 items-center gap-2 rounded-xl border bg-card/80 px-2 py-1", styles.cardClass)}>
       {previewItem ? (
         <ThumbnailPreviewButton
           item={previewItem}
@@ -289,7 +288,7 @@ function CurrentReferencesStrip({
   return (
     <section
       aria-label={t("reference_editor_current_refs_label")}
-      className="mb-2 shrink-0 rounded-lg border border-border/50 bg-muted/30 px-2.5 py-2"
+      className="mb-2 shrink-0 rounded-xl bg-muted/50 px-2.5 py-2"
     >
       <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
         <span className="font-medium">{t("reference_editor_current_refs_label")}</span>
@@ -311,7 +310,7 @@ function CurrentReferencesStrip({
   );
 }
 
-export function ReferenceVideoCard({
+export function ShotReferencePromptEditor({
   unit,
   label,
   projectName,
@@ -321,7 +320,7 @@ export function ReferenceVideoCard({
   beforePreview,
   dirty,
   saving,
-}: ReferenceVideoCardProps) {
+}: ShotReferencePromptEditorProps) {
   const { t } = useTranslation("dashboard");
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
@@ -548,7 +547,7 @@ export function ReferenceVideoCard({
 
       <CurrentReferencesStrip items={currentReferences} projectName={projectName} />
 
-      <div className="relative min-h-48 flex-1 rounded-md border border-input bg-background/60 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+      <div className="relative min-h-56 flex-1 rounded-xl border border-input bg-muted/50 transition-colors duration-fast focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
         <pre
           ref={preRef}
           aria-hidden
@@ -611,7 +610,10 @@ export function ReferenceVideoCard({
         )}
       </div>
 
-      {unit.source_text !== undefined && <SourceTextReadonly text={unit.source_text} className="mt-3 shrink-0" />}
+      {unit.source_text && <details className="mt-3 text-xs text-muted-foreground">
+        <summary className="cursor-pointer font-medium">{t("detail_section_source_text")} · {t("detail_source_text_readonly_hint")}</summary>
+        <p className="mt-2 border-l-2 pl-3 leading-relaxed whitespace-pre-wrap">{unit.source_text}</p>
+      </details>}
 
       {unknownMentions.length > 0 && (
         <div

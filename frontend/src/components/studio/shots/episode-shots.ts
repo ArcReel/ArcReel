@@ -1,4 +1,7 @@
-import { useCallback, useMemo } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { API } from "@/api";
+import type { EpisodeShotStatusResponse, ShotArtifactStatus, TaskItem } from "@/types";
+import { useLatestTasksByResource, useTasksStore } from "@/stores/tasks-store";
 import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
 import { matchesEpisodeItemSearch } from "@/utils/episode-item";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -30,6 +33,9 @@ export interface ShotFacts {
   /** 旧联合图分到这一镜的来源；切分后仍保留。 */
   gridId: string | null;
   excerpt: string;
+  status?: ShotArtifactStatus;
+  task?: TaskItem;
+  reference: boolean;
 }
 
 type MediaFields = { storyboard_image?: string | null; video_clip?: string | null; video_thumbnail?: string | null; grid_id?: string | null };
@@ -45,6 +51,7 @@ export function shotFacts(row: Shot, kind: Kind): ShotFacts {
   const video = media?.video_clip || null;
   return {
     id: identity(row, kind),
+    reference: kind === "video_units",
     row,
     image,
     video,
@@ -94,7 +101,47 @@ export function videoResource(kind: Kind) {
   return kind === "video_units" ? "reference_videos" : "videos";
 }
 
-export const SHOT_FILTERS = ["all", "no_image", "no_video", "has_video"] as const;
+export const ShotReadContext = createContext<EpisodeScriptRead | null>(null);
+
+export function useShotRead() {
+  const read = useContext(ShotReadContext);
+  if (!read) throw new Error("Missing shot read provider");
+  return read;
+}
+
+export function useEpisodeShotStatus(project: string, episode: number | null, enabled: boolean) {
+  const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
+  const revision = useProjectsStore((s) => s.activeEpisodeScript.revision);
+  const [result, setResult] = useState<{ project: string; data: EpisodeShotStatusResponse }>();
+  useEffect(() => {
+    if (!enabled || episode === null) return;
+    const controller = new AbortController();
+    void API.getEpisodeShotStatus(project, episode, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setResult({ project, data }); })
+      .catch(() => { if (!controller.signal.aborted) setResult(undefined); });
+    return () => controller.abort();
+  }, [project, episode, enabled, snapshot, revision]);
+  return enabled && result?.project === project && result.data.episode === episode ? result.data.shots : undefined;
+}
+
+export function useShotStageRead(): EpisodeScriptRead {
+  const { location } = useStudio();
+  const read = useEpisodeScript();
+  const enabled = location.stage === "shots";
+  const status = useEpisodeShotStatus(location.project, location.episode, enabled && read.status === "ready");
+  const progress = useTasksStore((s) => s.progressById);
+  const images = useLatestTasksByResource(location.project, "storyboard");
+  const videos = useLatestTasksByResource(location.project, read.kind === "video_units" ? "reference_video" : "video");
+  const shots = useMemo(() => read.shots.map((shot) => {
+    const tasks = [images.get(shot.id), videos.get(shot.id)].filter((task): task is TaskItem => !!task);
+    const task = tasks.find((row) => row.status === "running") ?? tasks.find((row) => row.status === "queued")
+      ?? tasks.sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+    return { ...shot, status: status?.[shot.id], task: task && progress.has(task.task_id) ? { ...task, progress: progress.get(task.task_id) } : task };
+  }), [read.shots, images, videos, status, progress]);
+  return enabled ? { ...read, shots } : read;
+}
+
+export const SHOT_FILTERS = ["all", "attention", "no_image", "no_video", "has_video"] as const;
 export type ShotFilter = (typeof SHOT_FILTERS)[number];
 
 /** 本集浏览状态：写进 viewState，「返回原处」时随返回点一起恢复。 */
@@ -107,6 +154,7 @@ export interface ShotsView {
   preview: "image" | "video";
   /** 查看浮层打开（展示当前选中镜头）。 */
   viewing: boolean;
+  viewerMode?: "image" | "video" | "compare";
 }
 
 const EMPTY_VIEW: ShotsView = { query: "", filter: "all", grid: false, selecting: false, picked: [], preview: "image", viewing: false };
@@ -142,8 +190,12 @@ export function isFiltered(view: Pick<ShotsView, "query" | "filter">) {
 }
 
 export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "filter">) {
-  if (view.filter === "no_image" && shot.image) return false;
-  if (view.filter === "no_video" && shot.video) return false;
-  if (view.filter === "has_video" && !shot.video) return false;
+  const missingImage = !shot.image || shot.status?.storyboard_status === "missing";
+  const missingVideo = !shot.video || shot.status?.video_status === "missing";
+  if (view.filter === "attention" && shot.task?.status !== "failed" && shot.status?.storyboard_status !== "stale"
+    && !(shot.reference ? missingVideo : missingImage)) return false;
+  if (view.filter === "no_image" && !missingImage) return false;
+  if (view.filter === "no_video" && !missingVideo) return false;
+  if (view.filter === "has_video" && missingVideo) return false;
   return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.excerpt });
 }

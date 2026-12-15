@@ -12,7 +12,7 @@ import { StudioTopBar } from "./StudioTopBar";
 import { ScriptStatus, StageHeader } from "./StageHeader";
 import { WholeBook } from "./script/EpisodeSourceView";
 import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
-import { useEpisodeScript } from "./shots/episode-shots";
+import { ShotReadContext, useShotRead, useShotStageRead } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
 import { StudioExport } from "./StudioExport";
 import { StudioProjectSettings } from "./settings/StudioProjectSettings";
@@ -58,12 +58,15 @@ function EpisodeOnly({ children }: { children: ReactNode }) {
   return location.episode === null ? null : children;
 }
 
-/**
- * 剪辑阶段的素材库、舞台与检查器共用一份编辑状态；换项目或分集时整份重建，
- * 不把上一集的时间线、修订或草稿带过去。
- */
+/** 脚本和分镜共享舞台挂载点，只有分镜阶段请求产物状态。 */
+function ShotScope({ children }: { children: ReactNode }) {
+  const read = useShotStageRead();
+  return <ShotReadContext.Provider value={read}>{children}</ShotReadContext.Provider>;
+}
+
 function StageScope({ children }: { children: ReactNode }) {
   const { location } = useStudio();
+  if (location.stage === "shots" || location.stage === "script") return <ShotScope>{children}</ShotScope>;
   if (location.stage !== "edit" || location.episode === null) return children;
   return (
     <EditSessionProvider key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
@@ -198,7 +201,7 @@ function NoEpisodeStage() {
 
 function ScriptStage() {
   const { t } = useTranslation("dashboard");
-  const result = useEpisodeScript();
+  const result = useShotRead();
   const { location } = useStudio();
   return (
     <>
