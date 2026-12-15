@@ -1,12 +1,13 @@
 import { type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { ColumnResize } from "./layout/ColumnResize";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
 import { useStudio, useStudioProject } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
-import { StudioFailureCanvas } from "./StudioPendingItems";
+import { StudioFailureCanvas, StudioPendingProvider } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
 import { ScriptStatus, StageHeader } from "./StageHeader";
 import { WholeBook } from "./script/EpisodeSourceView";
@@ -30,7 +31,7 @@ import { EditStageBody, TimelinePicker } from "./edit/EditStage";
  *                                  资产详情与网格一起挂载；分镜草稿存在检查器之外，展开或收起 Agent 时保留。
  * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
- * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
+ * - data-studio-mount             剪辑舞台的预览与导出
  * - StudioProjectSettings          项目设置（导航岛与内容岛，自行排版）
  */
 interface StageMount {
@@ -87,36 +88,39 @@ export function StudioWorkArea() {
   } as CSSProperties;
 
   return (
-    <div data-testid="studio-workarea" className="flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
-      <StudioTopBar />
-      {location.view === "settings" ? (
-        <StudioProjectSettings key={location.project} />
-      ) : (
-        <StageScope>
-        <div style={innerVars} className="grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
-          {layout.binPx > 0 && mount.bin ? (
-            <aside
-              aria-label={t("studio_bin")}
-              data-testid="studio-bin"
-              data-state={layout.bin}
-              className="surface-island min-h-0 overflow-x-hidden relative overflow-y-auto p-2"
-            >
-              {mount.bin()}
-            </aside>
-          ) : null}
-          {location.stage === "assets" ? mount.stage() : (
-            <>
-              <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
-                {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
-              </main>
-              {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
-            </>
-          )}
-        </div>
-        {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
-        </StageScope>
-      )}
-    </div>
+    <StudioPendingProvider>
+      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
+        <StudioTopBar />
+        {location.view === "settings" ? (
+          <StudioProjectSettings key={location.project} />
+        ) : (
+          <StageScope>
+            <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
+              {layout.binPx > 0 && mount.bin ? (
+                <aside
+                  aria-label={t("studio_bin")}
+                  data-testid="studio-bin"
+                  data-state={layout.bin}
+                  className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
+                >
+                  {mount.bin()}
+                </aside>
+              ) : null}
+              {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
+              {location.stage === "assets" ? mount.stage() : (
+                <>
+                  <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+                    {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
+                  </main>
+                  {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
+                </>
+              )}
+            </div>
+            {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
+          </StageScope>
+        )}
+      </div>
+    </StudioPendingProvider>
   );
 }
 
@@ -169,7 +173,7 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
       data-studio-drawer="inspector"
       data-overlay="true"
       style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
-      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-sticky flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
+      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
     >
       <InspectorHeader closable title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
 import { AgentProfileStatusRow } from "@/components/pages/project-settings/AgentProfileStatusRow";
 import { deriveForm, isFormTab } from "@/components/pages/project-settings/project-settings-form";

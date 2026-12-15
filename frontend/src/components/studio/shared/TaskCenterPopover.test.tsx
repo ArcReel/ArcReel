@@ -1,0 +1,91 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+import { API } from "@/api";
+import { defaultTaskStats, useTasksStore } from "@/stores/tasks-store";
+import { makeTask } from "@/test/factories";
+import { seedTaskState } from "@/test/task-state";
+import { TaskCenterPopover } from "./TaskCenterPopover";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  useTasksStore.setState(useTasksStore.getInitialState(), true);
+});
+
+async function open() {
+  const user = userEvent.setup();
+  const openFocus = vi.fn();
+  const queued = makeTask({ task_id: "q", status: "queued", resource_id: "E1U2" });
+  seedTaskState({
+    connected: true,
+    stats: { ...defaultTaskStats, running: 1, queued: 1 },
+    tasks: [queued, makeTask({ task_id: "r", status: "running" }),
+      makeTask({ task_id: "f", status: "failed", error_message: "超时" }),
+      makeTask({ task_id: "s", status: "succeeded", episode: 1, resource_id: "E1U3" }),
+      makeTask({ task_id: "x", project_name: "other", resource_id: "outside" })],
+  });
+  render(<TaskCenterPopover project="proj" rail={false} openFocus={openFocus} />);
+  await user.click(screen.getByRole("button", { name: "任务" }));
+  const panel = await screen.findByTestId("studio-tasks-popover");
+  return { user, panel, openFocus, queued };
+}
+
+it("按项目分组，只有排队项可取消，确认后移除", async () => {
+  const { panel, user, queued } = await open();
+  expect(panel).toHaveTextContent("进行中 1 · 排队 1");
+  expect(panel).not.toHaveTextContent("outside");
+  expect(panel).toHaveTextContent("超时");
+  expect(within(panel).getByRole("progressbar")).toBeVisible();
+  vi.spyOn(API, "cancelPreview").mockResolvedValue({ task: queued, cascaded: [] });
+  const cancel = vi.spyOn(API, "cancelTask").mockResolvedValue({
+    cancelled: [{ ...queued, status: "cancelled", updated_at: "2026-04-20T00:01:00Z" }], skipped_terminal: [],
+  });
+  await user.click(within(panel).getByRole("button", { name: "取消任务" }));
+  expect(cancel).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "确认取消" }));
+  expect(cancel).toHaveBeenCalledWith("q");
+  await waitFor(() => expect(panel).not.toHaveTextContent("E1U2"));
+});
+
+it("全部取消限定在当前项目，已完成任务定位到镜头", async () => {
+  const { panel, user, openFocus } = await open();
+  vi.spyOn(API, "cancelAllPreview").mockResolvedValue({ queued_count: 1 });
+  const cancel = vi.spyOn(API, "cancelAllQueued").mockResolvedValue({ cancelled_count: 1, skipped_running_count: 1 });
+  await user.click(within(panel).getByRole("button", { name: "全部取消" }));
+  await user.click(await screen.findByRole("button", { name: "确认取消" }));
+  expect(cancel).toHaveBeenCalledWith("proj");
+  await user.click(within(panel).getByRole("button", { name: "查看" }));
+  expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1U3" });
+});
+
+it("全局模式下的联合图任务可按 script_file 定位到对应分集的分镜阶段", async () => {
+  const user = userEvent.setup();
+  const router = memoryLocation({ path: "/app", record: true });
+  seedTaskState({
+    connected: true,
+    stats: defaultTaskStats,
+    tasks: [
+      makeTask({
+        task_id: "g1",
+        project_name: "proj",
+        task_type: "grid",
+        media_type: "image",
+        status: "succeeded",
+        resource_id: "grid_abc123",
+        script_file: "scripts/episode_2_script.json",
+        episode: undefined,
+      }),
+    ],
+  });
+  render(
+    <Router hook={router.hook}>
+      <TaskCenterPopover />
+    </Router>,
+  );
+  await user.click(screen.getByTestId("lobby-tasks"));
+  const panel = await screen.findByTestId("lobby-tasks-popover");
+  await user.click(within(panel).getByRole("button", { name: "查看" }));
+  expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/2/shots");
+});

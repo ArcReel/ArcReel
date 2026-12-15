@@ -3,7 +3,7 @@ import { Route, Switch, Redirect } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
-import { ToastOverlay } from "@/components/layout/ToastOverlay";
+import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
@@ -127,7 +127,7 @@ export function AppRoutes() {
           </Route>
         </Switch>
       </LazyBoundary>
-      <ToastOverlay />
+      <StudioToastOverlay />
     </LeaveGuardProvider>
   );
 }

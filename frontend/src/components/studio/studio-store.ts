@@ -7,7 +7,7 @@ import {
   safeSessionStorageRemove,
   safeSessionStorageSet,
 } from "@/utils/storage";
-import type { StudioSidebarPreference } from "./layout/plan-layout";
+import { STUDIO_COLUMN_WIDTHS as W, type StudioSidebarPreference } from "./layout/plan-layout";
 import { studioProjectPath } from "./studio-location";
 
 /**
@@ -31,6 +31,9 @@ export interface StudioReturnPoint {
 interface StudioShellState {
   project: string | null;
   sidebarPreference: StudioSidebarPreference;
+  agentWidth: number | null;
+  inspectorWidth: number | null;
+  setColumnWidth: (column: "agent" | "inspector", width: number | null) => void;
   sessionsCollapsed: boolean;
   inspectorDrawerOpen: boolean;
   viewState: Record<string, unknown>;
@@ -64,7 +67,13 @@ function readLastWorkbench(project: string | null): string | null {
 
 function readPreference(): StudioSidebarPreference {
   const value = safeLocalStorageGet(SIDEBAR_KEY);
-  return value === "rail" ? "rail" : "auto";
+  return value === "rail" || value === "full" ? value : "auto";
+}
+
+function columnWidth(column: "agent" | "inspector", value: number | null) {
+  if (value === null || !Number.isFinite(value) || value <= 0) return null;
+  return column === "agent" ? Math.max(W.agentMin, Math.min(value, W.agentMax))
+    : Math.max(W.outlineMin, Math.min(value, W.inspectorMax));
 }
 
 function readSessionsCollapsed(): boolean {
@@ -108,6 +117,14 @@ function readScroll(): StudioReturnPoint["scroll"] {
 export const useStudioStore = create<StudioShellState>((set, get) => ({
   project: null,
   sidebarPreference: readPreference(),
+  agentWidth: columnWidth("agent", Number(safeLocalStorageGet("arcreel_studio_agent_width"))),
+  inspectorWidth: columnWidth("inspector", Number(safeLocalStorageGet("arcreel_studio_inspector_width"))),
+  setColumnWidth: (column, value) => {
+    const width = columnWidth(column, value);
+    if (get()[`${column}Width`] === width) return;
+    safeLocalStorageSet(`arcreel_studio_${column}_width`, width === null ? "" : String(width));
+    set(column === "agent" ? { agentWidth: width } : { inspectorWidth: width });
+  },
   sessionsCollapsed: readSessionsCollapsed(),
   inspectorDrawerOpen: false,
   viewState: {},

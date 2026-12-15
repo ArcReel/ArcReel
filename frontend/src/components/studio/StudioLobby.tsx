@@ -10,11 +10,11 @@ import { invalidateProjectList, readProjectList, subscribeProjectList, type List
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import type { RefreshProjectResult } from "@/stores/projects-store";
+import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
-import { LobbyTopBar } from "./lobby/LobbyTopBar";
+import { GlobalTopBar } from "./shared/GlobalTopBar";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
 
@@ -33,6 +33,7 @@ function useStudioProjects() {
     try {
       const res = await readProjectList(controller.signal, mode);
       if (controller.signal.aborted) return "cancelled";
+      useProjectsStore.getState().setProjects(res.projects);
       setState(res);
       setRefreshEpoch((value) => value + 1);
       return "success";
@@ -153,8 +154,8 @@ export function StudioLobby() {
 
   return (
     <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-      <LobbyTopBar labels={labels} />
-      <main className="surface-island relative min-h-0 flex-1 overflow-y-auto">
+      <GlobalTopBar labels={labels} />
+      <main className="surface-island min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-xl font-semibold">{t("studio_lobby_title")}</h1>

@@ -1,5 +1,13 @@
 
 export default {
+  studio_edit_title: "Edit episode title",
+  studio_script_draft: "Script draft",
+  studio_agents_error: "Errors {{n}}",
+  studio_tasks_empty: "No tasks yet",
+  studio_task_locked: "Already running, cannot cancel",
+  studio_pending_count: "{{n}} pending",
+  studio_pending_cost: "Viewing is free. Check the estimate before generating.",
+  studio_task_recent: "Recent tasks",
   // 全局设置六页（#4512）
   settings_nav_general: "General",
   settings_nav_appearance: "Appearance",

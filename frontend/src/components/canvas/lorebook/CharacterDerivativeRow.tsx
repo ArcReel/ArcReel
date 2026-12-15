@@ -19,7 +19,7 @@ import { ProviderAssetBrowserDialog } from "@/components/assets/ProviderAssetBro
 import { ProviderAssetUploadDialog } from "@/components/assets/ProviderAssetUploadDialog";
 import { ImageEditDialog } from "@/components/canvas/timeline/ImageEditButton";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
+import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { CopyButton } from "@/components/shared/CopyButton";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
@@ -53,7 +53,7 @@ import { useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { normalizeAssetName } from "@/utils/reference-mentions";
 import type { CharacterDerivative } from "@/types";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { hasActiveDerivativeId, isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./assetBusyGuard";
 import { hasUsableDescription } from "./AssetSheetStatusBadge";
 import type { GalleryMarker } from "./gallery-model";

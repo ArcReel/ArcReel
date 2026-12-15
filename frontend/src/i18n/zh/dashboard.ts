@@ -1,6 +1,14 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
+  studio_edit_title: "编辑分集标题",
+  studio_script_draft: "脚本草稿",
+  studio_agents_error: "出错 {{n}}",
+  studio_tasks_empty: "暂无任务",
+  studio_task_locked: "已开始，无法取消",
+  studio_pending_count: "{{n}} 项待处理",
+  studio_pending_cost: "查看不产生费用。生成前可查看预估费用。",
+  studio_task_recent: "最近任务",
   // 全局设置六页（#4512）
   settings_nav_general: "通用",
   settings_nav_appearance: "外观",

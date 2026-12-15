@@ -32,6 +32,12 @@ export function episodeNumberFromTaskResource(resourceId: string): number | null
   return match ? Number(match[1]) : null;
 }
 
+export function episodeNumberFromScriptFile(scriptFile?: string | null): number | null {
+  if (!scriptFile) return null;
+  const match = /(?:^|\/)episode[_-](\d+)(?:[^0-9]|$)/.exec(stripScriptsPrefix(scriptFile));
+  return match ? Number(match[1]) : null;
+}
+
 function failureTarget(
   idParam: "id" | "unitId" | "episode",
   task: TaskItem,
@@ -88,9 +94,9 @@ export function buildTaskTarget(
     case "video":
     case "reference_video": {
       const file = task.script_file && stripScriptsPrefix(task.script_file);
-      const episodeId = task.episode ?? (file && projectData?.episodes.find(
-        (ep) => stripScriptsPrefix(ep.script_file) === file,
-      )?.episode);
+      const episodeId = task.episode
+        ?? (file && projectData?.episodes.find((ep) => stripScriptsPrefix(ep.script_file) === file)?.episode)
+        ?? episodeNumberFromScriptFile(task.script_file);
       if (!episodeId) return null;
       // HTTP 生成或重画以整张联合图为成员，按镜提交才有独立的镜头 ID。
       return resource === "grid" && (!unitId || unitId === task.resource_id)

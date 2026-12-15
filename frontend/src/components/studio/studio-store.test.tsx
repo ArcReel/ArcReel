@@ -296,3 +296,16 @@ describe("工作台抽屉", () => {
     expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
   });
 });
+
+it("保存栏宽偏好，切换项目保留，重置后使用阶段默认值", () => {
+  const store = useStudioStore.getState();
+  store.setColumnWidth("agent", 620);
+  store.setColumnWidth("inspector", 270);
+  store.enterProject("next");
+  expect(useStudioStore.getState()).toMatchObject({ agentWidth: 520, inspectorWidth: 270 });
+  expect(localStorage.getItem("arcreel_studio_agent_width")).toBe("520");
+  expect(localStorage.getItem("arcreel_studio_inspector_width")).toBe("270");
+  store.setColumnWidth("agent", null);
+  store.setColumnWidth("inspector", null);
+  expect(useStudioStore.getState()).toMatchObject({ agentWidth: null, inspectorWidth: null });
+});

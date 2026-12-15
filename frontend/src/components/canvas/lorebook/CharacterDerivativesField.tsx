@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { errMsg } from "@/utils/async";
 import type { CharacterDerivative } from "@/types";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { AssetImageDialog } from "./AssetImageDialog";
 import type { SheetSelection } from "./sheet-generation";
 import { CharacterDerivativeRow } from "./CharacterDerivativeRow";

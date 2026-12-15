@@ -85,15 +85,16 @@ export function WorkspaceNotifications({ onNavigate }: WorkspaceNotificationsPro
           </span>
         )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96">
+      <PopoverContent align="end" sideOffset={8} className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
         <div className="flex shrink-0 items-baseline gap-2 px-1">
-          <PopoverTitle className="min-w-0 flex-1">{t("workspace_notifications_title")}</PopoverTitle>
+          <PopoverTitle className="min-w-0 flex-1 text-base font-semibold">{t("workspace_notifications_title")}</PopoverTitle>
           {notifications.length > 0 && (
             <span className="text-xs text-muted-foreground">
               {t("notifications_count", { count: notifications.length })}
             </span>
           )}
         </div>
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
         {notifications.length === 0 ? (
           <Empty>
             <EmptyHeader>
@@ -105,7 +106,7 @@ export function WorkspaceNotifications({ onNavigate }: WorkspaceNotificationsPro
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="relative -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+          <ul className="relative -mx-1 flex flex-col gap-0.5">
             {notifications.map((item) => (
               <NotificationRow
                 key={item.id}
@@ -121,6 +122,7 @@ export function WorkspaceNotifications({ onNavigate }: WorkspaceNotificationsPro
             ))}
           </ul>
         )}
+        </div>
         {notifications.length > 0 && (
           <p className="shrink-0 border-t border-border px-1 pt-2 text-xs text-muted-foreground">
             {t("notifications_session_hint")}

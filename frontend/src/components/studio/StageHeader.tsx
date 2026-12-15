@@ -7,7 +7,6 @@ export function StageHeader({ title, children }: { title: string; children?: Rea
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
-      <div data-studio-mount="history" className="empty:hidden" />
       {children}
     </div>
   );

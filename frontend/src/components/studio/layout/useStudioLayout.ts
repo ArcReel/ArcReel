@@ -1,3 +1,4 @@
+import { useStudioStore } from "../studio-store";
 import { useLayoutEffect, useState } from "react";
 import { planStudioLayout, type StudioLayoutInput, type StudioLayoutPlan } from "./plan-layout";
 
@@ -15,7 +16,9 @@ function measure(): Viewport {
  * 读取视口宽度与根字号后计算列宽方案。
  */
 export function useStudioLayout(input: Omit<StudioLayoutInput, "viewportWidth" | "rootFontSize">): StudioLayoutPlan {
-  const [viewport, setViewport] = useState<Viewport>({ width: 1440, rootFontSize: 14 });
+  const agentWidth = useStudioStore((s) => s.agentWidth);
+  const inspectorWidth = useStudioStore((s) => s.inspectorWidth);
+  const [viewport, setViewport] = useState<Viewport>(measure);
   useLayoutEffect(() => {
     let frame = 0;
     const update = () => {
@@ -33,5 +36,5 @@ export function useStudioLayout(input: Omit<StudioLayoutInput, "viewportWidth" |
       window.removeEventListener("resize", onResize);
     };
   }, []);
-  return planStudioLayout({ ...input, viewportWidth: viewport.width, rootFontSize: viewport.rootFontSize });
+  return planStudioLayout({ ...input, agentWidth, inspectorWidth, viewportWidth: viewport.width, rootFontSize: viewport.rootFontSize });
 }

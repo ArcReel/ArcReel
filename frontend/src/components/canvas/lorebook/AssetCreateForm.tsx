@@ -13,7 +13,7 @@ import { useAppStore } from "@/stores/app-store";
 import type { AssetSheetType } from "@/types";
 import { errMsg } from "@/utils/async";
 import { normalizeAssetName } from "@/utils/reference-mentions";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { createAsset, EMPTY_ASSET_FIELDS, type NewAssetFields } from "./asset-editor-model";
 
 const BLANK: NewAssetFields = { name: "", ...EMPTY_ASSET_FIELDS };

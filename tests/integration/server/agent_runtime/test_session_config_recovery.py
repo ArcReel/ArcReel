@@ -231,6 +231,12 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     async with asyncio.timeout(5):
         await asyncio.gather(approval.wait(), completed.wait())
     assert await active() == expected
+    # 驻留会话出错后仍需从大厅定位；恢复后立刻从错误计数中移除。
+    resident = service.session_manager.sessions[finished.id]
+    resident.status = "error"
+    assert await active() == expected | {("demo", finished.id, "已结束", "error", None)}
+    resident.status = "completed"
+    assert await active() == expected
 
     await service.send_or_create("demo", "later", session_id=waiting.id, episode_id=3)
     assert {s.episode_id for s in await service.list_active_sessions(DEFAULT_USER_ID)} == {2}

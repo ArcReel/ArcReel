@@ -15,7 +15,7 @@ import { API } from "@/api";
 import { AddToLibraryDialog, type LibraryImportPreview } from "@/components/assets/AddToLibraryDialog";
 import { ProviderAssetBrowserDialog } from "@/components/assets/ProviderAssetBrowserDialog";
 import { ProviderAssetUploadDialog } from "@/components/assets/ProviderAssetUploadDialog";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { ImageEditDialog } from "@/components/canvas/timeline/ImageEditButton";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { Button } from "@/components/ui/button";

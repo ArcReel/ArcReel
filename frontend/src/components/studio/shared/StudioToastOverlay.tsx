@@ -26,7 +26,7 @@ function enqueue({ id, text, tone, action }: Toast) {
   });
 }
 
-export function ToastOverlay() {
+export function StudioToastOverlay() {
   const session = useAuthStore((state) => state.sessionVersion);
   useEffect(() => {
     const current = useAppStore.getState().toast;

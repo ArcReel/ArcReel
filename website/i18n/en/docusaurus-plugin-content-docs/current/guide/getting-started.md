@@ -41,7 +41,7 @@ The default workflow uses remote model APIs and normally does not require a loca
 
 ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separate **Direct Agent Connections** for personal subscriptions and local ACP tools.
 
-Open Settings from the project lobby or select the account row at the bottom of the project sidebar. Under General you can change the language, configure storage, check sign-in status, download diagnostics, and recover deleted projects. Open Appearance to adjust the theme, transparency, and motion.
+Open **Global settings** from the project lobby. Inside a project, click the account at the bottom of the sidebar and choose **Global settings**. Under General you can change the language, configure storage, check sign-in status, download diagnostics, and recover deleted projects. Open Appearance to adjust the theme, transparency, and motion.
 
 #### Unified Provider Credentials {#media-and-text-credentials}
 
@@ -169,6 +169,8 @@ You can adjust the visual style, models, and voiceover in project settings. If s
 
 Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
+In **Script**, click the episode title in the header to rename it. Press Enter to save or Esc to discard the change. Drag the divider to the right of the Agent panel or to the left of the inspector to resize it. You can also focus the divider with Tab and use the left and right arrow keys. Your device remembers each width. Double-click the divider to restore the default.
+
 Work through the process in stages instead of asking it to "generate the entire final video" at once.
 
 ### 5.1 Content Analysis {#content-analysis}
@@ -207,7 +209,11 @@ In a Narration project, select TTS narration in Project Settings and choose the 
 
 ## 6. Monitor Tasks and Costs {#tasks-and-cost}
 
-Open Usage Records from the workspace header to see calls in progress, outcomes, usage, and reference costs. If the active task list is marked incomplete, it shows only some of the queued and running tasks. The estimate covers only eligible targets for this operation. You can still submit when the price is unknown.
+The **Next step** button in the header shows the current pending count; click it to open the list grouped by stage, then select an item to jump straight to that gap. After jumping to a different location, choose **Back to where I was** to return.
+
+Open **Tasks** in the project sidebar to see running, queued, failed, and completed tasks. When you cancel a queued task, review any affected dependencies before confirming. Bulk cancellation applies only to queued tasks in the current project. Tasks that have started cannot be cancelled. Open **Tasks** in the lobby header to see tasks across projects.
+
+Open **Global settings → Usage & cost** to see calls in progress, outcomes, usage, and reference costs. If the active task list is marked incomplete, it shows only some of the queued and running tasks. The estimate covers only eligible targets for this operation. You can still submit when the price is unknown.
 
 If generation fails, expand the error and task details. When a finished video cannot be retrieved, use Retry Download if the task panel offers it. See [task states and recovery](./faq.md#task-states) for other failures.
 

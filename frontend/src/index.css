@@ -146,7 +146,7 @@
     --color-unit-narration: oklch(0.5 0.08 var(--unit-hue, 0) / 0.75);
     --color-bgm: oklch(0.45 0.09 300);
 
-    --shadow-overlay: 0 16px 40px -12px color-mix(in oklab, var(--shadow-ink) 60%, transparent);
+    --shadow-overlay: var(--sg-shadow-pop, 0 16px 40px -12px color-mix(in oklab, var(--shadow-ink) 60%, transparent));
 
     --z-index-sticky: var(--z-sticky);
     --z-index-overlay: var(--z-overlay);
@@ -160,6 +160,10 @@
 @layer base {
     * {
         border-color: var(--border);
+    }
+    button:not(:disabled),
+    [role="button"]:not([aria-disabled="true"]) {
+        cursor: pointer;
     }
 }
 

@@ -144,6 +144,13 @@ export const episodesApi = {
     });
   },
 
+  updateEpisodeTitle(project: string, episode: number, title: string) {
+    return apiTransport.request<SuccessResponse & { episode: { episode: number; title: string } }>(
+      `/projects/${encodeURIComponent(project)}/episodes/${episode}`,
+      { method: "PATCH", body: JSON.stringify({ title }) },
+    );
+  },
+
   async createEpisode(projectName: string, body: CreateEpisodeBody): Promise<{ episode: number }> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episodes`, {
       method: "POST",

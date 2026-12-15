@@ -12,8 +12,8 @@ import { hasActiveAssetName } from "@/components/canvas/lorebook/assetBusyGuard"
 import { markerOf, toGalleryAsset, type GalleryAssetSource } from "@/components/canvas/lorebook/gallery-model";
 import { GalleryStatusMarker } from "@/components/canvas/lorebook/GalleryStatusMarker";
 import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
-import { CrossfadeImage } from "@/components/canvas/shared/CrossfadeImage";
-import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { Button } from "@/components/ui/button";
@@ -216,7 +216,7 @@ export function AssetStage() {
           data-studio-drawer={overlay ? "inspector" : undefined}
           style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
           className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden",
-            overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-sticky w-(--studio-drawer-w) shadow-overlay" : "relative")}>
+            overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 w-(--studio-drawer-w) shadow-overlay" : "relative")}>
           <Button variant="ghost" size="icon-sm" className="absolute top-4 right-2"
             aria-label={t("dashboard:studio_inspector_close")} onClick={close}><X aria-hidden /></Button>
           <RetainedEditUnit identity={asset ? owner : ""} value={asset} message={t("editor_asset_removed")}>

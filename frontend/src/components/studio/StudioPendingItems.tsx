@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { projectsApi } from "@/api/projects";
-import { RequestErrorNotice } from "@/components/shared/RequestErrorNotice";
-import { Button } from "@/components/ui/button";
+import { StudioErrorBanner } from "./shared/StudioErrorBanner";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -75,28 +74,38 @@ function CanvasItems({ items, scriptOnly }: { items: PendingItem[]; scriptOnly: 
   );
 }
 
-function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
-  const { t } = useTranslation("dashboard");
+type Items = PendingItem[] | { error: unknown } | null;
+const PendingContext = createContext<{ items: Items; retry: () => void }>({ items: null, retry: () => {} });
+
+export function StudioPendingProvider({ children }: { children: ReactNode }) {
   const { location } = useStudio();
   const project = useStudioProject();
   const scripts = useProjectsStore((s) => s.currentScripts);
   const [attempt, retry] = useState(0);
-  const [items, setItems] = useState<PendingItem[] | { error: unknown } | null>(null);
+  const [items, setItems] = useState<Items>(null);
   useEffect(() => {
+    if (!project || location.view !== "workbench") return;
     const controller = new AbortController();
     projectsApi.getPendingItems(location.project, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setItems(data.pending_items); },
       (error: unknown) => { if (!controller.signal.aborted) setItems({ error }); },
     );
     return () => controller.abort();
-  }, [location.project, project, scripts, attempt]);
+  }, [location.project, location.view, project, scripts, attempt]);
+
+  return <PendingContext.Provider value={{ items, retry: () => retry(attempt + 1) }}>{children}</PendingContext.Provider>;
+}
+
+function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const { items, retry } = useContext(PendingContext);
 
   if (!items) return "close" in props ? <p role="status">{t("common:loading")}</p> : null;
   if ("error" in items) return (
-    <RequestErrorNotice
+    <StudioErrorBanner
       error={items.error}
       summary={t("pending_error")}
-      action={{ label: t("common:retry"), onClick: () => retry(attempt + 1) }}
+      action={{ label: t("common:retry"), onClick: retry }}
     />
   );
   if ("scriptOnly" in props) return <CanvasItems items={items} scriptOnly={props.scriptOnly} />;
@@ -106,7 +115,7 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
     const group = items.filter((item) => item.stage === stage);
     return group.length ? (
       <section key={stage}>
-        <h3 className="px-2 text-xs font-medium text-muted-foreground">{t(`studio_stage_${stage}`)} · {group.length}</h3>
+        <h3 className="mb-1 rounded-lg bg-(--sg-idle-soft) px-2 py-1 text-xs font-semibold text-muted-foreground">{t(`studio_stage_${stage}`)} · {group.length}</h3>
         {group.map((item) => <PendingRow key={rowKey(item)} item={item} close={close} />)}
       </section>
     ) : null;
@@ -122,15 +131,42 @@ export function StudioNextStep() {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const { location } = useStudio();
+  const { items } = useContext(PendingContext);
+  const ready = Array.isArray(items);
+  const pendingCount = ready ? items.length : 0;
+  const next = ready ? items.find((item) => item.stage === location.stage) ?? items[0] : null;
+  const countLabel = pendingCount > 0 ? t("studio_pending_count", { n: pendingCount }) : null;
+  const accessibleName = countLabel ? `${countLabel} · ${t("studio_next_step")}` : t("studio_next_step");
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="sm" />} data-testid="studio-next-step">
-        {t("studio_next_step")}
-        <ArrowRight aria-hidden data-icon="inline-end" />
+      <PopoverTrigger
+        data-testid="studio-next-step"
+        aria-label={accessibleName}
+        title={next ? t(`pending_${next.action}`) : undefined}
+        className="group/next sg-press inline-flex h-[34px] shrink-0 items-center gap-2 rounded-full border border-border/80 bg-(image:--sg-btn-glass) px-3 text-[0.82rem] font-medium leading-none text-foreground shadow-[inset_0_1px_0_var(--sg-btn-rim),var(--sg-btn-shadow)] transition-[background-image,border-color,transform] duration-150 outline-none hover:bg-(image:--sg-btn-glass-hover) focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-(image:--sg-btn-glass-hover)"
+      >
+        <span className="inline-flex items-center font-semibold leading-none">{t("studio_next_step")}</span>
+        {countLabel && (
+          <>
+            <span aria-hidden className="h-3 w-px shrink-0 bg-border" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium leading-none text-warn tabular-nums">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
+              <span className="sg-pending-label leading-none">{countLabel}</span>
+              <span className="sg-pending-short leading-none">{pendingCount}</span>
+            </span>
+          </>
+        )}
+        <ChevronDown
+          aria-hidden
+          className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-aria-expanded/next:rotate-180"
+        />
       </PopoverTrigger>
-      <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-88 max-w-[90vw]">
-        <PopoverTitle className="mx-2">{t("pending_title")}</PopoverTitle>
-        {open && <PendingList key={location.project} close={() => setOpen(false)} />}
+      <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
+        <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
+        <div className="relative min-h-0 space-y-2 overflow-y-auto">
+          <PendingList close={() => setOpen(false)} />
+        </div>
+        {next && <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t("studio_pending_cost")}</p>}
       </PopoverContent>
     </Popover>
   );

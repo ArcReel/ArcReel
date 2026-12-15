@@ -3,12 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import {
   AlertCircle,
-  CircleUserRound,
   ChevronLeft,
   ChevronRight,
-  CircleDot,
   Hand,
-  ListChecks,
   Loader2,
   MoreHorizontal,
   PanelLeftClose,
@@ -16,18 +13,22 @@ import {
   PauseCircle,
   Plus,
   Settings2,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { cn } from "cn";
-import { ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
+import { ROUTE_APP_STUDIO } from "@/app-routes";
 import { DeleteSessionDialog } from "@/components/copilot/DeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { BrandOrb } from "@/components/ui/orb";
+import { AccountRow } from "./shared/AccountRow";
+import { TaskCenterPopover } from "./shared/TaskCenterPopover";
 import { useAssistantStore } from "@/stores/assistant-store";
-import { useAuthStore } from "@/stores/auth-store";
-import { useTasksStore } from "@/stores/tasks-store";
+import { projectsApi } from "@/api/projects";
+import { API_BASE } from "@/api/transport";
+import { useProjectsStore } from "@/stores/projects-store";
+import { formatRelativeTime } from "@/utils/date-format";
+import { useNowTick } from "@/hooks/useNowTick";
 import type { SessionMeta, SessionStatus } from "@/types";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import { useStudio, useStudioAgent, useStudioProject } from "./studio-context";
@@ -49,7 +50,9 @@ function SessionStateIcon({ state, className }: { state: SessionState; className
   if (state === "running") return <Loader2 aria-hidden className={cn(base, "animate-spin text-primary")} />;
   if (state === "error") return <AlertCircle aria-hidden className={cn(base, "text-destructive")} />;
   if (state === "interrupted") return <PauseCircle aria-hidden className={cn(base, "text-warn")} />;
-  return <CircleDot aria-hidden className={cn(base, "text-muted-foreground")} />;
+  return <span aria-hidden className={cn(base, "grid place-items-center")}>
+    <span className={cn("size-2 rounded-full", state === "completed" ? "bg-good" : "border border-(--sg-idle)")} />
+  </span>;
 }
 
 const AGGREGATE_ORDER: SessionState[] = ["attention", "error", "running"];
@@ -62,7 +65,7 @@ function aggregateState(sessions: SessionMeta[], openId: string | null): Session
 
 function rowClass(current: boolean, rail: boolean) {
   return cn(
-    "flex w-full min-w-0 items-center gap-2 rounded-lg text-left text-sm transition-colors outline-none",
+    "sg-press flex w-full min-w-0 items-center gap-2 rounded-xl text-left text-[.93rem] transition-transform duration-150 outline-none",
     "hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
     rail ? "h-9 justify-center px-0" : "min-h-9 px-2 py-1.5",
     current && "bg-primary/12 text-foreground",
@@ -71,12 +74,19 @@ function rowClass(current: boolean, rail: boolean) {
 
 export function StudioSidebar() {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go } = useStudio();
+  const { location, layout, go, openFocus } = useStudio();
   const [, navigate] = useLocation();
   const rail = layout.sidebar === "rail";
   const project = useStudioProject();
   const setPreference = useStudioStore((s) => s.setSidebarPreference);
   const title = project?.title || location.project;
+  const thumbnail = useProjectsStore((s) => s.projects.find((item) => item.name === location.project)?.thumbnail);
+  const cover = thumbnail?.startsWith(`${API_BASE}/files/`)
+    ? `${thumbnail}${thumbnail.includes("?") ? "&" : "?"}w=160`
+    : thumbnail || (project?.style_image && projectsApi.getFileUrl(location.project, project.style_image, null, { width: 160 }));
+  const [failedCover, setFailedCover] = useState<string | null>(null);
+  const ratio = project?.aspect_ratio;
+  const mode = project?.content_mode === "drama" ? "drama_animation" : project?.content_mode === "ad" ? "ad_short_video" : "narration_visuals";
   const settingsLabel = location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings");
 
   return (
@@ -85,51 +95,54 @@ export function StudioSidebar() {
       data-testid="studio-sidebar"
       className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "p-1.5" : "p-2")}
     >
-      <div className={cn("flex shrink-0 items-center gap-1", rail && "flex-col")}>
+      <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
         <Link
           href={ROUTE_APP_STUDIO}
           aria-label={t("studio_back_to_projects")}
           title={t("studio_back_to_projects")}
-          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+          className={
+            rail
+              ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
+              : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          }
         >
-          <ChevronLeft aria-hidden />
+          <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
+          {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
         </Link>
-        {rail ? (
-          <span
-            aria-hidden
-            title={title}
-            className="grid size-8 place-items-center rounded-lg bg-primary/12 text-sm font-semibold text-primary"
-          >
-            {[...title][0]}
-          </span>
-        ) : (
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>
-            {title}
-          </h1>
-        )}
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           disabled={rail && !layout.canExpandSidebar}
-          className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-          onClick={() => setPreference(rail ? "auto" : "rail")}
+          className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
+          onClick={() => setPreference(rail ? "full" : "rail")}
         >
-          {rail ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+          {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
         </Button>
       </div>
 
+      <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
+        {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
+          className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
+          <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
+            {[...title][0]}
+          </span>}
+        {!rail && <div className="min-w-0">
+          <h1 className="truncate font-semibold">{title}</h1>
+          <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
+        </div>}
+      </div>
       <EpisodeSection rail={rail} />
       <SessionSection rail={rail} />
 
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
-        <TasksEntry rail={rail} />
+        <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
         <button
           type="button"
           aria-label={settingsLabel}
           title={rail ? settingsLabel : undefined}
-          className={rowClass(false, rail)}
+          className={rowClass(location.view === "settings", rail)}
           onClick={() => {
             if (location.view === "settings") {
               navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
@@ -174,7 +187,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
         id="studio-episodes-heading"
         className={rail ? "sr-only" : "shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground"}
       >
-        {t("studio_episodes")}
+        {t("studio_episodes")} · {episodes.length}
       </h2>
       <div ref={listRef} data-testid="studio-episode-list" className="flex min-h-0 flex-1 flex-col gap-0.5 relative overflow-y-auto">
         {episodes.length === 0 && !rail ? (
@@ -194,9 +207,9 @@ function EpisodeSection({ rail }: { rail: boolean }) {
               data-episode={episode.episode}
               type="button"
               aria-current={isCurrent ? "true" : undefined}
-              aria-label={rail ? label : undefined}
+              aria-label={label}
               title={rail ? label : undefined}
-              className={rowClass(isCurrent, rail)}
+              className={cn(rowClass(isCurrent, rail), "shrink-0")}
               onClick={() => go(switchEpisode(location, episode.episode))}
             >
               <span
@@ -205,10 +218,15 @@ function EpisodeSection({ rail }: { rail: boolean }) {
                   isCurrent ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
                 )}
               >
-                {rail ? episode.episode : t("studio_episode_number", { episode: episode.episode })}
+                {episode.episode}
               </span>
-              {rail || !episode.title ? null : (
-                <span className="min-w-0 flex-1 truncate">{episode.title}</span>
+              {rail ? null : (
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{episode.title || label}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {episode.item_count ? t("studio_shots_count", { count: episode.item_count }) : t("studio_script_draft")}
+                  </span>
+                </span>
               )}
             </button>
           );
@@ -249,7 +267,7 @@ function SessionSection({ rail }: { rail: boolean }) {
           className={cn(rowClass(false, rail), !rail && "min-w-0 flex-1")}
         >
           {rail ? (
-            <Sparkles aria-hidden className="size-4" />
+            <BrandOrb size="sm" busy={aggregate === "running"} />
           ) : (
             <>
               <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
@@ -284,7 +302,7 @@ function SessionSection({ rail }: { rail: boolean }) {
             const state = sessionState(session);
             const label = `${name} · ${stateLabel(state)}`;
             return (
-              <div key={session.id} className="group/session relative flex min-w-0 items-center">
+              <div key={session.id} className="group/session relative flex min-w-0 shrink-0 items-center">
                 <button
                   type="button"
                   data-session-id={session.id}
@@ -292,15 +310,15 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-current={open ? "true" : undefined}
                   aria-label={label}
                   title={rail ? label : undefined}
-                  className={cn(rowClass(open, rail), !rail && "pr-8")}
+                  className={cn(rowClass(open, rail), rail ? "rail-pin h-auto flex-col gap-1 py-1" : "pr-8")}
                   onClick={(event) => openSession(session.id, event.currentTarget)}
                 >
                   <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
-                  {rail ? null : (
+                  {rail ? <span className="max-w-full truncate text-[.735rem] leading-tight">{[...name.trim()].slice(0, 4).join("")}</span> : (
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate">{name}</span>
                       <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>
-                        {stateLabel(state)}
+                        {stateLabel(state)}<SessionAge value={session.updated_at} />
                       </span>
                     </span>
                   )}
@@ -338,57 +356,8 @@ function SessionSection({ rail }: { rail: boolean }) {
   );
 }
 
-function TasksEntry({ rail }: { rail: boolean }) {
-  const { t } = useTranslation("dashboard");
-  const stats = useTasksStore((s) => s.stats);
-  const pending = stats.running + stats.queued;
-  return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={t("studio_tasks")}
-        title={rail ? t("studio_tasks") : undefined}
-        className={rail ? "flex h-9 w-full min-w-0 items-center justify-center gap-2 rounded-lg px-0 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50" : "flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"}
-      >
-        <ListChecks aria-hidden className="size-4" />
-        {rail ? null : <span className="min-w-0 flex-1 truncate">{t("studio_tasks")}</span>}
-        {pending > 0 && !rail ? (
-          <span className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground tabular-nums">
-            {pending}
-          </span>
-        ) : null}
-      </PopoverTrigger>
-      <PopoverContent side="right" align="end" data-testid="studio-tasks-popover">
-        <p className="text-sm font-medium">{t("studio_tasks")}</p>
-        <p className="text-sm text-muted-foreground">
-          {t("studio_tasks_summary", { running: stats.running, queued: stats.queued })}
-        </p>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function AccountRow({ rail }: { rail: boolean }) {
-  const { t } = useTranslation("dashboard");
-  const [, navigate] = useLocation();
-  const username = useAuthStore((s) => s.username) || t("studio_account_fallback");
-  return (
-    <button
-      type="button"
-      data-testid="studio-account"
-      aria-label={rail ? `${username} · ${t("studio_global_settings")}` : undefined}
-      title={rail ? `${username} · ${t("studio_global_settings")}` : undefined}
-      className={rowClass(false, rail)}
-      onClick={() => navigate(ROUTE_APP_SETTINGS)}
-    >
-      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-        <CircleUserRound aria-hidden className="size-4" />
-      </span>
-      {rail ? null : (
-        <span className="flex min-w-0 flex-1 flex-col text-left">
-          <span className="truncate font-medium">{username}</span>
-          <span className="truncate text-xs text-muted-foreground">{t("studio_global_settings")}</span>
-        </span>
-      )}
-    </button>
-  );
+function SessionAge({ value }: { value: string }) {
+  const { i18n } = useTranslation();
+  const age = formatRelativeTime(value, i18n.language, useNowTick());
+  return age ? <time dateTime={value}> · {age}</time> : null;
 }

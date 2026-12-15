@@ -7,7 +7,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { WorkflowMigrationReport } from "@/types/workflow";
 
-import { MigrationReportNotice } from "./MigrationReportNotice";
+import { MigrationReportDialog } from "./MigrationReportDialog";
 
 function report(overrides: Partial<WorkflowMigrationReport> = {}): WorkflowMigrationReport {
   return {
@@ -49,7 +49,7 @@ function report(overrides: Partial<WorkflowMigrationReport> = {}): WorkflowMigra
 
 const EPISODES = [{ episode: 7, title: "雨夜" }];
 
-describe("MigrationReportNotice", () => {
+describe("MigrationReportDialog", () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true);
   });
@@ -58,7 +58,7 @@ describe("MigrationReportNotice", () => {
     vi.spyOn(API, "acknowledgeMigrationReport").mockResolvedValue({ success: true, acknowledged: false });
     const refreshProject = vi.fn().mockResolvedValue("success");
     useProjectsStore.setState({ currentProjectName: "demo", refreshProject });
-    render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
+    render(<MigrationReportDialog projectName="demo" report={report()} episodes={EPISODES} />);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "本次升级调整了 3 项内容" }));
@@ -70,7 +70,7 @@ describe("MigrationReportNotice", () => {
 
   it("stays and explains why when the acknowledgement cannot be saved", async () => {
     vi.spyOn(API, "acknowledgeMigrationReport").mockRejectedValue(new Error("磁盘已满"));
-    render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
+    render(<MigrationReportDialog projectName="demo" report={report()} episodes={EPISODES} />);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "本次升级调整了 3 项内容" }));
