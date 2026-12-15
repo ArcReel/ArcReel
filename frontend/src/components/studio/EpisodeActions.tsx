@@ -1,6 +1,6 @@
-import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
@@ -14,72 +14,35 @@ import type { EpisodeMeta } from "@/types";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { errMsg } from "@/utils/async";
 import { useStudio } from "./studio-context";
-import { buildStudioPath, isSessionChange, switchEpisode, type StudioLocation } from "./studio-location";
+import { switchEpisode } from "./studio-location";
 
-// 侧栏和原文页共用一次创建的回执。即使其中一个入口卸载，也只需重读项目。
-function useEpisodeOperations() {
+export function NewEpisode({ first = false }: { first?: boolean }) {
   const { t } = useTranslation("dashboard");
-  const studio = useStudio();
-  const latest = useRef<typeof studio | null>(studio);
-  useLayoutEffect(() => {
-    latest.current = studio;
-    return () => { latest.current = null; };
-  }, [studio]);
+  const { location, go } = useStudio();
+  const confirmLeave = useConfirmLeave();
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<{ episode: number; origin: StudioLocation }>();
-
-  function atOrigin(origin: StudioLocation) {
-    const current = latest.current;
-    return current && isSessionChange(origin, buildStudioPath(current.location)) ? current : null;
-  }
-
   async function create() {
-    const origin = pending?.origin ?? studio.location;
-    const { project } = origin;
+    const { project } = location;
     setBusy(true);
     try {
-      const { episode } = pending ?? await episodesApi.createEpisode(project, {});
-      setPending({ episode, origin });
-      if (await refreshAfterWrite(project, t) !== "success") return;
-      setPending(undefined);
-      const current = atOrigin(origin);
-      const store = useProjectsStore.getState();
-      if (current && store.currentProjectName === project &&
-          store.currentProjectData?.episodes.some(entry => entry.episode === episode)) {
-        current.go({ ...switchEpisode(current.location, episode), stage: "script" });
-      } else {
-        useAppStore.getState().pushToast(t("episode_created"), "success");
+      const { episode } = await episodesApi.createEpisode(project, {});
+      if (await refreshAfterWrite(project, t) === "success" && useProjectsStore.getState().currentProjectName === project) {
+        go({ ...switchEpisode(location, episode), stage: "script" });
       }
     } catch (error) {
       useAppStore.getState().pushToast(t("episode_create_failed", { message: errMsg(error) }), "error");
     } finally { setBusy(false); }
   }
-
-  return { busy, retry: !!pending, create, atOrigin };
-}
-
-const EpisodeOperations = createContext<ReturnType<typeof useEpisodeOperations> | null>(null);
-
-export function EpisodeActionsProvider({ children }: { children: ReactNode }) {
-  const operations = useEpisodeOperations();
-  return <EpisodeOperations.Provider value={operations}>{children}</EpisodeOperations.Provider>;
-}
-
-export function NewEpisode({ first = false }: { first?: boolean }) {
-  const { t } = useTranslation("dashboard");
-  const { busy, retry, create } = useContext(EpisodeOperations)!;
-  const confirmLeave = useConfirmLeave();
-  const label = retry ? t("common:refresh") : t(first ? "source_first" : "source_new");
+  const label = t(first ? "source_first" : "source_new");
   return <Button variant={first ? "outline" : "ghost"} size={first ? "default" : "icon-xs"}
     aria-label={label} title={label} disabled={busy} onClick={() => confirmLeave(() => void create())}>
-    {first ? label : retry ? <RefreshCw /> : <Plus />}
+    {first ? label : <Plus />}
   </Button>;
 }
 
 export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; index: number }) {
   const { t } = useTranslation("dashboard");
-  const { location } = useStudio();
-  const { atOrigin } = useContext(EpisodeOperations)!;
+  const { location, go, dismissReturn } = useStudio();
   const confirmLeave = useConfirmLeave();
   const { episode, title } = episodes[index];
   const name = episodeDisplayName(episodes, episode, t);
@@ -100,14 +63,8 @@ export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; i
           setImpact(result.impact);
           return;
         }
-        const current = atOrigin(location);
-        if (!current) useAppStore.getState().pushToast(t("episode_deleted", { name }), "success");
-        else {
-          current.dismissReturn();
-          if (current.location.episode === episode) {
-            current.go({ ...current.location, view: "source", episode: null, selection: null }, { replace: true });
-          }
-        }
+        dismissReturn();
+        if (location.episode === episode) go({ ...location, view: "source", episode: null, selection: null }, { replace: true });
       } else if (action === "rename") {
         await episodesApi.updateEpisodeTitle(project, episode, draft?.trim() ?? "");
       } else {

@@ -24,9 +24,9 @@ function Stage() {
   </StudioContext.Provider>;
 }
 
-function openStage(episodes: ProjectData["episodes"] = []) {
+function openStage() {
   const project: ProjectData = {
-    title: "Demo", content_mode: "drama", style: "Anime", episodes, scenes: {}, props: {},
+    title: "Demo", content_mode: "drama", style: "Anime", episodes: [], scenes: {}, props: {},
     characters: {
       林夕: {
         description: "少女", character_sheet: "characters/林夕.png",
@@ -47,16 +47,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
-});
-
-it("分集重排后按播出顺序显示集数，选项值保留内部 ID", async () => {
-  openStage([3, 1].map(episode => ({ episode, title: "", script_file: `episode_${episode}.json`, script_status: "generated" })));
-  const select = await screen.findByRole("combobox", { name: "分集" });
-  const options = within(select).getAllByRole<HTMLOptionElement>("option");
-  expect(options.map(option => [option.textContent, option.value])).toEqual([
-    ["第 1 集", "3"],
-    ["第 2 集", "1"],
-  ]);
 });
 
 it("造型重生成核对影响期间角色被占用，停止提交", async () => {

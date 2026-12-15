@@ -3695,8 +3695,6 @@ export default {
   'episode_create_source_label': 'Nguyên văn của tập',
   'episode_create_source_hint': 'Nguyên văn riêng của tập này, không cắt từ toàn bộ nguyên văn. Có thể để trống và bổ sung sau.',
   'episode_create_submit': 'Tạo',
-  episode_created: "Đã tạo tập mới",
-  episode_deleted: "Đã xóa “{{name}}”",
   'episode_create_failed': 'Không tạo được tập: {{message}}',
   'episode_delete_title': 'Xóa “{{name}}”',
   'episode_delete_confirm': 'Chuyển vào thùng rác dự án',

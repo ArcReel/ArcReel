@@ -3693,8 +3693,6 @@ export default {
   'episode_create_source_label': '集原文',
   'episode_create_source_hint': '这一集自己的原文，不是从整本源文切出来的。可以留空，稍后再补充。',
   'episode_create_submit': '新建',
-  episode_created: "已新建一集",
-  episode_deleted: "已删除「{{name}}」",
   'episode_create_failed': '新建失败：{{message}}',
   'episode_delete_title': '删除「{{name}}」',
   'episode_delete_confirm': '移入项目回收站',
