@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { AssetRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,9 +27,7 @@ import { errMsg } from "@/utils/async";
 import { episodeDisplayName, type EpisodeLedger } from "@/utils/episode-display";
 import { rejectIfAssetBusy, useAssetBusy } from "../model/assetBusyGuard";
 
-interface MergeAssetDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+interface MergeAssetDialogProps extends AssetDialogControl {
   projectName: string;
   assetType: MergeableAssetType;
   name: string;
@@ -53,6 +52,7 @@ function sameTypeNames(project: ProjectData | null, assetType: MergeableAssetTyp
 export function MergeAssetDialog({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   projectName,
   assetType,
   name,
@@ -213,6 +213,7 @@ export function MergeAssetDialog({
   return (
     <AlertDialog
       open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(next) => {
         if (!next && !merging) close();
       }}

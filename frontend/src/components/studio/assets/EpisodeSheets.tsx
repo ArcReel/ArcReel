@@ -19,6 +19,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
   project: string; episode: number; label: string; estimate: GenerationEstimate; onClose: () => void;
 }) {
   const { t } = useTranslation(["assets", "common", "dashboard"]);
+  const [open, setOpen] = useState(true);
   const [selected, setSelected] = useState(() => new Set(estimate.targets.map(row => row.unit_id)));
   const { busy, receipt, submit } = useBatchReceipt<Map<string, string>>(project, JSON.stringify([project, episode]));
 
@@ -51,7 +52,8 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
     });
   };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}
+      onOpenChangeComplete={(visible) => { if (!visible) onClose(); }}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{t(receipt ? "sheet_receipt" : "sheet_fill")} · {label}</DialogTitle>

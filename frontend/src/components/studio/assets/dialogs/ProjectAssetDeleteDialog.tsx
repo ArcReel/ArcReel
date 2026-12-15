@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -23,9 +24,7 @@ import { errMsg } from "@/utils/async";
 import { episodeDisplayName, type EpisodeLedger } from "@/utils/episode-display";
 import { rejectIfAssetBusy, useAssetBusy } from "../model/assetBusyGuard";
 
-interface ProjectAssetDeleteDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+interface ProjectAssetDeleteDialogProps extends AssetDialogControl {
   projectName: string;
   assetType: AssetSheetType;
   name: string;
@@ -42,6 +41,7 @@ type PreviewState =
 export function ProjectAssetDeleteDialog({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   projectName,
   assetType,
   name,
@@ -124,6 +124,7 @@ export function ProjectAssetDeleteDialog({
   return (
     <AlertDialog
       open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(next) => {
         if (!next && !deleting) onOpenChange(false);
       }}

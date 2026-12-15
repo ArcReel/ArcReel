@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { AssetRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
@@ -53,9 +54,7 @@ type PageState =
   | { status: "error"; error: unknown }
   | { status: "ready"; page: ProviderAssetPage };
 
-export interface ProviderAssetBrowserDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+export interface ProviderAssetBrowserDialogProps extends AssetDialogControl {
   projectName: string;
   resourceType: string;
   resourceId: string;
@@ -64,11 +63,12 @@ export interface ProviderAssetBrowserDialogProps {
   onImportingChange: (importing: boolean) => void;
 }
 
-type ImportTarget = Omit<ProviderAssetBrowserDialogProps, "open" | "onOpenChange" | "onImportingChange">;
+type ImportTarget = Omit<ProviderAssetBrowserDialogProps, keyof AssetDialogControl | "onImportingChange">;
 
 export function ProviderAssetBrowserDialog({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   onImportingChange,
   ...target
 }: ProviderAssetBrowserDialogProps) {
@@ -79,22 +79,20 @@ export function ProviderAssetBrowserDialog({
     onOpenChange(next);
   };
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChangeComplete={onOpenChangeComplete} onOpenChange={handleOpenChange}>
       <DialogContent size="lg" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t("provider_asset_dialog_title")}</DialogTitle>
           <DialogDescription>{t("provider_asset_dialog_desc")}</DialogDescription>
         </DialogHeader>
-        {open && (
-          <BrowserBody
-            target={target}
-            onImportingChange={(value) => {
-              setImporting(value);
-              onImportingChange(value);
-            }}
-            onDone={() => onOpenChange(false)}
-          />
-        )}
+        <BrowserBody
+          target={target}
+          onImportingChange={(value) => {
+            setImporting(value);
+            onImportingChange(value);
+          }}
+          onDone={() => onOpenChange(false)}
+        />
         <DialogFooter>
           <Button variant="outline" disabled={importing} onClick={() => onOpenChange(false)}>
             {t("common:close")}

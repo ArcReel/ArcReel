@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { errMsg } from "@/utils/async";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -43,7 +44,8 @@ export function ImageEditDialog({
   busy = false,
   open,
   onOpenChange,
-}: ImageEditTarget & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  onOpenChangeComplete,
+}: ImageEditTarget & AssetDialogControl) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [instruction, setInstruction] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -77,6 +79,7 @@ export function ImageEditDialog({
   return (
     <Dialog
       open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(next) => {
         if (!next && submitting) return;
         onOpenChange(next);

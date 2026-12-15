@@ -20,9 +20,9 @@ export type AssetCardAction = "open" | "edit" | "apply" | "delete";
 
 export const AssetCard = memo(function AssetCard({
   asset,
-  onAction, selected,
+  onAction, selected, eager,
 }: {
-  asset: Asset; selected: boolean;
+  asset: Asset; selected: boolean; eager: boolean;
   onAction: (action: AssetCardAction, asset: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
@@ -37,6 +37,7 @@ export const AssetCard = memo(function AssetCard({
       className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card transition-colors hover:border-primary/60 data-selected:border-primary data-selected:ring-1 data-selected:ring-primary"
     >
       <AssetThumb
+        eager={eager}
         imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
         aspectRatio={assetAspect[asset.type]}
         alt=""

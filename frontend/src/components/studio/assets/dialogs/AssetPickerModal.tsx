@@ -33,6 +33,7 @@ interface Props {
 
 export function AssetPickerModal({ type, existingNames, onClose, onImport }: Props) {
   const { t } = useTranslation("assets");
+  const [open, setOpen] = useState(true);
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 250).trim();
   const pages = useAssetPages({ type, q: debouncedQ });
@@ -51,10 +52,9 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
 
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(visible) => { if (!visible) onClose(); }}
     >
       <DialogContent size="xl">
         <DialogHeader>

@@ -1,3 +1,4 @@
+import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { useVersions } from "../shared/versions";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -99,7 +100,7 @@ export function CharacterDerivativeRow({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const track = useTrackWrite();
-  const [dialog, setDialog] = useState<RowDialog | null>(null);
+  const { dialog, showDialog, control } = useAssetDialog<RowDialog>();
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [pending, setPending] = useState(false);
@@ -240,7 +241,7 @@ export function CharacterDerivativeRow({
       unit.discard();
       if (await refreshAfterWrite(projectName, t) === "success") studio.selectLook(null, name);
     });
-    if (ok) setDialog(null);
+    if (ok) control.onOpenChange(false);
   };
 
   const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -256,10 +257,7 @@ export function CharacterDerivativeRow({
   };
 
   const openGuarded = (key: RowDialog) => {
-    if (!rejectIfBusy()) setDialog(key);
-  };
-  const closeDialog = (open: boolean) => {
-    if (!open) setDialog(null);
+    if (!rejectIfBusy()) showDialog(key);
   };
 
   const thumbnail = (
@@ -367,7 +365,7 @@ export function CharacterDerivativeRow({
                       <ImageUp aria-hidden />
                       {t("assets:derivative_upload")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={!sheetPath} onClick={() => setDialog("provider-upload")}>
+                    <DropdownMenuItem disabled={!sheetPath} onClick={() => showDialog("provider-upload")}>
                       <CloudUpload aria-hidden />
                       {t("assets:provider_asset_upload")}
                     </DropdownMenuItem>
@@ -478,7 +476,7 @@ export function CharacterDerivativeRow({
       {staleConfirm.dialog}
       <ProviderDialog
         dialog={dialog}
-        onOpenChange={closeDialog}
+        {...control}
         projectName={projectName}
         resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE}
         resourceId={resourceId}
@@ -486,8 +484,7 @@ export function CharacterDerivativeRow({
         onImportingChange={handleImportingChange}
         onImported={() => refreshAfterWrite(projectName, t)}
       />
-      {dialog === "image-edit" && <ImageEditDialog open
-        onOpenChange={closeDialog}
+      {dialog === "image-edit" && <ImageEditDialog {...control}
         projectName={projectName}
         resourceType="character_derivative"
         resourceId={resourceId}
@@ -495,9 +492,10 @@ export function CharacterDerivativeRow({
         busy={rowBusy}
       />}
       <AlertDialog
-        open={dialog === "delete"}
+        open={dialog === "delete" && control.open}
+        onOpenChangeComplete={dialog === "delete" ? control.onOpenChangeComplete : undefined}
         onOpenChange={(open) => {
-          if (!open && !pending) setDialog(null);
+          if (!open && !pending) control.onOpenChange(false);
         }}
       >
         <AlertDialogContent>

@@ -37,7 +37,7 @@ import {
 import { CharacterDerivativesField } from "./CharacterDerivativesField";
 import { CharacterVoiceField } from "./CharacterVoiceField";
 import { EditableAssetName } from "./EditableAssetName";
-import { VERSION_RESOURCE, markerOf, toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { GALLERY_THUMB_WIDTH, VERSION_RESOURCE, markerOf, toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { GenerateButton } from "./GenerateButton";
 import { AssetWriteProvider, useAssetWrites } from "./model/useAssetWrites";
@@ -238,6 +238,7 @@ export function AssetDetailInspector({
                 >
                   <CrossfadeImage
                     src={imageUrl}
+                    previewSrc={gallery.sheetPath && API.getFileUrl(projectName, gallery.sheetPath, sheetFp, { width: GALLERY_THUMB_WIDTH })}
                     alt={imageAlt}
                     className="object-contain"
                     onError={() => setFailedUrl(imageUrl)}

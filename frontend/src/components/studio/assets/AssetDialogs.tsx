@@ -1,3 +1,4 @@
+import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -54,7 +55,7 @@ export function AssetDialogs({
   const { t } = useTranslation(["assets", "dashboard"]);
   const { type, name } = asset;
   const uploadRef = useRef<HTMLInputElement>(null);
-  const [dialog, setDialog] = useState<DialogKey | null>(null);
+  const { dialog, showDialog, control } = useAssetDialog<DialogKey>();
   const [uploading, setUploading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -89,10 +90,7 @@ export function AssetDialogs({
   const openGuarded = (key: DialogKey) => {
     const dimension = key === "merge" || key === "delete" ? "whole_asset" : "image";
     if (localBusy || generating || rejectIfAssetBusy(dimension, type, projectName, name, t, "assets:gallery_busy_hint")) return;
-    setDialog(key);
-  };
-  const closeDialog = (open: boolean) => {
-    if (!open) setDialog(null);
+    showDialog(key);
   };
 
   return (
@@ -112,7 +110,7 @@ export function AssetDialogs({
               <ImageUp aria-hidden />
               {t("assets:upload_sheet")}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!asset.sheetPath} onClick={() => setDialog("provider-upload")}>
+            <DropdownMenuItem disabled={!asset.sheetPath} onClick={() => showDialog("provider-upload")}>
               <CloudUpload aria-hidden />
               {t("assets:provider_asset_upload")}
             </DropdownMenuItem>
@@ -159,7 +157,7 @@ export function AssetDialogs({
       />
       <ProviderDialog
         dialog={dialog}
-        onOpenChange={closeDialog}
+        {...control}
         projectName={projectName}
         resourceType={VERSION_RESOURCE[type]}
         resourceId={name}
@@ -167,16 +165,14 @@ export function AssetDialogs({
         onImportingChange={setImporting}
         onImported={() => refreshAfterWrite(projectName, t)}
       />
-      {dialog === "image-edit" && <ImageEditDialog open
-        onOpenChange={closeDialog}
+      {dialog === "image-edit" && <ImageEditDialog {...control}
         projectName={projectName}
         resourceType={type}
         resourceId={name}
         hasImage={Boolean(imageUrl)}
         busy={imageBusy}
       />}
-      {dialog === "delete" && <ProjectAssetDeleteDialog open
-        onOpenChange={closeDialog}
+      {dialog === "delete" && <ProjectAssetDeleteDialog {...control}
         projectName={projectName}
         assetType={type}
         name={name}
@@ -186,16 +182,14 @@ export function AssetDialogs({
       />}
       {libraryPreview && type !== "product" && (
         <>
-          {dialog === "library" && <AddToLibraryDialog open
-            onOpenChange={closeDialog}
+          {dialog === "library" && <AddToLibraryDialog {...control}
             resourceType={type}
             resourceId={name}
             projectName={projectName}
             preview={libraryPreview}
             busy={imageBusy}
           />}
-          {dialog === "merge" && <MergeAssetDialog open
-            onOpenChange={closeDialog}
+          {dialog === "merge" && <MergeAssetDialog {...control}
             projectName={projectName}
             assetType={type}
             name={name}
@@ -208,9 +202,9 @@ export function AssetDialogs({
   );
 }
 
-export function ProviderDialog({ dialog, ...props }: Omit<ProviderAssetBrowserDialogProps, "open"> & { dialog: string | null }) {
+export function ProviderDialog({ dialog, ...props }: ProviderAssetBrowserDialogProps & { dialog: string | null }) {
   if (dialog !== "provider-assets" && dialog !== "provider-upload") return null;
   return <Suspense fallback={<AssetRowsSkeleton />}>
-    {dialog === "provider-assets" ? <Browse open {...props} /> : <Upload open {...props} />}
+    {dialog === "provider-assets" ? <Browse {...props} /> : <Upload {...props} />}
   </Suspense>;
 }

@@ -134,6 +134,25 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     expect(listSpy.mock.calls.map(([params]) => params?.offset)).toEqual([0, 60, 61, 121]);
   });
 
+  it("shows the matching category while refreshing and replaces it with the latest results", async () => {
+    const refresh = createDeferred<AssetListPage>();
+    const scene = makeAsset({ id: "s1", type: "scene", name: "山谷" });
+    vi.spyOn(API, "listAssets")
+      .mockResolvedValueOnce(page([makeAsset()]))
+      .mockResolvedValueOnce(page([scene]))
+      .mockReturnValueOnce(refresh.promise);
+    renderPage();
+    await screen.findByText("王小明");
+    fireEvent.click(screen.getByRole("button", { name: "场景" }));
+    await screen.findByText("山谷");
+    fireEvent.click(screen.getByRole("button", { name: "角色" }));
+    expect(screen.getByText("王小明")).toBeInTheDocument();
+    expect(screen.queryByText("山谷")).not.toBeInTheDocument();
+    await act(async () => refresh.resolve(page([makeAsset({ name: "王明" })])));
+    expect(await screen.findByText("王明")).toBeInTheDocument();
+    expect(screen.queryByText("王小明")).not.toBeInTheDocument();
+  });
+
   it("keeps an external search navigation instead of rewriting it with stale input", async () => {
     vi.spyOn(API, "listAssets").mockResolvedValue(page([]));
     const location = renderPage("/app/assets?q=王");

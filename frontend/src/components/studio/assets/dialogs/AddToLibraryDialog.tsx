@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Loader2 } from "lucide-react";
@@ -63,15 +64,17 @@ function getConflictAsset(
 export function AddToLibraryDialog({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   busy = false,
   ...props
-}: Props & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Props & AssetDialogControl) {
   const [submitting, setSubmitting] = useState(false);
   const occupied = useAssetBusy("image", props.resourceType, props.projectName, props.resourceId);
 
   return (
     <Dialog
       open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(next) => {
         if (!next && submitting) return;
         onOpenChange(next);

@@ -1,3 +1,4 @@
+import type { AssetDialogControl } from "./useAssetDialog";
 import { AssetRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
@@ -53,9 +54,7 @@ type PanelState =
   | { status: "error"; error: unknown }
   | { status: "ready"; panel: ProviderAssetLinkPanel };
 
-export interface ProviderAssetUploadDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+export interface ProviderAssetUploadDialogProps extends AssetDialogControl {
   projectName: string;
   resourceType: string;
   resourceId: string;
@@ -64,19 +63,20 @@ export interface ProviderAssetUploadDialogProps {
 export function ProviderAssetUploadDialog({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   projectName,
   resourceType,
   resourceId,
 }: ProviderAssetUploadDialogProps) {
   const { t } = useTranslation(["assets", "common"]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChangeComplete={onOpenChangeComplete} onOpenChange={onOpenChange}>
       <DialogContent size="lg" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t("provider_asset_upload_title")}</DialogTitle>
           <DialogDescription>{t("provider_asset_upload_desc")}</DialogDescription>
         </DialogHeader>
-        {open && <UploadPanel projectName={projectName} resourceType={resourceType} resourceId={resourceId} />}
+        <UploadPanel projectName={projectName} resourceType={resourceType} resourceId={resourceId} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t("common:close")}
@@ -91,7 +91,7 @@ function sameScope(link: ProviderAssetLink, account: ProviderAssetLinkAccount): 
   return link.scope_key === account.scope_key;
 }
 
-function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAssetUploadDialogProps, "open" | "onOpenChange">) {
+function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAssetUploadDialogProps, keyof AssetDialogControl>) {
   const { t } = useTranslation(["assets", "dashboard", "common"]);
   const [state, setState] = useState<PanelState>({ status: "loading" });
   const controllerRef = useRef<AbortController | null>(null);

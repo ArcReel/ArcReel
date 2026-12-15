@@ -8,7 +8,7 @@ import { assetColor } from "@/utils/asset-colors";
 import { CrossfadeImage } from "../shared/CrossfadeImage";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { ASSET_SHEET_TYPE_ICON, assetAspect } from "./model/asset-type-icons";
-import { markerOf, type GalleryAsset } from "./model/gallery-model";
+import { GALLERY_THUMB_WIDTH, markerOf, type GalleryAsset } from "./model/gallery-model";
 
 export const AssetCard = memo(function AssetCard({ asset, project, row, generating, selected, episode, onSelect }: {
   asset: GalleryAsset; project: string; row?: AssetSheetStatusRow; generating: boolean;
@@ -28,7 +28,7 @@ export const AssetCard = memo(function AssetCard({ asset, project, row, generati
       aria-pressed={selected} aria-label={name} aria-describedby={details} title={name} onClick={() => onSelect(type, name)}
       className="flex size-full flex-col overflow-hidden rounded-2xl border bg-card text-left outline-none transition-colors hover:border-primary/60 focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary">
       <span role="img" aria-label={t("asset_image_alt", { name })} style={{ aspectRatio: assetAspect[type] }} className="surface-media relative grid w-full place-items-center overflow-hidden bg-muted">
-        <CrossfadeImage src={image ? API.getFileUrl(project, image, fp, { width: 640 }) : null}
+        <CrossfadeImage src={image ? API.getFileUrl(project, image, fp, { width: GALLERY_THUMB_WIDTH }) : null}
           className="object-cover" alt="" loading="lazy"
           fallback={<Icon aria-hidden className={cn("size-10 opacity-70", assetColor(type).textClass)} />} />
         {row && <GalleryStatusMarker marker={markerOf(asset, row, generating)} className="absolute top-2 left-2" />}

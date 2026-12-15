@@ -1,5 +1,7 @@
 import type { AssetSheetStatusRow, AssetSheetType, Character, Product, Prop, Scene } from "@/types";
 
+export const GALLERY_THUMB_WIDTH = 640;
+
 export interface GalleryAsset {
   type: AssetSheetType;
   name: string;

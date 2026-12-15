@@ -98,7 +98,8 @@ export function KeepSheet(props: KeepSheetProps) {
 function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetProps & { token: string; snapshot: string }) {
   const { t } = useTranslation("assets");
   const track = useTrackWrite();
-  const [preview, setPreview] = useState<"loading" | "loaded" | "failed" | null>(null);
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<"loading" | "loaded" | "failed">("loading");
   const keep = async () => {
     if (preview !== "loaded" || disabled) return;
     const dimension = row.derivative ? "derivative_image" : "image";
@@ -108,35 +109,33 @@ function KeepSheetReview({ project, row, disabled, token, snapshot }: KeepSheetP
     } catch (error) {
       useAppStore.getState().pushToast(errMsg(error), "error");
     }
-    setPreview(null);
+    setOpen(false);
     await refreshAfterWrite(project, t);
   };
   return (
     <>
-      <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPreview("loading")}>{t("sheet_keep")}</Button>
-      {preview && (
-        <Dialog open onOpenChange={(open) => { if (!open) setPreview(null); }}>
-          <DialogContent>
-            <DialogHeader><DialogTitle>{t("sheet_keep")} · {row.derivative ?? row.name}</DialogTitle></DialogHeader>
-            <DialogBody>
-              {preview === "failed" ? (
-                <div className="flex flex-col items-center gap-2">
-                  <p role="alert" className="text-sm text-destructive">{t("sheet_preview_failed")}</p>
-                  <Button variant="outline" onClick={() => setPreview("loading")}>{t("common:reload_page")}</Button>
-                </div>
-              ) : (
-                <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, snapshot, token)}
-                  alt={row.name} onLoad={() => setPreview("loaded")} onError={() => setPreview("failed")} />
-              )}
-              <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{row.description || t("no_description")}</p>
-            </DialogBody>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setPreview(null)}>{t("common:cancel")}</Button>
-              <Button disabled={disabled || preview !== "loaded"} onClick={() => void track(keep())}>{t("sheet_keep")}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+      <Button variant="outline" size="sm" disabled={disabled} onClick={() => { setPreview("loading"); setOpen(true); }}>{t("sheet_keep")}</Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{t("sheet_keep")} · {row.derivative ?? row.name}</DialogTitle></DialogHeader>
+          <DialogBody>
+            {preview === "failed" ? (
+              <div className="flex flex-col items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">{t("sheet_preview_failed")}</p>
+                <Button variant="outline" onClick={() => setPreview("loading")}>{t("common:reload_page")}</Button>
+              </div>
+            ) : (
+              <img className="aspect-video w-full rounded-lg object-contain" src={API.getFileUrl(project, snapshot, token)}
+                alt={row.name} onLoad={() => setPreview("loaded")} onError={() => setPreview("failed")} />
+            )}
+            <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{row.description || t("no_description")}</p>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>{t("common:cancel")}</Button>
+            <Button disabled={disabled || preview !== "loaded"} onClick={() => void track(keep())}>{t("sheet_keep")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

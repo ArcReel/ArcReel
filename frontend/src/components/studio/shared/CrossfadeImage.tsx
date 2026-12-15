@@ -5,6 +5,7 @@ const decodedUrls = new Set<string>();
 
 export function CrossfadeImage({
   src,
+  previewSrc,
   alt,
   fallback,
   className,
@@ -12,6 +13,7 @@ export function CrossfadeImage({
   onError,
 }: {
   src: string | null;
+  previewSrc?: string | null;
   alt: string;
   fallback: ReactNode;
   className?: string;
@@ -22,7 +24,7 @@ export function CrossfadeImage({
     src,
     loaded: !!src && decodedUrls.has(src),
     failed: false,
-    previous: null,
+    previous: previewSrc && decodedUrls.has(previewSrc) && src && !decodedUrls.has(src) ? previewSrc : null,
   }));
 
   if (shown.src !== src) {
@@ -40,7 +42,7 @@ export function CrossfadeImage({
           alt=""
           aria-hidden
           loading={loading}
-          decoding="async"
+          decoding="sync"
           className={cn("absolute inset-0 size-full", className)}
         />
       )}
@@ -49,7 +51,7 @@ export function CrossfadeImage({
         src={src}
         alt={alt}
         loading={loading}
-        decoding="async"
+        decoding={shown.loaded ? "sync" : "async"}
         onLoad={() => {
           decodedUrls.add(src);
           setShown((current) => (current.src === src ? { ...current, loaded: true } : current));

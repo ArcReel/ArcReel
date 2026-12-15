@@ -127,14 +127,12 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
             generating={hasActiveAssetName(active, asset.name)} selected={asset.name === selected} onSelect={onSelect} />
         </li>)}
       </ul>
-      {modal === "new" && (
-        <Dialog open onOpenChange={(open) => { if (!open && !submitting) closeCreate(); }}>
-          <DialogContent>
-            <AssetCreateForm projectName={projectName} assetType={type} onCancel={closeCreate}
-              onCreated={(name) => { setModal(null); onSelect(type, name); }} onSubmittingChange={setSubmitting} />
-          </DialogContent>
-        </Dialog>
-      )}
+      <Dialog open={modal === "new"} onOpenChange={(open) => { if (!open && !submitting) closeCreate(); }}>
+        <DialogContent>
+          <AssetCreateForm projectName={projectName} assetType={type} onCancel={closeCreate}
+            onCreated={(name) => { setModal(null); onSelect(type, name); }} onSubmittingChange={setSubmitting} />
+        </DialogContent>
+      </Dialog>
       {modal === "library" && type !== "product" && <AssetPickerModal type={type}
         existingNames={new Set(Object.keys(assets))} onClose={() => setModal(null)} onImport={(ids) => void importAssets(ids)} />}
     </section>
