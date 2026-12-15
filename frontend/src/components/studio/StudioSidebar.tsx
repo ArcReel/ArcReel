@@ -220,7 +220,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
         >
           {t("studio_episodes")} · {episodes.length}
         </h2>
-        <NewEpisode compact />
+        <NewEpisode />
       </div>
       <div ref={listRef} data-testid="studio-episode-list" className="flex min-h-0 flex-1 flex-col gap-0.5 relative overflow-y-auto">
         {episodes.length === 0 && !rail ? (

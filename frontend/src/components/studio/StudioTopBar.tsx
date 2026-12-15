@@ -41,7 +41,8 @@ export function StudioTopBar() {
           ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
           : t("studio_episode_number", { episode: episode.episode })
         : "";
-  const showInspectorToggle = location.view === "workbench" && layout.inspector === "drawer" && !drawerOpen;
+  const showInspectorToggle = (location.view === "workbench" || location.view === "source") && layout.inspector === "drawer" && !drawerOpen;
+  const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
 
   return (
     <header
@@ -106,8 +107,8 @@ export function StudioTopBar() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={t("studio_inspector_open")}
-            title={t("studio_inspector_open")}
+            aria-label={inspectorLabel}
+            title={inspectorLabel}
             onClick={() => setDrawerOpen(true)}
           >
             <PanelRightOpen aria-hidden />

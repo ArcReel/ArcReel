@@ -15,7 +15,7 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "./studio-context";
 import { switchEpisode } from "./studio-location";
 
-export function NewEpisode({ compact = false }: { compact?: boolean }) {
+export function NewEpisode({ first = false }: { first?: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const confirmLeave = useConfirmLeave();
@@ -32,9 +32,10 @@ export function NewEpisode({ compact = false }: { compact?: boolean }) {
       useAppStore.getState().pushToast(t("episode_create_failed", { message: errMsg(error) }), "error");
     } finally { setBusy(false); }
   }
-  return <Button variant={compact ? "ghost" : "outline"} size={compact ? "icon-xs" : "sm"}
-    aria-label={t("source_new")} title={t("source_new")} disabled={busy} onClick={() => confirmLeave(() => void create())}>
-    <Plus />{!compact && t("source_new")}
+  const label = t(first ? "source_first" : "source_new");
+  return <Button variant={first ? "link" : "ghost"} size={first ? "sm" : "icon-xs"}
+    aria-label={label} title={label} disabled={busy} onClick={() => confirmLeave(() => void create())}>
+    {first ? label : <Plus />}
   </Button>;
 }
 

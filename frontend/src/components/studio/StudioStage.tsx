@@ -51,10 +51,14 @@ export function warmProjectSource() {
   void loadSource().then(module => { prefetchedSource = module; }).catch(() => undefined);
 }
 
-function StudioProjectSource() {
+function SourceWorkspace() {
+  const { t } = useTranslation("dashboard");
   // 本次挂载固定组件类型，避免稍后完成的预取重置编辑中的原文。
   const [Source] = useState(() => prefetchedSource?.default ?? LazySource);
-  return <Source />;
+  return <Source>{(stage, inspector) => (
+    <StageColumns stage={stage} title={<h2 className="flex-1 text-sm font-semibold">{t("project_overview")}</h2>}
+      inspector={<InspectorScroll>{inspector}</InspectorScroll>} />
+  )}</Source>;
 }
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
@@ -107,9 +111,32 @@ function InspectorScroll({ children }: { children: ReactNode }) {
 }
 
 export function StudioWorkArea() {
+  const { location } = useStudio();
+  const mount = STAGE_MOUNTS[location.stage];
+  return (
+    <StudioPendingProvider>
+      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
+        <StudioTopBar />
+        {location.view === "settings" ? (
+          <StudioProjectSettings key={location.project} />
+        ) : location.view === "source" ? (
+          <Suspense fallback={<div aria-busy className="surface-island flex-1" />}><SourceWorkspace /></Suspense>
+        ) : (
+          <StageScope>
+            <StageColumns stage={location.episode !== null && mount.stage()} bin={mount.bin?.()}
+              title={mount.title?.()} inspector={mount.inspector()} />
+          </StageScope>
+        )}
+      </div>
+    </StudioPendingProvider>
+  );
+}
+
+function StageColumns({ stage, title, inspector, bin }: {
+  stage: ReactNode; title?: ReactNode; inspector: ReactNode; bin?: ReactNode;
+}) {
   const { t } = useTranslation("dashboard");
   const { location, layout } = useStudio();
-  const mount = STAGE_MOUNTS[location.stage];
   const inspectorVisible = layout.inspectorPx > 0;
   const innerVars = {
     "--studio-inner": [layout.binPx ? `${layout.binPx}px` : null, "minmax(0,1fr)", inspectorVisible ? `${layout.inspectorPx}px` : null]
@@ -118,43 +145,30 @@ export function StudioWorkArea() {
   } as CSSProperties;
 
   return (
-    <StudioPendingProvider>
-      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
-        <StudioTopBar />
-        {location.view === "settings" ? (
-          <StudioProjectSettings key={location.project} />
-        ) : location.view === "source" ? (
-          <main data-testid="studio-stage" data-stage-content="source" className="surface-island @container/source min-h-0 flex-1 overflow-y-auto">
-            <Suspense fallback={<div aria-busy className="m-6 h-24 rounded-xl bg-muted" />}><StudioProjectSource /></Suspense>
-          </main>
-        ) : (
-          <StageScope>
-            <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
-              {layout.binPx > 0 && mount.bin ? (
-                <aside
-                  aria-label={t("studio_bin")}
-                  data-testid="studio-bin"
-                  data-state={layout.bin}
-                  className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
-                >
-                  {mount.bin()}
-                </aside>
-              ) : null}
-              {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
-              {location.view === "assets" ? <AssetStage /> : (
-                <>
-                  <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
-                    {location.episode !== null && mount.stage()}
-                  </main>
-                  {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
-                </>
-              )}
-            </div>
-            {location.view === "workbench" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
-          </StageScope>
+    <>
+      <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
+        {layout.binPx > 0 && bin ? (
+          <aside
+            aria-label={t("studio_bin")}
+            data-testid="studio-bin"
+            data-state={layout.bin}
+            className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
+          >
+            {bin}
+          </aside>
+        ) : null}
+        {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
+        {location.view === "assets" ? <AssetStage /> : (
+          <>
+            <main data-testid="studio-stage" data-stage-content={location.view === "source" ? "source" : location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+              {stage}
+            </main>
+            {inspectorVisible ? <Inspector title={title}>{inspector}</Inspector> : null}
+          </>
         )}
       </div>
-    </StudioPendingProvider>
+      {location.view !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={title}>{inspector}</InspectorOverlay> : null}
+    </>
   );
 }
 

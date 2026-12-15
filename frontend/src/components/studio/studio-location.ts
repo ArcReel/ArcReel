@@ -224,3 +224,16 @@ export function resolveStudioFocus(
       return { ...current, session: target.session_id, approvalId: target.kind === "approval" ? target.approval_id : null };
   }
 }
+
+/** 仅切换 Agent 会话或审批时保留当前页面的草稿。 */
+export function isSessionChange(location: StudioLocation, to: string) {
+  const here = new URL(buildStudioPath(location), window.location.origin);
+  const target = new URL(to, here);
+  if (target.origin !== here.origin || target.pathname !== here.pathname) return false;
+  for (const url of [here, target]) {
+    url.searchParams.delete("session");
+    url.searchParams.delete("approval");
+    url.searchParams.sort();
+  }
+  return target.search === here.search;
+}

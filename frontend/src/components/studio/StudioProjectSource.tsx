@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookCheck, BookOpen, ChevronRight, FileText, Plus, Scissors, Sparkles, Upload } from "lucide-react";
+import { BookCheck, BookOpen, FileText, Scissors, Sparkles, Upload } from "lucide-react";
 import { enqueueEpisodePlanning, EPISODE_PLANNING_SLOTS } from "@/actions/generation";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { episodesApi } from "@/api/episodes";
@@ -8,7 +8,7 @@ import { projectsApi } from "@/api/projects";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type { EpisodeMeta } from "@/types";
+import type { EpisodeMeta, ProjectData } from "@/types";
 import type { SourceKind, WholeSource } from "@/types/projects/episodes-view";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
@@ -21,18 +21,16 @@ import { SourcePaperReader } from "./script/SourcePaperReader";
 import { SourceKindSelect } from "./script/SourceKindSelect";
 import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
-import { EpisodeActions, NewEpisode } from "./EpisodeActions";
-import { switchEpisode } from "./studio-location";
+import { NewEpisode } from "./EpisodeActions";
+import { isSessionChange, switchEpisode } from "./studio-location";
 import { STORY_FIELDS, storySetting } from "../pages/project-settings/project-settings-form";
 
 const SourceImportDialog = lazy(() => import("./script/SourceImportDialog"));
 
-function WholeBook() {
+const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { metadata: ProjectData }) {
   const { t } = useTranslation("dashboard");
-  const {
-    location: { project },
-  } = useStudio();
-  const metadata = useStudioProject();
+  const { location } = useStudio();
+  const { project } = location;
   const planning = useActiveEpisodePlan(project);
   const activePlans = useActiveResourceIds("text_episode_plan", project);
   const planningBusy = EPISODE_PLANNING_SLOTS.some((slot) => activePlans.has(slot));
@@ -46,12 +44,14 @@ function WholeBook() {
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const [searchTarget, setSearchTarget] = useState<HTMLDivElement | null>(null);
-  const [appending, setAppending] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [dragging, setDragging] = useState(false);
   const length = useMemo(() => book && end ? episodeSourceCharCount(book.text.slice(0, end)) : 0, [book, end]);
-  const files = metadata?.whole_source_files?.length ?? 0;
-  const importing = !files || appending || !!draft;
-  const position = metadata?.split_position;
+  const remaining = useMemo(() => book ? episodeSourceCharCount(book.text) : 0, [book]);
+  const next = metadata.episodes.length + 1;
+  const files = metadata.whole_source_files?.length ?? 0;
+  const importing = !files || showImport || !!draft;
+  const position = metadata.split_position;
   const [confirm, setConfirm] = useState(false);
   const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
   const storyPrice = willGenerateStory(metadata) ? modelPrice : "";
@@ -110,7 +110,7 @@ function WholeBook() {
         return { message: t("source_saved") };
       }
       const { taskIds, deduped } = await enqueueEpisodePlanning(project, null);
-      if (!taskIds.length) throw new Error(t("reference_batch_enqueue_none_queued_title"));
+      if (!taskIds.length) throw new Error(t("source_assist_failed"));
       return { message: deduped ? "" : t("source_queued") };
     });
   }
@@ -124,12 +124,13 @@ function WholeBook() {
       });
       if (!result.success) throw new Error(t("errors:upload_failed"));
       setDraft("");
-      setAppending(false);
+      setShowImport(false);
       return { message: t("source_saved"), warning: result.overview_error };
     });
   }
 
   useLeaveGuard({
+    allowNavigation: to => isSessionChange(location, to),
     dirty: !!draft,
     saving: busy,
     save: () => upload(),
@@ -139,7 +140,7 @@ function WholeBook() {
 
   function receive(input?: File) {
     if (!input || busy || stale) return;
-    if (draft) setMessage(t("shot_detail_save_first"));
+    if (draft) setMessage(t("source_paste_pending"));
     else if (!SOURCE_FILE_EXTENSIONS.some(ext => input.name.toLowerCase().endsWith(ext))) {
       setMessage(t("studio_new_source_unsupported", { formats: SOURCE_FILE_FORMATS_LABEL }));
     } else {
@@ -147,11 +148,11 @@ function WholeBook() {
     }
   }
 
-  const filename = (book?.source_file ?? metadata?.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
-  const appendLabel = t(files ? "source_append" : "source_import");
+  const filename = (book?.source_file ?? metadata.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
+  const importLabel = t("source_import");
   return (
     <fieldset disabled={busy || stale}
-      className="@container/desk flex min-h-0 min-w-0 flex-col @[52rem]/source:flex-1"
+      className="@container/desk flex min-h-0 min-w-0 flex-1 flex-col"
       onDragOver={event => {
         event.preventDefault();
         if (event.dataTransfer.types.includes("Files")) setDragging(true);
@@ -165,29 +166,34 @@ function WholeBook() {
         receive(event.dataTransfer.files[0]);
       }}>
       {incoming && <Suspense><SourceImportDialog file={incoming} price={storyPrice}
-        title={appendLabel} confirm={() => void upload(incoming)} close={() => setIncoming(undefined)} /></Suspense>}
-      <header className="flex h-[48px] shrink-0 items-center gap-2 border-b px-5">
-        <BookOpen className="size-4 shrink-0 text-muted-foreground" />
-        <h2 className="min-w-0 truncate text-sm font-semibold" title={filename}>
-          {filename ?? t("source_whole")}
-        </h2>
-        {book && <span className="max-w-1/4 shrink-0 truncate text-xs text-muted-foreground tabular-nums @max-[26rem]/desk:sr-only">
-          {t("source_offset", { offset: book.offset })}
-        </span>}
+        title={importLabel} confirm={() => void upload(incoming)} close={() => setIncoming(undefined)} /></Suspense>}
+      <header className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1">
+        <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2">
+          <BookOpen className="size-4 shrink-0 text-muted-foreground" />
+          <h2 className="min-w-0 truncate text-sm font-semibold" title={filename}>
+            {filename ?? t("studio_source")}
+          </h2>
+          {book && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {t("source_remaining", { length: remaining })}
+          </span>}
+        </div>
         {book && <div ref={setSearchTarget} hidden={importing}
-          className="ml-auto w-32 max-w-[65%] shrink-0 focus-within:w-52 has-[output]:w-52 @min-[38rem]/desk:w-48" />}
-        {!!files && <Button variant="outline" size="sm" className={book && !importing ? "" : "ml-auto"}
-          aria-expanded={importing} title={importing ? undefined : appendLabel}
-          aria-label={importing ? t("common:cancel") : appendLabel}
-          onClick={() => { setDraft(""); setAppending(!importing); setConfirm(false); }}>
-          {importing ? t("common:cancel") : <><Plus /><span className="hidden @min-[33rem]/desk:inline">{t("source_append")}</span></>}
+          className="ml-auto w-32 max-w-full shrink-0 has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
+        {!!files && importing && <Button variant="ghost" size="sm"
+          onClick={() => {
+            setDraft("");
+            setShowImport(false);
+            if (book !== undefined) setMessage("");
+          }}>{t("common:cancel")}</Button>}
+        {!!files && book !== null && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel}
+          onClick={() => { setShowImport(true); setConfirm(false); }}>
+          <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
       </header>
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
         <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-7">
           <div className="m-auto w-full max-w-[36rem] space-y-4">
-            <SourceKindSelect value={kind} onChange={setKind} />
             <input hidden type="file" ref={file} accept={SOURCE_FILE_ACCEPT}
               onChange={event => { receive(event.target.files?.[0]); event.target.value = ""; }} />
             <button type="button" disabled={!!draft} aria-label={t("studio_new_source_pick")} data-dragging={dragging}
@@ -197,14 +203,18 @@ function WholeBook() {
               {t("studio_new_source_pick")}
               <span className="text-xs font-normal text-muted-foreground">{SOURCE_FILE_FORMATS_LABEL}</span>
             </button>
-            <Textarea aria-label={appendLabel} placeholder={t("source_drop")}
+            <SourceKindSelect value={kind} onChange={setKind} />
+            <Textarea aria-label={importLabel} placeholder={t("source_drop")}
               className="min-h-36 leading-relaxed placeholder:text-muted-foreground" value={draft} onChange={event => setDraft(event.target.value)} />
             <div className="flex flex-wrap items-center gap-3">
-              <div className="min-w-44 flex-1 space-y-1 text-xs leading-relaxed text-muted-foreground">
+              <div className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
                 {storyPrice && <p>{t("source_story")}{storyPrice}</p>}
-                <p>{t(files ? "source_independent" : "source_single")}</p>
+                {!!files && <p>{t("source_book_impact")}</p>}
               </div>
-              <Button disabled={!draft.trim()} onClick={() => void upload()}>{appendLabel}</Button>
+              <div className="ml-auto flex flex-wrap justify-end gap-2">
+                {!files && !metadata.episodes.length && <NewEpisode first />}
+                <Button disabled={!draft.trim()} onClick={() => void upload()}>{importLabel}</Button>
+              </div>
             </div>
           </div>
         </div>
@@ -212,27 +222,27 @@ function WholeBook() {
         <div className="m-auto flex flex-col items-center gap-4 py-12">
           <BookCheck className="size-7 text-primary" />
           <h3 className="text-base font-semibold">{t("source_done")}</h3>
-          <Button variant="outline" onClick={() => setAppending(true)}><Plus />{t("source_continue")}</Button>
+          <Button variant="outline" onClick={() => setShowImport(true)}><Upload />{importLabel}</Button>
         </div>
       ) : !book && !message && <div aria-busy className="mx-8 my-7 h-24 rounded-xl bg-muted" />}
       {book && <div hidden={importing} data-dragging={dragging}
-        className="max-h-[58vh] min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8 @[52rem]/source:max-h-none">
+        className="min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
         <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget}
           cutEnd={end} onSelect={(_, offset) => setEnd(offset)} />
       </div>}
       {book && !importing && (
-        <footer className="flex shrink-0 flex-wrap items-center gap-2.5 border-t bg-card/95 px-5 py-3">
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-3">
           {confirm && !planning ? <>
-            <p role="alert" className="min-w-44 flex-1 text-sm">{t("source_assist_scope")}{modelPrice}</p>
+            <p role="alert" className="min-w-0 flex-[1_1_14rem] text-sm">{t("source_assist_scope")}{modelPrice}</p>
             <Button variant="ghost" onClick={() => setConfirm(false)}>{t("common:cancel")}</Button>
             <Button disabled={planningBusy} onClick={() => { setConfirm(false); split("assisted"); }}>{t("common:confirm")}</Button>
           </> : <>
-            <p role="status" className="min-w-40 flex-1 text-xs leading-relaxed text-muted-foreground">
+            <p role="status" className="min-w-0 flex-[1_1_13rem] text-xs leading-relaxed text-muted-foreground">
               {end ? <span className="inline-flex items-center gap-1.5 font-medium text-primary tabular-nums">
                 <Scissors className="size-4" />{t("source_selected", { length })}
               </span> : t("source_tail")}
             </p>
-            <div className="ml-auto flex flex-wrap justify-end gap-2.5">
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
               {planning ? (
                 <Button variant="outline" onClick={() => void run(async () => { await episodesApi.stopEpisodePlanning(project); })}>
                   {t("source_stop")}
@@ -240,19 +250,20 @@ function WholeBook() {
               ) : <Button variant="outline" disabled={planningBusy} onClick={() => setConfirm(true)}>
                 <Sparkles />{t("source_assist")}
               </Button>}
-              <Button disabled={!end || planningBusy} onClick={() => split("manual")}>{t("source_cut")}</Button>
+              <Button disabled={!end || planningBusy} onClick={() => split("manual")}>{t("source_cut", { next })}</Button>
             </div>
           </>}
         </footer>
       )}
     </fieldset>
   );
-}
+});
 
-function StoryOverview() {
+function useStoryEditor(saved: ProjectData["overview"]) {
   const { t } = useTranslation("dashboard");
-  const { location: { project } } = useStudio();
-  const overview = storySetting(useStudioProject()?.overview);
+  const { location } = useStudio();
+  const { project } = location;
+  const overview = storySetting(saved);
   const [edit, setEdit] = useState<{ base: typeof overview; draft: typeof overview }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -272,15 +283,20 @@ function StoryOverview() {
       return false;
     } finally { setBusy(false); }
   }
-  useLeaveGuard({ dirty: !!changed.length, saving: busy, save, discard });
-  return <section className="space-y-3 border-t pt-5 text-sm">
+  useLeaveGuard({ dirty: !!changed.length, saving: busy, save, discard, allowNavigation: to => isSessionChange(location, to) });
+  return { overview, edit, setEdit, busy, error, changed, discard, save };
+}
+
+function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save }: ReturnType<typeof useStoryEditor>) {
+  const { t } = useTranslation("dashboard");
+  return <section className="space-y-3">
     <header className="flex items-center justify-between">
       <h2 className="font-semibold">{t("project_settings_story_title")}</h2>
       {!edit && <Button variant="ghost" size="xs" onClick={() => setEdit({ base: overview, draft: overview })}>
         {t("common:edit")}
       </Button>}
     </header>
-    {edit ? <fieldset disabled={busy} className="space-y-3">
+    {edit ? <fieldset disabled={busy} className="min-w-0 space-y-3">
       {STORY_FIELDS.map(field => <label key={field} className="grid gap-1.5">
         <span className="text-xs text-muted-foreground">{t(field)}</span>
         <Textarea className={field === "synopsis" ? "min-h-24" : "min-h-9"} rows={field === "synopsis" ? 4 : 1}
@@ -337,71 +353,62 @@ function Progress({ label, progress }: { label: string; progress: EpisodeMeta["s
 function EpisodeLedger({ episodes }: { episodes: EpisodeMeta[] }) {
   const { t } = useTranslation("dashboard");
   const { go, location } = useStudio();
-  if (!episodes.length) return <p className="rounded-xl border border-dashed p-4 text-sm leading-relaxed text-muted-foreground">
-    {t("source_empty_episodes")}
-  </p>;
-  return <ol className="space-y-2.5">
-    {episodes.map((ep, index) => (
-      <li key={ep.episode} className="group relative rounded-xl border border-border/70 bg-card transition-[border-color,box-shadow,background-color] duration-150 motion-reduce:transition-none hover:border-primary/40 hover:shadow-xs focus-within:border-primary/40">
-        <button className="block w-full cursor-pointer rounded-xl px-3.5 py-3 text-left focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => go(switchEpisode(location, ep.episode))}>
-          <span className="flex items-center gap-2.5">
-            <span aria-hidden className="rounded-md bg-muted px-1.5 py-1 font-mono text-xs font-medium tabular-nums">
-              {String(ep.episode).padStart(2, "0")}
-            </span>
-            {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: ep.episode })}</span>}
-            <span className="min-w-0 flex-1 truncate pr-7 text-sm font-semibold">
-              {ep.title || t("studio_episode_number", { episode: ep.episode })}
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-          </span>
-          <span className="mt-3 flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
-            <span className="flex max-w-1/3 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 rounded-full ${!ep.status || ep.status === "draft" ? "bg-muted-foreground" : "bg-primary"}`} />
-                {t(`episode_status_label_${ep.status ?? "draft"}`)}
+  const shots = episodes.reduce((sum, ep) => sum + (ep.item_count ?? 0), 0);
+  return <section className="space-y-2 border-t pt-4">
+    <header className="flex flex-wrap items-center justify-between gap-1">
+      <h2 className="font-semibold">{t("source_progress")}</h2>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {t("lobby_card_episode_count", { count: episodes.length })} · {t("source_shots", { count: shots })}
+      </span>
+    </header>
+    {!episodes.length && <p className="text-sm leading-relaxed text-muted-foreground">{t("source_empty_episodes")}</p>}
+    <ol>
+      {episodes.map(ep => (
+        <li key={ep.episode}>
+          <button className="block w-full cursor-pointer rounded-lg px-2 py-2.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => go(switchEpisode(location, ep.episode))}>
+            <span className="flex items-center gap-2">
+              <span aria-hidden className="font-mono text-xs text-muted-foreground">
+                {String(ep.episode).padStart(2, "0")}
               </span>
-              <span>{t("source_shots", { count: ep.item_count ?? 0 })}</span>
+              {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: ep.episode })}</span>}
+              <span className="min-w-0 flex-1 truncate font-medium" title={ep.title}>
+                {ep.title || t("studio_episode_number", { episode: ep.episode })}
+              </span>
+              <span className="text-xs text-muted-foreground">{t(`episode_status_label_${ep.status ?? "draft"}`)}</span>
             </span>
-            <Progress label={t("storyboard")} progress={ep.storyboards} />
-            <Progress label={t("video")} progress={ep.videos} />
-          </span>
-        </button>
-        <div className="absolute top-3 right-9 flex">
-          <EpisodeActions episodes={episodes} index={index} />
-        </div>
-      </li>
-    ))}
-  </ol>;
+            <span className="mt-2 flex gap-3 text-xs text-muted-foreground tabular-nums">
+              <Progress label={t("storyboard")} progress={ep.storyboards} />
+              <Progress label={t("video")} progress={ep.videos} />
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  </section>;
 }
 
-export default function StudioProjectSource() {
+function ProjectSourceInspector({ project, story }: { project: ProjectData; story: ReturnType<typeof useStoryEditor> }) {
   const { t } = useTranslation("dashboard");
-  const project = useStudioProject();
-  if (!project || project.content_mode === "ad") return null;
   const { episodes, whole_source_files: files = [] } = project;
-  return <div className="flex min-h-full min-w-0 flex-col @[52rem]/source:h-full @[52rem]/source:min-h-0 @[52rem]/source:flex-row">
-    <WholeBook />
-    <aside className="flex min-h-0 shrink-0 flex-col border-t bg-muted/20 @[52rem]/source:w-[23rem] @[52rem]/source:border-t-0 @[52rem]/source:border-l @[70rem]/source:w-[25rem]">
-      <header className="flex h-[48px] shrink-0 items-center justify-between border-b px-4">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          {t("studio_episodes")}
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">{episodes.length}</span>
-        </h2>
-        <NewEpisode />
-      </header>
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-        <EpisodeLedger episodes={episodes} />
-        <StoryOverview />
-        {!!files.length && <section className="space-y-3 border-t pt-5">
-          <h2 className="text-sm font-semibold">{t("source_files")}</h2>
-          <ul className="space-y-2 text-sm text-muted-foreground">
-            {files.map(({ source_file }) => <li key={source_file} className="flex items-center gap-2 wrap-anywhere">
-              <FileText className="size-4 shrink-0" />{source_file.split("/").pop()}
-            </li>)}
-          </ul>
-        </section>}
-      </div>
-    </aside>
+  return <div className="space-y-5 text-sm">
+    <StoryOverview {...story} />
+    <EpisodeLedger episodes={episodes} />
+    {!!files.length && <section className="space-y-3 border-t pt-4">
+      <h2 className="font-semibold">{t("source_files")}</h2>
+      <ul className="space-y-2 text-muted-foreground">
+        {files.map(({ source_file }) => <li key={source_file} className="flex items-center gap-2 wrap-anywhere">
+          <FileText className="size-4 shrink-0" />{source_file.split("/").pop()}
+        </li>)}
+      </ul>
+    </section>}
   </div>;
+}
+
+// 概览可能在侧栏和抽屉间切换甚至暂时卸载，故事草稿和离开保护跟随整个页面。
+export default function ProjectSourceWorkspace({ children }: { children: (stage: ReactNode, inspector: ReactNode) => ReactNode }) {
+  const project = useStudioProject();
+  const story = useStoryEditor(project?.overview);
+  if (!project || project.content_mode === "ad") return null;
+  return children(<StudioProjectSource metadata={project} />, <ProjectSourceInspector project={project} story={story} />);
 }

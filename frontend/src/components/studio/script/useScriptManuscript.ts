@@ -14,7 +14,7 @@ import { episodeDisplayName } from "@/utils/episode-display";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
-import { buildStudioPath } from "../studio-location";
+import { buildStudioPath, isSessionChange } from "../studio-location";
 import { blank, changedFields, identity, rows, shapes, splitDuration, splitShot, type Kind, type Shot } from "./content";
 
 import type { EpisodeScriptRead } from "../shots/episode-shots";
@@ -186,17 +186,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     }
     return commit(base, { op: "update", id, fields });
   }
-  function allowNavigation(to: string) {
-    const here = new URL(buildStudioPath(location), window.location.origin);
-    const target = new URL(to, here);
-    if (target.origin !== here.origin || target.pathname !== here.pathname) return false;
-    for (const url of [here, target]) {
-      url.searchParams.delete("session");
-      url.searchParams.delete("approval");
-      url.searchParams.sort();
-    }
-    return target.search === here.search;
-  }
+  const allowNavigation = (to: string) => isSessionChange(location, to);
   useLeaveGuard({ dirty: !!draft, saving: busy, save, discard, allowNavigation });
 
   const latest = review && draft ? rows(review.script, draft.kind) : [];

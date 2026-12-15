@@ -31,6 +31,7 @@ function stageColumns(
   location: StudioLocation,
   aspectRatio: ProjectData["aspect_ratio"],
 ): Pick<StudioLayoutInput, "stage" | "inspectorKind" | "wideStage"> {
+  if (location.view === "source") return { stage: "source", inspectorKind: "outline", wideStage: false };
   const stage = location.view === "workbench" ? location.stage : location.view;
   const visible = stage === "assets" ? location.selection?.kind === "asset" : stage !== "settings" && location.episode !== null;
   return {
