@@ -185,13 +185,13 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   return <>
     <div data-preview-shot={shot?.id} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/65 p-3 dark:bg-[#0D0F13] [container-type:size]">
       {!shot ? <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p> : imageUrl || clipUrl ? (
-        <div key={preview} className={`shot-preview grid size-full gap-[12px] ${compare ? panes : "grid-cols-1"}`}>
-          {imageUrl && <StageFrame portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
+        <div className={`shot-preview grid size-full gap-[12px] ${compare ? panes : "grid-cols-1"}`}>
+          {imageUrl && <StageFrame key="image" portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
             <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
               <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
             </button>
           </StageFrame>}
-          {clipUrl && <StageFrame portrait={portrait} tag={compare ? t("shots_preview_video") : undefined}>
+          {clipUrl && <StageFrame key="video" portrait={portrait} tag={compare ? t("shots_preview_video") : undefined}>
             <ShotClip src={clipUrl} videoRef={videoRef} covered={view.grid || view.viewing} onExpand={openVideo} />
           </StageFrame>}
         </div>
