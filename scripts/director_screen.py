@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from scripts.director_closeup import closeup
-from scripts.director_evaluation import FIXTURE, blind, score
+from scripts.director_evaluation import FIXTURE, blind, score_pairs
 from scripts.director_head import head_guide
 
 PREFIX = "ArcReel-Director-P0-"
@@ -17,12 +17,12 @@ _SPEC = json.loads(FIXTURE.read_text(encoding="utf-8"))
 _CASES = {case["id"]: case for case in _SPEC["cases"]}
 
 
-def samples() -> list[dict]:
+def samples(*, seeds: tuple[int, ...] = tuple(_SPEC["seeds"]), arms: str = "ABC") -> list[dict]:
     return [
         {"id": f"{name}-{seed}-{arm}", "case": name, "expected": case["expected"], "seed": seed, "arm": arm}
         for name, case in _CASES.items()
-        for seed in _SPEC["seeds"]
-        for arm in "ABC"
+        for seed in seeds
+        for arm in arms
     ]
 
 
@@ -86,23 +86,21 @@ def evaluate(ratings: list[dict], key: dict[str, str]) -> dict:
         raise ValueError("盲评必须覆盖全部 27 个唯一编号")
     results = {}
     for arm in ("B", "C"):
-        # The original two-arm scorer uses B for the candidate.
-        subset = {k: v if v.endswith("-A") else v[:-1] + "B" for k, v in key.items() if v[-1] in ("A", arm)}
-        result = score([r for r in ratings if r["code"] in subset], subset)
-        results[arm] = {
-            "decision": result["decision"],
-            **{field: {"A": result[field]["A"], arm: result[field]["B"]} for field in ("passed", "totals", "identity")},
-        }
+        subset = {k: v for k, v in key.items() if v[-1] in ("A", arm)}
+        results[arm] = score_pairs(
+            [r for r in ratings if r["code"] in subset], subset, samples(arms="A" + arm), candidate=arm
+        )
     return results
 
 
-def _write(path: Path, value: object) -> None:
+def write_json(path: Path, value: object) -> None:
     with path.open("x", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=2)
 
 
-def anonymize(root: Path) -> None:
-    rows = samples()
+def anonymize(root: Path, *, rows: list[dict] | None = None) -> None:
+    if rows is None:
+        rows = samples()
     if json.loads((root / "samples.json").read_text(encoding="utf-8")) != rows:
         raise ValueError("试验清单与当前镜头或种子不一致")
     if (root / "private-key.json").exists():
@@ -116,11 +114,11 @@ def anonymize(root: Path) -> None:
                 raise ValueError(f"{path.name} 须为 1024×576")
             image.verify()
     forms, private = blind(rows, root)
-    _write(root / "private-key.json", private)
-    _write(root / "review/ratings.json", forms)
+    write_json(root / "private-key.json", private)
+    write_json(root / "review/ratings.json", forms)
 
 
-def prepare(source: Path, root: Path) -> None:
+def prepare_assets(source: Path, root: Path) -> None:
     root.mkdir(parents=True, exist_ok=False)
     for name in ("lin", "gu", "su", "studio", "dialogue", "shoulder", "depth-grounded"):
         shutil.copyfile(source / f"{name}.png", root / f"{name}.png")
@@ -140,10 +138,14 @@ def prepare(source: Path, root: Path) -> None:
                     raise ValueError("Unexpected cast portrait dimensions")
                 sheet.paste(actor, (i * 640, 0))
         sheet.save(root / f"cast-{n}.png")
+
+
+def prepare(source: Path, root: Path) -> None:
+    prepare_assets(source, root)
     for row in samples():
         graphs = dedicated(row) if row["arm"] == "C" else [comparison(row)]
-        _write(root / f"{row['id']}-api.json", graphs)
-    _write(root / "samples.json", samples())
+        write_json(root / f"{row['id']}-api.json", graphs)
+    write_json(root / "samples.json", samples())
 
 
 if __name__ == "__main__":

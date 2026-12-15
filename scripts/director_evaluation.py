@@ -126,11 +126,28 @@ def blind(rows, directory):
 
 
 def score(ratings, key):
-    requests = {r["id"]: r for r in build_requests()}
+    return score_pairs(ratings, key, build_requests(), candidate="B")
+
+
+def score_pairs(ratings, key, rows, *, candidate):
+    """Use the same gate for each frozen three-shot, three-seed contrast."""
+    requests = {r["id"]: r for r in rows}
+    cases = {r["case"] for r in rows}
+    seeds = {r["seed"] for r in rows}
+    if (
+        len(requests) != 18
+        or len(rows) != 18
+        or len(cases) != 3
+        or len(seeds) != 3
+        or candidate == "A"
+        or {(r["case"], r["seed"], r["arm"]) for r in rows}
+        != {(case, seed, arm) for case in cases for seed in seeds for arm in ("A", candidate)}
+    ):
+        raise ValueError("需要 18 张配对样本")
     if Counter(key.values()) != Counter(requests.keys()) or Counter(r["code"] for r in ratings) != Counter(key.keys()):
         raise ValueError("盲评编号须与全量 18 张一一对应")
-    passed = {"A": Counter(), "B": Counter()}
-    identities = Counter(A=0, B=0)
+    passed = {"A": Counter(), candidate: Counter()}
+    identities = Counter({"A": 0, candidate: 0})
     for rating in ratings:
         if any(type(rating.get(field)) is not bool for field in CRITERIA):
             raise ValueError(f"{rating['code']} 缺少布尔评分")
@@ -140,13 +157,13 @@ def score(ratings, key):
             raise ValueError(f"{rating['code']} 需填写失败原因")
         identities[row["arm"]] += rating["identity"]
         passed[row["arm"]][row["case"]] += ok
-    a, b = passed["A"].total(), passed["B"].total()
+    a, b = passed["A"].total(), passed[candidate].total()
     decision = "hold"
     if a >= 8:
         decision = "harder_cases"
-    elif b >= 7 and min(passed["B"].values()) >= 2 and b - a >= 2 and identities["B"] >= identities["A"]:
+    elif b >= 7 and min(passed[candidate].values()) >= 2 and b - a >= 2 and identities[candidate] >= identities["A"]:
         decision = "continue"
-    return {"decision": decision, "passed": passed, "totals": {"A": a, "B": b}, "identity": identities}
+    return {"decision": decision, "passed": passed, "totals": {"A": a, candidate: b}, "identity": identities}
 
 
 def _write(path, data):
