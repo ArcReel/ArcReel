@@ -11,6 +11,33 @@ const spec = JSON.parse(await readFile("tests/fixtures/director/cases.json", "ut
 const out = process.argv[2];
 assert(out, "Specify a fresh output directory");
 const channel = process.env.CHROME_CHANNEL || "chrome";
+
+// Build matched ComfyUI prompts offline. Only the distant branch changes between
+// native and zoom; mirroring changes the two controls and all three directions.
+async function exportGroundedPair(name, crop) {
+  const graph = JSON.parse(await readFile("tests/fixtures/director/qwen-edit-grounded-api.json", "utf8"));
+  if (name.endsWith("-reverse")) {
+    for (const id of [9, 19]) graph[id].inputs.image = graph[id].inputs.image.replace("depth-grounded", name);
+    for (const id of [35, 55, 75]) {
+      const input = graph[id].inputs;
+      input.prompt = input.prompt.replace(/[左右]/g, (side) => (side === "左" ? "右" : "左"));
+    }
+  }
+  const { x, y, width, height } = crop;
+  for (const id of [90, 93, 96, 100]) Object.assign(graph[id].inputs, crop);
+  for (const id of [91, 94, 97]) Object.assign(graph[id].inputs, { width: 3 * width, height: 3 * height });
+  Object.assign(graph[99].inputs, { width, height });
+  Object.assign(graph[84].inputs, { x, y });
+  const save = (mode) =>
+    writeFile(resolve(out, `${name}-${mode}-api.json`), JSON.stringify(graph, null, 2), { flag: "wx" });
+  await save("zoom");
+  Object.assign(graph[74].inputs, { samples: ["18", 0], mask: ["73", 0] });
+  graph[77].inputs.image = ["72", 0];
+  Object.assign(graph[84].inputs, { source: ["79", 0], mask: ["83", 0], x: 0, y: 0 });
+  for (let id = 90; id <= 100; id++) delete graph[id];
+  await save("native");
+}
+
 async function openProbe(browser) {
   const page = await browser.newPage();
   await page.route("**/*", (route) => {
@@ -73,6 +100,12 @@ try {
         const depth = await read(shots[name + "-z"]);
         const counts = [0, 0, 0];
         const sums = [0, 0, 0];
+        const bounds = channels.map(() => ({
+          left: canvas.width,
+          right: -1,
+          top: canvas.height,
+          bottom: -1,
+        }));
         for (let i = 0; i < labels.length; i += 4) {
           const total = labels[i] + labels[i + 1] + labels[i + 2];
           if (!total && depth[i] === 0) continue;
@@ -80,10 +113,20 @@ try {
           const channel = labels[i] === 255 ? 0 : labels[i + 1] === 255 ? 1 : labels[i + 2] === 255 ? 2 : -1;
           if (channel < 0) throw new Error(`Mixed masks in ${key}`);
           counts[channel]++;
-          sums[channel] += (i / 4) % canvas.width;
+          const x = (i / 4) % canvas.width;
+          const y = Math.floor(i / 4 / canvas.width);
+          sums[channel] += x;
+          const box = bounds[channel];
+          box.left = Math.min(box.left, x);
+          box.right = Math.max(box.right, x);
+          box.top = Math.min(box.top, y);
+          box.bottom = y;
         }
         result[name] = Object.fromEntries(
-          channels.map((id, i) => [id, { count: counts[i], x: sums[i] / (counts[i] || 1) }]),
+          channels.map((id, i) => [
+            id,
+            { count: counts[i], x: sums[i] / (counts[i] || 1), ...(counts[i] ? bounds[i] : {}) },
+          ]),
         );
         if (name.startsWith("overlap-")) {
           const near = name.split("-")[1];
@@ -141,9 +184,39 @@ try {
     if (c.id === "shoulder") assert.ok(front.lin.count > front.gu.count);
   }
   assert.ok(pixels.portrait.lin.x < pixels.portrait.gu.x);
+  assert.ok(masks.depth.su.bottom < 432, "the original off-floor control must remain available");
+  for (const name of ["depth-grounded", "depth-grounded-reverse"]) {
+    assert.ok(masks[name], `missing calibrated shot: ${name}`);
+    const { lin, gu, su } = masks[name];
+    assert.ok(
+      su.bottom >= 432 + 12 && lin.bottom < 576 - 16,
+      "feet must be on the floor and inside the frame",
+    );
+    assert.ok(lin.bottom > gu.bottom && gu.bottom > su.bottom && lin.count > gu.count && gu.count > su.count);
+    const calibration = result.grounding[name];
+    // Centre the 3x sampling window on the visible blue mask, on an 8 px grid.
+    const width = 192;
+    const height = 320;
+    const x = 8 * Math.round((su.left + su.right + 1 - width) / 16);
+    const y = 8 * Math.round((su.top + su.bottom + 1 - height) / 16);
+    assert.ok(x >= 0 && y >= 0 && x + width <= 1024 && y + height <= 576);
+    assert.ok(su.left - x >= 24 && x + width - su.right > 24);
+    assert.ok(su.top - y >= 24 && y + height - su.bottom > 24);
+    for (const other of [lin, gu]) assert.ok(other.right < x || other.left >= x + width);
+    calibration.crop = { x, y, width, height };
+    assert.ok(Math.abs(calibration.horizonY - 196) < 0.01);
+    assert.ok(Math.abs(calibration.feet.su.y - 454) < 0.01);
+    for (const id of channels)
+      assert.ok(Math.abs(masks[name][id].bottom - calibration.feet[id].y) < 10, `misplaced ${id} in ${name}`);
+  }
+  const forward = result.grounding["depth-grounded"].crop;
+  const reverse = result.grounding["depth-grounded-reverse"].crop;
+  assert.deepEqual(reverse, { ...forward, x: 1024 - forward.x - forward.width });
   for (const name of ["overlap-lin", "overlap-gu"]) assert.ok(masks[name] && masks[`${name}-reverse`]);
   delete shots.restored;
   await mkdir(out, { recursive: true });
+  await exportGroundedPair("depth-grounded", forward);
+  await exportGroundedPair("depth-grounded-reverse", reverse);
   for (const [name, url] of Object.entries(shots)) {
     const png = Buffer.from(url.split(",")[1], "base64");
     const size = [png.readUInt32BE(16), png.readUInt32BE(20)];
@@ -159,6 +232,7 @@ try {
     ...stats,
     pixels,
     masks,
+    grounding: result.grounding,
   };
   await writeFile(resolve(out, "browser.json"), JSON.stringify(evidence, null, 2), { flag: "wx" });
   console.log(evidence);

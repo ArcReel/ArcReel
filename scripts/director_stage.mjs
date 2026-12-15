@@ -142,6 +142,34 @@ function camera({ position, target, fov }, aspect) {
   return cam;
 }
 
+// The illustrated studio has a floor starting at y=432. Its horizon is an explicit
+// composition choice, not an estimate from the wall/floor boundary.
+function groundedCamera(shot, { fov, horizonY, farFootY, height }) {
+  const eye = shot.camera.position[1];
+  const farZ = Math.min(...Object.values(shot.actors).map(([, z]) => z));
+  const focal = height / (2 * Math.tan(T.MathUtils.degToRad(fov / 2)));
+  const pitch = (height / 2 - horizonY) / focal;
+  // Invert the perspective projection of the farthest actor's ground point.
+  const distance = (eye * (focal - pitch * (farFootY - height / 2))) / (farFootY - horizonY);
+  const z = farZ + distance;
+  return { position: [0, eye, z], target: [0, eye - pitch * z, 0], fov };
+}
+
+function projectedGround(cam, actors, width, height) {
+  const screen = (v) => ({ x: ((1 + v.x) * width) / 2, y: ((1 - v.y) * height) / 2 });
+  const horizon = new T.Vector4(0, 0, -1, 0)
+    .applyMatrix4(cam.matrixWorldInverse)
+    .applyMatrix4(cam.projectionMatrix);
+  return {
+    horizonY: screen(horizon.divideScalar(horizon.w)).y,
+    feet: Object.fromEntries(
+      Object.entries(actors)
+        .filter(([, body]) => body.visible)
+        .map(([id, body]) => [id, screen(body.position.clone().project(cam))]),
+    ),
+  };
+}
+
 function measure(canvas, depth) {
   const context = canvas.getContext("2d");
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -331,6 +359,7 @@ export async function render(canvas, spec) {
       for (const [part, material] of originals) part.material = material;
     }
   }
+  const grounding = {};
   function capture(c, name, sign = 1, portrait = false) {
     place(c, sign);
     const [w, h] = portrait ? [576, 1024] : [1024, 576];
@@ -344,6 +373,7 @@ export async function render(canvas, spec) {
     renderer.render(scene, cam);
     shots[name] = canvas.toDataURL("image/png");
     stats.captureMs.push(performance.now() - start);
+    if (c.id === "depth") grounding[name] = projectedGround(cam, actors, w, h);
     snapshot.width = w;
     snapshot.height = h;
     ctx.drawImage(canvas, 0, 0);
@@ -378,6 +408,13 @@ export async function render(canvas, spec) {
     capture(c, c.id + "-reverse", -1);
     collage.drawImage(snapshot, 12 + i * 380, 461, 368, 207);
   }
+  const depthShot = spec.cases.find((c) => c.id === "depth");
+  const calibrated = {
+    ...depthShot,
+    camera: groundedCamera(depthShot, { fov: 22, horizonY: 196, farFootY: 454, height: 576 }),
+  };
+  capture(calibrated, "depth-grounded");
+  capture(calibrated, "depth-grounded-reverse", -1);
   capture(spec.cases[0], "portrait", 1, true);
   capture(spec.cases[0], "restored");
   shots.overview = sheet.toDataURL();
@@ -388,5 +425,5 @@ export async function render(canvas, spec) {
     obj.material?.dispose();
   });
   renderer.dispose();
-  return { status: "ok", shots, stats, pixels };
+  return { status: "ok", shots, stats, pixels, grounding };
 }
