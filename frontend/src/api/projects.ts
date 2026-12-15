@@ -146,6 +146,10 @@ export const projectsApi = {
     return apiTransport.request("/projects", { signal: options.signal });
   },
 
+  async duplicateProject(name: string): Promise<{ name: string; diagnostics: ImportProjectResponse["diagnostics"] }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(name)}/duplicate`, { method: "POST" });
+  },
+
   async createProject(
     payload: CreateProjectPayload,
   ): Promise<{ success: boolean; name: string; project: ProjectData }> {

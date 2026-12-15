@@ -13,6 +13,7 @@ function total(pattern) {
   return assets.reduce((sum, { bytes }) => sum + bytes, 0);
 }
 const gzip = {
+  StudioLobby: total(/^StudioLobby-.*\.js$/),
   StudioWorkbench: total(/^StudioWorkbench-.*\.js$/),
   AssetLibraryPage: total(/^AssetLibraryPage-.*\.js$/),
   js: total(/\.js$/),
@@ -23,4 +24,4 @@ const gzip = {
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));
-if (gzip.StudioWorkbench > 195_000 || gzip.AssetLibraryPage > 18_000 || gzip.css > 43_000) process.exitCode = 1;
+if (gzip.StudioLobby > 25_000 || gzip.StudioWorkbench > 190_000 || gzip.AssetLibraryPage > 18_000 || gzip.css > 43_000) process.exitCode = 1;

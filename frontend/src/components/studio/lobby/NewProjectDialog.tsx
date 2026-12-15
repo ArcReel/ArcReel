@@ -5,8 +5,8 @@ import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from
 import { cn } from "cn";
 import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
-import { invalidateProjectList } from "@/components/pages/lobby/list-refresh";
-import { WizardStepBasics, type WizardBasicsValue } from "@/components/pages/create-project/WizardStepBasics";
+import { invalidateProjectList } from "./model/list-refresh";
+import { CreationBasics, type CreationBasicsValue } from "./CreationBasics";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -34,7 +34,12 @@ const STARTS: readonly { start: ProjectStart; Icon: typeof BookOpen }[] = [
   { start: "backup", Icon: Archive },
 ];
 
-const SOURCE_KIND: Partial<Record<ProjectStart, SourceKind>> = { novel: "novel", screenplay: "screenplay" };
+interface SourceDraft {
+  text: string;
+  file: File | null;
+}
+
+const EMPTY_SOURCE: SourceDraft = { text: "", file: null };
 
 /** 项目建好后后续步骤（导入原文、建第 1 集）失败：保留输入，重试时沿用已建项目，不再建第二个。 */
 interface Created {
@@ -88,14 +93,20 @@ export function NewProjectDialog({
   const agentKnown = useConfigStatusStore((s) => s.initialized);
 
   const [start, setStart] = useState<ProjectStart>("novel");
-  const [basics, setBasics] = useState<WizardBasicsValue>({
+  const [basics, setBasics] = useState<CreationBasicsValue>({
     title: "",
     contentMode: null,
     aspectRatio: "9:16",
     generationRoute: null,
   });
-  const [sourceText, setSourceText] = useState("");
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sources, setSources] = useState<Record<SourceKind, SourceDraft>>({
+    novel: EMPTY_SOURCE, screenplay: EMPTY_SOURCE,
+  });
+  const sourceKind = start === "novel" || start === "screenplay" ? start : null;
+  const { text: sourceText, file: sourceFile } = sourceKind ? sources[sourceKind] : EMPTY_SOURCE;
+  function updateSource(change: Partial<SourceDraft>) {
+    if (sourceKind) setSources(prev => ({ ...prev, [sourceKind]: { ...prev[sourceKind], ...change } }));
+  }
   const [idea, setIdea] = useState("");
   const [created, setCreated] = useState<Created | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,14 +116,14 @@ export function NewProjectDialog({
   const confirmLeave = useConfirmLeave();
   const requestClose = () => confirmLeave(onClose);
   useLeaveGuard({
-    dirty: Boolean(basics.title.trim() || basics.brief?.trim() || sourceText.trim() || sourceFile || idea.trim()),
+    dirty: Boolean(basics.title.trim() || basics.brief?.trim() || idea.trim() ||
+      Object.values(sources).some(source => source.text.trim() || source.file)),
     // 主动提交后仍可切页，在途请求由原有的完成通知接管。
     allowNavigation: () => busy,
     // 创建可能触发计费的原文导入，不能当成离开时的保存操作。
     save: null,
   });
 
-  const sourceKind = SOURCE_KIND[start];
   const isAd = basics.contentMode === "ad";
   const adBlocked = isAd && !!sourceKind;
   const ideaBlocked = start === "idea" && agentKnown && !agentReady;
@@ -135,7 +146,7 @@ export function NewProjectDialog({
       return;
     }
     setFailure(null);
-    setSourceFile(file);
+    updateSource({ file });
   }
 
   function onDrop(event: DragEvent) {
@@ -154,6 +165,7 @@ export function NewProjectDialog({
     if (!contentMode || !generationRoute) throw new Error(t("wizard_missing", { items: t("content_mode") }));
     const resp = await API.createProject({
       title: basics.title.trim(),
+      ...(start === "idea" && { from_idea: true }),
       content_mode: contentMode,
       aspect_ratio: basics.aspectRatio,
       generation_mode: generationRoute,
@@ -291,7 +303,7 @@ export function NewProjectDialog({
               size="icon-xs"
               disabled={busy}
               aria-label={t("studio_new_source_clear", { name: sourceFile.name })}
-              onClick={() => setSourceFile(null)}
+              onClick={() => updateSource({ file: null })}
             >
               <X aria-hidden />
             </Button>
@@ -301,7 +313,7 @@ export function NewProjectDialog({
             id={sourceId}
             value={sourceText}
             disabled={busy}
-            onChange={(event) => setSourceText(event.target.value)}
+            onChange={(event) => updateSource({ text: event.target.value })}
             onDragOver={(event) => event.preventDefault()}
             onDrop={onDrop}
             placeholder={`${t("source_drop")} · ${SOURCE_FILE_FORMATS_LABEL}`}
@@ -355,8 +367,8 @@ export function NewProjectDialog({
         <DialogBody>
           <div className="@container">
             <div className="grid gap-5 @2xl:grid-cols-[13rem_minmax(0,1fr)]">
-              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex flex-col gap-1">
-                <span className="pb-1 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
+              <div role="radiogroup" aria-label={t("studio_new_starts")} className="surface-island flex h-fit flex-col gap-1 p-2">
+                <span className="px-3 py-2 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
                 {STARTS.map(({ start: value, Icon }) => {
                   const selected = value === start;
                   return (
@@ -423,12 +435,12 @@ export function NewProjectDialog({
                     </div>
                   )}
                   <fieldset disabled={locked} className="min-w-0">
-                    <WizardStepBasics
+                    <CreationBasics
                       value={basics}
                       onChange={setBasics}
                       titleRef={titleRef}
                       showBrief={start === "blank"}
-                      routeNote={<p className="text-base font-medium text-foreground">{t("studio_new_route_locked")}</p>}
+                      routeNote={<p className="rounded-lg bg-muted px-3 py-2 text-xs text-subtle-foreground">{t("studio_new_route_locked")}</p>}
                     />
                   </fieldset>
                   {!sourceExists && sourceField}

@@ -51,7 +51,11 @@ ProjectSummaryServiceDep = Annotated[ProjectSummaryService, Depends(get_project_
 
 
 def project_status_payload(
-    summary: ProjectSummary, project: dict[str, Any], translate: Callable[..., str]
+    summary: ProjectSummary,
+    project: dict[str, Any],
+    translate: Callable[..., str],
+    *,
+    pipeline: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """项目级状态负载：项目摘要去掉每集明细。
 
@@ -60,7 +64,10 @@ def project_status_payload(
     剧集接口取。
     """
 
-    return present_episode_diagnostics(summary.model_dump(mode="json", exclude={"episodes"}), project, translate)
+    payload = summary.model_dump(mode="json", exclude={"episodes"})
+    if pipeline is not None:
+        payload["pipeline"] = pipeline
+    return present_episode_diagnostics(payload, project, translate)
 
 
 def merge_episode_summaries(project: dict[str, Any], summary: ProjectSummary) -> dict[str, Any]:

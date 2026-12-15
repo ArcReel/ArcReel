@@ -25,7 +25,7 @@ import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 import { formatFileSize } from "@/utils/file-size";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
-import { createListRefresh, invalidateProjectList, retryProjectList } from "../lobby/list-refresh";
+import { createListRefresh, invalidateProjectList, retryProjectList } from "@/components/studio/lobby/model/list-refresh";
 
 type ListingState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; listing: DeletedProjectListing };
 

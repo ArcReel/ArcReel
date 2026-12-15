@@ -7,6 +7,7 @@ import { episodesApi } from "@/api/episodes";
 import { projectsApi } from "@/api/projects";
 import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { useAppStore } from "@/stores/app-store";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
@@ -64,6 +65,26 @@ it("导入原文解释改编方式，按字符计数并保护未提交的稿件"
   expect(draft).toHaveValue("");
   expect(pick).toBeEnabled();
   expect(submit).toBeDisabled();
+});
+
+it("灵感项目在写入原文前实时显示故事稿，工具和思考内容不进入稿件", async () => {
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "信箱", from_idea: true, content_mode: "drama", style: "", characters: {},
+    episodes: [{ episode: 1, title: "开篇", script_file: "", script_status: "none" }],
+  }));
+  await openWorkbench("live/episodes/1/script");
+  const story = await screen.findByRole("log", { name: "故事稿" });
+  const agent = useAssistantStore.getState();
+  act(() => agent.setDraftSnapshot({
+    message_id: "draft", content: [
+      { type: "thinking", thinking: "构思反转" },
+      { type: "tool_use", name: "Read", input: { file: "notes.md" } },
+      { type: "text", text: "她收到" },
+    ],
+  }, 1));
+  expect(story).toHaveTextContent(/^她收到$/);
+  act(() => agent.applyDelta({ message_id: "draft", block_index: 2, rev: 2, delta_type: "text_delta", text: "一封信。" }));
+  expect(story).toHaveTextContent(/^她收到一封信。$/);
 });
 
 it("只通知当前项目新增的失败", async () => {

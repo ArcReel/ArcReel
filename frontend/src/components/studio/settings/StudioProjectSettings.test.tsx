@@ -10,7 +10,7 @@ import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectOverview } from "@/types";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { parseStudioLocation } from "../studio-location";
-import { StudioProjectSettings } from "./StudioProjectSettings";
+import StudioProjectSettings from "./StudioProjectSettings";
 
 const saveButton = () => screen.getByRole("button", { name: "保存" });
 const writtenAt = "2026-01-01T00:00:00.000500+00:00";
@@ -57,10 +57,13 @@ it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续"
   fireEvent.click(saveButton());
   expect(await screen.findByText("已保存")).toBeInTheDocument();
   expect(saveButton()).toBeDisabled();
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "另窗修改" } }));
   fireEvent.change(synopsis, { target: { value: "续稿" } });
   fireEvent.click(saveButton());
   await screen.findByText(/故事设定冲突/);
   expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿" }, { synopsis: "初稿" });
+  fireEvent.click(screen.getByRole("button", { name: "采用新内容" }));
+  expect(synopsis).toHaveValue("另窗修改");
 });
 
 it.each([

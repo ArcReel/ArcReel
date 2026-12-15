@@ -2,9 +2,9 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, Loader2, Scissors } from "lucide-react";
 
-import { useProjectExport } from "@/components/layout/useProjectExport";
-import { SettingsBlock } from "@/components/pages/project-settings/SettingsBlock";
-import { FileView, type OpenFileOwner } from "@/components/pages/project-settings/files/FileView";
+import { useProjectBackup } from "../shared/useProjectBackup";
+import { SettingsBlock } from "./SettingsBlock";
+import { FileView, type OpenFileOwner } from "./files/FileView";
 import { Button } from "@/components/ui/button";
 import type { FileViewOwner } from "@/types";
 
@@ -39,7 +39,7 @@ function fileOwnerLocation(
         ? workbench(owner.episode, "edit", { kind: "timeline", timeline_id: owner.id })
         : null;
     case "source":
-      return owner.episode ? workbench(owner.episode, "script", null) : { ...current, view: "source", episode: null, settingsTab: null };
+      return { ...current, view: "source", episode: null, settingsTab: null, selection: null };
     case "memory":
       return { ...settings("memory"), memoryFile: owner.id };
     case "project":
@@ -58,7 +58,7 @@ export function StudioProjectFiles() {
   const origin = last && parseStudioLocation(last.pathname, last.search);
   const fromProject = origin?.project === location.project ? origin : null;
   const episode = project?.episodes.find((entry) => entry.episode === fromProject?.episode)?.episode ?? firstEpisode;
-  const projectExport = useProjectExport();
+  const projectExport = useProjectBackup();
   const exporting = projectExport.isExporting(location.project);
 
   const openOwner = useCallback<OpenFileOwner>(
@@ -70,8 +70,8 @@ export function StudioProjectFiles() {
   );
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex max-w-190 shrink-0 flex-col gap-6 p-6">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="grid shrink-0 gap-3 @4xl/settings:grid-cols-2">
         <SettingsBlock title={t("project_settings_backup_title")} description={t("project_settings_backup_desc")}>
           <div className="flex flex-col items-start gap-3">
             <Button variant="outline" disabled={exporting} onClick={() => projectExport.open(location.project)}>
@@ -109,7 +109,7 @@ export function StudioProjectFiles() {
           </ul>
         </SettingsBlock>
       </div>
-      <div className="flex min-h-[32rem] flex-1 flex-col border-t border-border">
+      <div className="surface-island flex min-h-[32rem] flex-1 flex-col overflow-hidden">
         <FileView projectName={location.project} openOwner={openOwner} />
       </div>
       {projectExport.element}

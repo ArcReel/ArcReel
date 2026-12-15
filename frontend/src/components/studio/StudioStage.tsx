@@ -8,7 +8,7 @@ import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioPendingProvider } from "./StudioPendingItems";
-import { InspectorSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
+import { InspectorSkeleton, ProjectSettingsSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { useInspectorPresence } from "./shared/useInspectorPresence";
 import { StudioTopBar } from "./StudioTopBar";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
@@ -16,7 +16,6 @@ import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutli
 import { ScriptEditor } from "./script/ScriptEditor";
 import { ShotReadContext, useEpisodeScript, useShotStageRead } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
-import { StudioProjectSettings } from "./settings/StudioProjectSettings";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
 import { EditInspector, EditInspectorTitle } from "./edit/EditInspector";
@@ -42,6 +41,7 @@ interface StageMount {
   bin?: () => ReactNode;
 }
 
+const StudioProjectSettings = lazy(() => import("./settings/StudioProjectSettings"));
 const loadSource = () => import("./StudioProjectSource");
 const LazySource = lazy(loadSource);
 let prefetchedSource: Awaited<ReturnType<typeof loadSource>> | undefined;
@@ -124,7 +124,7 @@ export function StudioWorkArea() {
       <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
         <StudioTopBar />
         {location.view === "settings" ? (
-          <StudioProjectSettings key={location.project} />
+          <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
         ) : location.view === "source" ? (
           <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
         ) : location.view === "workbench" && location.episode === null ? (

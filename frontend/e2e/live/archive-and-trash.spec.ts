@@ -290,6 +290,14 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
 
+  // The last object survives a fresh tab, including project-level routes without an episode.
+  const lobby = await page.context().newPage();
+  await lobby.goto("/app/studio");
+  await expect(lobby.getByRole("link", { name: new RegExp(projectTitle) })).toHaveAttribute(
+    "href", `/app/studio/${projectName}/assets`,
+  );
+  await lobby.close();
+
   // 3. Soft-delete the whole project from the lobby, reload to verify removal, then restore from deleted-projects dialog.
   await page.goto("/app/studio");
   await page.getByRole("button", { name: `「${projectTitle}」的更多操作` }).click();

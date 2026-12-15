@@ -13,6 +13,7 @@ import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelC
 import { useStudio, useStudioProject } from "../studio-context";
 import { ScriptStatus } from "../StageHeader";
 import { useStudioScrollMemory } from "../studio-store";
+import { StoryDraftStage } from "../lobby/StoryDraftStage";
 import { useScript } from "./useScriptManuscript";
 import { ScriptCard, type CardAction } from "./ScriptCard";
 import { ScriptStreamingView } from "./ScriptStreamingView";
@@ -100,10 +101,12 @@ function DraftActions() {
 function EmptyScript() {
   const { t } = useTranslation("dashboard");
   const { read, meta, canEdit, running, changeView, begin, askAgent, sourceDirty } = useScript();
+  const project = useStudioProject();
   if (running) return null;
   if (read.status === "loading") return <ScriptCardsSkeleton />;
   if (!canEdit) return <ScriptStatus {...read} />;
   const missing = meta?.source_origin !== "own";
+  if (missing && !sourceDirty && project?.from_idea && meta?.episode === 1) return <StoryDraftStage />;
   return <div className="mx-auto mt-12 max-w-xl space-y-4 text-center">
     <h3 className="font-semibold">{t("studio_script_missing")}</h3>
     <div className="flex flex-wrap justify-center gap-3">

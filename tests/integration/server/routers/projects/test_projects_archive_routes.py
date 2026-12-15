@@ -98,6 +98,19 @@ def _client(monkeypatch, pm: ProjectManager) -> TestClient:
 
 
 class TestProjectArchiveRoutes:
+    def test_duplicate_retains_materials_under_an_independent_project_id(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path / "projects")
+        _create_demo_project(pm)
+        with _client(monkeypatch, pm) as client:
+            response = client.post("/api/v1/projects/demo/duplicate")
+            assert response.status_code == 200, response.text
+            copy = response.json()["name"]
+            assert copy != "demo"
+            assert pm.load_project(copy)["title"] == "Demo"
+            assert (pm.get_project_path(copy) / "characters/Hero.png").read_bytes() == b"png"
+            pm.update_project(copy, lambda project: project.update(title="Changed"))
+            assert pm.load_project("demo")["title"] == "Demo"
+
     def test_export_route_streams_zip(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_demo_project(pm)

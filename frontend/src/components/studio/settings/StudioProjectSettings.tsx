@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { AlertCircle, Brain, Film, FolderTree, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
-import { AgentProfileStatusRow } from "@/components/pages/project-settings/AgentProfileStatusRow";
-import { deriveForm, isFormTab } from "@/components/pages/project-settings/project-settings-form";
-import { TabHeader } from "@/components/pages/project-settings/SettingsBlock";
+import { ProjectMemoryCard } from "./ProjectMemoryCard";
+import { ProjectSettingsSkeleton } from "../shared/StudioSkeleton";
+import { deriveForm, isFormTab } from "./model/project-settings-form";
 import {
   loadProjectSettingsContext,
   projectSettingsFacts,
   useProjectSettingsEditor,
   type ProjectSettingsContext,
-} from "@/components/pages/project-settings/useProjectSettingsEditor";
+} from "./useProjectSettingsEditor";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -30,7 +29,7 @@ const STUDIO_SETTINGS_TABS = ["basics", "style", "models", "voice", "memory", "f
 type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
 
 function studioSettingsTab(value: string | null): StudioSettingsTab {
-  return STUDIO_SETTINGS_TABS.find((tab) => tab === value) ?? (value === "agent" ? "memory" : "basics");
+  return STUDIO_SETTINGS_TABS.find((tab) => tab === value) ?? "basics";
 }
 
 const TABS: Record<StudioSettingsTab, { labelKey: string; icon: LucideIcon }> = {
@@ -43,7 +42,7 @@ const TABS: Record<StudioSettingsTab, { labelKey: string; icon: LucideIcon }> = 
 };
 
 /** 新工作台的项目设置：保留侧栏，地址 /settings?tab= 决定分页。挂载方按项目重建，避免把上个项目的输入带过来。 */
-export function StudioProjectSettings() {
+export default function StudioProjectSettings() {
   const { t } = useTranslation(["dashboard", "common"]);
   const project = useStudioProject();
   const [context, setContext] = useState<ProjectSettingsContext | null>(null);
@@ -66,32 +65,26 @@ export function StudioProjectSettings() {
   }, [attempt]);
 
   if (context && project) return <LoadedSettings context={context} project={project} />;
+  if (!error) return <ProjectSettingsSkeleton />;
   return (
     <SettingsFrame nav={null}>
       <div className="p-6">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden />
-            <AlertDescription>{t("project_settings_load_failed", { message: error })}</AlertDescription>
-            <AlertAction>
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  setError(null);
-                  setAttempt((count) => count + 1);
-                }}
-              >
-                {t("common:retry")}
-              </Button>
-            </AlertAction>
-          </Alert>
-        ) : (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 aria-hidden className="size-4 animate-spin" />
-            {t("common:loading")}
-          </p>
-        )}
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden />
+          <AlertDescription>{t("project_settings_load_failed", { message: error })}</AlertDescription>
+          <AlertAction>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setError(null);
+                setAttempt((count) => count + 1);
+              }}
+            >
+              {t("common:retry")}
+            </Button>
+          </AlertAction>
+        </Alert>
       </div>
     </SettingsFrame>
   );
@@ -133,10 +126,8 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
   } else if (tab === "memory") {
     content = (
       <Scroll>
-        <div className="flex flex-col gap-6">
-          <AgentProfileStatusRow projectName={projectName} />
-          <TabHeader title={t("agent_memory_project_title")} description={t("agent_memory_project_desc")} />
-          <ProjectMemoryFiles
+        <div className="flex flex-col gap-3">
+          <ProjectMemoryCard
             projectName={projectName}
             pageHref={buildStudioPath({ ...location, view: "settings", settingsTab: "memory" })}
           />
@@ -190,7 +181,10 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     <SettingsFrame nav={nav}>
       {content}
       {showSaveBar ? (
-        <div className="shrink-0 border-t border-border px-6 py-3">
+        <div className="glass-surface shrink-0 rounded-2xl px-5 py-3">
+          {editor.unit.externallyUpdated && editor.unit.status === "error" && (
+            <Button variant="link" size="sm" onClick={editor.unit.discard}>{t("common:adopt_new_content")}</Button>
+          )}
           <SaveBar unit={editor.unit} />
         </div>
       ) : null}
@@ -210,7 +204,7 @@ function SettingsFrame({ nav, children }: { nav: ReactNode; children: ReactNode 
           </div>
           {nav}
         </aside>
-        <main data-testid="studio-stage" className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <main data-testid="studio-stage" className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden">
           {children}
         </main>
       </div>
@@ -220,8 +214,8 @@ function SettingsFrame({ nav, children }: { nav: ReactNode; children: ReactNode 
 
 function Scroll({ children }: { children: ReactNode }) {
   return (
-    <div className="relative min-h-0 flex-1 overflow-y-auto p-6">
-      <div className="max-w-190">{children}</div>
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-5xl">{children}</div>
     </div>
   );
 }

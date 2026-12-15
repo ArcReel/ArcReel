@@ -25,7 +25,7 @@ import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
 import { EpisodeActions, NewEpisode } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
-import { STORY_FIELDS, storySetting } from "../pages/project-settings/project-settings-form";
+import { STORY_FIELDS, storySetting } from "./settings/model/project-settings-form";
 
 const SourceImportDialog = lazy(() => import("./script/SourceImportDialog"));
 

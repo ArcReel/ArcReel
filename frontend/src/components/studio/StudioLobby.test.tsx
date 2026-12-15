@@ -121,7 +121,12 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   });
   const router = await openLobby();
 
+  expect(screen.getByRole("link", { name: /回到创作/ })).toHaveTextContent("夜巡（night-a）");
+  expect(screen.getAllByText("夜巡（night-a）")).toHaveLength(1);
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  expect(screen.getByRole("searchbox")).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "night" } });
+  expect(screen.queryByText("回到创作")).not.toBeInTheDocument();
   expect(screen.getByText("没有名称包含「night」的项目")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
@@ -148,6 +153,15 @@ it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明�
   await user.click(screen.getByRole("button", { name: "新建项目" }));
   await user.click(screen.getByLabelText("原文"));
   await user.paste("第一章 夜色");
+  await user.click(screen.getByRole("radio", { name: /^已有剧本/ }));
+  fireEvent.change(screen.getByLabelText("原文"), { target: { value: "外景 雨夜" } });
+  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  await user.type(screen.getByLabelText("你的灵感"), "未来来信");
+  await user.click(screen.getByRole("radio", { name: /空白项目/ }));
+  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  expect(screen.getByLabelText("你的灵感")).toHaveValue("未来来信");
+  await user.click(screen.getByRole("radio", { name: /^小说/ }));
+  expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
   await user.keyboard("{Escape}");
 
   const leave = within(await screen.findByRole("alertdialog"));
@@ -207,6 +221,10 @@ it("别的项目加载期间建好首集，返回大厅可看到新项目和集�
   card.status = {
     assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
     episodes_summary: { total: 1, scripted: 0, in_production: 0, completed: 0 },
+    pipeline: {
+      episode_order: [1], state: "draft", shots: 0, assets: { ready: 0, total: 0 }, storyboards: { ready: 0, total: 0 },
+      videos: { ready: 0, total: 0 }, edit: { clips: 0, video_clips: 0 }, next_step: { kind: "script", count: 1 },
+    },
   };
   list.mockResolvedValue({ projects: [card] });
   await act(async () => episode.resolve({ episode: 1 }));
@@ -228,7 +246,7 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
   fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: "替未来寄信的快递员" } });
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并开始构思" })));
 
-  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ from_idea: true }));
   expect(episode).toHaveBeenCalledWith("idea", { if_empty: true });
   expect(send).not.toHaveBeenCalled();
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain("替未来寄信的快递员");

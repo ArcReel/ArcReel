@@ -129,7 +129,9 @@ Run a small batch first so you can check the provider quota, turnaround time, an
 
 ## 4. Create Your First Project {#create-first-project}
 
-In the lobby, click **New project**. Search existing projects by name. Narration and drama projects without episodes open in **Source & episodes**. Projects with episodes open at the first episode on your first visit. Later visits open the most recent episode you viewed on this device that still exists. The **Agent** menu in the top bar lists running sessions and those waiting for your answer or approval. Select a session to return to its project and conversation. If the referenced episode still exists, it opens too.
+In the lobby, click **New project**. Press ⌘K or Ctrl+K to search by name, filter by status, or sort by title or activity. **Back to creation** opens the most recently active project at the source, asset, script, shot, or timeline clip last viewed on this device. Searching or filtering puts every matching project in the list. The four progress indicators show script shots, asset sheets, storyboards and videos, and timeline clips with video. Exported means the project has a final cut or a Jianying draft. Choose **Duplicate project** from a card menu for an independent copy with the same contents as a full backup.
+
+Narration and drama projects without episodes open in **Source & episodes**. Projects with episodes open at the first episode on your first visit. Later visits open the most recent episode you viewed on this device that still exists. The **Agent** menu in the top bar lists running and failed sessions and those waiting for your answer or approval. Select a session to return to its project and conversation. If the referenced episode still exists, it opens too.
 
 ### 4.1 Choose a Starting Point {#choose-project-source}
 
@@ -145,7 +147,7 @@ If the original already contains scenes and dialogue, choose **Existing screenpl
 
 #### One-line Idea {#source-idea}
 
-Enter your idea and click **Create and start shaping**. Review or edit the prefilled message in the new Agent session for Episode 1, then send it. The Agent asks questions and proposes an outline. Once you confirm it, the Agent saves the prose as a novel under **Script → Episode source**. If prompted to approve the write, check the text and episode first.
+Enter your idea and click **Create and start shaping**. Review or edit the prefilled message in the new Agent session for Episode 1, then send it. Follow the Agent’s replies live in **Story draft** as it asks questions and proposes an outline. Once you confirm it, the Agent saves the prose as a novel under **Script → Episode source**. If prompted to approve the write, check the text and episode first.
 
 #### Blank Project {#source-blank}
 
