@@ -248,14 +248,15 @@ describe("Studio 导出", () => {
     useAppStore.setState({ entityRevisions: {} });
   });
 
-  it("重复片段只询价一次，显示实际排程和逐镜报价，打开不提交", async () => {
+  it("重复片段只询价一次，显示实际排程和逐镜报价，复核中关闭不提交", async () => {
     const clips = [
       { id: "c1", status: "ready", unit_id: "E1S02", start: 0 },
       { id: "c2", status: "video_missing", unit_id: "E1S01", start: 1 },
       { id: "c3", status: "video_missing", unit_id: "E1S01", start: 2 },
       { id: "c4", status: "unit_deleted", unit_id: "E1S03", start: 3 },
     ];
-    vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, clips } as EditTimelineReadout);
+    const timeline = { ...readout, clips } as EditTimelineReadout;
+    vi.mocked(API.getEditTimeline).mockResolvedValue(timeline);
     vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue({
       revision: 1, schedule: { clips: [
         { clip_id: "c1", is_image: false, video_path: "shot.mp4" },
@@ -282,6 +283,17 @@ describe("Studio 导出", () => {
     expect(estimate).toHaveBeenCalledWith("demo", expect.objectContaining({ unit_ids: ["E1S01"] }), expect.anything());
     expect(submit).not.toHaveBeenCalled();
     expect(render).not.toHaveBeenCalled();
+
+    const pending = createDeferred<EditTimelineReadout>();
+    vi.mocked(API.getEditTimeline).mockReturnValueOnce(pending.promise);
+    const generate = screen.getByRole("button", { name: /生成 1 镜/ });
+    await userEvent.click(generate);
+    expect(generate).toBeDisabled();
+    // jsdom 缺少动画 API，补齐后弹窗才能像浏览器一样等到下一帧再卸载。
+    screen.getByRole("dialog").getAnimations = () => [];
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    await act(async () => pending.resolve(timeline));
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("409 保留整批操作，读到最新修订后才允许重做，放弃前禁止导出", async () => {

@@ -591,7 +591,7 @@ export default function ExportSelection({ open = true, project, episode, id, rev
   const read = verified?.read ?? (view?.readout.timeline.id === id ? view.readout : undefined);
   const changed = timeline && (timeline.id !== id || timeline.revision !== revision);
   const problem = changed ? t("export_changed") : error ?? sessionError;
-  const ready = !problem && verified?.snapshot === snapshot && exportRevision === revision && timeline?.id === id;
+  const ready = open && !problem && verified?.snapshot === snapshot && exportRevision === revision && timeline?.id === id;
   const guard = useRef<AbortController | null>(null);
   // 只作废尚在复核的操作。已发出的写请求由各自的回执流程接管。
   useLayoutEffect(() => {

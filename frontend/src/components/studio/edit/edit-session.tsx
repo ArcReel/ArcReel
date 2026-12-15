@@ -424,12 +424,18 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     });
   }, [current, selection, subtitleInput, viewKey]);
   const saveSubtitle = useCallback(() => {
-    if (!subtitleInput || !subtitleInput.text.trim() || draft || readOnly) return Promise.resolve(false);
-    const { base, clip, index, source, text } = subtitleInput;
+    const text = subtitleInput?.text.trim();
+    if (!subtitleInput || !text || draft || readOnly) return Promise.resolve(false);
+    const { base, clip, index, source } = subtitleInput;
+    const line = current?.readout.clips.find((item) => item.id === clip)?.subtitles?.find((item) => item.index === index);
+    if (base === current?.readout.revision && text === line?.text) {
+      setInput(null);
+      return Promise.resolve(true);
+    }
     return submit(base, t("edit_summary_subtitle", { clip, n: index + 1 }), [
-      { op: "set_subtitle", clip, index, source, text: text.trim() },
+      { op: "set_subtitle", clip, index, source, text },
     ]);
-  }, [draft, readOnly, submit, subtitleInput, t]);
+  }, [current, draft, readOnly, submit, subtitleInput, t]);
   const saveNumeric = useCallback(() => {
     if (!numericInput || draft || readOnly) return Promise.resolve(false);
     const { readout, change } = numericInput;

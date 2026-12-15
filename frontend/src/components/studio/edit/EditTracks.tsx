@@ -132,7 +132,7 @@ export function EditTracks({ view, player, off, toggle }: {
     if (previousScale.current !== pps) {
       node.scrollLeft += x - player.t * previousScale.current;
       previousScale.current = pps;
-    } else if (player.playing && (x < node.scrollLeft || x > node.scrollLeft + visible - 10)) {
+    } else if (!gestureRef.current && player.playing && (x < node.scrollLeft || x > node.scrollLeft + visible - 10)) {
       node.scrollLeft = Math.max(0, x - visible / 4);
     }
   }, [player.t, player.playing, pps]);

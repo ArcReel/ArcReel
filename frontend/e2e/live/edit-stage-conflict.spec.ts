@@ -68,7 +68,7 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   expect(latest.clips[0]).toMatchObject({ id: "c1", hold: 0.5, source_volume: 0.5 });
 });
 
-test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问并保留输入，保存只改这一句", async ({ page, request }) => {
+test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问并保留输入，保存只改这一句且末尾空格不影响撤销", async ({ page, request }) => {
   const name = "live-edit-subtitle";
   const { created, timeline } = await seed(request, name);
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
@@ -88,13 +88,19 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
   await expect(page).toHaveURL(/session=new/);
   await expect(text).toHaveValue("雨终于停了。");
 
-  await page.getByTestId("studio-inspector").getByRole("button", { name: "保存" }).click();
+  const save = page.getByTestId("studio-inspector").getByRole("button", { name: "保存" });
+  await save.click();
+  await expect(exportButton).toBeEnabled();
+  await text.fill("雨终于停了。 ");
+  await save.click();
   await expect(exportButton).toBeEnabled();
   const latest = await (await request.get(timeline)).json() as { revision: number; subtitle_overrides: unknown[] };
   expect(latest.revision).toBe(created.revision + 1);
   expect(latest.subtitle_overrides).toEqual([
     expect.objectContaining({ clip: "c1", index: 0, source: "雨停了。", text: "雨终于停了。", active: true }),
   ]);
+  await page.getByTestId("studio-stage").getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(text).toHaveValue("雨停了。");
 });
 
 test("外部删除正在改字幕的剪法后仍拦截离开，放弃输入后才切换并允许导出", async ({ page, request }) => {

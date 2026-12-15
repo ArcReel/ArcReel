@@ -229,7 +229,7 @@ function ReadyStage({ view }: { view: EditView }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
-    if (event.key !== " " || target.closest("input,textarea,select,button,[role=combobox],[role=slider]")) return;
+    if (prompt || event.key !== " " || target.closest("input,textarea,select,button,[role=combobox],[role=slider]")) return;
     event.preventDefault();
     player.toggle();
   };
