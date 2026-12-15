@@ -4,7 +4,7 @@
 
 | 主题 | 研究证据 | 采用的决定或实现 |
 | --- | --- | --- |
-| 3D 导演台 | [白模构图、深度和分区试验](3d-director-evaluation.md) | Tela 白模 5/9，未达标。ComfyUI 独立头肩特写关闭面部引导后，四组远景均能辨认五官、朝向正确，仍需整镜盲评 |
+| 3D 导演台 | [白模构图、深度和分区试验](3d-director-evaluation.md) | 整镜盲评：Tela 白模 5/9，Qwen 白模 0/9、分区深度 5/9。越肩均为 0/3，暂不接入正式生成 |
 | 广告剧本节奏 | [时长配比依据](arcreel-ad-section-timing-research.md) | [时长分配模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md) |
 | 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [资产图版式 ADR](../adr/0066-asset-sheet-layout-by-consumer.md)、[提示词模板](../../lib/prompts/prompt_templates/templates/) |
 | 分镜板生视频 | [业界做法](storyboard-to-video-industry-survey.md) | [路线决策 #1604](https://github.com/ArcReel/ArcReel/pull/1604)、[工作流指南](../../website/docs/guide/workflows.md) |
