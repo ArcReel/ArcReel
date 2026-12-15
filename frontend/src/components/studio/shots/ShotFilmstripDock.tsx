@@ -105,11 +105,13 @@ export function ShotMarks({ shot }: { shot: ShotFacts }) {
   const task = shot.task;
   const dot = task?.status === "failed" ? "bg-destructive" : shot.status?.storyboard_status === "stale" ? "bg-amber-400"
     : task?.status === "queued" ? "border border-white" : "";
+  const agentActive = task?.source === "agent" && (task.status === "queued" || task.status === "running");
   return <>
     {dot && <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-1 ring-black/30", dot)} />}
-    {task?.source === "agent" && (task.status === "queued" || task.status === "running") &&
-      <Bot className="glass-media absolute top-1 left-1 size-4 rounded" />}
-    {shot.video && <Film className="glass-media absolute bottom-1 right-1 size-3.5 rounded" />}
+    {(agentActive || shot.video) && <span className="absolute top-1 left-1 flex items-center gap-0.5">
+      {agentActive && <Bot className="glass-media size-4 rounded p-0.5" />}
+      {shot.video && <Film className="glass-media size-3.5 rounded p-0.5" />}
+    </span>}
     {task?.status === "running" && <progress max={100} value={taskPercent(shot)} className="absolute inset-x-0 bottom-0 h-1 w-full accent-primary" />}
   </>;
 }
