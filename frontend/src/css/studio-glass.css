@@ -696,8 +696,15 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     min-height: 1.95rem; padding: .13rem .38rem; font-size: 1rem; line-height: 1.72;
     background: transparent; color: var(--sg-ink); border-color: transparent; box-shadow: none; transition: none;
 }
-.sb-field:first-of-type textarea { font-size: 1.1rem; font-weight: 520; }
+.sb-card > .sb-field textarea { font-size: 1.1rem; font-weight: 520; }
 .sb-field textarea:focus, .sb-lines :is(input,textarea):focus { background: var(--sg-well); border-color: var(--sg-input); box-shadow: none; }
+.sb-fold { display: grid; grid-template-rows: 1fr; }
+.sb-fold > div { min-height: 0; overflow: hidden; }
+.sb-fold > .sb-field { margin-block: 0; }
+.sb-fold[inert] { grid-template-rows: 0fr; }
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 160ms var(--sg-ease-out); }
+}
 .sb-lines { margin-top: .48rem; color: var(--sg-ink-2); }
 .sb-lines .sb-line, .paper [data-par] { font: 1.12rem/1.95 "Songti SC", STSong, "Noto Serif SC", Georgia, serif; }
 .sb-lines .sb-speaker { font-weight: 600; font-size: .93rem; color: var(--sg-brand); }
@@ -728,7 +735,7 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .sb-caret { display: inline-block; width: 2px; height: 1em; vertical-align: middle; background: var(--sg-brand); margin-left: .35rem; animation: sb-blink 1s steps(2) infinite; }
 @keyframes sb-blink { 50% { opacity: .15; } }
 @media (hover: hover) and (pointer: fine) {
-    .sb-card:not([data-active]) .sb-lines > div > div:last-child,
+    .sb-card:not([data-active]) .sb-add-lines { grid-template-rows: 0fr; visibility: hidden; }
     .sb-card:not(:hover,:focus-within,[data-active]) .sb-overflow button { display: none; }
     .sb-lines .sb-utterance:not(:hover,:focus-within) button { opacity: 0; }
     .sb-actions, .sb-insert button { opacity: 0; transition: opacity 125ms var(--sg-ease-out); }

@@ -61,7 +61,11 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
     if (!projectName) return;
     const store = useProjectsStore.getState();
     if (routeEpisode === null) {
-      if (store.activeEpisodeScript.episode !== null || Object.keys(store.currentScripts).length > 0) {
+      // 项目页保留上一集的正文和修订号，返回时可同步渲染；切集、切项目仍由加载器失效。
+      const active = store.activeEpisodeScript;
+      const cached = active.projectName === projectName && active.scriptFile &&
+        store.currentScripts[active.scriptFile]?.episode === active.episode;
+      if (!cached && (active.episode !== null || Object.keys(store.currentScripts).length > 0)) {
         store.clearActiveEpisodeScript();
       }
       if (isOverviewRoute && !currentProjectData && store.projectDetailLoading) {

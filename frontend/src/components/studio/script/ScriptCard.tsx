@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { MentionLookup } from "@/utils/reference-mentions";
 import { useStudio } from "../studio-context";
+import { ShotPresence } from "../shots/ShotPresence";
 import { shapes, shotAssetFields, type Kind, type Shot } from "./content";
 import { DialogueOverflowBanner, type DefaultTiers } from "./DialogueOverflowBanner";
 import { NamesInput, ShotExcerpt, ShotLines } from "./ShotForm";
@@ -64,14 +65,21 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
           onChange={e => edit({ [body]: e.target.value })}/>
       </label>
       {cast && <>
-        {active ? (["image_prompt", "video_prompt"] as const).map(field =>
-          <label key={field} className="sb-field"><span>{t(field === "image_prompt" ? "script_visual" : "script_camera")}</span>
-            <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
-              onChange={e => edit({ [field]: e.target.value || null })}/>
-          </label>) : <div className="sb-field">
+        <div className="sb-fold" inert={active} aria-hidden={active}>
+          <div className="sb-field">
             <span>{t("script_visual")} / {t("script_camera")}</span>
             <p className="truncate px-1.5 text-sm text-muted-foreground">{[row.image_prompt, row.video_prompt].filter(Boolean).join(" · ") || "—"}</p>
-          </div>}
+          </div>
+        </div>
+        <div className="sb-fold" inert={!active}>
+          <ShotPresence className="sb-prompts">
+            {active && (["image_prompt", "video_prompt"] as const).map(field =>
+              <label key={field} className="sb-field"><span>{t(field === "image_prompt" ? "script_visual" : "script_camera")}</span>
+                <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
+                  onChange={e => edit({ [field]: e.target.value || null })}/>
+              </label>)}
+          </ShotPresence>
+        </div>
         <div className="sb-lines"><ShotLines kind={kind} value={row} patch={edit} /></div>
       </>}
       <footer className="mt-2 flex flex-wrap items-center gap-1.5">

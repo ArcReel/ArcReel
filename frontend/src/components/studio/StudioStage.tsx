@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -42,7 +42,20 @@ interface StageMount {
   bin?: () => ReactNode;
 }
 
-const StudioProjectSource = lazy(() => import("./StudioProjectSource"));
+const loadSource = () => import("./StudioProjectSource");
+const LazySource = lazy(loadSource);
+let prefetchedSource: Awaited<ReturnType<typeof loadSource>> | undefined;
+
+export function warmProjectSource() {
+  // 即使模块已在浏览器缓存中，首次渲染 lazy 仍会挂起一次。
+  void loadSource().then(module => { prefetchedSource = module; }).catch(() => undefined);
+}
+
+function StudioProjectSource() {
+  // 本次挂载固定组件类型，避免稍后完成的预取重置编辑中的原著。
+  const [Source] = useState(() => prefetchedSource?.default ?? LazySource);
+  return <Source />;
+}
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   script: { stage: () => <ScriptEditor />, inspector: () => <InspectorScroll><ScriptOutlineInspector /></InspectorScroll>, title: () => <ScriptOutlineTitle /> },

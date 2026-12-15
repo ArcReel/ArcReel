@@ -239,7 +239,8 @@ function StoryOverview() {
   useLeaveGuard({ dirty: !!changed.length, saving: busy, save, discard });
   return <details className="group/story rounded-xl bg-muted/50 p-4">
     <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold">
-      <ChevronRight className="size-4 group-open/story:rotate-90" />{t("project_settings_story_title")}
+      <ChevronRight className="size-4 shrink-0 group-open/story:rotate-90" />
+      <span className="shrink-0 whitespace-nowrap">{t("project_settings_story_title")}</span>
       <span className="min-w-0 truncate text-sm font-normal text-muted-foreground group-open/story:hidden">{overview.synopsis}</span>
     </summary>
     <fieldset disabled={busy} className="mt-4 space-y-3 text-sm">

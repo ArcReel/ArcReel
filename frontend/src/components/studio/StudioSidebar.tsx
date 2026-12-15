@@ -25,6 +25,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
 import { EpisodeActions, NewEpisode } from "./EpisodeActions";
+import { warmProjectSource } from "./StudioStage";
 import { AccountRow } from "./shared/AccountRow";
 import { TaskCenterPopover } from "./shared/TaskCenterPopover";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -146,6 +147,8 @@ export function StudioSidebar() {
         return <button key={view} type="button" className={rowClass(location.view === view, rail)}
           aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
           title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
+          onMouseEnter={view === "source" ? warmProjectSource : undefined}
+          onFocus={view === "source" ? warmProjectSource : undefined}
           onClick={() => go({ ...location, view, episode: null, selection: null })}>
           <Icon className="size-4 shrink-0" />
           {!rail && <><span className="flex-1 truncate">{label}</span>

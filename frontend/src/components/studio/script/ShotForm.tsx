@@ -76,25 +76,27 @@ export function ShotLines({ kind, value, patch }: Props) {
           </Button>
         </div>
       ))}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}
-        >
-          <Plus />
-          {t("script_line")}
-        </Button>
-        {kind === "scenes" && (
+      <div className="sb-fold sb-add-lines">
+        <div className="flex flex-wrap gap-2">
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}
+            onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}
           >
             <Plus />
-            {t("script_voiceover")}
+            {t("script_line")}
           </Button>
-        )}
+          {kind === "scenes" && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}
+            >
+              <Plus />
+              {t("script_voiceover")}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );

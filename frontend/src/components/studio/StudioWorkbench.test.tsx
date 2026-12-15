@@ -102,6 +102,24 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
   expect(stage).toHaveTextContent("本集还没有脚本");
 });
 
+it("从项目页返回已加载的分集时同步显示可编辑的脚本", async () => {
+  mockEpisodes().mockResolvedValue({
+    script: {
+      episode: 1, title: "开篇", content_mode: "narration", novel: { title: "故事", chapter: "1" },
+      segments: [makeNarrationSegment()],
+    },
+    revision: 1,
+  });
+  await openWorkbench("live/episodes/1/script");
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  for (const name of ["原著与分集", "项目资产"]) {
+    fireEvent.click(sidebar.getByRole("button", { name }));
+    fireEvent.click(sidebar.getByRole("button", { name: /^第 1 集/ }));
+    const card = screen.getByRole("article", { name: "E1S01" });
+    expect(within(card).getByRole("spinbutton")).toBeEnabled();
+  }
+});
+
 it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层播放", async () => {
   const { pause } = stubMediaElementPlayback();
   vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "videos", resource_id: "E1S01", current_version: 0, versions: [] });
