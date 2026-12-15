@@ -4,6 +4,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from scripts.director_closeup import closeup
 from scripts.director_screen import PREFIX, dedicated
+from scripts.director_shoulder import gaze_text
 
 
 def dress(ids: Image.Image, depth: Image.Image) -> tuple[Image.Image, Image.Image]:
@@ -94,15 +95,12 @@ def smooth_dress_depth(ids: Image.Image, depth: Image.Image) -> Image.Image:
     return z
 
 
-def turn_middle(seed: int) -> dict:
+def turn_middle(seed: int, *, frontal: bool = True) -> dict:
     """Diagnostic only. Each actor sees only their own masked depth and prompt."""
     graph = ensemble(seed, detail=True)
     graph["9"]["inputs"]["image"] = f"{PREFIX}dress-smooth-z.png"
     subject = graph["35"]["inputs"]
-    subject["prompt"] = subject["prompt"].replace(
-        "侧身朝左",
-        "正面站立，胸前的西装翻领和红领带清晰可见，正脸轻轻转向画面左侧，双眼透过眼镜看向画面左边",
-    )
+    subject["prompt"] = subject["prompt"].replace("侧身朝左", gaze_text("左", frontal=frontal))
     return graph
 
 

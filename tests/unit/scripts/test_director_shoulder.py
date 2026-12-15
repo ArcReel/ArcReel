@@ -33,4 +33,8 @@ def test_direction_only_changes_subject_text():
     assert [k for k in base if base[k] != guided[k]] == ["35"]
     assert "画面左" in guided["35"]["inputs"]["prompt"]
     assert "画面右" in shoulder_graph(41959, gaze=True, reverse=True)["35"]["inputs"]["prompt"]
+    turned = shoulder_graph(41959, gaze=True, frontal=False)
+    assert [k for k in guided if guided[k] != turned[k]] == ["35"]
+    assert "正面站立" not in turned["35"]["inputs"]["prompt"]
+    assert "看向画面左边" in turned["35"]["inputs"]["prompt"]
     assert {base[k]["inputs"]["seed"] for k in ("38", "58")} == {41959}

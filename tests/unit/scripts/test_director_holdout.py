@@ -3,7 +3,7 @@ import json
 import pytest
 from PIL import Image, ImageDraw
 
-from scripts.director_costume import ensemble
+from scripts.director_costume import ensemble, turn_middle
 from scripts.director_evaluation import CRITERIA
 from scripts.director_holdout import evaluate, graphs, prepare, samples, verify
 from scripts.director_screen import samples as prior_samples
@@ -54,6 +54,20 @@ def test_gaze_revision_keeps_every_actor_and_excludes_prior_seeds():
         assert sum(v["class_type"] == "KSampler" for v in heads.values()) == 2
 
 
+def test_look_revision_drops_frontal_stance_on_new_seeds():
+    rows = samples(look=True)
+    earlier = (samples(), samples(costume=True), samples(gaze=True), prior_samples())
+    assert not {row["seed"] for row in rows} & {row["seed"] for group in earlier for row in group}
+    for row in rows:
+        if row["arm"] != "C" or row["case"] == "dialogue":
+            continue
+        stage = graphs(row)[0]
+        assert "正面站立" not in stage["35"]["inputs"]["prompt"]
+        assert "看向画面左边" in stage["35"]["inputs"]["prompt"]
+        if row["case"] == "depth":
+            assert stage == turn_middle(row["seed"], frontal=False)
+
+
 def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
     key = {str(i): row["id"] for i, row in enumerate(samples())}
     ratings = [{"code": code, **dict.fromkeys(CRITERIA, True), "reason": "朝向"} for code in key]
@@ -71,14 +85,21 @@ def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
     with pytest.raises(ValueError, match="18"):
         evaluate(ratings, key, gaze=True)
     with pytest.raises(ValueError, match="18"):
+        evaluate(ratings, key, look=True)
+    with pytest.raises(ValueError, match="18"):
         evaluate(ratings, {**key, "0": prior_samples()[0]["id"]})
 
 
 @pytest.mark.parametrize(
-    ("costume", "gaze", "control"),
-    [(False, False, "jacket-z.png"), (True, False, "dress-ids.png"), (False, True, "dress-smooth-z.png")],
+    ("costume", "gaze", "look", "control"),
+    [
+        (False, False, False, "jacket-z.png"),
+        (True, False, False, "dress-ids.png"),
+        (False, True, False, "dress-smooth-z.png"),
+        (False, False, True, "dress-smooth-z.png"),
+    ],
 )
-def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, costume, gaze, control):
+def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, costume, gaze, look, control):
     for actor in ("lin", "gu", "su"):
         Image.new("RGB", (640, 800)).save(tmp_path / f"{actor}.png")
     frame = Image.new("RGB", (1024, 576))
@@ -96,16 +117,16 @@ def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, cost
         ids.convert("L").save(tmp_path / f"{name}-z.png")
         frame.save(tmp_path / f"{name}.png")
     root = tmp_path / "screen"
-    prepare(tmp_path, root, costume=costume, gaze=gaze)
-    verify(root, costume=costume, gaze=gaze)
+    prepare(tmp_path, root, costume=costume, gaze=gaze, look=look)
+    verify(root, costume=costume, gaze=gaze, look=look)
     with pytest.raises(ValueError, match="复评版本"):
         verify(root, costume=not costume)
     manifest = root / "frozen.json"
     original = json.loads(manifest.read_text())
     manifest.write_text(json.dumps({k: v for k, v in original.items() if k != control}))
     with pytest.raises(ValueError, match="冻结清单缺少"):
-        verify(root, costume=costume, gaze=gaze)
+        verify(root, costume=costume, gaze=gaze, look=look)
     manifest.write_text(json.dumps(original))
     frame.save(root / control)
     with pytest.raises(ValueError, match="冻结后文件发生变化"):
-        verify(root, costume=costume, gaze=gaze)
+        verify(root, costume=costume, gaze=gaze, look=look)

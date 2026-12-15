@@ -65,7 +65,13 @@ def jacket(ids: Image.Image, depth: Image.Image) -> tuple[Image.Image, Image.Ima
     return Image.merge("RGB", (red, updated, blue)), z
 
 
-def shoulder_graph(seed: int, *, gaze: bool, reverse: bool = False) -> dict:
+def gaze_text(side: str, *, frontal: bool) -> str:
+    """Keep the lapel and tie visible. Frontal stance is a separate, optional instruction."""
+    text = f"胸前的西装翻领和红领带清晰可见，正脸轻轻转向画面{side}侧，双眼透过眼镜看向画面{side}边"
+    return f"正面站立，{text}" if frontal else text
+
+
+def shoulder_graph(seed: int, *, gaze: bool, reverse: bool = False, frontal: bool = True) -> dict:
     (shot,) = dedicated({"case": "shoulder", "arm": "C", "seed": seed})
     stem = "jacket-reverse" if reverse else "jacket"
     for node, suffix in (("9", "z"), ("19", "ids")):
@@ -73,8 +79,5 @@ def shoulder_graph(seed: int, *, gaze: bool, reverse: bool = False) -> dict:
     if gaze:
         side = "右" if reverse else "左"
         subject = shot["35"]["inputs"]
-        subject["prompt"] = subject["prompt"].replace(
-            "正面对着镜头略微侧头",
-            f"正面站立，胸前的西装翻领和红领带清晰可见，正脸轻轻转向画面{side}侧，双眼透过眼镜看向画面{side}边",
-        )
+        subject["prompt"] = subject["prompt"].replace("正面对着镜头略微侧头", gaze_text(side, frontal=frontal))
     return shot

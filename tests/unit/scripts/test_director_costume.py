@@ -63,6 +63,11 @@ def test_smoothing_removes_internal_depth_seams_without_blurring_the_outline():
     revised = turn_middle(18743)
     assert {k for k in base if base[k] != revised[k]} == {"9", "35"}
     assert "画面左" in revised["35"]["inputs"]["prompt"]
+    turned = turn_middle(18743, frontal=False)
+    assert {k for k in revised if revised[k] != turned[k]} == {"35"}
+    assert "正面站立" not in turned["35"]["inputs"]["prompt"]
+    assert "红领带" in turned["35"]["inputs"]["prompt"]
+    assert "看向画面左边" in turned["35"]["inputs"]["prompt"]
 
 
 def test_both_portraits_share_the_base_frame_but_not_the_mask_or_sampler():
