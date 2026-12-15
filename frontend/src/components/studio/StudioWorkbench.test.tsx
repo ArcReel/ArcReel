@@ -112,7 +112,7 @@ it("从项目页返回已加载的分集时同步显示可编辑的脚本", asyn
   });
   await openWorkbench("live/episodes/1/script");
   const sidebar = within(screen.getByTestId("studio-sidebar"));
-  for (const name of ["原著与分集", "项目资产"]) {
+  for (const name of ["原文与分集", "项目资产"]) {
     fireEvent.click(sidebar.getByRole("button", { name }));
     fireEvent.click(sidebar.getByRole("button", { name: /^第 1 集/ }));
     const card = screen.getByRole("article", { name: "E1S01" });
@@ -282,7 +282,7 @@ it("广告项目只显示项目资产，能从资产页回到单集脚本", asyn
   }));
   const router = await openWorkbench("live/assets");
   const sidebar = within(screen.getByTestId("studio-sidebar"));
-  expect(sidebar.queryByRole("button", { name: "原著与分集" })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole("button", { name: "原文与分集" })).not.toBeInTheDocument();
   expect(sidebar.queryByRole("button", { name: "新建空白集" })).not.toBeInTheDocument();
   expect(sidebar.getByRole("button", { name: "项目资产" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(sidebar.getByRole("button", { name: "返回工作台" }));

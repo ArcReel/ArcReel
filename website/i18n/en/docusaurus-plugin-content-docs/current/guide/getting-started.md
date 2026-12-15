@@ -169,7 +169,7 @@ You can adjust the visual style, models, and voiceover in project settings. If s
 
 Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
-**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can edit story settings, import the full source and manage episodes. Select **+** beside Episodes to open a new blank episode. Use the episode row menu to rename, move or delete it. Review the impact list before confirming deletion.
+**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can edit story settings, import the full source and manage episodes. Select **New blank episode** beside **Episodes** to open a new episode. Use the menu on an episode card to rename, move or delete it. Review the impact list before confirming deletion.
 
 Inside an episode, the top bar switches between **Script**, **Storyboard** and **Edit**.
 
@@ -183,7 +183,7 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 ### 5.2 Episodes and Script {#episodes-and-script}
 
-For a long work, open **Source & episodes** and import the book. Place the cursor at the end of an episode and choose **Create episode up to cursor**, or check the scope and cost before confirming a model-assisted split. Both options append episodes. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
+For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode up to cursor**. You can also select **Split rest with AI** and review the scope and cost before confirming. Both options append episodes. When you reach the end, select **Add more chapters** to continue. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
 
 In **Compare**, select the paragraph number on a shot card to find its source passage. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or append it to your Agent draft for review before sending.
 

@@ -722,6 +722,9 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .paper [data-par] { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 2.8rem; margin-bottom: 1.28rem; border-radius: .4rem; }
 .paper [data-par]:focus { outline: none; background: var(--sg-brand-soft); }
 .paper small { position: absolute; left: 0; top: .48rem; font: .78rem/1.55 var(--font-mono); color: var(--sg-ink-3); user-select: none; }
+.paper.project-paper { max-width: 44rem; padding: 0; }
+.paper.project-paper [data-par]:focus { background: none; }
+.paper.project-paper small { color: var(--sg-ink-2); }
 .paper mark { background: var(--sg-warn-soft); color: inherit; }
 .paper mark[aria-current] { background: var(--sg-warn); color: var(--sg-island); }
 /* Keep the exit endpoint through Base UI's final closed frame. */

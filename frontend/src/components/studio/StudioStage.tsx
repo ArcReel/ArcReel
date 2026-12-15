@@ -52,7 +52,7 @@ export function warmProjectSource() {
 }
 
 function StudioProjectSource() {
-  // 本次挂载固定组件类型，避免稍后完成的预取重置编辑中的原著。
+  // 本次挂载固定组件类型，避免稍后完成的预取重置编辑中的原文。
   const [Source] = useState(() => prefetchedSource?.default ?? LazySource);
   return <Source />;
 }
@@ -124,7 +124,7 @@ export function StudioWorkArea() {
         {location.view === "settings" ? (
           <StudioProjectSettings key={location.project} />
         ) : location.view === "source" ? (
-          <main data-testid="studio-stage" data-stage-content="source" className="surface-island min-h-0 flex-1 overflow-y-auto">
+          <main data-testid="studio-stage" data-stage-content="source" className="surface-island @container/source min-h-0 flex-1 overflow-y-auto">
             <Suspense fallback={<div aria-busy className="m-6 h-24 rounded-xl bg-muted" />}><StudioProjectSource /></Suspense>
           </main>
         ) : (

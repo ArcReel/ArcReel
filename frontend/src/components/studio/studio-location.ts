@@ -7,7 +7,7 @@ import { parseSeconds } from "@/utils/app-link";
  *
  *   /app/studio                                   大厅
  *   /app/studio/:project                          进入项目：有分集时重定向到最近一集或首集脚本
- *   /app/studio/:project/source                  原著与分集
+ *   /app/studio/:project/source                  原文与分集
  *   /app/studio/:project/assets                  项目资产
  *   /app/studio/:project/episodes/:n/:stage       三阶段工作台
  *   /app/studio/:project/settings?tab=            项目设置（保留侧栏）

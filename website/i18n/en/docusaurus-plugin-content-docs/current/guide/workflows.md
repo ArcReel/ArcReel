@@ -294,7 +294,7 @@ Adapt these stages to your project. You can create a blank script and write dial
 
 Episode planning and script writing show the current phase and elapsed time. After 15 seconds, the workspace reminds you that you can switch pages while the task runs.
 
-Open **Source & episodes** in the sidebar to split an episode manually or have the text model split the remaining text. Review the scope and cost before confirming. Each episode owns its copy of the text. Changes to the full source leave these copies intact.
+Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode up to cursor**. You can also choose **Split rest with AI** to have the text model split the remaining text. Review the scope and cost before confirming. Each episode owns its copy of the text. Changes to the full source leave these copies intact.
 
 In the episode’s **Script** stage, save the episode source and select **Generate script**. Check the scope and cost before confirming. For a complete script, open the **···** menu for **Continue writing** or **Rewrite entire episode**. You only need a text model. Each complete shot appears in the script with its visual prompts.
 
