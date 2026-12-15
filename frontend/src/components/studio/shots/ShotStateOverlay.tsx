@@ -44,7 +44,7 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
   return <>
     {!video && status?.kept_from_older_prompt && <span className="absolute top-3 left-3"><span className="glass-surface inline-block rounded-full px-3 py-1 text-xs text-foreground">{t("shots_kept")}</span></span>}
     <div className={`pointer-events-none absolute inset-x-0 mx-auto max-w-[37.5rem] space-y-2 overflow-y-auto p-3 text-sm [&>*]:pointer-events-auto ${comparingMedia ? "bottom-14 max-h-[calc(100%-3.5rem)]" : "bottom-0 max-h-[90%]"}`}>
-      {busy && <div className="glass-surface text-foreground space-y-2 rounded-2xl p-3">
+      {busy && <div className="sg-reveal glass-surface text-foreground space-y-2 rounded-2xl p-3">
         <div className="flex items-center gap-2"><Sparkles className="size-4" />
           <b>{t(task.status === "running" ? "shots_generating" : "shots_queued")}</b>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{task.model ?? task.provider_id ?? task.task_id}</span>
@@ -57,7 +57,7 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
           <p className="text-xs text-muted-foreground">{t("studio_task_locked")}</p>
         </>}
       </div>}
-      {task?.status === "failed" && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+      {task?.status === "failed" && <div className="sg-reveal glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <AlertTriangle className="size-4 text-warn" /><div className="min-w-32 flex-1">
           <b>{t("shots_failed")}</b><p className="max-h-24 overflow-y-auto text-xs text-muted-foreground wrap-anywhere">{error}</p>
         </div>
@@ -65,7 +65,7 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
           disabled={disabled} dirty={false} retry />
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
       </div>}
-      {stale && !busy && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+      {stale && !busy && <div className="sg-reveal glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <Clock className="size-4 text-warn" />
         <div className="min-w-32 flex-1"><b>{t(diff?.prompt_changed ? "shots_prompt_changed" : "shots_stale")}</b>
           <p className="text-xs text-muted-foreground">{diff?.prompt_changed ? t("shots_changed_hint") : diff?.reasons.map((r) => t(`shots_${r}`)).join(" · ")}</p>

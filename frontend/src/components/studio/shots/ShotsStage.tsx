@@ -107,7 +107,7 @@ export function ShotsStage() {
       <ShotFilmstripDock read={read} />
     </div>
     {view.grid && <ShotGrid read={read} />}
-    {view.viewing && <ShotViewer read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false, viewerMode: undefined, compareVersions: false })} />}
+    <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
   </div>;
 }
 

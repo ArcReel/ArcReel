@@ -66,7 +66,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
 
   return (
     <section data-testid="shot-grid" aria-labelledby="shot-grid-title"
-      className="surface-island absolute inset-0 z-sticky flex min-h-0 flex-col">
+      className="sg-reveal surface-island absolute inset-0 z-sticky flex min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <h3 id="shot-grid-title" ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold outline-none">
           {t("shots_grid_open")} <span className="font-mono text-xs text-muted-foreground">{duration}s</span>

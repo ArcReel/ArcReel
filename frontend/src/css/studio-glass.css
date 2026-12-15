@@ -578,4 +578,11 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     --sg-ink: white;
     --sg-glass-solid: #292b30;
 }
+.sg-reveal {
+    transition: opacity 160ms var(--sg-ease-out), transform 180ms var(--sg-ease-out);
+}
+@starting-style {
+    .sg-reveal { opacity: 0; transform: translateY(4px); }
+}
+[data-sg-motion="reduce"] .sg-reveal { transform: none !important; }
 .shot-darkroom .sg-seg-thumb { background: rgb(255 255 255 / .16); }

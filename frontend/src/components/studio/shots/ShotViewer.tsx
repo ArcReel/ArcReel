@@ -39,8 +39,8 @@ function bounded(view: View, pane: HTMLElement | null) {
   return clampPan(view, pane.clientWidth, pane.clientHeight, image.naturalWidth * scale, image.naturalHeight * scale);
 }
 
-export function ShotViewer({ read, previewRef, onClose }: {
-  read: EpisodeScriptRead; previewRef: React.RefObject<HTMLVideoElement | null>; onClose: () => void;
+export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }: {
+  open?: boolean; read: EpisodeScriptRead; previewRef: React.RefObject<HTMLVideoElement | null>; onClose: () => void; onClosed?: () => void;
 }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
@@ -54,7 +54,7 @@ export function ShotViewer({ read, previewRef, onClose }: {
   const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const video = reference || (view.viewerMode ?? shotPreviewMode(view.preview, shot)) === "video";
   const resource = video ? videoResource(read.kind) : "storyboards";
-  const history = useVersions(project, resource, shot?.id ?? null);
+  const history = useVersions(project, resource, open ? (shot?.id ?? null) : null);
   const list = history.list ?? [];
   const current = list.find((v) => v.is_current);
   const draft = useShotDrafts((s) => episode ? s.drafts[shotDraftKey({ project, episode, id })] : undefined);
@@ -108,7 +108,7 @@ export function ShotViewer({ read, previewRef, onClose }: {
     ...(list.length > 1 ? [{ value: "compare" as const, label: t("shots_compare") }] : []),
   ];
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) onClosed?.(); }}>
       <DialogContent size="viewer" aria-modal="true" showCloseButton={false} onKeyDown={onKeyDown}
         className="shot-darkroom surface-media w-screen max-w-none rounded-none text-white backdrop-blur-md">
         <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-3">
@@ -357,14 +357,14 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
         </div>
         <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
         <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
-        <div role="slider" aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={split}
+        <div role="slider" aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
           tabIndex={0} className="absolute inset-y-0 left-(--split) flex w-7 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center before:absolute before:inset-y-0 before:w-0.5 before:bg-white"
           onDoubleClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }}
           onPointerMove={(e) => {
             if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
             const rect = e.currentTarget.parentElement!.getBoundingClientRect();
-            setSplit(Math.min(100, Math.max(0, Math.round(100 * (e.clientX - rect.left) / rect.width))));
+            setSplit(Math.min(100, Math.max(0, 100 * (e.clientX - rect.left) / rect.width)));
           }}
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

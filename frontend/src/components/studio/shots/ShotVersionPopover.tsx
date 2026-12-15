@@ -95,7 +95,7 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
     </span>;
   };
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger render={<Button size="sm" variant="ghost" aria-label={t("history_versions")} disabled={!list.length && !history.retry} />}>
+    <PopoverTrigger render={<Button size="sm" variant="ghost" className="w-24 shrink-0 justify-end" aria-label={t("history_versions")} disabled={!list.length && !history.retry} />}>
       <span className="flex pl-1">{list.slice(0, 3).map((v) => thumb(v, true))}</span>
       <span className="font-mono">{current ? `v${current.version}` : t("history_versions")}</span><ChevronDown />
     </PopoverTrigger>

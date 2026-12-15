@@ -105,7 +105,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   };
 
   return (
-    <div data-testid="shot-batch" className="glass-surface relative mx-2.5 mb-2.5 flex max-h-[60%] shrink-0 flex-col overflow-hidden rounded-2xl text-sm">
+    <div data-testid="shot-batch" className="sg-reveal glass-surface relative mx-2.5 mb-2.5 flex max-h-[60%] shrink-0 flex-col overflow-hidden rounded-2xl text-sm">
       <div className="space-y-2 overflow-y-auto p-3">
         <div className="flex flex-wrap items-center gap-2">
           {!reference && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}
