@@ -13,7 +13,9 @@ import { taskPercent, useShotAgent } from "./ShotFilmstripDock";
 import type { ShotFacts } from "./episode-shots";
 import { GenerateButton } from "./ShotInspector";
 
-export function ShotStateOverlay({ shot, video, disabled }: { shot: ShotFacts; video: boolean; disabled: boolean }) {
+export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
+  shot: ShotFacts; video: boolean; disabled: boolean; comparingMedia?: boolean;
+}) {
   const { t } = useTranslation("dashboard");
   const { location: { project, episode } } = useStudio();
   const [writing, setWriting] = useState(false);
@@ -40,35 +42,35 @@ export function ShotStateOverlay({ shot, video, disabled }: { shot: ShotFacts; v
   const stale = !video && shot.image && status?.storyboard_status === "stale";
   const keepButton = diff?.keep_token && <Button size="sm" disabled={disabled || writing} onClick={() => void keep()}>{t("shots_keep")}</Button>;
   return <>
-    {!video && status?.kept_from_older_prompt && <span className="glass-media absolute top-3 left-3 rounded-full px-3 py-1 text-xs">{t("shots_kept")}</span>}
-    <div className="absolute inset-x-3 bottom-3 mx-auto max-h-[90%] max-w-xl space-y-2 overflow-y-auto text-sm">
-      {busy && <div className="glass-media space-y-2 rounded-2xl p-3">
+    {!video && status?.kept_from_older_prompt && <span className="absolute top-3 left-3"><span className="glass-surface inline-block rounded-full px-3 py-1 text-xs text-foreground">{t("shots_kept")}</span></span>}
+    <div className={`pointer-events-none absolute inset-x-0 mx-auto max-w-[37.5rem] space-y-2 overflow-y-auto p-3 text-sm [&>*]:pointer-events-auto ${comparingMedia ? "bottom-14 max-h-[calc(100%-3.5rem)]" : "bottom-0 max-h-[90%]"}`}>
+      {busy && <div className="glass-surface text-foreground space-y-2 rounded-2xl p-3">
         <div className="flex items-center gap-2"><Sparkles className="size-4" />
           <b>{t(task.status === "running" ? "shots_generating" : "shots_queued")}</b>
-          <span className="min-w-0 flex-1 truncate">{task.model ?? task.provider_id ?? task.task_id}</span>
-          {task.status === "queued" ? <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" disabled={disabled || writing}
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{task.model ?? task.provider_id ?? task.task_id}</span>
+          {task.status === "queued" ? <Button variant="outline" size="sm" disabled={disabled || writing}
             onClick={() => void run(() => useTasksStore.getState().cancelTask(task.task_id))}>{t("common:cancel")}</Button>
             : <span className="font-mono">{pct === undefined ? "—" : pct}%</span>}
         </div>
         {task.status === "running" && <>
-          <progress max={100} value={pct} className="block h-1.5 w-full accent-white" />
-          <p className="text-xs text-white/70">{t("studio_task_locked")}</p>
+          <progress max={100} value={pct} className="block h-1.5 w-full accent-primary" />
+          <p className="text-xs text-muted-foreground">{t("studio_task_locked")}</p>
         </>}
       </div>}
-      {task?.status === "failed" && <div className="glass-media flex flex-wrap items-center gap-2 rounded-2xl p-3">
-        <AlertTriangle className="size-4 text-amber-300" /><div className="min-w-32 flex-1">
-          <b>{t("shots_failed")}</b><p className="max-h-24 overflow-y-auto text-xs wrap-anywhere">{error}</p>
+      {task?.status === "failed" && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+        <AlertTriangle className="size-4 text-warn" /><div className="min-w-32 flex-1">
+          <b>{t("shots_failed")}</b><p className="max-h-24 overflow-y-auto text-xs text-muted-foreground wrap-anywhere">{error}</p>
         </div>
         <GenerateButton shot={shot} resource={task.task_type === "storyboard" ? "storyboard" : shot.reference ? "reference_video" : "video"}
           disabled={disabled} dirty={false} retry />
-        <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
+        <Button variant="outline" size="sm" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
       </div>}
-      {stale && !busy && <div className="glass-media flex flex-wrap items-center gap-2 rounded-2xl p-3">
-        <Clock className="size-4 text-amber-300" />
+      {stale && !busy && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+        <Clock className="size-4 text-warn" />
         <div className="min-w-32 flex-1"><b>{t(diff?.prompt_changed ? "shots_prompt_changed" : "shots_stale")}</b>
-          <p className="text-xs text-white/75">{diff?.prompt_changed ? t("shots_changed_hint") : diff?.reasons.map((r) => t(`shots_${r}`)).join(" · ")}</p>
+          <p className="text-xs text-muted-foreground">{diff?.prompt_changed ? t("shots_changed_hint") : diff?.reasons.map((r) => t(`shots_${r}`)).join(" · ")}</p>
         </div>
-        {diff && <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" onClick={() => setComparing(true)}>{t("shots_changes")}</Button>}
+        {diff && <Button variant="outline" size="sm" onClick={() => setComparing(true)}>{t("shots_changes")}</Button>}
         {keepButton}
       </div>}
     </div>

@@ -151,10 +151,19 @@ export interface ShotsView {
   grid: boolean;
   selecting: boolean;
   picked: string[];
-  preview: "image" | "video";
+  preview: "image" | "video" | "compare";
   /** 查看浮层打开（展示当前选中镜头）。 */
   viewing: boolean;
-  viewerMode?: "image" | "video" | "compare";
+  viewerMode?: "image" | "video";
+  /** 查看器对比同类媒体的两个版本，独立于舞台的图像与视频对照。 */
+  compareVersions?: boolean;
+}
+
+/** 只为当前镜头回退，不改写用户选中的对照模式。 */
+export function shotPreviewMode(preview: ShotsView["preview"], shot?: ShotFacts): ShotsView["preview"] {
+  if (shot?.reference) return "video";
+  if (preview !== "compare" || (shot?.image && shot.video)) return preview;
+  return shot?.video ? "video" : "image";
 }
 
 const EMPTY_VIEW: ShotsView = { query: "", filter: "all", grid: false, selecting: false, picked: [], preview: "image", viewing: false };

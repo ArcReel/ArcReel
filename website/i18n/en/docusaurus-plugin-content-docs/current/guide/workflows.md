@@ -409,7 +409,11 @@ Before starting, confirm:
 
 #### Browse and Batch-Generate in Storyboard {#browse-and-batch-shots}
 
-The filmstrip at the bottom of **Storyboard** lists the episode's shots in script order. Click the shot count to search by ID or text, filter for shots that need attention, or change thumbnail size. Click **+** to insert a shot before or after the selected shot. Click a shot to review its text, duration, and models in the inspector; when no filter is active, drag the handle to reorder shots. The generate buttons at the bottom of the inspector show both the action and the estimated price. When no video model is available, the button area shows **Video model needed** with a link to model settings. Each shot uses the project's image and video models by default, and you can pick different ones per shot. Save unsaved changes before generating; when you switch shots or leave, the workbench asks whether to save or discard them.
+The filmstrip at the bottom of **Storyboard** lists the episode's shots in script order. Click the shot count to search by ID or text, filter for shots that need attention, or change thumbnail size. Click **+** to insert a shot before or after the selected shot. When no filter is active, drag the handle to reorder shots.
+
+Select a shot and review its prompt and asset references in the **Storyboard** card. Adjust the video prompt, duration, and dialogue in **Video**. Expand **Script & source** to edit the text. Reference-to-video projects show only the video card. Each card uses the project model by default. You can override it for this shot. If no video model is configured, click **Set up video model** at the top right of the card. Save changes, then check the estimate and generate from the bottom of the inspector. If you switch shots or leave with unsaved changes, the workbench asks whether to save or discard them.
+
+When a shot has both a storyboard image and a video, click **Side by side** below the stage to check the first frame while playing the video. If you switch to a shot with only one of the two, the stage shows the available image or video.
 
 If **Prompt changed** appears after you save, click **Review changes** to compare the original and current prompts alongside the image. **Keep image and new prompt** is available only when the prompt is the sole verified difference. This costs nothing and the choice stays with that version when you switch away and back. Changes to references or style still need review.
 

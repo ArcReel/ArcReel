@@ -28,7 +28,10 @@ beforeEach(() => {
   vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("offline"));
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  useProjectsStore.setState({ currentProjectName: null });
+});
 
 it("protects a filtered-out shot until the editor explicitly resumes", () => {
   useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "E1S02", picked: [] });
@@ -59,4 +62,29 @@ it("rebases the edited prompt on the remote revision and retries only the local 
   await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
     expected_revision: 7, operations: [{ op: "update", id: target.id, fields: { image_prompt: "我的画面" } }],
   })));
+});
+
+it("offers model setup alongside a missing reference without probing an empty video catalog", async () => {
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "", default_image_backend: "", default_text_backend: "",
+      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      video_poll_timeout_seconds: 3600, agent_session_cleanup_delay_seconds: 300, agent_max_concurrent_sessions: 5,
+    },
+    options: { image_backends: [], video_backends: [], text_backends: [] },
+  });
+  useProjectsStore.setState({ currentProjectName: target.project });
+  const capabilities = vi.spyOn(API, "getVideoCapabilities");
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0,
+  });
+  inspector();
+  const configure = await screen.findByRole("button", { name: /配置视频模型/ });
+  expect(capabilities).not.toHaveBeenCalled();
+  const footer = screen.getByTestId("shot-inspector-footer");
+  expect(footer).not.toContainElement(configure);
+  expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
+  expect(footer).toHaveTextContent("需要图像模型");
+  fireEvent.click(configure);
+  expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
 });

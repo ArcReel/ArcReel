@@ -566,7 +566,7 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 
 /* Shots • compact controls and a theme-independent review room. */
 .shot-seg button { height: 1.75rem; padding-inline: .55rem; font-size: .8rem; }
-.model-chip { height: 2rem; padding-inline: .5rem; border-radius: .8rem; font-size: .8rem; }
+.model-chip { height: 1.75rem; padding-inline: .625rem; border-radius: 999px; font-size: .75rem; }
 .shot-darkroom[data-size="viewer"] {
     height: 100dvh;
     max-height: 100dvh;

@@ -9,7 +9,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
-import { matchesShot, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { matchesShot, shotPreviewMode, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { useRestore, useVersions, versionUrl, VersionReadFailure } from "./ShotVersionPopover";
 
@@ -52,7 +52,7 @@ export function ShotViewer({ read, previewRef, onClose }: {
   const shot = read.shots[index];
   const reference = read.kind === "video_units";
   const portrait = useStudioProject()?.aspect_ratio === "9:16";
-  const video = reference || ((view.viewerMode === "compare" ? view.preview : view.viewerMode ?? view.preview) === "video");
+  const video = reference || (view.viewerMode ?? shotPreviewMode(view.preview, shot)) === "video";
   const resource = video ? videoResource(read.kind) : "storyboards";
   const history = useVersions(project, resource, shot?.id ?? null);
   const list = history.list ?? [];
@@ -64,7 +64,7 @@ export function ShotViewer({ read, previewRef, onClose }: {
   const [wipe, setWipe] = useState(false);
   const [picks, setPicks] = useState<{ key: string; a?: number; b?: number }>({ key: "" });
   const key = JSON.stringify([project, episode, id, resource]);
-  const compare = view.viewerMode === "compare" && list.length >= 2;
+  const compare = view.compareVersions && list.length >= 2;
   const a = list.find((v) => key === picks.key && v.version === picks.a) ?? current ?? list[0];
   const b = list.find((v) => key === picks.key && v.version === picks.b) ?? list.find((v) => v.version !== a?.version);
   const path = video ? shot?.video : shot?.image;
@@ -82,7 +82,8 @@ export function ShotViewer({ read, previewRef, onClose }: {
     if (!target) return;
     setZoom(FIT);
     const nextVideo = reference || (video && !!target.video) || (!target.image && !!target.video);
-    update({ viewerMode: nextVideo ? "video" : "image", preview: nextVideo ? "video" : "image" });
+    const viewerMode = nextVideo ? "video" : "image";
+    update({ viewerMode, compareVersions: false, preview: view.preview === "compare" ? "compare" : viewerMode });
     go({ ...location, review: undefined, selection: { kind: "shot", shot_id: target.id } });
   };
   const changeZoom = (scale: number) => {
@@ -116,7 +117,15 @@ export function ShotViewer({ read, previewRef, onClose }: {
             {current && <span className="glass-media rounded-lg px-2 py-1 font-mono text-xs">v{current.version}</span>}
           </DialogTitle>
           <SegmentedControl className="shot-seg" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
-            onChange={(viewerMode) => { setZoom(FIT); if (viewerMode !== "compare") selectPreview(viewerMode); update({ viewerMode }); }} />
+            onChange={(mode) => {
+              setZoom(FIT);
+              if (mode === "compare") {
+                update({ compareVersions: true });
+              } else {
+                if (view.preview !== "compare") selectPreview(mode);
+                update({ viewerMode: mode, compareVersions: false });
+              }
+            }} />
           <Button variant="ghost" className="justify-self-end" aria-label={t("common:close")} onClick={onClose}>Esc <X /></Button>
         </header>
         <div ref={stage} data-viewer-shot={id} className="relative flex min-h-0 flex-1 gap-1">

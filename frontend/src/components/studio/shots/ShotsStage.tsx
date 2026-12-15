@@ -11,7 +11,7 @@ import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { StudioFailureCanvas } from "../StudioPendingItems";
 import { ScriptStatus } from "../StageHeader";
-import { matchesShot, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotGrid } from "./ShotGrid";
 import { ShotFilmstripDock } from "./ShotFilmstripDock";
@@ -39,7 +39,7 @@ export function ShotsStage() {
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {
     pendingStart.current = start ?? null;
-    if (target) updateView({ grid: false, viewing: false });
+    if (target) updateView({ grid: false, viewing: false, compareVersions: false });
   }, [appLinkId, target, start, updateView]);
 
   useLayoutEffect(() => {
@@ -107,7 +107,7 @@ export function ShotsStage() {
       <ShotFilmstripDock read={read} />
     </div>
     {view.grid && <ShotGrid read={read} />}
-    {view.viewing && <ShotViewer read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false, viewerMode: undefined })} />}
+    {view.viewing && <ShotViewer read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false, viewerMode: undefined, compareVersions: false })} />}
   </div>;
 }
 
@@ -153,9 +153,12 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const shot = id ? read.shots.find((item) => item.id === id) : undefined;
   const reference = read.kind === "video_units";
-  const video = reference || view.preview === "video";
-  const media = video ? shot?.video : shot?.image;
-  const url = media ? API.getFileUrl(location.project, media, fingerprint(media)) : null;
+  const preview = reference ? "video" : shotPreviewMode(view.preview, shot);
+  const video = preview === "video";
+  const compare = preview === "compare";
+  const mediaUrl = (path?: string | null) => path ? API.getFileUrl(location.project, path, fingerprint(path)) : null;
+  const imageUrl = video ? null : mediaUrl(shot?.image);
+  const clipUrl = video || compare ? mediaUrl(shot?.video) : null;
 
   const resource = video ? videoResource(read.kind) : "storyboards";
   const history = useVersions(location.project, resource, shot?.id ?? null);
@@ -163,15 +166,24 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const draft = useShotDrafts((s) => id && location.episode ? s.drafts[shotDraftKey({ project: location.project, episode: location.episode, id })] : undefined);
   const disabled = !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
-  const open = () => updateView({ viewing: true, viewerMode: video ? "video" : "image" });
+  const openImage = () => updateView({ viewing: true, viewerMode: "image" });
+  const openVideo = () => updateView({ viewing: true, viewerMode: "video" });
+  const open = video ? openVideo : openImage;
+  const panes = portrait
+    ? "grid-rows-2 @xs:grid-cols-2 @xs:grid-rows-1"
+    : "grid-rows-2 @2xl:grid-cols-2 @2xl:grid-rows-1";
   return <>
     <div data-preview-shot={shot?.id} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/65 p-3 dark:bg-[#0D0F13] [container-type:size]">
-      {!shot ? <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p> : url ? (
-        <div className="surface-media relative overflow-hidden rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.08),0_22px_50px_-22px_rgba(0,0,0,0.42)] ring-1 ring-black/8 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.07),0_24px_56px_-20px_rgba(0,0,0,0.85)] dark:ring-white/8" style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(calc(100cqh - 1.5rem), calc((100cqw - 1.5rem) * 16 / 9))" : "min(calc(100cqh - 1.5rem), calc((100cqw - 1.5rem) * 9 / 16))" }}>
-          {video ? <ShotClip src={url} videoRef={videoRef} covered={view.grid || view.viewing} onExpand={open} /> :
-            <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={open}>
-              <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />
-            </button>}
+      {!shot ? <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p> : imageUrl || clipUrl ? (
+        <div className={`grid size-full gap-3 ${compare ? panes : "grid-cols-1"}`}>
+          {imageUrl && <StageFrame portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
+            <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
+              <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
+            </button>
+          </StageFrame>}
+          {clipUrl && <StageFrame portrait={portrait} tag={compare ? t("shots_preview_video") : undefined}>
+            <ShotClip src={clipUrl} videoRef={videoRef} covered={view.grid || view.viewing} onExpand={openVideo} />
+          </StageFrame>}
         </div>
       ) : video && history.retry ? <VersionReadFailure retry={history.retry} />
         : video && !history.list ? <p role="status" className="text-sm text-muted-foreground">{t("common:loading")}</p>
@@ -181,20 +193,38 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
           </div>
         : <div className="max-w-md space-y-2 p-5 text-center text-sm"><p className="font-medium text-foreground">{t(video ? "shots_no_video" : "shots_no_image")}</p>
             <p className="line-clamp-4 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</p></div>}
-      {shot && <ShotStateOverlay key={shot.id} shot={shot} video={video} disabled={disabled} />}
+      {shot && <ShotStateOverlay key={shot.id} shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
     </div>
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm">
         <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs">{shot?.id}</b>
         <span className="truncate">{shot?.row.note || shot?.excerpt}</span>
       </div>
-      {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={view.preview}
-        onChange={selectPreview} options={[{ value: "image", label: t("shots_preview_image") }, { value: "video", label: t("shots_preview_video") }]} />}
-      <Button size="sm" variant="ghost" aria-keyshortcuts="Space" disabled={!url && !unselected} onClick={open}>
+      {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
+        onChange={selectPreview} options={[
+          { value: "image", label: t("shots_preview_image") },
+          { value: "video", label: t("shots_preview_video") },
+          { value: "compare", label: t("shots_preview_compare"), disabled: !shot?.image || !shot.video, title: t("shots_preview_compare_hint") },
+        ]} />}
+      <Button size="sm" variant="ghost" aria-keyshortcuts="Space" disabled={!imageUrl && !clipUrl && !unselected} onClick={open}>
         <Expand />{t("shots_view_short")}
       </Button>
       {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
-        compare={() => updateView({ viewing: true, viewerMode: "compare" })} />}
+        compare={() => updateView({ viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
     </div>
   </>;
+}
+
+function StageFrame({ portrait, tag, children }: { portrait: boolean; tag?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-0 min-w-0 items-center justify-center [container-type:size]">
+      <div className="surface-media relative overflow-hidden rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.08),0_22px_50px_-22px_rgba(0,0,0,0.42)] ring-1 ring-black/8 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.07),0_24px_56px_-20px_rgba(0,0,0,0.85)] dark:ring-white/8"
+        style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(100cqh, 100cqw * 16 / 9)" : "min(100cqh, 100cqw * 9 / 16)" }}>
+        {children}
+        {tag && <span className="pointer-events-none absolute top-2 left-2">
+          <span className="glass-media inline-block rounded-full px-2.5 py-1 text-xs font-medium">{tag}</span>
+        </span>}
+      </div>
+    </div>
+  );
 }

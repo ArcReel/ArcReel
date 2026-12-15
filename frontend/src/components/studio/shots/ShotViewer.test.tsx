@@ -28,7 +28,7 @@ it("opens comparison directly, moves the on-image divider without navigating and
   const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } }, go } as unknown as StudioContextValue;
   const shot = shotFacts({ segment_id: id, generated_assets: { storyboard_image: "storyboards/a.png" } }, "segments");
   useStudioStore.getState().setViewState(shotsViewKey(1), {
-    viewing: true, viewerMode: "compare", preview: "image", filter: "all", query: "",
+    viewing: true, viewerMode: "image", compareVersions: true, preview: "image", filter: "all", query: "",
   });
   vi.spyOn(API, "getVersions").mockResolvedValue({
     current_version: 2, resource_type: "storyboards", resource_id: id,
@@ -50,4 +50,26 @@ it("opens comparison directly, moves the on-image divider without navigating and
   fireEvent.click(screen.getByRole("button", { name: /将此版设为当前/ }));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect(restore).toHaveBeenCalledWith("probe", "storyboards", id, 1);
+});
+
+it("compares video versions when opened from the video pane of a side-by-side stage", async () => {
+  const id = "E1S08";
+  const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } } } as StudioContextValue;
+  const shot = shotFacts({ segment_id: id, generated_assets: { storyboard_image: "image.png", video_clip: "clip.mp4" } }, "segments");
+  useStudioStore.getState().setViewState(shotsViewKey(1), {
+    viewing: true, viewerMode: "video", preview: "compare", filter: "all", query: "",
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(API, "getVersions").mockResolvedValue({
+    current_version: 2, resource_type: "videos", resource_id: id,
+    versions: [1, 2].map((version) => ({ version, filename: "a", file: version + ".mp4", file_size: 1,
+      created_at: "2026-08-01", is_current: version === 2 })),
+  });
+  const { unmount } = render(<StudioContext.Provider value={context}>
+    <ShotViewer read={{ shots: [shot], kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
+      previewRef={{ current: null }} onClose={vi.fn()} />
+  </StudioContext.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "对比" }));
+  expect(screen.getByRole("dialog").querySelectorAll("video")).toHaveLength(2);
+  unmount();
 });

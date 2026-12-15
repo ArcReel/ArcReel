@@ -29,15 +29,15 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
       : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, id: name, path: row.product_sheet }));
     return { key, label, type, options, names: (value[key] as string[] | undefined) ?? [] } as const;
   });
-  return <section className="space-y-2">
+  return <section className="space-y-1.5 border-t border-border/50 pt-1">
     <div className="flex items-center justify-between">
       <span className="text-xs font-medium text-muted-foreground">{t("shots_assets")}</span>
-      <Button size="xs" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("shots_raw")}</Button>
+      <Button size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("shots_raw")}</Button>
     </div>
     <div className="flex flex-wrap gap-1.5">
       {groups.map(({ key, names, type, options }) => names.map((name) => {
         const asset = options.find((option) => normalizeAssetName(name) === normalizeAssetName(option.name));
-        return <button key={key + name} type="button" className="flex max-w-full items-center gap-1 rounded-full bg-muted py-1 pr-2 pl-1 text-xs hover:bg-accent"
+        return <button key={key + name} type="button" className="flex max-w-full items-center gap-1 rounded-full bg-background/85 py-1 pr-2 pl-1 text-xs hover:bg-accent"
           onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.id ?? name }, "assets")}>
           {asset?.path ? <img alt="" className="size-6 rounded-full object-cover" src={API.getFileUrl(location.project, asset.path, fingerprint(asset.path), { width: 160 })} /> :
             <span className="rounded-full bg-warn/10 px-1.5 py-1 text-warn">{t("shots_missing_sheet")}</span>}
@@ -45,7 +45,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
         </button>;
       }))}
       <Popover>
-        <PopoverTrigger render={<Button size="icon-sm" variant="outline" disabled={disabled} aria-label={t("shots_add_asset")} />}><Plus /></PopoverTrigger>
+        <PopoverTrigger render={<Button size="icon-sm" className="rounded-full" variant="outline" disabled={disabled} aria-label={t("shots_add_asset")} />}><Plus /></PopoverTrigger>
         <PopoverContent align="start" className="glass-surface overflow-hidden rounded-xl">
           <Input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("shots_find_asset")} placeholder={t("shots_find_asset")} />
           <div className="max-h-64 overflow-y-auto">
