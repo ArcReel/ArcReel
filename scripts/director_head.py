@@ -5,7 +5,7 @@ import json
 from math import exp
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 
 def _face_relief(dx: int, dy: int) -> int:
@@ -17,6 +17,40 @@ def _face_relief(dx: int, dy: int) -> int:
     value = 92 + 60 * bump(-7, 26, 15, 15) + 75 * bump(-10, 28, 3, 5)
     value -= 51 * (bump(-15, 22, 3, 2) + bump(-2, 22, 5, 2)) + 37 * bump(-8, 35, 6, 2)
     return round(value)
+
+
+def turn_gu_face(ids: Image.Image, depth: Image.Image) -> Image.Image:
+    """Bring the middle actor's nearer face toward screen-left. Leave the body untouched."""
+    if ids.size != (1024, 576) or depth.size != ids.size:
+        raise ValueError("Expected paired 1024×576 controls")
+    green = ids.convert("RGB").getchannel("G")
+    box = green.getbbox()
+    if box == (461, 204, 568, 502):
+        return ImageOps.mirror(turn_gu_face(ImageOps.mirror(ids), ImageOps.mirror(depth)))
+    bounds = (456, 204, 563, 502)
+    if box != bounds:
+        raise ValueError("Unexpected middle actor bounds")
+    source = depth.convert("L")
+    turned = source.copy()
+    for y in range(208, 257):
+        xs = [x for x in range(bounds[0], bounds[2]) if green.getpixel((x, y))]
+        if len(xs) < 2:
+            continue
+        left, right = xs[0], xs[-1]
+        span = right - left
+        for x in xs:
+            side = (right - x) / span * 2 - 1
+            nose = exp(-(((x - (left + span * 0.32)) / 3) ** 2 + ((y - 232) / 6) ** 2))
+            value = source.getpixel((x, y))
+            if not isinstance(value, int):
+                raise ValueError("Expected grayscale depth")
+            turned.putpixel((x, y), max(1, min(255, value + round(36 * side + 28 * nose))))
+    changed = ImageChops.difference(turned, source)
+    if changed.crop((0, 0, 1024, 208)).getbbox() or changed.crop((0, 257, 1024, 576)).getbbox():
+        raise ValueError("Face turn left the head")
+    if ImageChops.subtract(changed, green).getbbox():
+        raise ValueError("Face turn left the actor")
+    return turned
 
 
 def head_guide(ids: Image.Image, depth: Image.Image, *, facing: bool, bun: bool) -> Image.Image:

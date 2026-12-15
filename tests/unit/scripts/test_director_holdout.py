@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 from scripts.director_costume import ensemble, turn_middle
 from scripts.director_evaluation import CRITERIA
 from scripts.director_holdout import evaluate, graphs, prepare, samples, verify
+from scripts.director_screen import PREFIX
 from scripts.director_screen import samples as prior_samples
 
 
@@ -68,6 +69,20 @@ def test_look_revision_drops_frontal_stance_on_new_seeds():
             assert stage == turn_middle(row["seed"], frontal=False)
 
 
+def test_face_revision_replaces_only_the_middle_depth_on_new_seeds():
+    rows = samples(face=True)
+    earlier = (samples(), samples(costume=True), samples(gaze=True), samples(look=True), prior_samples())
+    assert not {row["seed"] for row in rows} & {row["seed"] for group in earlier for row in group}
+    for row in rows:
+        if row["arm"] != "C" or row["case"] != "depth":
+            continue
+        body = graphs(row)[0]
+        plain = turn_middle(row["seed"], frontal=False)
+        assert body["9"]["inputs"]["image"] == f"{PREFIX}gu-face-z.png"
+        body["9"]["inputs"]["image"] = plain["9"]["inputs"]["image"]
+        assert body == plain
+
+
 def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
     key = {str(i): row["id"] for i, row in enumerate(samples())}
     ratings = [{"code": code, **dict.fromkeys(CRITERIA, True), "reason": "朝向"} for code in key]
@@ -87,19 +102,22 @@ def test_holdout_rejects_previous_ids_and_requires_two_shoulders():
     with pytest.raises(ValueError, match="18"):
         evaluate(ratings, key, look=True)
     with pytest.raises(ValueError, match="18"):
+        evaluate(ratings, key, face=True)
+    with pytest.raises(ValueError, match="18"):
         evaluate(ratings, {**key, "0": prior_samples()[0]["id"]})
 
 
 @pytest.mark.parametrize(
-    ("costume", "gaze", "look", "control"),
+    ("costume", "gaze", "look", "face", "control"),
     [
-        (False, False, False, "jacket-z.png"),
-        (True, False, False, "dress-ids.png"),
-        (False, True, False, "dress-smooth-z.png"),
-        (False, False, True, "dress-smooth-z.png"),
+        (False, False, False, False, "jacket-z.png"),
+        (True, False, False, False, "dress-ids.png"),
+        (False, True, False, False, "dress-smooth-z.png"),
+        (False, False, True, False, "dress-smooth-z.png"),
+        (False, False, False, True, "gu-face-z.png"),
     ],
 )
-def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, costume, gaze, look, control):
+def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, costume, gaze, look, face, control):
     for actor in ("lin", "gu", "su"):
         Image.new("RGB", (640, 800)).save(tmp_path / f"{actor}.png")
     frame = Image.new("RGB", (1024, 576))
@@ -113,20 +131,22 @@ def test_holdout_freeze_checks_materials_and_requires_every_input(tmp_path, cost
         ImageDraw.Draw(ids).rectangle(bounds, fill=color)
         if name == "depth-grounded":
             ImageDraw.Draw(ids).rectangle((692, 251, 777, 457), fill="blue")
+            if face:
+                ImageDraw.Draw(ids).rectangle((456, 204, 562, 501), fill="lime")
         ids.save(tmp_path / f"{name}-ids.png")
         ids.convert("L").save(tmp_path / f"{name}-z.png")
         frame.save(tmp_path / f"{name}.png")
     root = tmp_path / "screen"
-    prepare(tmp_path, root, costume=costume, gaze=gaze, look=look)
-    verify(root, costume=costume, gaze=gaze, look=look)
+    prepare(tmp_path, root, costume=costume, gaze=gaze, look=look, face=face)
+    verify(root, costume=costume, gaze=gaze, look=look, face=face)
     with pytest.raises(ValueError, match="复评版本"):
         verify(root, costume=not costume)
     manifest = root / "frozen.json"
     original = json.loads(manifest.read_text())
     manifest.write_text(json.dumps({k: v for k, v in original.items() if k != control}))
     with pytest.raises(ValueError, match="冻结清单缺少"):
-        verify(root, costume=costume, gaze=gaze, look=look)
+        verify(root, costume=costume, gaze=gaze, look=look, face=face)
     manifest.write_text(json.dumps(original))
     frame.save(root / control)
     with pytest.raises(ValueError, match="冻结后文件发生变化"):
-        verify(root, costume=costume, gaze=gaze, look=look)
+        verify(root, costume=costume, gaze=gaze, look=look, face=face)

@@ -3,7 +3,7 @@
 import pytest
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from scripts.director_head import head_guide
+from scripts.director_head import head_guide, turn_gu_face
 
 
 def controls():
@@ -14,6 +14,21 @@ def controls():
     draw.rectangle((476, 206, 556, 502), fill="green")
     depth = ids.convert("L").point(lambda v: 92 if v else 0)
     return ids, depth
+
+
+def test_middle_actor_face_moves_toward_screen_left_without_touching_the_body():
+    ids = Image.new("RGB", (1024, 576))
+    ImageDraw.Draw(ids).rectangle((456, 204, 562, 501), fill="lime")
+    depth = Image.new("L", ids.size)
+    depth.paste(176, mask=ids.getchannel("G"))
+    turned = turn_gu_face(ids, depth)
+    assert turned.getpixel((492, 232)) > turned.getpixel((530, 232)) + 40
+    assert turned.getpixel((511, 400)) == 176
+    assert turned.crop((0, 0, 1024, 208)) == depth.crop((0, 0, 1024, 208))
+    assert turn_gu_face(ImageOps.mirror(ids), ImageOps.mirror(depth)) == ImageOps.mirror(turned)
+    ids.putpixel((400, 230), (0, 255, 0))
+    with pytest.raises(ValueError, match="bounds"):
+        turn_gu_face(ids, depth)
 
 
 def test_face_and_bun_are_independent_and_mirror_with_the_actor():

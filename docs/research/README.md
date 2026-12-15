@@ -4,7 +4,7 @@
 
 | 主题 | 研究证据 | 采用的决定或实现 |
 | --- | --- | --- |
-| 3D 导演台 | [白模构图、深度和分区试验](3d-director-evaluation.md) | 去掉「正面站立」后新种子复评 4/9，三人纵深 0/3。文字不能稳定改变顾辰朝向，暂不接入正式生成 |
+| 3D 导演台 | [白模构图、深度和分区试验](3d-director-evaluation.md) | 头部深度朝左后新种子复评 6/9，双人与越肩各 3/3，三人纵深 0/3。暂不接入正式生成 |
 | 广告剧本节奏 | [时长配比依据](arcreel-ad-section-timing-research.md) | [时长分配模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md) |
 | 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [资产图版式 ADR](../adr/0066-asset-sheet-layout-by-consumer.md)、[提示词模板](../../lib/prompts/prompt_templates/templates/) |
 | 分镜板生视频 | [业界做法](storyboard-to-video-industry-survey.md) | [路线决策 #1604](https://github.com/ArcReel/ArcReel/pull/1604)、[工作流指南](../../website/docs/guide/workflows.md) |
