@@ -17,7 +17,7 @@ import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useSh
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
-import type { GenerationEstimateRequest, SystemConfigOptions, Utterance } from "@/types";
+import type { GenerationEstimateRequest, ProjectData, SystemConfigOptions, SystemConfigSettings, Utterance } from "@/types";
 import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -103,33 +103,67 @@ export function ShotInspectorTitle() {
   </>;
 }
 
-let optionsCache: { revision: number; promise: Promise<SystemConfigOptions | null> } | null = null;
+type MediaModelConfig = { options: SystemConfigOptions; settings: SystemConfigSettings };
+let configCache: { revision: number; promise: Promise<MediaModelConfig | null> } | null = null;
 
-/** 镜头模型沿用项目设置里的同一份可选模型。成功结果按模型配置修订缓存；失败不缓存，换镜即重读。 */
-function useMediaModelOptions(shotId: string | null) {
+/** 镜头模型沿用项目设置里的同一份可选模型与默认配置。成功结果按模型配置修订缓存；失败不缓存，换镜即重读。 */
+function useMediaModelConfig(shotId: string | null) {
   const revision = useAppStore((s) => s.capabilitiesRevision);
-  const [options, setOptions] = useState<SystemConfigOptions | null>();
+  const [config, setConfig] = useState<MediaModelConfig | null>();
   useEffect(() => {
     if (!shotId) return;
-    if (optionsCache?.revision !== revision) {
+    if (configCache?.revision !== revision) {
       const promise = API.getSystemConfig()
-        .then((res) => res.options)
+        .then((res) => ({ options: res.options, settings: res.settings }))
         .catch(() => {
           // 旧请求的失败不能使更新的配置失效。
-          if (optionsCache?.promise === promise) optionsCache = null;
+          if (configCache?.promise === promise) configCache = null;
           return null;
         });
-      optionsCache = { revision, promise };
+      configCache = { revision, promise };
     }
     let live = true;
-    void optionsCache.promise.then((value) => {
-      if (live) setOptions(value);
+    void configCache.promise.then((value) => {
+      if (live) setConfig(value);
     });
     return () => {
       live = false;
     };
   }, [revision, shotId]);
-  return options;
+  return config;
+}
+
+function defaultMediaModel(
+  media: "image" | "video",
+  project: ProjectData | null | undefined,
+  settings: SystemConfigSettings | undefined,
+  reference: boolean,
+  hasRefs: boolean,
+): string {
+  if (media === "video") {
+    return (
+      (reference ? project?.video_provider_r2v : project?.video_provider_i2v) ||
+      project?.video_backend ||
+      (reference ? settings?.default_video_backend_r2v : settings?.default_video_backend_i2v) ||
+      settings?.default_video_backend ||
+      ""
+    );
+  }
+  return (
+    (hasRefs ? project?.image_provider_i2i : project?.image_provider_t2i) ||
+    project?.default_image_backend ||
+    project?.image_backend ||
+    (hasRefs ? settings?.default_image_backend_i2i : settings?.default_image_backend_t2i) ||
+    settings?.default_image_backend ||
+    ""
+  );
+}
+
+function modelFullLabel(fullValue: string, options: SystemConfigOptions): string {
+  const idx = fullValue.indexOf("/");
+  if (idx === -1) return options.provider_names?.[fullValue] || fullValue;
+  const provider = fullValue.slice(0, idx);
+  return `${options.provider_names?.[provider] || provider} · ${options.model_names?.[fullValue] || fullValue.slice(idx + 1)}`;
 }
 
 export function ShotInspector() {
@@ -145,12 +179,24 @@ export function ShotInspector() {
   const draft = useShotDrafts((s) => (target ? s.drafts[shotDraftKey(target)] : undefined));
 
   const value: Shot = draft ? { ...draft.original, ...draft.patch } : shot?.row ?? {};
-  const options = useMediaModelOptions(shot?.id ?? null);
+  const config = useMediaModelConfig(shot?.id ?? null);
+  const options = config ? config.options : config;
+  const settings = config?.settings;
   const reference = read.kind === "video_units";
-  const specifiedVideo = value.video_model || project?.video_backend || (reference ? project?.video_provider_r2v : project?.video_provider_i2v);
+  const castKey = shapes[read.kind].cast;
+  const refList = (field: unknown) => Array.isArray(field) && field.length > 0;
+  const hasRefs = !reference && (
+    (castKey ? refList(value[castKey]) : false) ||
+    refList(value.scenes) ||
+    refList(value.props) ||
+    refList(value.products_in_shot)
+  );
+  const defaultImage = defaultMediaModel("image", project, settings, reference, hasRefs);
+  const defaultVideo = defaultMediaModel("video", project, settings, reference, hasRefs);
+  const specifiedVideo = value.video_model || defaultVideo;
   // 未配置供应商时没有可查询的能力。候选读取失败则仍交给能力接口判定。
   const noVideoModel = !specifiedVideo && options?.video_backends.length === 0;
-  const noImageModel = !value.image_model && options?.image_backends.length === 0;
+  const noImageModel = !value.image_model && !defaultImage && options?.image_backends.length === 0;
   const checkVideo = !!specifiedVideo || (options !== undefined && !noVideoModel);
   const caps = useModelCapabilities({
     projectName: location.project, videoBackend: value.video_model ?? null, enabled: !!shot && checkVideo,
@@ -172,6 +218,15 @@ export function ShotInspector() {
     if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
   };
   const fields = { kind: read.kind, value, patch, caps };
+  const modelMeta: ModelProps = {
+    options,
+    settings,
+    project,
+    defaultImage,
+    defaultVideo,
+    noImageModel,
+    unresolved,
+  };
 
   return (
     <>
@@ -217,7 +272,7 @@ export function ShotInspector() {
         {reference ? (
           <section className={cardClass}>
             <fieldset disabled={readOnly || pending} className="min-w-0">
-              <MediaHeader media="video" options={options} value={value} patch={patch} unresolved={unresolved} />
+              <MediaHeader media="video" {...modelMeta} value={value} patch={patch} />
             </fieldset>
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
               <ShotReferencePromptEditor
@@ -236,10 +291,11 @@ export function ShotInspector() {
             <fieldset disabled={readOnly || pending} className="min-w-0">
               <Duration {...fields} />
             </fieldset>
+            <MediaParamsRow media="video" {...modelMeta} value={value} />
           </section>
         ) : (
           <fieldset disabled={readOnly || pending} className="min-w-0">
-            <StoryboardFields {...fields} options={options} unresolved={unresolved} disabled={readOnly || pending} />
+            <StoryboardFields {...fields} {...modelMeta} disabled={readOnly || pending} />
           </fieldset>
         )}
       </div>
@@ -272,10 +328,15 @@ type EditorProps = { kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot
 const cardClass = "space-y-3 rounded-2xl bg-muted/45 p-3 ring-1 ring-border/60";
 type ModelProps = {
   options: SystemConfigOptions | null | undefined;
+  settings: SystemConfigSettings | undefined;
+  project: ProjectData | null | undefined;
+  defaultImage: string;
+  defaultVideo: string;
+  noImageModel: boolean;
   unresolved: boolean;
 };
 
-function StoryboardFields({ kind, value, patch, disabled, options, unresolved, caps }: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities }) {
+function StoryboardFields({ kind, value, patch, disabled, caps, ...modelMeta }: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
   const lines = value.utterances ?? [];
@@ -283,7 +344,7 @@ function StoryboardFields({ kind, value, patch, disabled, options, unresolved, c
   const updateLine = (index: number, next: Utterance) =>
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
-  const model = { options, value, patch, unresolved };
+  const model = { ...modelMeta, value, patch };
   const bodyText = value[body] ?? "";
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-4 text-sm">
@@ -297,6 +358,7 @@ function StoryboardFields({ kind, value, patch, disabled, options, unresolved, c
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
       </label>
       <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
+      <MediaParamsRow media="image" {...modelMeta} value={value} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <MediaHeader media="video" {...model} />
@@ -341,6 +403,7 @@ function StoryboardFields({ kind, value, patch, disabled, options, unresolved, c
           ))}
         </div>
       )}
+      <MediaParamsRow media="video" {...modelMeta} value={value} />
     </section>
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
@@ -383,20 +446,26 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
   );
 }
 
-function MediaHeader({ media, options, value, patch, unresolved }: ModelProps & Pick<EditorProps, "value" | "patch"> & { media: "image" | "video" }) {
+function MediaHeader({
+  media, options, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
+}: ModelProps & Pick<EditorProps, "value" | "patch"> & { media: "image" | "video" }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const video = media === "video";
   const Icon = video ? Film : ImageIcon;
   const field = video ? "video_model" : "image_model";
+  const defaultModel = video ? defaultVideo : defaultImage;
+  const missing = video ? unresolved : noImageModel;
   return (
     <div className="flex items-center justify-between gap-2">
       <h3 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold">
         <Icon aria-hidden className="size-4" />{t(video ? "shots_preview_video" : "shots_preview_image")}
       </h3>
-      {video && unresolved && !value.video_model ? (
+      {missing && !value[field] ? (
         <Button size="sm" variant="ghost" className="rounded-full bg-warn/10 text-warn hover:bg-warn/15 hover:text-warn"
-          onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>{t("shots_configure_video")} →</Button>
+          onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
+          {t(video ? "shots_configure_video" : "shots_configure_image")} →
+        </Button>
       ) : options && (
         <ProviderModelSelect
           className="model-chip w-auto min-w-0 shrink"
@@ -405,12 +474,45 @@ function MediaHeader({ media, options, value, patch, unresolved }: ModelProps & 
           options={video ? options.video_backends : options.image_backends}
           providerNames={options.provider_names ?? {}}
           modelNames={options.model_names}
-          allowDefault
+          compactTrigger
+          allowDefault={Boolean(defaultModel)}
           defaultLabel={t("shots_model_inherit")}
-          placeholder={t("shots_model_inherit")}
+          defaultHint={defaultModel ? modelFullLabel(defaultModel, options) : undefined}
+          fallbackValue={defaultModel || undefined}
+          fallbackLabel={t("shots_model_default")}
+          placeholder={t(video ? "shots_select_video_model" : "shots_select_image_model")}
           onChange={(next) => patch({ [field]: next || null })}
         />
       )}
+    </div>
+  );
+}
+
+function MediaParamsRow({
+  media, project, settings, value, defaultImage, defaultVideo, noImageModel, unresolved,
+}: ModelProps & Pick<EditorProps, "value"> & { media: "image" | "video" }) {
+  const { t } = useTranslation("dashboard");
+  const { location, go } = useStudio();
+  const video = media === "video";
+  const activeModel = video ? (value.video_model || defaultVideo) : (value.image_model || defaultImage);
+  if ((video ? unresolved : noImageModel) && !activeModel) return null;
+  const setting = activeModel ? project?.model_settings?.[activeModel] : undefined;
+  const legacyModelId = activeModel.includes("/") ? activeModel.slice(activeModel.indexOf("/") + 1) : activeModel;
+  const resolution = setting?.resolution || (video ? project?.video_model_settings?.[legacyModelId]?.resolution : undefined);
+  const audio = project?.video_generate_audio ?? settings?.video_generate_audio;
+  const aspectRatio = typeof project?.aspect_ratio === "string" ? project.aspect_ratio : null;
+  const items = (video
+    ? [resolution, audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
+    : [aspectRatio, resolution, setting?.quality]
+  ).filter((item): item is string => Boolean(item));
+  if (items.length === 0) return null;
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-2 text-xs text-muted-foreground">
+      <span className="min-w-0 truncate tabular-nums">{items.join(" · ")}</span>
+      <Button size="xs" variant="ghost" className="shrink-0 gap-1 rounded-full px-1.5 text-muted-foreground hover:text-foreground"
+        onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
+        <Settings2 aria-hidden className="size-3" />{t("shots_project_params")}
+      </Button>
     </div>
   );
 }

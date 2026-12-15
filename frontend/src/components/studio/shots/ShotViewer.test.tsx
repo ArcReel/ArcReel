@@ -41,7 +41,7 @@ it("opens comparison directly, moves the on-image divider without navigating and
     <ShotViewer read={{ shots: [shot], kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
       previewRef={{ current: null }} onClose={vi.fn()} />
   </StudioContext.Provider>);
-  fireEvent.click(await screen.findByRole("button", { name: "擦除" }));
+  fireEvent.click(await screen.findByRole("button", { name: "卷帘" }));
   const slider = screen.getByRole("slider", { name: "对比分隔位置" });
   expect(slider.tagName).toBe("DIV");
   fireEvent.keyDown(slider, { key: "ArrowRight" });

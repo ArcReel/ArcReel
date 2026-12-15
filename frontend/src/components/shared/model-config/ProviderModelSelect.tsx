@@ -30,6 +30,7 @@ interface ProviderModelSelectProps {
   defaultHint?: string;
   fallbackValue?: string;
   fallbackLabel?: string;
+  compactTrigger?: boolean;
   autoValue?: string | null;
   "aria-label"?: string;
   searchable?: boolean;
@@ -83,6 +84,7 @@ export function ProviderModelSelect({
   defaultHint,
   fallbackValue,
   fallbackLabel,
+  compactTrigger = false,
   autoValue,
   "aria-label": ariaLabel,
   searchable = true,
@@ -143,6 +145,10 @@ export function ProviderModelSelect({
     const provider = fullValue.slice(0, idx);
     return `${providerNames[provider] || provider} · ${modelNames?.[fullValue] || fullValue.slice(idx + 1)}`;
   };
+  const shortName = (fullValue: string) => {
+    const idx = fullValue.indexOf("/");
+    return idx === -1 ? (providerNames[fullValue] || fullValue) : (modelNames?.[fullValue] || fullValue.slice(idx + 1));
+  };
 
   const showFallback = !value && !!fallbackValue;
   const autoText =
@@ -152,9 +158,11 @@ export function ProviderModelSelect({
         ? t("auto_select_current", { model: describe(autoValue) })
         : undefined;
   const displayText = value
-    ? describe(value)
+    ? (compactTrigger ? shortName(value) : describe(value))
     : showFallback
-      ? `${fallbackLabel ?? t("follow_global_default")} · ${describe(fallbackValue)}`
+      ? compactTrigger
+        ? `${shortName(fallbackValue)}${fallbackLabel ? ` · ${fallbackLabel}` : ""}`
+        : `${fallbackLabel ?? t("follow_global_default")} · ${describe(fallbackValue)}`
       : (autoText ?? placeholder ?? t("select_model_placeholder"));
 
   return (
@@ -211,9 +219,11 @@ export function ProviderModelSelect({
                       disabled
                     />
                   ) : item === "" ? (
-                    <ComboboxItem key="" value="">
-                      <span className="min-w-0 flex-1 truncate">{defaultLabel ?? t("follow_global_default")}</span>
-                      {defaultHint && <span className="shrink-0 text-xs text-muted-foreground">{defaultHint}</span>}
+                    <ComboboxItem key="" value="" className="items-start">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate">{defaultLabel ?? t("follow_global_default")}</span>
+                        {defaultHint && <span className="truncate text-xs text-muted-foreground">{defaultHint}</span>}
+                      </span>
                     </ComboboxItem>
                   ) : (
                     <ModelOption

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
+import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
@@ -22,6 +23,7 @@ function inspector() {
 }
 
 beforeEach(() => {
+  useAppStore.setState((s) => ({ capabilitiesRevision: s.capabilitiesRevision + 1 }));
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useShotDrafts.setState({ drafts: {} });
   vi.spyOn(API, "listGrids").mockResolvedValue([]);
@@ -30,7 +32,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  useProjectsStore.setState({ currentProjectName: null });
+  useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
 });
 
 it("protects a filtered-out shot until the editor explicitly resumes", () => {
@@ -80,6 +82,7 @@ it("offers model setup alongside a missing reference without probing an empty vi
   });
   inspector();
   const configure = await screen.findByRole("button", { name: /配置视频模型/ });
+  expect(screen.getByRole("button", { name: /配置图像模型/ })).toBeVisible();
   expect(capabilities).not.toHaveBeenCalled();
   const footer = screen.getByTestId("shot-inspector-footer");
   expect(footer).not.toContainElement(configure);
@@ -87,4 +90,62 @@ it("offers model setup alongside a missing reference without probing an empty vi
   expect(footer).toHaveTextContent("需要图像模型");
   fireEvent.click(configure);
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+});
+
+it("shows resolved project default models and effective project params in the media cards", async () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "narration",
+      style: "",
+      aspect_ratio: "16:9",
+      episodes: [],
+      characters: {},
+      default_image_backend: "volcengine/seedream-4.0",
+      video_backend: "google/veo-3.1",
+      video_generate_audio: true,
+      model_settings: {
+        "volcengine/seedream-4.0": { resolution: "2K" },
+        "google/veo-3.1": { resolution: "1080p" },
+      },
+    },
+  });
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "google/veo-3.1",
+      default_image_backend: "volcengine/seedream-4.0",
+      default_text_backend: "",
+      text_backend_simple: "",
+      text_backend_complex: "",
+      video_generate_audio: true,
+      video_poll_timeout_seconds: 3600,
+      agent_session_cleanup_delay_seconds: 300,
+      agent_max_concurrent_sessions: 5,
+    },
+    options: {
+      image_backends: ["volcengine/seedream-4.0"],
+      video_backends: ["google/veo-3.1"],
+      text_backends: [],
+      provider_names: { volcengine: "火山方舟", google: "Google" },
+      model_names: { "volcengine/seedream-4.0": "Seedream 4.0", "google/veo-3.1": "Veo 3.1" },
+    },
+  });
+  vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: "google",
+    model: "veo-3.1",
+    supported_durations: [4, 6, 8],
+    max_duration: 8,
+    max_reference_images: null,
+    first_frame: true,
+    last_frame: false,
+    source: "registry",
+    voice_consistency: "none",
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
+  });
+  inspector();
+  expect(await screen.findByText("Seedream 4.0 · 默认")).toBeVisible();
+  expect(await screen.findByText("Veo 3.1 · 默认")).toBeVisible();
+  expect(screen.getByText("16:9 · 2K")).toBeVisible();
+  expect(screen.getByText("1080p · 含原生音频")).toBeVisible();
 });
