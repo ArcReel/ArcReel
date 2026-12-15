@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand } from "lucide-react";
 import { API } from "@/api";
@@ -34,6 +34,7 @@ export function ShotsStage() {
   const target = review?.target;
   const start = review?.time;
   const ready = read.status === "ready";
+  const [instantGrid, setInstantGrid] = useState(false);
   const covered = view.grid || view.viewing;
 
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
@@ -80,6 +81,7 @@ export function ShotsStage() {
         updateView(view.selecting ? { selecting: false, picked: [] } : { grid: false });
       } else if ((event.code === "KeyG" || event.key.toLowerCase() === "g") && !event.repeat) {
         event.preventDefault();
+        setInstantGrid(true);
         updateView(view.grid ? { grid: false, selecting: false, picked: [] } : { grid: true });
       } else if (!event.altKey && !view.selecting) {
         const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -101,12 +103,12 @@ export function ShotsStage() {
     <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
     {read.status !== "loading" && <StudioFailureCanvas scriptOnly />}
   </>;
-  return <div className="relative flex min-h-0 flex-1 flex-col">
+  return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
       <ShotPreview read={read} videoRef={videoRef} />
       <ShotFilmstripDock read={read} />
     </div>
-    {view.grid && <ShotGrid read={read} />}
+    <ShotGrid read={read} open={view.grid} instant={instantGrid} />
     <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
   </div>;
 }
@@ -169,13 +171,21 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const openImage = () => updateView({ viewing: true, viewerMode: "image" });
   const openVideo = () => updateView({ viewing: true, viewerMode: "video" });
   const open = video ? openVideo : openImage;
-  const panes = portrait
-    ? "grid-rows-2 @xs:grid-cols-2 @xs:grid-rows-1"
-    : "grid-rows-2 @2xl:grid-cols-2 @2xl:grid-rows-1";
+  // 预览模式切换会重建画框。同一片段在视频与对照之间切换时接续播放位置。
+  const resume = useRef<{ src: string; time: number; playing: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const clip = videoRef.current;
+    const saved = resume.current;
+    resume.current = null;
+    if (!clip || !saved || clip.src !== saved.src) return;
+    clip.currentTime = saved.time;
+    if (saved.playing && !document.hidden) void clip.play().catch(() => {});
+  }, [preview, videoRef]);
+  const panes = portrait ? "grid-cols-2" : "shot-landscape";
   return <>
     <div data-preview-shot={shot?.id} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/65 p-3 dark:bg-[#0D0F13] [container-type:size]">
       {!shot ? <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p> : imageUrl || clipUrl ? (
-        <div className={`grid size-full gap-3 ${compare ? panes : "grid-cols-1"}`}>
+        <div key={preview} className={`shot-preview grid size-full gap-[12px] ${compare ? panes : "grid-cols-1"}`}>
           {imageUrl && <StageFrame portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
             <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
               <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
@@ -193,7 +203,7 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
           </div>
         : <div className="max-w-md space-y-2 p-5 text-center text-sm"><p className="font-medium text-foreground">{t(video ? "shots_no_video" : "shots_no_image")}</p>
             <p className="line-clamp-4 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</p></div>}
-      {shot && <ShotStateOverlay key={shot.id} shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
+      {shot && <ShotStateOverlay shot={shot} video={video} comparingMedia={compare} disabled={disabled} />}
     </div>
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm">
@@ -201,7 +211,13 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
         <span className="truncate">{shot?.row.note || shot?.excerpt}</span>
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
-        onChange={selectPreview} options={[
+        onChange={(mode) => {
+          const clip = videoRef.current;
+          if (clip && mode !== preview && mode !== "image") {
+            resume.current = { src: clip.src, time: clip.currentTime, playing: !clip.paused };
+          }
+          selectPreview(mode);
+        }} options={[
           { value: "image", label: t("shots_preview_image") },
           { value: "video", label: t("shots_preview_video") },
           { value: "compare", label: t("shots_preview_compare"), disabled: !shot?.image || !shot.video, title: t("shots_preview_compare_hint") },

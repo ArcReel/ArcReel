@@ -11,6 +11,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { matchesShot, shotPreviewMode, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
+import { ShotPresence } from "./ShotPresence";
 import { useRestore, useVersions, versionUrl, VersionReadFailure } from "./ShotVersionPopover";
 
 interface View { scale: number; x: number; y: number }
@@ -54,7 +55,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
   const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const video = reference || (view.viewerMode ?? shotPreviewMode(view.preview, shot)) === "video";
   const resource = video ? videoResource(read.kind) : "storyboards";
-  const history = useVersions(project, resource, open ? (shot?.id ?? null) : null);
+  const history = useVersions(project, resource, shot?.id ?? null, open);
   const list = history.list ?? [];
   const current = list.find((v) => v.is_current);
   const draft = useShotDrafts((s) => episode ? s.drafts[shotDraftKey({ project, episode, id })] : undefined);
@@ -71,12 +72,13 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
   const unselected = video && !path && list.length > 0;
   const urlA = !compare && path ? API.getFileUrl(project, path, fingerprint(path)) : versionUrl(project, a);
   const urlB = versionUrl(project, b);
+  const sliding = compare && !!urlB && wipe && !video;
   const player = useRef<HTMLVideoElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     strip.current?.querySelector("[aria-current=true]")?.scrollIntoView({ inline: "center", block: "nearest" });
-  }, [id]);
+  }, [id, open]);
   const jump = (next: number) => {
     const target = read.shots[next];
     if (!target) return;
@@ -87,7 +89,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
     go({ ...location, review: undefined, selection: { kind: "shot", shot_id: target.id } });
   };
   const changeZoom = (scale: number) => {
-    const pane = stage.current?.querySelector<HTMLElement>("[data-shot-viewer-image]")?.closest<HTMLElement>("[data-pan]");
+    const pane = stage.current?.querySelector<HTMLElement>(".shot-versions:not([inert]) [data-shot-viewer-image]")?.closest<HTMLElement>("[data-pan]");
     setZoom(bounded(zoomAtPoint(zoom, scale, 0, 0), pane ?? null));
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -129,17 +131,21 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           <Button variant="ghost" className="justify-self-end" aria-label={t("common:close")} onClick={onClose}>Esc <X /></Button>
         </header>
         <div ref={stage} data-viewer-shot={id} className="relative flex min-h-0 flex-1 gap-1">
-          {!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
-            : compare && urlB && wipe && !video ? <Slider a={urlA} b={urlB} labelA={`A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} labelB={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} view={zoom} onView={setZoom} />
-            : <>
-              <Pane tag={compare ? `A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}` : undefined}>
-                {video ? <ShotClip src={urlA} videoRef={compare ? undefined : player} previewRef={compare ? undefined : previewRef} />
-                  : <Zoomable src={urlA} view={zoom} onView={setZoom} />}
-              </Pane>
-              {compare && urlB && <Pane tag={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`}>
-                {video ? <ShotClip src={urlB} /> : <Zoomable src={urlB} view={zoom} onView={setZoom} />}
-              </Pane>}
-            </>}
+          <ShotPresence className="shot-versions absolute inset-0 flex gap-1">
+            {!sliding && (!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
+              : <>
+                <Pane tag={compare ? `A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}` : undefined}>
+                  {video ? <ShotClip src={urlA} videoRef={compare ? undefined : player} previewRef={compare ? undefined : previewRef} />
+                    : <Zoomable src={urlA} view={zoom} onView={setZoom} />}
+                </Pane>
+                {compare && urlB && <Pane tag={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`}>
+                  {video ? <ShotClip src={urlB} /> : <Zoomable src={urlB} view={zoom} onView={setZoom} />}
+                </Pane>}
+              </>)}
+          </ShotPresence>
+          <ShotPresence className="shot-versions absolute inset-0 flex">
+            {sliding && urlA && urlB && <Slider a={urlA} b={urlB} labelA={`A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} labelB={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} view={zoom} onView={setZoom} />}
+          </ShotPresence>
           <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 left-3 -translate-y-1/2" aria-label={t("studio_glass_dock_prev")}
             disabled={index <= 0} onClick={() => jump(index - 1)}><ChevronLeft /></Button>
           <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 right-3 -translate-y-1/2" aria-label={t("studio_glass_dock_next")}
@@ -183,7 +189,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
 }
 
 function actualScale() {
-  const image = document.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
+  const image = document.querySelector<HTMLImageElement>(".shot-versions:not([inert]) [data-shot-viewer-image]");
   if (!image || !image.naturalWidth || !image.clientWidth || !image.clientHeight) return 1;
   // 适应窗口时图片按 object-contain 铺满容器，实际显示宽度取两边较紧的一边。
   const shown = Math.min(image.clientWidth, (image.clientHeight * image.naturalWidth) / image.naturalHeight);
@@ -220,6 +226,8 @@ export function ShotClip({ src, videoRef, covered = false, previewRef, onExpand 
   const { t } = useTranslation("dashboard");
   const local = useRef<HTMLVideoElement>(null);
   const ref = videoRef ?? local;
+  // 舞台先读元数据再显示原生控件，避免短片已经就绪时加载环仍盖住画面。
+  const [controlsFor, setControlsFor] = useState<string>();
   useLayoutEffect(() => {
     const video = ref.current;
     if (!video || covered) return;
@@ -235,12 +243,16 @@ export function ShotClip({ src, videoRef, covered = false, previewRef, onExpand 
     };
   }, [ref, src, covered, previewRef]);
   const sync = (video: HTMLVideoElement) => {
+    if (onExpand) setControlsFor(src);
     const preview = previewRef?.current;
     if (preview && preview.src === video.src) video.currentTime = preview.currentTime;
   };
 
+  const showControls = () => setControlsFor(src);
   // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段与历史版本的原始媒体；对白字幕在成片读取器里叠加
-  const clip = <video ref={ref} key={src} src={src} onLoadedMetadata={(event) => sync(event.currentTarget)} controls={!previewRef} playsInline className="size-full object-contain" />;
+  const clip = <video ref={ref} key={src} src={src} onLoadedMetadata={(event) => sync(event.currentTarget)} preload="metadata"
+    controls={!previewRef && (!onExpand || controlsFor === src)} onError={showControls} onSuspend={showControls}
+    playsInline className="size-full object-contain" />;
   return onExpand ? <div className="relative size-full">{clip}
     <button type="button" aria-label={t("shots_preview_video")} onClick={onExpand} className="absolute inset-x-0 top-0 bottom-14 cursor-zoom-in" />
   </div> : clip;
@@ -337,6 +349,13 @@ function Zoomable({ src, view, onView }: { src: string; view: View; onView: (vie
 function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
+  const position = (pane: HTMLElement, value: number) => {
+    // 在指针事件的同一帧同步裁切与分隔线，React 只更新读屏用的整数百分比。
+    const next = Math.max(0, Math.min(100, value));
+    pane.style.setProperty("--split", `${next}%`);
+    setSplit(Math.round(next));
+  };
+  const [dragging, setDragging] = useState(false);
   const pan = usePan(view, onView);
   const layer = "absolute inset-0 flex items-center justify-center";
   const image = cn(PANNED, "size-full object-contain select-none");
@@ -345,33 +364,40 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
     "--pan-x": `${view.x}px`,
     "--pan-y": `${view.y}px`,
     "--pan-scale": `${view.scale}`,
-    "--split": `${split}%`,
-    "--split-rest": `${100 - split}%`,
   } as CSSProperties;
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
-      <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing">
+      <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
         <div className={layer}><img src={b} alt="" draggable={false} className={image} /></div>
-        <div className={cn(layer, "[clip-path:inset(0_var(--split-rest)_0_0)]")}>
+        <div className={cn(layer, "[clip-path:inset(0_calc(100%-var(--split))_0_0)]")}>
           <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
         </div>
         <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
         <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
-        <div role="slider" aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
-          tabIndex={0} className="absolute inset-y-0 left-(--split) flex w-7 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center before:absolute before:inset-y-0 before:w-0.5 before:bg-white"
-          onDoubleClick={(e) => e.stopPropagation()}
-          onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }}
-          onPointerMove={(e) => {
-            if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-            const rect = e.currentTarget.parentElement!.getBoundingClientRect();
-            setSplit(Math.min(100, Math.max(0, 100 * (e.clientX - rect.left) / rect.width)));
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-            e.preventDefault();
-            setSplit(Math.max(0, Math.min(100, split + (e.key === "ArrowLeft" ? -1 : 1))));
-          }}>
-          <GripVertical className="glass-media size-7 rounded-full p-1" />
+        <div className="pointer-events-none absolute inset-0 translate-x-(--split)">
+          <div role="slider" data-dragging={dragging || undefined} aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={split}
+            tabIndex={0} className="shot-wipe pointer-events-auto absolute inset-y-0 flex w-7 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center before:absolute before:inset-y-0 before:w-0.5 before:bg-white"
+            onDoubleClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.button !== 0 || !e.isPrimary) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDragging(true);
+            }}
+            onLostPointerCapture={() => setDragging(false)}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              const pane = e.currentTarget.closest<HTMLElement>("[data-pan]")!;
+              const rect = pane.getBoundingClientRect();
+              position(pane, 100 * (e.clientX - rect.left) / rect.width);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              position(e.currentTarget.closest<HTMLElement>("[data-pan]")!, split + (e.key === "ArrowLeft" ? -1 : 1));
+            }}>
+            <GripVertical className="glass-media size-7 rounded-full p-1" />
+          </div>
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import { taskPercent, useShotAgent } from "./ShotFilmstripDock";
 import type { ShotFacts } from "./episode-shots";
+import { ShotPresence } from "./ShotPresence";
 import { GenerateButton } from "./ShotInspector";
 
 export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
@@ -18,22 +19,23 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
 }) {
   const { t } = useTranslation("dashboard");
   const { location: { project, episode } } = useStudio();
-  const [writing, setWriting] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [writingId, setWritingId] = useState<string>();
+  const writing = writingId === shot.id;
+  const [comparing, setComparing] = useState<string>();
   const agent = useShotAgent();
   const { task, status, id } = shot;
   const diff = status?.storyboard_stale_diff;
   const run = async (action: () => Promise<unknown>) => {
-    setWriting(true);
+    setWritingId(id);
     try { await action(); }
     catch (error) { useAppStore.getState().pushToast(errMsg(error), "error"); }
-    finally { setWriting(false); }
+    finally { setWritingId((current) => current === id ? undefined : current); }
   };
   const keep = () => run(async () => {
     if (!episode || !diff?.keep_token) return;
     await API.keepStoryboardImage(project, { episode_id: episode, unit_id: id, keep_token: diff.keep_token });
     await refreshAfterWrite(project, t, { scope: { episodes: [episode] } });
-    setComparing(false);
+    setComparing((current) => current === id ? undefined : current);
     useAppStore.getState().pushToast(t("shots_keep_success"), "success");
   });
   const pct = taskPercent(shot);
@@ -44,7 +46,7 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
   return <>
     {!video && status?.kept_from_older_prompt && <span className="absolute top-3 left-3"><span className="glass-surface inline-block rounded-full px-3 py-1 text-xs text-foreground">{t("shots_kept")}</span></span>}
     <div className={`pointer-events-none absolute inset-x-0 mx-auto max-w-[37.5rem] space-y-2 overflow-y-auto p-3 text-sm [&>*]:pointer-events-auto ${comparingMedia ? "bottom-14 max-h-[calc(100%-3.5rem)]" : "bottom-0 max-h-[90%]"}`}>
-      {busy && <div className="sg-reveal glass-surface text-foreground space-y-2 rounded-2xl p-3">
+      <ShotPresence className="shot-status">{busy && <div className="glass-surface text-foreground space-y-2 rounded-2xl p-3">
         <div className="flex items-center gap-2"><Sparkles className="size-4" />
           <b>{t(task.status === "running" ? "shots_generating" : "shots_queued")}</b>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{task.model ?? task.provider_id ?? task.task_id}</span>
@@ -56,25 +58,25 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
           <progress max={100} value={pct} className="block h-1.5 w-full accent-primary" />
           <p className="text-xs text-muted-foreground">{t("studio_task_locked")}</p>
         </>}
-      </div>}
-      {task?.status === "failed" && <div className="sg-reveal glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+      </div>}</ShotPresence>
+      <ShotPresence className="shot-status">{task?.status === "failed" && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <AlertTriangle className="size-4 text-warn" /><div className="min-w-32 flex-1">
           <b>{t("shots_failed")}</b><p className="max-h-24 overflow-y-auto text-xs text-muted-foreground wrap-anywhere">{error}</p>
         </div>
         <GenerateButton shot={shot} resource={task.task_type === "storyboard" ? "storyboard" : shot.reference ? "reference_video" : "video"}
           disabled={disabled} dirty={false} retry />
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
-      </div>}
-      {stale && !busy && <div className="sg-reveal glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
+      </div>}</ShotPresence>
+      <ShotPresence className="shot-status">{stale && !busy && <div className="glass-surface text-foreground flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <Clock className="size-4 text-warn" />
         <div className="min-w-32 flex-1"><b>{t(diff?.prompt_changed ? "shots_prompt_changed" : "shots_stale")}</b>
           <p className="text-xs text-muted-foreground">{diff?.prompt_changed ? t("shots_changed_hint") : diff?.reasons.map((r) => t(`shots_${r}`)).join(" · ")}</p>
         </div>
-        {diff && <Button variant="outline" size="sm" onClick={() => setComparing(true)}>{t("shots_changes")}</Button>}
+        {diff && <Button variant="outline" size="sm" onClick={() => setComparing(id)}>{t("shots_changes")}</Button>}
         {keepButton}
-      </div>}
+      </div>}</ShotPresence>
     </div>
-    {diff && <Dialog open={comparing} onOpenChange={setComparing}>
+    {diff && <Dialog open={comparing === id} onOpenChange={(open) => setComparing(open ? id : undefined)}>
       <DialogContent size="lg" className="glass-surface">
         <DialogHeader><DialogTitle>{id} · {t("shots_changes")}</DialogTitle></DialogHeader>
         <DialogBody className="grid grid-cols-[36%_1fr] gap-5">

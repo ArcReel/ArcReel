@@ -1,4 +1,4 @@
-import type { ShotFacts } from "./episode-shots";
+import { useShotsView, type ShotFacts } from "./episode-shots";
 import type { WorkflowAdmission } from "@/types/workflow";
 import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { useMemo, useState } from "react";
@@ -42,7 +42,9 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   const [redo, setRedo] = useState(false);
   const [gridSelected, setGrid] = useState(false);
   const grid = supportsGrid && gridSelected;
-  const key = JSON.stringify([location.project, episode, action, redo, grid, chosen, picked]);
+  // 退场时仍在显示上次勾选，异步回执从退出选择这一刻起交给通知。
+  const [{ selecting }] = useShotsView();
+  const key = JSON.stringify([selecting, location.project, episode, action, redo, grid, chosen, picked]);
   const { busy, receipt: shown, clear, submit } = useBatchReceipt<ShotReceipt>(location.project, key);
   // 空选不请求：unit_ids 省略即全集，不能作为空选的退化。
   const selection = useMemo<GenerationEstimateRequest | null>(() => {
@@ -105,7 +107,7 @@ export function ShotBatchBar({ picked: chosen, shots, reference }: { picked: str
   };
 
   return (
-    <div data-testid="shot-batch" className="sg-reveal glass-surface relative mx-2.5 mb-2.5 flex max-h-[60%] shrink-0 flex-col overflow-hidden rounded-2xl text-sm">
+    <div data-testid="shot-batch" className="glass-surface relative flex min-h-0 flex-col overflow-hidden rounded-2xl text-sm">
       <div className="space-y-2 overflow-y-auto p-3">
         <div className="flex flex-wrap items-center gap-2">
           {!reference && <SegmentedControl<BatchAction> className="shot-seg" label={t("shots_batch_action")} value={action} onChange={setAction}

@@ -198,7 +198,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
               {visible.map((shot) => <SortableItem key={shot.id} id={shot.id} className="group shrink-0">
                 <button type="button" data-shot-id={shot.id} aria-pressed={shot.id === selected} aria-label={shot.id}
                   title={shot.id + " · " + shot.excerpt} ref={pendingShotHref && shot.id === selected ? revealShot : undefined}
-                  onClick={() => select(shot.id)} className={cn("relative flex h-(--strip-h) w-(--strip-w) items-center justify-center overflow-hidden rounded-lg bg-muted",
+                  onClick={() => select(shot.id)} className={cn("sg-tile relative flex h-(--strip-h) w-(--strip-w) items-center justify-center overflow-hidden rounded-lg bg-muted",
                     shot.id === selected && "ring-2 ring-primary ring-offset-1 ring-offset-background")}>
                   <CrossfadeImage src={shot.thumbnail ? API.getFileUrl(location.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 320 }) : null}
                     alt="" className="object-cover" loading="lazy"

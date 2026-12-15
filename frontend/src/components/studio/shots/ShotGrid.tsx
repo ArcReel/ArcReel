@@ -12,12 +12,19 @@ import { isFiltered, matchesShot, useShotsView, type EpisodeScriptRead } from ".
 import { ShotFilterControls } from "./ShotFilter";
 import { SortableHandle, SortableItem, SortableList } from "@/components/shared/sortable/SortableList";
 import { InsertShot, ShotMarks, useShotOrder } from "./ShotFilmstripDock";
+import { ShotPresence } from "./ShotPresence";
 import { ShotBatchBar } from "./ShotBatchBar";
 
 /**
  * 全集网格：只盖住舞台。点「选择」后才出现勾选；批量栏只作用于勾选集合，与付费按钮共用同一份逐镜估算。
  */
-export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
+export function ShotGrid({ read, open = true, instant }: { read: EpisodeScriptRead; open?: boolean; instant?: boolean }) {
+  return <ShotPresence className="shot-grid absolute inset-0 z-sticky" instant={instant}>
+    {open && <GridContent read={read} />}
+  </ShotPresence>;
+}
+
+function GridContent({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const [view, updateView] = useShotsView();
@@ -66,7 +73,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
 
   return (
     <section data-testid="shot-grid" aria-labelledby="shot-grid-title"
-      className="sg-reveal surface-island absolute inset-0 z-sticky flex min-h-0 flex-col">
+      className="surface-island flex size-full flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <h3 id="shot-grid-title" ref={heading} tabIndex={-1} className="mr-auto text-sm font-semibold outline-none">
           {t("shots_grid_open")} <span className="font-mono text-xs text-muted-foreground">{duration}s</span>
@@ -109,7 +116,7 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
                       aria-label={shot.id}
                       onClick={() => view.selecting ? toggle(shot.id) : (go({ ...location, selection: { kind: "shot", shot_id: shot.id } }), updateView({ grid: false }))}
                       className={cn(
-                        "relative flex w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                        "sg-tile relative flex w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                         shot.task?.status === "failed" ? "ring-1 ring-destructive" : shot.status?.storyboard_status === "stale" && "ring-1 ring-warn",
                         (view.selecting ? checked : shot.id === selected) && "border-primary ring-2 ring-primary",
                       )}
@@ -144,7 +151,9 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
           </SortableList>
         )}
       </div>
-      {view.selecting && <ShotBatchBar picked={pickedIds} shots={read.shots} reference={reference} />}
+      <ShotPresence className="shot-batch mx-2.5 mb-2.5 flex max-h-[60%] shrink-0 flex-col">
+        {view.selecting && <ShotBatchBar picked={pickedIds} shots={read.shots} reference={reference} />}
+      </ShotPresence>
     </section>
   );
 }

@@ -43,13 +43,13 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
   return { restore, blocked };
 }
 
-export function useVersions(project: string, resource: Resource, id: string | null) {
+export function useVersions(project: string, resource: Resource, id: string | null, enabled = true) {
   const [state, setState] = useState<{ key: string; list: VersionInfo[] | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = `${project}:${resource}:${id}`;
   const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
   useEffect(() => {
-    if (!id) return;
+    if (!enabled || !id) return;
     const controller = new AbortController();
     API.getVersions(project, resource, id, { signal: controller.signal })
       .then((res) => {
@@ -59,7 +59,7 @@ export function useVersions(project: string, resource: Resource, id: string | nu
         if (!controller.signal.aborted) setState({ key, list: null });
       });
     return () => controller.abort();
-  }, [id, key, project, resource, revision, attempt]);
+  }, [enabled, id, key, project, resource, revision, attempt]);
   const current = state?.key === key ? state : null;
   const retry = current?.list === null ? () => {
     setState(null);

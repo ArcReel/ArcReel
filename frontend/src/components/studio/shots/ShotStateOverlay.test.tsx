@@ -49,3 +49,19 @@ it("only offers cancellation while the task is queued", () => {
   expect(screen.getByRole("progressbar")).toHaveAttribute("value", "61");
   expect(screen.queryByRole("button", { name: "取消" })).not.toBeInTheDocument();
 });
+
+it("retires the previous shot's task controls immediately and lets a new task interrupt the exit", async () => {
+  const task = makeTask({ task_id: "old", status: "queued" });
+  const { rerender } = render(overlay({ task }));
+  const cancel = screen.getByRole("button", { name: "取消" });
+  rerender(overlay({ id: "E1S02" }));
+  expect(cancel).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "取消" })).not.toBeInTheDocument();
+
+  const cancelTask = vi.spyOn(useTasksStore.getState(), "cancelTask").mockResolvedValue(undefined);
+  rerender(overlay({ id: "E1S02", task: { ...task, task_id: "new" } }));
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(cancelTask).toHaveBeenCalledWith("new");
+  rerender(overlay({ id: "E1S02" }));
+  await waitFor(() => expect(screen.queryByText("取消")).not.toBeInTheDocument());
+});
