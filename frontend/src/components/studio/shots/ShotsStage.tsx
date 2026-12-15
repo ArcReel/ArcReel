@@ -165,9 +165,9 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const disabled = !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
   const open = () => updateView({ viewing: true, viewerMode: video ? "video" : "image" });
   return <>
-    <div data-preview-shot={shot?.id} className="surface-media relative flex min-h-0 flex-1 items-center justify-center overflow-hidden [container-type:size]">
+    <div data-preview-shot={shot?.id} className="surface-media relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 [container-type:size]">
       {!shot ? <p>{t("studio_shot_pick")}</p> : url ? (
-        <div className="relative" style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(100cqh, 100cqw * 16 / 9)" : "min(100cqh, 100cqw * 9 / 16)" }}>
+        <div className="relative overflow-hidden rounded-xl shadow-[0_18px_48px_-14px_rgba(0,0,0,0.72)] ring-1 ring-white/10" style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(calc(100cqh - 1.5rem), calc((100cqw - 1.5rem) * 16 / 9))" : "min(calc(100cqh - 1.5rem), calc((100cqw - 1.5rem) * 9 / 16))" }}>
           {video ? <ShotClip src={url} videoRef={videoRef} covered={view.grid || view.viewing} onExpand={open} /> :
             <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={open}>
               <CrossfadeImage src={url} alt={shot.id} className="object-contain" fallback={null} />

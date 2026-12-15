@@ -121,19 +121,19 @@ export function ShotViewer({ read, previewRef, onClose }: {
         </header>
         <div ref={stage} data-viewer-shot={id} className="relative flex min-h-0 flex-1 gap-1">
           {!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
-            : compare && urlB && wipe && !video ? <Slider a={urlA} b={urlB} view={zoom} onView={setZoom} />
+            : compare && urlB && wipe && !video ? <Slider a={urlA} b={urlB} labelA={`A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} labelB={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} view={zoom} onView={setZoom} />
             : <>
-              <Pane tag={compare ? "A" : undefined}>
+              <Pane tag={compare ? `A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}` : undefined}>
                 {video ? <ShotClip src={urlA} videoRef={compare ? undefined : player} previewRef={compare ? undefined : previewRef} />
                   : <Zoomable src={urlA} view={zoom} onView={setZoom} />}
               </Pane>
-              {compare && urlB && <Pane tag="B">
+              {compare && urlB && <Pane tag={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`}>
                 {video ? <ShotClip src={urlB} /> : <Zoomable src={urlB} view={zoom} onView={setZoom} />}
               </Pane>}
             </>}
-          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 left-2" aria-label={t("studio_glass_dock_prev")}
+          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 left-3 -translate-y-1/2" aria-label={t("studio_glass_dock_prev")}
             disabled={index <= 0} onClick={() => jump(index - 1)}><ChevronLeft /></Button>
-          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 right-2" aria-label={t("studio_glass_dock_next")}
+          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 right-3 -translate-y-1/2" aria-label={t("studio_glass_dock_next")}
             disabled={index >= read.shots.length - 1} onClick={() => jump(index + 1)}><ChevronRight /></Button>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
@@ -244,7 +244,7 @@ function Pane({ tag, children }: { tag?: string; children: ReactNode }) {
   return (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
       {children}
-      {tag && <span className="glass-media absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">{tag}</span>}
+      {tag && <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{tag}</span>}
     </div>
   );
 }
@@ -325,7 +325,7 @@ function Zoomable({ src, view, onView }: { src: string; view: View; onView: (vie
   );
 }
 
-function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onView: (view: View) => void }) {
+function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const pan = usePan(view, onView);
@@ -346,8 +346,8 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
         <div className={cn(layer, "[clip-path:inset(0_var(--split-rest)_0_0)]")}>
           <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
         </div>
-        <span className="glass-media absolute top-2 left-2 rounded px-2">A</span>
-        <span className="glass-media absolute top-2 right-2 rounded px-2">B</span>
+        <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
+        <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
         <div role="slider" aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={split}
           tabIndex={0} className="absolute inset-y-0 left-(--split) flex w-7 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center before:absolute before:inset-y-0 before:w-0.5 before:bg-white"
           onDoubleClick={(e) => e.stopPropagation()}

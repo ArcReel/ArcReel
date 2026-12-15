@@ -123,13 +123,13 @@ export function ShotGrid({ read }: { read: EpisodeScriptRead }) {
                           fallback={<span className="line-clamp-3 px-2 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</span>}
                         />
                         <ShotMarks shot={shot} />
-                        {view.selecting && <span className={cn("absolute top-1 left-1 size-5 rounded-md border bg-black/40 text-white", checked && "bg-primary")}>
-                          {checked && <Check className="size-4" />}</span>}
+                        {view.selecting && <span className={cn("absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-md border border-white/55 bg-black/45 text-white shadow-xs", checked && "border-primary bg-primary")}>
+                          {checked && <Check className="size-3.5 stroke-[2.5]" />}</span>}
                       </span>
                       <span className="flex w-full items-center gap-1 px-2 py-1 text-xs">
                         <span className="font-mono font-semibold">{shot.id}</span>
                         <span className="ml-auto truncate text-muted-foreground">
-                          {t(shot.task?.status === "failed" ? "shots_failed" : shot.status?.storyboard_status === "stale" ? "shots_stale"
+                          {t(shot.task?.status === "failed" ? "shots_failed" : shot.status?.storyboard_status === "stale" ? "shots_prompt_changed"
                             : shot.task?.status === "running" ? "shots_generating" : shot.task?.status === "queued" ? "shots_queued"
                             : shot.video ? "shots_badge_video" : shot.image ? "shots_badge_image" : "shots_pending")}
                         </span>

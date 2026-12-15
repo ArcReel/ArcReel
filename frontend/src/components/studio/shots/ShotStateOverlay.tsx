@@ -46,7 +46,7 @@ export function ShotStateOverlay({ shot, video, disabled }: { shot: ShotFacts; v
         <div className="flex items-center gap-2"><Sparkles className="size-4" />
           <b>{t(task.status === "running" ? "shots_generating" : "shots_queued")}</b>
           <span className="min-w-0 flex-1 truncate">{task.model ?? task.provider_id ?? task.task_id}</span>
-          {task.status === "queued" ? <Button variant="secondary" size="sm" disabled={disabled || writing}
+          {task.status === "queued" ? <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" disabled={disabled || writing}
             onClick={() => void run(() => useTasksStore.getState().cancelTask(task.task_id))}>{t("common:cancel")}</Button>
             : <span className="font-mono">{pct === undefined ? "—" : pct}%</span>}
         </div>
@@ -61,14 +61,14 @@ export function ShotStateOverlay({ shot, video, disabled }: { shot: ShotFacts; v
         </div>
         <GenerateButton shot={shot} resource={task.task_type === "storyboard" ? "storyboard" : shot.reference ? "reference_video" : "video"}
           disabled={disabled} dirty={false} retry />
-        <Button variant="secondary" size="sm" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
+        <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
       </div>}
       {stale && !busy && <div className="glass-media flex flex-wrap items-center gap-2 rounded-2xl p-3">
         <Clock className="size-4 text-amber-300" />
         <div className="min-w-32 flex-1"><b>{t(diff?.prompt_changed ? "shots_prompt_changed" : "shots_stale")}</b>
           <p className="text-xs text-white/75">{diff?.prompt_changed ? t("shots_changed_hint") : diff?.reasons.map((r) => t(`shots_${r}`)).join(" · ")}</p>
         </div>
-        {diff && <Button variant="secondary" size="sm" onClick={() => setComparing(true)}>{t("shots_changes")}</Button>}
+        {diff && <Button variant="ghost" size="sm" className="border border-white/15 bg-white/12 text-white hover:bg-white/22 hover:text-white" onClick={() => setComparing(true)}>{t("shots_changes")}</Button>}
         {keepButton}
       </div>}
     </div>
