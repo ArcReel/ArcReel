@@ -31,8 +31,8 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
   });
   return <section className="space-y-2">
     <div className="flex items-center justify-between">
-      <b className="text-sm font-medium">{t("shots_assets")}</b>
-      <Button size="xs" variant="ghost" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("shots_raw")}</Button>
+      <span className="text-xs font-medium text-muted-foreground">{t("shots_assets")}</span>
+      <Button size="xs" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("shots_raw")}</Button>
     </div>
     <div className="flex flex-wrap gap-1.5">
       {groups.map(({ key, names, type, options }) => names.map((name) => {

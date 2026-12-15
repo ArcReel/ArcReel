@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Scissors, Settings2, Trash2 } from "lucide-react";
+import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -17,12 +17,12 @@ import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useSh
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
-import type { GenerationEstimateRequest, SystemConfigOptions } from "@/types";
+import type { GenerationEstimateRequest, SystemConfigOptions, Utterance } from "@/types";
 import { errMsg } from "@/utils/async";
 import { estimateTotalText, memberReceiptText, skipReasonText, shotSkipReasonText, quotedCostText } from "@/components/shared/generation/generation-text";
 import { useStudio, useStudioProject } from "../studio-context";
 import { ShotSummary } from "../script/ScriptHistory";
-import { ShotLines, ShotExcerpt, useShotTiming } from "../script/ShotForm";
+import { ShotExcerpt, useShotTiming } from "../script/ShotForm";
 import { shapes, type Shot } from "../script/content";
 import { isFiltered, matchesShot, useShotRead, useShotsView, type ShotFacts } from "./episode-shots";
 import {
@@ -263,23 +263,80 @@ type EditorProps = { kind: ShotTarget["kind"]; value: Shot; patch: (fields: Shot
 function StoryboardFields({ kind, value, patch, disabled }: EditorProps & { disabled: boolean }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
+  const lines = value.utterances ?? [];
+  const setLines = (utterances: Utterance[]) => patch({ utterances });
+  const updateLine = (index: number, next: Utterance) =>
+    setLines(lines.map((line, i) => (index === i ? next : line)));
+  const well = "rounded-xl border-transparent bg-muted/55 shadow-none transition-colors hover:border-border/70 focus-visible:border-primary/40 focus-visible:bg-background leading-relaxed";
+  const bodyText = value[body] ?? "";
+  const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-4 text-sm">
     <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
     <label className="grid gap-1.5">
-      <span className="flex items-center justify-between font-medium">{t("script_image_prompt")}
-        <span className="text-xs font-normal text-muted-foreground tabular-nums">{t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}</span>
+      <span className="flex items-center justify-between text-xs font-medium text-muted-foreground">{t("script_image_prompt")}
+        <span className="font-mono font-normal tabular-nums">{t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}</span>
       </span>
-      <Textarea aria-label={t("script_image_prompt")} className="min-h-32 rounded-xl bg-muted/50 leading-relaxed"
+      <Textarea aria-label={t("script_image_prompt")} className={`${well} min-h-28`}
         value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
     </label>
-    {kind === "shots" && <label className="grid gap-1.5">{t("script_section")}
-      <Input value={value.section ?? ""} onChange={(e) => patch({ section: e.target.value })} /></label>}
-    <label className="grid gap-1.5">{t(`script_${body}`)}
-      <Textarea value={value[body] ?? ""} onChange={(e) => patch({ [body]: e.target.value })} /></label>
-    <label className="grid gap-1.5">{t("script_video_prompt")}
-      <Textarea value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} /></label>
-    <ShotLines kind={kind} value={value} patch={patch} />
-    {kind !== "segments" && <ShotExcerpt value={value} patch={patch} />}
+    <label className="grid gap-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{t("script_video_prompt")}</span>
+      <Textarea aria-label={t("script_video_prompt")} className={`${well} min-h-[4.5rem]`}
+        value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
+    </label>
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">{t("script_line")}</span>
+        <div className="flex items-center gap-1">
+          <Button size="xs" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}>
+            <Plus className="size-3" />{t("script_line")}
+          </Button>
+          {kind === "scenes" && (
+            <Button size="xs" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}>
+              <Plus className="size-3" />{t("script_voiceover")}
+            </Button>
+          )}
+        </div>
+      </div>
+      {lines.length === 0 ? (
+        <p className="rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{t("shots_no_lines")}</p>
+      ) : (
+        <div className="space-y-1.5 rounded-xl bg-muted/45 p-2">
+          {lines.map((line, i) => (
+            <div key={i} className="flex items-start gap-1.5">
+              {line.kind === "dialogue" ? (
+                <Input className="h-8 w-24 shrink-0 rounded-lg border-transparent bg-background/80 px-2 text-xs"
+                  aria-label={t("script_speaker")} placeholder={t("script_speaker")} value={line.speaker}
+                  onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })} />
+              ) : (
+                <span className="flex h-8 shrink-0 items-center rounded-lg bg-primary/10 px-2 text-xs font-medium text-primary">{t("script_voiceover")}</span>
+              )}
+              <Textarea className="min-h-8 flex-1 rounded-lg border-transparent bg-background/80 py-1.5 text-xs leading-relaxed"
+                rows={1} aria-label={t("script_line")} value={line.text}
+                onChange={(e) => updateLine(i, { ...line, text: e.target.value })} />
+              <Button variant="ghost" size="icon-xs" className="mt-1 shrink-0 text-muted-foreground" aria-label={t("script_delete_line")}
+                onClick={() => setLines(lines.filter((_, index) => index !== i))}><X /></Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+    <details className="group rounded-xl bg-muted/35 px-3 py-2">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
+        <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" />
+        <span className="shrink-0">{t("shots_script_context")}</span>
+        {contextPreview && <span className="min-w-0 flex-1 truncate font-normal opacity-75">{contextPreview}</span>}
+      </summary>
+      <div className="mt-3 space-y-3 border-t border-border/50 pt-3">
+        {kind === "shots" && <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">{t("script_section")}
+          <Input className="rounded-lg bg-background/80" value={value.section ?? ""} onChange={(e) => patch({ section: e.target.value })} /></label>}
+        <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">{t(`script_${body}`)}
+          <Textarea className="min-h-16 rounded-lg bg-background/80 leading-relaxed" value={bodyText} onChange={(e) => patch({ [body]: e.target.value })} /></label>
+        {kind !== "segments" && <ShotExcerpt value={value} patch={patch} />}
+      </div>
+    </details>
   </div>;
 }
 

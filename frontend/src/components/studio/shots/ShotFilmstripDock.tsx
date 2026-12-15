@@ -185,7 +185,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   const select = (id: string) => go({ ...location, selection: { kind: "shot", shot_id: id } });
 
 
-  const vars = { "--strip-h": `${STRIP_REM[effective]}rem`, "--strip-w": `${STRIP_REM[effective] * ratio}rem` } as CSSProperties;
+  const vars = { "--strip-h": `${STRIP_REM[effective]}rem`, "--strip-w": `${Math.max(STRIP_REM[effective] * ratio, 3.6)}rem` } as CSSProperties;
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
       <ShotFilterControls read={read} density={density} />
@@ -201,7 +201,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
                   <CrossfadeImage src={shot.thumbnail ? API.getFileUrl(location.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 320 }) : null}
                     alt="" className="object-cover" loading="lazy"
                     fallback={<span className="line-clamp-2 px-1 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</span>} />
-                  <span className="glass-media absolute bottom-1 left-1 rounded px-1 font-mono text-[10px]">{shot.id.match(/\d+$/)?.[0] ?? shot.id}</span>
+                  <span className="glass-media absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded px-1 font-mono text-[10px] tracking-tight">{shot.id}</span>
                   <ShotMarks shot={shot} />
                 </button>
                 {!sortDisabled && <span className="glass-media absolute top-0 left-0 rounded-md opacity-0 focus-within:opacity-100 group-hover:opacity-100">

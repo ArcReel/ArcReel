@@ -161,10 +161,10 @@ export function ShotViewer({ read, previewRef, onClose }: {
           {!compare && !video && <span className="text-white/60">{t("shots_viewer_hint")}</span>}
           <div ref={strip} className="glass-media flex max-w-full min-w-40 flex-1 gap-1 overflow-x-auto rounded-2xl p-2 sm:max-w-80">
             {read.shots.map((row, i) => <button type="button" key={row.id} aria-label={row.id} aria-current={id === row.id}
-              className={cn("relative h-12 shrink-0 overflow-hidden rounded bg-white/10 aria-current:ring-2 aria-current:ring-primary", portrait ? "aspect-[9/16]" : "aspect-video")}
+              className={cn("relative h-12 shrink-0 overflow-hidden rounded bg-white/10 aria-current:ring-2 aria-current:ring-primary", portrait ? "min-w-10 aspect-[9/16]" : "aspect-video")}
               onClick={() => jump(i)}>
               {row.thumbnail && <img alt="" loading="lazy" className="size-full object-cover" src={API.getFileUrl(project, row.thumbnail, fingerprint(row.thumbnail), { width: 160 })} />}
-              <span className="absolute bottom-0 left-0 rounded bg-black/60 px-1 font-mono">{i + 1}</span>
+              <span className="absolute bottom-0 left-0 max-w-full truncate rounded-tr bg-black/65 px-1 font-mono text-[9px] tracking-tight">{row.id}</span>
             </button>)}
           </div>
         </footer>

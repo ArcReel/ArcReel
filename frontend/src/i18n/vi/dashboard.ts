@@ -50,6 +50,8 @@ export default {
   shots_download: "Tải ảnh phân cảnh",
   shots_delete: "Xóa cảnh…",
   shots_chars: "{{n}} ký tự",
+  shots_no_lines: "Không lời thoại · chỉ hình ảnh",
+  shots_script_context: "Kịch bản & nguyên tác",
   shots_duration: "Thời lượng",
   shots_retain_versions: "Giữ các phiên bản cũ",
   shots_storyboard_update: "Cập nhật ảnh phân cảnh",

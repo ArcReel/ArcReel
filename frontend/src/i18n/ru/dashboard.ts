@@ -50,6 +50,8 @@ export default {
   shots_download: "Скачать кадр",
   shots_delete: "Удалить кадр…",
   shots_chars: "{{n}} зн.",
+  shots_no_lines: "Без реплик · только кадр",
+  shots_script_context: "Сценарий и исходник",
   shots_duration: "Длительность",
   shots_retain_versions: "Версии сохраняются",
   shots_storyboard_update: "Обновить кадр",

@@ -152,14 +152,14 @@ html[data-studio-glass].dark {
     --sg-shadow-island: 0 0 0 1px rgb(255 255 255 / .045), inset 0 1px 0 rgb(255 255 255 / .035), 0 12px 30px -16px rgb(0 0 0 / .7);
     --sg-shadow-lift: 0 0 0 1px rgb(255 255 255 / .07), inset 0 1px 0 rgb(255 255 255 / .05), 0 20px 44px -18px rgb(0 0 0 / .8);
 
-    --sg-glass-bg: linear-gradient(180deg, rgb(48 52 62 / .58) 0%, rgb(24 27 34 / .46) 100%);
+    --sg-glass-bg: linear-gradient(180deg, rgb(42 46 55 / .62) 0%, rgb(22 25 32 / .52) 100%);
     --sg-glass-solid: #24272E;
-    --sg-glass-rim-hi: rgb(255 255 255 / .34);
-    --sg-glass-rim-lo: rgb(255 255 255 / .10);
-    --sg-glass-edge: rgb(0 0 0 / .58);
-    --sg-glass-bevel: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 -1px 0 rgb(0 0 0 / .30);
-    --sg-glass-shadow: 0 14px 36px -12px rgb(0 0 0 / .78), 0 2px 6px -2px rgb(0 0 0 / .45);
-    --sg-glass-sheen: rgb(255 255 255 / .14);
+    --sg-glass-rim-hi: rgb(255 255 255 / .14);
+    --sg-glass-rim-lo: rgb(255 255 255 / .05);
+    --sg-glass-edge: rgb(0 0 0 / .52);
+    --sg-glass-bevel: inset 0 1px 0 rgb(255 255 255 / .09), inset 0 -1px 0 rgb(0 0 0 / .28);
+    --sg-glass-shadow: 0 14px 36px -12px rgb(0 0 0 / .74), 0 2px 6px -2px rgb(0 0 0 / .42);
+    --sg-glass-sheen: rgb(255 255 255 / .06);
     --sg-glass-ink-2: #A7ADB7;
 
     --sg-ok: #4CC38A;
