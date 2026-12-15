@@ -1,0 +1,136 @@
+{
+  "1": {
+    "class_type": "DiffusionModelLoaderKJ",
+    "_meta": {"title": "Qwen Image Edit 2509 · BF16"},
+    "inputs": {
+      "model_name": "qwen_image_edit_2509_fp8_e4m3fn.safetensors",
+      "weight_dtype": "bf16",
+      "compute_dtype": "bf16",
+      "patch_cublaslinear": true,
+      "sage_attention": "disabled",
+      "enable_fp16_accumulation": true
+    }
+  },
+  "2": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": ["1", 0],
+      "lora_name": "Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "3": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {"model": ["2", 0], "shift": 3.1, "sampling": "flow"}
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {"vae_name": "qwen_image_vae.safetensors"}
+  },
+  "6": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": ["4", 0],
+      "image1": ["15", 0],
+      "image2": ["16", 0],
+      "image3": ["17", 0],
+      "prompt": "在图3的画室中，只有图2的男士面向镜头。右后方两米外，图2的深肤色男士，白色短卷发、黑色大圆框眼镜、深紫西装、红色领带，完整露出正脸和上半身，看向左前方。越肩拍摄，左边缘只有图1女士的后脑勺和一侧肩膀背影，黑色齐耳短发、红围巾、米色风衣，背对镜头，完全看不到脸。全画面仅一张脸，中间留空。保持原人物各自的外貌、服饰和图3的拱窗画室，平面矢量插画，单幅电影分镜，无文字。"
+    }
+  },
+  "7": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {"conditioning": ["21", 0]}
+  },
+  "8": {
+    "class_type": "ControlNetLoader",
+    "inputs": {"control_net_name": "Qwen-Image-2512-Fun-Controlnet-Union-2602.safetensors"}
+  },
+  "9": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "Camera depth (near = white)"},
+    "inputs": {"image": "ArcReel-Director-P0-shoulder-z.png"}
+  },
+  "10": {
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {"title": "Qwen Fun Union · Depth"},
+    "inputs": {
+      "positive": ["21", 0],
+      "negative": ["7", 0],
+      "control_net": ["8", 0],
+      "image": ["9", 0],
+      "vae": ["5", 0],
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    }
+  },
+  "11": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {"width": 1024, "height": 576, "batch_size": 1}
+  },
+  "12": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["3", 0],
+      "positive": ["10", 0],
+      "negative": ["10", 1],
+      "latent_image": ["11", 0],
+      "seed": 27183,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "13": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "samples": ["12", 0],
+      "vae": ["5", 0],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    }
+  },
+  "14": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["13", 0], "filename_prefix": "ArcReel/Director-P0/Qwen-Edit-Depth"}
+  },
+  "15": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "1 · Foreground"},
+    "inputs": {"image": "ArcReel-Director-P0-lin.png"}
+  },
+  "16": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "2 · Subject"},
+    "inputs": {"image": "ArcReel-Director-P0-gu.png"}
+  },
+  "17": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "3 · Location"},
+    "inputs": {"image": "ArcReel-Director-P0-studio.png"}
+  },
+  "18": {
+    "class_type": "VAEEncode",
+    "inputs": {"pixels": ["17", 0], "vae": ["5", 0]}
+  },
+  "19": {
+    "class_type": "ReferenceLatent",
+    "inputs": {"conditioning": ["6", 0], "latent": ["18", 0]}
+  },
+  "20": {
+    "class_type": "VAEEncode",
+    "inputs": {"pixels": ["16", 0], "vae": ["5", 0]}
+  },
+  "21": {
+    "class_type": "ReferenceLatent",
+    "inputs": {"conditioning": ["19", 0], "latent": ["20", 0]}
+  }
+}
