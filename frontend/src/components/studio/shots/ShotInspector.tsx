@@ -373,6 +373,7 @@ function StoryboardFields({
           {t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}
         </span>
       </div>
+      <ShotStaleNotice shot={shot} disabled={disabled} />
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
@@ -590,10 +591,7 @@ function MediaActionDock({
         video ? (
           <ModelSetupStrip media="video" onConfigure={openModels} />
         ) : (
-          <>
-            <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
-            <ShotStaleNotice shot={shot} disabled={disabled} />
-          </>
+          <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
         )
       ) : (
         <>
@@ -630,10 +628,7 @@ function MediaActionDock({
             </div>
           )}
           {!video && (
-            <>
-              <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
-              <ShotStaleNotice shot={shot} disabled={disabled} />
-            </>
+            <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
           )}
           {video && (
             videoReady ? (
