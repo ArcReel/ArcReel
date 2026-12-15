@@ -8,7 +8,7 @@
    三层材质：
    - 底布（surface-canvas）：页面背景。
    - 浮岛（surface-island / surface-raised / surface-well）：台词、稿件、画面、时间线与长对话，始终不透明。
-   - 液态玻璃（glass-surface / glass-media）：只给顶栏、工具坞、浮层、Agent 面板等控制层。
+   - 液态玻璃（glass-surface / glass-media）：只给顶栏、工具坞、浮层、Agent 输入框等控制层。
      两者自带 position: relative 以承载高光层，可用 absolute / sticky / fixed 覆盖。
 
    深浅沿用 theme.ts 的 .dark 类；减少透明度与减弱动态由 studio-glass.ts 解析后写成

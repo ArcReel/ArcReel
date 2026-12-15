@@ -1,0 +1,54 @@
+import { useState } from "react";
+import { Crosshair, Undo2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import { Button } from "@/components/ui/button";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { useStudio } from "../studio-context";
+import type { ScriptReceipt } from "./model/receipts";
+
+export function AgentEditDiffCard({ receipt }: { receipt: ScriptReceipt }) {
+  const { t } = useTranslation("dashboard");
+  const { location: { project }, openFocus } = useStudio();
+  const { episode, script, revision, preview, ids } = receipt;
+  const archived = useAssistantStore(s => s.sessionConfig?.archived_readonly);
+  const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
+  const id = preview?.shot_id ?? ids[0];
+  const undo = async () => {
+    setState("saving");
+    try {
+      const result = await episodesApi.editScriptBatch(project, {
+        episode, expected_script_file: script, expected_revision: revision,
+        operations: [{ op: "undo", revision }],
+      });
+      if (!result.success) return setState("error");
+    } catch {
+      setState("error");
+      return;
+    }
+    setState("done");
+    await refreshAfterWrite(project, t, { scope: { episodes: [episode], assets: true } });
+  };
+  return (
+    <section className="my-1 space-y-1.5 border-l-2 border-primary pl-2.5 text-sm">
+      <div className="flex items-center gap-1">
+        {id && <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left hover:text-primary"
+          aria-label={t("agent_approval_locate", { id })} onClick={() => openFocus({ kind: "shot", episode_id: episode, shot_id: id })}>
+          {preview?.thumbnail
+            ? <img alt="" className="h-8 w-12 shrink-0 rounded object-cover" loading="lazy" src={API.getFileUrl(project, preview.thumbnail, revision, { width: 160 })} />
+            : <Crosshair aria-hidden className="size-4 shrink-0" />}
+          <span className="truncate">{t("studio_agent_ref_shot", { episode, id })}{ids.length > 1 && ` +${ids.length - 1}`}</span>
+        </button>}
+        {!archived && <Button size="xs" variant="ghost" disabled={state === "saving" || state === "done"}
+          title={t("script_undo", { number: revision })} onClick={() => void undo()}>
+          <Undo2 aria-hidden />{t(state === "done" ? "agent_undo_done" : "script_action_undo")}
+        </Button>}
+      </div>
+      {preview?.before && <del className="block rounded-md bg-(--sg-err-soft) px-2 py-1 wrap-anywhere">− {preview.before}</del>}
+      {preview?.after && <ins className="block rounded-md bg-(--sg-ok-soft) px-2 py-1 wrap-anywhere no-underline">+ {preview.after}</ins>}
+      {state === "error" && <p role="alert" className="text-xs text-destructive">{t("agent_undo_error")}</p>}
+    </section>
+  );
+}

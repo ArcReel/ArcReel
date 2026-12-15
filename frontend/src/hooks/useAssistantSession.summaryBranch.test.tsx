@@ -7,6 +7,12 @@ import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { useAssistantSession } from "./useAssistantSession";
 
+async function openSession() {
+  const hook = renderHook(() => useAssistantSession("demo"));
+  await act(async () => { await hook.result.current.switchSession("session-1"); });
+  return hook;
+}
+
 function makeSession(id: string, status: SessionMeta["status"]): SessionMeta {
   return {
     id,
@@ -52,7 +58,7 @@ describe("useAssistantSession summary branch", () => {
   it("reuses a summary branch key for retries of an unfinished attempt and mints a fresh key after completion", async () => {
     mockIdleSession();
     const branch = vi.spyOn(API, "branchAssistantSessionFromSummary").mockRejectedValue(new Error("network offline"));
-    const { result } = renderHook(() => useAssistantSession("demo"));
+    const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     await act(async () => {
@@ -94,7 +100,7 @@ describe("useAssistantSession summary branch", () => {
     const deferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
     vi.spyOn(API, "branchAssistantSessionFromSummary").mockReturnValue(deferred.promise);
 
-    const { result } = renderHook(() => useAssistantSession("demo"));
+    const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     let pending!: Promise<boolean>;
@@ -132,7 +138,7 @@ describe("useAssistantSession summary branch", () => {
     vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
     vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
     const branch = vi.spyOn(API, "branchAssistantSessionFromSummary").mockRejectedValue(new Error("network offline"));
-    const { result } = renderHook(() => useAssistantSession("demo"));
+    const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     await act(async () => {
@@ -162,7 +168,7 @@ describe("useAssistantSession summary branch", () => {
       .mockReturnValueOnce(firstDeferred.promise)
       .mockReturnValueOnce(secondDeferred.promise)
       .mockRejectedValueOnce(new Error("third attempt"));
-    const { result } = renderHook(() => useAssistantSession("demo"));
+    const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     let firstReq!: Promise<boolean>;
@@ -211,7 +217,7 @@ describe("useAssistantSession summary branch", () => {
       sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       throw new TypeError("Failed to fetch");
     });
-    const { result } = renderHook(() => useAssistantSession("demo"));
+    const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     await act(async () => {

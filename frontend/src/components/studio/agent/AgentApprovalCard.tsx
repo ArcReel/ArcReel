@@ -14,7 +14,7 @@ import type {
   GenerationEstimateRequest,
   PendingApproval,
 } from "@/types";
-import { useToolLabel } from "./chat/WorkRow";
+import { useToolLabel } from "./WorkRow";
 
 interface AgentApprovalCardProps {
   ref?: Ref<HTMLElement>;
@@ -208,7 +208,7 @@ export function AgentApprovalCard({
       data-approval-id={pendingApproval.approval_id}
       data-located={located ? "true" : undefined}
       className={cn(
-        "flex shrink-0 flex-col gap-3 border-t border-warn/40 bg-card p-3 outline-none",
+        "surface-raised mx-3 mb-3 flex max-h-[55%] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-warn/40 p-3 outline-none",
         located && "ring-2 ring-inset ring-primary",
       )}
     >
@@ -292,16 +292,18 @@ export function AgentApprovalCard({
           {responding && <Loader2 className="animate-spin" aria-hidden />}
           {t("agent_approval_allow_once")}
         </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="secondary"
-          disabled={responding}
-          onClick={() => submit("allow_session")}
-          data-testid="agent-approval-allow-session"
-        >
-          {t("agent_approval_allow_session")}
-        </Button>
+        {(pendingApproval.category === "edit" || pendingApproval.category === "file_write") && (
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            disabled={responding}
+            onClick={() => submit("allow_session")}
+            data-testid="agent-approval-allow-session"
+          >
+            {t("agent_approval_allow_session")}
+          </Button>
+        )}
         <Button
           type="button"
           size="xs"

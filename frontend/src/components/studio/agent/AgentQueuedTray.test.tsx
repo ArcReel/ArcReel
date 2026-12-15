@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { QueuedMessage } from "@/types";
-import { QueuedMessageTray } from "./QueuedMessageTray";
+import { AgentQueuedTray } from "./AgentQueuedTray";
 
 function tray() {
   const message: QueuedMessage = { id: "q", state: "queued", revision: 1, content: [{ type: "text", text: "原文" }] };
   useAssistantStore.setState({ queuedMessages: [message], interrupting: false });
   const action = vi.fn().mockResolvedValue(true);
-  render(<QueuedMessageTray running supportsSteer questionPending={false} onQueueAction={action} />);
+  render(<AgentQueuedTray running supportsSteer questionPending={false} onQueueAction={action} />);
   return { message, action };
 }
 
@@ -30,4 +30,18 @@ it("等待中断时不能插话", () => {
   expect(steer).toBeEnabled();
   act(() => useAssistantStore.getState().setInterrupting(true));
   expect(steer).toBeDisabled();
+});
+
+it("取消改写保留原消息，保存时提交当前排队版本", async () => {
+  const { message, action } = tray();
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  edit();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "放弃" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(action).not.toHaveBeenCalled();
+  edit();
+  expect(screen.getByRole("textbox")).toHaveValue("原文");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "换个角度" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
+  expect(action).toHaveBeenCalledWith(message, { text: "换个角度", images: [] });
 });

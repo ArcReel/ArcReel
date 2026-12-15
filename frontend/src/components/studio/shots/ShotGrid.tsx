@@ -1,3 +1,4 @@
+import { useCanvasAgentMarkers } from "../agent/useCanvasAgentMarkers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Maximize2, X } from "lucide-react";
@@ -27,6 +28,7 @@ export function ShotGrid({ read, open = true, instant }: { read: EpisodeScriptRe
 function GridContent({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
+  const agentMarkers = useCanvasAgentMarkers();
   const [view, updateView] = useShotsView();
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const visible = read.shots.filter((shot) => matchesShot(shot, view));
@@ -133,7 +135,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                           loading="lazy"
                           fallback={<span className="line-clamp-3 px-2 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</span>}
                         />
-                        <ShotMarks shot={shot} />
+                        <ShotMarks shot={shot} marker={agentMarkers.get(shot.id)} />
                         {view.selecting && <span className={cn("absolute top-1.5 left-1.5 grid size-5 place-items-center rounded-md border border-white/55 bg-black/45 text-white shadow-xs", checked && "border-primary bg-primary")}>
                           {checked && <Check className="size-3.5 stroke-[2.5]" />}</span>}
                       </span>

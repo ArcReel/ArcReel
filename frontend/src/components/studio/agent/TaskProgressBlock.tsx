@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { WorkDetail, WorkRow, useSessionDone } from "./WorkRow";
-import { BACKGROUND_TASK_ICON, type WorkStatus } from "./work-label";
+import { BACKGROUND_TASK_ICON, type WorkStatus } from "./model/work-label";
 
 
 function taskStatus(block: ContentBlock, sessionDone: boolean): WorkStatus | null {

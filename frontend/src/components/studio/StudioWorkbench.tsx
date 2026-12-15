@@ -72,7 +72,7 @@ function StudioProject({
   const missing = useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
   useTaskRefresh(project);
   useTaskFailureNotifications(project);
-  const agent = useAssistantSession(project, { selectSession: false });
+  const agent = useAssistantSession(project);
 
   const enterProject = useStudioStore((s) => s.enterProject);
   useEffect(() => {

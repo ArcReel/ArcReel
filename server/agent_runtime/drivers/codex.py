@@ -1306,7 +1306,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             return {"permissions": {}, "scope": "turn"}
         fs_perm = req_map.get("fileSystem")
         category: Literal["file_read", "file_write", "generic"] = "generic"
-        if isinstance(fs_perm, Mapping):
+        # A file grant must never authorize an additional capability (e.g. network).
+        if isinstance(fs_perm, Mapping) and not any(v for k, v in req_map.items() if k != "fileSystem"):
             if fs_perm.get("write"):
                 category = "file_write"
             elif fs_perm.get("read"):

@@ -851,12 +851,19 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
             call = asyncio.create_task(session.call_tool(name, args))
             prompt = (await wait_message(stream, "approval"))["approval"]
             assert prompt["category"] == category
+            if category in {"destructive", "generate"}:
+                with pytest.raises(ValueError, match="allow_session"):
+                    await service.respond_approval(
+                        sid, prompt["approval_id"], ApprovalResolution(decision="allow_session")
+                    )
+                assert manager.sessions[sid].session_allowed_rules == {"edit"}
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
             await call
 
         rename = {"timeline": "tl-1", "name": "new"}
         await respond("edit_timeline", _EDIT, "edit", "allow_session")
         assert (await session.call_tool("rename_timeline", rename)).structured_content["problem"]["code"] == "recorded"
+        await respond("generate_assets", _GENERATE, "generate")
         await respond("edit_timeline", _MIXED, "destructive")
         await respond("redo_script", {"episode_id": 1, "base_revision": 1}, "destructive")
         for mode in ("auto-accept-edits", "approval-required"):

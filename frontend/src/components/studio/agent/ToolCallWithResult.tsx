@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { WorkDetail, WorkRow, useSessionDone, useToolLabel } from "./WorkRow";
-import { stringifyResult } from "./utils";
-import { toolStatus } from "./work-label";
+import { stringifyResult } from "./model/utils";
+import { toolStatus } from "./model/work-label";
 
 
 export function ToolCallWithResult({ block }: { block: ContentBlock }) {

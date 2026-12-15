@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AgentFailureError, API } from "@/api";
-import { AgentConversation } from "@/components/copilot/AgentConversation";
+import { AgentComposer } from "@/components/studio/agent/AgentComposer";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AcceptedMessageResponse,
@@ -15,6 +15,12 @@ import type {
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { useAssistantSession } from "./useAssistantSession";
+
+async function openSession() {
+  const hook = renderHook(() => useAssistantSession("demo"));
+  await act(async () => { await hook.result.current.switchSession("session-1"); });
+  return hook;
+}
 
 function makeSession(id: string, status: SessionMeta["status"]): SessionMeta {
   return {
@@ -114,7 +120,7 @@ describe("useAssistantSession", () => {
         { seq: 1, type: "assistant", content: [{ type: "text", text: "回复" }], uuid: "a-1" },
       ]);
 
-      renderHook(() => useAssistantSession("demo"));
+      await openSession();
 
       await waitFor(() => expect(useAssistantStore.getState().turns).toHaveLength(2));
       expect(useAssistantStore.getState().turns[0].content[0].text).toBe("历史消息");
@@ -124,7 +130,7 @@ describe("useAssistantSession", () => {
 
     it("streams entries in seq order, applies rev-gated draft deltas, and replaces draft on authoritative entry", async () => {
       mockRunningSession();
-      renderHook(() => useAssistantSession("demo"));
+      await openSession();
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       const stream = FakeSseStream.instances[0];
 
@@ -163,7 +169,8 @@ describe("useAssistantSession", () => {
       vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: makeSession("session-1", "idle") });
       vi.spyOn(API, "listAssistantEntries").mockReturnValue(deferredEntries.promise);
 
-      renderHook(() => useAssistantSession("demo"));
+      const hook = renderHook(() => useAssistantSession("demo"));
+      act(() => { void hook.result.current.switchSession("session-1"); });
       await waitFor(() => expect(API.listAssistantEntries).toHaveBeenCalled());
 
       act(() => useAssistantStore.getState().notifySessionResumed("demo", "session-1"));
@@ -187,7 +194,7 @@ describe("useAssistantSession", () => {
     const s = makeSession("s", "running");
     const pending = createDeferred<{ sessions: SessionMeta[] }>();
     vi.spyOn(API, "listAssistantSessions").mockResolvedValueOnce({ sessions: [s] }).mockReturnValueOnce(pending.promise);
-    await act(async () => { renderHook(() => useAssistantSession("demo", { selectSession: false })); });
+    await act(async () => { renderHook(() => useAssistantSession("demo")); });
     act(() => useAssistantStore.getState().requestSessionResync("demo"));
     act(() => useAssistantStore.getState().applySessionActivity({
       project_name: "demo", session_id: "s", status: "running", attention: "approval", resumed: false,
@@ -203,7 +210,7 @@ describe("useAssistantSession", () => {
     const s = makeSession("s", "running");
     vi.spyOn(API, "listAssistantSessions").mockResolvedValueOnce({ sessions: [s] })
       .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    await act(async () => { renderHook(() => useAssistantSession("demo", { selectSession: false })); });
+    await act(async () => { renderHook(() => useAssistantSession("demo")); });
     for (const id of ["a", "b"]) {
       act(() => useAssistantStore.getState().applySessionActivity({
         project_name: "demo", session_id: id, status: "running", attention: null, resumed: false,
@@ -217,9 +224,7 @@ describe("useAssistantSession", () => {
   describe("queued messages", () => {
     async function openRunningWithQueue() {
       mockRunningSession();
-      const hook = renderHook(({ projectName }) => useAssistantSession(projectName), {
-        initialProps: { projectName: "demo" },
-      });
+      const hook = await openSession();
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       const stream = FakeSseStream.instances[0];
       act(() => {
@@ -259,15 +264,17 @@ describe("useAssistantSession", () => {
       vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [], favorites: [] });
       const pending = createDeferred<AcceptedMessageResponse>();
       vi.spyOn(API, "sendAssistantMessage").mockReturnValue(pending.promise);
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
       if (key === "demo:draft") act(() => result.current.createNewSession());
       const conversation = (draftKey: string) => (
-        <AgentConversation
-          api={result.current}
-          draftKey={draftKey}
-          onNewSession={result.current.createNewSession}
-          prepareMessage={(text) => ({ content: text + "\n\n第 1 集", episodeId: 1 })}
+        <AgentComposer
+          draftKey={draftKey} currentRef={{ kind: "episode", episode_id: 1 }}
+          disabled={false} running={false} sending={false} placeholder=""
+          onSend={(text, images, episode) => result.current.sendMessage(text, images, draftKey, episode)}
+          onQueueAction={result.current.updateQueuedMessage}
+          onInterrupt={result.current.interrupt}
+          onSwitchConfig={result.current.updateSessionConfig}
         />
       );
       const first = render(conversation(key));
@@ -314,7 +321,7 @@ describe("useAssistantSession", () => {
           }),
         );
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
       await act(async () => {
@@ -341,7 +348,7 @@ describe("useAssistantSession", () => {
       const deferred = createDeferred<AcceptedMessageResponse>();
       const sendSpy = vi.spyOn(API, "sendAssistantMessage").mockReturnValue(deferred.promise);
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       const stream = FakeSseStream.instances[0];
 
@@ -391,7 +398,7 @@ describe("useAssistantSession", () => {
           entries: [userEntry(0, id === "session-1" ? "first" : "second")],
         }),
       );
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(openStreamSpy).toHaveBeenCalledTimes(1));
 
       // Part 1: gap read fails -> resumes stream at continuous cursor (after: 0)
@@ -452,7 +459,7 @@ describe("useAssistantSession", () => {
         .mockRejectedValueOnce(new Error("回答失败"))
         .mockResolvedValueOnce({ success: true });
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
 
       act(() => FakeSseStream.instances[0].emit("question", makePendingQuestion("q-1")));
@@ -505,11 +512,12 @@ describe("useAssistantSession", () => {
         session: makeSession(id, "running"),
       }));
 
-      const { rerender } = renderHook(({ projectName }) => useAssistantSession(projectName), {
+      const { rerender, result } = renderHook(({ projectName }) => useAssistantSession(projectName), {
         initialProps: { projectName: "project-a" as string | null },
       });
 
       rerender({ projectName: "project-b" });
+      await act(async () => { await result.current.switchSession("session-b"); });
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       expect(streamOptions(0)).toMatchObject({ projectName: "project-b", sessionId: "session-b", after: -1 });
       expect(useAssistantStore.getState().skills.map((s) => s.name)).toEqual(["b-skill"]);
@@ -548,7 +556,7 @@ describe("useAssistantSession", () => {
         makeEntriesResponse({ session_id: id, entries: [userEntry(0, id)] }),
       );
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
       await act(async () => {
@@ -586,7 +594,7 @@ describe("useAssistantSession", () => {
           queued_message: null,
         });
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
       await act(async () => {
@@ -638,7 +646,7 @@ describe("useAssistantSession", () => {
       const response = createDeferred<Awaited<ReturnType<typeof API.updateAssistantSessionConfig>>>();
       vi.spyOn(API, "updateAssistantSessionConfig").mockReturnValue(response.promise);
 
-      const { result } = renderHook(() => useAssistantSession("demo"));
+      const { result } = await openSession();
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
 
       act(() => {

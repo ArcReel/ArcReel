@@ -212,7 +212,7 @@ for line in sys.stdin:
             "id": "ui-apr-1",
             "method": "select",
             "title": "__ARCREEL_APPROVAL__:" + json.dumps({{"tool_name": "bash", "tool_call_id": "tc-1", "tool_input": {{"command": "echo hi"}}}}),
-            "options": ["allow_once", "allow_session", "deny"],
+            "options": ["allow_once", "deny"],
         }})
         apr_resp = json.loads(sys.stdin.readline())
         record["commands"].append(apr_resp)

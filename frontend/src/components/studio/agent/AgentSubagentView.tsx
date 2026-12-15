@@ -5,7 +5,7 @@ import { useArrivedFailures } from "./arrived-failures";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
 import { TextBlock } from "./TextBlock";
 import { WorkRow, useSessionDone } from "./WorkRow";
-import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./work-label";
+import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./model/work-label";
 
 
 /** 子 Agent 在消息里只留一行入口，点开进入只读子会话。 */
@@ -28,10 +28,10 @@ export function deriveDescription(block: ContentBlock): string {
 }
 
 export function renderSubagent(block: ContentBlock, index: number) {
-  return <SubagentCard key={block.id ?? `block-${index}`} block={block} />;
+  return <SubagentLink key={block.id ?? `block-${index}`} block={block} />;
 }
 
-function SubagentCard({ block }: { block: ContentBlock }) {
+function SubagentLink({ block }: { block: ContentBlock }) {
   const { t } = useTranslation("dashboard");
   const sessionDone = useSessionDone();
   const status = deriveStatus(block, sessionDone);
@@ -74,7 +74,7 @@ function SubagentCard({ block }: { block: ContentBlock }) {
 }
 
 /** 子 Agent 的过程与结论；在只读子会话里整页显示。 */
-export function SubagentBody({
+function SubagentBody({
   subBlocks,
   announced,
   conclusion,
@@ -103,7 +103,7 @@ export function SubagentBody({
   );
 }
 
-export function subagentConclusion(block: ContentBlock): string {
+function subagentConclusion(block: ContentBlock): string {
   return (typeof block.result === "string" ? block.result : (block.task_info?.summary ?? "")).trim();
 }
 
@@ -137,6 +137,22 @@ function SubTimeline({
             />
           </div>
         ),
+      )}
+    </div>
+  );
+}
+
+export function AgentSubagentView({ block }: { block: ContentBlock }) {
+  const { t } = useTranslation("dashboard");
+  const subBlocks = (block.sub_turns ?? []).flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
+  const conclusion = subagentConclusion(block);
+  return (
+    <div data-testid="studio-agent-subagent" className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
+      <p role="note" className="text-xs text-muted-foreground">{t("studio_agent_subagent_readonly")}</p>
+      {subBlocks.length > 0 || conclusion ? (
+        <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
       )}
     </div>
   );

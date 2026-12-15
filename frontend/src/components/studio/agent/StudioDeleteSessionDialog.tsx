@@ -13,9 +13,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import type { SessionMeta } from "@/types";
-import { sessionTitle } from "./session-title";
+import { sessionTitle } from "./model/session-title";
 
-export function DeleteSessionDialog({
+export function StudioDeleteSessionDialog({
   session,
   onDelete,
   onClose,
@@ -61,7 +61,7 @@ export function DeleteSessionDialog({
         if (!open && !deleting) close();
       }}
     >
-      <AlertDialogContent size="sm">
+      <AlertDialogContent size="sm" className="surface-raised rounded-2xl">
         <AlertDialogHeader>
           <AlertDialogTitle>{t("dashboard:delete_session_title", { title })}</AlertDialogTitle>
           <AlertDialogDescription>{t("dashboard:delete_session_desc")}</AlertDialogDescription>

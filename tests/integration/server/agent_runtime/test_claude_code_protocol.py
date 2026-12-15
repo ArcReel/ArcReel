@@ -231,6 +231,7 @@ async def test_approval_cannot_be_answered_twice(cli_runtime):
                 break
         (request,) = await manager.get_pending_approvals_snapshot(sid)
         await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="allow_session"))
+        assert manager.sessions[sid].session_allowed_rules == {"file_write"}
         assert await manager.get_pending_approvals_snapshot(sid) == []
         with pytest.raises(FileNotFoundError):
             await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="deny"))

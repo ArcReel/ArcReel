@@ -20,7 +20,6 @@ import {
   defaultsResponseToConfig,
   lastEntrySeq,
   parseContextUsage,
-  saveLastSessionId,
   sessionMetaToConfig,
   toImagePayloads,
 } from "./protocol";
@@ -136,6 +135,11 @@ export function createAssistantSessionActions(deps: {
       store.getState().setMessagesLoading(false);
 
       const returnedSessionId = result.session_id;
+      const entryId = result.entry?.uuid ?? result.queued_message?.id;
+      const reference = draft?.reference;
+      if (entryId && reference && reference !== "dismissed") {
+        store.setState(s => ({ submittedRefs: { ...s.submittedRefs, [entryId]: reference } }));
+      }
       // 首条消息先移交余稿再公布 ID，路由切换和补读消息都可能早于 sendMessage 返回。
       if (draftKey) {
         const target = sessionId ? draftKey : composerDraftKey(projectName, returnedSessionId);
@@ -162,7 +166,6 @@ export function createAssistantSessionActions(deps: {
         }
         store.getState().setIsDraftSession(false);
         lifecycle.markLoaded(returnedSessionId);
-        saveLastSessionId(projectName, returnedSessionId);
         sessionId = returnedSessionId;
       }
 
@@ -411,6 +414,11 @@ export function createAssistantSessionActions(deps: {
     try {
       const result = await API.updateQueuedMessage(projectName, sessionId, message, action);
       if (!operation.isCurrent()) return false;
+      if (action === "delete" || (typeof action === "object" && "text" in action)) {
+        const submittedRefs = { ...store.getState().submittedRefs };
+        delete submittedRefs[message.id];
+        store.setState({ submittedRefs });
+      }
       if (result.outcome === "next") useAppStore.getState().pushToast(t("queued_message_next"), "info");
       return true;
     } catch (err) {

@@ -3,6 +3,9 @@ import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Shield, Star, 
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
+import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -24,10 +27,10 @@ import {
   type AgentSessionConfigPatch,
   type PermissionMode,
 } from "@/types";
-import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
+import type { ReasoningEffort } from "@/types/system/system";
 import { reportNonAbortError, voidCall } from "@/utils/async";
 
-export interface AgentSessionConfigBarProps {
+export interface AgentModelPickerProps {
   sessionConfig: AgentSessionConfig | null;
   hasExistingSession: boolean;
   disabled: boolean;
@@ -214,7 +217,7 @@ function useCandidateEfforts(open: boolean, candidate: Candidate | null, current
   return {
     known: Boolean(caps?.reasoning_efforts_known),
     hidden: Boolean(caps?.hide_reasoning_effort),
-    allowed: caps?.reasoning_efforts_known ? caps.allowed_reasoning_efforts : [...ALL_REASONING_EFFORTS],
+    allowed: caps?.reasoning_efforts_known ? caps.allowed_reasoning_efforts : [],
     loading: !current && candidate !== null && entry?.candidate !== candidate,
     defaultEffort,
   };
@@ -228,7 +231,7 @@ function ModelPicker({
   pickerOpen,
   onPickerOpenChange,
   onSwitchConfig,
-}: AgentSessionConfigBarProps) {
+}: AgentModelPickerProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
@@ -239,18 +242,19 @@ function ModelPicker({
   const [source, setSource] = useState<string>(FAVORITES);
   const [query, setQuery] = useState("");
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
-  const highlight = candidates.find((c) => c.key === (highlightKey ?? selectedKey)) ?? null;
+  const highlight = candidates.find(c => c.key === highlightKey)
+    ?? (source === FAVORITES ? candidates.find(c => c.key === favorites[0]) : candidates.find(c => c.source === source))
+    ?? selected;
   const highlightIsCurrent = highlight !== null && highlight === selected;
   const efforts = useCandidateEfforts(pickerOpen, highlight, highlightIsCurrent ? sessionConfig : null);
-  const lockedEngine =
-    hasExistingSession && sessionConfig?.engine_kind !== "legacy_sdk" ? (sessionConfig?.engine_kind ?? null) : null;
+  const lockedEngine = hasExistingSession ? sessionConfig?.engine_kind : null;
   const controlsDisabled = disabled || switching;
 
   const handleOpenChange = (next: boolean) => {
     if (next && (switching || disabled)) return;
     if (next) {
       setQuery("");
-      setHighlightKey(null);
+      setHighlightKey(selectedKey);
       setSource(favorites.length > 0 ? FAVORITES : (sourceCandidate?.source ?? sources[0]?.key ?? FAVORITES));
     }
     onPickerOpenChange(next);
@@ -310,7 +314,8 @@ function ModelPicker({
         ) : sessionConfig?.connection_missing ? (
           <AlertTriangle className="size-3 shrink-0 text-warn" aria-hidden />
         ) : (
-          <SelectedIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+          sourceCandidate?.providerId ? <ProviderIcon providerId={sourceCandidate.providerId} className="size-4 shrink-0" />
+            : <SelectedIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         )}
         <span className="min-w-0 flex-1">
           <TruncatedText text={triggerLabel} focusable={false} />
@@ -324,11 +329,11 @@ function ModelPicker({
             <Button variant="outline" size="sm" onClick={retry}>{t("common:retry")}</Button>
           </div>
         ) : loadState === "loading" ? (
-          <p role="status" className="p-3 text-xs text-muted-foreground">{t("common:loading")}</p>
+          <div className="flex h-80"><AgentOptionsSkeleton columns={3} /></div>
         ) : sources.length === 0 ? (
           <p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
         ) : (
-          <div className="grid h-80 grid-cols-[9.5rem_minmax(0,1fr)_9rem] divide-x divide-border">
+          <div className="grid h-80 grid-cols-[24%_minmax(0,1fr)_25%] divide-x divide-border">
             <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
               {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
                 const active = !needle && source === item.key;
@@ -340,6 +345,7 @@ function ModelPicker({
                     aria-selected={active}
                     onClick={() => {
                       setQuery("");
+                      setHighlightKey(null);
                       setSource(item.key);
                     }}
                     className={cn(
@@ -347,7 +353,9 @@ function ModelPicker({
                       active && "bg-primary/12 text-foreground",
                     )}
                   >
-                    <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    {item.key.startsWith("provider:")
+                      ? <ProviderIcon providerId={item.key.slice(9)} className="size-4 shrink-0" />
+                      : <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   </button>
                 );
@@ -438,25 +446,22 @@ function ModelPicker({
             <div className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5" aria-label={t("dashboard:agent_reasoning_effort_label")} role="group">
               <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("dashboard:agent_reasoning_effort_label")}</p>
               {highlight && highlight.engines.length > 1 && highlightIsCurrent && !lockedEngine && (
-                <div className="mb-1 flex flex-wrap gap-1 px-1">
-                  {highlight.engines.map((route) => (
-                    <button
-                      key={route.engine_kind}
-                      type="button"
-                      aria-pressed={sessionConfig?.engine_kind === route.engine_kind}
-                      disabled={controlsDisabled}
-                      onClick={() => apply({ ...highlight.patch, engine_kind: route.engine_kind, wire_protocol: route.wire_protocol })}
-                      className="rounded-md border border-border px-1.5 py-0.5 text-xs aria-pressed:border-primary aria-pressed:text-primary"
-                    >
-                      {engineLabel(route.engine_kind, null, t)}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  label={t("agent_switch_connection_label")}
+                  options={highlight.engines.map(route => ({
+                    value: route.engine_kind, label: engineLabel(route.engine_kind, null, t), disabled: controlsDisabled,
+                  }))}
+                  value={sessionConfig?.engine_kind ?? highlight.engineKind}
+                  onChange={kind => {
+                    const route = highlight.engines.find(item => item.engine_kind === kind);
+                    if (route) apply({ ...highlight.patch, engine_kind: kind, wire_protocol: route.wire_protocol });
+                  }}
+                />
               )}
               {!highlight ? null : efforts.hidden ? (
                 <p className="px-2 text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_hidden")}</p>
               ) : efforts.loading ? (
-                <Loader2 aria-hidden className="m-2 size-3.5 animate-spin text-muted-foreground" />
+                <AgentOptionsSkeleton />
               ) : (
                 <>
                   {effortRows.map((effort) => {
@@ -499,7 +504,7 @@ function PermissionChip({
   sessionConfig,
   disabled,
   onSwitchConfig,
-}: Pick<AgentSessionConfigBarProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
+}: Pick<AgentModelPickerProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
   const { t } = useTranslation("dashboard");
   const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "auto";
   const caps = sessionConfig?.capabilities;
@@ -565,7 +570,7 @@ function PermissionChip({
   );
 }
 
-export function AgentSessionConfigBar(props: AgentSessionConfigBarProps) {
+export default function AgentModelPicker(props: AgentModelPickerProps) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-foreground">
       <ModelPicker {...props} />

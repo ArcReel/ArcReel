@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
-import { DeleteSessionDialog } from "@/components/copilot/DeleteSessionDialog";
+import { StudioDeleteSessionDialog } from "./agent/StudioDeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
@@ -385,7 +385,7 @@ function SessionSection({ rail }: { rail: boolean }) {
           })}
         </div>
       )}
-      <DeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
+      <StudioDeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
     </section>
   );
 }

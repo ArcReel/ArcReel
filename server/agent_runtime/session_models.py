@@ -14,7 +14,7 @@ from typing import Any, ClassVar, Literal
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.agent.permissions import PermissionMode
+from lib.agent.permissions import ApprovalCategory, PermissionMode
 from lib.agent.pricing import AgentPricing, UpstreamApiBinding, build_anthropic_env
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.billing.metering import Usage, token_usage
@@ -316,7 +316,7 @@ class ManagedSession:
     channel: SseChannel = field(default_factory=make_session_channel)
     pending_questions: dict[str, PendingQuestion] = field(default_factory=dict)
     pending_approvals: dict[str, PendingApproval] = field(default_factory=dict)
-    session_allowed_rules: set[str] = field(default_factory=set)
+    session_allowed_rules: set[ApprovalCategory] = field(default_factory=set)
     awaiting_receipts: dict[str, InFlightInput] = field(default_factory=dict)
     accepted_pending_log: dict[str, InFlightInput] = field(default_factory=dict)
     sent_message_entries: dict[str, str] = field(default_factory=dict)

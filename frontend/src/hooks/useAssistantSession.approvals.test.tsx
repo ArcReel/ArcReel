@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { AgentConversation } from "@/components/copilot/AgentConversation";
+import { AgentDock } from "@/components/studio/agent/AgentDock";
 import { useAssistantSession } from "./useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -38,15 +39,19 @@ beforeEach(() => {
   FakeSseStream.reset();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [] });
   vi.spyOn(API, "openAssistantEntriesStream").mockImplementation((options) => new FakeSseStream(options.onEvent));
   vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
-  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [] });
 });
 
 function Conversation() {
   const project = useProjectsStore((s) => s.currentProjectName);
   const api = useAssistantSession(project);
-  return <AgentConversation api={api} draftKey={project ?? ""} onNewSession={api.createNewSession} />;
+  const { switchSession } = api;
+  useEffect(() => {
+    if (project === "demo") void switchSession("session-1");
+  }, [project, switchSession]);
+  return <AgentDock agent={api} draftKey="demo:session-1" currentRef={null} onNewSession={api.createNewSession} />;
 }
 
 describe("approval cards", () => {

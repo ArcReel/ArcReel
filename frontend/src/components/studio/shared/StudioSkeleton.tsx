@@ -192,3 +192,24 @@ export function HistorySkeleton() {
     </div>
   </div>;
 }
+
+export function AgentTranscriptSkeleton() {
+  return <Skeleton className="min-h-0 flex-1 space-y-5 overflow-hidden p-4">
+    {[1, 2].map(row => <div key={row} className="space-y-3">
+      <Bar className="ml-auto h-12 w-3/4" /><Bar className="h-5 w-1/3" />
+      <Bar /><Bar /><Bar className="h-3 w-2/3" />
+    </div>)}
+  </Skeleton>;
+}
+
+export function AgentOptionsSkeleton({ columns = 1 }: { columns?: number }) {
+  return <Skeleton className="flex flex-1 gap-3 p-2">
+    {Array.from({ length: columns }, (_, i) => <div key={i} className="flex-1 space-y-3">
+      <Bar className="h-6 w-full" /><Bar /><Bar className="h-3 w-2/3" /><Bar />
+    </div>)}
+  </Skeleton>;
+}
+
+export function AgentPickerSkeleton() {
+  return <Skeleton className="flex min-w-0 flex-1 gap-2"><Bar className="h-6 w-1/2" /><Bar className="h-6 w-1/4" /></Skeleton>;
+}

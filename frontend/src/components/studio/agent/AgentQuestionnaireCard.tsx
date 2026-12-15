@@ -52,7 +52,7 @@ function collectAnswers(questions: Question[], form: FormData): Record<string, s
   return answers;
 }
 
-interface AgentQuestionnaireProps {
+interface AgentQuestionnaireCardProps {
   pendingQuestion: PendingQuestion;
   answering: boolean;
   error: string | null;
@@ -60,7 +60,7 @@ interface AgentQuestionnaireProps {
 }
 
 
-export function AgentQuestionnaire({ pendingQuestion, answering, error, onSubmit }: AgentQuestionnaireProps) {
+export function AgentQuestionnaireCard({ pendingQuestion, answering, error, onSubmit }: AgentQuestionnaireCardProps) {
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
   const { t } = useTranslation("dashboard");
   const { questions } = pendingQuestion;
@@ -81,7 +81,7 @@ export function AgentQuestionnaire({ pendingQuestion, answering, error, onSubmit
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-col border-t border-border px-3 pt-2.5 pb-3",
+        "surface-raised mx-3 mb-3 flex min-h-0 flex-col rounded-xl border border-border p-3",
         hasQueuedMessages ? "max-h-[50cqh]" : "max-h-[70cqh]",
       )}
     >

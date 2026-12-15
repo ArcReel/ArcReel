@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } 
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { getDocsUrl } from "@/branding";
-import { StreamMarkdown } from "@/components/copilot/StreamMarkdown";
+import { StreamMarkdown } from "@/components/studio/agent/model/StreamMarkdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";

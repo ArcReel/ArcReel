@@ -35,7 +35,7 @@ export type { SummaryFormat, ToolInput };
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
 export function isWorkBlock(block: ContentBlock): boolean {
-  if (isPlanBlock(block)) return false;
+  if (isPlanBlock(block) || block.sub_turns || block.name === "Agent" || block.name === "Task") return false;
   return (
     block.type === "tool_use" ||
     block.type === "tool_result" ||
@@ -158,7 +158,7 @@ export function createSummaryFormat(
   };
 }
 
-const ARCREEL_TOOL_PREFIX = /^mcp__arcreel__([a-z0-9_]+)$/;
+const ARCREEL_TOOL_PREFIX = /^mcp(?:__arcreel__|_arcreel_)([a-z0-9_]+)$/;
 
 const BUILTIN_TOOLS: Record<string, { key: string; icon: LucideIcon }> = {
   Read: { key: "tool_builtin_read", icon: FileText },

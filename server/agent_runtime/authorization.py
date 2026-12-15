@@ -6,7 +6,13 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from uuid import uuid4
 
-from lib.agent.permissions import DEFAULT_PERMISSION_MODE, ApprovalCategory, PermissionMode, permission_fallback_reason
+from lib.agent.permissions import (
+    DEFAULT_PERMISSION_MODE,
+    SESSION_ALLOWABLE_CATEGORIES,
+    ApprovalCategory,
+    PermissionMode,
+    permission_fallback_reason,
+)
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineCapabilities
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_toolset.declaration import ToolRisk
@@ -75,7 +81,11 @@ class SessionPermissions:
                 self._child_prompts.discard(task)
         else:
             resolution = await self.prompt(request)
-        return ApprovalResolution(decision="deny") if self.unavailable else resolution
+        if self.unavailable or (
+            resolution.decision == "allow_session" and request.category not in SESSION_ALLOWABLE_CATEGORIES
+        ):
+            return ApprovalResolution(decision="deny")
+        return resolution
 
     async def engine_approval(self, request: ApprovalRequest) -> ApprovalResolution:
         # Engine callbacks are optional, can omit arguments and may precede tools/call.

@@ -9,11 +9,11 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
   return {
     approval_id: "apr-1",
     session_id: "sess-1",
-    category: "command",
-    tool_name: "Bash",
-    title: "Run shell command",
+    category: "file_write",
+    tool_name: "Edit",
+    title: "Edit file",
     description: "",
-    tool_input: { command: "echo hello" },
+    tool_input: { file_path: "notes.md" },
     blocked_path: null,
     decision_reason: "Needs approval",
     tool_use_id: "tu-1",
@@ -23,6 +23,15 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
 }
 
 describe("AgentApprovalCard", () => {
+
+  it.each(["generate", "destructive", "command", "mcp_elicitation", "generic"] as const)(
+    "only offers a one-time grant for %s",
+    (category) => {
+      render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={vi.fn()} />);
+      expect(screen.queryByRole("button", { name: "本会话允许" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "仅本次允许" })).toBeEnabled();
+    },
+  );
 
   it("emits allow_once, allow_session, deny, and deny_with_feedback", () => {
     const onRespond = vi.fn();

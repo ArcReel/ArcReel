@@ -8,8 +8,8 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useItemLocations } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { findEpisodeItem } from "@/utils/episode-item";
-import { TERMINAL_SESSION_STATUSES } from "./utils";
-import { extractToolItemIds, toolLabel, type EpisodeRefs, type WorkLabel, type WorkStatus } from "./work-label";
+import { TERMINAL_SESSION_STATUSES } from "./model/utils";
+import { extractToolItemIds, toolLabel, type EpisodeRefs, type WorkLabel, type WorkStatus } from "./model/work-label";
 
 
 const NO_EPISODES: EpisodeRefs = [];

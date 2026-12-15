@@ -22,4 +22,4 @@ const gzip = {
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));
-if (gzip.StudioWorkbench > 202_000 || gzip.css > 43_000) process.exitCode = 1;
+if (gzip.StudioWorkbench > 195_000 || gzip.css > 43_000) process.exitCode = 1;
