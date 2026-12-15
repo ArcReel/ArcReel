@@ -151,3 +151,54 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
 });
+
+it("uses a compact select dropdown when a video model exposes 5 or more discrete durations", async () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "narration",
+      style: "",
+      aspect_ratio: "16:9",
+      episodes: [],
+      characters: {},
+      video_backend: "gemini-aistudio/gemini-omni-1.2-flash",
+    },
+  });
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "gemini-aistudio/gemini-omni-1.2-flash",
+      default_image_backend: "",
+      default_text_backend: "",
+      text_backend_simple: "",
+      text_backend_complex: "",
+      video_generate_audio: false,
+      video_poll_timeout_seconds: 3600,
+      agent_session_cleanup_delay_seconds: 300,
+      agent_max_concurrent_sessions: 5,
+    },
+    options: {
+      image_backends: [],
+      video_backends: ["gemini-aistudio/gemini-omni-1.2-flash"],
+      text_backends: [],
+      provider_names: { "gemini-aistudio": "AI Studio" },
+      model_names: { "gemini-aistudio/gemini-omni-1.2-flash": "Gemini Omni 1.2 Flash" },
+    },
+  });
+  vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: "gemini-aistudio",
+    model: "gemini-omni-1.2-flash",
+    supported_durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    max_duration: 15,
+    max_reference_images: null,
+    first_frame: true,
+    last_frame: false,
+    source: "registry",
+    voice_consistency: "none",
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], excluded: {} },
+  });
+  inspector();
+  const trigger = await screen.findByRole("combobox", { name: "时长（秒）" });
+  expect(trigger).toBeVisible();
+  expect(screen.queryByRole("spinbutton", { name: "时长（秒）" })).not.toBeInTheDocument();
+});

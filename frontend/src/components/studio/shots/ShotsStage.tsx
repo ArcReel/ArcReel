@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand } from "lucide-react";
 import { API } from "@/api";
@@ -15,9 +15,11 @@ import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView,
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
 import { ShotGrid } from "./ShotGrid";
 import { ShotFilmstripDock } from "./ShotFilmstripDock";
-import { ShotClip, ShotViewer } from "./ShotViewer";
+import { ShotClip } from "./ShotClip";
 import { ShotVersionPopover, useVersions, VersionReadFailure } from "./ShotVersionPopover";
 import { ShotStateOverlay } from "./ShotStateOverlay";
+
+const ShotViewer = lazy(() => import("./ShotViewer").then((m) => ({ default: m.ShotViewer })));
 
 function typing(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select, [role=combobox]"));
@@ -99,6 +101,9 @@ export function ShotsStage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [read.shots, go, location, updateView, view]);
 
+  const [viewerMounted, setViewerMounted] = useState(view.viewing);
+  if (view.viewing && !viewerMounted) setViewerMounted(true);
+
   if (!ready || !read.shots.length) return <>
     <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
     {read.status !== "loading" && <StudioFailureCanvas scriptOnly />}
@@ -109,7 +114,11 @@ export function ShotsStage() {
       <ShotFilmstripDock read={read} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
-    <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
+    {viewerMounted && (
+      <Suspense fallback={null}>
+        <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
+      </Suspense>
+    )}
   </div>;
 }
 

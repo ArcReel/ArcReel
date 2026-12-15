@@ -415,7 +415,7 @@ Select a shot and review its prompt and asset references in the **Storyboard** c
 
 When a shot has both a storyboard image and a video, click **Side by side** below the stage to check the first frame while playing the video. If you switch to a shot with only one of the two, the stage shows the available image or video.
 
-If **Prompt changed** appears after you save, click **Review changes** to compare the original and current prompts alongside the image. **Keep image and new prompt** is available only when the prompt is the sole verified difference. This costs nothing and the choice stays with that version when you switch away and back. Changes to references or style still need review.
+If **Prompt changed** appears in the storyboard card after you save, click **Review changes** to compare the original and current prompts alongside the image. **Keep current image** is available only when the prompt is the sole verified difference. This costs nothing and the choice stays with that version when you switch away and back. Changes to references or style still need review.
 
 Click **Open viewer** or press Space and use the arrow keys to browse the episode. Scroll to zoom around the pointer, or double-click to zoom in and out. Click the version number to switch versions. With two or more images you can compare them side by side or drag the divider across the image. Compare videos side by side or step through a single clip in 1/24-second increments. If the storyboard image changes while a video is being generated, the resulting clip may be saved without being selected. Switch to **Video** on the stage and click **View versions** to preview it.
 

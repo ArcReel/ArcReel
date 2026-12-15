@@ -6,6 +6,7 @@ import { enqueueGeneration } from "@/actions/generation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
@@ -39,6 +40,7 @@ import {
   type ShotTarget,
 } from "./shot-draft";
 import { ShotGridSplit } from "./ShotGridSplit";
+import { ShotStaleNotice } from "./ShotStaleNotice";
 
 function useCurrentShot() {
   const { location } = useStudio();
@@ -450,7 +452,9 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
   const estimate = useShotTiming(kind, value);
   const duration = value.duration_seconds;
   const set = (seconds: number | null) => patch({ duration_seconds: seconds });
-  const segmented = slots.length > 0 && slots.length <= 6;
+  const segmented = slots.length >= 2 && slots.length <= 4;
+  const dropdown = slots.length >= 5;
+  const fixedSlot = slots.length === 1 ? slots[0] : null;
   const unsupported = duration != null && slots.length > 0 && !slots.includes(duration);
   const needsLonger = estimate > (duration ?? 0);
   const maxSlot = slots.at(-1) ?? null;
@@ -483,11 +487,32 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
     <div className="space-y-1.5 text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-muted-foreground">{t("shots_duration")}</span>
-        {segmented ? (
+        {fixedSlot !== null ? (
+          <span className="rounded-full bg-background/85 px-2.5 py-1 font-mono text-xs tabular-nums ring-1 ring-border/50">
+            {fixedSlot}s
+          </span>
+        ) : segmented ? (
           <SegmentedControl className="shot-seg" variant="square" label={t("script_seconds")}
             value={duration != null && slots.includes(duration) ? String(duration) : ""}
             options={slots.map((n) => ({ value: String(n), label: n + "s" }))}
             onChange={(v) => set(Number(v))} />
+        ) : dropdown ? (
+          <Select
+            value={duration != null && slots.includes(duration) ? String(duration) : null}
+            onValueChange={(v) => { if (v) set(Number(v)); }}
+          >
+            <SelectTrigger size="sm" aria-label={t("script_seconds")}
+              className="h-7 min-w-[4.5rem] rounded-full border-border/50 bg-background/85 px-2.5 font-mono text-xs tabular-nums dark:bg-background/85">
+              <SelectValue placeholder={duration != null ? `${duration}s` : t("shots_duration_select")} />
+            </SelectTrigger>
+            <SelectContent align="end" className="max-h-60 min-w-[5.5rem]">
+              {slots.map((n) => (
+                <SelectItem key={n} value={String(n)} className="font-mono text-xs tabular-nums">
+                  {n}s
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         ) : (
           <div className="flex items-center gap-1">
             <Input className="h-7 w-16 rounded-lg border-border/50 bg-background/85 px-1 text-center font-mono tabular-nums dark:bg-background/85"
@@ -565,7 +590,10 @@ function MediaActionDock({
         video ? (
           <ModelSetupStrip media="video" onConfigure={openModels} />
         ) : (
-          <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+          <>
+            <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+            <ShotStaleNotice shot={shot} disabled={disabled} />
+          </>
         )
       ) : (
         <>
@@ -602,7 +630,10 @@ function MediaActionDock({
             </div>
           )}
           {!video && (
-            <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+            <>
+              <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+              <ShotStaleNotice shot={shot} disabled={disabled} />
+            </>
           )}
           {video && (
             videoReady ? (
