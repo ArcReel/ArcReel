@@ -249,10 +249,19 @@ describe("Studio 导出", () => {
   });
 
   it("重复片段只询价一次，显示实际排程和逐镜报价，打开不提交", async () => {
-    const clips = ["c1", "c2"].map((id) => ({ id, status: "video_missing", unit_id: "E1S01", start: 0 }));
+    const clips = [
+      { id: "c1", status: "ready", unit_id: "E1S02", start: 0 },
+      { id: "c2", status: "video_missing", unit_id: "E1S01", start: 1 },
+      { id: "c3", status: "video_missing", unit_id: "E1S01", start: 2 },
+      { id: "c4", status: "unit_deleted", unit_id: "E1S03", start: 3 },
+    ];
     vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, clips } as EditTimelineReadout);
     vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue({
-      revision: 1, schedule: { clips: clips.map(({ id }) => ({ clip_id: id, is_image: true, video_path: "board.jpg" })) },
+      revision: 1, schedule: { clips: [
+        { clip_id: "c1", is_image: false, video_path: "shot.mp4" },
+        { clip_id: "c2", is_image: true, video_path: "board.jpg" },
+        { clip_id: "c3", is_image: true, video_path: "board.jpg" },
+      ] },
     } as EditTimelinePreviewMedia);
     const estimate = vi.spyOn(API, "estimateGeneration").mockResolvedValue({
       targets: [{ unit_id: "E1S01", estimated_cost: { USD: 1.25 } }], skipped: [], unpriced_count: 0, estimated_cost: { USD: 1.25 },
@@ -260,10 +269,16 @@ describe("Studio 导出", () => {
     const submit = vi.spyOn(API, "submitGeneration");
     const render = vi.spyOn(API, "renderFinalCut");
     await open();
-    expect(await screen.findByTestId("edit-composition")).toHaveTextContent(/分镜图\s*2/);
-    expect(await screen.findByText(/缺视频 1 镜/)).toBeVisible();
-    expect(screen.getAllByRole("radio")).toHaveLength(5);
-    expect(screen.getByText(/1\.25/, { selector: "li span" })).toBeVisible();
+    const summary = await screen.findByTestId("edit-composition");
+    expect(summary).toHaveTextContent(/视频\s*1/);
+    expect(summary).toHaveTextContent(/分镜图\s*2/);
+    expect(summary).toHaveTextContent(/占位\s*1/);
+    expect(await screen.findByText(/缺口 3 段 · 缺视频 1 镜 · 可生成 1 镜/)).toBeVisible();
+    expect(within(screen.getByRole("radiogroup", { name: "交付物" })).getAllByRole("radio")).toHaveLength(5);
+    const quotes = screen.getAllByRole("listitem").filter((row) => row.textContent?.includes("1.25"));
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0]).toHaveTextContent("E1S01");
+    expect(estimate).toHaveBeenCalledTimes(1);
     expect(estimate).toHaveBeenCalledWith("demo", expect.objectContaining({ unit_ids: ["E1S01"] }), expect.anything());
     expect(submit).not.toHaveBeenCalled();
     expect(render).not.toHaveBeenCalled();

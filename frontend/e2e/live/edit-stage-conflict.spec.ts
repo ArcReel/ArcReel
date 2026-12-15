@@ -147,6 +147,30 @@ test("剪辑舞台：系统组合键和 Tab 移焦不误删，激活片段后可
   expect(latest.clips).toEqual([expect.objectContaining({ id: "c1" })]);
 });
 
+test("切点按钮不遮挡两侧裁剪手柄，点击只修改前一段的转场", async ({ page, request }) => {
+  const name = "live-edit-transition";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
+  const tracks = page.getByTestId("edit-tracks");
+  const cut = tracks.getByRole("button", { name: "转场 · 硬切" });
+  await expect(cut).toBeEnabled();
+  const box = (await cut.boundingBox())!;
+  for (const [id, edge] of [["c1", "out"], ["c2", "in"]]) {
+    const handle = tracks.locator(`[data-clip-id="${id}"] [data-handle="${edge}"]`);
+    await expect(handle).toBeVisible();
+    expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+  }
+  await cut.click();
+  await page.getByRole("button", { name: "叠化", exact: true }).click();
+  await expect(tracks.getByRole("button", { name: "转场 · 叠化" })).toBeVisible();
+  const latest = await (await request.get(timeline)).json() as {
+    revision: number; clips: { id: string; transition_to_next: { type: string } | null }[];
+  };
+  expect(latest.revision).toBe(created.revision + 2);
+  expect(latest.clips).toMatchObject([{ id: "c1", transition_to_next: { type: "dissolve" } }, { id: "c2" }]);
+});
+
 test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", async ({ page, request }) => {
   const name = "live-edit-bin";
   const { created } = await seed(request, name);
@@ -155,7 +179,7 @@ test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", as
   // 1180px 时检查器让入抽屉，回收余量后素材库恢复全宽。1280px 时检查器占列，素材库才收窄。
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
-  await bin.getByText("音频", { exact: true }).click();
+  await bin.getByRole("button", { name: "音频", exact: true }).click();
   await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(bin).toHaveAttribute("data-state", "narrow");
@@ -326,7 +350,7 @@ for (const kind of ["video", "bgm"] as const) {
       const { bgm } = await upload.json() as { bgm: { id: string } };
       await post(request, `${timeline}/edit`, {
         base_revision: created.revision, summary: "延长画面并插入音乐",
-        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0 }],
+        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0, fade_in: 0, fade_out: 2 }],
       });
     }
     await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
@@ -338,6 +362,13 @@ for (const kind of ["video", "bgm"] as const) {
     for (let i = 0; i < 4 && (await block.boundingBox())!.width > 46; i++) await zoomOut.click();
     const box = (await block.boundingBox())!;
     expect(box.width).toBe(46);
+    // 4 秒音乐的 2 秒淡出占一半，拖到只剩 1 秒时应铺满且不越界。
+    const waveform = block.locator("svg");
+    const fade = block.locator('[data-fade="out"]');
+    if (kind === "bgm") {
+      await expect(block.locator('[data-fade="in"]')).toHaveCount(0);
+      expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width / 2, 0);
+    }
     let writes = 0;
     page.on("request", (req) => {
       if (req.method() === "POST" && new URL(req.url()).pathname === `${timeline}/edit`) writes++;
@@ -347,6 +378,7 @@ for (const kind of ["video", "bgm"] as const) {
       await page.mouse.down();
       await page.mouse.move(box.x + 40, box.y - 8);
       await expect(block).toHaveCSS("width", "12px");
+      if (kind === "bgm") expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width, 0);
       await expect(ready).toBeDisabled();
       if (cancel) await page.keyboard.press("Escape");
       await page.mouse.up();
