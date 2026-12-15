@@ -559,10 +559,7 @@ function MediaActionDock({
     <div className="space-y-2 border-t border-border/45 pt-2.5">
       {missing && !value[field] ? (
         video ? (
-          <>
-            {location.stage === "edit" && <Button disabled className="w-full">{t(shot.video ? "shots_video_redo" : "shots_video_new")}</Button>}
-            <ModelSetupStrip media="video" onConfigure={openModels} />
-          </>
+          <ModelSetupStrip media="video" onConfigure={openModels} />
         ) : (
           <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
         )
@@ -657,7 +654,6 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   if (needsModel || (noImageModel && skipped && !running)) {
     return (
       <div className="w-full space-y-1">
-        {location.stage === "edit" && <Button disabled className="w-full">{label}</Button>}
         <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />
         {!needsModel && skipped && <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>}
       </div>

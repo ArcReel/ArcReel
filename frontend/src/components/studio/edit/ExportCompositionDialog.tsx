@@ -54,6 +54,7 @@ interface ExportOptions {
   counts: ReturnType<typeof composition>;
   refresh?: number;
   verificationError?: string | null;
+  verificationPending?: boolean;
   checkSelection?: () => Promise<boolean>;
   gaps?: ReactNode;
   onlyGaps?: boolean;
@@ -63,6 +64,7 @@ interface ExportOptions {
 interface ExportCompositionDialogProps extends ExportOptions {
   open: boolean;
   onClose: () => void;
+  onClosed?: () => void;
   projectName: string;
   timelineId: string;
   timelineName: string;
@@ -73,6 +75,7 @@ interface ExportCompositionDialogProps extends ExportOptions {
 export function ExportCompositionDialog({
   open,
   onClose,
+  onClosed,
   projectName,
   timelineId,
   timelineName,
@@ -99,33 +102,34 @@ export function ExportCompositionDialog({
       onOpenChange={(next) => {
         if (!next && !busy) onClose();
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
     >
-      <DialogContent size="lg" className="glass-surface">
+      <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
         <DialogHeader>
           <DialogTitle>
             <span className="block truncate">{`${t("common:export")} · ${timelineName} · v${options.revision}`}</span>
           </DialogTitle>
         </DialogHeader>
-        {open && (
-          <RenderPanel
-            key={JSON.stringify([projectName, timelineId, options.revision, kind, narration, subtitles])}
-            {...options}
-            projectName={projectName}
-            timelineId={timelineId}
-            kind={kind}
-            onKindChange={setKind}
-            narration={narrationAvailable ? narration : null}
-            onNarrationChange={setNarration}
-            burnSubtitles={burnSubtitles}
-            onBurnSubtitlesChange={setBurnSubtitles}
-            draftPath={draftPath}
-            onDraftPathChange={setDraftPath}
-            jianyingVersion={jianyingVersion}
-            onJianyingVersionChange={setJianyingVersion}
-            blockedReason={blockedReason}
-            onBusyChange={setBusy}
-          />
-        )}
+        <RenderPanel
+          key={JSON.stringify([projectName, timelineId, options.revision, kind, narration, subtitles])}
+          {...options}
+          projectName={projectName}
+          timelineId={timelineId}
+          kind={kind}
+          onKindChange={setKind}
+          narration={narrationAvailable ? narration : null}
+          onNarrationChange={setNarration}
+          burnSubtitles={burnSubtitles}
+          onBurnSubtitlesChange={setBurnSubtitles}
+          draftPath={draftPath}
+          onDraftPathChange={setDraftPath}
+          jianyingVersion={jianyingVersion}
+          onJianyingVersionChange={setJianyingVersion}
+          blockedReason={blockedReason}
+          onBusyChange={setBusy}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -166,7 +170,7 @@ function RenderPanel({
   onJianyingVersionChange,
   blockedReason: videoBlock,
   onBusyChange,
-  gaps, counts, revision, reference, onlyGaps, verificationError, checkSelection, refresh,
+  gaps, counts, revision, reference, onlyGaps, verificationError, verificationPending, checkSelection, refresh,
 }: ExportOptions & {
   projectName: string;
   timelineId: string;
@@ -213,7 +217,7 @@ function RenderPanel({
     : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
-  const available = !verificationError && !submitting && !state.loading && !state.loadError;
+  const available = !verificationError && !verificationPending && !submitting && !state.loading && !state.loadError;
   const disabled = !available || busy;
   const canDownload = hasFile && !disabled && (!isDraft || draftReady);
 
@@ -575,8 +579,8 @@ function ErrorLine({ text }: { text: string }) {
   );
 }
 
-export default function ExportSelection({ project, episode, id, revision, close }: {
-  project: string; episode: number; id: string; revision: number; close: () => void;
+export default function ExportSelection({ open = true, project, episode, id, revision, close, onClosed }: {
+  open?: boolean; project: string; episode: number; id: string; revision: number; close: () => void; onClosed?: () => void;
 }) {
   const { t } = useTranslation("dashboard");
   const settings = useStudioProject();
@@ -584,7 +588,7 @@ export default function ExportSelection({ project, episode, id, revision, close 
   const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
   const [verified, setVerified] = useState<{ read: EditTimelineReadout; snapshot: number }>();
   const [error, setError] = useState<string>();
-  const read = verified?.read;
+  const read = verified?.read ?? (view?.readout.timeline.id === id ? view.readout : undefined);
   const changed = timeline && (timeline.id !== id || timeline.revision !== revision);
   const problem = changed ? t("export_changed") : error ?? sessionError;
   const ready = !problem && verified?.snapshot === snapshot && exportRevision === revision && timeline?.id === id;
@@ -625,8 +629,8 @@ export default function ExportSelection({ project, episode, id, revision, close 
     }
   };
   if (!read || !settings) return (
-    <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }} onOpenChangeComplete={(next) => { if (!next) onClosed?.(); }}>
+      <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
         <DialogHeader><DialogTitle>{t("common:export")}</DialogTitle></DialogHeader>
         <DialogBody><p role="status">{problem ?? t("edit_view_loading")}</p></DialogBody>
       </DialogContent>
@@ -634,10 +638,10 @@ export default function ExportSelection({ project, episode, id, revision, close 
   );
   const onlyGaps = read.issues.every((issue) => issue.severity !== "blocking" ||
     ["unit_deleted", "range_unknown", "video_missing", "video_short", "video_unreadable"].includes(issue.code));
-  return <ExportCompositionDialog open onClose={close} projectName={project} timelineId={id} timelineName={read.timeline.name}
+  return <ExportCompositionDialog open={open} onClose={close} onClosed={onClosed} projectName={project} timelineId={id} timelineName={read.timeline.name}
     counts={composition(read.clips, view?.media.schedule?.clips ?? [])}
     revision={read.revision} narrationAvailable={settings.narration_delivery === "use_tts"}
     reference={settings.generation_mode === "reference_video"} issues={read.issues}
-    refresh={snapshot} verificationError={ready ? null : problem ?? t("edit_view_loading")} checkSelection={checkSelection}
+    refresh={snapshot} verificationError={problem ?? null} verificationPending={!ready && !problem} checkSelection={checkSelection}
     onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
 }

@@ -72,7 +72,7 @@ function ShotList({ narrow }: { narrow: boolean }) {
                 aria-label={label}
                 data-bin-shot={shot.id}
                 onClick={() => insert(shot.id)}
-                className="focus-ring sg-tile group block w-full overflow-hidden rounded-lg bg-muted/50 text-left disabled:opacity-60"
+                className="focus-ring sg-tile group block w-full cursor-pointer overflow-hidden rounded-lg bg-muted/50 text-left disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span className={cn("relative block overflow-hidden rounded-lg bg-muted", narrow ? "aspect-square" : "aspect-video")}>
                   {thumb ? <img src={thumb} loading="lazy" alt="" className="size-full object-cover" /> :
@@ -219,7 +219,7 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
               title={t("edit_bin_place_music", { name: track.name })}
               data-bin-bgm={track.id}
               onClick={() => place(track)}
-              className="focus-ring flex w-full items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-muted disabled:opacity-60"
+              className="focus-ring flex w-full cursor-pointer items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Plus aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">{track.name}</span>

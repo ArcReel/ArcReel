@@ -331,7 +331,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           <span className="w-10 text-right text-xs tabular-nums">{preview[name]}×</span>
         </Field>)}
       </section>
-      {clip.subtitles?.map((line) => <button key={line.index} className="focus-ring truncate rounded-lg bg-muted p-2 text-left text-xs"
+      {clip.subtitles?.map((line) => <button key={line.index} className="focus-ring cursor-pointer truncate rounded-lg bg-muted p-2 text-left text-xs hover:bg-muted/80"
         onClick={() => session.select({ kind: "subtitle", clipId: clip.id, index: line.index, source: line.source })}>
         {t("edit_subtitle_text")} · {line.text}
       </button>)}

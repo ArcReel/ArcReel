@@ -304,7 +304,7 @@ export function EditTracks({ view, player, off, toggle }: {
         onKeyDown={onKeyDown}
         ref={scroller}
         data-testid="edit-tracks"
-        className="focus-ring relative min-h-0 overflow-auto rounded-md border border-border"
+        className="focus-ring relative min-h-0 flex-1 overflow-auto"
       >
         {/* 标签列是外层左内边距；各轨内容与播放头共用内层原点，时间 t 落在 t × pps 处。 */}
         <div className="w-max min-w-full pl-24">
@@ -315,7 +315,7 @@ export function EditTracks({ view, player, off, toggle }: {
           <Lane className="h-7">
             <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 cursor-col-resize select-none">
               {ticks.map((tick) => (
-                <span key={tick} className="num absolute left-(--x) text-xs text-muted-foreground" style={{ "--x": `${tick * pps + 2}px` } as CSSProperties}>
+                <span key={tick} className="num absolute top-0.5 left-(--x) text-[11px] leading-none text-muted-foreground" style={{ "--x": `${tick * pps + (tick === 0 ? 4 : 2)}px` } as CSSProperties}>
                   {formatSeconds(tick)}s
                 </span>
               ))}
@@ -420,7 +420,7 @@ export function EditTracks({ view, player, off, toggle }: {
             className="pointer-events-none absolute inset-y-0 left-0 w-0.5 translate-x-(--x) bg-primary"
             style={{ "--x": `${player.t * pps}px` } as CSSProperties}
           >
-            <span data-knob className="pointer-events-auto absolute top-0 left-1/2 h-5 w-4 -translate-x-1/2 cursor-ew-resize rounded-b-full bg-primary shadow-sm" />
+            <span data-knob className="pointer-events-auto absolute top-3.5 left-1/2 h-3.5 w-3 -translate-x-1/2 cursor-ew-resize rounded-t-xs rounded-b-full bg-primary shadow-sm" />
           </span>
         </div>
         </div>
@@ -607,7 +607,7 @@ function TrackItem({
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) truncate rounded-xs border border-border px-1 text-left text-xs leading-4",
+        "absolute inset-y-1 left-(--x) w-(--w) cursor-pointer truncate rounded-xs border border-border px-1 text-left text-xs leading-4",
         selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
         className,

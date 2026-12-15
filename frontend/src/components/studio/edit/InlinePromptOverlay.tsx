@@ -6,18 +6,22 @@ import { useShotDraftGuard } from "../shots/ShotsStage";
 import { ShotReadContext, useShotStageRead } from "../shots/episode-shots";
 import { useEditSession } from "./edit-session";
 
-export default function InlinePromptOverlay({ id }: { id: string }) {
+export default function InlinePromptOverlay({ id, open = true, onClosed }: { id: string; open?: boolean; onClosed?: () => void }) {
   const { t } = useTranslation("dashboard");
   const read = useShotStageRead(true);
   const { setPrompt } = useEditSession();
   const confirm = useConfirmLeave();
-  useShotDraftGuard(read, id);
-  return <Dialog open onOpenChange={(open) => {
-    if (!open) confirm(() => setPrompt(null), { scope: "edit-prompt" });
+  useShotDraftGuard(read, open ? id : undefined);
+  return <Dialog open={open} onOpenChange={(next) => {
+    if (!next) confirm(() => setPrompt(null), { scope: "edit-prompt" });
+  }} onOpenChangeComplete={(next) => {
+    if (!next) onClosed?.();
   }}>
-    <DialogContent size="lg" className="glass-surface">
+    <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
       <DialogHeader><DialogTitle>{t("edit_prompt")} · {id}</DialogTitle></DialogHeader>
-      <ShotReadContext.Provider value={read}><ShotInspector inlineId={id} /></ShotReadContext.Provider>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ShotReadContext.Provider value={read}><ShotInspector inlineId={id} /></ShotReadContext.Provider>
+      </div>
     </DialogContent>
   </Dialog>;
 }

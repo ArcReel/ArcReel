@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,14 @@ import { useStudio } from "./studio-context";
 import { useStudioStore } from "./studio-store";
 
 const ExportCompositionDialog = lazy(() => import("./edit/ExportCompositionDialog"));
+
+interface MountedExport {
+  key: string;
+  project: string;
+  episode: number;
+  id: string;
+  revision: number;
+}
 
 export function StudioExport() {
   const { exportRevision: revision, timeline } = useEditSession();
@@ -19,13 +27,31 @@ export function StudioExport() {
   const opened = useStudioStore((s) => s.viewState.export as { key: string; revision: number } | null);
   const close = () => useStudioStore.getState().setViewState("export", null);
   const blocked = revision === null || !episode || !id || id !== timeline?.id;
+  const isOpen = opened?.key === key && !!episode && !!id;
+  const [mounted, setMounted] = useState<MountedExport | null>(null);
+  if (isOpen && opened && episode && id && (mounted?.key !== key || mounted.revision !== opened.revision)) {
+    setMounted({ key, project, episode, id, revision: opened.revision });
+  }
+  const target = isOpen && opened && episode && id ? { key, project, episode, id, revision: opened.revision } : mounted;
   return (
     <div data-studio-mount="export">
       <Button size="sm" disabled={blocked} title={blocked ? t("edit_draft_leave_title") : undefined} onClick={() => { if (!blocked) useStudioStore.getState().setViewState("export", { key, revision }); }}>
         <Download aria-hidden />{t("common:export")}
       </Button>
-      {opened?.key === key && episode && id && <Suspense fallback={null}><ExportCompositionDialog key={key} project={project} episode={episode} id={id}
-        revision={opened.revision} close={close} /></Suspense>}
+      {target && (
+        <Suspense fallback={null}>
+          <ExportCompositionDialog
+            key={target.key}
+            open={isOpen}
+            project={target.project}
+            episode={target.episode}
+            id={target.id}
+            revision={target.revision}
+            close={close}
+            onClosed={() => setMounted(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

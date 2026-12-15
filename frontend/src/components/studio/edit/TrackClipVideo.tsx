@@ -33,7 +33,7 @@ export const CutTransition = memo(function CutTransition({ clip, left, width, di
   const title = t("edit_view_field_transition") + " · " + label(current?.type);
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger disabled={disabled} title={title} aria-label={title}
-      className="tr focus-ring absolute top-0 left-(--x) grid h-(--h) w-(--w) -translate-x-1/2 place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
+      className="tr focus-ring absolute top-0 left-(--x) grid h-(--h) w-(--w) -translate-x-1/2 cursor-pointer place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary disabled:cursor-not-allowed data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
       data-active={!!current}
       style={{ "--x": `${left}px`, "--h": `${CUT_HEIGHT}px`, "--w": `${width}px` } as CSSProperties}>
       {current ? <Blend className="size-3.5" /> : <Plus className="size-3" />}

@@ -191,12 +191,25 @@ function ReadyStage({ view }: { view: EditView }) {
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
   const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl, session.preview);
   const { setPlayhead, settled, prompt } = session;
+  const [mountedPrompt, setMountedPrompt] = useState<string | null>(null);
+  if (prompt && mountedPrompt !== prompt) setMountedPrompt(prompt);
+  const activePrompt = prompt ?? mountedPrompt;
   const { pause } = player;
   useEffect(() => { if (prompt) pause(); }, [pause, prompt]);
   const { location, appLinkId } = useStudio();
   const { review, selection } = location;
   const clipId = selection?.kind === "clip" && selection.timeline_id === view.media.timeline_id ? selection.clip_id : null;
   const { clips, seek } = player;
+  // 预解码静帧片段的图片，避免从视频片段切到分镜图片段时出现解码黑帧。
+  useEffect(() => {
+    for (const item of clips) {
+      if (item.isImage && item.url) {
+        const img = new Image();
+        img.decoding = "sync";
+        img.src = item.url;
+      }
+    }
+  }, [clips]);
   const handled = useRef<string | null>(null);
   useEffect(() => {
     // 同一次审片等待读回，只定位一次。开关会话或后台更新排程都不应拉回播放头。
@@ -230,7 +243,15 @@ function ReadyStage({ view }: { view: EditView }) {
       </div>
       <DraftBanner />
       <EditTracks view={view} player={player} off={off} toggle={(id) => setOff({ ...off, [id]: !off[id] })} />
-      {prompt && <Suspense fallback={null}><InlinePromptOverlay id={prompt} /></Suspense>}
+      {activePrompt && (
+        <Suspense fallback={null}>
+          <InlinePromptOverlay
+            id={activePrompt}
+            open={!!prompt}
+            onClosed={() => setMountedPrompt(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -265,6 +286,7 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
             <img
               src={active.url ?? undefined}
               alt=""
+              decoding="sync"
               className="edit-still absolute inset-0 size-full object-contain opacity-(--o)"
               style={{ "--o": opacity, "--push": push } as CSSProperties}
             />
@@ -289,12 +311,12 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
           </p>
         ) : null}
         {clip ? (
-          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5 text-xs">
-            <span className="max-w-full truncate rounded-md glass-media px-1.5 py-0.5 tabular-nums">
+          <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-1 text-[11px]">
+            <span className="min-w-0 truncate rounded-md glass-media px-1.5 py-0.5 tabular-nums">
               {clip.id} · {clip.unit_id}
             </span>
             {clip.status !== "ready" ? (
-              <span className="inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md glass-media px-1.5 py-0.5">
                 <AlertTriangle aria-hidden className="size-3" />
                 {t(`edit_clip_status_${clip.status}`)}
               </span>
