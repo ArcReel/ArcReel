@@ -467,7 +467,6 @@ export default {
   "shots_preview_video": "Video",
   "shots_preview_compare": "Side by side",
   "shots_preview_compare_hint": "Compare the storyboard first frame and generated video side by side",
-  "shots_configure_image": "Set up image model",
   "shots_configure_video": "Set up video model",
   "shots_configure": "Set up",
   "shots_dialogue": "Dialogue",

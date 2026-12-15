@@ -484,7 +484,6 @@ export default {
   "shots_preview_video": "Видео",
   "shots_preview_compare": "Рядом",
   "shots_preview_compare_hint": "Сравнить первый кадр раскадровки и готовое видео рядом",
-  "shots_configure_image": "Настроить модель изображений",
   "shots_configure_video": "Настроить видеомодель",
   "shots_configure": "Настроить",
   "shots_dialogue": "Реплика",

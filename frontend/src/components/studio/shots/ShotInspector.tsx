@@ -269,11 +269,16 @@ export function ShotInspector() {
             )}
           </div>
         )}
+        {view.selecting && (
+          <p className="mb-3 w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+            {t("shots_only_this")}
+          </p>
+        )}
         {reference ? (
-          <section className={cardClass}>
-            <fieldset disabled={readOnly || pending} className="min-w-0">
-              <MediaHeader media="video" {...modelMeta} value={value} patch={patch} />
-            </fieldset>
+          <section className={cardClass} aria-label={t("shots_preview_video")}>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <Film aria-hidden className="size-4" />{t("shots_preview_video")}
+            </h3>
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
               <ShotReferencePromptEditor
                 key={shotDraftKey(target)}
@@ -291,34 +296,39 @@ export function ShotInspector() {
             <fieldset disabled={readOnly || pending} className="min-w-0">
               <Duration {...fields} />
             </fieldset>
-            <MediaParamsRow media="video" {...modelMeta} value={value} />
+            <MediaActionDock
+              media="video"
+              {...modelMeta}
+              value={value}
+              patch={patch}
+              shot={shot}
+              disabled={readOnly || pending}
+              dirty={dirty}
+              videoReady={videoReady}
+              reference
+              snap={(duration_seconds) => patch({ duration_seconds })}
+            />
           </section>
         ) : (
-          <fieldset disabled={readOnly || pending} className="min-w-0">
-            <StoryboardFields {...fields} {...modelMeta} disabled={readOnly || pending} />
-          </fieldset>
+          <StoryboardFields
+            {...fields}
+            {...modelMeta}
+            shot={shot}
+            disabled={readOnly || pending}
+            dirty={dirty}
+            videoReady={videoReady}
+          />
         )}
       </div>
-      {(dirty || !reference || videoReady || view.selecting) && <footer data-testid="shot-inspector-footer" className="max-h-[55%] shrink-0 space-y-2 overflow-y-auto border-t border-border p-3 text-sm">
-        {dirty && (
+      {dirty && (
+        <footer data-testid="shot-inspector-footer" className="shrink-0 border-t border-border p-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-auto text-xs text-muted-foreground">{t("shots_unsaved")}</span>
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => discardShotDraft(target)}>{t("shots_discard")}</Button>
             <Button size="sm" disabled={readOnly || pending} onClick={() => void saveShotDraft(target)}>{t("common:save")}</Button>
           </div>
-        )}
-        <section aria-label={t(view.selecting ? "shots_only_this" : "shots_generate_group")} className="space-y-2">
-          {view.selecting && <h3 className="w-fit rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
-            {t("shots_only_this")}
-          </h3>}
-          <div className="flex flex-wrap items-start gap-2">
-            {!reference && <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={readOnly || pending} dirty={dirty} />}
-            {videoReady &&
-              <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={readOnly || pending} dirty={dirty}
-                snap={reference ? (duration_seconds) => patch({ duration_seconds }) : undefined} />}
-          </div>
-        </section>
-      </footer>}
+        </footer>
+      )}
     </>
   );
 }
@@ -336,7 +346,9 @@ type ModelProps = {
   unresolved: boolean;
 };
 
-function StoryboardFields({ kind, value, patch, disabled, caps, ...modelMeta }: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities }) {
+function StoryboardFields({
+  kind, value, patch, disabled, caps, shot, dirty, videoReady, ...modelMeta
+}: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
   const lines = value.utterances ?? [];
@@ -344,66 +356,71 @@ function StoryboardFields({ kind, value, patch, disabled, caps, ...modelMeta }: 
   const updateLine = (index: number, next: Utterance) =>
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
-  const model = { ...modelMeta, value, patch };
+  const dock = { ...modelMeta, value, patch, shot, disabled, dirty, videoReady };
   const bodyText = value[body] ?? "";
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
-  return <div className="space-y-4 text-sm">
+  return <div className="space-y-3.5 text-sm">
     <section className={cardClass} aria-label={t("shots_preview_image")}>
-      <MediaHeader media="image" {...model} />
-      <label className="grid gap-1.5">
-        <span className="flex items-center justify-between text-xs font-medium text-muted-foreground">{t("script_image_prompt")}
-          <span className="font-mono font-normal tabular-nums">{t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}</span>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+          <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
+        </h3>
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          {t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}
         </span>
-        <Textarea aria-label={t("script_image_prompt")} className={`${well} min-h-24`}
+      </div>
+      <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
+        <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
-      </label>
-      <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
-      <MediaParamsRow media="image" {...modelMeta} value={value} />
+        <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
+      </fieldset>
+      <MediaActionDock media="image" {...dock} />
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
-      <MediaHeader media="video" {...model} />
-      <label className="grid gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">{t("script_video_prompt")}</span>
-        <Textarea aria-label={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+        <Film aria-hidden className="size-4" />{t("shots_preview_video")}
+      </h3>
+      <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
+        <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
           value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
-      </label>
-      <Duration kind={kind} value={value} patch={patch} caps={caps} />
-      <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground">
-        <span>{t(lines.length ? "script_line" : "shots_no_lines")}</span>
-        <div className="flex items-center">
-          <Button size="xs" variant="ghost" className="rounded-full px-1.5"
-            onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}>
-            <Plus />{t("shots_dialogue")}
-          </Button>
-          {kind === "scenes" && (
+        <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground">
+          <span>{t(lines.length ? "script_line" : "shots_no_lines")}</span>
+          <div className="flex items-center">
             <Button size="xs" variant="ghost" className="rounded-full px-1.5"
-              onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}>
-              <Plus />{t("script_voiceover")}
+              onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}>
+              <Plus />{t("shots_dialogue")}
             </Button>
-          )}
+            {kind === "scenes" && (
+              <Button size="xs" variant="ghost" className="rounded-full px-1.5"
+                onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}>
+                <Plus />{t("script_voiceover")}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
-      {lines.length > 0 && (
-        <div className="space-y-1.5">
-          {lines.map((line, i) => (
-            <div key={i} className="flex items-start gap-1.5">
-              {line.kind === "dialogue" ? (
-                <Input className="h-8 w-24 shrink-0 rounded-lg border-transparent bg-background/80 px-2 text-xs"
-                  aria-label={t("script_speaker")} placeholder={t("script_speaker")} value={line.speaker}
-                  onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })} />
-              ) : (
-                <span className="flex h-8 shrink-0 items-center rounded-lg bg-primary/10 px-2 text-xs font-medium text-primary">{t("script_voiceover")}</span>
-              )}
-              <Textarea className="min-h-8 flex-1 rounded-lg border-transparent bg-background/80 py-1.5 text-xs leading-relaxed"
-                rows={1} aria-label={t("script_line")} value={line.text}
-                onChange={(e) => updateLine(i, { ...line, text: e.target.value })} />
-              <Button variant="ghost" size="icon-xs" className="mt-1 shrink-0 text-muted-foreground" aria-label={t("script_delete_line")}
-                onClick={() => setLines(lines.filter((_, index) => index !== i))}><X /></Button>
-            </div>
-          ))}
-        </div>
-      )}
-      <MediaParamsRow media="video" {...modelMeta} value={value} />
+        {lines.length > 0 && (
+          <div className="space-y-1.5">
+            {lines.map((line, i) => (
+              <div key={i} className="flex items-start gap-1.5">
+                {line.kind === "dialogue" ? (
+                  <Input className="h-8 w-24 shrink-0 rounded-lg border-transparent bg-background/80 px-2 text-xs"
+                    aria-label={t("script_speaker")} placeholder={t("script_speaker")} value={line.speaker}
+                    onChange={(e) => updateLine(i, { ...line, speaker: e.target.value })} />
+                ) : (
+                  <span className="flex h-8 shrink-0 items-center rounded-lg bg-primary/10 px-2 text-xs font-medium text-primary">{t("script_voiceover")}</span>
+                )}
+                <Textarea className="min-h-8 flex-1 rounded-lg border-transparent bg-background/80 py-1.5 text-xs leading-relaxed"
+                  rows={1} aria-label={t("script_line")} value={line.text}
+                  onChange={(e) => updateLine(i, { ...line, text: e.target.value })} />
+                <Button variant="ghost" size="icon-xs" className="mt-1 shrink-0 text-muted-foreground" aria-label={t("script_delete_line")}
+                  onClick={() => setLines(lines.filter((_, index) => index !== i))}><X /></Button>
+              </div>
+            ))}
+          </div>
+        )}
+        <Duration kind={kind} value={value} patch={patch} caps={caps} />
+      </fieldset>
+      <MediaActionDock media="video" {...dock} />
     </section>
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
@@ -411,13 +428,13 @@ function StoryboardFields({ kind, value, patch, disabled, caps, ...modelMeta }: 
         <span className="shrink-0">{t("shots_script_context")}</span>
         {contextPreview && <span className="min-w-0 flex-1 truncate font-normal opacity-75">{contextPreview}</span>}
       </summary>
-      <div className="mt-3 space-y-3 border-t border-border/50 pt-3">
+      <fieldset disabled={disabled} className="mt-3 min-w-0 space-y-3 border-t border-border/50 pt-3">
         {kind === "shots" && <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">{t("script_section")}
           <Input className="rounded-lg bg-background/80" value={value.section ?? ""} onChange={(e) => patch({ section: e.target.value })} /></label>}
         <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">{t(`script_${body}`)}
           <Textarea className="min-h-16 rounded-lg bg-background/80 leading-relaxed" value={bodyText} onChange={(e) => patch({ [body]: e.target.value })} /></label>
         {kind !== "segments" && <ShotExcerpt value={value} patch={patch} />}
-      </div>
+      </fieldset>
     </details>
   </div>;
 }
@@ -446,73 +463,103 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
   );
 }
 
-function MediaHeader({
-  media, options, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
-}: ModelProps & Pick<EditorProps, "value" | "patch"> & { media: "image" | "video" }) {
+function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video"; onConfigure: () => void }) {
   const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
   const video = media === "video";
-  const Icon = video ? Film : ImageIcon;
-  const field = video ? "video_model" : "image_model";
-  const defaultModel = video ? defaultVideo : defaultImage;
-  const missing = video ? unresolved : noImageModel;
   return (
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold">
-        <Icon aria-hidden className="size-4" />{t(video ? "shots_preview_video" : "shots_preview_image")}
-      </h3>
-      {missing && !value[field] ? (
-        <Button size="sm" variant="ghost" className="rounded-full bg-warn/10 text-warn hover:bg-warn/15 hover:text-warn"
-          onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
-          {t(video ? "shots_configure_video" : "shots_configure_image")} →
-        </Button>
-      ) : options && (
-        <ProviderModelSelect
-          className="model-chip w-auto min-w-0 shrink"
-          aria-label={t(video ? "shots_video_model" : "shots_image_model")}
-          value={value[field] ?? ""}
-          options={video ? options.video_backends : options.image_backends}
-          providerNames={options.provider_names ?? {}}
-          modelNames={options.model_names}
-          compactTrigger
-          allowDefault={Boolean(defaultModel)}
-          defaultLabel={t("shots_model_inherit")}
-          defaultHint={defaultModel ? modelFullLabel(defaultModel, options) : undefined}
-          fallbackValue={defaultModel || undefined}
-          fallbackLabel={t("shots_model_default")}
-          placeholder={t(video ? "shots_select_video_model" : "shots_select_image_model")}
-          onChange={(next) => patch({ [field]: next || null })}
-        />
-      )}
+    <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/70 py-1.5 pr-1.5 pl-3">
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        {video ? <Clapperboard aria-hidden className="size-3.5" /> : <ImageIcon aria-hidden className="size-3.5" />}
+        {t(video ? "shots_needs_video_model" : "shots_needs_image_model")}
+      </span>
+      <Button size="xs" variant="outline" onClick={onConfigure}>
+        <Settings2 aria-hidden />{t("shots_configure")}
+      </Button>
     </div>
   );
 }
 
-function MediaParamsRow({
-  media, project, settings, value, defaultImage, defaultVideo, noImageModel, unresolved,
-}: ModelProps & Pick<EditorProps, "value"> & { media: "image" | "video" }) {
+function MediaActionDock({
+  media, options, settings, project, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
+  shot, disabled, dirty, videoReady, reference, snap,
+}: ModelProps & Pick<EditorProps, "value" | "patch"> & {
+  media: "image" | "video";
+  shot: ShotFacts;
+  disabled: boolean;
+  dirty: boolean;
+  videoReady: boolean;
+  reference?: boolean;
+  snap?: (seconds: number) => void;
+}) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const video = media === "video";
-  const activeModel = video ? (value.video_model || defaultVideo) : (value.image_model || defaultImage);
-  if ((video ? unresolved : noImageModel) && !activeModel) return null;
+  const field = video ? "video_model" : "image_model";
+  const defaultModel = video ? defaultVideo : defaultImage;
+  const activeModel = value[field] || defaultModel;
+  const missing = video ? unresolved : noImageModel;
+  const openModels = () => go({ ...location, view: "settings", settingsTab: "models" });
+
   const setting = activeModel ? project?.model_settings?.[activeModel] : undefined;
   const legacyModelId = activeModel.includes("/") ? activeModel.slice(activeModel.indexOf("/") + 1) : activeModel;
   const resolution = setting?.resolution || (video ? project?.video_model_settings?.[legacyModelId]?.resolution : undefined);
   const audio = project?.video_generate_audio ?? settings?.video_generate_audio;
   const aspectRatio = typeof project?.aspect_ratio === "string" ? project.aspect_ratio : null;
-  const items = (video
+  const params = (video
     ? [resolution, audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
     : [aspectRatio, resolution, setting?.quality]
   ).filter((item): item is string => Boolean(item));
-  if (items.length === 0) return null;
+
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-border/40 pt-2 text-xs text-muted-foreground">
-      <span className="min-w-0 truncate tabular-nums">{items.join(" · ")}</span>
-      <Button size="xs" variant="ghost" className="shrink-0 gap-1 rounded-full px-1.5 text-muted-foreground hover:text-foreground"
-        onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
-        <Settings2 aria-hidden className="size-3" />{t("shots_project_params")}
-      </Button>
+    <div className="space-y-2 border-t border-border/45 pt-2.5">
+      {missing && !value[field] ? (
+        video ? (
+          <ModelSetupStrip media="video" onConfigure={openModels} />
+        ) : (
+          <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+        )
+      ) : (
+        <>
+          {(options || params.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {options && (
+                <fieldset disabled={disabled} className="min-w-0 flex-1">
+                  <ProviderModelSelect
+                    className="model-chip w-auto max-w-full min-w-0"
+                    aria-label={t(video ? "shots_video_model" : "shots_image_model")}
+                    value={value[field] ?? ""}
+                    options={video ? options.video_backends : options.image_backends}
+                    providerNames={options.provider_names ?? {}}
+                    modelNames={options.model_names}
+                    compactTrigger
+                    allowDefault={Boolean(defaultModel)}
+                    defaultLabel={t("shots_model_inherit")}
+                    defaultHint={defaultModel ? modelFullLabel(defaultModel, options) : undefined}
+                    fallbackValue={defaultModel || undefined}
+                    fallbackLabel={t("shots_model_default")}
+                    placeholder={t(video ? "shots_select_video_model" : "shots_select_image_model")}
+                    onChange={(next) => patch({ [field]: next || null })}
+                  />
+                </fieldset>
+              )}
+              {params.length > 0 && (
+                <Button size="xs" variant="ghost" aria-label={t("shots_project_params")} title={t("shots_project_params")}
+                  className="shrink-0 gap-1 rounded-full px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
+                  onClick={openModels}>
+                  <span>{params.join(" · ")}</span>
+                  <Settings2 aria-hidden className="size-3" />
+                </Button>
+              )}
+            </div>
+          )}
+          {!video && (
+            <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+          )}
+          {video && videoReady && (
+            <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={disabled} dirty={dirty} snap={snap} />
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -549,15 +596,7 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   if (needsModel || (noImageModel && skipped && !running)) {
     return (
       <div className="w-full space-y-1">
-        <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 py-1.5 pr-1.5 pl-3">
-          <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            {action === "video" ? <Clapperboard aria-hidden className="size-4" /> : <ImageIcon aria-hidden className="size-4" />}
-            {t(action === "video" ? "shots_needs_video_model" : "shots_needs_image_model")}
-          </span>
-          <Button size="sm" variant="outline" onClick={() => go({ ...location, view: "settings", settingsTab: "models" })}>
-            <Settings2 aria-hidden />{t("shots_configure")}
-          </Button>
-        </div>
+        <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />
         {!needsModel && skipped && <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>}
       </div>
     );

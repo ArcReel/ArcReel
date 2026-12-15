@@ -468,7 +468,6 @@ export default {
   "shots_preview_video": "视频",
   "shots_preview_compare": "对照",
   "shots_preview_compare_hint": "并排查看分镜首帧与生成的视频",
-  "shots_configure_image": "配置图像模型",
   "shots_configure_video": "配置视频模型",
   "shots_configure": "去配置",
   "shots_dialogue": "台词",

@@ -81,14 +81,14 @@ it("offers model setup alongside a missing reference without probing an empty vi
     targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0,
   });
   inspector();
-  const configure = await screen.findByRole("button", { name: /配置视频模型/ });
-  expect(screen.getByRole("button", { name: /配置图像模型/ })).toBeVisible();
+  expect(await screen.findByText("需要视频模型")).toBeVisible();
+  expect(await screen.findByText("需要图像模型")).toBeVisible();
   expect(capabilities).not.toHaveBeenCalled();
-  const footer = screen.getByTestId("shot-inspector-footer");
-  expect(footer).not.toContainElement(configure);
+  expect(screen.queryByTestId("shot-inspector-footer")).not.toBeInTheDocument();
   expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
-  expect(footer).toHaveTextContent("需要图像模型");
-  fireEvent.click(configure);
+  const configureButtons = screen.getAllByRole("button", { name: "去配置" });
+  expect(configureButtons).toHaveLength(2);
+  fireEvent.click(configureButtons[1]);
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
 });
 

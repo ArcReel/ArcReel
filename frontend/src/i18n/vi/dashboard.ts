@@ -468,7 +468,6 @@ export default {
   "shots_preview_video": "Video",
   "shots_preview_compare": "Song song",
   "shots_preview_compare_hint": "So sánh khung hình đầu của phân cảnh với video đã tạo cạnh nhau",
-  "shots_configure_image": "Thiết lập mô hình ảnh",
   "shots_configure_video": "Thiết lập mô hình video",
   "shots_configure": "Thiết lập",
   "shots_dialogue": "Lời thoại",
