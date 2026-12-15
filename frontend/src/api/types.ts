@@ -97,6 +97,8 @@ export interface EpisodeScriptSnapshot {
 }
 
 export interface VersionInfo {
+  generation_prompt?: string | null;
+  kept_from_older_prompt?: boolean;
   version: number;
   filename: string;
   file?: string;

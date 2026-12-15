@@ -22,3 +22,4 @@ export * from "./file-view";
 export * from "./assets/asset-library";
 export * from "./agent/agent-cli";
 export * from "./agent/mcp-registry";
+export * from "./projects/shot-status";

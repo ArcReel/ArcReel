@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { cn } from "cn";
 
+const decodedUrls = new Set<string>();
+
 export function CrossfadeImage({
   src,
   alt,
@@ -16,15 +18,16 @@ export function CrossfadeImage({
   loading?: "lazy" | "eager";
   onError?: () => void;
 }) {
-  const [shown, setShown] = useState<{ src: string | null; loaded: boolean; failed: boolean; previous: string | null }>({
+  const [shown, setShown] = useState<{ src: string | null; loaded: boolean; failed: boolean; previous: string | null }>(() => ({
     src,
-    loaded: false,
+    loaded: !!src && decodedUrls.has(src),
     failed: false,
     previous: null,
-  });
+  }));
 
   if (shown.src !== src) {
-    setShown({ src, loaded: false, failed: false, previous: shown.loaded ? shown.src : shown.previous });
+    const cached = !!src && decodedUrls.has(src);
+    setShown({ src, loaded: cached, failed: false, previous: cached ? null : (shown.loaded ? shown.src : shown.previous) });
   }
 
   if (!src || (shown.src === src && shown.failed)) return <>{fallback}</>;
@@ -47,7 +50,10 @@ export function CrossfadeImage({
         alt={alt}
         loading={loading}
         decoding="async"
-        onLoad={() => setShown((current) => (current.src === src ? { ...current, loaded: true } : current))}
+        onLoad={() => {
+          decodedUrls.add(src);
+          setShown((current) => (current.src === src ? { ...current, loaded: true } : current));
+        }}
         onError={() => {
           setShown((current) => (current.src === src ? { ...current, failed: true, previous: null } : current));
           onError?.();

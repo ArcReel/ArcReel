@@ -13,7 +13,7 @@ from fastapi import APIRouter
 
 logger = logging.getLogger(__name__)
 
-from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManager
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
@@ -28,6 +28,7 @@ from server.services.currency.artifact_version_restore import (
     is_typed_media_version_restorable,
 )
 from server.services.currency.non_typed_media_restore import restore_non_typed_version
+from server.services.currency.shot_currency import generation_prompt
 from server.services.currency.typed_media_restore import resolve_media_file, restore_typed_media_resource
 from server.services.presentation.presentation_read_model import is_presentation_version_available
 
@@ -159,6 +160,9 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
             versions_info = vm.get_versions(resource_type, resource_id)
             for record in versions_info.get("versions", []):
                 if isinstance(record, dict):
+                    if resource_type == "storyboards":
+                        record["generation_prompt"] = generation_prompt(resource_id, record)
+                        record["kept_from_older_prompt"] = bool(record.get(KEPT_SHEET_BASIS_DIGEST))
                     record["restorable"] = is_typed_media_version_restorable(resource_type, record)
                     record["presentation_available"] = is_presentation_version_available(resource_type, record)
             return {"resource_type": resource_type, "resource_id": resource_id, **versions_info}

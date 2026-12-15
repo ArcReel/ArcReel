@@ -11,7 +11,7 @@ const { values } = parseArgs({ options: {
 
 async function fixture(request) {
   if (values.project) return encodeURIComponent(values.project);
-  const name = "studio-shell-probe";
+  const name = values.scenario === "filmstrip" ? "studio-filmstrip-probe" : "studio-shell-probe";
   const path = "/api/v1/projects";
   const projects = await request.get(path);
   if (!projects.ok()) throw new Error(await projects.text());
@@ -21,13 +21,35 @@ async function fixture(request) {
   };
   const exists = (await projects.json()).projects.some((p) => p.name === name);
   if (!exists) {
-    await post(path, { name, title: "Studio Glass", generation_mode: "storyboard" });
+    await post(path, { name, title: "Studio Glass", content_mode: "narration", generation_mode: "storyboard" });
   }
   const detail = await request.get(`${path}/${name}`);
   if (!detail.ok()) throw new Error(await detail.text());
-  const episodes = (await detail.json()).episodes ?? [];
+  const episodes = (await detail.json()).project.episodes;
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
+  }
+  if (values.scenario === "filmstrip") {
+    const base = `${path}/${name}`;
+    await post("/api/v1/onboarding/seen", {});
+    if (!episodes.find((ep) => ep.episode === 1 && ep.script_status === "generated")) await post(`${base}/episodes/1/blank-script`);
+    const snapshot = await request.get(`${base}/scripts/episode_1.json`);
+    if (!snapshot.ok()) throw new Error(await snapshot.text());
+    const { script, revision } = await snapshot.json();
+    const segments = script.segments;
+    if (segments.length < 32) {
+      const operations = [];
+      let after_id = segments.at(-1)?.segment_id ?? null;
+      for (let i = segments.length + 1; i <= 32; i++) {
+        const segment_id = `E1S${String(i).padStart(2, "0")}`;
+        operations.push({ op: "insert_after", after_id, item: {
+          segment_id, novel_text: `Rain over the city · ${i}`, duration_seconds: 4, segment_break: false,
+          characters_in_segment: [], scenes: [], props: [], image_prompt: "Rain", video_prompt: "Push in",
+        } });
+        after_id = segment_id;
+      }
+      await post(`${base}/script-edits`, { episode: 1, expected_revision: revision, operations });
+    }
   }
   return name;
 }
@@ -111,10 +133,33 @@ async function shell(page) {
   return { resize, sidebar, drag };
 }
 
-const scenarios = new Map([["shell", shell]]);
+async function filmstrip(page) {
+  const project = await fixture(page.request);
+  await page.goto(`/app/studio/${project}/episodes/1/shots`);
+  const strip = page.getByTestId("shot-strip-scroll");
+  const tiles = strip.locator("[data-shot-id]");
+  await tiles.nth(31).waitFor();
+  if (await tiles.count() !== 32) throw new Error("Expected a 32-shot episode");
+  await settle(page);
+  const scroll = await measure(page, async () => {
+    await strip.hover();
+    for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 100);
+  });
+  if (await strip.evaluate((node) => node.scrollLeft) === 0) throw new Error("Filmstrip did not scroll");
+  const select = await measure(page, async () => {
+    for (const index of [30, 27, 23, 20, 17, 14, 11, 7, 3, 0]) {
+      const tile = tiles.nth(index);
+      await tile.click();
+      await strip.locator(`[aria-pressed="true"][data-shot-id="${await tile.getAttribute("data-shot-id")}"]`).waitFor();
+    }
+  });
+  return { scroll, select };
+}
+
+const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell [--project <name>]");
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip [--project <name>]");
 if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }

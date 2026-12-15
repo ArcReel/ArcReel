@@ -66,7 +66,7 @@ export function ShotDurationConfirmation({ tiers, snap }: {
   const { t } = useTranslation("dashboard");
   const rows = Object.entries(tiers.seconds);
   return (
-    <div className="space-y-1 text-xs">
+    <div className="space-y-1 rounded-xl bg-warn/10 p-2 text-xs">
       <label className="flex cursor-pointer items-start gap-2">
         <Checkbox checked={tiers.checked} onCheckedChange={tiers.change} />
         <span className="min-w-0 wrap-anywhere">{snap

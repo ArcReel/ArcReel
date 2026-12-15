@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { assetColor } from "./asset-colors";
+import { assetColor } from "@/utils/asset-colors";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import {
   buildProjectThumbnailPreview,
@@ -297,7 +297,7 @@ export function MentionPicker({
         sideOffset={4}
         initialFocus={false}
         finalFocus={false}
-        className="w-80"
+        className="glass-surface w-80 overflow-hidden rounded-2xl"
       >
         <ThumbnailPreviewGroup
           side="right"

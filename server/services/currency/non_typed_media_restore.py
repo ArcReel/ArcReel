@@ -128,9 +128,7 @@ def _commit_non_typed_restore_claim(
         return
     # 认可摘要只替换了生成依据里的描述。还原时不能用当前画风、原图或本体重新推算。
     kept = (record or {}).get(KEPT_SHEET_BASIS_DIGEST)
-    if kept is not None and (
-        resource_type in _RESOURCE_TO_ASSET_TYPE or resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE
-    ):
+    if kept is not None and (resource_type in _UPLOAD_CLAIMED_RESOURCE_TYPES):
         basis = ArtifactBasisDescriptor(kind=basis.kind, kind_version=basis.kind_version, digest=kept)
     register_current_resource_artifact(
         project_path,

@@ -740,6 +740,7 @@ MESSAGES = {
     "final_cut_blocked": "The edit timeline has issues that block rendering the final cut, in video units: {units}. Resolve them, then submit the render again",
     "final_cut_video_version_corrupted": "The video file of version {version} used by video unit {unit_id} is damaged, so the final cut can't be rendered. You can choose another version for this unit or regenerate it.",
     "final_cut_narration_version_corrupted": "The narration audio file of version {version} used by video unit {unit_id} is damaged, so the final cut can't be rendered. You can choose another narration version for this unit or regenerate the narration.",
+    "storyboard_changed": "The storyboard or prompt changed. Refresh and try again.",
     "storyboard_export_changed": "Media changed while queued. Review it and export again.",
     "storyboard_export_missing": "Add the missing storyboards and check the clip ranges ({units}).",
     "final_cut_empty": "The edit timeline has no clips to render",

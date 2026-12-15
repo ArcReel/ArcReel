@@ -1,0 +1,204 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
+import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
+import { StudioContext, type StudioContextValue } from "../studio-context";
+import { useStudioStore } from "../studio-store";
+import { shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
+import { shotDraftKey, useShotDrafts } from "./shot-draft";
+import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
+
+const target = { project: "demo", episode: 1, id: "E1S01" };
+const context = { location: { ...target, selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
+const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "旧画面" };
+const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
+  shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
+
+function inspector() {
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
+  </StudioContext.Provider>);
+}
+
+beforeEach(() => {
+  useAppStore.setState((s) => ({ capabilitiesRevision: s.capabilitiesRevision + 1 }));
+  useStudioStore.setState(useStudioStore.getInitialState(), true);
+  useShotDrafts.setState({ drafts: {} });
+  vi.spyOn(API, "listGrids").mockResolvedValue([]);
+  vi.spyOn(API, "getSystemConfig").mockRejectedValue(new Error("offline"));
+  vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+});
+
+it("protects a filtered-out shot until the editor explicitly resumes", () => {
+  useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "E1S02", picked: [] });
+  inspector();
+  expect(screen.getByTestId("shot-filtered-out")).toHaveTextContent("只读");
+  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
+  expect(prompt).toBeDisabled();
+  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑 E1S01" }));
+  expect(prompt).toBeEnabled();
+  expect(screen.queryByTestId("shot-filtered-out")).not.toBeInTheDocument();
+});
+
+it("rebases the edited prompt on the remote revision and retries only the local change", async () => {
+  useShotDrafts.getState().put(shotDraftKey(target), {
+    base: 3, original, patch: { image_prompt: "我的画面" }, notice: "conflict",
+    conflict: { revision: 7, current: { ...original, novel_text: "新版正文" } },
+  });
+  const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true, revision: 8, before_revision: 7, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  inspector();
+  fireEvent.click(screen.getByRole("button", { name: /基于此版/ }));
+  expect(screen.getByDisplayValue("新版正文")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("我的画面")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    expected_revision: 7, operations: [{ op: "update", id: target.id, fields: { image_prompt: "我的画面" } }],
+  })));
+});
+
+it("offers model setup alongside a missing reference without probing an empty video catalog", async () => {
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "", default_image_backend: "", default_text_backend: "",
+      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      video_poll_timeout_seconds: 3600, agent_session_cleanup_delay_seconds: 300, agent_max_concurrent_sessions: 5,
+    },
+    options: { image_backends: [], video_backends: [], text_backends: [] },
+  });
+  useProjectsStore.setState({ currentProjectName: target.project });
+  const capabilities = vi.spyOn(API, "getVideoCapabilities");
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0,
+  });
+  inspector();
+  expect(await screen.findByText("需要视频模型")).toBeVisible();
+  expect(await screen.findByText("需要图像模型")).toBeVisible();
+  expect(capabilities).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("shot-inspector-footer")).not.toBeInTheDocument();
+  expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
+  const configureButtons = screen.getAllByRole("button", { name: "去配置" });
+  expect(configureButtons).toHaveLength(2);
+  fireEvent.click(configureButtons[1]);
+  expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+});
+
+it("shows resolved project default models and effective project params in the media cards", async () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "narration",
+      style: "",
+      aspect_ratio: "16:9",
+      episodes: [],
+      characters: {},
+      default_image_backend: "volcengine/seedream-4.0",
+      video_backend: "google/veo-3.1",
+      video_generate_audio: true,
+      model_settings: {
+        "volcengine/seedream-4.0": { resolution: "2K" },
+        "google/veo-3.1": { resolution: "1080p" },
+      },
+    },
+  });
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "google/veo-3.1",
+      default_image_backend: "volcengine/seedream-4.0",
+      default_text_backend: "",
+      text_backend_simple: "",
+      text_backend_complex: "",
+      video_generate_audio: true,
+      video_poll_timeout_seconds: 3600,
+      agent_session_cleanup_delay_seconds: 300,
+      agent_max_concurrent_sessions: 5,
+    },
+    options: {
+      image_backends: ["volcengine/seedream-4.0"],
+      video_backends: ["google/veo-3.1"],
+      text_backends: [],
+      provider_names: { volcengine: "火山方舟", google: "Google" },
+      model_names: { "volcengine/seedream-4.0": "Seedream 4.0", "google/veo-3.1": "Veo 3.1" },
+    },
+  });
+  vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: "google",
+    model: "veo-3.1",
+    supported_durations: [4, 6, 8],
+    max_duration: 8,
+    max_reference_images: null,
+    first_frame: true,
+    last_frame: false,
+    source: "registry",
+    voice_consistency: "none",
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
+  });
+  inspector();
+  expect(await screen.findByText("Seedream 4.0 · 默认")).toBeVisible();
+  expect(await screen.findByText("Veo 3.1 · 默认")).toBeVisible();
+  expect(screen.getByText("16:9 · 2K")).toBeVisible();
+  expect(screen.getByText("1080p · 含原生音频")).toBeVisible();
+  expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
+  expect(screen.getByText("需先生成分镜图")).toBeVisible();
+});
+
+it("uses a compact select dropdown when a video model exposes 5 or more discrete durations", async () => {
+  useProjectsStore.setState({
+    currentProjectName: target.project,
+    currentProjectData: {
+      title: "Demo",
+      content_mode: "narration",
+      style: "",
+      aspect_ratio: "16:9",
+      episodes: [],
+      characters: {},
+      video_backend: "gemini-aistudio/gemini-omni-1.2-flash",
+    },
+  });
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    settings: {
+      default_video_backend: "gemini-aistudio/gemini-omni-1.2-flash",
+      default_image_backend: "",
+      default_text_backend: "",
+      text_backend_simple: "",
+      text_backend_complex: "",
+      video_generate_audio: false,
+      video_poll_timeout_seconds: 3600,
+      agent_session_cleanup_delay_seconds: 300,
+      agent_max_concurrent_sessions: 5,
+    },
+    options: {
+      image_backends: [],
+      video_backends: ["gemini-aistudio/gemini-omni-1.2-flash"],
+      text_backends: [],
+      provider_names: { "gemini-aistudio": "AI Studio" },
+      model_names: { "gemini-aistudio/gemini-omni-1.2-flash": "Gemini Omni 1.2 Flash" },
+    },
+  });
+  vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: "gemini-aistudio",
+    model: "gemini-omni-1.2-flash",
+    supported_durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    max_duration: 15,
+    max_reference_images: null,
+    first_frame: true,
+    last_frame: false,
+    source: "registry",
+    voice_consistency: "none",
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], excluded: {} },
+  });
+  inspector();
+  const trigger = await screen.findByRole("combobox", { name: "时长（秒）" });
+  expect(trigger).toBeVisible();
+  expect(screen.queryByRole("spinbutton", { name: "时长（秒）" })).not.toBeInTheDocument();
+});

@@ -742,6 +742,7 @@ MESSAGES = {
     "final_cut_blocked": "Dòng thời gian dựng có vấn đề chặn việc kết xuất video thành phẩm, ở các đơn vị video: {units}. Hãy xử lý các vấn đề này rồi gửi kết xuất lại",
     "final_cut_video_version_corrupted": "Tệp video phiên bản {version} mà đơn vị video {unit_id} đang dùng đã bị hỏng, nên không thể xuất video thành phẩm. Bạn có thể chọn phiên bản khác cho đơn vị này hoặc tạo lại.",
     "final_cut_narration_version_corrupted": "Tệp âm thanh thuyết minh phiên bản {version} mà đơn vị video {unit_id} đang dùng đã bị hỏng, nên không thể xuất video thành phẩm. Bạn có thể chọn phiên bản thuyết minh khác cho đơn vị này hoặc tạo lại thuyết minh.",
+    "storyboard_changed": "Ảnh phân cảnh hoặc mô tả đã thay đổi. Hãy tải lại và thử lại.",
     "storyboard_export_changed": "Tư liệu đã thay đổi trong khi chờ. Hãy kiểm tra và xuất lại.",
     "storyboard_export_missing": "Hãy bổ sung hình phân cảnh và kiểm tra khoảng cắt ({units}).",
     "final_cut_empty": "Dòng thời gian dựng không có đoạn nào để kết xuất",

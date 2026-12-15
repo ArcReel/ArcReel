@@ -28,6 +28,7 @@ from lib.artifacts.visual_artifact_provenance import (
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
+from server.routers.episodes import shot_status
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import add_typed_video_version
@@ -39,6 +40,7 @@ def _make_client(monkeypatch, pm: ProjectManager, db_factory) -> TestClient:
     use_project_manager(monkeypatch, pm)
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    app.include_router(shot_status.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(versions.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
     return TestClient(app)
@@ -424,3 +426,108 @@ def test_reselect_video_retries_missing_measurement(tmp_path, monkeypatch, db_fa
     assert record
     assert record["content_version_id"] == before["content_version_id"]
     assert record["media_info"]["video_us"] == 1_500_000
+
+
+def test_shot_currency_keep_and_restore(tmp_path, monkeypatch, db_factory):
+    filename = "episode_1.json"
+    path = "storyboards/scene_E1S01.png"
+    pm, root = _create_project(
+        tmp_path,
+        scripts={
+            filename: {
+                "episode": 1,
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "旁白",
+                        "image_prompt": "雨天",
+                        "generated_assets": {"storyboard_image": path},
+                    },
+                    {"segment_id": "E1S02", "novel_text": "另一镜", "image_prompt": "雪天"},
+                ],
+            }
+        },
+    )
+    (root / path).write_bytes(b"rain")
+    key = ArtifactKey.episode_storyboard(1, "E1S01")
+    basis = ArtifactCurrencyResolver(root).resolve_basis(key)
+    assert basis
+    vm = VersionManager(root)
+    vm.add_version(
+        "storyboards", "E1S01", "rendered", source_file=root / path, artifact_image_basis=basis.to_evidence_dict()
+    )
+    vm.add_version("storyboards", "E1S01", "legacy", source_file=root / path)
+    url = "/api/v1/projects/demo"
+    history = f"{url}/versions/storyboards/E1S01"
+    keep = f"{url}/storyboards/keep"
+    with _make_client(monkeypatch, pm, db_factory) as client:
+
+        def status():
+            return client.get(f"{url}/episodes/1/shot-status").json()["shots"]
+
+        def edit(prompt):
+            script = pm.load_script("demo", filename)
+            script["segments"][0]["image_prompt"] = prompt
+            pm.save_script("demo", script, filename, validate=False)
+
+        assert client.post(f"{history}/restore/1").is_success
+        assert status()["E1S02"]["storyboard_status"] == "missing"
+        initial = status()["E1S01"]
+        assert initial["storyboard_status"] == "current"
+        assert initial["storyboard_version_count"] == 2
+        assert initial["video_status"] == "missing"
+        assert initial["video_version_count"] == 0
+        edit("晴天")
+        stale = status()["E1S01"]
+        assert stale["storyboard_status"] == "stale"
+        diff = stale["storyboard_stale_diff"]
+        assert diff["generated_prompt"] == "雨天"
+        assert diff["current_prompt"] == "晴天"
+        assert diff["reasons"] == ["prompt_changed"]
+        assert diff["prompt_changed"]
+        assert diff["snapshot"]
+        assert len(diff["keep_token"]) == 64
+        body = {"episode_id": 1, "unit_id": "E1S01", "keep_token": diff["keep_token"]}
+        edit("阴天")
+        assert client.post(keep, json=body).status_code == 409
+        body["keep_token"] = status()["E1S01"]["storyboard_stale_diff"]["keep_token"]
+        assert client.post(keep, json=body).json() == {"unit_id": "E1S01"}
+        assert client.post(keep, json=body).status_code == 409
+        assert status()["E1S01"]["storyboard_status"] == "current"
+        assert client.post(f"{history}/restore/2").is_success
+        assert client.post(f"{history}/restore/1").is_success
+        kept = status()["E1S01"]
+        assert kept["storyboard_status"] == "current"
+        assert kept["kept_from_older_prompt"]
+        first, second = sorted(client.get(history).json()["versions"], key=lambda row: row["version"])
+        assert first["generation_prompt"] == "雨天"
+        assert first["kept_from_older_prompt"]
+        assert second["generation_prompt"] == "legacy"
+        assert not second["kept_from_older_prompt"]
+        pm.update_project("demo", lambda project: project.update(style="watercolor"))
+        drift = status()["E1S01"]["storyboard_stale_diff"]
+        assert "style_changed" in drift["reasons"]
+        assert drift["keep_token"] is None
+        (root / MANIFEST_FILENAME).write_text("{")
+        assert status()["E1S01"]["storyboard_status"] == "blocked"
+
+
+def test_grid_cell_history_uses_frozen_prompt_only_for_matching_shot(tmp_path, monkeypatch, db_factory):
+    pm, root = _create_project(tmp_path)
+    vm = VersionManager(root)
+    image = root / "storyboards/scene_E1S01.png"
+    image.write_bytes(b"grid cell")
+    for resource in ("E1S01", "E1S02"):
+        basis = ArtifactBasis(
+            "artifact-visual/grid-member",
+            kind_version=1,
+            inputs={"cell": {"resource_id": resource, "image_prompt": "冷雨\n夜景"}},
+        )
+        vm.add_version(
+            "storyboards", "E1S01", "provider prompt", source_file=image, artifact_image_basis=basis.to_evidence_dict()
+        )
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        response = client.get("/api/v1/projects/demo/versions/storyboards/E1S01")
+        prompts = {v["version"]: v["generation_prompt"] for v in response.json()["versions"]}
+        assert prompts == {1: "冷雨\n夜景", 2: "provider prompt"}

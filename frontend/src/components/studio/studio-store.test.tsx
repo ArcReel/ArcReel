@@ -102,11 +102,15 @@ async function openShotNotification(shotId: string) {
 describe("工作台定位", () => {
   it("查看筛选外的镜头再返回，恢复原筛选；已删除的镜头不改变位置", async () => {
     const router = renderWorkbench("episodes/1/shots?shot=E1S3");
+    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
     fireEvent.change(screen.getByTestId("shot-filter-query"), { target: { value: "E1S3" } });
+    fireEvent.keyDown(screen.getByTestId("shot-filter-query"), { key: "Escape" });
     fireEvent.click(await openShotNotification("E1S1"));
     expect(screen.getByRole("button", { name: "E1S1", pressed: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
     expect(screen.getByTestId("shot-filter-query")).toHaveValue("E1S3");
+    fireEvent.keyDown(screen.getByTestId("shot-filter-query"), { key: "Escape" });
     act(() => useAppStore.getState().clearWorkspaceNotifications());
     fireEvent.click(await openShotNotification("E1S999"));
     expect(router.history.at(-1)).toMatch(/shot=E1S3$/);

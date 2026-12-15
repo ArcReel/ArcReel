@@ -1,238 +1,200 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Maximize, Minus, Plus, Scan } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripVertical, Minus, Pause, Play, Plus, StepBack, StepForward, X } from "lucide-react";
 import { cn } from "cn";
 import { API, type VersionInfo } from "@/api";
-import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useStudio } from "../studio-context";
-import { matchesShot, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { useStudio, useStudioProject } from "../studio-context";
+import { matchesShot, shotPreviewMode, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
+import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
+import { ShotClip } from "./ShotClip";
+import { ShotPresence } from "./ShotPresence";
+import { useRestore, useVersions, versionUrl, VersionReadFailure } from "./ShotVersionPopover";
 
-type Compare = "off" | "side" | "slide";
-interface View {
-  scale: number;
-  x: number;
-  y: number;
+interface View { scale: number; x: number; y: number }
+const FIT = { scale: 1, x: 0, y: 0 };
+const clamp = (value: number) => Math.min(8, Math.max(0.5, value));
+
+export function clampPan(view: View, width: number, height: number, imageWidth: number, imageHeight: number): View {
+  const bound = (offset: number, pane: number, image: number) => {
+    const scaled = image * view.scale;
+    const limit = (pane + scaled) / 2 - Math.min(pane, scaled) * 0.3;
+    return Math.max(-limit, Math.min(limit, offset));
+  };
+  return view.scale <= 1 ? { ...view, x: 0, y: 0 }
+    : { ...view, x: bound(view.x, width, imageWidth), y: bound(view.y, height, imageHeight) };
 }
-const FIT: View = { scale: 1, x: 0, y: 0 };
-const clamp = (value: number) => Math.min(8, Math.max(0.25, value));
 
-/**
- * 统一查看浮层：缩放、平移、键盘左右翻看全集，并排或滑动对比两个版本。翻镜即切换当前选中镜头。
- */
-export function ShotViewer({ read, previewRef, onClose }: {
-  read: EpisodeScriptRead;
-  previewRef: React.RefObject<HTMLVideoElement | null>;
-  onClose: () => void;
+export function zoomAtPoint(view: View, target: number, x: number, y: number): View {
+  const scale = clamp(target);
+  return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
+}
+
+function bounded(view: View, pane: HTMLElement | null) {
+  const image = pane?.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
+  if (!pane || !image?.naturalWidth) return view;
+  const scale = Math.min(pane.clientWidth / image.naturalWidth, pane.clientHeight / image.naturalHeight);
+  return clampPan(view, pane.clientWidth, pane.clientHeight, image.naturalWidth * scale, image.naturalHeight * scale);
+}
+
+export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }: {
+  open?: boolean; read: EpisodeScriptRead; previewRef: React.RefObject<HTMLVideoElement | null>; onClose: () => void; onClosed?: () => void;
 }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const [view, , selectPreview] = useShotsView();
+  const [view, update, selectPreview] = useShotsView();
+  const { project, episode } = location;
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
-  const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const id = location.selection?.kind === "shot" ? location.selection.shot_id : "";
   const index = read.shots.findIndex((shot) => shot.id === id);
-  const shot = index >= 0 ? read.shots[index] : undefined;
-  // 视频与新分镜并行生成后，片段可能只留在版本列表里、没有选为当前；仍要能找到、预览并经版本入口恢复。
+  const shot = read.shots[index];
   const reference = read.kind === "video_units";
-  const resource = videoResource(read.kind);
-  const task = reference ? "reference_video" : "video";
-  const active = useActiveResourceIds(task, location.project);
-  const videoHistory = useVersions(location.project, resource, shot && !shot.video ? shot.id : null);
-  const hasVideo = !!shot?.video || !!videoHistory.list?.length;
-  const media = reference || (hasVideo && (!shot?.image || view.preview === "video")) ? "video" : "image";
-  const unselected = media === "video" && !shot?.video;
+  const portrait = useStudioProject()?.aspect_ratio === "9:16";
+  const video = reference || (view.viewerMode ?? shotPreviewMode(view.preview, shot)) === "video";
+  const resource = video ? videoResource(read.kind) : "storyboards";
+  const history = useVersions(project, resource, shot?.id ?? null, open);
+  const list = history.list ?? [];
+  const current = list.find((v) => v.is_current);
+  const draft = useShotDrafts((s) => episode ? s.drafts[shotDraftKey({ project, episode, id })] : undefined);
+  const { restore, blocked } = useRestore(resource, id,
+    !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft), list);
   const [zoom, setZoom] = useState<View>(FIT);
-  const [chosen, setCompare] = useState<Compare>("off");
-  const mediaVersions = useVersions(location.project, media === "image" ? "storyboards" : resource, shot && !unselected ? shot.id : null);
-  const versions = unselected ? videoHistory : mediaVersions;
-  const retry = versions.retry ?? videoHistory.retry;
-  const [picks, setPicks] = useState<{ key: string; a: number | null; b: number | null }>({ key: "", a: null, b: null });
-  const waitingForVideo = !!shot && !shot.video && !videoHistory.list;
-  const versionKey = `${location.project}:${shot?.id}:${media}`;
-  const ordered = versions.list ?? [];
-  // 视频只提供单个与并排；从图片的「滑动」切到视频时按并排处理，切回图片恢复滑动。不足两版时只看单个。
-  const modes: Compare[] = media === "video" ? ["off", "side"] : ["off", "side", "slide"];
-  const canCompare = ordered.length > 1;
-  const compare: Compare = !canCompare ? "off" : modes.includes(chosen) ? chosen : "side";
-  const current = ordered.find((v) => v.is_current) ?? ordered[0];
-  const a = picks.key === versionKey && ordered.some((v) => v.version === picks.a) ? picks.a : (current?.version ?? null);
-  const b = picks.key === versionKey && ordered.some((v) => v.version === picks.b) ? picks.b : (ordered.find((v) => v.version !== a)?.version ?? null);
-  const setPick = (slot: "a" | "b", version: number) => setPicks({ key: versionKey, a, b, [slot]: version });
-
-  const flip = (step: number) => {
-    const next = read.shots[index + step];
-    if (!next) return;
+  const [wipe, setWipe] = useState(false);
+  const [picks, setPicks] = useState<{ key: string; a?: number; b?: number }>({ key: "" });
+  const key = JSON.stringify([project, episode, id, resource]);
+  const compare = view.compareVersions && list.length >= 2;
+  const a = list.find((v) => key === picks.key && v.version === picks.a) ?? current ?? list[0];
+  const b = list.find((v) => key === picks.key && v.version === picks.b) ?? list.find((v) => v.version !== a?.version);
+  const path = video ? shot?.video : shot?.image;
+  const unselected = video && !path && list.length > 0;
+  const urlA = !compare && path ? API.getFileUrl(project, path, fingerprint(path)) : versionUrl(project, a);
+  const urlB = versionUrl(project, b);
+  const sliding = compare && !!urlB && wipe && !video;
+  const player = useRef<HTMLVideoElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    strip.current?.querySelector("[aria-current=true]")?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [id, open]);
+  const jump = (next: number) => {
+    const target = read.shots[next];
+    if (!target) return;
     setZoom(FIT);
-    go({ ...location, selection: { kind: "shot", shot_id: next.id } });
+    const nextVideo = reference || (video && !!target.video) || (!target.image && !!target.video);
+    const viewerMode = nextVideo ? "video" : "image";
+    update({ viewerMode, compareVersions: false, preview: view.preview === "compare" ? "compare" : viewerMode });
+    go({ ...location, review: undefined, selection: { kind: "shot", shot_id: target.id } });
   };
-
+  const changeZoom = (scale: number) => {
+    const pane = stage.current?.querySelector<HTMLElement>(".shot-versions:not([inert]) [data-shot-viewer-image]")?.closest<HTMLElement>("[data-pan]");
+    setZoom(bounded(zoomAtPoint(zoom, scale, 0, 0), pane ?? null));
+  };
   const onKeyDown = (event: React.KeyboardEvent) => {
-    // 历史版本面板挂在 portal 中，方向键只在查看器本身翻镜。
-    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
-    if (event.target.closest("[role=combobox], [role=listbox], [aria-expanded=true], input, video")) return;
-    if (event.key === "ArrowLeft") flip(-1);
-    else if (event.key === "ArrowRight") flip(1);
-    else if (event.key === "+" || event.key === "=") setZoom((z) => ({ ...z, scale: clamp(z.scale * 1.25) }));
-    else if (event.key === "-") setZoom((z) => ({ ...z, scale: clamp(z.scale / 1.25) }));
+    if (event.defaultPrevented || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)
+      || event.target.closest("[role=combobox],[role=listbox],[role=slider],input,video")) return;
+    if (event.key === "ArrowLeft") jump(index - 1);
+    else if (event.key === "ArrowRight") jump(index + 1);
+    else if (event.key === "+" || event.key === "=") changeZoom(zoom.scale * 1.25);
+    else if (event.key === "-") changeZoom(zoom.scale / 1.25);
     else if (event.key === "0") setZoom(FIT);
     else return;
     event.preventDefault();
   };
-
-  const fileUrl = (info: VersionInfo | undefined) =>
-    info?.file_url ?? (info?.file ? API.getFileUrl(location.project, info.file, info.version) : null);
-  const livePath = media === "image" ? shot?.image : shot?.video;
-  const liveUrl = livePath ? API.getFileUrl(location.project, livePath, fingerprint(livePath)) : null;
-  const urlA = compare === "off" ? (liveUrl ?? (unselected ? fileUrl(ordered[0]) : null)) : fileUrl(ordered.find((v) => v.version === a));
-  const urlB = fileUrl(ordered.find((v) => v.version === b));
-
+  const pick = (slot: "a" | "b", version: number) => setPicks({ key, a: a.version, b: b?.version, [slot]: version });
+  const modes = [
+    ...(!reference ? [{ value: "image" as const, label: t("shots_preview_image") }] : []),
+    { value: "video" as const, label: t("shots_preview_video") },
+    ...(list.length > 1 ? [{ value: "compare" as const, label: t("shots_compare") }] : []),
+  ];
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent size="viewer" className="max-w-[calc(100%-2rem)]" onKeyDown={onKeyDown}>
-        <DialogHeader>
-          <div className="flex flex-wrap items-center gap-2">
-          <DialogTitle className="flex min-w-0 items-baseline">
-            <span className="shrink-0 font-mono">{shot?.id ?? id}</span>
-            {shot?.excerpt && <span className="ml-2 min-w-0 truncate text-sm font-normal text-muted-foreground">{shot.excerpt}</span>}
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) onClosed?.(); }}>
+      <DialogContent size="viewer" aria-modal="true" showCloseButton={false} onKeyDown={onKeyDown}
+        className="shot-darkroom surface-media w-screen max-w-none rounded-none text-white backdrop-blur-md">
+        <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-3">
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            <span className="font-mono text-sm">{id}</span><span className="truncate text-sm">{shot?.row.note || shot?.excerpt}</span>
+            {current && <span className="glass-media rounded-lg px-2 py-1 font-mono text-xs">v{current.version}</span>}
           </DialogTitle>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {!reference && <ButtonGroup aria-label={t("shots_preview_media")}>
-              {(["image", "video"] as const).map((kind) => (
-                <Button key={kind} size="sm" variant={media === kind ? "secondary" : "ghost"} aria-pressed={media === kind}
-                  disabled={kind === "image" ? !shot?.image : !hasVideo}
-                  onClick={() => { setZoom(FIT); selectPreview(kind); }}>
-                  {t(kind === "image" ? "shots_preview_image" : "shots_preview_video")}
-                </Button>
-              ))}
-            </ButtonGroup>}
-            {media === "image" && (
-              <ButtonGroup aria-label={t("shots_viewer_zoom")}>
-                <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_out")} title={t("shots_viewer_zoom_out")}
-                  onClick={() => setZoom((z) => ({ ...z, scale: clamp(z.scale / 1.25) }))}><Minus aria-hidden /></Button>
-                <span className="min-w-12 self-center text-center text-xs tabular-nums">{Math.round(zoom.scale * 100)}%</span>
-                <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_in")} title={t("shots_viewer_zoom_in")}
-                  onClick={() => setZoom((z) => ({ ...z, scale: clamp(z.scale * 1.25) }))}><Plus aria-hidden /></Button>
-                <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_fit")} title={t("shots_viewer_fit")}
-                  onClick={() => setZoom(FIT)}><Scan aria-hidden /></Button>
-                <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_actual")} title={t("shots_viewer_actual")}
-                  onClick={() => setZoom({ ...FIT, scale: actualScale() })}><Maximize aria-hidden /></Button>
-              </ButtonGroup>
-            )}
-            <ButtonGroup aria-label={t("shots_viewer_compare")}>
-              {modes.map((mode) => (
-                <Button key={mode} size="sm" variant={compare === mode ? "secondary" : "ghost"} aria-pressed={compare === mode}
-                  disabled={mode !== "off" && !canCompare} onClick={() => setCompare(mode)}>
-                  {t(media === "video" && mode === "off" ? "shots_viewer_single_video" : `shots_viewer_compare_${mode}`)}
-                </Button>
-              ))}
-            </ButtonGroup>
+          <SegmentedControl className="shot-seg" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
+            onChange={(mode) => {
+              setZoom(FIT);
+              if (mode === "compare") {
+                update({ compareVersions: true });
+              } else {
+                if (view.preview !== "compare") selectPreview(mode);
+                update({ viewerMode: mode, compareVersions: false });
+              }
+            }} />
+          <Button variant="ghost" className="justify-self-end" aria-label={t("common:close")} onClick={onClose}>Esc <X /></Button>
+        </header>
+        <div ref={stage} data-viewer-shot={id} className="relative flex min-h-0 flex-1 gap-1">
+          <ShotPresence className="shot-versions absolute inset-0 flex gap-1">
+            {!sliding && (!urlA ? <p className="m-auto">{t(!history.list && !history.retry ? "common:loading" : video ? "shots_no_video" : "shots_no_image")}</p>
+              : <>
+                <Pane tag={compare ? `A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}` : undefined}>
+                  {video ? <ShotClip src={urlA} videoRef={compare ? undefined : player} previewRef={compare ? undefined : previewRef} />
+                    : <Zoomable src={urlA} view={zoom} onView={setZoom} />}
+                </Pane>
+                {compare && urlB && <Pane tag={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`}>
+                  {video ? <ShotClip src={urlB} /> : <Zoomable src={urlB} view={zoom} onView={setZoom} />}
+                </Pane>}
+              </>)}
+          </ShotPresence>
+          <ShotPresence className="shot-versions absolute inset-0 flex">
+            {sliding && urlA && urlB && <Slider a={urlA} b={urlB} labelA={`A · v${a?.version ?? ""}${a?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} labelB={`B · v${b?.version ?? ""}${b?.is_current ? ` · ${t("shots_viewer_current")}` : ""}`} view={zoom} onView={setZoom} />}
+          </ShotPresence>
+          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 left-3 -translate-y-1/2" aria-label={t("studio_glass_dock_prev")}
+            disabled={index <= 0} onClick={() => jump(index - 1)}><ChevronLeft /></Button>
+          <Button size="icon" variant="ghost" className="glass-media absolute top-1/2 right-3 -translate-y-1/2" aria-label={t("studio_glass_dock_next")}
+            disabled={index >= read.shots.length - 1} onClick={() => jump(index + 1)}><ChevronRight /></Button>
+        </div>
+        <footer className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+          {!video && <div className="glass-media flex items-center gap-1 rounded-full px-1" role="group" aria-label={t("shots_viewer_zoom")}>
+            <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_out")} onClick={() => changeZoom(zoom.scale / 1.25)}><Minus /></Button>
+            <span className="font-mono">{Math.round(zoom.scale * 100)}%</span>
+            <Button size="icon-sm" variant="ghost" aria-label={t("shots_viewer_zoom_in")} onClick={() => changeZoom(zoom.scale * 1.25)}><Plus /></Button>
+            <Button size="xs" variant="ghost" onClick={() => setZoom(FIT)}>{t("shots_viewer_fit")}</Button>
+            <Button size="xs" variant="ghost" onClick={() => changeZoom(actualScale())}>{t("shots_viewer_actual")}</Button>
+          </div>}
+          {history.retry && <VersionReadFailure retry={history.retry} />}
+          {video && !compare && urlA && <Transport key={urlA} player={player} />}
+          {unselected && <span data-testid="shot-viewer-unselected">{t("shots_video_unselected", { version: a.version })}</span>}
+          {(compare || unselected) && <div className="glass-media flex flex-wrap items-center gap-2 rounded-2xl p-1">
+            {compare && !video && <SegmentedControl className="shot-seg" label={t("shots_viewer_compare")} value={wipe ? "wipe" : "side"}
+              options={[{ value: "side", label: t("shots_viewer_compare_side") }, { value: "wipe", label: t("shots_viewer_compare_slide") }]}
+              onChange={(mode) => { setWipe(mode === "wipe"); setZoom(FIT); }} />}
+            <VersionPick label="A" value={a.version} versions={list} onChange={(v) => pick("a", v)} />
+            {compare && b && <VersionPick label="B" value={b.version} versions={list} onChange={(v) => pick("b", v)} />}
+            {(compare ? [a, b] : [a]).map((info, i) => info && !info.is_current &&
+              <Button key={i} size="sm" disabled={blocked || info.restorable === false} onClick={() => void restore(info)}>
+                {compare && (i ? "B · " : "A · ")}{t("shots_restore")}
+              </Button>)}
+          </div>}
+          {!compare && !video && <span className="text-white/60">{t("shots_viewer_hint")}</span>}
+          <div ref={strip} className="glass-media flex max-w-full min-w-40 flex-1 gap-1 overflow-x-auto rounded-2xl p-2 sm:max-w-80">
+            {read.shots.map((row, i) => <button type="button" key={row.id} aria-label={row.id} aria-current={id === row.id}
+              className={cn("relative h-12 shrink-0 overflow-hidden rounded bg-white/10 aria-current:ring-2 aria-current:ring-primary", portrait ? "min-w-10 aspect-[9/16]" : "aspect-video")}
+              onClick={() => jump(i)}>
+              {row.thumbnail && <img alt="" loading="lazy" className="size-full object-cover" src={API.getFileUrl(project, row.thumbnail, fingerprint(row.thumbnail), { width: 160 })} />}
+              <span className="absolute bottom-0 left-0 max-w-full truncate rounded-tr bg-black/65 px-1 font-mono text-[9px] tracking-tight">{row.id}</span>
+            </button>)}
           </div>
-          </div>
-        </DialogHeader>
-        <DialogBody data-viewer-shot={shot?.id} className="flex flex-col overflow-hidden">
-          <div className="flex min-h-0 flex-1 flex-col gap-2">
-          {retry && <VersionReadFailure retry={retry} />}
-          {(unselected || reference) && shot && ordered[0] && (
-            <div data-testid={unselected ? "shot-viewer-unselected" : undefined} className="flex flex-wrap items-center gap-2 text-xs">
-              {unselected && <span>{t("shots_video_unselected", { version: ordered[0].version })}</span>}
-              <VersionTimeMachine projectName={location.project} key={shot.id} resourceType={resource} resourceId={shot.id}
-                readOnly={!matchesShot(shot, view) || read.revision === null}
-                busy={active.has(shot.id)} checkBusy={() => isResourceBusy(task, location.project, shot.id)}
-                onRestore={() => refreshAfterWrite(location.project, t, { scope: { episodes: location.episode === null ? [] : [location.episode] } })} />
-            </div>
-          )}
-          {compare !== "off" && canCompare && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <VersionPick label="A" value={a} versions={ordered} onChange={(v) => setPick("a", v)} />
-              <VersionPick label="B" value={b} versions={ordered} onChange={(v) => setPick("b", v)} />
-            </div>
-          )}
-          <div className="relative flex min-h-0 flex-1 gap-2">
-            {!urlA ? (
-              !retry && <p className="m-auto text-sm text-muted-foreground">
-                {shot && (!versions.list || waitingForVideo) ? t("common:loading")
-                  : t(media === "video" ? "shots_no_video" : "shots_no_image")}
-              </p>
-            ) : media === "video" ? (
-              compare === "side" && urlB ? (
-                <>
-                  <Pane tag="A"><ShotClip src={urlA} /></Pane>
-                  <Pane tag="B"><ShotClip src={urlB} /></Pane>
-                </>
-              ) : (
-                <Pane><ShotClip src={urlA} previewRef={previewRef} /></Pane>
-              )
-            ) : compare === "side" && urlB ? (
-              <>
-                <Pane tag="A"><Zoomable src={urlA} view={zoom} onView={setZoom} /></Pane>
-                <Pane tag="B"><Zoomable src={urlB} view={zoom} onView={setZoom} /></Pane>
-              </>
-            ) : compare === "slide" && urlB ? (
-              <Slider a={urlA} b={urlB} view={zoom} onView={setZoom} />
-            ) : (
-              <Pane><Zoomable src={urlA} view={zoom} onView={setZoom} /></Pane>
-            )}
-            <Button size="icon" variant="secondary" className="glass-media absolute top-1/2 left-2 -translate-y-1/2"
-              aria-label={t("studio_glass_dock_prev")} disabled={index <= 0} onClick={() => flip(-1)}><ChevronLeft aria-hidden /></Button>
-            <Button size="icon" variant="secondary" className="glass-media absolute top-1/2 right-2 -translate-y-1/2"
-              aria-label={t("studio_glass_dock_next")} disabled={index < 0 || index >= read.shots.length - 1} onClick={() => flip(1)}><ChevronRight aria-hidden /></Button>
-          </div>
-          <p className="shrink-0 text-xs text-muted-foreground">{t(media === "video" ? "shots_viewer_video_hint" : "shots_viewer_hint")}</p>
-          </div>
-        </DialogBody>
+        </footer>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** 原始尺寸：按当前适配后的显示宽度换算到图片自身像素。 */
 function actualScale() {
-  const image = document.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
+  const image = document.querySelector<HTMLImageElement>(".shot-versions:not([inert]) [data-shot-viewer-image]");
   if (!image || !image.naturalWidth || !image.clientWidth || !image.clientHeight) return 1;
   // 适应窗口时图片按 object-contain 铺满容器，实际显示宽度取两边较紧的一边。
   const shown = Math.min(image.clientWidth, (image.clientHeight * image.naturalWidth) / image.naturalHeight);
   return clamp(image.naturalWidth / shown);
-}
-
-export function useVersions(project: string, resource: "storyboards" | "videos" | "reference_videos", id: string | null) {
-  const [state, setState] = useState<{ key: string; list: VersionInfo[] | null } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const key = `${project}:${resource}:${id}`;
-  const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
-  useEffect(() => {
-    if (!id) return;
-    const controller = new AbortController();
-    API.getVersions(project, resource, id, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) setState({ key, list: [...res.versions].sort((x, y) => y.version - x.version) });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setState({ key, list: null });
-      });
-    return () => controller.abort();
-  }, [id, key, project, resource, revision, attempt]);
-  const current = state?.key === key ? state : null;
-  const retry = current?.list === null ? () => {
-    setState(null);
-    setAttempt((n) => n + 1);
-  } : undefined;
-  return { list: current?.list, retry };
-}
-
-export function VersionReadFailure({ retry }: { retry: () => void }) {
-  const { t } = useTranslation("dashboard");
-  return (
-    <div role="alert" className="flex items-center gap-2 text-sm">
-      {t("history_versions")} · {t("common:load_failed")}
-      <Button size="sm" variant="secondary" onClick={retry}>{t("common:retry")}</Button>
-    </div>
-  );
 }
 
 function VersionPick({ label, value, versions, onChange }: {
@@ -254,37 +216,6 @@ function VersionPick({ label, value, versions, onChange }: {
   );
 }
 
-/** 预览和查看器只在展示同一当前片段时交接进度，历史版本独立播放。 */
-export function ShotClip({ src, videoRef, covered = false, previewRef }: {
-  src: string;
-  videoRef?: React.RefObject<HTMLVideoElement | null>;
-  covered?: boolean;
-  previewRef?: React.RefObject<HTMLVideoElement | null>;
-}) {
-  const local = useRef<HTMLVideoElement>(null);
-  const ref = videoRef ?? local;
-  useLayoutEffect(() => {
-    const video = ref.current;
-    if (!video || covered) return;
-    const preview = previewRef?.current;
-    const pause = () => video.pause();
-    document.addEventListener("visibilitychange", pause);
-    return () => {
-      document.removeEventListener("visibilitychange", pause);
-      pause();
-      if (preview && preview.src === video.src && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-        preview.currentTime = video.currentTime;
-      }
-    };
-  }, [ref, src, covered, previewRef]);
-  const sync = (video: HTMLVideoElement) => {
-    const preview = previewRef?.current;
-    if (preview && preview.src === video.src) video.currentTime = preview.currentTime;
-  };
-  // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段与历史版本的原始媒体；对白字幕在成片读取器里叠加
-  return <video ref={ref} key={src} src={src} onLoadedMetadata={(event) => sync(event.currentTarget)} controls playsInline className="size-full object-contain" />;
-}
-
 /** 缩放与平移只经 CSS 变量传给样式类，对比时两张图共用同一组值。 */
 const PANNED = "translate-x-(--pan-x) translate-y-(--pan-y) scale-(--pan-scale)";
 
@@ -292,9 +223,48 @@ function Pane({ tag, children }: { tag?: string; children: ReactNode }) {
   return (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
       {children}
-      {tag && <span className="glass-media absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">{tag}</span>}
+      {tag && <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{tag}</span>}
     </div>
   );
+}
+
+function seekTo(element: HTMLVideoElement, next: number) {
+  element.pause();
+  element.currentTime = next;
+}
+
+function Transport({ player }: { player: React.RefObject<HTMLVideoElement | null> }) {
+  const { t } = useTranslation("dashboard");
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  useLayoutEffect(() => {
+    const element = player.current;
+    if (!element) return;
+    const sync = () => {
+      setTime(element.currentTime);
+      setDuration(Number.isFinite(element.duration) ? element.duration : 0);
+      setPlaying(!element.paused);
+    };
+    const events = ["loadedmetadata", "durationchange", "play", "pause", "timeupdate", "seeked"];
+    events.forEach((event) => element.addEventListener(event, sync));
+    sync();
+    return () => events.forEach((event) => element.removeEventListener(event, sync));
+  }, [player]);
+  const seek = (next: number) => {
+    const element = player.current;
+    if (!element) return;
+    seekTo(element, Math.max(0, Math.min(duration, next)));
+    setTime(element.currentTime);
+  };
+  return <div className="glass-media flex items-center gap-1 rounded-full px-2">
+    <Button size="icon-sm" variant="ghost" aria-label={t("shots_back_frame")} onClick={() => seek(time - 1 / 24)}><StepBack /></Button>
+    <Button size="icon-sm" variant="ghost" aria-label={t(playing ? "shots_pause" : "shots_play")}
+      onClick={() => playing ? player.current?.pause() : void player.current?.play().catch(() => {})}>{playing ? <Pause /> : <Play />}</Button>
+    <Button size="icon-sm" variant="ghost" aria-label={t("shots_next_frame")} onClick={() => seek(time + 1 / 24)}><StepForward /></Button>
+    <input type="range" aria-label={t("shots_scrub")} value={time} step="any" min={0} max={duration} onChange={(event) => seek(Number(event.target.value))} />
+    <span className="font-mono">{time.toFixed(1)} / {duration.toFixed(1)}s</span>
+  </div>;
 }
 
 function usePan(view: View, onView: (view: View) => void) {
@@ -302,36 +272,48 @@ function usePan(view: View, onView: (view: View) => void) {
   const end = (event: ReactPointerEvent) => {
     if (drag.current?.pointerId === event.pointerId) drag.current = null;
   };
+  const zoom = (event: React.MouseEvent<HTMLElement>, scale: number) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    onView(bounded(zoomAtPoint(view, scale, event.clientX - rect.left - rect.width / 2,
+      event.clientY - rect.top - rect.height / 2), event.currentTarget));
+  };
   return {
-    onWheel: (event: WheelEvent) => onView({ ...view, scale: clamp(view.scale * Math.exp(-event.deltaY * 0.0015)) }),
+    onWheel: (event: React.WheelEvent<HTMLElement>) => zoom(event, view.scale * Math.exp(-event.deltaY * 0.0016)),
+    onDoubleClick: (event: React.MouseEvent<HTMLElement>) => view.scale > 1 ? onView(FIT) : zoom(event, 2.5),
     onPointerDown: (event: ReactPointerEvent) => {
-      if (event.button !== 0 || drag.current) return;
+      if (event.button !== 0 || drag.current || view.scale <= 1) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, from: view };
     },
-    onPointerMove: (event: ReactPointerEvent) => {
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
       const start = drag.current;
-      if (start?.pointerId === event.pointerId) onView({ ...start.from, x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y });
+      if (start?.pointerId === event.pointerId) onView(bounded({
+        ...start.from, x: start.from.x + event.clientX - start.x, y: start.from.y + event.clientY - start.y,
+      }, event.currentTarget));
     },
-    onPointerUp: end,
-    onPointerCancel: end,
-    onLostPointerCapture: end,
+    onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end,
   };
 }
-
 function Zoomable({ src, view, onView }: { src: string; view: View; onView: (view: View) => void }) {
   const pan = usePan(view, onView);
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
-    <div {...pan} style={vars} className="flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
+    <div data-pan {...pan} style={vars} className="flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
       <img data-shot-viewer-image src={src} alt="" draggable={false} className={cn(PANNED, "size-full object-contain select-none")} />
     </div>
   );
 }
 
-function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onView: (view: View) => void }) {
+function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
+  const position = (pane: HTMLElement, value: number) => {
+    // 在指针事件的同一帧同步裁切与分隔线，React 只更新读屏用的整数百分比。
+    const next = Math.max(0, Math.min(100, value));
+    pane.style.setProperty("--split", `${next}%`);
+    setSplit(Math.round(next));
+  };
+  const [dragging, setDragging] = useState(false);
   const pan = usePan(view, onView);
   const layer = "absolute inset-0 flex items-center justify-center";
   const image = cn(PANNED, "size-full object-contain select-none");
@@ -340,22 +322,46 @@ function Slider({ a, b, view, onView }: { a: string; b: string; view: View; onVi
     "--pan-x": `${view.x}px`,
     "--pan-y": `${view.y}px`,
     "--pan-scale": `${view.scale}`,
-    "--split": `${split}%`,
-    "--split-rest": `${100 - split}%`,
   } as CSSProperties;
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
-      <div {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing">
+      <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
         <div className={layer}><img src={b} alt="" draggable={false} className={image} /></div>
-        <div className={cn(layer, "[clip-path:inset(0_var(--split-rest)_0_0)]")}>
+        <div className={cn(layer, "[clip-path:inset(0_calc(100%-var(--split))_0_0)]")}>
           <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
         </div>
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 left-(--split) w-0.5 bg-primary" />
-        <span className="glass-media absolute top-2 left-2 rounded px-1.5 text-xs font-semibold">A</span>
-        <span className="glass-media absolute top-2 right-2 rounded px-1.5 text-xs font-semibold">B</span>
+        <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
+        <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
+        <div className="pointer-events-none absolute inset-0 translate-x-(--split)">
+          <div role="slider" data-dragging={dragging || undefined} aria-label={t("shots_viewer_split")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={split}
+            tabIndex={0} className="shot-wipe pointer-events-auto absolute inset-y-0 flex w-7 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center before:absolute before:inset-y-0 before:w-0.5 before:bg-white"
+            onDoubleClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.button !== 0 || !e.isPrimary) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDragging(true);
+            }}
+            onLostPointerCapture={() => setDragging(false)}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              const pane = e.currentTarget.closest<HTMLElement>("[data-pan]")!;
+              const rect = pane.getBoundingClientRect();
+              position(pane, 100 * (e.clientX - rect.left) / rect.width);
+            }}
+            onKeyDown={(e) => {
+              const delta = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1
+                : e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : 0;
+              const next = e.key === "Home" ? 0 : e.key === "End" ? 100 : delta ? split + delta : null;
+              if (next === null) return;
+              e.preventDefault();
+              e.stopPropagation();
+              position(e.currentTarget.closest<HTMLElement>("[data-pan]")!, next);
+            }}>
+            <GripVertical className="glass-media size-7 rounded-full p-1" />
+          </div>
+        </div>
       </div>
-      <input type="range" min={0} max={100} value={split} aria-label={t("shots_viewer_split")}
-        onChange={(event) => setSplit(Number(event.target.value))} className="m-2 shrink-0" />
     </div>
   );
 }
