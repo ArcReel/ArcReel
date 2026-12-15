@@ -43,10 +43,10 @@ import {
 import { ShotGridSplit } from "./ShotGridSplit";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
-function useCurrentShot() {
+function useCurrentShot(inlineId?: string) {
   const { location } = useStudio();
   const read = useShotRead();
-  const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const id = inlineId ?? (location.selection?.kind === "shot" ? location.selection.shot_id : null);
   const shot = id ? (read.shots.find((item) => item.id === id) ?? null) : null;
   return { read, id, shot };
 }
@@ -113,10 +113,10 @@ function modelFullLabel(fullValue: string, options: SystemConfigOptions): string
   return `${options.provider_names?.[provider] || provider} · ${options.model_names?.[fullValue] || fullValue.slice(idx + 1)}`;
 }
 
-export function ShotInspector() {
+export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const { read, id, shot } = useCurrentShot();
+  const { read, id, shot } = useCurrentShot(inlineId);
   const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
@@ -158,7 +158,7 @@ export function ShotInspector() {
   if (!shot) return <p role="status" className="p-3 text-sm text-muted-foreground">{t("shots_missing", { id })}</p>;
 
   const visible = read.shots.filter((item) => matchesShot(item, view));
-  const outside = isFiltered(view) && !matchesShot(shot, view);
+  const outside = !inlineId && isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
   const pending = isShotDraftPending(draft);
   const unresolved = noVideoModel || caps.videoModelUnresolved;
@@ -197,7 +197,7 @@ export function ShotInspector() {
             </div>
           </div>
         )}
-        {!reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
+        {!inlineId && !reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
@@ -219,7 +219,7 @@ export function ShotInspector() {
             )}
           </div>
         )}
-        {view.selecting && (
+        {!inlineId && view.selecting && (
           <p className="mb-3 w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {t("shots_only_this")}
           </p>
@@ -559,7 +559,10 @@ function MediaActionDock({
     <div className="space-y-2 border-t border-border/45 pt-2.5">
       {missing && !value[field] ? (
         video ? (
-          <ModelSetupStrip media="video" onConfigure={openModels} />
+          <>
+            {location.stage === "edit" && <Button disabled className="w-full">{t(shot.video ? "shots_video_redo" : "shots_video_new")}</Button>}
+            <ModelSetupStrip media="video" onConfigure={openModels} />
+          </>
         ) : (
           <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
         )
@@ -654,6 +657,7 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   if (needsModel || (noImageModel && skipped && !running)) {
     return (
       <div className="w-full space-y-1">
+        {location.stage === "edit" && <Button disabled className="w-full">{label}</Button>}
         <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />
         {!needsModel && skipped && <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>}
       </div>

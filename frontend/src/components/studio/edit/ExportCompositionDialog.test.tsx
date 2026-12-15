@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@/api/errors";
 import { API } from "@/api";
 import { StudioExport } from "@/components/studio/StudioExport";
 import { StudioContext, type StudioContextValue } from "@/components/studio/studio-context";
@@ -12,7 +13,7 @@ import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EditTimelineIssueRef, EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
-import { RenderDialog } from "./RenderDialog";
+import { ExportCompositionDialog } from "./ExportCompositionDialog";
 
 function finalCut(overrides: Partial<FinalCutStatus> = {}): FinalCutStatus {
   return {
@@ -43,7 +44,7 @@ function draft(overrides: Partial<JianyingDraftStatus> = {}): JianyingDraftStatu
 }
 
 function task(status: TaskItem["status"], overrides: Partial<TaskItem> = {}): TaskItem {
-  return { task_id: "task-1", task_type: "render_final_cut", status, error_message: null, ...overrides } as TaskItem;
+  return { task_id: "task-1", task_type: "render_final_cut", status, error_message: null, payload: { revision: 1 }, ...overrides } as TaskItem;
 }
 
 const NARRATION_MISSING: EditTimelineIssueRef = {
@@ -70,23 +71,24 @@ function renderDialog({
   onClose = vi.fn(),
 }: { issues?: EditTimelineIssueRef[]; narrationAvailable?: boolean; onClose?: () => void } = {}) {
   return render(
-    <RenderDialog
+    <ExportCompositionDialog
       open
       onClose={onClose}
       projectName="demo"
       timelineId="tl-1"
-      timelineName="初剪"
+      timelineName="初剪" revision={1} counts={{ video: 1, image: 0, placeholder: 0 }}
       issues={issues}
       narrationAvailable={narrationAvailable}
     />,
   );
 }
 
-describe("RenderDialog", () => {
+describe("ExportCompositionDialog", () => {
   beforeEach(() => {
     localStorage.clear();
     useAppStore.setState({ toast: null });
     seedEpisodeScript();
+    vi.spyOn(API, "getEditTimeline").mockResolvedValue({ latest_revision: 1 } as EditTimelineReadout);
     vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 });
   });
 
@@ -98,7 +100,7 @@ describe("RenderDialog", () => {
     vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
     const submit = vi.spyOn(API, "renderFinalCut");
     vi.spyOn(API, "getTask").mockResolvedValue(task("running", { task_id: "task-9" }));
-    const payload = { timeline_id: "tl-1", narration: "without_narration", subtitles: "burned_subtitles" };
+    const payload = { revision: 1, timeline_id: "tl-1", narration: "without_narration", subtitles: "burned_subtitles" };
     vi.mocked(API.listTasks).mockImplementation(async ({ resourceId } = {}) => {
       const items =
         resourceId !== "tl-1.without_narration.burned_subtitles"
@@ -171,7 +173,7 @@ describe("RenderDialog", () => {
     expect(await screen.findByText("已是最新")).toBeInTheDocument();
     expect(status).toHaveBeenLastCalledWith("demo", "tl-1", expect.objectContaining({ subtitles: "no_subtitles" }));
     await userEvent.click(screen.getByRole("button", { name: "重新渲染" }));
-    expect(submit).toHaveBeenCalledWith("demo", "tl-1", { narration: "without_narration", subtitles: "no_subtitles" });
+    expect(submit).toHaveBeenCalledWith("demo", "tl-1", { revision: 1, narration: "without_narration", subtitles: "no_subtitles" });
   });
 
   it("TTS 配音项目默认带旁白，缺旁白配音只阻断带旁白版本", async () => {
@@ -244,6 +246,47 @@ describe("Studio 导出", () => {
     useStudioStore.setState({ viewState: {} });
     useProjectsStore.setState({ currentProjectName: null, currentProjectData: null, projectSnapshotRevisions: {} });
     useAppStore.setState({ entityRevisions: {} });
+  });
+
+  it("重复片段只询价一次，显示实际排程和逐镜报价，打开不提交", async () => {
+    const clips = ["c1", "c2"].map((id) => ({ id, status: "video_missing", unit_id: "E1S01", start: 0 }));
+    vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, clips } as EditTimelineReadout);
+    vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue({
+      revision: 1, schedule: { clips: clips.map(({ id }) => ({ clip_id: id, is_image: true, video_path: "board.jpg" })) },
+    } as EditTimelinePreviewMedia);
+    const estimate = vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+      targets: [{ unit_id: "E1S01", estimated_cost: { USD: 1.25 } }], skipped: [], unpriced_count: 0, estimated_cost: { USD: 1.25 },
+    });
+    const submit = vi.spyOn(API, "submitGeneration");
+    const render = vi.spyOn(API, "renderFinalCut");
+    await open();
+    expect(await screen.findByTestId("edit-composition")).toHaveTextContent(/分镜图\s*2/);
+    expect(await screen.findByText(/缺视频 1 镜/)).toBeVisible();
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.getByText(/1\.25/, { selector: "li span" })).toBeVisible();
+    expect(estimate).toHaveBeenCalledWith("demo", expect.objectContaining({ unit_ids: ["E1S01"] }), expect.anything());
+    expect(submit).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("409 保留整批操作，读到最新修订后才允许重做，放弃前禁止导出", async () => {
+    const session = await open();
+    const edit = vi.spyOn(API, "editTimeline").mockRejectedValue(new ApiRequestError("conflict", {
+      code: "revision_conflict", latest_revision: 2,
+    }, 409));
+    const operations = [{ op: "set_hold" as const, clip: "c1", hold: 1 }, { op: "set_volume" as const, clip: "c1", volume: 0.5 }];
+    await act(async () => { await session.current.commit("test", operations); });
+    expect(session.current.draft).toMatchObject({ base: 1, latest: 2, operations, reason: "conflict" });
+    expect(session.current.canRedo).toBe(false);
+    vi.mocked(API.listEditTimelines).mockResolvedValue({ timelines: [{ ...info, revision: 2 } as EditTimelineSummary] });
+    vi.mocked(API.getEditTimeline).mockResolvedValue({ ...readout, revision: 2, latest_revision: 2 });
+    vi.mocked(API.getEditTimelinePreviewMedia).mockResolvedValue({ revision: 2 } as EditTimelinePreviewMedia);
+    act(() => session.current.reload());
+    await waitFor(() => expect(session.current.canRedo).toBe(true));
+    expect(session.current.exportRevision).toBeNull();
+    expect(edit).toHaveBeenCalledTimes(1);
+    act(() => session.current.discardDraft());
+    expect(session.current.exportRevision).toBe(2);
   });
 
   it("弹窗读取失败后随项目刷新恢复，修订不符时停止提交", async () => {

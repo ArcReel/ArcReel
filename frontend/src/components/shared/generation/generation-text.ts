@@ -27,7 +27,7 @@ export function estimateTotalText(state: EstimateState | null): string {
 }
 
 /** 时长待确认时，单镜报价还未计入本次合计。 */
-export function quotedCostText(item: GenerationEstimate["skipped"][number]) {
+export function quotedCostText(item: GenerationEstimate["targets"][number]) {
   if (item.billing_mode === "subscription") return i18n.t("workflow:tier_subscription");
   return item.estimated_cost
     ? i18n.t("workflow:tier_cost", { cost: formatCost(item.estimated_cost) })

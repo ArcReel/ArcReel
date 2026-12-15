@@ -126,9 +126,9 @@ export function ShotsStage() {
 }
 
 /** 未保存的单镜草稿：换镜、切阶段或离开前统一询问保存或放弃；只改会话的地址变化不拦。 */
-function useShotDraftGuard(read: EpisodeScriptRead) {
+export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
   const { location } = useStudio();
-  const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const id = inlineId ?? (location.selection?.kind === "shot" ? location.selection.shot_id : null);
   const { file, kind } = read;
   const episode = location.episode;
   const project = location.project;
@@ -146,12 +146,13 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
       const here = new URL(buildStudioPath(location), window.location.origin);
       const next = new URL(to, here);
       if (next.origin !== here.origin || next.pathname !== here.pathname) return false;
+      if (inlineId) return next.searchParams.get("tl") === here.searchParams.get("tl") && next.searchParams.get("clip") === here.searchParams.get("clip");
       return next.searchParams.get("shot") === here.searchParams.get("shot");
     },
-    [location],
+    [location, inlineId],
   );
   // 回执只确认写入。刷新失败时保留挂起的导航，手动重读或后台读到新修订后再检查有无后续输入。
-  useLeaveGuard({ dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
+  useLeaveGuard({ scope: inlineId ? "edit-prompt" : undefined, dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
   // 写入后刷新失败的草稿：别处刷新读到写入后的修订时撤掉。
   const revision = read.revision;
   useEffect(() => {

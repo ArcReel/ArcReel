@@ -476,6 +476,13 @@ export const projectsApi = {
     });
   },
 
+  async restoreEditTimeline(project: string, id: string, base_revision: number, revision: number): Promise<EditTimelineResult> {
+    return apiTransport.request(`${editTimelinePath(project, id)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ base_revision, revision }),
+    });
+  },
+
   async renameEditTimeline(
     projectName: string,
     timelineId: string,

@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,10 @@ import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperati
 import { canSplit, roundMs, splitOperations } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList } from "./EditIssues";
+import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
+import { useEpisodeScript } from "../shots/episode-shots";
+import { GenerateButton } from "../shots/ShotInspector";
+import { useThumbnails } from "./TrackClipVideo";
 import { formatSeconds } from "./timeline-format";
 
 /**
@@ -16,6 +20,40 @@ import { formatSeconds } from "./timeline-format";
  * 输入框不随修订重建：没在输入时显示最新已保存值，输入中的内容不被其他窗口的保存刷掉。
  */
 export function EditInspector() {
+  const session = useEditSession();
+  const { selection } = session;
+  const clip = selection?.kind === "clip" ? session.view?.readout.clips.find((c) => c.id === selection.id) : undefined;
+  return <>
+    <div className="relative min-h-0 flex-1 overflow-y-auto p-3"><InspectorContent /></div>
+    {clip && clip.status !== "ready" && <GenerationFooter key={clip.id} clip={clip} />}
+  </>;
+}
+
+function GenerationFooter({ clip }: { clip: EditClip }) {
+  const { t } = useTranslation("dashboard");
+  const session = useEditSession();
+  const read = useEpisodeScript();
+  const shot = read.shots.find((item) => item.id === clip.unit_id);
+  const draft = useShotDrafts((s) => s.drafts[shotDraftKey({ project: session.project, episode: session.episode, id: clip.unit_id })]);
+  const dirty = isDirty(draft) || isShotDraftPending(draft);
+  const needsImage = shot && !shot.reference && !shot.image;
+  const reason = t(`edit_view_issue_${clip.status}`, { clip: clip.id, unit: clip.unit_id, missing: clip.missing });
+  const blocked = session.exportRevision === null || read.revision === null || clip.status === "unit_deleted";
+  return <footer className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t p-3 text-xs">
+    <p className="text-warn">{reason}</p>
+    {needsImage && <p>{t("shots_video_needs_image")}</p>}
+    {dirty && <p>{t("shots_unsaved")}</p>}
+    {session.exportRevision === null && <p>{t("edit_draft_leave_title")}</p>}
+    {shot && !blocked ?
+      <GenerateButton resource={needsImage ? "storyboard" : shot.reference ? "reference_video" : "video"}
+        shot={shot} disabled={!!session.prompt} dirty={dirty} /> :
+      <Button className="w-full" disabled>{t("shots_video_new")}</Button>}
+    <Button size="sm" variant="outline" className="w-full" disabled={!shot || blocked}
+      onClick={() => session.setPrompt(clip.unit_id)}>{t("edit_prompt")}</Button>
+  </footer>;
+}
+
+function InspectorContent() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { view, selection } = session;
@@ -112,7 +150,7 @@ function SecondsInput(props: NumericField & { min?: number; max?: number }) {
       onChange={(event) => input.change(event.target.value)}
       onBlur={input.onBlur}
       onKeyDown={input.onKeyDown}
-      className="h-7 w-24 text-xs tabular-nums"
+      className="h-7 w-20 min-w-0 text-xs tabular-nums"
     />
   );
 }
@@ -146,6 +184,8 @@ function PercentSlider(props: NumericField) {
 }
 
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
+  const thumb = useThumbnails().get(clip.unit_id);
+  const preview = session.preview[clip.id] ?? { speed: 1, zoom: 1 };
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session);
   const readout = session.numericInput?.readout ?? session.view!.readout;
@@ -153,6 +193,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   const trim = clip.trim;
   const deleted = clip.status === "unit_deleted";
   const limit = clip.source_duration ?? undefined;
+  const range = limit ?? trim?.source_out ?? 0;
   const index = readout.clips.findIndex((item) => item.id === clip.id);
   const last = index === readout.clips.length - 1;
   const transition = clip.transition_to_next;
@@ -165,13 +206,22 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   });
   return (
     <div className="flex flex-col gap-3" data-testid="edit-clip-inspector">
-      <div>
+      <div className="flex items-center gap-2">
+        {thumb ? <img className="aspect-video w-20 rounded-md object-cover" src={thumb} alt="" /> :
+          <span className="edit-strip grid aspect-video w-20 shrink-0 place-items-center rounded-md font-mono text-xs text-white">{clip.id}</span>}
+        <div className="min-w-0 wrap-anywhere">
         <p className="text-sm font-medium">{clip.id} · {clip.unit_id}</p>
         <p className="text-xs text-muted-foreground">
           {t(`edit_clip_status_${clip.status}`)} · {formatSeconds(clip.start)}–{formatSeconds(clip.start + clip.duration)}s
           {clip.missing ? ` · ${t("edit_clip_missing", { seconds: formatSeconds(clip.missing) })}` : ""}
         </p>
       </div>
+      </div>
+      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
+      {trim && range > 0 ? <div className="relative h-2.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden>
+        <div className="absolute inset-y-0 left-(--start) w-(--length) rounded-full border-x-2 border-foreground bg-primary/60"
+          style={{ "--start": `${trim.source_in / range * 100}%`, "--length": `${(trim.source_out - trim.source_in) / range * 100}%` } as CSSProperties} />
+      </div> : null}
       {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
       {deleted ? null : (
         <>
@@ -212,6 +262,8 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           })}
         />
       </Field>
+      </section>
+      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
       <Field label={t("edit_field_volume")}>
         <PercentSlider
           field="volume"
@@ -241,7 +293,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
             }}
             items={choices.map((value) => ({ value, label: value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value }) }))}
           >
-            <SelectTrigger size="sm" aria-label={t("edit_view_field_transition")} className="w-auto max-w-full min-w-28">
+            <SelectTrigger size="sm" aria-label={t("edit_view_field_transition")} className="w-auto min-w-0 flex-1">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -269,6 +321,20 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
         </Field>
       )}
       {legacy ? <p className="text-xs text-muted-foreground">{t("edit_transition_legacy")}</p> : null}
+      </section>
+      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
+        <h3 className="text-xs font-medium text-muted-foreground">{t("edit_preview_only")}</h3>
+        {(["speed", "zoom"] as const).map((name) => <Field key={name} label={t(`edit_${name}`)}>
+          <input type="range" className="min-w-0 flex-1 accent-primary" aria-label={t(`edit_${name}`)}
+            min={name === "zoom" ? 1 : 0.5} max={2} step={name === "zoom" ? 0.05 : 0.25}
+            value={preview[name]} onChange={(event) => session.setPreview(clip.id, { ...preview, [name]: event.target.valueAsNumber })} />
+          <span className="w-10 text-right text-xs tabular-nums">{preview[name]}×</span>
+        </Field>)}
+      </section>
+      {clip.subtitles?.map((line) => <button key={line.index} className="focus-ring truncate rounded-lg bg-muted p-2 text-left text-xs"
+        onClick={() => session.select({ kind: "subtitle", clipId: clip.id, index: line.index, source: line.source })}>
+        {t("edit_subtitle_text")} · {line.text}
+      </button>)}
       {carrier && carrier.id !== clip.id ? (
         <Button
           size="sm"

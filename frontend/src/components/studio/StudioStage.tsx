@@ -72,7 +72,7 @@ const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
     stage: () => <EditStage />,
-    inspector: () => <EpisodeOnly><InspectorScroll><EditInspector /></InspectorScroll></EpisodeOnly>,
+    inspector: () => <EpisodeOnly><EditInspector /></EpisodeOnly>,
     bin: () => <EpisodeOnly><EditBin /></EpisodeOnly>,
   },
 };

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PreviewSettings } from "./edit-session";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
 
@@ -144,6 +145,7 @@ function alignAudio(
   at: number,
   running: boolean,
   explicitSeek: boolean,
+  rate: number,
 ) {
   // 旁白的 audio_path 是版本快照，BGM 上传后不再改写。项目文件 URL 已包含素材版本。
   const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
@@ -170,7 +172,7 @@ function alignAudio(
     const { element } = slot;
     const directive = syncAudio(placement, at, running, element, explicitSeek);
     element.volume = directive.volume;
-    element.playbackRate = directive.playbackRate;
+    element.playbackRate = directive.playbackRate * rate;
     if (directive.seekTo !== null) element.currentTime = directive.seekTo;
     if (directive.play) start(slot);
     else silence(slot);
@@ -182,6 +184,7 @@ export function usePreviewPlayer(
   urlFor: (clip: ScheduleClip) => string | null,
   audio: readonly AudioPlacement[],
   audioUrl: (placement: AudioPlacement) => string | null,
+  settings?: Record<string, PreviewSettings>,
 ): PreviewPlayer {
   const clips = useMemo(() => previewClips(media, urlFor), [media, urlFor]);
   const duration = media ? media.schedule.duration_us / 1e6 : 0;
@@ -235,6 +238,7 @@ export function usePreviewPlayer(
       const list = clipsRef.current;
       const index = list.findIndex((clip) => at >= clip.start && at < clip.end);
       const current = index >= 0 ? list[index] : null;
+      const rate = current ? settings?.[current.clipId]?.speed ?? 1 : 1;
       const next = list.slice(index + 1).find((clip) => clip.key && !clip.isImage && clip.key !== current?.key) ?? null;
       const protect = new Set([current?.key, next?.key].filter((key): key is string => !!key));
       const active = current ? slotFor(current, protect) : null;
@@ -247,6 +251,7 @@ export function usePreviewPlayer(
       }
       if (current && active) {
         const element = active.element;
+        if (element.playbackRate !== rate) element.playbackRate = rate;
         const inPicture = at < current.pictureEnd;
         const target = inPicture
           ? current.sourceIn + (at - current.start)
@@ -266,10 +271,10 @@ export function usePreviewPlayer(
           upcoming.element.currentTime = next.sourceIn;
         }
       }
-      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
+      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek, rate);
       return waiting;
     },
-    [audioUrl, slotFor],
+    [audioUrl, slotFor, settings],
   );
 
   const stopLoop = useCallback(() => {
@@ -287,7 +292,8 @@ export function usePreviewPlayer(
       const state = clock.current;
       if (!state.playing) return;
       const now = performance.now();
-      const elapsed = (now - state.last) / 1000;
+      const clip = clipsRef.current.find((item) => state.t >= item.start && state.t < item.end);
+      const elapsed = (now - state.last) / 1000 * (clip ? settings?.[clip.clipId]?.speed ?? 1 : 1);
       state.last = now;
       const waiting = align(state.t, true);
       setBuffering(waiting);
@@ -300,7 +306,7 @@ export function usePreviewPlayer(
       }
       state.frame = requestAnimationFrame(loop);
     };
-  }, [align, loop, stopLoop]);
+  }, [align, loop, stopLoop, settings]);
 
   const play = useCallback(() => {
     const state = clock.current;

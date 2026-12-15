@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { cn } from "cn";
 import { useTranslation } from "react-i18next";
-import { Loader2, Music, Plus, Upload } from "lucide-react";
+import { Loader2, Music, Pause, Play, Plus, Upload } from "lucide-react";
 import { useLocation } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAppStore } from "@/stores/app-store";
@@ -26,16 +28,14 @@ export function EditBin() {
   const { layout } = useStudio();
   const { view } = useEditSession();
   const narrow = layout.bin === "narrow";
-  // 音乐库随栏宽换位置，保留同一次上传的进度和结果。没有时间线时不读取音乐库。
-  const music = view ? <BgmLibrary key="music" narrow={narrow} /> : null;
-  return (
-    <div className="flex flex-col gap-3">
-      <h2 className={narrow ? "sr-only" : "truncate text-sm font-semibold"}>{t("studio_bin")}</h2>
-      {narrow ? music : null}
-      <ShotList narrow={narrow} />
-      {narrow ? null : music}
-    </div>
-  );
+  const [tab, setTab] = useState<"media" | "audio">("media");
+  const audio = !narrow && tab === "audio";
+  return <div className="flex flex-col gap-2">
+    {!narrow && <SegmentedControl label={t("studio_bin")} value={tab} onChange={setTab} className="w-full [&_button]:flex-1"
+      options={[{ value: "media", label: t("edit_media") }, { value: "audio", label: t("edit_audio") }]} />}
+    {view && <BgmLibrary narrow={narrow} visible={audio} show={() => setTab("audio")} />}
+    {!audio && <ShotList narrow={narrow} />}
+  </div>;
 }
 
 function useInsertPoint(): string | null {
@@ -59,7 +59,7 @@ function ShotList({ narrow }: { narrow: boolean }) {
   return (
     <section aria-label={t("edit_bin_shots")}>
       {narrow ? null : <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t("edit_bin_shots")}</h3>}
-      <ul className="flex flex-col gap-1">
+      <ul className={narrow ? "grid gap-2" : "grid grid-cols-2 gap-2"}>
         {shots.map((shot) => {
           const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 160 }) : null;
           const label = t("edit_bin_insert", { unit: shot.id });
@@ -72,23 +72,20 @@ function ShotList({ narrow }: { narrow: boolean }) {
                 aria-label={label}
                 data-bin-shot={shot.id}
                 onClick={() => insert(shot.id)}
-                className="focus-ring group flex w-full items-center gap-2 rounded-md p-1 text-left hover:bg-muted disabled:opacity-60"
+                className="focus-ring sg-tile group block w-full overflow-hidden rounded-lg bg-muted/50 text-left disabled:opacity-60"
               >
-                {thumb ? (
-                  <img src={thumb} alt="" className="aspect-video w-12 shrink-0 rounded-sm bg-muted object-cover" />
-                ) : (
-                  <span aria-hidden className="aspect-video w-12 shrink-0 rounded-sm bg-muted" />
-                )}
-                {narrow ? null : (
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1 text-xs font-medium">
-                      {shot.id}
-                      {used.has(shot.id) ? null : <span className="rounded-xs bg-primary/15 px-1 text-xs text-primary">{t("edit_view_unused")}</span>}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">{shot.excerpt}</span>
-                  </span>
-                )}
-                {narrow ? null : <Plus aria-hidden className="size-3.5 shrink-0 opacity-0 group-hover:opacity-100" />}
+                <span className={cn("relative block overflow-hidden rounded-lg bg-muted", narrow ? "aspect-square" : "aspect-video")}>
+                  {thumb ? <img src={thumb} loading="lazy" alt="" className="size-full object-cover" /> :
+                    <span className="edit-strip absolute inset-0 grid place-items-center truncate pb-3 text-xs text-white">{shot.id}</span>}
+                  {!!shot.row.duration_seconds && <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-xs text-white tabular-nums">
+                    {formatSeconds(shot.row.duration_seconds)}s
+                  </span>}
+                  {!narrow && <Plus aria-hidden className="absolute top-1 left-1 size-4 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100" />}
+                </span>
+                {!narrow && <span className="block p-1 text-xs">
+                  <span className="block truncate font-medium">{shot.id} {!used.has(shot.id) && <span className="text-primary">{t("edit_view_unused")}</span>}</span>
+                  <span className="block truncate text-muted-foreground">{shot.excerpt}</span>
+                </span>}
               </button>
             </li>
           );
@@ -98,7 +95,9 @@ function ShotList({ narrow }: { narrow: boolean }) {
   );
 }
 
-function BgmLibrary({ narrow }: { narrow: boolean }) {
+function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boolean; show: () => void }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState<string>();
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { location } = useStudio();
@@ -115,8 +114,15 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
   // 离开拦截放行后，由目标地址的音乐库消费这一次请求。后退、刷新不会再次打开。
   if (returning && open !== narrow) setOpen(narrow);
   useEffect(() => {
-    if (returning) navigate(href, { replace: true });
-  }, [href, returning, navigate]);
+    if (returning) {
+      if (!narrow) show();
+      navigate(href, { replace: true });
+    }
+  }, [href, returning, navigate, narrow, show]);
+  useEffect(() => {
+    const player = audio.current;
+    return () => { if (player && !player.paused) player.pause(); };
+  }, [visible, open, narrow]);
   useEffect(() => {
     if (returning) return;
     const controller = new AbortController();
@@ -188,9 +194,24 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
       </div>
       {message ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{message}</p> : null}
       {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_bin_no_music")}</p> : null}
-      <ul className="flex flex-col gap-1">
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 仅用于试听用户上传的背景音乐，没有字幕轨。 */}
+      <audio ref={audio} onPause={() => setPlaying(undefined)} onEnded={() => setPlaying(undefined)} />
+      <ul className="grid grid-cols-2 gap-2">
         {tracks?.map((track) => (
-          <li key={track.id}>
+          <li key={track.id} className="min-w-0 rounded-lg bg-muted/60 p-1">
+            <Button variant="ghost" size="sm" className="w-full px-1" aria-label={t("edit_audition", { name: track.name })}
+              aria-pressed={playing === track.id} onClick={() => {
+                const player = audio.current;
+                if (!player) return;
+                if (playing === track.id) return player.pause();
+                player.src = API.getFileUrl(session.project, track.path, null);
+                void player.play().then(() => setPlaying(track.id), (error: unknown) => {
+                  if ((error as DOMException).name !== "AbortError") setMessage(errMsg(error));
+                });
+              }}>
+              {playing === track.id ? <Pause /> : <Play />}
+              <span className="rounded bg-card px-1 text-xs tabular-nums">{formatSeconds(track.duration)}s</span>
+            </Button>
             <button
               type="button"
               disabled={disabled}
@@ -200,16 +221,15 @@ function BgmLibrary({ narrow }: { narrow: boolean }) {
               onClick={() => place(track)}
               className="focus-ring flex w-full items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-muted disabled:opacity-60"
             >
-              <Music aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <Plus aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">{track.name}</span>
-              <span className="num shrink-0 text-xs text-muted-foreground">{formatSeconds(track.duration)}s</span>
             </button>
           </li>
         ))}
       </ul>
     </section>
   );
-  if (!narrow) return library;
+  if (!narrow) return visible ? library : null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger

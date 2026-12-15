@@ -155,6 +155,7 @@ test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", as
   // 1180px 时检查器让入抽屉，回收余量后素材库恢复全宽。1280px 时检查器占列，素材库才收窄。
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
+  await bin.getByText("音频", { exact: true }).click();
   await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(bin).toHaveAttribute("data-state", "narrow");

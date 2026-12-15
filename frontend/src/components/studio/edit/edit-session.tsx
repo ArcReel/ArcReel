@@ -68,7 +68,25 @@ export interface EditView {
   media: EditTimelinePreviewMedia;
 }
 
+interface History {
+  key: string;
+  revision: number;
+  undo: number[];
+  redo: number[];
+}
+type Direction = "undo" | "redo";
+export interface PreviewSettings {
+  speed: number;
+  zoom: number;
+}
+
 export interface EditSession {
+  undo: (() => void) | null;
+  redo: (() => void) | null;
+  preview: Record<string, PreviewSettings>;
+  setPreview: (id: string, settings: PreviewSettings) => void;
+  prompt: string | null;
+  setPrompt: (id: string | null) => void;
   project: string;
   episode: number;
   timelines: EditTimelineSummary[] | null;
@@ -284,9 +302,16 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     setManual((n) => n + 1);
   }, [failedRefreshKey, refreshWorkspace, viewKey]);
 
+  const [history, setHistory] = useState<History>();
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const [previewScope, setPreviewScope] = useState<{ key: string; clips: Record<string, PreviewSettings> }>();
+  const preview = useMemo(() => previewScope?.key === viewKey ? previewScope.clips : {}, [viewKey, previewScope]);
+  const setPreview = useCallback((id: string, settings: PreviewSettings) => {
+    setPreviewScope({ key: viewKey, clips: { ...preview, [id]: settings } });
+  }, [preview, viewKey]);
   const confirmLeave = useConfirmLeave();
   const submit = useCallback(
-    async (base: number, summary: string, operations: TimelineOperation[]): Promise<boolean> => {
+    async (base: number, summary: string, operations: TimelineOperation[], restore?: { direction: Direction; revision: number }): Promise<boolean> => {
       if (!timelineId || savingRef.current) return false;
       savingRef.current = true;
       setSaving(true);
@@ -294,8 +319,15 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       try {
         let written;
         try {
-          written = await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
+          written = restore ? await API.restoreEditTimeline(project, timelineId, base, restore.revision)
+            : await API.editTimeline(project, timelineId, { base_revision: base, summary, operations });
         } catch (error) {
+          // 整版恢复不能在他人的新修订上自动重放。普通操作仍走可重做的草稿路径。
+          if (restore) {
+            setNotice(errMsg(error));
+            setManual((n) => n + 1);
+            return false;
+          }
           const latest = revisionConflict(error);
           // 冲突或结果不明时，由整批草稿接管输入。明确拒绝时保留输入以便修正。
           if (latest !== null || !rejected(error)) setInput(null);
@@ -310,6 +342,12 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
           return false;
         }
         // 写入已确认，后续失败只能重试读取，不能把已落盘的操作重新变为草稿。
+        setHistory((previous) => {
+          const stack = previous?.key === viewKey && previous.revision === base ? previous : { undo: [], redo: [] };
+          const undo = restore?.direction === "undo" ? stack.undo.slice(0, -1) : [...stack.undo, base];
+          const redo = !restore ? [] : restore.direction === "undo" ? [...stack.redo, base] : stack.redo.slice(0, -1);
+          return { key: viewKey, revision: written.revision, undo, redo };
+        });
         putDraft(viewKey, undefined);
         setInput(null);
         const refreshed = await refreshWorkspace() && await new Promise<boolean>((resolve) => {
@@ -465,8 +503,17 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       ? current.readout.revision
       : null;
 
-  const value = useMemo<EditSession>(
-    () => ({
+  const value = useMemo<EditSession>(() => {
+    // 仅撤销本会话连续写入的修订，外部写入一到即停用旧栈。
+    const restore = (direction: Direction) => {
+      const revision = history?.[direction].at(-1);
+      if (!revision || exportRevision === null || history?.key !== viewKey || history.revision !== exportRevision) return null;
+      return () => void submit(exportRevision, "", [], { direction, revision });
+    };
+    return {
+      undo: restore("undo"),
+      redo: restore("redo"),
+      preview, setPreview, prompt, setPrompt,
       project,
       episode,
       timelines,
@@ -499,8 +546,9 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       subtitleInput,
       typeSubtitle,
       saveSubtitle,
-    }),
-    [canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
+    };
+  },
+    [history, viewKey, preview, setPreview, prompt, submit, canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }

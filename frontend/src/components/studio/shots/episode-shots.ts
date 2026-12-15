@@ -136,10 +136,10 @@ export function useEpisodeShotStatus(project: string, episode: number | null, en
   };
 }
 
-export function useShotStageRead(): EpisodeScriptRead {
+export function useShotStageRead(inline = false): EpisodeScriptRead {
   const { location } = useStudio();
   const read = useEpisodeScript();
-  const enabled = location.stage === "shots";
+  const enabled = inline || location.stage === "shots";
   const status = useEpisodeShotStatus(location.project, location.episode, enabled && read.status === "ready");
   const progress = useTasksStore((s) => s.progressById);
   const images = useLatestTasksByResource(location.project, "storyboard");

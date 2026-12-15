@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { Minus, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { TimelineToolbar, LaneToggle, ZOOMS, type LaneId, type LaneState } from "./TimelineToolbar";
+import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
+import { TrackClipAudio } from "./TrackClipAudio";
 import type { EditBgmClip, EditClip, TimelineOperation } from "@/types/edit-timeline";
 import { MIN_PICTURE, canSplit, roundMs, sourceLimit, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
@@ -13,10 +14,6 @@ import type { PreviewPlayer } from "./usePreviewPlayer";
  * 受控四轨：视频、旁白、字幕、音乐。拖动只在本地试排（改动宽度与位置的显示），
  * 松手时把整个手势作为一批操作提交一次；Esc 或指针被系统取消时放弃，不落稿。
  */
-const ZOOMS = [12, 24, 48, 96, 192] as const;
-/** 片段块窄于此宽度时不显示转场名，转场仍在检查器中可见。 */
-const BADGE_MIN_WIDTH = 64;
-
 /** 让整条时间线（另留 1 秒）放进轨道内容区可见宽度的最大缩放档；宽度未知时取中档。 */
 function fitZoom(width: number, duration: number): number {
   if (width <= 0) return 2;
@@ -31,6 +28,10 @@ const HANDLE_THRESHOLD = 16;
 function blockWidth(width: number) {
   return width < HANDLE_THRESHOLD ? Math.max(width, 2) : width - 2;
 }
+function pixelsPerSecond(zoom: number) {
+  return ZOOMS[0] * 2 ** zoom;
+}
+
 const CLICK_SLOP = 4;
 const MIN_BGM = 1;
 
@@ -82,7 +83,7 @@ function bgmMoved(item: EditBgmClip, kind: GestureKind, delta: number, duration:
 
 function moveDestination(gesture: Gesture) {
   const { readout } = gesture.view;
-  const pps = ZOOMS[gesture.zoom];
+  const pps = pixelsPerSecond(gesture.zoom);
   if (gesture.kind !== "move") return null;
   const others = readout.clips.filter((clip) => clip.id !== gesture.id);
   const dragged = readout.clips.find((clip) => clip.id === gesture.id);
@@ -92,14 +93,21 @@ function moveDestination(gesture: Gesture) {
   return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
 }
 
-export function EditTracks({ view, player }: { view: EditView; player: PreviewPlayer }) {
+export function EditTracks({ view, player, off, toggle }: {
+  view: EditView; player: PreviewPlayer; off: LaneState; toggle: (lane: LaneId) => void;
+}) {
+  const thumbs = useThumbnails();
+  const [snap, setSnap] = useState(true);
+  const lane = (id: LaneId) => ({ id, off: !!off[id], toggle: () => toggle(id) });
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   // 首次挂载时按轨道区宽度自适应；作者手动缩放后以手动档为准。
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
   // 内容区与标签列同源：可见宽度取滚动容器宽度减去内容区实际偏移（标签列随根字号变化）。
+  const origin = useRef<HTMLDivElement | null>(null);
   const measure = useCallback((node: HTMLDivElement | null) => {
+    origin.current = node;
     const scroller = node?.closest<HTMLElement>('[data-testid="edit-tracks"]');
     if (node && scroller) setTrackWidth((width) => width || scroller.clientWidth - node.offsetLeft);
   }, []);
@@ -111,10 +119,26 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const editable = !session.readOnly && !session.saving && !session.draft && !session.subtitleInput && !session.numericInput;
   const duration = readout.duration;
   const zoom = gesture?.zoom ?? manualZoom ?? fitZoom(trackWidth, duration);
-  const pps = ZOOMS[zoom];
+  const pps = pixelsPerSecond(zoom);
   const selected = session.selection;
+  const scroller = useRef<HTMLDivElement>(null);
+  const previousScale = useRef(pps);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const x = player.t * pps;
+    const visible = node.clientWidth - (origin.current?.offsetLeft ?? 0);
+    // Keep the same time under the playhead while zooming, and page ahead during playback.
+    if (previousScale.current !== pps) {
+      node.scrollLeft += x - player.t * previousScale.current;
+      previousScale.current = pps;
+    } else if (player.playing && (x < node.scrollLeft || x > node.scrollLeft + visible - 10)) {
+      node.scrollLeft = Math.max(0, x - visible / 4);
+    }
+  }, [player.t, player.playing, pps]);
 
-  const missing = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip.missing_us / 1e6])), [media]);
+  const schedule = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip])), [media]);
+  const music = useMemo(() => new Map(media.schedule.bgm.map((clip) => [clip.clip_id, clip])), [media]);
 
   // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
   const draggedClip = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out") ? readout.clips.find((clip) => clip.id === gesture.id) : null;
@@ -128,7 +152,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
 
   const finish = async (done: Gesture) => {
     const { readout } = done.view;
-    const delta = done.dx / ZOOMS[done.zoom];
+    const delta = done.dx / pixelsPerSecond(done.zoom);
     const moveTarget = moveDestination(done);
     let summary = "";
     let operations: TimelineOperation[] = [];
@@ -176,7 +200,19 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   const onMove = (event: PointerEvent<HTMLElement>) => {
     const current = gestureRef.current;
     if (!current || current.pointer !== event.pointerId) return;
-    const next = { ...current, dx: event.clientX - current.originX };
+    let dx = event.clientX - current.originX;
+    if (snap && !event.altKey && Math.abs(dx) >= CLICK_SLOP && current.kind !== "move") {
+      const clip = readout.clips.find((item) => item.id === current.id);
+      const item = readout.bgm.find((item) => item.id === current.id);
+      const edge = clip ? clip.start + (current.kind === "trim-out" ? clip.duration - clip.hold : 0)
+        : current.kind === "bgm-out" ? item?.end : item?.start;
+      if (edge !== undefined) {
+        const points = [player.t, duration, ...readout.clips.map((c) => c.start)];
+        const closest = points.map((p) => (p - edge) * pps).reduce((a, b) => Math.abs(a - dx) < Math.abs(b - dx) ? a : b);
+        if (Math.abs(closest - dx) < 5) dx = closest;
+      }
+    }
+    const next = { ...current, dx };
     gestureRef.current = next;
     setGesture(next);
   };
@@ -202,12 +238,30 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   useEffect(() => () => setTrial(false), [setTrial]);
   const gestureHandlers = { onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: cancel, onLostPointerCapture: cancel };
 
+  const scrub = useRef<{ pointer: number; offset: number } | null>(null);
   const seekFrom = (event: PointerEvent<HTMLElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    player.seek((event.clientX - rect.left) / pps);
+    if (scrub.current?.pointer !== event.pointerId) return;
+    player.seek((event.clientX - event.currentTarget.getBoundingClientRect().left - scrub.current.offset) / pps);
+  };
+  const startScrub = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || gestureRef.current || !(event.target instanceof Element) || event.target.closest("button")) return;
+    const canvas = event.currentTarget;
+    const offset = event.target.closest("[data-knob]") ? event.clientX - canvas.getBoundingClientRect().left - player.t * pps : 0;
+    scrub.current = { pointer: event.pointerId, offset };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.closest<HTMLElement>('[data-testid="edit-tracks"]')?.focus({ preventScroll: true });
+    player.pause();
+    seekFrom(event);
   };
 
   const selectedClip = selected?.kind === "clip" ? readout.clips.find((clip) => clip.id === selected.id) : undefined;
+  const split = editable && selectedClip && canSplit(selectedClip, player.t)
+    ? () => void session.commit(t("edit_summary_split", { clip: selectedClip.id }), splitOperations(selectedClip, player.t)) : null;
+  const remove = editable && selected && selected.kind !== "subtitle" &&
+    (selectedClip || readout.bgm.some((item) => item.id === selected.id))
+    ? () => void session.commit(t("edit_summary_delete", { clip: selected.id }), [
+      { op: selected.kind === "clip" ? "delete" : "delete_bgm", clip: selected.id },
+    ]) : null;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -225,12 +279,10 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
     }
     if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
-      void session.commit(t("edit_summary_delete", { clip: selected.id }), [
-        selected.kind === "clip" ? { op: "delete", clip: selected.id } : { op: "delete_bgm", clip: selected.id },
-      ]);
-    } else if (event.key.toLowerCase() === "s" && selectedClip && canSplit(selectedClip, player.t)) {
+      remove?.();
+    } else if (event.key.toLowerCase() === "s" && split) {
       event.preventDefault();
-      void session.commit(t("edit_summary_split", { clip: selectedClip.id }), splitOperations(selectedClip, player.t));
+      split();
     }
   };
 
@@ -241,15 +293,8 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
   }, [duration, pps]);
 
   return (
-    <section aria-label={t("edit_tracks_aria")} className="flex min-h-0 flex-col gap-1">
-      <div className="flex items-center justify-end gap-1">
-        <Button variant="ghost" size="icon-sm" aria-label={t("edit_zoom_out")} disabled={zoom === 0} onClick={() => setManualZoom(zoom - 1)}>
-          <Minus aria-hidden />
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-label={t("edit_zoom_in")} disabled={zoom === ZOOMS.length - 1} onClick={() => setManualZoom(zoom + 1)}>
-          <Plus aria-hidden />
-        </Button>
-      </div>
+    <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden">
+      <TimelineToolbar zoom={zoom} setZoom={setManualZoom} snap={snap} toggleSnap={() => setSnap(!snap)} split={split} remove={remove} />
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，检查器里有同名按钮 */}
       <div
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
@@ -257,25 +302,18 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
         role="group"
         aria-label={t("edit_tracks_keys")}
         onKeyDown={onKeyDown}
+        ref={scroller}
         data-testid="edit-tracks"
         className="focus-ring relative min-h-0 overflow-auto rounded-md border border-border"
       >
         {/* 标签列是外层左内边距；各轨内容与播放头共用内层原点，时间 t 落在 t × pps 处。 */}
-        <div className="w-max pl-20">
-        <div ref={measure} className="relative w-(--tracks-w)" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}>
-          <Lane className="h-6">
-            <div
-              data-testid="edit-ruler"
-              title={t("edit_track_ruler")}
-              className="absolute inset-0 cursor-col-resize"
-              onPointerDown={(event) => {
-                event.currentTarget.setPointerCapture(event.pointerId);
-                seekFrom(event);
-              }}
-              onPointerMove={(event) => {
-                if (event.buttons === 1) seekFrom(event);
-              }}
-            >
+        <div className="w-max min-w-full pl-24">
+        <div ref={measure} className="relative w-(--tracks-w) min-w-full touch-none" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}
+          onPointerDown={startScrub} onPointerMove={seekFrom} onLostPointerCapture={(event) => {
+            if (scrub.current?.pointer === event.pointerId) scrub.current = null;
+          }}>
+          <Lane className="h-7">
+            <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 cursor-col-resize select-none">
               {ticks.map((tick) => (
                 <span key={tick} className="num absolute left-(--x) text-xs text-muted-foreground" style={{ "--x": `${tick * pps + 2}px` } as CSSProperties}>
                   {formatSeconds(tick)}s
@@ -283,7 +321,7 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
               ))}
             </div>
           </Lane>
-          <Lane label={t("edit_view_track_video")} className="h-16">
+          <Lane {...lane("video")} label={t("edit_view_track_video")} className="h-[76px]">
             {readout.clips.map((clip, index) => {
               const shift = draggedClip && readout.clips.indexOf(draggedClip) < index ? trimShift : 0;
               const width = clip.id === draggedClip?.id && trimPreview ? (trimPreview.source_out - trimPreview.source_in + clip.hold) * pps : clip.duration * pps;
@@ -294,7 +332,9 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                   clip={clip}
                   left={(clip.start + shift) * pps + (moving ? gesture.dx : 0)}
                   width={width}
-                  missing={missing.get(clip.id) ?? 0}
+                  missing={(schedule.get(clip.id)?.missing_us ?? 0) / 1e6}
+                  thumbnail={thumbs.get(clip.unit_id)}
+                  image={!!schedule.get(clip.id)?.is_image}
                   pps={pps}
                   selected={selected?.kind === "clip" && selected.id === clip.id}
                   moving={moving}
@@ -307,9 +347,14 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                 />
               );
             })}
+            {!gesture && readout.clips.slice(1).map((next, index) => {
+              const clip = readout.clips[index];
+              const width = Math.min(24, Math.min(clip.duration, next.duration) * pps - 2);
+              return width >= 12 && <CutTransition key={clip.id} clip={clip} disabled={!editable} left={next.start * pps} width={width} />;
+            })}
             {moveTarget ? <span aria-hidden className="absolute inset-y-0 left-(--x) w-0.5 bg-primary" style={{ "--x": `${moveTarget.x}px` } as CSSProperties} /> : null}
           </Lane>
-          <Lane label={t("edit_view_track_narration")} className="h-7">
+          <Lane {...lane("narration")} label={t("edit_view_track_narration")} className="h-10">
             {media.schedule.narrations.map((item) => (
               <TrackItem
                 key={`n-${item.clip_id}`}
@@ -318,13 +363,13 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                 selected={selected?.kind === "clip" && selected.id === item.clip_id}
                 label={t("edit_narration_item", { clip: item.clip_id })}
                 onSelect={() => session.select({ kind: "clip", id: item.clip_id })}
-                className="bg-primary/20"
+                className="bg-sky-500/20 text-sky-800 dark:text-sky-200"
               >
-                {item.clip_id}
+                <TrackClipAudio seed={item.audio_path} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
               </TrackItem>
             ))}
           </Lane>
-          <Lane label={t("edit_view_track_subtitles")} className="h-7">
+          <Lane {...lane("subtitles")} label={t("edit_view_track_subtitles")} className="h-9">
             {media.schedule.subtitles.map((item) => {
               const source = item.source_text ?? item.text;
               const isSelected = selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence;
@@ -336,14 +381,14 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                   selected={isSelected}
                   label={item.text}
                   onSelect={() => session.select({ kind: "subtitle", clipId: item.clip_id, index: item.sentence, source })}
-                  className={item.source_text ? "border-primary bg-primary/15" : "bg-muted"}
+                  className={item.source_text ? "border-primary bg-primary/15" : "bg-violet-500/15 text-violet-900 dark:text-violet-200"}
                 >
                   {item.text}
                 </TrackItem>
               );
             })}
           </Lane>
-          <Lane label={t("edit_track_music")} className="h-9">
+          <Lane {...lane("bgm")} label={t("edit_track_music")} className="h-11">
             {readout.bgm.map((item) => {
               const active = gesture && gesture.id === item.id ? bgmMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
@@ -353,6 +398,9 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
                 <BgmBlock
                   key={item.id}
                   item={item}
+                  duration={end - start}
+                  fadeIn={(music.get(item.id)?.fade_in_us ?? item.fade_in * 1e6) / 1e6}
+                  fadeOut={(music.get(item.id)?.fade_out_us ?? item.fade_out * 1e6) / 1e6}
                   left={start * pps}
                   width={(end - start) * pps}
                   selected={selected?.kind === "bgm" && selected.id === item.id}
@@ -369,9 +417,11 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
           <span
             aria-hidden
             data-testid="edit-playhead"
-            className="pointer-events-none absolute inset-y-0 left-(--x) w-px bg-foreground"
+            className="pointer-events-none absolute inset-y-0 left-0 w-0.5 translate-x-(--x) bg-primary"
             style={{ "--x": `${player.t * pps}px` } as CSSProperties}
-          />
+          >
+            <span data-knob className="pointer-events-auto absolute top-0 left-1/2 h-5 w-4 -translate-x-1/2 cursor-ew-resize rounded-b-full bg-primary shadow-sm" />
+          </span>
         </div>
         </div>
       </div>
@@ -380,15 +430,15 @@ export function EditTracks({ view, player }: { view: EditView; player: PreviewPl
 }
 
 /** 一条轨道：左侧固定标签单行截断，完整名称见悬停提示。 */
-function Lane({ label, className, children }: { label?: string; className: string; children: ReactNode }) {
-  return (
-    <div className={cn("relative border-b border-border last:border-b-0", className)}>
-      <span title={label} className="absolute inset-y-0 -left-20 z-sticky flex w-20 items-center bg-card px-2 text-xs text-muted-foreground">
-        <span className="truncate">{label}</span>
-      </span>
-      {children}
+function Lane({ label, className, children, id, off, toggle }: {
+  label?: string; className: string; children: ReactNode; id?: LaneId; off?: boolean; toggle?: () => void;
+}) {
+  return <div className={cn("relative -ml-24 border-b border-border", className)}>
+    <div className="sticky left-0 z-sticky h-full w-24 border-r bg-card text-muted-foreground">
+      {id && label && toggle && <LaneToggle lane={id} label={label} off={!!off} toggle={toggle} />}
     </div>
-  );
+    <div className={cn("absolute inset-y-0 right-0 left-24", off && "opacity-40")}>{children}</div>
+  </div>;
 }
 
 type Handlers = Pick<HTMLAttributes<HTMLElement>, "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture">;
@@ -398,7 +448,7 @@ function ClipBlock({
   clip,
   left,
   width,
-  missing,
+  missing, thumbnail, image,
   pps,
   selected,
   moving,
@@ -412,7 +462,7 @@ function ClipBlock({
   clip: EditClip;
   left: number;
   width: number;
-  missing: number;
+  missing: number; thumbnail?: string | null; image: boolean;
   pps: number;
   selected: boolean;
   moving: boolean;
@@ -426,7 +476,7 @@ function ClipBlock({
   const { t } = useTranslation("dashboard");
   const problem = clip.status !== "ready";
   const trimmable = editable && width >= HANDLE_THRESHOLD && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
-  const badge = width >= BADGE_MIN_WIDTH ? clip.transition_to_next?.type : undefined;
+
   return (
     <button
       type="button"
@@ -438,28 +488,18 @@ function ClipBlock({
       onPointerDown={onBody}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
+        "absolute top-(--trim-top) bottom-1 left-(--x) w-(--w) touch-none select-none overflow-hidden rounded-sm border text-left text-xs text-white",
         width === 0 && "z-sticky h-3 min-w-3",
-        problem ? "border-dashed border-warn bg-muted text-foreground" : "border-black/30 bg-unit-clip",
-        selected && "ring-2 ring-foreground",
+        problem ? "border-dashed border-warn bg-muted" : "border-black/30 bg-unit-clip",
+        selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
         moving && "z-sticky opacity-80 shadow-overlay",
-        editable ? "cursor-grab" : "cursor-pointer",
+        "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id) } as CSSProperties}
+      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id), "--trim-top": `${TRIM_TOP}px` } as CSSProperties}
     >
-      <span className="pointer-events-none flex h-full flex-col justify-between p-1 leading-tight">
-        <span className="flex min-w-0 items-start gap-1">
-          <b className={cn("truncate", badge && "shrink-0")}>{clip.id}</b>
-          {badge ? (
-            <span className="ml-auto min-w-0 truncate rounded-sm bg-black/50 px-1">
-              {t(`edit_transition_${badge}`, { defaultValue: badge })}
-            </span>
-          ) : null}
-        </span>
-        <span className="num truncate">{clip.unit_id}</span>
-      </span>
-      {missing > 0 && clip.trim ? (
+      <TrackClipVideo clip={clip} thumbnail={thumbnail} image={image} />
+      {missing > 0 && missing < clip.duration - clip.hold && !image && clip.trim ? (
         <span
           aria-hidden
           className="pointer-events-none absolute inset-y-0 left-(--mx) w-(--mw) bg-warn/40"
@@ -475,13 +515,13 @@ function ClipBlock({
             aria-hidden
             data-handle="in"
             onPointerDown={onTrimIn}
-            className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/60"
+            className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/60"
           />
           <span
             aria-hidden
             data-handle="out"
             onPointerDown={onTrimOut}
-            className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/60"
+            className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/60"
           />
         </>
       ) : null}
@@ -490,7 +530,7 @@ function ClipBlock({
 }
 
 function BgmBlock({
-  item,
+  item, fadeIn, fadeOut, duration,
   left,
   width,
   selected,
@@ -501,7 +541,7 @@ function BgmBlock({
   onTrimOut,
   handlers,
 }: {
-  item: EditBgmClip;
+  item: EditBgmClip; fadeIn: number; fadeOut: number; duration: number;
   left: number;
   width: number;
   selected: boolean;
@@ -523,14 +563,15 @@ function BgmBlock({
       onPointerDown={onBody}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-accent text-xs",
-        selected && "ring-2 ring-foreground",
+        "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
+        selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
-        editable ? "cursor-grab" : "cursor-pointer",
+        "cursor-pointer",
       )}
       style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
     >
-      <span className="pointer-events-none min-w-0 truncate px-1.5">{item.name ?? item.bgm_id}</span>
+      <TrackClipAudio seed={item.bgm_id} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
+      <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5">{item.name ?? item.bgm_id}</span>
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
         <>
           <span aria-hidden onPointerDown={onTrimIn} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
@@ -567,7 +608,7 @@ function TrackItem({
       onClick={onSelect}
       className={cn(
         "absolute inset-y-1 left-(--x) w-(--w) truncate rounded-xs border border-border px-1 text-left text-xs leading-4",
-        selected && "ring-2 ring-foreground",
+        selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
         className,
       )}
