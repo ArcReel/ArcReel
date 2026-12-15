@@ -170,7 +170,7 @@ export const assetsApi = {
 
   async getAssetSheetStatus(
     projectName: string,
-    options?: { signal?: AbortSignal; include?: "derivative_references" }
+    options?: { signal?: AbortSignal; include?: "appearances" }
   ): Promise<{ assets: AssetSheetStatusRow[] }> {
     const query = options?.include ? `?include=${encodeURIComponent(options.include)}` : "";
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/asset-sheets/status${query}`, {

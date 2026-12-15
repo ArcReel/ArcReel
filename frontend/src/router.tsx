@@ -25,7 +25,7 @@ import {
 const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfigPage"), "SystemConfigPage");
 const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
-const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
+const AssetLibraryPage = lazyNamed(() => import("@/components/studio/library/AssetLibraryPage"), "AssetLibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
 function ReturnToTracker() {
@@ -62,6 +62,7 @@ function ConfigStatusLoader() {
 function RouteLoading({ initializing = false }: { initializing?: boolean }) {
   const [pathname] = useLocation();
   if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
+  if (pathname === ROUTE_APP_ASSETS) return <StudioLobbySkeleton assets />;
   const location = parseStudioLocation(pathname, window.location.search);
   if (location) return <StudioWorkbenchSkeleton location={location} />;
   return initializing ? null : <LoadingState variant="screen" />;

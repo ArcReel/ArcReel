@@ -1,0 +1,26 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { PromptPreview } from "./PromptPreview";
+import { createDeferred } from "@/test/deferred";
+import type { RenderedPromptPreview } from "@/types";
+
+vi.mock("@/utils/clipboard", () => ({ copyText: vi.fn(() => Promise.resolve()) }));
+
+function rendered(overrides: Partial<RenderedPromptPreview> = {}): RenderedPromptPreview {
+  return { text: "Style: Anime\n\n最终提示词", unavailable: null, warnings: [], ...overrides };
+}
+
+
+describe("PromptPreview", () => {
+  it("前置保存期间卸载后，不再打开或请求预览", async () => {
+    const saved = createDeferred<boolean>();
+    const load = vi.fn().mockResolvedValue(rendered());
+    const { unmount } = render(<PromptPreview title="分镜图最终提示词" load={load} saveFirst beforeOpen={() => saved.promise} />);
+    fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
+    unmount();
+    await act(async () => saved.resolve(true));
+    expect(load).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+});

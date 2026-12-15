@@ -17,7 +17,8 @@ import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWri
 import { ShotGrid } from "./ShotGrid";
 import { ShotFilmstripDock } from "./ShotFilmstripDock";
 import { ShotClip } from "./ShotClip";
-import { ShotVersionPopover, useVersions, VersionReadFailure } from "./ShotVersionPopover";
+import { ShotVersionPopover } from "./ShotVersionPopover";
+import { useVersions, VersionReadFailure } from "../shared/versions";
 import { ShotStateOverlay } from "./ShotStateOverlay";
 
 const ShotViewer = lazy(() => import("./ShotViewer").then((m) => ({ default: m.ShotViewer })));

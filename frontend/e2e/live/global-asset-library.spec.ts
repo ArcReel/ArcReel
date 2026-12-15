@@ -39,10 +39,10 @@ test("global asset library CRUD persists across reload, applies to a project, an
   await expect(createdResp).toBeOK();
   const { asset } = (await createdResp.json()) as { asset: { id: string } };
 
-  // 2. Open /app/assets, edit description via detail sheet, save, and verify reload readback.
+  // 2. Open /app/assets, edit description in the inspector, save, and verify reload readback.
   await page.goto("/app/assets");
   await page.getByRole("button", { name: assetName, exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: assetName });
+  const sheet = page.getByRole("complementary", { name: assetName });
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "编辑" }).click();
 
@@ -56,9 +56,9 @@ test("global asset library CRUD persists across reload, applies to a project, an
 
   await page.reload();
   await page.getByRole("button", { name: assetName, exact: true }).click();
-  await expect(page.getByRole("dialog", { name: assetName }).getByText(updatedDescription)).toBeVisible();
+  await expect(sheet.getByText(updatedDescription)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: assetName })).toBeHidden();
+  await expect(sheet).toBeHidden();
 
   // 3. Apply the updated global asset to the real target project via UI dialog.
   await page.getByRole("button", { name: `「${assetName}」的更多操作` }).click();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useEffect } from "react";
 import { useLocation, useRouter } from "wouter";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
 import { parseStudioLocation } from "@/components/studio/studio-location";
@@ -20,11 +20,6 @@ export function useTrackReturnTo() {
     unsavedReturnTo = safeSessionStorageSet(RETURN_TO_KEY, target) ? null : target;
     if (unsavedReturnTo) safeSessionStorageRemove(RETURN_TO_KEY);
   }, [location, search]);
-}
-
-export function useReturnTo() {
-  const [, navigate] = useLocation();
-  return useCallback(() => navigate(readSettingsReturnSource().target), [navigate]);
 }
 
 export type SettingsReturnSource =

@@ -203,6 +203,12 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
         },
         "episode_1.json",
     )
+    status = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status?include=appearances")
+    usage = {row["unit_id"]: row["appearances"] for row in status.json()["assets"]}
+    assert usage["character/Alice/战损"] == [{"episode_id": 1, "shot_id": "E1U9", "storyboard": None}]
+    assert [shot["shot_id"] for shot in usage["character/Alice"]] == ["E1U9", "E1U2"]
+    assert usage["character/Carol"] == []
+
     url = f"/api/v1/projects/{PROJECT}/generation"
     body = {"scope": "batch", "action": "asset", "episode_id": 1}
     preview = (await sheet_client.post(f"{url}/estimate", json=body)).json()

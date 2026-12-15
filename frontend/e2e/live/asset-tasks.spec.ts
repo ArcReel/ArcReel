@@ -79,7 +79,7 @@ function assetMenu(page: Page, name: string) {
 
 async function openCharacter(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
-  return page.getByTestId("studio-inspector");
+  return page.getByRole("complementary", { name: "检查器" });
 }
 
 function derivative(sheet: Locator, name: string) {
@@ -254,7 +254,12 @@ test("batch settlement sends a notification after task results fall off the rece
   })).toBeOK();
 
   await page.goto(`/app/studio/${project}/assets`);
-  await page.getByRole("button", { name: "补本集设定图" }).click();
+  const inspector = await openCharacter(page, "角色甲");
+  await inspector.getByRole("button", { name: `第 1 集 · ${item.segment_id}` }).click();
+  await expect(page).toHaveURL(`/app/studio/${project}/episodes/1/shots?shot=${item.segment_id}`);
+  await page.getByRole("button", { name: "返回原处" }).click();
+  await expect(inspector.getByRole("heading", { name: "角色甲" })).toBeVisible();
+  await page.getByRole("button", { name: /^补本集设定图/ }).click();
   const batch = page.getByRole("dialog", { name: /补本集设定图/ });
   const { generation_batch: { members } } = await submit<Submission>(
     batch.getByRole("button", { name: /生成 2 张/ }), `${projectApi}/generation/submit`,
@@ -293,4 +298,26 @@ test("batch settlement sends a notification after task results fall off the rece
   await expect(studio.getByRole("button", { name: /角色[甲乙]/, pressed: true })).toBeVisible();
   await studio.getByRole("button", { name: "返回原处" }).click();
   await expect(studio).toHaveURL(original);
+});
+
+test("catalog preview formats and combined filters work before episode creation", async ({ page, request }) => {
+  const project = "catalog";
+  const api = await createProject(request, project, "美术设定");
+  await addCharacter(request, api, "林夕");
+  await post(request, `${api}/scenes`, { name: "庭院", description: "雨后的石阶" });
+  await post(request, `${api}/props`, { name: "灯笼", description: "纸灯" });
+  await page.goto(`/app/studio/${project}/assets`);
+  const catalog = page.getByRole("main");
+  for (const [name, ratio] of [["林夕", 3 / 4], ["庭院", 16 / 9], ["灯笼", 1]] as const) {
+    const preview = catalog.getByRole("img", { name: `「${name}」的设定图` });
+    await expect(preview).toBeVisible();
+    const box = (await preview.boundingBox())!;
+    expect(box.width / box.height).toBeCloseTo(ratio, 2);
+  }
+  await catalog.getByRole("button", { name: "场景", exact: true }).click();
+  await expect(catalog.getByRole("button", { name: "林夕" })).toHaveCount(0);
+  await catalog.getByRole("searchbox").fill("林");
+  await expect(catalog.getByRole("button", { name: "庭院" })).toHaveCount(0);
+  await catalog.getByRole("button", { name: "角色", exact: true }).click();
+  await expect(catalog.getByRole("button", { name: "林夕" })).toBeVisible();
 });

@@ -149,9 +149,22 @@ function StudioProject({
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
   const assetDetail = location.view === "assets" && location.selection?.kind === "asset";
-  const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
-  const inspectorDrawerOpen = assetDetail || drawerOpen;
+  const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const layout = useStudioLayout(location, projectData?.aspect_ratio, inspectorDrawerOpen);
+
+  // 新选择自动展示详情。只打开会话时让位给目录，保留选择和检查器中的草稿。
+  const assetId = location.view === "assets" && location.selection?.kind === "asset"
+    ? `${location.selection.asset_type}/${location.selection.asset_id}` : null;
+  const previousAsset = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const store = useStudioStore.getState();
+    if (assetId !== previousAsset.current) {
+      store.setInspectorDrawerOpen(!!assetId && layout.inspector === "drawer");
+    } else if (assetId && layout.mode === "columns" && location.session) {
+      store.setInspectorDrawerOpen(false);
+    }
+    previousAsset.current = assetId;
+  }, [assetId, layout.inspector, layout.mode, location.session]);
 
   useStudioSessionRoute(location, go, agent);
   // 浏览器后退、布局偏好变更或离开项目时，旧面板的终点已不再有效。
@@ -170,10 +183,10 @@ function StudioProject({
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
   const closeInspector = useCallback(() => {
-    if (assetDetail) go({ ...location, selection: null });
+    if (assetDetail && layout.inspector !== "drawer") go({ ...location, selection: null });
     else useStudioStore.getState().setInspectorDrawerOpen(false);
-  }, [assetDetail, go, location]);
-  useDrawerEscape(layout.agent === "drawer", assetDetail || (layout.inspector === "drawer" && inspectorDrawerOpen), closeAgent, closeInspector);
+  }, [assetDetail, go, location, layout.inspector]);
+  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" ? inspectorDrawerOpen : assetDetail, closeAgent, closeInspector);
 
   const value = useMemo<StudioContextValue>(
     () => ({

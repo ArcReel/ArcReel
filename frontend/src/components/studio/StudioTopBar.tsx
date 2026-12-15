@@ -40,7 +40,7 @@ export function StudioTopBar() {
       : episode
         ? episodeDisplayName(episodes, episode.episode, t, true)
         : "";
-  const showInspectorToggle = (location.view === "workbench" || location.view === "source") && layout.inspector === "drawer" && !drawerOpen;
+  const showInspectorToggle = layout.inspector === "drawer" && !drawerOpen;
   const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
 
   return (

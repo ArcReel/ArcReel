@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
+import { useAssetSheetStatus } from "@/components/studio/assets/model/useAssetSheetStatus";
 import { buildMentionLookup, splitDerivativeReference } from "@/utils/reference-mentions";
 import { InspectorSkeleton } from "../shared/StudioSkeleton";
 import { useStudio, useStudioProject } from "../studio-context";

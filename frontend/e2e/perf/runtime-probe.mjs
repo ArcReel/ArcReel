@@ -25,7 +25,17 @@ async function fixture(request) {
   }
   const detail = await request.get(`${path}/${name}`);
   if (!detail.ok()) throw new Error(await detail.text());
-  const episodes = (await detail.json()).project.episodes;
+  const { episodes, characters } = (await detail.json()).project;
+  if (values.scenario === "assets") {
+    await post("/api/v1/onboarding/seen", {});
+    for (let i = 1; i <= 60; i++) {
+      const character = `Cast ${String(i).padStart(2, "0")}`;
+      if (!Object.hasOwn(characters, character)) {
+        await post(`${path}/${name}/characters`, { name: character, description: "Museum guide, midnight blue uniform." });
+      }
+    }
+    return name;
+  }
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
   }
@@ -313,10 +323,46 @@ async function agentStream(page) {
   return { chunks: 100, rows, stream };
 }
 
-const scenarios = new Map([["agent-stream", agentStream], ["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline]]);
+async function assets(page) {
+  const project = await fixture(page.request);
+  await page.goto(`/app/studio/${project}/assets`);
+  const cards = page.getByTestId("studio-stage").locator("button[data-asset]");
+  await cards.nth(59).waitFor();
+  if (await cards.count() !== 60) throw new Error("Expected 60 assets");
+  const samples = [];
+  for (const index of [0, 14, 29, 44, 59]) {
+    const card = cards.nth(index);
+    await card.scrollIntoViewIfNeeded();
+    await settle(page);
+    await card.evaluate(node => {
+      node.addEventListener("click", event => {
+        window.nextPaint = new Promise((resolve, reject) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => resolve(performance.now() - event.timeStamp);
+          const waitForDetail = () => {
+            const inspector = document.querySelector('[data-testid="studio-inspector"]');
+            if (inspector?.offsetWidth && inspector.querySelector("textarea")) channel.port2.postMessage(null);
+            else if (performance.now() - event.timeStamp > 2000) reject(new Error("Inspector did not open"));
+            else requestAnimationFrame(waitForDetail);
+          };
+          requestAnimationFrame(waitForDetail);
+        });
+      }, { once: true });
+    });
+    await card.click();
+    samples.push(await page.evaluate(() => window.nextPaint));
+    await page.keyboard.press("Escape");
+    await page.getByTestId("studio-inspector").waitFor({ state: "hidden" });
+  }
+  const max = Math.max(...samples);
+  if (!Number.isFinite(max) || max > 100) process.exitCode = 1;
+  return { assets: 60, openToPaintMs: { samples, max } };
+}
+
+const scenarios = new Map([["agent-stream", agentStream], ["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline], ["assets", assets]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline|agent-stream [--project <name>]");
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline|agent-stream|assets [--project <name>]");
 if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }

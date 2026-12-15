@@ -10,12 +10,6 @@ export function useEpisodeItem(itemId: string): EpisodeItemFacts | null {
   return useMemo(() => findEpisodeItem(scripts, itemId), [scripts, itemId]);
 }
 
-export function useItemPositionLabel(itemId: string): string {
-  const { t } = useTranslation();
-  const item = useEpisodeItem(itemId);
-  return itemPositionLabel(episodeItemKind(itemId), item?.position ?? null, t);
-}
-
 export function useItemPositionLabeler(): (itemId: string) => string {
   const { t } = useTranslation();
   const scripts = useProjectsStore((s) => s.currentScripts);

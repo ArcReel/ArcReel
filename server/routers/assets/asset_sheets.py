@@ -100,13 +100,13 @@ async def _plan(project_name: str, request: AssetSheetBatchRequest, user_id: str
 
 
 @router.get("/projects/{project_name}/asset-sheets/status")
-async def get_asset_sheet_status(project_name: str, include: Literal["derivative_references"] | None = None):
+async def get_asset_sheet_status(project_name: str, include: Literal["appearances"] | None = None):
     def _sync() -> list[dict[str, Any]]:
         try:
             _units, rows = collect_asset_sheet_statuses(
                 get_project_manager(),
                 project_name,
-                include_derivative_references=include is not None,
+                include_appearances=include is not None,
             )
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc

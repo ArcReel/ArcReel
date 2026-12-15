@@ -20,11 +20,11 @@ function Stage() {
     wideStage: false, agentOpen: false, sidebarPreference: "auto", inspectorDrawerOpen: false });
   return <StudioContext.Provider value={{ location, go, layout, openFocus: vi.fn(), openNotification: vi.fn(),
     canReturn: false, returnToOrigin: vi.fn(), dismissReturn: vi.fn(), openSession: vi.fn(), closeAgent: vi.fn() }}>
-    <AssetStage />
+    <AssetStage>{(catalog, inspector) => <>{catalog}{inspector}</>}</AssetStage>
   </StudioContext.Provider>;
 }
 
-function openStage() {
+function openStage(overrides: Partial<ProjectData> = {}) {
   const project: ProjectData = {
     title: "Demo", content_mode: "drama", style: "Anime", episodes: [], scenes: {}, props: {},
     characters: {
@@ -34,8 +34,10 @@ function openStage() {
       },
       苏白: { description: "剑客", derivatives: { 便装: { description: "布衣" } } },
     },
+    ...overrides,
   };
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: structuredClone(project) });
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
   vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: [] });
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
   render(<Stage />);
@@ -163,4 +165,34 @@ it("部分导入时显示跳过项与失败原因，重新选择时已导入项�
   open();
   expect(await screen.findByRole("button", { name: /小雨.*已在项目/, pressed: false })).toBeDisabled();
   expect(screen.getByRole("button", { name: "导入 0 个" })).toBeDisabled();
+});
+
+it("分集按播出位置区分同名和无标题的集，补图仍指向稳定集号", async () => {
+  openStage({ episodes: [
+    { episode: 8, title: "开场", script_file: "episode_8.json" },
+    { episode: 4, title: "开场", script_file: "episode_4.json" },
+    { episode: 2, title: "", script_file: "episode_2.json" },
+  ] });
+  const picker = screen.getByRole("combobox", { name: "分集" });
+  expect(within(picker).getByRole("option", { name: "第 1 集 · 开场" })).toHaveValue("8");
+  expect(within(picker).getByRole("option", { name: "第 3 集" })).toHaveValue("2");
+  await userEvent.selectOptions(picker, "第 2 集 · 开场");
+  expect(picker).toHaveValue("4");
+  expect(API.estimateGeneration).toHaveBeenCalledWith("demo", expect.objectContaining({ episode_id: 4 }), expect.anything());
+});
+
+it("重生成前对照草稿与已保存描述，取消后不改图", async () => {
+  vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({ stale: true, storyboards: 3, videos: 2, derivatives: 1 });
+  const submit = vi.spyOn(API, "submitGeneration");
+  openStage();
+  fireEvent.change(screen.getByRole("textbox", { name: "描述" }), { target: { value: "红衣少女" } });
+  await userEvent.click(await screen.findByRole("button", { name: /保存并生成 · 价格未知/ }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("3 张分镜图、2 段视频");
+  expect(dialog).toHaveTextContent("1 张造型设定图");
+  expect(within(dialog).getByText("少女")).toBeVisible();
+  expect(within(dialog).getByText("红衣少女")).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("红衣少女");
 });

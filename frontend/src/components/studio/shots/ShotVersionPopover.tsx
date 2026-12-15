@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
+import { useRef, useState } from "react";
 import { ChevronDown, Film } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API, type VersionInfo } from "@/api";
@@ -13,10 +14,6 @@ import { useStudio } from "../studio-context";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 
 type Resource = "storyboards" | "videos" | "reference_videos";
-
-export function versionUrl(project: string, info?: VersionInfo) {
-  return info?.file_url ?? (info?.file ? API.getFileUrl(project, info.file, info.version) : null);
-}
 
 export function useRestore(resource: Resource, id: string, disabled: boolean, versions: VersionInfo[]) {
   const { t } = useTranslation("dashboard");
@@ -56,41 +53,6 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
     }
   };
   return { restore, blocked };
-}
-
-export function useVersions(project: string, resource: Resource, id: string | null, enabled = true) {
-  const [state, setState] = useState<{ key: string; list: VersionInfo[] | null } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const key = `${project}:${resource}:${id}`;
-  const revision = useProjectsStore((s) => s.projectSnapshotRevisions[project]);
-  useEffect(() => {
-    if (!enabled || !id) return;
-    const controller = new AbortController();
-    API.getVersions(project, resource, id, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) setState({ key, list: [...res.versions].sort((x, y) => y.version - x.version) });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setState({ key, list: null });
-      });
-    return () => controller.abort();
-  }, [enabled, id, key, project, resource, revision, attempt]);
-  const current = state?.key === key ? state : null;
-  const retry = current?.list === null ? () => {
-    setState(null);
-    setAttempt((n) => n + 1);
-  } : undefined;
-  return { list: current?.list, retry };
-}
-
-export function VersionReadFailure({ retry }: { retry: () => void }) {
-  const { t } = useTranslation("dashboard");
-  return (
-    <div role="alert" className="flex items-center gap-2 text-sm">
-      {t("history_versions")} · {t("common:load_failed")}
-      <Button size="sm" variant="secondary" onClick={retry}>{t("common:retry")}</Button>
-    </div>
-  );
 }
 
 export function ShotVersionPopover({ id, resource, history, disabled, compare }: {

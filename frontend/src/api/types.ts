@@ -106,7 +106,7 @@ export interface VersionInfo {
   file_size: number;
   is_current: boolean;
   restorable?: boolean;
-  presentation_available?: boolean;
+  artifact_image_basis?: { inputs?: { asset?: { description?: string } } };
   file_url?: string;
   prompt?: string;
   restored_from?: number;

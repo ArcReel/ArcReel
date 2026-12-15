@@ -128,6 +128,8 @@ export function StudioWorkArea() {
           <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
         ) : location.view === "workbench" && location.episode === null ? (
           <StageLoading />
+        ) : location.view === "assets" ? (
+          <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
         ) : (
           <StageScope>
             <StageColumns stage={mount.stage()} bin={mount.bin?.()}
@@ -153,36 +155,30 @@ function StageColumns({ stage, title, inspector, bin }: {
   } as CSSProperties;
 
   return (
-    <>
-      <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
-        {layout.binPx > 0 && bin ? (
-          <aside
-            aria-label={t("studio_bin")}
-            data-testid="studio-bin"
-            data-state={layout.bin}
-            className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
-          >
-            {bin}
-          </aside>
-        ) : null}
-        {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
-        {location.view === "assets" ? <AssetStage /> : (
-          <>
-            <main data-testid="studio-stage" data-stage-content={location.view === "source" ? "source" : location.stage}
-              className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
-              {stage}
-            </main>
-            {inspectorVisible ? <Inspector title={title}>{inspector}</Inspector> : null}
-          </>
-        )}
-      </div>
-      {location.view !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={title}>{inspector}</InspectorOverlay> : null}
-    </>
+    <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
+      {layout.binPx > 0 && bin ? (
+        <aside
+          aria-label={t("studio_bin")}
+          data-testid="studio-bin"
+          data-state={layout.bin}
+          className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
+        >
+          {bin}
+        </aside>
+      ) : null}
+      {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
+      <main data-testid="studio-stage" data-stage-content={location.view === "workbench" ? location.stage : location.view}
+        className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
+        {stage}
+      </main>
+      {layout.inspector !== "off" && <InspectorOverlay title={title}>{inspector}</InspectorOverlay>}
+    </div>
   );
 }
 
 function InspectorHeader({ closable, title }: { closable: boolean; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
+  const { location, layout, go } = useStudio();
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   return (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
@@ -193,7 +189,7 @@ function InspectorHeader({ closable, title }: { closable: boolean; title?: React
           size="icon-sm"
           aria-label={t("studio_inspector_close")}
           title={t("studio_inspector_close")}
-          onClick={() => setDrawerOpen(false)}
+          onClick={() => location.view === "assets" && layout.inspector !== "drawer" ? go({ ...location, selection: null }) : setDrawerOpen(false)}
         >
           <X aria-hidden />
         </Button>
@@ -204,36 +200,31 @@ function InspectorHeader({ closable, title }: { closable: boolean; title?: React
 
 function Inspector({ children, title }: { children: ReactNode; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
-  const { layout } = useStudio();
+  const { layout, location } = useStudio();
+  const isAsset = location.view === "assets";
+  const open = useStudioStore(s => s.inspectorDrawerOpen);
+  const overlay = layout.mode === "drawers";
+  const hidden = layout.inspector === "drawer" && !open;
   return (
     <aside
       aria-label={t("studio_inspector")}
       data-testid="studio-inspector"
-      className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"
+      data-asset={isAsset && location.selection?.kind === "asset" ? `${location.selection.asset_type}/${location.selection.asset_id}` : undefined}
+      data-studio-drawer={overlay ? "inspector" : undefined}
+      data-overlay={overlay || undefined}
+      style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
+      className={`surface-island min-h-0 min-w-0 flex-col overflow-hidden ${hidden ? "hidden" : "flex"} ${overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 w-(--studio-drawer-w) shadow-overlay" : ""}`}
     >
-      <InspectorHeader closable={layout.inspectorDocked} title={title} />
+      <InspectorHeader closable={isAsset || layout.inspectorDocked || overlay} title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
   );
 }
 
-/** 视口 < 1180：检查器覆盖在舞台右侧，打开时不推开其他栏。 */
 function InspectorOverlay({ children, title }: { children: ReactNode; title?: ReactNode }) {
-  const { t } = useTranslation("dashboard");
-  const { layout } = useStudio();
   const open = useStudioStore((s) => s.inspectorDrawerOpen);
-  if (!open) return null;
-  return (
-    <aside
-      aria-label={t("studio_inspector")}
-      data-testid="studio-inspector"
-      data-studio-drawer="inspector"
-      data-overlay="true"
-      style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
-      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
-    >
-      <InspectorHeader closable title={title} />
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-    </aside>
-  );
+  const { layout, location } = useStudio();
+  // 资产编辑单元持有未提交的草稿，收起时隐藏，切换选择才卸载。
+  if (layout.inspector === "drawer" && !open && location.view !== "assets") return null;
+  return <Inspector title={title}>{children}</Inspector>;
 }

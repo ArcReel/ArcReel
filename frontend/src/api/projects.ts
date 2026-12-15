@@ -23,11 +23,6 @@ import type {
   AssistantSessionActivityPayload,
 } from "@/types";
 import type {
-  PresentationReadModel,
-  PresentationRequestOptions,
-  PresentationResourceType,
-} from "@/types/generation/presentation";
-import type {
   DeletedProjectListing,
   FileViewListing,
   RestoreResult,
@@ -103,19 +98,6 @@ function versionsResourcePath(projectName: string, resourceType: string, resourc
     return `${base}/character-derivative/${encodeURIComponent(owner)}/${encodeURIComponent(derivative)}`;
   }
   return `${base}/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}`;
-}
-
-function presentationEndpoint(
-  projectName: string,
-  resourceType: PresentationResourceType,
-  resourceId: string,
-  options: PresentationRequestOptions,
-  suffix = "",
-): string {
-  const query = new URLSearchParams({ variant: options.variant ?? "post_production" });
-  if (options.videoVersion !== undefined) query.set("video_version", String(options.videoVersion));
-  if (options.audioVersion !== undefined) query.set("audio_version", String(options.audioVersion));
-  return `/projects/${encodeURIComponent(projectName)}/presentations/${resourceType}/${encodeURIComponent(resourceId)}${suffix}?${query.toString()}`;
 }
 
 function normalizeDiagnosticsBucket(value: unknown): { code: string; message: string; location?: string }[] {
@@ -420,30 +402,6 @@ export const projectsApi = {
       if (value !== null) query.set(key, String(value));
     }
     return `${API_BASE}${editTimelinePath(project, timeline)}/${path}/download?${query}`;
-  },
-
-  async getPresentation(
-    projectName: string,
-    resourceType: PresentationResourceType,
-    resourceId: string,
-    options: PresentationRequestOptions = {},
-  ): Promise<PresentationReadModel> {
-    const endpoint = presentationEndpoint(projectName, resourceType, resourceId, options);
-    return apiTransport.request(endpoint, { signal: options.signal });
-  },
-
-  async downloadPresentationBundle(
-    projectName: string,
-    resourceType: PresentationResourceType,
-    resourceId: string,
-    options: PresentationRequestOptions = {},
-  ): Promise<{ blob: Blob; filename: string }> {
-    const endpoint = presentationEndpoint(projectName, resourceType, resourceId, options, "/bundle");
-    const response = await fetch(`${API_BASE}${endpoint}`, withAuth());
-    await throwIfNotOk(response, `HTTP ${response.status}`);
-    const disposition = response.headers.get("Content-Disposition") ?? "";
-    const filename = disposition.match(/filename="?([^";]+)"?/)?.[1] ?? `${resourceId}_presentation.zip`;
-    return { blob: await response.blob(), filename };
   },
 
   async listEditTimelines(
