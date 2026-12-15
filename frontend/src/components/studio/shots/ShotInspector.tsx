@@ -305,6 +305,7 @@ export function ShotInspector() {
               disabled={readOnly || pending}
               dirty={dirty}
               videoReady={videoReady}
+              capsLoading={caps.loading}
               reference
               snap={(duration_seconds) => patch({ duration_seconds })}
             />
@@ -317,6 +318,7 @@ export function ShotInspector() {
             disabled={readOnly || pending}
             dirty={dirty}
             videoReady={videoReady}
+            capsLoading={caps.loading}
           />
         )}
       </div>
@@ -347,8 +349,8 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  kind, value, patch, disabled, caps, shot, dirty, videoReady, ...modelMeta
-}: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean }) {
+  kind, value, patch, disabled, caps, shot, dirty, videoReady, capsLoading, ...modelMeta
+}: EditorProps & ModelProps & { disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
   const lines = value.utterances ?? [];
@@ -356,7 +358,7 @@ function StoryboardFields({
   const updateLine = (index: number, next: Utterance) =>
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
-  const dock = { ...modelMeta, value, patch, shot, disabled, dirty, videoReady };
+  const dock = { ...modelMeta, value, patch, shot, disabled, dirty, videoReady, capsLoading };
   const bodyText = value[body] ?? "";
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-3.5 text-sm">
@@ -441,24 +443,70 @@ function StoryboardFields({
 
 function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapabilities }) {
   const { t } = useTranslation("dashboard");
-  const slots = caps.supportedDurations ?? caps.rawDurations ?? [];
+  const slots = useMemo(
+    () => [...(caps.supportedDurations ?? caps.rawDurations ?? [])].sort((a, b) => a - b),
+    [caps.supportedDurations, caps.rawDurations],
+  );
   const estimate = useShotTiming(kind, value);
   const duration = value.duration_seconds;
-  const snap = duration && slots.length && !slots.includes(duration)
-    ? slots.reduce((a, b) => Math.abs(a - duration) < Math.abs(b - duration) ? a : b) : null;
   const set = (seconds: number | null) => patch({ duration_seconds: seconds });
   const segmented = slots.length > 0 && slots.length <= 6;
-  const extend = estimate > (duration ?? 0) ? estimate : null;
+  const unsupported = duration != null && slots.length > 0 && !slots.includes(duration);
+  const needsLonger = estimate > (duration ?? 0);
+  const maxSlot = slots.at(-1) ?? null;
+
+  // 离散档位模型只推荐合法档位：台词偏长时选能覆盖估算的最小档位，否则选最接近的合法档位。
+  const fitSlot = (target: number) => slots.find((n) => n >= target) ?? null;
+  const nearestSlot = duration != null && slots.length > 0
+    ? slots.reduce((a, b) => (Math.abs(a - duration) < Math.abs(b - duration) ? a : b))
+    : null;
+  const suggested = unsupported
+    ? (needsLonger ? fitSlot(estimate) : null) ?? nearestSlot
+    : needsLonger
+      ? (slots.length > 0 ? fitSlot(estimate) : estimate)
+      : null;
+  const exceedsMax = needsLonger && maxSlot !== null && estimate > maxSlot;
+
+  const hintParts: string[] = [];
+  if (unsupported) hintParts.push(t("shots_duration_unsupported", { n: duration }));
+  if (needsLonger) hintParts.push(t("shots_duration_speech_hint", { n: estimate }));
+  if (exceedsMax) hintParts.push(t("shots_duration_split_hint", { max: maxSlot }));
+  const actionLabel = suggested == null
+    ? null
+    : unsupported
+      ? t("shots_duration_use", { n: suggested })
+      : duration
+        ? t("shots_extend", { n: suggested })
+        : t("script_estimate", { count: suggested });
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-      <span className="mr-auto font-medium text-muted-foreground">{t("shots_duration")}</span>
-      {segmented && <SegmentedControl className="shot-seg" variant="square" label={t("script_seconds")} value={String(duration)}
-        options={slots.map((n) => ({ value: String(n), label: n + "s" }))} onChange={(v) => set(Number(v))} />}
-      {(!segmented || snap !== null) && <Input className="h-7 w-16 rounded-lg border-border/50 bg-background/85 px-1 text-center font-mono tabular-nums dark:bg-background/85" type="number" min={1}
-        aria-label={t("script_seconds")} value={duration ?? ""} onChange={(e) => set(e.target.value ? Number(e.target.value) : null)} />}
-      {extend && <Button size="xs" variant="secondary" className="rounded-full" onClick={() => set(estimate)}>
-        {duration ? t("shots_extend", { n: estimate }) : t("script_estimate", { count: estimate })}</Button>}
-      {snap && snap !== extend && <Button size="xs" variant="secondary" className="rounded-full" onClick={() => set(snap)}>{t("shots_snap", { n: snap })}</Button>}
+    <div className="space-y-1.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-muted-foreground">{t("shots_duration")}</span>
+        {segmented ? (
+          <SegmentedControl className="shot-seg" variant="square" label={t("script_seconds")}
+            value={duration != null && slots.includes(duration) ? String(duration) : ""}
+            options={slots.map((n) => ({ value: String(n), label: n + "s" }))}
+            onChange={(v) => set(Number(v))} />
+        ) : (
+          <div className="flex items-center gap-1">
+            <Input className="h-7 w-16 rounded-lg border-border/50 bg-background/85 px-1 text-center font-mono tabular-nums dark:bg-background/85"
+              type="number" min={1} aria-label={t("script_seconds")} value={duration ?? ""}
+              onChange={(e) => set(e.target.value ? Number(e.target.value) : null)} />
+            <span className="text-muted-foreground">s</span>
+          </div>
+        )}
+      </div>
+      {(hintParts.length > 0 || actionLabel) && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-background/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1">{hintParts.join(" · ")}</span>
+          {actionLabel && suggested != null && (
+            <Button size="xs" variant="secondary" className="h-6 shrink-0 rounded-full px-2 text-[11px]" onClick={() => set(suggested)}>
+              {actionLabel}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -481,13 +529,14 @@ function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video"; onC
 
 function MediaActionDock({
   media, options, settings, project, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
-  shot, disabled, dirty, videoReady, reference, snap,
+  shot, disabled, dirty, videoReady, capsLoading, reference, snap,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
   media: "image" | "video";
   shot: ShotFacts;
   disabled: boolean;
   dirty: boolean;
   videoReady: boolean;
+  capsLoading: boolean;
   reference?: boolean;
   snap?: (seconds: number) => void;
 }) {
@@ -555,8 +604,19 @@ function MediaActionDock({
           {!video && (
             <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
           )}
-          {video && videoReady && (
-            <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={disabled} dirty={dirty} snap={snap} />
+          {video && (
+            videoReady ? (
+              <GenerateButton resource={reference ? "reference_video" : "video"} shot={shot} disabled={disabled} dirty={dirty} snap={snap} />
+            ) : !capsLoading && (
+              <div className="w-full space-y-1">
+                <Button variant="outline" className="h-auto min-h-9 w-full justify-center px-2" disabled>
+                  {t(`shots_video_${shot.video ? "redo" : "new"}`)}
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  {t(shot.status?.storyboard_status === "stale" ? "shots_video_needs_fresh_image" : "shots_video_needs_image")}
+                </p>
+              </div>
+            )
           )}
         </>
       )}

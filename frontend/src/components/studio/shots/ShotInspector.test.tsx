@@ -148,4 +148,6 @@ it("shows resolved project default models and effective project params in the me
   expect(await screen.findByText("Veo 3.1 · 默认")).toBeVisible();
   expect(screen.getByText("16:9 · 2K")).toBeVisible();
   expect(screen.getByText("1080p · 含原生音频")).toBeVisible();
+  expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
+  expect(screen.getByText("需先生成分镜图")).toBeVisible();
 });
