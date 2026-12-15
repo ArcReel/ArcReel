@@ -142,10 +142,14 @@ function camera({ position, target, fov }, aspect) {
   return cam;
 }
 
-function measure(canvas) {
+function measure(canvas, depth) {
   const context = canvas.getContext("2d");
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
   const values = { lin: { count: 0, x: 0 }, gu: { count: 0, x: 0 }, su: { count: 0, x: 0 } };
+  let visible = 0,
+    covered = 0,
+    spill = 0;
+  const sums = new Map();
   for (let i = 0; i < pixels.length; i += 4) {
     const r = pixels[i],
       g = pixels[i + 1],
@@ -161,7 +165,28 @@ function measure(canvas) {
     if (actor) {
       actor.count++;
       actor.x += (i / 4) % canvas.width;
+      visible++;
+      if (depth) {
+        if (depth[i] > 0) covered++;
+        sums.set(actor, (sums.get(actor) ?? 0) + depth[i]);
+      }
+    } else if (depth && depth[i] > 0) {
+      spill++;
     }
+  }
+  if (depth) {
+    return {
+      // An over-the-shoulder foreground actor can cover either upper corner.
+      background: depth[Math.floor(canvas.width / 2) * 4],
+      coverage: covered / visible,
+      spill: spill / visible,
+      ...Object.fromEntries(
+        Object.entries(values).map(([name, actor]) => [
+          name,
+          (sums.get(actor) ?? 0) / Math.max(actor.count, 1),
+        ]),
+      ),
+    };
   }
   for (const actor of Object.values(values)) actor.x /= Math.max(1, actor.count);
   return values;
@@ -250,6 +275,27 @@ export async function render(canvas, spec) {
     if (!pixels[key].count) throw new Error("empty viewport");
   }
   renderer.setScissorTest(false);
+  // Encode linear camera-space metres, not the non-linear GPU depth buffer.
+  // The visible range excludes black so distant actors remain distinct from the background.
+  const depthMaterial = new T.ShaderMaterial({
+    uniforms: { bounds: { value: new T.Vector2() } },
+    vertexShader: `
+      varying float distanceZ;
+      void main() {
+        vec4 viewPosition = modelViewMatrix * vec4(position, 1.);
+        distanceZ = -viewPosition.z;
+        gl_Position = projectionMatrix * viewPosition;
+      }`,
+    fragmentShader: `
+      uniform vec2 bounds;
+      varying float distanceZ;
+      void main() {
+        float z = clamp((distanceZ - bounds.x) / (bounds.y - bounds.x), 0., 1.);
+        gl_FragColor = vec4(vec3(mix(1., .24, z)), 1.);
+      }`,
+  });
+  const depthCanvas = document.createElement("canvas");
+  const depthContext = depthCanvas.getContext("2d", { willReadFrequently: true });
   function capture(c, name, sign = 1, portrait = false) {
     place(c, sign);
     const [w, h] = portrait ? [576, 1024] : [1024, 576];
@@ -267,6 +313,26 @@ export async function render(canvas, spec) {
     snapshot.height = h;
     ctx.drawImage(canvas, 0, 0);
     pixels[name] = measure(snapshot);
+    if (!portrait && name !== "restored") {
+      const distances = Object.values(actors)
+        .filter((body) => body.visible)
+        .map((body) => -cam.worldToLocal(body.position.clone().setY(1)).z);
+      depthMaterial.uniforms.bounds.value.set(Math.min(...distances) - 0.45, Math.max(...distances) + 0.45);
+      const background = scene.background;
+      try {
+        scene.background = new T.Color(0);
+        scene.overrideMaterial = depthMaterial;
+        renderer.render(scene, cam);
+        shots[name + "-z"] = canvas.toDataURL("image/png");
+        depthCanvas.width = w;
+        depthCanvas.height = h;
+        depthContext.drawImage(canvas, 0, 0);
+        pixels[name + "-z"] = measure(snapshot, depthContext.getImageData(0, 0, w, h).data);
+      } finally {
+        scene.background = background;
+        scene.overrideMaterial = null;
+      }
+    }
     sample();
   }
   for (const [i, c] of spec.cases.entries()) {
@@ -278,6 +344,7 @@ export async function render(canvas, spec) {
   capture(spec.cases[0], "portrait", 1, true);
   capture(spec.cases[0], "restored");
   shots.overview = sheet.toDataURL();
+  depthMaterial.dispose();
   scene.traverse((obj) => {
     obj.geometry?.dispose();
     obj.material?.dispose();

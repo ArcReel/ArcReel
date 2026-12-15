@@ -1,0 +1,75 @@
+{
+  "1": {
+    "class_type": "DiffusionModelLoaderKJ",
+    "_meta": {"title": "Qwen Image 2512 · BF16 compute"},
+    "inputs": {
+      "model_name": "qwen_image_2512_fp8_e4m3fn.safetensors",
+      "weight_dtype": "bf16", "compute_dtype": "bf16", "patch_cublaslinear": true,
+      "sage_attention": "disabled", "enable_fp16_accumulation": true
+    }
+  },
+  "2": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {"model": ["1", 0], "lora_name": "Qwen-Image-2512-Lightning-4steps-V1.0-fp32.safetensors", "strength_model": 1.0}
+  },
+  "3": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {"model": ["2", 0], "shift": 3.1, "sampling": "flow"}
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {"vae_name": "qwen_image_vae.safetensors"}
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "Shot description"},
+    "inputs": {
+      "clip": ["4", 0],
+      "text": "电影分镜插画，越肩中景，两个成年人交谈。对焦于两米外的一位年长男士，深棕色皮肤，雪白的短卷发，戴圆框眼镜，穿整套纯深紫色男士西装、白衬衣、紫色领带。完整的正脸和上半身，微微侧头看着镜头前的另一人。极近前景是背对镜头的女士，画面边缘只露出她乌黑的齐耳短发后脑勺、红围巾和米色风衣一侧肩膀，头部被画框大幅裁切。两人衣服颜色截然不同。背景为红砖墙和三扇拱窗的画室，暖色侧光。复古丝网版画风格，干净的色块与深色轮廓，无文字。"
+    }
+  },
+  "7": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {"conditioning": ["6", 0]}
+  },
+  "8": {
+    "class_type": "ControlNetLoader",
+    "inputs": {"control_net_name": "Qwen-Image-2512-Fun-Controlnet-Union-2602.safetensors"}
+  },
+  "9": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "Camera depth (near = white)"},
+    "inputs": {"image": "ArcReel-Director-P0-shoulder-z.png"}
+  },
+  "10": {
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {"title": "Qwen Fun Union · Depth"},
+    "inputs": {
+      "positive": ["6", 0], "negative": ["7", 0], "control_net": ["8", 0],
+      "image": ["9", 0], "vae": ["5", 0], "strength": 0.85, "start_percent": 0.0, "end_percent": 1.0
+    }
+  },
+  "11": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {"width": 1024, "height": 576, "batch_size": 1}
+  },
+  "12": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["3", 0], "positive": ["10", 0], "negative": ["10", 1], "latent_image": ["11", 0],
+      "seed": 27183, "steps": 4, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0
+    }
+  },
+  "13": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {"samples": ["12", 0], "vae": ["5", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}
+  },
+  "14": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["13", 0], "filename_prefix": "ArcReel/Director-P0/Qwen-Depth"}
+  }
+}

@@ -53,6 +53,14 @@ try {
   for (const c of spec.cases) {
     const front = pixels[c.id];
     const reverse = pixels[`${c.id}-reverse`];
+    for (const suffix of ["", "-reverse"]) {
+      const pass = pixels[`${c.id}${suffix}-z`];
+      assert.ok(pass && pass.background === 0, "depth background must be black");
+      assert.ok(pass.coverage > 0.98 && pass.spill < 0.02, "depth must register with visible actors");
+      if (c.id === "dialogue") assert.ok(Math.abs(pass.lin - pass.gu) < 5);
+      else assert.ok(pass.lin > pass.gu + 30, "foreground must be brighter than middle ground");
+      if (c.id === "depth") assert.ok(pass.gu > pass.su + 30);
+    }
     for (const name of Object.keys(c.actors)) {
       assert.ok(front[name].count > 1000, `missing ${name} in ${c.id}`);
       assert.ok(Math.abs(reverse[name].x + front[name].x - 1023) < 4, `wrong mirror in ${c.id}`);
