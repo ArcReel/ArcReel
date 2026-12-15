@@ -25,9 +25,9 @@ export interface StudioContextValue {
   canReturn: boolean;
   returnToOrigin: () => void;
   dismissReturn: () => void;
-  /** 打开会话（"new" 为新会话草稿）。面板关闭时从 origin 所在的会话行形变展开。 */
-  openSession: (session: string, origin?: HTMLElement | null) => void;
-  /** 关闭面板并收回到原会话行，焦点回到该行；行不可见时回到会话组头。 */
+  /** 打开会话（"new" 为新会话草稿）。 */
+  openSession: (session: string) => void;
+  /** 关闭面板后焦点回到原会话行；行不可见时回到会话组头。 */
   closeAgent: () => void;
 }
 

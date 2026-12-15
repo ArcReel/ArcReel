@@ -12,7 +12,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget } from "@/types";
 import { ColumnResize } from "./layout/ColumnResize";
 import { useStudioLayout } from "./layout/useStudioLayout";
-import { morphAgentPanel } from "./agent/panel-morph";
+import { transitionAgentPanel } from "./agent/panel-morph";
 import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
 import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
@@ -154,20 +154,23 @@ function StudioProject({
 
   useStudioSessionRoute(location, go, agent);
   const openSession = useCallback(
-    (session: string, origin?: HTMLElement | null) => {
+    (session: string) => {
       const next = { ...location, session, approvalId: null };
       if (location.session !== null) go(next);
-      else morphAgentPanel(() => go(next), { from: origin });
+      else transitionAgentPanel(() => go(next));
     },
     [go, location],
   );
   const closeAgent = useCallback(() => {
-    // 收回目标在提交后才确定：侧栏可能已从图标栏恢复，会话组也可能是收起的。
-    const findTarget = () =>
-      document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`) ??
-      document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
-    morphAgentPanel(() => go({ ...location, session: null, approvalId: null }), { to: findTarget });
-    findTarget()?.focus({ preventScroll: true });
+    transitionAgentPanel(
+      () => go({ ...location, session: null, approvalId: null }),
+      () => {
+        const target =
+          document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`) ??
+          document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
+        target?.focus({ preventScroll: true });
+      },
+    );
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
   const closeInspector = useCallback(() => {

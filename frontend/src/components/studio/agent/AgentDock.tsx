@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { lazy, Suspense, type Ref } from "react";
 import type { DraftRef } from "@/stores/assistant-store";
 import { AgentComposer, type AgentComposerHandle } from "./AgentComposer";
 import { useTranslation } from "react-i18next";
@@ -7,8 +7,12 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import type { FocusTarget } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentApprovalCard } from "./AgentApprovalCard";
-import { AgentQuestionnaireCard } from "./AgentQuestionnaireCard";
+import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 import { Button } from "@/components/ui/button";
+
+const AgentQuestionnaireCard = lazy(async () => ({
+  default: (await import("./AgentQuestionnaireCard")).AgentQuestionnaireCard,
+}));
 
 export function AgentDock({ agent, approvalId, onLocate, follow, composer, draftKey, currentRef, readonly, onNewSession }: {
   agent: AssistantSessionApi;
@@ -78,10 +82,12 @@ function AgentInteraction({ api, approvalId, onLocate, follow }: {
   const listError = useAssistantStore((s) => s.sessionListError);
 
   if (pendingQuestion) return (
-    <AgentQuestionnaireCard
-      pendingQuestion={pendingQuestion} answering={answering} error={error}
-      onSubmit={(id, answers) => { follow?.(); voidCall(api.answerQuestion(id, answers)); }}
-    />
+    <Suspense fallback={<div className="mx-3 mb-3"><AgentOptionsSkeleton /></div>}>
+      <AgentQuestionnaireCard
+        pendingQuestion={pendingQuestion} answering={answering} error={error}
+        onSubmit={(id, answers) => { follow?.(); voidCall(api.answerQuestion(id, answers)); }}
+      />
+    </Suspense>
   );
   if (pendingApproval) return (
     <AgentApprovalCard

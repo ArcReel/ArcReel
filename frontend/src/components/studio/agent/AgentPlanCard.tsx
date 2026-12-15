@@ -37,19 +37,21 @@ export function AgentPlanCard({ todos }: { todos: TodoItem[] }) {
           </span>
           <ChevronDown aria-hidden data-icon="inline-end" className="text-muted-foreground transition-transform group-aria-expanded/button:rotate-180" />
         </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div
-            role="region"
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
-            tabIndex={0}
-            aria-label={t("todo_list_label")}
-            className="relative max-h-64 overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <ul className="flex flex-col gap-1">
-              {todos.map((todo, index) => (
-                <TodoRow key={`${index}-${todo.content}`} todo={todo} />
-              ))}
-            </ul>
+        <CollapsibleContent className="sg-agent-fold" inert={!open}>
+          <div className="min-h-0 overflow-hidden">
+            <div
+              role="region"
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+              tabIndex={0}
+              aria-label={t("todo_list_label")}
+              className="relative max-h-64 overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
+            >
+              <ul className="flex flex-col gap-1">
+                {todos.map((todo, index) => (
+                  <TodoRow key={`${index}-${todo.content}`} todo={todo} />
+                ))}
+              </ul>
+            </div>
           </div>
         </CollapsibleContent>
       </Collapsible>

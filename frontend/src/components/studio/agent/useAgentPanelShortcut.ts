@@ -9,7 +9,7 @@ function isEditable(target: EventTarget | null): boolean {
 /** 斜杠键开合 Agent 面板：打开时回到上次的会话或最新会话，正在输入时不拦截。 */
 export function useAgentPanelShortcut(
   open: boolean,
-  openSession: (session: string, origin?: HTMLElement | null) => void,
+  openSession: (session: string) => void,
   closeAgent: () => void,
 ) {
   useEffect(() => {
@@ -23,7 +23,7 @@ export function useAgentPanelShortcut(
       }
       const { currentSessionId, isDraftSession, sessions } = useAssistantStore.getState();
       const session = isDraftSession ? NEW_SESSION : currentSessionId ?? sessions[0]?.id ?? NEW_SESSION;
-      openSession(session, document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(session)}"]`));
+      openSession(session);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

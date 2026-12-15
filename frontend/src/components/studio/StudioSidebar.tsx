@@ -320,7 +320,7 @@ function SessionSection({ rail }: { rail: boolean }) {
           aria-label={t("studio_session_new")}
           title={t("studio_session_new")}
           aria-pressed={newOpen}
-          onClick={(event) => openSession(NEW_SESSION, event.currentTarget)}
+          onClick={() => openSession(NEW_SESSION)}
         >
           <Plus aria-hidden />
         </Button>
@@ -345,7 +345,7 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-label={label}
                   title={rail ? label : undefined}
                   className={cn(rowClass(open, rail), rail ? "rail-pin h-auto flex-col gap-1 py-1" : "pr-8")}
-                  onClick={(event) => openSession(session.id, event.currentTarget)}
+                  onClick={() => openSession(session.id)}
                 >
                   <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
                   {rail ? <span className="max-w-full truncate text-[.735rem] leading-tight">{[...name.trim()].slice(0, 4).join("")}</span> : (

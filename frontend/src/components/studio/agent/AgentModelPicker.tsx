@@ -322,7 +322,12 @@ function ModelPicker({
         </span>
         <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-[min(40rem,calc(100vw-2rem))]" data-testid="agent-model-picker">
+      <PopoverContent
+        side="top"
+        align="start"
+        className="sg-agent-picker w-[min(40rem,calc(100vw-2rem))] data-closed:overflow-hidden"
+        data-testid="agent-model-picker"
+      >
         {loadState === "failed" ? (
           <div role="alert" className="flex items-center gap-2 p-3 text-xs">
             {t("common:load_failed")}
