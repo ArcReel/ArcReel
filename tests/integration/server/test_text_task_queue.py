@@ -527,7 +527,11 @@ async def test_writing_rechecks_source_before_model_call(tmp_path, file_db_facto
 
 @pytest.mark.parametrize(
     ("interruption", "code"),
-    [(ConnectionError("stream interrupted"), "writing_interrupted"), (TextWaitTimeout(), "text_wait_timeout")],
+    [
+        (ConnectionError("stream interrupted"), "writing_interrupted"),
+        (TextWaitTimeout(), "text_wait_timeout"),
+        (None, "stop"),
+    ],
 )
 async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual_shot(
     tmp_path, file_db_factory, monkeypatch, interruption, code
@@ -552,6 +556,7 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
     afternoon = first.replace("早晨", "午后")
     last = first.replace("早晨", "入夜")
     prompts = []
+    partial = asyncio.Event()
 
     async def stream(request):
         prompts.append(request.prompt)
@@ -561,6 +566,10 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
             yield TextDelta("nk>" + first + "</think>" + first[:5])
             yield TextDelta(first[5:])
             yield TextDelta("\n" + afternoon[:15])
+            if interruption is None:
+                partial.set()
+                await asyncio.Event().wait()
+                pytest.fail("Expected the user to stop the active writer")
             raise interruption
         yield TextDelta(afternoon + "\n" + last)
         yield BackendTextGenerationResult(afternoon + "\n" + last, "local", "stub")
@@ -587,7 +596,16 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
                 services,
             )
             assert submitted.value, submitted.problem
-            return await wait_for_task(submitted.value.members[0].task_id, 0.01, queue=queue)
+            task_id = submitted.value.members[0].task_id
+            if code == "stop" and not partial.is_set():
+                from server.services.tasks.text_tasks import stop_script_writer
+
+                await asyncio.wait_for(partial.wait(), timeout=5)
+                assert not await stop_script_writer("different-project", task_id)
+                assert await stop_script_writer("book", task_id)
+                assert not await stop_script_writer("book", task_id)
+                return await queue.get_task(task_id)
+            return await wait_for_task(task_id, 0.01, queue=queue)
         finally:
             await worker.stop()
 
@@ -601,8 +619,11 @@ async def test_script_stream_resumes_only_unwritten_source_and_undo_keeps_manual
         assert ScriptBatchEditor(pm).execute("book", command).success
 
     failed = await run()
-    assert failed["status"] == "failed"
-    assert problem_from_task_failure(failed["error_message"]).code == code
+    if code == "stop":
+        assert failed["status"] == "cancelled"
+    else:
+        assert failed["status"] == "failed"
+        assert problem_from_task_failure(failed["error_message"]).code == code
     [morning] = read()["segments"]
     assert (morning["novel_text"], morning["image_prompt"]) == ("早晨。", "日出")
     edit(op="insert", item={**morning, "novel_text": "手改。"})

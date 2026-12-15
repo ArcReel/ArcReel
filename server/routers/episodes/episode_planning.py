@@ -8,7 +8,7 @@ import asyncio
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.infra.api_errors import ConflictError, UnprocessableError
@@ -24,6 +24,7 @@ from server.services.episodes.planning import (
 )
 from server.services.episodes.writing import RedoScriptRequest, WriteScriptRequest, write_script
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem, ToolRequest, json_value
+from server.services.tasks.text_tasks import stop_script_writer
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,14 @@ async def submit_script_writing(project_name: str, req: WriteScriptRequest | Con
             )
         raise UnprocessableError(problem.code).with_diagnostic(problem.detail)
     return {"batch": json_value(outcome.value)}
+
+
+@router.post("/projects/{project_name}/script-writing/{task_id}/stop", status_code=204)
+async def stop_script_writing(project_name: str, task_id: str, user: CurrentUser):
+    """停止本实例上的写稿流，保留已提交的镜头。排队任务沿用普通取消入口。"""
+    if not await stop_script_writer(project_name, task_id):
+        raise ConflictError("task_running_not_cancellable", id=task_id)
+    return Response(status_code=204)
 
 
 @router.post("/projects/{project_name}/episode-planning")

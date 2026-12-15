@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
@@ -9,10 +9,11 @@ import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioFailureCanvas, StudioPendingProvider } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
-import { ScriptStatus, StageHeader } from "./StageHeader";
-import { WholeBook } from "./script/EpisodeSourceView";
-import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
-import { ShotReadContext, useShotRead, useShotStageRead } from "./shots/episode-shots";
+import { StageHeader } from "./StageHeader";
+import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
+import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutlineInspector";
+import { ScriptEditor } from "./script/ScriptEditor";
+import { ShotReadContext, useEpisodeScript, useShotStageRead } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
 import { StudioExport } from "./StudioExport";
 import { StudioProjectSettings } from "./settings/StudioProjectSettings";
@@ -41,8 +42,10 @@ interface StageMount {
   bin?: () => ReactNode;
 }
 
+const WholeBook = lazy(() => import("./script/EpisodeSourceView").then(m => ({ default: m.WholeBook })));
+
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
-  script: { stage: () => <ScriptStage />, inspector: () => <InspectorScroll><ScriptInspector /></InspectorScroll> },
+  script: { stage: () => <ScriptEditor />, inspector: () => <InspectorScroll><ScriptOutlineInspector /></InspectorScroll>, title: () => <ScriptOutlineTitle /> },
   assets: { stage: () => <AssetStage />, inspector: () => null },
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
@@ -58,15 +61,26 @@ function EpisodeOnly({ children }: { children: ReactNode }) {
   return location.episode === null ? null : children;
 }
 
-/** 脚本和分镜共享舞台挂载点，只有分镜阶段请求产物状态。 */
+/** 脚本和分镜共用分集脚本投影，只有分镜阶段请求产物状态。 */
 function ShotScope({ children }: { children: ReactNode }) {
   const read = useShotStageRead();
   return <ShotReadContext.Provider value={read}>{children}</ShotReadContext.Provider>;
 }
 
+function ScriptScope({ children, episode }: { children: ReactNode; episode: number }) {
+  const read = useEpisodeScript();
+  const script = useScriptManuscript(episode, read);
+  return <ScriptContext.Provider value={script}>{children}</ScriptContext.Provider>;
+}
+
 function StageScope({ children }: { children: ReactNode }) {
   const { location } = useStudio();
-  if (location.stage === "shots" || location.stage === "script") return <ShotScope>{children}</ShotScope>;
+  if (location.stage === "script" && location.episode !== null) return (
+    <ScriptScope key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
+      {children}
+    </ScriptScope>
+  );
+  if (location.stage === "shots") return <ShotScope>{children}</ShotScope>;
   if (location.stage !== "edit" || location.episode === null) return children;
   return (
     <EditSessionProvider key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
@@ -193,23 +207,9 @@ function NoEpisodeStage() {
     <div className="relative min-h-0 flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-2xl space-y-4">
         <p className="font-medium">{t("studio_episode_empty_title")}</p>
-        <WholeBook />
+        <Suspense><WholeBook /></Suspense>
       </div>
     </div>
-  );
-}
-
-function ScriptStage() {
-  const { t } = useTranslation("dashboard");
-  const result = useShotRead();
-  const { location } = useStudio();
-  return (
-    <>
-      <StageHeader title={t("studio_stage_script")}>
-        <ScriptStatus {...result} />
-      </StageHeader>
-      {location.episode !== null && <ScriptEditor key={JSON.stringify([location.project,location.episode])} episode={location.episode} status={result.status}/>}
-    </>
   );
 }
 

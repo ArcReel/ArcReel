@@ -142,6 +142,12 @@ export const episodesApi = {
     });
   },
 
+  stopScriptWriting(project: string, taskId: string): Promise<void> {
+    return apiTransport.request(`/projects/${encodeURIComponent(project)}/script-writing/${encodeURIComponent(taskId)}/stop`, {
+      method: "POST",
+    });
+  },
+
   /**
    * 从整本上次停下的位置逐窗续切。
    * @enqueue

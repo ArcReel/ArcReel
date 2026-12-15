@@ -4,7 +4,11 @@ import { episodesApi } from "@/api/episodes";
 import type { EpisodeScriptSnapshot, ScriptEditOperation, ScriptRevision } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "../studio-context";
-import { identity, rows, shotAssetFields, textFor, type Kind, type Shot } from "./content";
+import { identity, rows, shapes, shotAssetFields, type Kind, type Shot } from "./content";
+
+import { ShotSummary } from "./ShotSummary";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } from "@/components/ui/sheet";
+import { useScript } from "./useScriptManuscript";
 
 type History = EpisodeScriptSnapshot & { history: ScriptRevision[] };
 type Props = {
@@ -12,33 +16,6 @@ type Props = {
   kind: Kind;
   commit: (base: number, operation: ScriptEditOperation) => Promise<boolean>;
 };
-
-export function ShotSummary({ kind, shot }: { kind: Kind; shot?: Shot }) {
-  const { t } = useTranslation("dashboard");
-  if (!shot) return <span className="text-muted-foreground">—</span>;
-  return (
-    <div className="min-w-0 space-y-2 whitespace-pre-wrap wrap-anywhere text-sm">
-      <strong>
-        {identity(shot, kind)} · {shot.duration_seconds ?? "—"} s
-      </strong>
-      <p>{textFor(shot, kind)}</p>
-      {shotAssetFields(kind).map(({ key, label }) =>
-        Array.isArray(shot[key]) && shot[key].length > 0 ? (
-          <p key={key}>
-            {t(label)} · {shot[key].join(", ")}
-          </p>
-        ) : null,
-      )}
-      {(["source_text", "image_prompt", "video_prompt", "section", "note"] as const).map((key) =>
-        shot[key] ? (
-          <p className="text-muted-foreground" key={key}>
-            {t(`script_${key}`)} · {String(shot[key])}
-          </p>
-        ) : null,
-      )}
-    </div>
-  );
-}
 
 function differences(left: EpisodeScriptSnapshot, right: EpisodeScriptSnapshot, kind: Kind) {
   const index = ({ script }: EpisodeScriptSnapshot) =>
@@ -52,7 +29,50 @@ function differences(left: EpisodeScriptSnapshot, right: EpisodeScriptSnapshot, 
   });
 }
 
-export function ScriptHistory({ file, kind, commit }: Props) {
+function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kind: Kind }) {
+  const { t } = useTranslation("dashboard");
+  const fields = [
+    { key: shapes[kind].body, label: "script_" + shapes[kind].body },
+    { key: "duration_seconds", label: "script_seconds" },
+    { key: "utterances", label: "script_line" },
+    ...shotAssetFields(kind),
+    ...["source_text", "image_prompt", "video_prompt", "section", "note"].map(key => ({ key, label: "script_" + key })),
+    { key: "image_model", label: "shots_image_model" },
+    { key: "video_model", label: "shots_video_model" },
+  ].filter(({ key }) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  function display(shot: Shot, key: string) {
+    if (key === "utterances") return shot.utterances?.map(line =>
+      [line.speaker || t("script_voiceover"), line.text].join(" · ")).join("\n") || "—";
+    const value = shot[key];
+    if (Array.isArray(value)) return value.join(", ") || "—";
+    return typeof value === "number" || typeof value === "string" ? value : "—";
+  }
+  return <dl className="space-y-3">
+    {fields.map(({ key, label }) => <div key={key}>
+      <dt className="mb-1 text-xs text-muted-foreground">{t(label)}</dt>
+      <dd className="grid grid-cols-2 gap-2 whitespace-pre-wrap wrap-anywhere">
+        <span className="rounded-lg bg-muted p-2">{display(before, key)}</span>
+        <span className="rounded-lg bg-primary/10 p-2">{display(after, key)}</span>
+      </dd>
+    </div>)}
+  </dl>;
+}
+
+export default function ScriptHistory() {
+  const { t } = useTranslation("dashboard");
+  const { history, setHistory, busy, notice, file, kind, commit } = useScript();
+  return <Sheet open={!!history} onOpenChange={open => { if (!busy) setHistory(open); }}>
+    <SheetContent className="sb-history data-[side=right]:w-[min(54rem,94vw)]">
+      <SheetHeader><SheetTitle>{t("script_history")}</SheetTitle></SheetHeader>
+      <SheetBody>
+        {notice && <p role="alert" className="mb-3 text-warn">{notice}</p>}
+        {file && <fieldset disabled={busy} className="min-w-0"><RevisionPair file={file} kind={kind} commit={commit}/></fieldset>}
+      </SheetBody>
+    </SheetContent>
+  </Sheet>;
+}
+
+function RevisionPair({ file, kind, commit }: Props) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const [latest, setLatest] = useState<History>();
@@ -88,7 +108,8 @@ export function ScriptHistory({ file, kind, commit }: Props) {
     let live = true;
     const read = (n: number) =>
       n === latest.revision ? latest : episodesApi.getScriptHistory(location.project, file, n);
-    void Promise.all([read(left), read(right)])
+    const from = read(left);
+    void Promise.all([from, left === right ? from : read(right)])
       .then((data) => {
         if (live) setPair(data);
       })
@@ -114,7 +135,7 @@ export function ScriptHistory({ file, kind, commit }: Props) {
   };
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="glass-surface sticky top-0 z-10 grid grid-cols-2 gap-3 rounded-xl p-3">
         {[left, right].map((number, index) => (
           <label key={index} className="grid min-w-0 gap-1 text-sm">
             {t(index ? "script_target" : "script_compare")}
@@ -169,11 +190,18 @@ export function ScriptHistory({ file, kind, commit }: Props) {
           </Button>
         )}
       </div>
+      {changes === null && <p role="status">{t("common:loading")}</p>}
       {changes?.length === 0 && <p className="text-muted-foreground">{t("script_identical")}</p>}
       {changes?.map(({ id, from, to }) => (
-        <div className="grid grid-cols-2 gap-4 border-t border-border pt-3" key={id}>
+        <section className="rounded-xl border p-3" key={id}>
+          <h3 className="mb-2 flex gap-2 font-medium">
+            <span className="sb-id">{id}</span>
+            {t(!from ? "script_action_insert" : !to ? "script_action_remove" : from.position !== to.position ? "script_action_move" : "script_action_edit")}
+            {from && to && from.position !== to.position && <span>{from.position} → {to.position}</span>}
+          </h3>
+          {from && to ? <ChangedFields kind={kind} before={from.shot} after={to.shot}/> : <div className="grid grid-cols-2 gap-2">
           {[from, to].map((entry, i) => (
-            <div className="min-w-0" key={i}>
+            <div className={`min-w-0 rounded-lg p-2 ${i ? "bg-primary/5" : "bg-muted/60"}`} key={i}>
               {entry && (
                 <span className="text-xs text-muted-foreground">
                   {t("script_position", { number: entry.position })}
@@ -182,7 +210,8 @@ export function ScriptHistory({ file, kind, commit }: Props) {
               <ShotSummary kind={kind} shot={entry?.shot} />
             </div>
           ))}
-        </div>
+          </div>}
+        </section>
       ))}
     </div>
   );

@@ -82,9 +82,9 @@ function mockEpisodes() {
 it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文件后显示镜头", async () => {
   const getScript = mockEpisodes().mockRejectedValue(new Error("503"));
   await openWorkbench("live/episodes/1/script");
-  const stage = screen.getByTestId("studio-stage");
-  expect(stage).toHaveTextContent("本集脚本加载失败");
+  expect(screen.getByTestId("studio-stage")).toHaveTextContent("本集脚本加载失败");
   fireEvent.click(screen.getByRole("button", { name: "分镜" }));
+  const stage = screen.getByTestId("studio-stage");
   expect(stage).toHaveTextContent("本集脚本加载失败");
 
   getScript.mockResolvedValue({

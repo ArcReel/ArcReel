@@ -11,7 +11,7 @@ const { values } = parseArgs({ options: {
 
 async function fixture(request) {
   if (values.project) return encodeURIComponent(values.project);
-  const name = values.scenario === "filmstrip" ? "studio-filmstrip-probe" : "studio-shell-probe";
+  const name = `studio-${values.scenario}-probe`;
   const path = "/api/v1/projects";
   const projects = await request.get(path);
   if (!projects.ok()) throw new Error(await projects.text());
@@ -29,7 +29,7 @@ async function fixture(request) {
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
   }
-  if (values.scenario === "filmstrip") {
+  if (values.scenario === "filmstrip" || values.scenario === "manuscript") {
     const base = `${path}/${name}`;
     await post("/api/v1/onboarding/seen", {});
     if (!episodes.find((ep) => ep.episode === 1 && ep.script_status === "generated")) await post(`${base}/episodes/1/blank-script`);
@@ -156,10 +156,47 @@ async function filmstrip(page) {
   return { scroll, select };
 }
 
-const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip]]);
+async function manuscript(page) {
+  const project = await fixture(page.request);
+  await page.goto(`/app/studio/${project}/episodes/1/script`);
+  const cards = page.locator(".sb-card[data-shot-id]");
+  await cards.nth(31).waitFor();
+  if (await cards.count() !== 32) throw new Error("Expected a 32-shot episode");
+  const input = cards.nth(15).locator("textarea").first();
+  await input.focus();
+  await settle(page);
+  // One real keyboard event per sample. A posted task after rAF observes the
+  // completed rendering step, including React updates, layout and paint.
+  await input.evaluate(node => {
+    const channel = new MessageChannel();
+    node.addEventListener("beforeinput", event => {
+      window.nextPaint = new Promise(resolve => {
+        channel.port1.onmessage = () => resolve(performance.now() - event.timeStamp);
+        requestAnimationFrame(() => channel.port2.postMessage(null));
+      });
+    });
+  });
+  const samples = [];
+  const initial = await input.inputValue();
+  for (let i = 0; i < 64; i++) {
+    // Vary inter-key spacing so input does not phase-lock to the previous paint.
+    await new Promise(resolve => setTimeout(resolve, 45 + (i * 13) % 37));
+    await page.keyboard.press("a");
+    samples.push(await page.evaluate(() => window.nextPaint));
+  }
+  if ((await input.inputValue()).length !== initial.length + samples.length || !samples.every(Number.isFinite)) {
+    throw new Error("Keystrokes did not reach the manuscript");
+  }
+  samples.sort((a, b) => a - b);
+  const p95 = samples[Math.ceil(samples.length * .95) - 1];
+  if (p95 > 16.7) process.exitCode = 1;
+  return { shots: 32, samples: samples.length, inputToPaintMs: { p50: samples[31], p95, max: samples.at(-1) } };
+}
+
+const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip [--project <name>]");
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript [--project <name>]");
 if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }
