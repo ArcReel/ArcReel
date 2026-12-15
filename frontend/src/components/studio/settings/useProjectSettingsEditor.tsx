@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { API, ApiRequestError } from "@/api";
@@ -9,6 +9,9 @@ import { countModelOverrides } from "./model/model-overrides";
 import { ProjectModelsCard, type ModelConfigValue } from "./ProjectModelsCard";
 import { narrationDeliveryProblem } from "@/components/shared/model-config/narration-delivery";
 import { isValidSpeechRate } from "./model/speech-rate";
+import { LoadingState } from "@/components/shared/LoadingState";
+import { useModelCapabilities } from "@/hooks/useModelCapabilities";
+import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useAppStore } from "@/stores/app-store";
@@ -70,6 +73,7 @@ export async function loadProjectSettingsContext(signal: AbortSignal): Promise<P
     API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("project-settings:narration-defaults", null, signal)),
     API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("project-settings:auto-backends", null, signal)),
   ]);
+  if (customProviders.length > 0 && !signal.aborted) await useEndpointCatalogStore.getState().fetch();
   const settings = configRes.settings;
   return {
     globals: {
@@ -324,14 +328,37 @@ export function useProjectSettingsEditor({
   }, [stylePreview]);
 
   const usesReferenceImages = facts.generationRoute === "reference_video";
+  const videoModel = executingVideoModel(value.models, globals, usesReferenceImages);
+  const i2vModel = executingVideoModel(value.models, globals, false);
   const t2iModel = executingImageModel(value.models, globals, "t2i");
   const modelValue: ModelConfigValue = {
     ...value.models,
-    videoResolution: value.models.modelResolutions[executingVideoModel(value.models, globals, usesReferenceImages)] ?? null,
+    videoResolution: value.models.modelResolutions[videoModel] ?? null,
     videoResolutions: value.models.modelResolutions,
     imageResolution: value.models.modelResolutions[t2iModel] ?? null,
     imageResolutions: value.models.modelResolutions,
   };
+
+  // 编辑器跨分页保留能力结果，切回模型页时不再先画一版缺少时长控件的卡片。
+  const capabilities = useModelCapabilities({
+    projectName,
+    enabled: !!videoModel || context.options.videoBackends.length > 0,
+    videoBackend: videoModel,
+    videoResolution: modelValue.videoResolution,
+    usesReferenceImages,
+  });
+  const i2vCapabilities = useModelCapabilities({
+    projectName,
+    enabled: usesReferenceImages && !!i2vModel,
+    videoBackend: i2vModel,
+    videoResolution: value.models.modelResolutions[i2vModel] ?? null,
+    usesReferenceImages: false,
+  });
+  // 直达模型页只在首次读取时等待，编辑中的重查保留控件和焦点。
+  const [modelsReady, setModelsReady] = useState(false);
+  if (!modelsReady && (candidates || candidatesError) && !capabilities.loading && !i2vCapabilities.loading) {
+    setModelsReady(true);
+  }
 
   const render = (tab: FormTab): ReactNode => {
     switch (tab) {
@@ -353,11 +380,13 @@ export function useProjectSettingsEditor({
           />
         );
       case "models":
+        if (!modelsReady) return <LoadingState variant="pane" />;
         return (
           <div className="flex flex-col gap-3">
             <TabHeader title={t("project_settings_tab_models")} />
             <ProjectModelsCard
-              projectName={projectName}
+              capabilities={capabilities}
+              i2vError={i2vCapabilities.videoModelError}
               value={modelValue}
               onChange={({
                 videoResolution: _videoResolution,

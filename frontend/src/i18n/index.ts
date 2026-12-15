@@ -5,7 +5,7 @@ import resourcesToBackend from 'i18next-resources-to-backend';
 import { BRAND } from '@/branding';
 
 const loaders = import.meta.glob<{ default: Record<string, string> }>(
-  './{en,zh,vi,ru,ja,ko}/*.ts',
+  './{en,zh,vi,ru}/*.ts',
 );
 
 function pathFor(lang: string, ns: string): string {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronDown, Clapperboard, Plus, Search, Trash2 } from "lucide-react";
 import { settingsSectionPath } from "@/app-routes";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
@@ -187,7 +187,6 @@ export function StudioLobby() {
               </>
             ) : null}
           </div>
-          {hero && <ResumeHeroIsland {...cardProps(hero)} />}
           {hasProjects && <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="max-w-full overflow-x-auto">
               <SegmentedControl<LobbyFilter> label={t("lobby_filter")} value={filter} onChange={setFilter}
@@ -198,12 +197,16 @@ export function StudioLobby() {
                   { value: "draft", label: t("lobby_draft") },
                 ]} />
             </div>
-            <select aria-label={t("lobby_sort")} className="glass-surface h-9 rounded-xl px-3 text-sm"
-              value={sort} onChange={event => setSort(event.target.value as LobbySort)}>
-              {(["recent", "oldest", "title"] as const).map(value =>
-                <option key={value} value={value}>{t(`lobby_sort_${value}`)}</option>)}
-            </select>
+            <div className="relative">
+              <select aria-label={t("lobby_sort")} className="glass-surface h-9 cursor-pointer appearance-none rounded-xl pr-9 pl-3 text-sm"
+                value={sort} onChange={event => setSort(event.target.value as LobbySort)}>
+                {(["recent", "oldest", "title"] as const).map(value =>
+                  <option key={value} value={value}>{t(`lobby_sort_${value}`)}</option>)}
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            </div>
           </div>}
+          {hero && <ResumeHeroIsland {...cardProps(hero)} />}
           {content}
           <Link
             href={settingsSectionPath("general", { focus: "deleted-projects" })}

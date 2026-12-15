@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
-import { API } from "@/api";
+import { projectModelCapabilities } from "@/hooks/useModelCapabilities";
 import type { ModelCandidatesResponse, ProviderInfo } from "@/types";
 import { ProjectModelsCard } from "./ProjectModelsCard";
 
@@ -63,26 +63,13 @@ const EMPTY_GLOBALS = {
 };
 
 describe("ProjectModelsCard", () => {
-  beforeEach(() => {
-    vi.spyOn(API, "getModelVideoCapabilities").mockResolvedValue({
-      provider_id: "gemini",
-      model: "veo-3",
-      supported_durations: [4, 6, 8],
-      max_duration: 8,
-      max_reference_images: 3,
-      first_frame: true,
-      last_frame: true,
-      source: "registry",
-      voice_consistency: "soft",
-      duration_constraints: { resolution: null, uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
-    });
-  });
-
   it("clears unsupported defaultDuration and keeps supported duration when switching executing video model", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const props = {
       providers: PROVIDERS,
+      capabilities: projectModelCapabilities(null, null, "", false),
+      i2vError: null,
       options: {
         videoBackends: ["gemini/veo-3", "ark/seedance"],
         imageBackends: [],

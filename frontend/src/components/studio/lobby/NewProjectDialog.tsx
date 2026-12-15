@@ -114,9 +114,10 @@ export function NewProjectDialog({
   const [sourceExists, setSourceExists] = useState(false);
 
   const confirmLeave = useConfirmLeave();
-  const requestClose = () => confirmLeave(onClose);
+  const [open, setOpen] = useState(true);
+  const requestClose = () => confirmLeave(() => setOpen(false));
   useLeaveGuard({
-    dirty: Boolean(basics.title.trim() || basics.brief?.trim() || idea.trim() ||
+    dirty: open && Boolean(basics.title.trim() || basics.brief?.trim() || idea.trim() ||
       Object.values(sources).some(source => source.text.trim() || source.file)),
     // 主动提交后仍可切页，在途请求由原有的完成通知接管。
     allowNavigation: () => busy,
@@ -354,20 +355,23 @@ export function NewProjectDialog({
 
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) requestClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !busy) requestClose();
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClose();
       }}
     >
-      <DialogContent size="xl" initialFocus={titleRef}>
+      <DialogContent size="xl" initialFocus={titleRef} className="h-[min(86dvh,62rem)]">
         <DialogHeader>
           <DialogTitle>{t("new_project")}</DialogTitle>
           <DialogDescription>{t("studio_new_desc")}</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <div className="@container">
-            <div className="grid gap-5 @2xl:grid-cols-[13rem_minmax(0,1fr)]">
-              <div role="radiogroup" aria-label={t("studio_new_starts")} className="surface-island flex h-fit flex-col gap-1 p-2">
+          <div className="@container h-full">
+            <div className="grid gap-5 @2xl:h-full @2xl:grid-cols-[13rem_minmax(0,1fr)] @2xl:grid-rows-1">
+              <div role="radiogroup" aria-label={t("studio_new_starts")} className="surface-island flex h-fit flex-col gap-1 p-2 @2xl:max-h-full @2xl:overflow-y-auto">
                 <span className="px-3 py-2 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
                 {STARTS.map(({ start: value, Icon }) => {
                   const selected = value === start;
@@ -403,7 +407,7 @@ export function NewProjectDialog({
               </div>
 
               {start === "backup" ? (
-                <div className="flex flex-col items-start gap-3">
+                <div className="flex flex-col items-start gap-3 @2xl:overflow-y-auto">
                   <p className="text-sm">{t("studio_new_backup_hint")}</p>
                   <Button disabled={importing} onClick={() => confirmLeave(onImportBackup)}>
                     {importing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Archive aria-hidden data-icon="inline-start" />}
@@ -411,7 +415,7 @@ export function NewProjectDialog({
                   </Button>
                 </div>
               ) : (
-                <div className="flex min-w-0 flex-col gap-5">
+                <div className="flex min-w-0 flex-col gap-5 @2xl:overflow-y-auto @2xl:px-1 @2xl:[scrollbar-gutter:stable]">
                   {(failure || (created && !busy)) && (
                     <div role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm wrap-anywhere">
                       <p>{failure ?? t("studio_new_created", { title: basics.title })}</p>

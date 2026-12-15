@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { RotateCcw } from "lucide-react";
@@ -11,11 +11,10 @@ import { InlineWarning } from "@/components/shared/InlineWarning";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   durationOutOfRangeReason,
-  useModelCapabilities,
+  type ModelCapabilities,
 } from "@/hooks/useModelCapabilities";
 import {
   catalogDurations,
-  lookupCatalogVideoAudio,
   lookupEndpointConstraints,
   lookupQualities,
   lookupResolutions,
@@ -37,7 +36,7 @@ import {
 import { videoOptionMetaRenderer } from "@/components/shared/model-config/video-option-meta";
 import { VideoModelSpecBar } from "@/components/shared/model-config/VideoModelSpecBar";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
-import type { ProviderInfo, VoiceConsistencyTier } from "@/types/providers/provider";
+import type { ProviderInfo } from "@/types/providers/provider";
 import type { CustomProviderInfo } from "@/types/providers/custom-provider";
 import type { AutoBackendsResponse, ModelCandidatesResponse } from "@/types/system/system";
 
@@ -48,7 +47,8 @@ export type { ModelConfigValue };
 export interface ProjectModelsCardProps {
   value: ModelConfigValue;
   onChange: (next: ModelConfigValue) => void;
-  projectName?: string | null;
+  capabilities: ModelCapabilities;
+  i2vError: string | null;
   options: {
     videoBackends: string[];
     imageBackends: string[];
@@ -100,7 +100,8 @@ function FieldTitle({ children }: { children: React.ReactNode }) {
 export function ProjectModelsCard({
   value,
   onChange,
-  projectName,
+  capabilities,
+  i2vError,
   options,
   candidates,
   candidatesError,
@@ -117,10 +118,6 @@ export function ProjectModelsCard({
 
   const endpointToMediaType = useEndpointCatalogStore((s) => s.endpointToMediaType);
   const endpointConstraints = useEndpointCatalogStore((s) => s.endpointConstraints);
-  const fetchEndpointCatalog = useEndpointCatalogStore((s) => s.fetch);
-  useEffect(() => {
-    if (customProviders.length > 0) void fetchEndpointCatalog();
-  }, [customProviders.length, fetchEndpointCatalog]);
 
   const planRiskProviders = useMemo(
     () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
@@ -232,20 +229,6 @@ export function ProjectModelsCard({
     },
   ], !!candidates);
 
-  const capabilities = useModelCapabilities({
-    projectName,
-    enabled: !!executingVideo || options.videoBackends.length > 0,
-    videoBackend: executingVideo,
-    videoResolution: value.videoResolution,
-    usesReferenceImages,
-  });
-  const i2vCapabilities = useModelCapabilities({
-    projectName,
-    videoBackend: executingI2V,
-    videoResolution: value.videoResolutions?.[executingI2V] ?? null,
-    usesReferenceImages: false,
-    enabled: !!usesReferenceImages && !!value.videoResolutions && !!executingI2V,
-  });
   const videoModelError = (bucketReference: string, error: string | null) => {
     const reference = bucketReference || value.videoBackend;
     const status = reference ? candidates?.lifecycle?.[reference]?.status : undefined;
@@ -255,13 +238,9 @@ export function ProjectModelsCard({
     usesReferenceImages ? value.videoProviderR2V : value.videoProviderI2V,
     capabilities.videoModelError,
   );
-  const executingI2VError = videoModelError(value.videoProviderI2V, i2vCapabilities.videoModelError);
+  const executingI2VError = videoModelError(value.videoProviderI2V, i2vError);
   const { rawDurations, supportedDurations, voiceConsistency } = capabilities;
   const durationStale = capabilities.loading;
-
-  const videoSpecTier: VoiceConsistencyTier | null = projectName
-    ? voiceConsistency
-    : (lookupCatalogVideoAudio(providers, executingVideo, customProviders)?.voiceConsistency ?? null);
 
   const audioControl = lookupVideoAudioControl(providers, executingVideo, usesReferenceImages ? "r2v" : "i2v", customProviders);
   const audioLocked = audioControl === "always_on" || audioControl === "always_off";
@@ -498,7 +477,7 @@ export function ProjectModelsCard({
           <VideoModelSpecBar
             durations={rawDurations}
             resolutions={videoResolutionOptions}
-            tier={videoSpecTier}
+            tier={voiceConsistency}
           />
         )}
 
