@@ -4,6 +4,7 @@
 
 | 主题 | 研究证据 | 采用的决定或实现 |
 | --- | --- | --- |
+| 3D 导演台 | [白模构图对照试验](3d-director-evaluation.md) | Tela H3 Image 从 3/9 提高到 5/9，肩后镜头仍为 0/3，暂停普通多图路线接入 |
 | 广告剧本节奏 | [时长配比依据](arcreel-ad-section-timing-research.md) | [时长分配模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md) |
 | 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [资产图版式 ADR](../adr/0066-asset-sheet-layout-by-consumer.md)、[提示词模板](../../lib/prompts/prompt_templates/templates/) |
 | 分镜板生视频 | [业界做法](storyboard-to-video-industry-survey.md) | [路线决策 #1604](https://github.com/ArcReel/ArcReel/pull/1604)、[工作流指南](../../website/docs/guide/workflows.md) |
