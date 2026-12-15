@@ -1,0 +1,262 @@
+{
+  "1": {
+    "class_type": "DiffusionModelLoaderKJ",
+    "_meta": {"title": "Qwen Image Edit 2509 · BF16"},
+    "inputs": {
+      "model_name": "qwen_image_edit_2509_fp8_e4m3fn.safetensors",
+      "weight_dtype": "bf16",
+      "compute_dtype": "bf16",
+      "patch_cublaslinear": true,
+      "sage_attention": "disabled",
+      "enable_fp16_accumulation": true
+    }
+  },
+  "2": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": ["1", 0],
+      "lora_name": "Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "3": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {"model": ["2", 0], "shift": 3.1, "sampling": "flow"}
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {"vae_name": "qwen_image_vae.safetensors"}
+  },
+  "8": {
+    "class_type": "ControlNetLoader",
+    "inputs": {"control_net_name": "Qwen-Image-2512-Fun-Controlnet-Union-2602.safetensors"}
+  },
+  "9": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "Camera depth (near = white)"},
+    "inputs": {"image": "ArcReel-Director-P0-shoulder-z.png"}
+  },
+  "14": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["64", 0], "filename_prefix": "ArcReel/Director-P0/Qwen-Regions"}
+  },
+  "15": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "1 · Foreground"},
+    "inputs": {"image": "ArcReel-Director-P0-lin.png"}
+  },
+  "16": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "2 · Subject"},
+    "inputs": {"image": "ArcReel-Director-P0-gu.png"}
+  },
+  "17": {
+    "class_type": "LoadImage",
+    "_meta": {"title": "3 · Location"},
+    "inputs": {"image": "ArcReel-Director-P0-studio.png"}
+  },
+  "18": {
+    "class_type": "VAEEncode",
+    "inputs": {"pixels": ["17", 0], "vae": ["5", 0]}
+  },
+  "19": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "ArcReel-Director-P0-shoulder-ids.png"},
+    "_meta": {"title": "Visible actors · R / G / B"}
+  },
+  "20": {
+    "class_type": "ImageToMask",
+    "inputs": {"image": ["9", 0], "channel": "red"},
+    "_meta": {"title": "Linear depth"}
+  },
+  "30": {
+    "class_type": "ImageToMask",
+    "inputs": {"image": ["19", 0], "channel": "green"},
+    "_meta": {"title": "Subject · visible"}
+  },
+  "31": {
+    "class_type": "MaskComposite",
+    "inputs": {"destination": ["20", 0], "source": ["30", 0], "x": 0, "y": 0, "operation": "multiply"}
+  },
+  "32": {
+    "class_type": "MaskToImage",
+    "inputs": {"mask": ["31", 0]}
+  },
+  "33": {
+    "class_type": "GrowMask",
+    "inputs": {"mask": ["30", 0], "expand": 24, "tapered_corners": false},
+    "_meta": {"title": "Subject · sampling margin"}
+  },
+  "34": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {"samples": ["18", 0], "mask": ["33", 0]}
+  },
+  "35": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": ["4", 0],
+      "vae": ["5", 0],
+      "image1": ["16", 0],
+      "image2": ["17", 0],
+      "prompt": "在图2的画室中只有图1里的一位成年男士。人物独自站立，中景，正面对着镜头略微侧头，完整的脸和上半身。深棕色肤色、白色短卷发、黑色大圆眼镜、西装、领带，完全沿用图1的服装颜色。保持原图简洁的扁平矢量插画风格，无文字。"
+    },
+    "_meta": {"title": "Subject · one reference + studio"}
+  },
+  "36": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {"conditioning": ["35", 0]}
+  },
+  "37": {
+    "class_type": "ControlNetApplyAdvanced",
+    "inputs": {
+      "positive": ["35", 0],
+      "negative": ["36", 0],
+      "control_net": ["8", 0],
+      "image": ["32", 0],
+      "vae": ["5", 0],
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    },
+    "_meta": {"title": "Subject · depth"}
+  },
+  "38": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["3", 0],
+      "positive": ["37", 0],
+      "negative": ["37", 1],
+      "latent_image": ["34", 0],
+      "seed": 80933,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {"title": "Subject · fixed seed"}
+  },
+  "39": {
+    "class_type": "VAEDecode",
+    "inputs": {"samples": ["38", 0], "vae": ["5", 0]}
+  },
+  "40": {
+    "class_type": "GrowMask",
+    "inputs": {"mask": ["30", 0], "expand": -3, "tapered_corners": false},
+    "_meta": {"title": "Subject · silhouette trim"}
+  },
+  "41": {
+    "class_type": "MaskToImage",
+    "inputs": {"mask": ["40", 0]}
+  },
+  "42": {
+    "class_type": "ImageBlur",
+    "inputs": {"image": ["41", 0], "blur_radius": 2, "sigma": 1.2}
+  },
+  "43": {
+    "class_type": "ImageToMask",
+    "inputs": {"image": ["42", 0], "channel": "red"}
+  },
+  "44": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {"destination": ["17", 0], "source": ["39", 0], "mask": ["43", 0], "x": 0, "y": 0, "resize_source": false},
+    "_meta": {"title": "Subject · composite"}
+  },
+  "50": {
+    "class_type": "ImageToMask",
+    "inputs": {"image": ["19", 0], "channel": "red"},
+    "_meta": {"title": "Foreground · visible"}
+  },
+  "51": {
+    "class_type": "MaskComposite",
+    "inputs": {"destination": ["20", 0], "source": ["50", 0], "x": 0, "y": 0, "operation": "multiply"}
+  },
+  "52": {
+    "class_type": "MaskToImage",
+    "inputs": {"mask": ["51", 0]}
+  },
+  "53": {
+    "class_type": "GrowMask",
+    "inputs": {"mask": ["50", 0], "expand": 24, "tapered_corners": false},
+    "_meta": {"title": "Foreground · sampling margin"}
+  },
+  "54": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {"samples": ["18", 0], "mask": ["53", 0]}
+  },
+  "55": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+      "clip": ["4", 0],
+      "vae": ["5", 0],
+      "image1": ["15", 0],
+      "image2": ["17", 0],
+      "prompt": "在图2画室中仅有图1这一位成年女士，保持她的服装与发色。极近景，摄像机从她背后拍摄，只见她背对镜头的黑色齐耳短发后脑勺、红围巾和米色风衣的单侧肩膀。脸完全不可见，头部被画框裁切。保持原图简洁的扁平矢量插画风格，无文字。"
+    },
+    "_meta": {"title": "Foreground · one reference + studio"}
+  },
+  "56": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {"conditioning": ["55", 0]}
+  },
+  "57": {
+    "class_type": "ControlNetApplyAdvanced",
+    "inputs": {
+      "positive": ["55", 0],
+      "negative": ["56", 0],
+      "control_net": ["8", 0],
+      "image": ["52", 0],
+      "vae": ["5", 0],
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    },
+    "_meta": {"title": "Foreground · depth"}
+  },
+  "58": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["3", 0],
+      "positive": ["57", 0],
+      "negative": ["57", 1],
+      "latent_image": ["54", 0],
+      "seed": 80933,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {"title": "Foreground · fixed seed"}
+  },
+  "59": {
+    "class_type": "VAEDecode",
+    "inputs": {"samples": ["58", 0], "vae": ["5", 0]}
+  },
+  "60": {
+    "class_type": "GrowMask",
+    "inputs": {"mask": ["50", 0], "expand": -3, "tapered_corners": false},
+    "_meta": {"title": "Foreground · silhouette trim"}
+  },
+  "61": {
+    "class_type": "MaskToImage",
+    "inputs": {"mask": ["60", 0]}
+  },
+  "62": {
+    "class_type": "ImageBlur",
+    "inputs": {"image": ["61", 0], "blur_radius": 2, "sigma": 1.2}
+  },
+  "63": {
+    "class_type": "ImageToMask",
+    "inputs": {"image": ["62", 0], "channel": "red"}
+  },
+  "64": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {"destination": ["44", 0], "source": ["59", 0], "mask": ["63", 0], "x": 0, "y": 0, "resize_source": false},
+    "_meta": {"title": "Foreground · composite"}
+  }
+}

@@ -4,7 +4,7 @@
 
 | 主题 | 研究证据 | 采用的决定或实现 |
 | --- | --- | --- |
-| 3D 导演台 | [白模构图与深度控制试验](3d-director-evaluation.md) | Tela 白模 5/9，未达标。ComfyUI 纯深度能反转站位，加入角色参考图后仍会重复人物、混淆服饰 |
+| 3D 导演台 | [白模构图、深度和分区试验](3d-director-evaluation.md) | Tela 白模 5/9，未达标。ComfyUI 分区换装三组均未改动其他区域，但仍有头脸重绘和肩部轮廓问题 |
 | 广告剧本节奏 | [时长配比依据](arcreel-ad-section-timing-research.md) | [时长分配模板](../../lib/prompts/prompt_templates/templates/partials/shared/ad_pacing/allocation.md) |
 | 图像与视频提示词 | [通用提示词](arcreel-prompt-best-practices-research.md)、[资产图版式](arcreel-asset-sheet-prompt-research.md) | [资产图版式 ADR](../adr/0066-asset-sheet-layout-by-consumer.md)、[提示词模板](../../lib/prompts/prompt_templates/templates/) |
 | 分镜板生视频 | [业界做法](storyboard-to-video-industry-survey.md) | [路线决策 #1604](https://github.com/ArcReel/ArcReel/pull/1604)、[工作流指南](../../website/docs/guide/workflows.md) |

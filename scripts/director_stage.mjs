@@ -296,6 +296,41 @@ export async function render(canvas, spec) {
   });
   const depthCanvas = document.createElement("canvas");
   const depthContext = depthCanvas.getContext("2d", { willReadFrequently: true });
+  // One visible actor per pixel. These channels identify actors, not their proxy colours.
+  const labels = {
+    lin: new T.MeshBasicMaterial({ color: 0xff0000 }),
+    gu: new T.MeshBasicMaterial({ color: 0x00ff00 }),
+    su: new T.MeshBasicMaterial({ color: 0x0000ff }),
+  };
+  function captureIds(cam, w, h) {
+    const originals = new Map();
+    try {
+      for (const [id, actor] of Object.entries(actors)) {
+        actor.traverseVisible((part) => {
+          if (!part.isMesh) return;
+          originals.set(part, part.material);
+          part.material = labels[id];
+        });
+      }
+      // Render together so the depth test resolves occlusion, even at the same screen position.
+      renderer.render(scene, cam);
+      depthContext.drawImage(canvas, 0, 0);
+      const image = depthContext.getImageData(0, 0, w, h);
+      const data = image.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const max = Math.max(data[i], data[i + 1], data[i + 2]);
+        if (max === 0) continue;
+        // Resolve multisampled silhouettes to exactly one label, including ties.
+        const winner = data[i] === max ? i : data[i + 1] === max ? i + 1 : i + 2;
+        data[i] = data[i + 1] = data[i + 2] = 0;
+        data[winner] = 255;
+      }
+      depthContext.putImageData(image, 0, 0);
+      return depthCanvas.toDataURL("image/png");
+    } finally {
+      for (const [part, material] of originals) part.material = material;
+    }
+  }
   function capture(c, name, sign = 1, portrait = false) {
     place(c, sign);
     const [w, h] = portrait ? [576, 1024] : [1024, 576];
@@ -328,6 +363,8 @@ export async function render(canvas, spec) {
         depthCanvas.height = h;
         depthContext.drawImage(canvas, 0, 0);
         pixels[name + "-z"] = measure(snapshot, depthContext.getImageData(0, 0, w, h).data);
+        scene.overrideMaterial = null;
+        shots[name + "-ids"] = captureIds(cam, w, h);
       } finally {
         scene.background = background;
         scene.overrideMaterial = null;
@@ -345,6 +382,7 @@ export async function render(canvas, spec) {
   capture(spec.cases[0], "restored");
   shots.overview = sheet.toDataURL();
   depthMaterial.dispose();
+  for (const material of Object.values(labels)) material.dispose();
   scene.traverse((obj) => {
     obj.geometry?.dispose();
     obj.material?.dispose();
