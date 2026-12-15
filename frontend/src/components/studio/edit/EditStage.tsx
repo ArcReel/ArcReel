@@ -261,10 +261,12 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
   const session = useEditSession();
   // 先解构：attachStage 交给 ref，其余字段才是渲染用的状态。
   const { active, attachStage, buffering } = player;
-  const opacity = active ? fadeOpacity(active, player.t) : 1;
-  const showImage = active?.isImage && active.url;
+  // 硬切前先把下一张分镜挂在视频下方，切换时沿用已解码的同一张图。
+  const next = active?.key && !active.isImage ? player.clips[player.clips.indexOf(active) + 1] : null;
+  const still = active?.isImage ? active : next?.isImage && !next.fadeIn ? next : null;
+  const opacity = active?.isImage ? fadeOpacity(active, player.t) : 1;
   const zoom = active ? session.preview[active.clipId]?.zoom ?? 1 : 1;
-  const push = motion && active && active.end > active.start ? 1 + 0.08 * (player.t - active.start) / (active.end - active.start) : 1;
+  const push = motion && active?.isImage && active.end > active.start ? 1 + 0.08 * (player.t - active.start) / (active.end - active.start) : 1;
   const gap = active && !active.isImage && (!active.key || player.t >= active.pictureEnd) && player.t < active.holdStart;
   const subtitle = view.media.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
   const layout = subtitleLayout(aspect);
@@ -281,16 +283,16 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
         )}
       >
         <div className={cn("absolute inset-0 scale-(--zoom)", off.video && "opacity-0")} style={{ "--zoom": zoom } as CSSProperties}>
-          <div ref={attachStage} className="absolute inset-0" />
-          {showImage ? (
+          {still?.url ? (
             <img
-              src={active.url ?? undefined}
+              src={still.url}
               alt=""
               decoding="sync"
               className="edit-still absolute inset-0 size-full object-contain opacity-(--o)"
               style={{ "--o": opacity, "--push": push } as CSSProperties}
             />
           ) : null}
+          <div ref={attachStage} className="edit-video-stage absolute inset-0" />
           {gap ? (
             <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
           ) : null}

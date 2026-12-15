@@ -772,6 +772,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .edit-ruler {
     background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 12px) left bottom / 100% 5px no-repeat;
 }
+/* Cover the queued still during video fades and in the letterbox bars. */
+.edit-video-stage:has(video[data-active="true"]) { background: var(--sg-media-bg); }
 [data-sg-motion="full"] .edit-still { transform: scale(var(--push)); }
 [data-sg-motion="reduce"] .edit-motion { display: none; }
 @media (prefers-reduced-motion: reduce) {
