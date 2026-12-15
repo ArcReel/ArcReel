@@ -21,8 +21,9 @@ describe("新工作台地址", () => {
     for (const href of [
       "/app/studio/%E9%9B%A8%E5%A4%9C",
       "/app/studio/demo/episodes/3/shots?shot=E3S02&session=s-1",
-      "/app/studio/demo/episodes/1/assets?asset=character%3A%E6%9E%97%E5%A4%95",
+      "/app/studio/demo/assets?asset=character%3A%E6%9E%97%E5%A4%95",
       "/app/studio/demo/episodes/2/edit?tl=main&clip=c-9",
+      "/app/studio/demo/source",
       "/app/studio/demo/settings?tab=style",
       "/app/studio/demo/settings?tab=memory&file=past+scene.md&session=s-1",
     ]) {
@@ -32,11 +33,11 @@ describe("新工作台地址", () => {
     expect(parseStudioLocation("/app/studio/demo/episodes/1/storyboard", "")).toBeNull();
   });
 
-  it("切集保留阶段、会话与项目级资产，清掉本集对象；切阶段只保留属于该阶段的对象", () => {
+  it("切集保留阶段与会话，清掉选中对象；切阶段只保留属于该阶段的对象", () => {
     const shot = at("/app/studio/demo/episodes/1/shots?shot=E1S02&session=s-1");
     expect(buildStudioPath(switchEpisode(shot, 2))).toBe("/app/studio/demo/episodes/2/shots?session=s-1");
-    const asset = at("/app/studio/demo/episodes/1/assets?asset=scene%3A%E8%8C%B6%E9%A6%86");
-    expect(switchEpisode(asset, 4).selection).toEqual(asset.selection);
+    const asset = at("/app/studio/demo/assets?asset=scene%3A%E8%8C%B6%E9%A6%86");
+    expect(buildStudioPath(switchEpisode(asset, 4))).toBe("/app/studio/demo/episodes/4/script");
     expect(switchStage(shot, "edit").selection).toBeNull();
   });
 
@@ -47,20 +48,24 @@ describe("新工作台地址", () => {
       "/app/studio/demo/episodes/3/shots?shot=E3S04",
     );
     expect(href({ kind: "asset", asset_type: "prop", asset_id: "怀表" })).toBe(
-      "/app/studio/demo/episodes/1/assets?asset=prop%3A%E6%80%80%E8%A1%A8",
+      "/app/studio/demo/assets?asset=prop%3A%E6%80%80%E8%A1%A8",
     );
     expect(href({ kind: "clip", episode_id: 2, timeline_id: "main", clip_id: "c-1" })).toBe(
       "/app/studio/demo/episodes/2/edit?tl=main&clip=c-1",
     );
   });
 
-  it("从项目设置定位造型，首集尚未加载时项目根地址也能保留完整规范键", () => {
+  it("项目设置定位造型时保留规范键且无需首集", () => {
     const settings = at("/app/studio/demo/settings?tab=style");
     const target = { kind: "asset", asset_type: "character", asset_id: "阿岚/战斗装" } as const;
     const pending = at(buildStudioPath(resolveStudioFocus(target, settings)));
-    expect(pending).toMatchObject({ view: "workbench", episode: null, stage: "assets", selection: target });
-    const focused = resolveStudioFocus(target, settings, 3);
-    expect(focused).toEqual({ ...pending, episode: 3 });
+    expect(pending).toMatchObject({ view: "assets", episode: null, selection: target });
+  });
+
+  it("旧分集资产书签保留选中对象和会话，返回点使用原集号", () => {
+    const location = at("/app/studio/demo/episodes/7/assets?asset=prop%3Aclock&session=s-1");
+    expect(buildStudioPath(location)).toBe("/app/studio/demo/assets?asset=prop%3Aclock&session=s-1");
+    expect(location.legacyAssetEpisode).toBe(7);
   });
 
   it("同一会话的审批地址可区分，重新打开会话时清空审批", () => {

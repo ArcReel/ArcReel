@@ -121,7 +121,7 @@ it("counts each highlighted occurrence, wraps search, and creates the first shot
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
   fireEvent(document, new Event("selectionchange"));
-  fireEvent.click(screen.getByRole("button", { name: "从选段创建首镜" }));
+  fireEvent.click(screen.getByRole("button", { name: "用选段建镜" }));
   expect(screen.getByRole("textbox", { name: "旁白原文" })).toHaveValue("雨。\n\n雨");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
@@ -143,11 +143,14 @@ it("shows both revisions and requires review against the latest before restoring
     ({ ...snapshot(revision ?? 3, revision === 2 ? "旧版内容" : "新版内容"), history }));
   const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
   open();
-  fireEvent.click(screen.getByRole("button", { name: "修订历史" }));
+  fireEvent.click(screen.getByRole("button", { name: "修订历史 #3" }));
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("旧版内容")).toBeVisible();
   expect(drawer.getByText("新版内容")).toBeVisible();
-  await act(async () => fireEvent.change(drawer.getByRole("combobox", { name: /操作版本/ }), { target: { value: "2" } }));
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#3/ })));
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
+  expect(episodesApi.getScriptHistory).toHaveBeenCalledTimes(2);
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "恢复第 2 版" })));
   expect(submit).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: "用第 2 版替换整稿" })));
@@ -165,4 +168,28 @@ it("stops the running writer, then offers to resume while keeping completed shot
   act(() => seedTasks([{ ...task, status: "cancelled", updated_at: "2026-04-21T00:00:00Z" }]));
   expect(screen.getByRole("button", { name: /继续写稿/ })).toBeEnabled();
   expect(screen.getByRole("article", { name: "E1S02" })).toBeVisible();
+});
+
+it("pages old revisions separately from large shot changes", async () => {
+  const history: ScriptRevision[] = Array.from({ length: 32 }, (_, i) => ({
+    number: i + 1, author: { kind: "creator" }, summary: "batch", changed_ids: [], anchors: [],
+    moved_ids: [], created_at: "2026-01-01T00:00:00Z", generation_id: null,
+  }));
+  vi.spyOn(episodesApi, "getScriptHistory").mockImplementation(async (_, __, revision) => {
+    const result = snapshot(revision ?? 32, "雨");
+    if ("segments" in result.script) result.script.segments = revision ? [] :
+      Array.from({ length: 32 }, (_, i) => makeNarrationSegment({ segment_id: "S" + (i + 1) }));
+    return { ...result, history };
+  });
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /修订历史/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const more = await drawer.findByRole("button", { name: "展开其余 2 镜" });
+  expect(drawer.queryByText("S32")).not.toBeInTheDocument();
+  fireEvent.click(more);
+  expect(drawer.getAllByText("S32").length).toBeGreaterThan(0);
+  const timeline = within(drawer.getByRole("navigation"));
+  expect(timeline.queryByText("#1")).not.toBeInTheDocument();
+  fireEvent.click(timeline.getByRole("button", { name: "显示更早版本" }));
+  expect(timeline.getByText("#1")).toBeVisible();
 });

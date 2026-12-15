@@ -169,6 +169,21 @@ export const episodesApi = {
     );
   },
 
+  moveEpisode(project: string, episode: number, after: number | null) {
+    return apiTransport.request<SuccessResponse>(`/projects/${encodeURIComponent(project)}/episodes/${episode}/move`, {
+      method: "POST", body: JSON.stringify({ after }),
+    });
+  },
+
+  deleteEpisode(project: string, episode: number, revision?: string) {
+    return apiTransport.request<
+      | { status: "confirmation_required"; impact: { revision: string; text: string } }
+      | { status: "deleted"; impact: { revision: string } }
+    >(`/projects/${encodeURIComponent(project)}/episodes/${episode}/delete`, {
+      method: "POST", body: JSON.stringify({ revision }),
+    });
+  },
+
   async createEpisode(projectName: string, body: CreateEpisodeBody): Promise<{ episode: number }> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episodes`, {
       method: "POST",

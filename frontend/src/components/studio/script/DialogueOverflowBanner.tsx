@@ -36,7 +36,7 @@ export function DialogueOverflowBanner({ value, seconds, reference, first, defau
     ? tiers.reduce((a, b) => Math.abs(a - duration) <= Math.abs(b - duration) ? a : b) : null;
   return <ShotPresence className="shot-status">
     {dismissed !== value && (overflow || (!duration && seconds > 0) || !!snap) && (
-      <div className="glass-surface my-2 flex flex-wrap items-center gap-1.5 rounded-xl px-3 py-2 text-xs" role="status">
+      <div className="sb-overflow my-1 flex flex-wrap items-center gap-1 rounded-lg bg-warn/10 px-2 py-1 text-xs text-warn" role="status">
         <p className={overflow ? "mr-auto text-warn" : "mr-auto text-muted-foreground"}>
           {overflow ? t("script_too_long", { seconds, duration }) : !duration ? t("script_untimed") : t("script_range")}
           {" "}{!next && !caps.loading && t("script_no_tier")}

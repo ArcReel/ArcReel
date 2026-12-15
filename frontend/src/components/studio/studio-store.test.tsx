@@ -222,11 +222,13 @@ describe("工作台定位", () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it("项目根重定向到首集后选中角色，检查器保留造型规范键", () => {
-    const router = renderWorkbench("?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
-    expect(router.history.at(-1)).toContain("/episodes/1/assets?");
+  it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", () => {
+    const router = renderWorkbench("episodes/1/assets?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
+    expect(router.history.at(-1)).toContain("/assets?");
     expect(screen.getByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
+    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    expect(router.history.at(-1)).toContain("/episodes/1/script");
   });
 
   it("其他集的失败不替换本集的加载状态", () => {

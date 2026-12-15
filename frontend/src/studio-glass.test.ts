@@ -62,3 +62,10 @@ describe("Studio Glass 作用域", () => {
     scope.unmount();
   });
 });
+
+it("uses SegmentedControl instead of custom Studio switch classes", () => {
+  const files = import.meta.glob<string>(["./components/studio/**/*.{tsx,ts,css}", "./css/**/*.css"], {
+    eager: true, query: "?raw", import: "default",
+  });
+  expect(Object.entries(files).filter(([, text]) => /[.\s"'`][\w-]+-switch(?![\w-])/.test(text)).map(([path]) => path)).toEqual([]);
+});

@@ -26,7 +26,7 @@ import { errMsg } from "@/utils/async";
 import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { parseStudioLocation, STUDIO_ASSET_TYPES } from "../studio-location";
-import { useStudioScrollMemory } from "../studio-store";
+import { entryEpisode, useStudioScrollMemory } from "../studio-store";
 import { useReceiptAction } from "../useBatchReceipt";
 import { EpisodeSheets } from "./EpisodeSheets";
 
@@ -56,7 +56,7 @@ function AssetGroup({ type, project, rows, selected, isCurrent }: {
   const importAssets = async (ids: string[]) => {
     if (submitting) return;
     const title = project.title || projectName;
-    const action = receiptAction({ ...location, selection: location.episode === null ? location.selection : null });
+    const action = receiptAction(location);
     setSubmitting(true);
     setModal(null);
     try {
@@ -164,6 +164,8 @@ export function AssetStage() {
   const project = useStudioProject();
   const rows = useAssetSheetStatus(location.project, !!project, "derivative_references");
   const byId = new Map(rows.map((row) => [row.unit_id, row]));
+  const [scope, setScope] = useState<number>();
+  const episode = project?.episodes.find(e => e.episode === scope)?.episode ?? entryEpisode(location.project, project?.episodes ?? []);
   const [batch, setBatch] = useState(false);
   const confirmLeave = useConfirmLeave();
   const scroll = useStudioScrollMemory<HTMLDivElement>("assets.grid");
@@ -187,7 +189,7 @@ export function AssetStage() {
   const allowNavigation = (to: string) => {
     const url = new URL(to, window.location.href);
     const next = parseStudioLocation(url.pathname, url.search);
-    return next?.project === location.project && next.stage === "assets" && next.selection?.kind === "asset" &&
+    return next?.project === location.project && next.view === "assets" && next.selection?.kind === "asset" &&
       next.selection.asset_type === type && splitDerivativeReference(next.selection.asset_id)[0] === owner;
   };
   const types = STUDIO_ASSET_TYPES.filter((kind) => kind !== "product" || project.content_mode === "ad" || !!Object.keys(project.products ?? {}).length);
@@ -200,16 +202,20 @@ export function AssetStage() {
             <h2 className="text-lg font-semibold">{t("sheet_project")}</h2>
             {!!rows.length && <span className="text-xs text-muted-foreground tabular-nums">{t("sheet_progress", { ready: available, total: rows.length })}</span>}
           </div>
-          {location.episode !== null &&
-            <Button size="sm" className="h-auto min-h-7 max-w-full whitespace-normal" onClick={() => confirmLeave(() => setBatch(true))}><Sparkles aria-hidden />{t("sheet_fill")}</Button>}
+          {episode !== null && <div className="flex items-center gap-2">
+            {project.episodes.length > 1 && <select aria-label={t("dashboard:studio_episodes")} className="max-w-40 truncate rounded-lg bg-muted p-1.5 text-sm"
+              value={episode} onChange={e => setScope(Number(e.target.value))}>
+              {project.episodes.map(ep => <option key={ep.episode} value={ep.episode}>{t("dashboard:studio_episode_number", {episode: ep.episode})} {ep.title}</option>)}
+            </select>}
+            <Button size="sm" className="h-auto min-h-7 max-w-full whitespace-normal" onClick={() => confirmLeave(() => setBatch(true))}><Sparkles aria-hidden />{t("sheet_fill")}</Button></div>}
         </header>
         <div ref={scroll} className="relative min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
           {types.map((kind) => <AssetGroup key={kind} type={kind} project={project} rows={byId}
             isCurrent={() => live.current?.location.project === location.project}
             selected={selected?.asset_type === kind ? owner : undefined} />)}
         </div>
-        {batch && location.episode !== null && <EpisodeSheets key={location.episode} project={location.project}
-          episode={location.episode} onClose={() => setBatch(false)} />}
+        {batch && episode !== null && <EpisodeSheets key={episode} project={location.project}
+          episode={episode} onClose={() => setBatch(false)} />}
       </main>
       {selected && (
         <aside data-asset={`${type}/${selected.asset_id}`} data-testid="studio-inspector" aria-label={t("dashboard:studio_inspector")}

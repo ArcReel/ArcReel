@@ -16,7 +16,7 @@ const gzip = {
   StudioWorkbench: total(/^StudioWorkbench-.*\.js$/),
   js: total(/\.js$/),
   css: total(/\.css$/),
-  lazy: Object.fromEntries(sizes.filter(({ file }) => /^(EpisodeSourceView|ScriptHistory|SourceImportDialog)-/.test(file))
+  lazy: Object.fromEntries(sizes.filter(({ file }) => /^(StudioProjectSource|EpisodeSourceView|ScriptHistory|SourceImportDialog)-/.test(file))
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));

@@ -130,6 +130,7 @@ export interface EpisodeMeta {
   title: string;
   script_file: string;
   hook?: string;
+  cut_from?: string;
   source_revision?: string;
   source_origin?: "own" | "none";
   source_kind?: "novel" | "screenplay";

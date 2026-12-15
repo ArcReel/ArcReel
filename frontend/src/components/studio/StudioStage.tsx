@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { ColumnResize } from "./layout/ColumnResize";
 import { AssetStage } from "./assets/AssetStage";
 import { Button } from "@/components/ui/button";
-import { useStudio, useStudioProject } from "./studio-context";
+import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioFailureCanvas, StudioPendingProvider } from "./StudioPendingItems";
@@ -27,7 +27,7 @@ import { EditStageBody, TimelinePicker } from "./edit/EditStage";
  * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
  *
  * 挂载位（下游票替换对应组件即可，壳层、列宽与导航不变）：
- * - STAGE_MOUNTS[stage].stage      舞台（脚本 C2/C5、资产 D3、分镜 D4/D5、剪辑 E3）
+ * - STAGE_MOUNTS[stage].stage      舞台（脚本 C2/C5、分镜 D4/D5、剪辑 E3）
  * - STAGE_MOUNTS[stage].inspector  检查器内容，自行安排滚动区与底部固定区（InspectorScroll 为只需滚动的内容）。
  *                                  资产详情与网格一起挂载；分镜草稿存在检查器之外，展开或收起 Agent 时保留。
  * - STAGE_MOUNTS[stage].title      检查器标题，缺省为「检查器」。
@@ -42,11 +42,10 @@ interface StageMount {
   bin?: () => ReactNode;
 }
 
-const WholeBook = lazy(() => import("./script/EpisodeSourceView").then(m => ({ default: m.WholeBook })));
+const StudioProjectSource = lazy(() => import("./StudioProjectSource"));
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   script: { stage: () => <ScriptEditor />, inspector: () => <InspectorScroll><ScriptOutlineInspector /></InspectorScroll>, title: () => <ScriptOutlineTitle /> },
-  assets: { stage: () => <AssetStage />, inspector: () => null },
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
     stage: () => <EditStage />,
@@ -75,6 +74,7 @@ function ScriptScope({ children, episode }: { children: ReactNode; episode: numb
 
 function StageScope({ children }: { children: ReactNode }) {
   const { location } = useStudio();
+  if (location.view !== "workbench") return children;
   if (location.stage === "script" && location.episode !== null) return (
     <ScriptScope key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
       {children}
@@ -110,6 +110,10 @@ export function StudioWorkArea() {
         <StudioTopBar />
         {location.view === "settings" ? (
           <StudioProjectSettings key={location.project} />
+        ) : location.view === "source" ? (
+          <main data-testid="studio-stage" data-stage-content="source" className="surface-island min-h-0 flex-1 overflow-y-auto">
+            <Suspense fallback={<div aria-busy className="m-6 h-24 rounded-xl bg-muted" />}><StudioProjectSource /></Suspense>
+          </main>
         ) : (
           <StageScope>
             <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
@@ -124,16 +128,16 @@ export function StudioWorkArea() {
                 </aside>
               ) : null}
               {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
-              {location.stage === "assets" ? mount.stage() : (
+              {location.view === "assets" ? <AssetStage /> : (
                 <>
                   <main data-testid="studio-stage" data-stage-content={location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
-                    {location.episode === null ? <NoEpisodeStage /> : mount.stage()}
+                    {location.episode !== null && mount.stage()}
                   </main>
                   {inspectorVisible ? <Inspector title={mount.title?.()}>{mount.inspector()}</Inspector> : null}
                 </>
               )}
             </div>
-            {location.stage !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
+            {location.view === "workbench" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={mount.title?.()}>{mount.inspector()}</InspectorOverlay> : null}
           </StageScope>
         )}
       </div>
@@ -195,21 +199,6 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
       <InspectorHeader closable title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
-  );
-}
-
-function NoEpisodeStage() {
-  const { t } = useTranslation("dashboard");
-  const project = useStudioProject();
-  // 加载中和即将跳到首集的项目都不应读取整本余段。
-  if (!project || project.episodes.length || project.content_mode === "ad") return null;
-  return (
-    <div className="relative min-h-0 flex-1 overflow-y-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <p className="font-medium">{t("studio_episode_empty_title")}</p>
-        <Suspense><WholeBook /></Suspense>
-      </div>
-    </div>
   );
 }
 

@@ -124,5 +124,5 @@ export interface AdEpisodeScript {
 }
 
 export type EpisodeScript = (NarrationEpisodeScript | DramaEpisodeScript | AdEpisodeScript) & {
-  metadata?: { writing?: { revision: number } };
+  metadata?: { writing?: { revision: number; completed_source_digest?: string | null } };
 };

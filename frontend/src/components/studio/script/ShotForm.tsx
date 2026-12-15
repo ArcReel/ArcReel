@@ -48,7 +48,7 @@ export function ShotLines({ kind, value, patch }: Props) {
   return (
     <div className="space-y-2">
       {lines.map((line, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-2">
+        <div key={i} className="sb-utterance flex flex-wrap items-center gap-2">
           {line.kind === "dialogue" ? (
             <Input
               className="sb-speaker w-24"

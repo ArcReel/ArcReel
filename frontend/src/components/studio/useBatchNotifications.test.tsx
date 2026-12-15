@@ -180,7 +180,7 @@ it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成�
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(useProjectsStore.getState().currentProjectData!));
   const mark = vi.fn();
   const open = vi.fn();
-  const location = parseStudioLocation("/app/studio/proj/episodes/2/assets", "")!;
+  const location = parseStudioLocation("/app/studio/proj/assets", "")!;
   const { result } = renderHook(() => {
     const terminal = useBatchNotifications("proj", useOpenNotification(location, open), mark);
     useProjectEventsSSE("proj", mark, terminal);

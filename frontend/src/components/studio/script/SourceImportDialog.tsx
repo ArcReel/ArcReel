@@ -15,11 +15,11 @@ export default function SourceImportDialog({ file, episode, price, confirm, clos
         <DialogDescription className="wrap-anywhere">{file.name} · {Math.ceil(file.size / 1024)} KB</DialogDescription>
       </DialogHeader>
       <DialogBody><p>{episode ? t("source_impact", { episode }) : t("source_book_impact")}</p>
-        {price && <p className="mt-2 text-muted-foreground">{t("source_story")}</p>}
+        {price && <p className="mt-2 text-muted-foreground">{t("source_story")}{price}</p>}
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={() => setOpen(false)}>{t("common:cancel")}</Button>
-        <Button onClick={() => { setOpen(false); confirm(); }}>{t("source_confirm")}{price}</Button>
+        <Button onClick={() => { setOpen(false); confirm(); }}>{t("source_confirm")}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

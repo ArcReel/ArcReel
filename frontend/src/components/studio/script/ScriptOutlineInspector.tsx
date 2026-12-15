@@ -1,7 +1,5 @@
 import { useMemo } from "react";
-import { History } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
 import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
 import { buildMentionLookup, splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -15,8 +13,8 @@ export function ScriptOutlineTitle() {
 
 export function ScriptOutlineInspector() {
   const { t } = useTranslation("dashboard");
-  const { cards, active, focusShot, timings, kind, source, paragraphs, locate, revision, setHistory,
-    draft, sourceDirty, busy, running, setNotice, view } = useScript();
+  const { cards, active, focusShot, timings, kind, paragraphs, locate, view } = useScript();
+  const unlinked = view === "compare" ? paragraphs.findIndex(p => !p.shots.length) : -1;
   const { location, openFocus } = useStudio();
   const project = useStudioProject();
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
@@ -30,8 +28,6 @@ export function ScriptOutlineInspector() {
   }, [cards, kind, lookup]);
   const sheets = useAssetSheetStatus(location.project, !!cast.length);
   const max = Math.max(1, ...cards.map(({ row }) => row.duration_seconds ?? 0));
-  const reason = !revision ? t("studio_script_missing") : draft || sourceDirty ? t("shot_detail_save_first") :
-    running ? t("writing_active") : "";
   return <div className="space-y-5 text-sm">
     <section>
       <h3 className="font-semibold">{t("script_pacing")}</h3>
@@ -64,7 +60,7 @@ export function ScriptOutlineInspector() {
         const [owner, derivative] = splitDerivativeReference(name);
         const sheet = sheets.find(s => s.asset_type === type && s.name === owner && (s.derivative ?? "") === derivative);
         return <button className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-2 text-left hover:bg-muted"
-          key={type + name} onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name }, "assets")}>
+          key={type + name} onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name })}>
           <span className="min-w-0 flex-1 truncate">@{name}</span>
           <span className="font-mono text-xs text-muted-foreground">×{count}</span>
           <span className="rounded-md bg-muted px-1.5 py-1 text-xs text-muted-foreground">
@@ -73,22 +69,8 @@ export function ScriptOutlineInspector() {
         </button>;
       })}
     </section>
-    {source && <section className="border-t pt-3">
-      <h3 className="mb-2 font-semibold">{t("script_links")}</h3>
-      {paragraphs.map((p, index) => <div key={p.offset} className="mb-2 flex flex-wrap items-center gap-1">
-        <button className="mr-auto cursor-pointer text-xs hover:underline" onClick={() => locate(index)}>¶ {index + 1}</button>
-        {p.shots.map(id => <button className="sb-chip" key={id} onClick={() => focusShot(id)}>{id}</button>)}
-        {!p.shots.length && <span className="text-xs text-muted-foreground">{t("source_unlinked")}</span>}
-      </div>)}
-    </section>}
-    <div className="border-t pt-3">
-      {reason && <p className="mb-2 text-xs text-muted-foreground">{reason}</p>}
-      <Button className="w-full" variant="outline" disabled={busy || !!reason || view === "book"}
-        onMouseEnter={() => { void import("./ScriptHistory"); }}
-        onFocus={() => { void import("./ScriptHistory"); }}
-        onClick={() => { setNotice(""); setHistory(true); }}>
-        <History />{t("script_history")} {revision && "#" + revision}
-      </Button>
-    </div>
+    {unlinked >= 0 && <button className="text-xs text-muted-foreground hover:underline" onClick={() => locate(unlinked)}>
+      {t("source_unlinked")} · {paragraphs.filter(p => !p.shots.length).length}
+    </button>}
   </div>;
 }

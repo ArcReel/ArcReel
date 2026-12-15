@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { History, Plus, Sparkles } from "lucide-react";
-import { ButtonGroup } from "@/components/ui/button-group";
+import { BookOpen, History, MoreHorizontal, PenLine, Plus, Sparkles } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { buildMentionLookup } from "@/utils/reference-mentions";
@@ -15,9 +16,9 @@ import { ScriptStreamingView } from "./ScriptStreamingView";
 import { ShotSummary } from "./ShotSummary";
 import { identity } from "./content";
 
+const groupViews = ["episode", "compare", "body"] as const;
 const HistoryDrawer = lazy(() => import("./ScriptHistory"));
 const EpisodeSourceView = lazy(() => import("./EpisodeSourceView"));
-const WholeBook = lazy(() => import("./EpisodeSourceView").then(m => ({ default: m.WholeBook })));
 
 function Manuscript() {
   const { t } = useTranslation("dashboard");
@@ -69,13 +70,14 @@ function Manuscript() {
   }, [jump, view, setJump]);
   return <div ref={bind} hidden={view !== "body" && view !== "compare"} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
     <div className="sb-manuscript @container">
-      <ScriptStreamingView />
+      {!cards.length && <EmptyScript />}
       {cards.map(({ id, row, part }, i) => {
         const locked = sourceDirty || (!canEdit && !draft) || (!!draft && part < 0);
         return <fieldset key={id} className="min-w-0" disabled={locked} title={locked ? t("shot_detail_save_first") : undefined}>
-          <ScriptCard id={id} row={row} part={part} kind={kind} active={active === id} select={setActive}
+          <ScriptCard id={id} row={row} part={part} kind={kind} active={active === id || part >= 0} select={setActive}
             first={!i} last={i === cards.length - 1} seconds={timings[id] ?? 0} lookup={lookup} defaults={defaults}
             split={part >= 0 && draft?.parts.length === 2} removing={remove?.id === id} action={action} patch={patch} locate={locate}
+            actions={draft && part === draft.parts.length - 1 ? <DraftActions /> : null}
             passage={view === "compare" ? paragraphs.findIndex(p => p.shots.includes(id)) : undefined} />
         </fieldset>;
       })}
@@ -83,75 +85,102 @@ function Manuscript() {
   </div>;
 }
 
+function DraftActions() {
+  const { t } = useTranslation("dashboard");
+  const { save, discard } = useScript();
+  return <div className="glass-surface sticky bottom-1 mt-3 flex justify-end gap-2 rounded-xl p-1.5">
+    <Button size="sm" variant="ghost" onClick={discard}>{t("common:cancel")}</Button>
+    <Button size="sm" onClick={() => void save()}>{t("common:save")}</Button>
+  </div>;
+}
+
+function EmptyScript() {
+  const { t } = useTranslation("dashboard");
+  const { read, meta, canEdit, running, changeView, begin, askAgent, sourceDirty } = useScript();
+  if (running) return null;
+  if (!canEdit) return <ScriptStatus {...read} />;
+  const missing = meta?.source_origin !== "own";
+  return <div className="mx-auto mt-12 max-w-xl space-y-4 text-center">
+    <h3 className="font-semibold">{t("studio_script_missing")}</h3>
+    <div className="flex flex-wrap justify-center gap-3">
+      {missing && <button className="flex min-h-28 min-w-44 flex-1 flex-col items-center justify-center gap-3 rounded-xl border hover:bg-muted"
+        onClick={() => changeView("episode")}><BookOpen className="text-primary" />{t("script_import_source")}</button>}
+      <button className="flex min-h-28 min-w-44 flex-1 flex-col items-center justify-center gap-3 rounded-xl border hover:bg-muted"
+        disabled={sourceDirty} onClick={() => void begin(null)}><PenLine className="text-primary" />{t("script_first")}</button>
+    </div>
+    <Button size="sm" variant="ghost" onClick={() => askAgent()}>{t("script_agent")}</Button>
+  </div>;
+}
+
 function ScriptToolbar() {
   const { t } = useTranslation("dashboard");
-  const { draft, save, discard, items, begin, at, write, running, latestTask, askAgent, writing, canEdit, meta,
-    revision, commit, setRedo, redo, setHistory, setNotice, sourceDirty } = useScript();
-  const price = t("agent_approval_estimate_unknown");
-  const missing = meta?.source_origin === "none";
+  const { items, begin, at, write, running, latestTask, writing, canEdit, meta, episode,
+    revision, commit, setHistory, setNotice, draft, sourceDirty } = useScript();
+  const [confirm, setConfirm] = useState<{ action: "writing_start" | "writing_continue" | "writing_redo"; base: number | null }>();
+  const source = meta?.source_origin === "own";
   const interrupted = latestTask?.status === "failed" || latestTask?.status === "cancelled";
-  if (draft) return <div className="glass-surface flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5">
-    <span className="mr-auto text-sm">{draft.original ? identity(draft.original, draft.kind) : t("script_add")} · #{draft.base}</span>
-    <Button variant="ghost" onClick={discard}>{t("common:cancel")}</Button>
-    <Button onClick={() => void save()}>{t("common:save")}</Button>
-  </div>;
+  const partial = interrupted || (writing && !writing.completed_source_digest) || meta?.script_status === "segmented";
+  const generate = source && (!items.length || partial);
+  const redo = confirm?.action === "writing_redo";
+  const history = t("script_history") + " #" + revision;
+  const warmHistory = () => { void import("./ScriptHistory").catch(() => undefined); };
+  if (running) return <ScriptStreamingView />;
+  if (!canEdit) return null;
+  const readOnly = !!draft || sourceDirty;
   return <>
-    <div className="flex flex-wrap items-center gap-1">
-      {missing && <p className="basis-full text-xs text-muted-foreground">{t("script_plan_refused_episode_source_missing")}</p>}
-      {!running && !interrupted && <Button size="sm" disabled={!canEdit || missing || sourceDirty} onClick={() => void write()}>
-        <Sparkles />{t(items.length ? "writing_continue" : "writing_start")} · {price}
-      </Button>}
-      <Button size="sm" variant="outline" disabled={!canEdit || sourceDirty} onClick={() => void begin(at(items.length - 1))}>
-        <Plus />{t(items.length ? "script_add" : "script_first")}
+    {!readOnly && (generate ? <Button size="sm" onClick={() => setConfirm({ action: partial ? "writing_continue" : "writing_start", base: revision })}>
+      <Sparkles />{t(partial ? "writing_continue" : "writing_start")}
+    </Button> : items.length > 0 && <Button size="sm" onClick={() => void begin(at(items.length - 1))}>
+      <Plus />{t("script_add")}
+    </Button>)}
+    {!!revision && <Button size="icon-sm" variant="ghost" aria-label={history} title={history}
+      onMouseEnter={warmHistory} onFocus={warmHistory}
+      onClick={() => { if (!readOnly) setNotice(""); setConfirm(undefined); setHistory(true); }}><History /></Button>}
+    {!readOnly && !!revision && (writing || (source && !!items.length)) && <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("more_actions")} />}><MoreHorizontal /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {source && !generate && <DropdownMenuItem onClick={() => setConfirm({ action: "writing_continue", base: revision })}>{t("writing_continue")}</DropdownMenuItem>}
+        {writing && <DropdownMenuItem onClick={() => void commit(revision, { op: "undo_generation", revision: writing.revision })}>{t("script_undo_generation")}</DropdownMenuItem>}
+        {source && !!items.length && <>
+          {(!generate || writing) && <DropdownMenuSeparator />}
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirm({ action: "writing_redo", base: revision })}>{t("writing_redo")}…</DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>}
+    {!readOnly && confirm && confirm.base === revision && source && <div role="alert" className="glass-surface absolute inset-x-2 top-full z-10 flex flex-wrap items-center gap-2 rounded-xl p-3 text-sm">
+      <span className="min-w-40 flex-1">{t("studio_episode_number", { episode })} · {redo ? t("writing_warning") : t(confirm.action === "writing_start" ? "writing_scope" : "writing_continue_scope")} · {t("agent_approval_estimate_unknown")}</span>
+      <Button size="sm" variant="ghost" onClick={() => setConfirm(undefined)}>{t("common:cancel")}</Button>
+      <Button size="sm" variant={redo ? "destructive" : "default"} onClick={() => { setConfirm(undefined); void write(redo ? confirm.base ?? undefined : undefined); }}>
+        {t(redo ? "writing_replace" : "common:confirm")}
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => askAgent()}>{t("script_agent")}</Button>
-      {revision && writing && <Button size="sm" variant="ghost" disabled={running || sourceDirty}
-        onClick={() => void commit(revision, { op: "undo_generation", revision: writing.revision })}>{t("script_undo_generation")}</Button>}
-      {revision && !!items.length && <Button size="sm" variant="ghost" disabled={running || missing || sourceDirty}
-        onClick={() => setRedo(revision)}>{t("writing_redo")}</Button>}
-      <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={t("script_history")} title={t("script_history")}
-        disabled={!revision || running || sourceDirty}
-        onMouseEnter={() => { void import("./ScriptHistory"); }}
-        onFocus={() => { void import("./ScriptHistory"); }}
-        onClick={() => { setNotice(""); setRedo(undefined); setHistory(true); }}><History /></Button>
-    </div>
-    {redo && redo === revision && !running && <div role="alert" className="space-y-2 rounded-xl bg-destructive/5 p-3 text-sm">
-      <p>{t("writing_warning")}</p>
-      <Button variant="destructive" onClick={() => void write(redo)}>{t("writing_replace")} · {price}</Button>
-      <Button variant="ghost" onClick={() => setRedo(undefined)}>{t("common:cancel")}</Button>
     </div>}
   </>;
 }
 
 export function ScriptEditor() {
   const { t } = useTranslation("dashboard");
-  const { read, editor, busy, meta, ad, view, changeView, canEdit, notice, draft, review, current, latest, anchor, adopt,
-    source, sourceOpened, setSourceOpened, history, kind } = useScript();
+  const { editor, busy, meta, view, changeView, notice, draft, sourceDirty, review, current, latest, anchor, adopt,
+    source, sourceOpened, setSourceOpened, history, kind, file } = useScript();
   useEffect(() => {
-    void import("./EpisodeSourceView");
+    void import("./EpisodeSourceView").catch(() => undefined);
   }, []);
   const warmSource = () => {
-    void import("./EpisodeSourceView");
+    void import("./EpisodeSourceView").catch(() => undefined);
     if (!sourceOpened) setSourceOpened(true);
   };
   return <div ref={editor} className="sb-editor flex min-h-0 flex-1 flex-col">
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="max-h-[42%] shrink-0 space-y-2 overflow-y-auto border-b px-4 py-2">
-        <nav className="flex flex-wrap items-center gap-2">
-          <h2 className="text-lg font-semibold tracking-tight">{t("studio_stage_script")}</h2>
-          <div className="mr-auto"><ScriptStatus {...read} /></div>
-          {meta && <>
-          <ButtonGroup className="sb-switch">{(["body", "episode", "compare"] as const).map(next =>
-            <button type="button" key={next} aria-pressed={next === view} disabled={next === "compare" && !canEdit && !draft}
-              onMouseEnter={next !== "body" ? warmSource : undefined}
-              onFocus={next !== "body" ? warmSource : undefined}
-              onClick={() => changeView(next)}>{t(`source_${next}`)}</button>)}</ButtonGroup>
-          {!ad && <Button size="sm" variant={view === "book" ? "secondary" : "ghost"} aria-pressed={view === "book"}
-            onClick={() => changeView("book")}>{t("source_book")}</Button>}
-          </>}
-        </nav>
+      <nav className="relative z-10 flex h-[48px] shrink-0 items-center gap-1 border-b px-3">
+        {meta && <>
+          <div className="mr-auto" onMouseEnter={warmSource} onFocus={warmSource}>
+            <SegmentedControl label={t("studio_stage_script")} value={view} onChange={changeView}
+              options={groupViews.map(value => ({ value, label: t(`source_${value}`) }))} />
+          </div>
+          <ScriptToolbar key={draft || sourceDirty ? "draft" : view} />
+        </>}
+      </nav>
+      <div className="max-h-[42%] shrink-0 space-y-2 overflow-y-auto px-4">
         {notice && !history && <p role="alert" className="rounded-lg bg-muted p-2 text-sm wrap-anywhere">{notice}</p>}
-        {(view === "body" || view === "compare") && meta && <ScriptToolbar />}
         {review && draft && <section className="space-y-2 rounded-xl border p-3">
           <h3>{t("script_current", { number: review.revision })}</h3>
           {draft.original ? <ShotSummary kind={kind} shot={current} /> :
@@ -166,9 +195,8 @@ export function ScriptEditor() {
           <Suspense fallback={<div className="paper space-y-4 p-4 opacity-50" aria-busy="true"><div className="h-4 w-4/5 rounded bg-muted" /><div className="h-4 w-11/12 rounded bg-muted" /><div className="h-4 w-3/4 rounded bg-muted" /></div>}><EpisodeSourceView /></Suspense>
         </div>}
         <Manuscript />
-        {view === "book" && <div className="min-w-0 flex-1 overflow-auto p-4"><Suspense fallback={t("common:loading")}><WholeBook /></Suspense></div>}
       </div>
     </fieldset>
-    {history !== undefined && <Suspense><HistoryDrawer /></Suspense>}
+    {history !== undefined && <Suspense><HistoryDrawer key={file} /></Suspense>}
   </div>;
 }

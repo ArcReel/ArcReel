@@ -153,8 +153,8 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   const script = bar.getByRole("button", { name: "脚本" });
   expect(script).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(script, { key: "ArrowRight" });
-  expect(router.history.at(-1)).toMatch(/episodes\/1\/assets$/);
-  expect(bar.getByRole("button", { name: "资产" })).toHaveAttribute("aria-current", "page");
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/shots$/);
+  expect(bar.getByRole("button", { name: "分镜" })).toHaveAttribute("aria-current", "page");
   expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
 });
 
@@ -218,11 +218,11 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
   vi.spyOn(API, "getScript").mockResolvedValue(null);
   await openWorkbench("live/episodes/1/script");
   const bar = within(screen.getByTestId("studio-topbar"));
-  expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("3");
-  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
-  fireEvent.click(screen.getByRole("button", { name: /片齐缺时间线/ }));
-  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("3");
-  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
+  expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("2");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
+  fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
+  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("2");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
 });
 
 it("侧栏退出登录前确认未保存编辑，取消时保持登录", async () => {
@@ -255,4 +255,18 @@ it("侧栏退出登录前确认未保存编辑，取消时保持登录", async (
   fireEvent.click(within(confirm).getByRole("button", { name: "放弃修改" }));
   expect(logout).toHaveBeenCalledOnce();
   useAuthStore.setState(useAuthStore.getInitialState(), true);
+});
+
+it("广告项目只显示项目资产，能从资产页回到单集脚本", async () => {
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "广告", content_mode: "ad", style: "", characters: {},
+    episodes: [{ episode: 1, title: "夏天", script_file: "", script_status: "none" }],
+  }));
+  const router = await openWorkbench("live/assets");
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  expect(sidebar.queryByRole("button", { name: "原著与分集" })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole("button", { name: "新建空白集" })).not.toBeInTheDocument();
+  expect(sidebar.getByRole("button", { name: "项目资产" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(sidebar.getByRole("button", { name: "返回工作台" }));
+  expect(router.history.at(-1)).toBe("/app/studio/live/episodes/1/script");
 });

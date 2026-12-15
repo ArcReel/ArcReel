@@ -17,8 +17,8 @@ interface ReceiptNotice {
 export function useReceiptAction() {
   const [, navigate] = useLocation();
   const { t } = useTranslation("dashboard");
-  return (origin: Pick<StudioLocation, "project" | "episode" | "stage" | "selection">) => {
-    const href = buildStudioPath({ ...origin, view: "workbench", session: null, approvalId: null, settingsTab: null });
+  return (origin: Pick<StudioLocation, "project" | "view" | "episode" | "stage" | "selection">) => {
+    const href = buildStudioPath({ ...origin, session: null, approvalId: null, settingsTab: null });
     return { label: t("view_location"), onClick: () => navigate(href) };
   };
 }
@@ -46,7 +46,8 @@ export function useBatchReceipt<T>(project: string, key: string, episode?: numbe
     if (busy || receipt || !request.unit_ids?.length) return;
     setBusy(true);
     const origin = {
-      project, episode: request.episode_id ?? episode ?? null, stage: request.action === "asset" ? "assets" : "shots",
+      project, episode: request.action === "asset" ? null : request.episode_id ?? episode ?? null,
+      view: request.action === "asset" ? "assets" : "workbench", stage: "shots",
     } as const;
     const delivery: { notify?: () => void } = {};
     pending.current = delivery;

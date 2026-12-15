@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,11 +15,12 @@ function offsetInPaper(root: HTMLElement, node: Node, offset: number) {
   return Number(text.dataset.offset) + range.toString().length;
 }
 
-export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passage }: {
+export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passage, tools }: {
   text: string; paragraphs: Paragraph[]; onSelect: (selection: string, end: number) => void;
-  focusShot?: (id: string) => void; passage?: { index: number };
+  tools?: ReactNode; focusShot?: (id: string) => void; passage?: { index: number };
 }) {
   const { t } = useTranslation("dashboard");
+  const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -59,15 +60,22 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
     document.addEventListener("selectionchange", capture);
     return () => document.removeEventListener("selectionchange", capture);
   }, [text, onSelect]);
-  return <>
-    <div className="glass-surface sticky top-1 z-10 flex items-center gap-2 rounded-xl px-2 py-1">
+  return <div onKeyDownCapture={event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      search.current?.focus();
+      search.current?.select();
+    }
+  }}>
+    <div className="glass-surface sticky top-0 z-10 flex h-10 items-center gap-1 rounded-xl px-2">
       <Search className="size-4 text-muted-foreground"/>
-      <input type="search" className="min-w-0 flex-1 text-sm" placeholder={t("source_find")} aria-label={t("source_find")}
+      <input ref={search} type="search" className="min-w-0 flex-1 text-sm" placeholder={t("source_find")} aria-label={t("source_find")}
         value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }}
         onKeyDown={e => { if (count && e.key === "Enter") move(e.shiftKey ? -1 : 1); }}/>
-      <output className="text-xs tabular-nums">{query && `${count ? current + 1 : 0} / ${count}`}</output>
+      {query && <><output className="text-xs tabular-nums">{query && `${count ? current + 1 : 0} / ${count}`}</output>
       <Button size="icon-xs" variant="ghost" aria-label={t("source_previous")} disabled={!count} onClick={() => move(-1)}><ChevronUp /></Button>
-      <Button size="icon-xs" variant="ghost" aria-label={t("source_next")} disabled={!count} onClick={() => move(1)}><ChevronDown /></Button>
+      <Button size="icon-xs" variant="ghost" aria-label={t("source_next")} disabled={!count} onClick={() => move(1)}><ChevronDown /></Button></>}
+      {tools}
     </div>
     <article className="paper" ref={root}>
       {rows.map(({ parts, start, shots, offset }, i) => <p key={offset} data-par={i} tabIndex={-1}>
@@ -78,5 +86,5 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
         {shots.map(id => <button key={id} className="sb-chip ml-2" onClick={() => focusShot?.(id)}>{id}</button>)}
       </p>)}
     </article>
-  </>;
+  </div>;
 }

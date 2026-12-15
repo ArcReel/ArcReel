@@ -10,13 +10,12 @@ import type { FileViewOwner } from "@/types";
 
 import { useStudio, useStudioProject } from "../studio-context";
 import { useStudioStore } from "../studio-store";
-import { parseStudioLocation, STUDIO_ASSET_TYPES, type StudioLocation } from "../studio-location";
+import { parseStudioLocation, resolveStudioFocus, STUDIO_ASSET_TYPES, type StudioLocation } from "../studio-location";
 
 /** 文件所属对象 → 新工作台位置。无法定位（缺集号、缺对象）时返回 null，不提供按钮。 */
 function fileOwnerLocation(
   owner: FileViewOwner,
   current: StudioLocation,
-  fallbackEpisode: number | null,
 ): StudioLocation | null {
   const workbench = (episode: number | null, stage: StudioLocation["stage"], selection: StudioLocation["selection"]) =>
     ({ ...current, view: "workbench", settingsTab: null, episode, stage, selection }) satisfies StudioLocation;
@@ -24,7 +23,7 @@ function fileOwnerLocation(
   switch (owner.kind) {
     case "asset": {
       const type = STUDIO_ASSET_TYPES.find((value) => value === owner.asset_type);
-      return type && owner.id ? workbench(fallbackEpisode, "assets", { kind: "asset", asset_type: type, asset_id: owner.id }) : null;
+      return type && owner.id ? resolveStudioFocus({ kind: "asset", asset_type: type, asset_id: owner.id }, current) : null;
     }
     case "segment":
     case "reference_unit":
@@ -40,7 +39,7 @@ function fileOwnerLocation(
         ? workbench(owner.episode, "edit", { kind: "timeline", timeline_id: owner.id })
         : null;
     case "source":
-      return workbench(owner.episode ?? fallbackEpisode, "script", null);
+      return owner.episode ? workbench(owner.episode, "script", null) : { ...current, view: "source", episode: null, settingsTab: null };
     case "memory":
       return { ...settings("memory"), memoryFile: owner.id };
     case "project":
@@ -64,10 +63,10 @@ export function StudioProjectFiles() {
 
   const openOwner = useCallback<OpenFileOwner>(
     (owner) => {
-      const next = fileOwnerLocation(owner, location, episode);
+      const next = fileOwnerLocation(owner, location);
       return next ? () => go(next) : null;
     },
-    [episode, go, location],
+    [go, location],
   );
 
   return (

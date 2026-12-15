@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Plus, Scissors, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { MentionLookup } from "@/utils/reference-mentions";
@@ -15,8 +15,8 @@ type Script = ReturnType<typeof useScript>;
 type CardAction = "insert" | "up" | "down" | "delete" | "confirm" | "cancel";
 
 export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active, split, seconds,
-  first, last, removing, patch, action, defaults, lookup, select, passage, locate }: {
-  id: string; row: Shot; part: number; kind: Kind; active: boolean;
+  first, last, removing, patch, action, defaults, lookup, select, passage, locate, actions }: {
+  actions: ReactNode; id: string; row: Shot; part: number; kind: Kind; active: boolean;
   split: boolean; seconds: number; first: boolean; last: boolean; removing: boolean;
   patch: Script["patch"]; action: (id: string, command: CardAction) => void; select: Script["setActive"];
   defaults: DefaultTiers; lookup: MentionLookup; passage?: number; locate: (index: number) => void;
@@ -30,20 +30,19 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
   const divide = split ? undefined : () => patch(row, 0, "split");
   const label = id === "new" ? t("script_add") : id === "split" ? t("script_part", { number: 2 }) : id;
   const status = part >= 0 ? "script_unsaved" : row.pending_authoring || (cast && (!row.image_prompt || !row.video_prompt))
-    ? "script_incomplete" : !row.duration_seconds ? "script_untimed" : "script_ready";
+    ? "script_incomplete" : !row.duration_seconds ? "script_untimed" : null;
   return <>
     <article data-shot-id={id} aria-label={label} className="sb-card" tabIndex={-1}
       data-active={active || undefined} onFocus={() => select(id)}>
       <header className="mb-2 flex flex-wrap items-center gap-1">
-        <strong className="sb-id">{label}</strong>
+        <button type="button" className="sb-id" aria-label={t("script_edit") + " " + label} onClick={() => select(id)}>{label}</button>
         <span className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-          <i className={`size-1.5 rounded-full ${status === "script_ready" ? "bg-(--sg-ok)" : status === "script_unsaved" ? "bg-primary" : "bg-muted-foreground/60"}`} />
-          {t(status)}
+          {status && <><i className={`size-1.5 rounded-full ${dirty ? "bg-primary" : "bg-warn"}`} />{t(status)}</>}
         </span>
         {passage !== undefined && (passage < 0 ? <span className="text-xs text-muted-foreground">{t("source_unlinked")}</span>
           : <button className="sb-chip" onClick={() => locate(passage)}>¶ {passage + 1}</button>)}
         <label className="mr-1 rounded-lg bg-muted/60 px-2 py-1 font-mono text-xs tabular-nums">
-          <input type="number" min={1} step={1} aria-label={t("script_seconds")} className="w-12 text-center"
+          <input type="number" min={1} step={1} aria-label={t("script_seconds")} className="sb-seconds text-right" style={{width: Math.max(1, String(row.duration_seconds ?? "").length) + "ch"}}
             value={row.duration_seconds ?? ""} placeholder="—"
             onChange={e => edit({ duration_seconds: e.target.value === "" ? null : Number(e.target.value) })}/>s
         </label>
@@ -65,18 +64,21 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
           onChange={e => edit({ [body]: e.target.value })}/>
       </label>
       {cast && <>
-        {(["image_prompt", "video_prompt"] as const).map(field =>
+        {active ? (["image_prompt", "video_prompt"] as const).map(field =>
           <label key={field} className="sb-field"><span>{t(field === "image_prompt" ? "script_visual" : "script_camera")}</span>
             <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
               onChange={e => edit({ [field]: e.target.value || null })}/>
-          </label>)}
+          </label>) : <div className="sb-field">
+            <span>{t("script_visual")} / {t("script_camera")}</span>
+            <p className="truncate px-1.5 text-sm text-muted-foreground">{[row.image_prompt, row.video_prompt].filter(Boolean).join(" · ") || "—"}</p>
+          </div>}
         <div className="sb-lines"><ShotLines kind={kind} value={row} patch={edit} /></div>
       </>}
       <footer className="mt-2 flex flex-wrap items-center gap-1.5">
         {refs.map(({ type, name }) => <button type="button" key={type + name} className="sb-chip"
-          onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name }, "assets")}>@{name}</button>)}
-        <details className="min-w-0 open:w-full">
-          <summary className="cursor-pointer text-xs text-muted-foreground">{t(cast ? "shots_assets" : "script_source_text")}</summary>
+          onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name })}>@{name}</button>)}
+        <details className="group/refs min-w-0 open:w-full">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted"><ChevronRight className="size-3 group-open/refs:rotate-90" />{t(cast ? "shots_assets" : "script_source_text")}</summary>
           <div className="mt-2 grid gap-2 text-xs @sm:grid-cols-2">
             {shotAssetFields(kind).map(({ key, label }) => <label key={key}>{t(label)}
               <NamesInput names={(row[key] as string[] | undefined) ?? []} placeholder={t("script_names")}
@@ -86,6 +88,7 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
           </div>
         </details>
       </footer>
+      {actions}
     </article>
     <div className="sb-insert">
       <button type="button" disabled={dirty} onClick={() => action(id, "insert")}><Plus className="size-3"/>{t("script_insert")}</button>

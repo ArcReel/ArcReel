@@ -56,8 +56,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const [review, setReview] = useState<EpisodeScriptSnapshot>();
   const [history, setHistory] = useState<boolean>();
   const confirmLeave = useConfirmLeave();
-  const ad = projectData?.content_mode === "ad";
-  const [view, setView] = useState<"body" | "episode" | "compare" | "book">("body");
+  const [view, setView] = useState<"body" | "episode" | "compare">("body");
   const source = view === "episode" || view === "compare";
   const editor = useRef<HTMLDivElement>(null);
   const [, navigate] = useLocation();
@@ -67,10 +66,8 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const slot = `episode-${episode}`;
   const running = useActiveResourceIds("text_script_writing", project).has(slot);
   const latestTask = useLatestTasksByResource(project, "text_script_writing").get(slot);
-  const [redo, setRedo] = useState<number>();
   async function write(replace?: number) {
     if (isResourceBusy("text_script_writing", project, slot)) return;
-    setRedo(undefined);
     setNotice("");
     const returnToScript = () => navigate(buildStudioPath({ ...location, session: null, approvalId: null }));
     const { pushToast } = useAppStore.getState();
@@ -100,7 +97,6 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   async function begin(after: string | null, selection = "") {
     setNotice("");
     setRemove(undefined);
-    setRedo(undefined);
     let base = revision;
     let path = file;
     if (status === "missing") {
@@ -124,6 +120,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     }
     if (!base || !path) return;
     setView("body");
+    setActive("new");
     setDraft({ base, file: path, kind, after, parts: [blank(kind, selection)] });
     setJump({ id: "new" });
   }
@@ -230,11 +227,10 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     function switchView() {
       setNotice("");
       setRemove(undefined);
-      setRedo(undefined);
       setView(next);
     }
     if (next === "episode" || next === "compare") setSourceOpened(true);
-    if (view !== "book" && next !== "book" && (!sourceDirty || next !== "body") && (!draft || next !== "episode")) switchView();
+    if ((!sourceDirty || next !== "body") && (!draft || next !== "episode")) switchView();
     else confirmLeave(switchView);
   }
 
@@ -280,23 +276,18 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const paragraphs = useMemo(() => linkParagraphs(sourceText, items, kind), [sourceText, items, kind]);
 
   function focusShot(id: string) {
-    const focus = () => {
-      if (view === "episode") setView("compare");
-      if (view === "book") setView("body");
-      useStudioStore.getState().setInspectorDrawerOpen(false);
-      setActive(id);
-      setJump({ id });
-    };
-    if (view === "book") confirmLeave(focus);
-    else focus();
+    if (view === "episode") setView("compare");
+    useStudioStore.getState().setInspectorDrawerOpen(false);
+    setActive(id);
+    setJump({ id });
   }
 
   return {
     active: active && cards.some(c => c.id === active) ? active : cards[0]?.id,
     setActive, jump, setJump, focusShot, locate, passage, cards, timings, patch,
-    read, episode, file, revision, kind, items, writing, editor, busy, canEdit, ad, meta,
+    read, episode, file, revision, kind, items, writing, editor, busy, canEdit, meta,
     history, setHistory, review, current, latest, anchor, adopt, notice, setNotice,
-    draft, save, discard, commit, remove, setRemove, redo, setRedo,
+    draft, save, discard, commit, remove, setRemove,
     at, source, sourceOpened, setSourceOpened, sourceDirty, setSourceDirty, paragraphs, setSourceText,
     view, changeView, write, running, latestTask, askAgent, begin, allowNavigation,
   };
