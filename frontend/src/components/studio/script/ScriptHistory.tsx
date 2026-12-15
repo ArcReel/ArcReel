@@ -6,8 +6,9 @@ import { episodesApi } from "@/api/episodes";
 import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatClockTime, formatShortDateTime, parseIsoTimestamp } from "@/utils/date-format";
+import { HistorySkeleton, ScriptCardsSkeleton } from "../shared/StudioSkeleton";
 import { useStudio } from "../studio-context";
 import { identity, rows, shapes, shotAssetFields, type Kind, type Shot } from "./content";
 import { ShotSummary } from "./ShotSummary";
@@ -75,18 +76,7 @@ function RevisionTime({ stamp }: { stamp: string }) {
   );
 }
 
-export default function ScriptHistory() {
-  const { history, setHistory, busy, file } = useScript();
-  const [cache] = useState(() => new Map<number, EpisodeScriptSnapshot>());
-  if (!file) return null;
-  return <Sheet open={!!history} onOpenChange={open => { if (!busy) setHistory(open); }}>
-    <SheetContent className="sb-history surface-canvas bg-background data-[side=right]:w-[min(66rem,94vw)]">
-      <RevisionPair cache={cache} file={file} />
-    </SheetContent>
-  </Sheet>;
-}
-
-function RevisionPair({ file, cache }: Props) {
+export default function RevisionPair({ file, cache }: Props) {
   const { t } = useTranslation("dashboard");
   const { busy, notice, kind, commit, draft, sourceDirty, running } = useScript();
   const readOnly = !!draft || sourceDirty || running;
@@ -156,7 +146,7 @@ function RevisionPair({ file, cache }: Props) {
     {notice && <p role="alert" className="mb-3 px-5 text-warn">{notice}</p>}
   </>;
   if (failed) return <>{header}<p className="px-5" role="alert">{t("script_history_error")}</p></>;
-  if (!latest || !left || !right) return <>{header}<div aria-busy className="m-4 h-24 rounded-xl bg-muted" /></>;
+  if (!latest || !left || !right) return <>{header}<HistorySkeleton /></>;
   const versions = [...latest.history].reverse();
   const selected = versions.find(rev => rev.number === right);
   const canUndo = latest.history.some((rev) => rev.number === right - 1);
@@ -255,7 +245,7 @@ function RevisionPair({ file, cache }: Props) {
           </fieldset>
         </div>
         <div key={left + "/" + right} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-          {changes === null && <div aria-busy className="h-24 rounded-lg bg-muted" />}
+          {changes === null && <ScriptCardsSkeleton diff />}
           {changes?.length === 0 && <p className="text-muted-foreground">{t("script_identical")}</p>}
           {changes?.slice(0, allShots ? undefined : 30).map(({ id, from, to }) => (
             <section className="rounded-xl bg-muted/35 p-4 ring-1 ring-border/50" key={id}>

@@ -672,7 +672,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .sb-source .paper { padding-top: .25rem; }
 @keyframes sb-settle { from { opacity: .55; transform: translateY(3px); } }
 @keyframes sb-compare { from { opacity: .55; transform: translateY(3px); } }
-[data-sg-motion="full"] .sb-panes > :not([hidden]) { animation: sb-settle 160ms var(--sg-ease-out); }
+[data-sg-motion="full"] .sb-panes > :not([hidden]),
+[data-sg-motion="full"] .sb-source-page:not([hidden]) { animation: sb-settle 160ms var(--sg-ease-out); }
 [data-sg-motion="full"] .sb-panes[data-view="compare"] > :not([hidden]) { animation-name: sb-compare; }
 .sb-seconds { appearance: textfield; }
 .sb-seconds::-webkit-inner-spin-button, .sb-seconds::-webkit-outer-spin-button { appearance: none; margin: 0; }
@@ -706,7 +707,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 160ms var(--sg-ease-out); }
 }
 .sb-lines { margin-top: .48rem; color: var(--sg-ink-2); }
-.sb-lines .sb-line, .paper [data-par] { font: 1.12rem/1.95 "Songti SC", STSong, "Noto Serif SC", Georgia, serif; }
+.sb-lines .sb-line, .paper [data-par] { font-size: 1.12rem; line-height: 1.95; }
+.sb-lines .sb-line, .paper [data-par], .sb-source-page textarea { font-family: "Songti SC", STSong, "Noto Serif SC", Georgia, serif; }
 .sb-lines .sb-speaker { font-weight: 600; font-size: .93rem; color: var(--sg-brand); }
 .sb-insert { position: relative; height: 2.3rem; justify-content: center; }
 .sb-insert::before { content: ""; position: absolute; inset-inline: 0; top: 50%; height: 1px; background: var(--sg-line); pointer-events: none; }

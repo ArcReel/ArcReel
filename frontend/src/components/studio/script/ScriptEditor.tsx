@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { BookOpen, History, MoreHorizontal, PenLine, Plus, Sparkles } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { EpisodeScriptSnapshot } from "@/api/types";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { EpisodeSourceSkeleton, HistorySkeleton, ScriptCardsSkeleton } from "../shared/StudioSkeleton";
 import { Button } from "@/components/ui/button";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { buildMentionLookup } from "@/utils/reference-mentions";
@@ -17,7 +20,7 @@ import { ShotSummary } from "./ShotSummary";
 import { identity } from "./content";
 
 const groupViews = ["episode", "compare", "body"] as const;
-const HistoryDrawer = lazy(() => import("./ScriptHistory"));
+const RevisionPair = lazy(() => import("./ScriptHistory"));
 const EpisodeSourceView = lazy(() => import("./EpisodeSourceView"));
 
 function Manuscript() {
@@ -98,6 +101,7 @@ function EmptyScript() {
   const { t } = useTranslation("dashboard");
   const { read, meta, canEdit, running, changeView, begin, askAgent, sourceDirty } = useScript();
   if (running) return null;
+  if (read.status === "loading") return <ScriptCardsSkeleton />;
   if (!canEdit) return <ScriptStatus {...read} />;
   const missing = meta?.source_origin !== "own";
   return <div className="mx-auto mt-12 max-w-xl space-y-4 text-center">
@@ -192,11 +196,27 @@ export function ScriptEditor() {
       </div>
       <div className="sb-panes flex min-h-0 flex-1" data-view={view}>
         {sourceOpened && <div hidden={!source} className="sb-source min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <Suspense fallback={<div className="paper space-y-4 p-4 opacity-50" aria-busy="true"><div className="h-4 w-4/5 rounded bg-muted" /><div className="h-4 w-11/12 rounded bg-muted" /><div className="h-4 w-3/4 rounded bg-muted" /></div>}><EpisodeSourceView /></Suspense>
+          <Suspense fallback={<EpisodeSourceSkeleton />}><EpisodeSourceView /></Suspense>
         </div>}
         <Manuscript />
       </div>
     </fieldset>
-    {history !== undefined && <Suspense><HistoryDrawer key={file} /></Suspense>}
+    {history !== undefined && file && <HistoryDrawer key={file} file={file} />}
   </div>;
+}
+
+function HistoryDrawer({ file }: { file: string }) {
+  const { t } = useTranslation("dashboard");
+  const { history, setHistory, busy } = useScript();
+  const [cache] = useState(() => new Map<number, EpisodeScriptSnapshot>());
+  return <Sheet open={!!history} onOpenChange={open => { if (!busy) setHistory(open); }}>
+    <SheetContent className="sb-history surface-canvas bg-background data-[side=right]:w-[min(66rem,94vw)]">
+      <Suspense fallback={<>
+        <SheetHeader className="border-0 px-5 pt-4 pb-3"><SheetTitle>{t("script_history")}</SheetTitle></SheetHeader>
+        <HistorySkeleton />
+      </>}>
+        <RevisionPair cache={cache} file={file} />
+      </Suspense>
+    </SheetContent>
+  </Sheet>;
 }

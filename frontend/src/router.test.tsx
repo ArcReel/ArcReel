@@ -53,6 +53,13 @@ describe("AppRoutes", () => {
     vi.useRealTimers();
   });
 
+  it("直达项目时，认证完成前以可访问的骨架屏占位", () => {
+    useAuthStore.setState({ isLoading: true });
+    renderAt("/app/studio/demo/source");
+    expect(screen.getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("加载中…")).not.toBeInTheDocument();
+  });
+
   it("直达单集页时并行拉取 workspace 与当前集剧本，快速切集丢弃过期响应", async () => {
     const ws = makeWorkspaceResponse({
       title: "Demo",

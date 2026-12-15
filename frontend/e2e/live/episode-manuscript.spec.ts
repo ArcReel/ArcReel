@@ -141,7 +141,15 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await page.keyboard.press("Escape");
   await expect(inspector).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await stage.getByRole("textbox", { name: "导入原文" }).fill("🌧雨落。\n\n天晴。");
+  const manuscript = stage.getByRole("textbox", { name: "导入原文" });
+  const footer = stage.locator("footer");
+  await expect(manuscript).toBeVisible();
+  await expect(stage.locator("header")).toHaveCSS("height", "48px");
+  const dock = await footer.boundingBox();
+  await manuscript.fill("雨声渐远。\n".repeat(500));
+  expect(await manuscript.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect((await footer.boundingBox())!.y).toBe(dock!.y);
+  await manuscript.fill("🌧雨落。\n\n天晴。");
   await stage.getByRole("button", { name: "导入原文" }).click();
   await stage.getByRole("button", { name: "AI 自动分集" }).click();
   await expect(stage.getByText(/价格未知/)).toBeVisible();

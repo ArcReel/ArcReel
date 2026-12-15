@@ -44,6 +44,27 @@ async function openWorkbench(path: string) {
   return router;
 }
 
+it("导入原文解释改编方式，按字符计数并保护未提交的稿件", async () => {
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  await openWorkbench("live/source");
+  const draft = await screen.findByRole("textbox", { name: "导入原文" });
+  const stage = within(screen.getByTestId("studio-stage"));
+  expect(stage.getByText("首次导入时，AI 会根据原文生成故事设定 · 价格未知")).toBeVisible();
+  expect(stage.getByText(/由 AI 改编为脚本/)).toBeVisible();
+  fireEvent.click(stage.getByRole("button", { name: "剧本" }));
+  expect(stage.getByText(/台词与画外音逐字保留/)).toBeVisible();
+  const pick = stage.getByRole("button", { name: "选择文件" });
+  const submit = stage.getByRole("button", { name: "导入原文" });
+  fireEvent.change(draft, { target: { value: "🌧雨落。" } });
+  expect(stage.getByText("4 字")).toBeVisible();
+  expect(pick).toBeDisabled();
+  expect(submit).toBeEnabled();
+  fireEvent.click(stage.getByRole("button", { name: "清空" }));
+  expect(draft).toHaveValue("");
+  expect(pick).toBeEnabled();
+  expect(submit).toBeDisabled();
+});
+
 it("只通知当前项目新增的失败", async () => {
   await openWorkbench("live");
   const task = makeTask({ project_name: "live", task_type: "character", resource_id: "Alice", status: "failed" });

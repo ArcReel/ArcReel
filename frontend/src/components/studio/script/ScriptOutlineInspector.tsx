@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAssetSheetStatus } from "@/components/canvas/lorebook/useAssetSheetStatus";
 import { buildMentionLookup, splitDerivativeReference } from "@/utils/reference-mentions";
+import { InspectorSkeleton } from "../shared/StudioSkeleton";
 import { useStudio, useStudioProject } from "../studio-context";
 import { references } from "./manuscript";
 import { useScript } from "./useScriptManuscript";
@@ -13,7 +14,7 @@ export function ScriptOutlineTitle() {
 
 export function ScriptOutlineInspector() {
   const { t } = useTranslation("dashboard");
-  const { cards, active, focusShot, timings, kind, paragraphs, locate, view } = useScript();
+  const { read, cards, active, focusShot, timings, kind, paragraphs, locate, view } = useScript();
   const unlinked = view === "compare" ? paragraphs.findIndex(p => !p.shots.length) : -1;
   const { location, openFocus } = useStudio();
   const project = useStudioProject();
@@ -27,6 +28,7 @@ export function ScriptOutlineInspector() {
     return [...all.values()].sort((a,b) => b.count - a.count);
   }, [cards, kind, lookup]);
   const sheets = useAssetSheetStatus(location.project, !!cast.length);
+  if (read.status === "loading" && !cards.length) return <InspectorSkeleton />;
   const max = Math.max(1, ...cards.map(({ row }) => row.duration_seconds ?? 0));
   return <div className="space-y-5 text-sm">
     <section>

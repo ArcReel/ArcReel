@@ -14,11 +14,12 @@ import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveEpisodePlan, useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
-import { SOURCE_FILE_ACCEPT, SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
+import { SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 
 import { useStudio, useStudioProject } from "./studio-context";
 import { SourcePaperReader } from "./script/SourcePaperReader";
-import { SourceKindSelect } from "./script/SourceKindSelect";
+import { SourceIntake } from "./SourceIntake";
+import { SourceDeskSkeleton, InspectorSkeleton } from "./shared/StudioSkeleton";
 import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
 import { NewEpisode } from "./EpisodeActions";
@@ -42,7 +43,6 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   const [kind, setKind] = useState<SourceKind>("novel");
   const { message, setMessage, stale, finish } = useSourceFeedback(project);
   const [busy, setBusy] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   const [searchTarget, setSearchTarget] = useState<HTMLDivElement | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -50,6 +50,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   const remaining = useMemo(() => book ? episodeSourceCharCount(book.text) : 0, [book]);
   const next = metadata.episodes.length + 1;
   const files = metadata.whole_source_files?.length ?? 0;
+  const first = !files && !metadata.episodes.length;
   const importing = !files || showImport || !!draft;
   const position = metadata.split_position;
   const [confirm, setConfirm] = useState(false);
@@ -123,6 +124,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
         sourceKind: kind,
       });
       if (!result.success) throw new Error(t("errors:upload_failed"));
+      setIncoming(undefined);
       setDraft("");
       setShowImport(false);
       return { message: t("source_saved"), warning: result.overview_error };
@@ -139,9 +141,8 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   });
 
   function receive(input?: File) {
-    if (!input || busy || stale) return;
-    if (draft) setMessage(t("source_paste_pending"));
-    else if (!SOURCE_FILE_EXTENSIONS.some(ext => input.name.toLowerCase().endsWith(ext))) {
+    if (!input || busy || stale || draft) return;
+    if (!SOURCE_FILE_EXTENSIONS.some(ext => input.name.toLowerCase().endsWith(ext))) {
       setMessage(t("studio_new_source_unsupported", { formats: SOURCE_FILE_FORMATS_LABEL }));
     } else {
       setIncoming(input);
@@ -150,6 +151,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
 
   const filename = (book?.source_file ?? metadata.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
   const importLabel = t("source_import");
+  if (!importing && book === undefined && !message) return <SourceDeskSkeleton />;
   return (
     <fieldset disabled={busy || stale}
       className="@container/desk flex min-h-0 min-w-0 flex-1 flex-col"
@@ -179,12 +181,6 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
         </div>
         {book && <div ref={setSearchTarget} hidden={importing}
           className="ml-auto w-32 max-w-full shrink-0 has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
-        {!!files && importing && <Button variant="ghost" size="sm"
-          onClick={() => {
-            setDraft("");
-            setShowImport(false);
-            if (book !== undefined) setMessage("");
-          }}>{t("common:cancel")}</Button>}
         {!!files && book !== null && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel}
           onClick={() => { setShowImport(true); setConfirm(false); }}>
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
@@ -192,46 +188,38 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
       </header>
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
-        <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-7">
-          <div className="m-auto w-full max-w-[36rem] space-y-4">
-            <input hidden type="file" ref={file} accept={SOURCE_FILE_ACCEPT}
-              onChange={event => { receive(event.target.files?.[0]); event.target.value = ""; }} />
-            <button type="button" disabled={!!draft} aria-label={t("studio_new_source_pick")} data-dragging={dragging}
-              className="flex w-full cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-dashed border-input py-7 text-sm font-medium transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50 data-[dragging=true]:border-primary data-[dragging=true]:bg-primary/5"
-              onClick={() => file.current?.click()}>
-              <Upload className="mb-1 size-5 text-primary" />
-              {t("studio_new_source_pick")}
-              <span className="text-xs font-normal text-muted-foreground">{SOURCE_FILE_FORMATS_LABEL}</span>
-            </button>
-            <SourceKindSelect value={kind} onChange={setKind} />
-            <Textarea aria-label={importLabel} placeholder={t("source_drop")}
-              className="min-h-36 leading-relaxed placeholder:text-muted-foreground" value={draft} onChange={event => setDraft(event.target.value)} />
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
-                {storyPrice && <p>{t("source_story")}{storyPrice}</p>}
-                {!!files && <p>{t("source_book_impact")}</p>}
-              </div>
-              <div className="ml-auto flex flex-wrap justify-end gap-2">
-                {!files && !metadata.episodes.length && <NewEpisode first />}
-                <Button disabled={!draft.trim()} onClick={() => void upload()}>{importLabel}</Button>
-              </div>
+        <>
+          <SourceIntake adding={!!files} first={first} draft={draft} setDraft={setDraft}
+            kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
+          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
+            {storyPrice && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
+              {t("source_story")}{storyPrice}
+            </p>}
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
+              {first && <NewEpisode first />}
+              {!!files && <Button variant="ghost" onClick={() => {
+                setDraft("");
+                setShowImport(false);
+                if (book !== undefined) setMessage("");
+              }}>{t("common:cancel")}</Button>}
+              <Button disabled={!draft.trim()} onClick={() => void upload()}>{importLabel}</Button>
             </div>
-          </div>
-        </div>
+          </footer>
+        </>
       ) : book === null ? (
-        <div className="m-auto flex flex-col items-center gap-4 py-12">
+        <div className="sb-source-page m-auto flex flex-col items-center gap-4 py-12">
           <BookCheck className="size-7 text-primary" />
           <h3 className="text-base font-semibold">{t("source_done")}</h3>
           <Button variant="outline" onClick={() => setShowImport(true)}><Upload />{importLabel}</Button>
         </div>
-      ) : !book && !message && <div aria-busy className="mx-8 my-7 h-24 rounded-xl bg-muted" />}
+      ) : null}
       {book && <div hidden={importing} data-dragging={dragging}
-        className="min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
+        className="sb-source-page min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
         <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget}
           cutEnd={end} onSelect={(_, offset) => setEnd(offset)} />
       </div>}
       {book && !importing && (
-        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-3">
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
           {confirm && !planning ? <>
             <p role="alert" className="min-w-0 flex-[1_1_14rem] text-sm">{t("source_assist_scope")}{modelPrice}</p>
             <Button variant="ghost" onClick={() => setConfirm(false)}>{t("common:cancel")}</Button>
@@ -409,6 +397,7 @@ function ProjectSourceInspector({ project, story }: { project: ProjectData; stor
 export default function ProjectSourceWorkspace({ children }: { children: (stage: ReactNode, inspector: ReactNode) => ReactNode }) {
   const project = useStudioProject();
   const story = useStoryEditor(project?.overview);
-  if (!project || project.content_mode === "ad") return null;
+  if (!project) return children(<SourceDeskSkeleton />, <InspectorSkeleton />);
+  if (project.content_mode === "ad") return null;
   return children(<StudioProjectSource metadata={project} />, <ProjectSourceInspector project={project} story={story} />);
 }

@@ -14,6 +14,7 @@ import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-s
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
+import { LobbyCardsSkeleton } from "./shared/StudioSkeleton";
 import { GlobalTopBar } from "./shared/GlobalTopBar";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
@@ -95,7 +96,7 @@ export function StudioLobby() {
 
   let content;
   if (state === null) {
-    content = <p role="status" className="py-16 text-center text-sm text-muted-foreground">{t("loading_projects")}</p>;
+    content = <div role="status" aria-label={t("loading_projects")}><LobbyCardsSkeleton /></div>;
   } else if ("error" in state) {
     content = (
       <div className="flex flex-col items-start gap-2">

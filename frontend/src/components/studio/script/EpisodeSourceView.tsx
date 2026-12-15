@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
+import { EpisodeSourceSkeleton } from "../shared/StudioSkeleton";
 import { useStudio } from "../studio-context";
 
 import { useScript } from "./useScriptManuscript";
@@ -82,13 +83,7 @@ export default function EpisodeSourceView() {
           </div>
         </section>
       )}
-      {!base && !message && (
-        <div className="paper space-y-4 opacity-50" aria-busy="true">
-          <div className="h-4 w-4/5 rounded bg-muted" />
-          <div className="h-4 w-11/12 rounded bg-muted" />
-          <div className="h-4 w-3/4 rounded bg-muted" />
-        </div>
-      )}
+      {!base && !message && <EpisodeSourceSkeleton />}
       {base && (
         <>
           <input type="file" hidden accept={SOURCE_FILE_ACCEPT} ref={file}

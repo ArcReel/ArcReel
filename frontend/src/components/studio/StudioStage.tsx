@@ -8,6 +8,7 @@ import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioFailureCanvas, StudioPendingProvider } from "./StudioPendingItems";
+import { InspectorSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { StudioTopBar } from "./StudioTopBar";
 import { StageHeader } from "./StageHeader";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
@@ -49,6 +50,11 @@ let prefetchedSource: Awaited<ReturnType<typeof loadSource>> | undefined;
 export function warmProjectSource() {
   // 即使模块已在浏览器缓存中，首次渲染 lazy 仍会挂起一次。
   void loadSource().then(module => { prefetchedSource = module; }).catch(() => undefined);
+}
+
+function SourceLoading() {
+  return <StageColumns stage={<SourceDeskSkeleton />} title={<div className="h-4 w-20 rounded-lg bg-foreground/10" />}
+    inspector={<InspectorScroll><InspectorSkeleton /></InspectorScroll>} />;
 }
 
 function SourceWorkspace() {
@@ -120,10 +126,10 @@ export function StudioWorkArea() {
         {location.view === "settings" ? (
           <StudioProjectSettings key={location.project} />
         ) : location.view === "source" ? (
-          <Suspense fallback={<div aria-busy className="surface-island flex-1" />}><SourceWorkspace /></Suspense>
+          <Suspense fallback={<SourceLoading />}><SourceWorkspace /></Suspense>
         ) : (
           <StageScope>
-            <StageColumns stage={location.episode !== null && mount.stage()} bin={mount.bin?.()}
+            <StageColumns stage={location.episode !== null ? mount.stage() : <SourceDeskSkeleton />} bin={mount.bin?.()}
               title={mount.title?.()} inspector={mount.inspector()} />
           </StageScope>
         )}
