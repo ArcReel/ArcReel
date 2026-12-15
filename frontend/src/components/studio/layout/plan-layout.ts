@@ -1,6 +1,6 @@
 import type { StudioStage } from "../studio-location";
 
-const STAGE_MIN = { script: 440, assets: 420, shots: 400, edit: 400, settings: 660 } as const;
+const STAGE_MIN = { script: 440, source: 440, assets: 420, shots: 400, edit: 400, settings: 660 } as const;
 
 export const STUDIO_COLUMN_WIDTHS = {
   gap: 8,
@@ -39,7 +39,7 @@ export type StudioYieldStep =
 export interface StudioLayoutInput {
   viewportWidth: number;
   rootFontSize: number;
-  stage: StudioStage | "settings";
+  stage: StudioStage | "settings" | "source" | "assets";
   inspectorKind: "none" | "outline" | "detail";
   /** 是否以 560 期望宽度驱动让位（16:9 项目的分镜阶段）。 */
   wideStage: boolean;
@@ -102,7 +102,8 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const stageMin = px(STAGE_MIN[input.stage]);
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
   const pinned = input.sidebarPreference === "full";
-  const want = input.stage === "shots" && input.wideStage && !pinned ? px(W.stageWide) : stageMin;
+  const readingWithAgent = input.stage === "source" && input.agentOpen && !drawers;
+  const want = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned) ? px(W.stageWide) : stageMin;
   const base: Draft = {
     sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",
@@ -141,12 +142,14 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     Object.assign(draft, yields[id]);
     taken.push(id);
   }
+  // 原文与 Agent 并排时，先收起项目概览，给正文留出阅读宽度。展开仍走原生推开式抽屉。
+  take("inspector-drawer", readingWithAgent && base.inspector === "pref");
   take("side", input.sidebarPreference === "auto");
-  take("inspector-min", base.inspector === "pref" && inspectorPref > px(inspectorMin));
+  take("inspector-min", draft.inspector === "pref" && inspectorPref > px(inspectorMin));
   take("agent-min", base.agent === "pref" && agentPref > px(W.agentMin));
   take("bin-narrow", base.bin === "full");
   take("side-forced", pinned);
-  take("inspector-drawer", base.inspector === "pref" &&
+  take("inspector-drawer", !readingWithAgent && base.inspector === "pref" &&
     input.viewportWidth < STUDIO_INSPECTOR_DRAWER_BELOW && stage() < stageMin);
 
   // 后一次让位可能已释放足够空间。按原顺序从头重放，避免恢复检查器宽度时覆盖抽屉状态。

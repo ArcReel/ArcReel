@@ -21,6 +21,7 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
   const { t } = useTranslation("dashboard");
   const [missing, setMissing] = useState<string | null>(null);
   const tRef = useRef(t);
+  const previousEpisode = useRef(routeEpisode);
   useEffect(() => {
     tRef.current = t;
   }, [t]);
@@ -60,8 +61,14 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
   useEffect(() => {
     if (!projectName) return;
     const store = useProjectsStore.getState();
+    const returning = previousEpisode.current === null;
+    previousEpisode.current = routeEpisode;
     if (routeEpisode === null) {
-      if (store.activeEpisodeScript.episode !== null || Object.keys(store.currentScripts).length > 0) {
+      // 项目页保留上一集的正文和修订号，返回时可同步渲染；切集、切项目仍由加载器失效。
+      const active = store.activeEpisodeScript;
+      const cached = active.projectName === projectName && active.scriptFile &&
+        store.currentScripts[active.scriptFile]?.episode === active.episode;
+      if (!cached && (active.episode !== null || Object.keys(store.currentScripts).length > 0)) {
         store.clearActiveEpisodeScript();
       }
       if (isOverviewRoute && !currentProjectData && store.projectDetailLoading) {
@@ -94,7 +101,12 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
       }
       return;
     }
+    // 只在从项目页返回时校验一次，避免每次项目快照更新都重复拉取正文。
+    const active = store.activeEpisodeScript;
+    const revalidate = returning && active.projectName === projectName && active.episode === routeEpisode &&
+      active.scriptFile === boundFile && active.status === "ready";
     void store.loadEpisodeScript(projectName, routeEpisode, boundFile, {
+      ...(revalidate && { force: true, background: true }),
       onError: (err) =>
         useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error"),
     });

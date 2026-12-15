@@ -38,7 +38,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
       {groups.map(({ key, names, type, options }) => names.map((name) => {
         const asset = options.find((option) => normalizeAssetName(name) === normalizeAssetName(option.name));
         return <button key={key + name} type="button" className="flex max-w-full items-center gap-1 rounded-full bg-background/85 py-1 pr-2 pl-1 text-xs hover:bg-accent"
-          onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.id ?? name }, "assets")}>
+          onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.id ?? name })}>
           {asset?.path ? <img alt="" className="size-6 rounded-full object-cover" src={API.getFileUrl(location.project, asset.path, fingerprint(asset.path), { width: 160 })} /> :
             <span className="rounded-full bg-warn/10 px-1.5 py-1 text-warn">{t("shots_missing_sheet")}</span>}
           <span className="truncate">{name}</span>

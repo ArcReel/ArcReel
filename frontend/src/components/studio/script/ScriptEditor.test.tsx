@@ -1,0 +1,226 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { API } from "@/api";
+import { episodesApi } from "@/api/episodes";
+import { ScriptEditCommandError } from "@/api/errors";
+import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
+import { useProjectsStore } from "@/stores/projects-store";
+import { seedTasks } from "@/test/task-state";
+import { makeNarrationSegment, makeTask } from "@/test/factories";
+import { StudioContext, type StudioContextValue } from "../studio-context";
+import { type EpisodeScriptRead, shotFacts } from "../shots/episode-shots";
+import { ScriptContext, useScriptManuscript } from "./useScriptManuscript";
+import { ScriptEditor } from "./ScriptEditor";
+import { ScriptOutlineInspector } from "./ScriptOutlineInspector";
+import { extensionTier } from "./DialogueOverflowBanner";
+import { linkParagraphs, references } from "./manuscript";
+
+const file = "episode_1.json";
+const context = { location: { project: "demo", stage: "script", episode: 1 }, openFocus: vi.fn() } as unknown as StudioContextValue;
+const receipt = { success: true, revision: 4, before_revision: 3, affected_ids: ["E1S01"], script: file, episode: 1, problems: [] };
+function snapshot(revision: number, novel_text: string): EpisodeScriptSnapshot {
+  return { revision, script: { episode: 1, title: "开篇", content_mode: "narration", novel: { title: "雨", chapter: "一" },
+    segments: [makeNarrationSegment({ novel_text })] } };
+}
+
+function Stage({ read }: { read: EpisodeScriptRead }) {
+  const script = useScriptManuscript(1, read);
+  return <ScriptContext.Provider value={script}><ScriptEditor /><ScriptOutlineInspector /></ScriptContext.Provider>;
+}
+
+function open(empty = false) {
+  const shots = empty ? [] : ["E1S01", "E1S02"].map(segment_id =>
+    shotFacts({ ...makeNarrationSegment({ segment_id }) }, "segments"));
+  render(<StudioContext.Provider value={context}>
+    <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
+  </StudioContext.Provider>);
+}
+
+beforeEach(() => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
+    title: "雨", style: "", content_mode: "narration", characters: {}, episodes: [
+      { episode: 1, title: "开篇", script_file: file, script_status: "generated", source_origin: "own" },
+    ],
+  } });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  vi.spyOn(API, "getSystemConfig").mockResolvedValue({
+    settings: {
+      default_video_backend: "", default_image_backend: "", default_text_backend: "",
+      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      video_poll_timeout_seconds: 3600, agent_session_cleanup_delay_seconds: 300, agent_max_concurrent_sessions: 5,
+    },
+    options: { image_backends: [], video_backends: [], text_backends: [] },
+  });
+  vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  seedTasks([]);
+  useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+});
+
+it("keeps other cards visible, preserves a conflicting draft and retries only its field against the reviewed revision", async () => {
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockRejectedValueOnce(new ScriptEditCommandError({
+    ...receipt, success: false, revision: 7,
+    problems: [{ code: "revision_conflict", operation_index: null, unit_id: null, reason: "", locations: [], action: "" }],
+  })).mockResolvedValue(receipt);
+  vi.spyOn(episodesApi, "getScript").mockResolvedValue(snapshot(7, "另一位作者的旁白"));
+  open();
+  const first = within(screen.getByRole("article", { name: "E1S01" }));
+  const prompt = first.getByRole("textbox", { name: "分镜图提示词" });
+  fireEvent.change(prompt, { target: { value: "我的画面" } });
+  expect(screen.getByRole("article", { name: "E1S02" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  const adopt = await screen.findByRole("button", { name: /基于此版/ });
+  expect(prompt).toHaveValue("我的画面");
+  expect(submit.mock.calls[0][1].expected_revision).toBe(3);
+  fireEvent.click(adopt);
+  expect(first.getByDisplayValue("另一位作者的旁白")).toBeVisible();
+  expect(prompt).toHaveValue("我的画面");
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(submit).toHaveBeenLastCalledWith("demo", expect.objectContaining({
+    expected_revision: 7, expected_script_file: file, operations: [{ op: "update", id: "E1S01", fields: { image_prompt: "我的画面" } }],
+  })));
+});
+
+it("uses the shortest sufficient model tier, distinguishes exhausted tiers from missing capabilities", () => {
+  expect(extensionTier(4.1, [8, 4, 6])).toBe(6);
+  expect(extensionTier(6, [4, 6])).toBe(6);
+  expect(extensionTier(8.2, [4, 8])).toBeNull();
+  expect(extensionTier(3, [])).toBeNull();
+  expect(extensionTier(4.1, null)).toBe(5);
+});
+
+it("focuses a rhythm bar's card and applies the speech estimate inline", async () => {
+  vi.mocked(episodesApi.estimateScriptTiming).mockResolvedValue({ E1S02: 10 });
+  open();
+  const card = screen.getByRole("article", { name: "E1S02" });
+  fireEvent.click(screen.getByRole("button", { name: /^E1S02/ }));
+  expect(card).toHaveFocus();
+  fireEvent.click(await within(card).findByRole("button", { name: "延长到 10 秒" }));
+  expect(within(card).getByRole("spinbutton")).toHaveValue(10);
+});
+
+it("counts each highlighted occurrence, wraps search, and creates the first shot from a selection across marked paragraphs", async () => {
+  const text = "雨又下雨。\r\n\r\n雨停了。";
+  vi.spyOn(episodesApi, "getEpisodeSource").mockResolvedValue({ text, source_kind: "novel", revision: "r1" });
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  open(true);
+  fireEvent.click(screen.getByRole("button", { name: "原文" }));
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "雨" } });
+  expect(screen.getAllByText("雨", { selector: "mark" })).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "上一处" }));
+  expect(screen.getByText("3 / 3")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "下一处" }));
+  expect(screen.getByText("1 / 3")).toBeVisible();
+  const marks = screen.getAllByText("雨", { selector: "mark" });
+  const range = document.createRange();
+  range.setStartBefore(marks[1]);
+  range.setEndAfter(marks[2]);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.click(screen.getByRole("button", { name: "用选段建镜" }));
+  expect(screen.getByRole("textbox", { name: "旁白原文" })).toHaveValue("雨。\n\n雨");
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "insert_after", after_id: null, item: expect.objectContaining({ novel_text: "雨。\r\n\r\n雨" }) }],
+  })));
+});
+
+it("links every paragraph crossed by a unique excerpt without guessing between duplicates", () => {
+  const rows = linkParagraphs("雨。\n夜。\n雨。", [
+    { scene_id: "A", source_text: "雨。" }, { scene_id: "B", source_text: "夜。\n雨。" },
+  ], "scenes");
+  expect(rows.map(p => p.shots)).toEqual([[], ["B"], ["B"]]);
+});
+
+it("shows both revisions and requires review against the latest before restoring an older script", async () => {
+  const history: ScriptRevision[] = [2, 3].map(number => ({ number, author: { kind: "creator" }, summary: "update",
+    changed_ids: ["E1S01"], anchors: [], moved_ids: [], created_at: "2026-01-01T00:00:00Z", generation_id: null }));
+  vi.spyOn(episodesApi, "getScriptHistory").mockImplementation(async (_, __, revision) =>
+    ({ ...snapshot(revision ?? 3, revision === 2 ? "旧版内容" : "新版内容"), history }));
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "修订历史 #3" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("旧版内容")).toBeVisible();
+  expect(drawer.getByText("新版内容")).toBeVisible();
+  const user = userEvent.setup();
+  const compare = drawer.getByRole("combobox", { name: "对照版本" });
+  compare.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: "#3" })).toBeVisible();
+  await user.keyboard("{Home}{Enter}");
+  expect(await drawer.findByText("两版镜头相同")).toBeVisible();
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#3/ })));
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
+  expect(episodesApi.getScriptHistory).toHaveBeenCalledTimes(2);
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: "恢复第 2 版" })));
+  expect(submit).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(drawer.getByRole("button", { name: "用第 2 版替换整稿" })));
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ expected_revision: 3, operations: [{ op: "restore", revision: 2 }] }));
+});
+
+it("stops the running writer, then offers to resume while keeping completed shots", async () => {
+  const task = makeTask({ task_type: "text_script_writing", media_type: "text", resource_id: "episode-1",
+    project_name: "demo", status: "running" });
+  seedTasks([task]);
+  const stop = vi.spyOn(episodesApi, "stopScriptWriting").mockResolvedValue(undefined);
+  open();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "停止写稿" })));
+  expect(stop).toHaveBeenCalledWith("demo", task.task_id);
+  act(() => seedTasks([{ ...task, status: "cancelled", updated_at: "2026-04-21T00:00:00Z" }]));
+  expect(screen.getByRole("button", { name: /继续写稿/ })).toBeEnabled();
+  expect(screen.getByRole("article", { name: "E1S02" })).toBeVisible();
+});
+
+it("pages old revisions separately from large shot changes", async () => {
+  const history: ScriptRevision[] = Array.from({ length: 32 }, (_, i) => ({
+    number: i + 1, author: { kind: "creator" }, summary: "batch", changed_ids: [], anchors: [],
+    moved_ids: [], created_at: "2026-01-01T00:00:00Z", generation_id: null,
+  }));
+  vi.spyOn(episodesApi, "getScriptHistory").mockImplementation(async (_, __, revision) => {
+    const result = snapshot(revision ?? 32, "雨");
+    if ("segments" in result.script) result.script.segments = revision ? [] :
+      Array.from({ length: 32 }, (_, i) => makeNarrationSegment({ segment_id: "S" + (i + 1) }));
+    return { ...result, history };
+  });
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /修订历史/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const more = await drawer.findByRole("button", { name: "展开其余 2 镜" });
+  expect(drawer.getByText("共 32 版")).toBeVisible();
+  expect(drawer.queryByText("S32")).not.toBeInTheDocument();
+  fireEvent.click(more);
+  expect(drawer.getAllByText("S32").length).toBeGreaterThan(0);
+  const timeline = within(drawer.getByRole("navigation"));
+  expect(timeline.queryByText("#1")).not.toBeInTheDocument();
+  fireEvent.click(timeline.getByRole("button", { name: "显示更早版本" }));
+  expect(timeline.getByText("#1")).toBeVisible();
+});
+
+it("keeps a scene mention separate from narration on the next line", () => {
+  expect(references({ text: "@[车站]\n{旁白}\n@[小雨]：{你好}" }, "video_units", { 车站: "scene" }))
+    .toEqual([{ type: "scene", name: "车站" }, { type: "character", name: "小雨" }]);
+});
+
+it("hides stale overflow on speech edits and restores cached timing after a failed estimate", async () => {
+  const estimate = vi.mocked(episodesApi.estimateScriptTiming)
+    .mockResolvedValueOnce({ E1S01: 10 }).mockRejectedValue(new Error("offline"));
+  open();
+  const card = within(screen.getByRole("article", { name: "E1S01" }));
+  const overflow = { name: "延长到 10 秒" };
+  await card.findByRole("button", overflow);
+  fireEvent.change(card.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "黄昏" } });
+  expect(card.getByRole("button", overflow)).toBeVisible();
+  const speech = card.getByRole("textbox", { name: "旁白原文" });
+  fireEvent.change(speech, { target: { value: "短句" } });
+  expect.soft(card.queryByRole("button", overflow)).not.toBeInTheDocument();
+  await waitFor(() => expect(estimate).toHaveBeenCalledTimes(2));
+  fireEvent.change(speech, { target: { value: "旁白正文" } });
+  expect(card.getByRole("button", overflow)).toBeVisible();
+});

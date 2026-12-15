@@ -148,13 +148,14 @@ export function createEpisodeScriptLoader(deps: {
 
     const { signal, generation } = rotateScriptScope();
     const keepExisting = sameTarget && scriptFile in current.currentScripts;
+    const background = options.background && keepExisting && active.status === "ready";
     set((s) => ({
       currentScripts: keepExisting ? s.currentScripts : {},
       activeEpisodeScript: {
         projectName,
         episode,
         scriptFile,
-        status: "loading",
+        status: background ? "ready" : "loading",
         revision: keepExisting ? s.activeEpisodeScript.revision : null,
         error: null,
         generation,
@@ -280,7 +281,7 @@ export function createEpisodeScriptLoader(deps: {
           return "cancelled";
         }
         const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
+        if (!background || isNotFoundError(err)) set((s) => ({
           currentScripts: {},
           activeEpisodeScript: {
             ...s.activeEpisodeScript,

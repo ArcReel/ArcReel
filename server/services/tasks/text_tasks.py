@@ -24,6 +24,20 @@ from server.services.episodes.text_task_queue import (
 from server.services.episodes.writing import execute_writing
 from server.services.runtime import ProjectScope, Services, ToolRequest
 
+# 写稿按镜提交并保存断点，只有这类流可以在执行期间停止。由 worker 完成终态写入，
+# 等待中的脚本事务仍会完成；绝不能先把任务标为已取消，再让旧流继续写入。
+_active_writers: dict[tuple[str, str], asyncio.Task[Any]] = {}
+
+
+async def stop_script_writer(project_name: str, task_id: str) -> bool:
+    writer = _active_writers.get((project_name, task_id))
+    if writer is None or writer is asyncio.current_task():
+        return False
+    if not writer.cancelling():
+        writer.cancel()
+    await asyncio.wait({writer})
+    return writer.cancelled()
+
 
 async def execute_queued_text_task(
     task: dict[str, Any],
@@ -39,7 +53,14 @@ async def execute_queued_text_task(
     scope = ProjectScope(project_name=str(task["project_name"]), data_root=services.projects.data_root)
     task_type = task["task_type"]
     if task_type == TaskType.TEXT_SCRIPT_WRITING:
-        outcome = await execute_writing(task, scope, services)
+        key = (scope.project_name, task["task_id"])
+        writer = asyncio.current_task()
+        assert writer is not None
+        _active_writers[key] = writer
+        try:
+            outcome = await execute_writing(task, scope, services)
+        finally:
+            _active_writers.pop(key, None)
     elif task_type == TEXT_EPISODE_PLAN and "replan" not in payload and "gap" not in payload:
         try:
             outcome = await execute_plan_episodes(
@@ -65,4 +86,4 @@ async def execute_queued_text_task(
     raise RuntimeError("text task returned no result")
 
 
-__all__ = ["execute_queued_text_task"]
+__all__ = ["execute_queued_text_task", "stop_script_writer"]

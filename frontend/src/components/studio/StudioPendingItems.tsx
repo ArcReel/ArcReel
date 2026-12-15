@@ -23,7 +23,7 @@ function PendingRow({ item, close }: { item: PendingItem; close?: () => void }) 
       className="flex w-full items-center justify-between gap-3 rounded-lg p-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       onClick={() => {
         close?.();
-        openFocus(target, item.stage);
+        openFocus(target, item.stage === "assets" ? undefined : item.stage);
       }}
     >
       <span className="min-w-0">
@@ -84,14 +84,14 @@ export function StudioPendingProvider({ children }: { children: ReactNode }) {
   const [attempt, retry] = useState(0);
   const [items, setItems] = useState<Items>(null);
   useEffect(() => {
-    if (!project || location.view !== "workbench") return;
+    if (!project) return;
     const controller = new AbortController();
     projectsApi.getPendingItems(location.project, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setItems(data.pending_items); },
       (error: unknown) => { if (!controller.signal.aborted) setItems({ error }); },
     );
     return () => controller.abort();
-  }, [location.project, location.view, project, scripts, attempt]);
+  }, [location.project, project, scripts, attempt]);
 
   return <PendingContext.Provider value={{ items, retry: () => retry(attempt + 1) }}>{children}</PendingContext.Provider>;
 }
@@ -111,7 +111,7 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
   if ("scriptOnly" in props) return <CanvasItems items={items} scriptOnly={props.scriptOnly} />;
   const { close } = props;
   if (!items.length) return <p className="text-muted-foreground">{t("pending_empty")}</p>;
-  return STUDIO_STAGES.map((stage) => {
+  return (["assets", ...STUDIO_STAGES] as const).map((stage) => {
     const group = items.filter((item) => item.stage === stage);
     return group.length ? (
       <section key={stage}>
@@ -134,7 +134,7 @@ export function StudioNextStep() {
   const { items } = useContext(PendingContext);
   const ready = Array.isArray(items);
   const pendingCount = ready ? items.length : 0;
-  const next = ready ? items.find((item) => item.stage === location.stage) ?? items[0] : null;
+  const next = ready ? items.find((item) => item.stage === (location.view === "workbench" ? location.stage : location.view)) ?? items[0] : null;
   const countLabel = pendingCount > 0 ? t("studio_pending_count", { n: pendingCount }) : null;
   const accessibleName = countLabel ? `${countLabel} · ${t("studio_next_step")}` : t("studio_next_step");
   return (

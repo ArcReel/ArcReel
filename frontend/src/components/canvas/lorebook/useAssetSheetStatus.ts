@@ -8,13 +8,7 @@ export function useAssetSheetStatus(
   projectName: string,
   enabled = true,
   include?: "derivative_references",
-): AssetSheetStatusRow[] {
-  const [loaded, setLoaded] = useState<{
-    projectName: string;
-    include?: "derivative_references";
-    revision: number;
-    rows: AssetSheetStatusRow[];
-  } | null>(null);
+) {
   const revision = useProjectsStore((s) =>
     include
       ? (s.projectSnapshotRevisions[projectName] ?? 0)
@@ -27,28 +21,28 @@ export function useAssetSheetStatus(
     useActiveResourceIds("prop", projectName).size +
     useActiveResourceIds("product", projectName).size;
 
+  // 重试或任务状态变化时，旧结果不能证明当前请求已完成。
+  const request = useMemo(() => ({ projectName, include, revision, activeCount, enabled }),
+    [projectName, include, revision, activeCount, enabled]);
+  const [loaded, setLoaded] = useState<{ request: typeof request; rows: AssetSheetStatusRow[] }>();
   useEffect(() => {
+    const { enabled, projectName, include } = request;
     if (!enabled || !projectName) return;
     const controller = new AbortController();
     void API.getAssetSheetStatus(projectName, { signal: controller.signal, include })
       .then((res) => {
-        if (!controller.signal.aborted) setLoaded({ projectName, include, revision, rows: res.assets ?? [] });
+        if (!controller.signal.aborted) setLoaded({ request, rows: res.assets });
       })
-      .catch(() => {
-        if (include && !controller.signal.aborted) {
-          setLoaded((prev) => prev?.projectName === projectName && prev.include === include
-            ? { ...prev, rows: prev.rows.map((row) => row.referenced === undefined ? row : { ...row, referenced: null }) }
-            : prev);
-        }
-      });
+      .catch(() => { /* 保留上次的资产行，引用状态在本次读取成功前未知。 */ });
     return () => controller.abort();
-  }, [enabled, projectName, include, revision, activeCount]);
+  }, [request]);
 
-  return useMemo(() => {
-    if (loaded?.projectName !== projectName || loaded.include !== include) return NO_ROWS;
-    if (!include || loaded.revision === revision) return loaded.rows;
+  const rows = useMemo(() => {
+    if (loaded?.request.projectName !== projectName || loaded.request.include !== include) return NO_ROWS;
+    if (!include || loaded.request === request) return loaded.rows;
     return loaded.rows.map((row) => row.referenced === undefined ? row : { ...row, referenced: null });
-  }, [loaded, projectName, include, revision]);
+  }, [loaded, projectName, include, request]);
+  return { rows, loaded: loaded?.request === request };
 }
 
 const NO_ROWS: AssetSheetStatusRow[] = [];

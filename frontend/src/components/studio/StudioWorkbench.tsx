@@ -18,7 +18,7 @@ import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
 import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "./studio-context";
-import { buildStudioPath, parseStudioLocation, resolveStudioFocus, type StudioLocation } from "./studio-location";
+import { buildStudioPath, parseStudioLocation, resolveStudioFocus, switchEpisode, type StudioLocation } from "./studio-location";
 import { useStudioChanges } from "./useStudioChanges";
 import { useBatchNotifications } from "./useBatchNotifications";
 import { useOpenNotification } from "./useOpenNotification";
@@ -31,7 +31,8 @@ function stageColumns(
   location: StudioLocation,
   aspectRatio: ProjectData["aspect_ratio"],
 ): Pick<StudioLayoutInput, "stage" | "inspectorKind" | "wideStage"> {
-  const stage = location.view === "settings" ? "settings" : location.stage;
+  if (location.view === "source") return { stage: "source", inspectorKind: "outline", wideStage: false };
+  const stage = location.view === "workbench" ? location.stage : location.view;
   const visible = stage === "assets" ? location.selection?.kind === "asset" : stage !== "settings" && location.episode !== null;
   return {
     stage,
@@ -96,7 +97,6 @@ function StudioProject({
   }, [enterProject, project]);
 
   const projectData = useProjectsStore((s) => (s.currentProjectName === project ? s.currentProjectData : null));
-  const firstEpisode = projectData?.episodes[0]?.episode ?? null;
   const landingEpisode = useMemo(() => (projectData ? entryEpisode(project, projectData.episodes) : null), [project, projectData]);
   const href = buildStudioPath(location);
   const appLinkId = useHistoryState<{ appLinkId?: number } | null>()?.appLinkId;
@@ -117,10 +117,15 @@ function StudioProject({
     rememberEpisode(project, location.episode);
   }, [location, project, setLastWorkbenchHref]);
 
-  // 进入项目根：有分集时落到本机最近停留且仍存在的集，否则首集；保留待定位的项目资产与会话。替换历史，后退不会停在中间地址。
-  const rootRedirect =
-    location.view === "workbench" && location.episode === null && landingEpisode !== null
-      ? buildStudioPath({ ...location, episode: landingEpisode })
+  const legacyEpisode = location.legacyAssetEpisode;
+  useEffect(() => {
+    if (legacyEpisode) useStudioStore.getState().pushReturnPoint(buildStudioPath(switchEpisode(location, legacyEpisode)));
+  }, [legacyEpisode, location]);
+  const rootRedirect = legacyEpisode ? href
+    : projectData && ((location.view === "workbench" && location.episode === null) ||
+        (location.view === "source" && projectData.content_mode === "ad"))
+      ? buildStudioPath({ ...location, episode: landingEpisode,
+          view: landingEpisode ? "workbench" : projectData.content_mode === "ad" ? "assets" : "source" })
       : null;
 
   const returnStack = useStudioStore((s) => s.returnStack);
@@ -129,25 +134,29 @@ function StudioProject({
     if (store.pendingShotHref && store.pendingShotHref !== href) store.setPendingShotHref(null);
   }, [href]);
 
+  const confirmLeave = useConfirmLeave();
   const openFocus = useCallback(
     (target: FocusTarget, stage?: StudioLocation["stage"]) => {
-      const next = resolveStudioFocus(target, location, firstEpisode);
+      const next = resolveStudioFocus(target, location);
       if (stage && target.kind === "episode") next.stage = stage;
       const nextHref = buildStudioPath(next);
       const store = useStudioStore.getState();
       store.setPendingShotHref(target.kind === "shot" ? nextHref : null);
       if (nextHref === href) return;
-      store.pushReturnPoint(href);
-      go(next);
+      const follow = () => {
+        store.pushReturnPoint(href);
+        go(next);
+      };
+      if (target.kind === "asset") confirmLeave(follow);
+      else follow();
     },
-    [firstEpisode, go, href, location],
+    [confirmLeave, go, href, location],
   );
   const openNotification = useOpenNotification(location, openFocus);
   const markChanges = useStudioChanges(location);
   const terminal = useBatchNotifications(project, openNotification, markChanges);
   useProjectEventsSSE(project, markChanges, terminal);
 
-  const confirmLeave = useConfirmLeave();
   const returnToOrigin = useCallback(() => confirmLeave(() => {
     const point = useStudioStore.getState().popReturnPoint();
     if (point) navigate(point.href);
@@ -155,7 +164,7 @@ function StudioProject({
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
-  const assetDetail = location.stage === "assets" && location.selection?.kind === "asset";
+  const assetDetail = location.view === "assets" && location.selection?.kind === "asset";
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const inspectorDrawerOpen = assetDetail || drawerOpen;
   const layout = useStudioLayout({

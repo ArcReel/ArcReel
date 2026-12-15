@@ -1,0 +1,46 @@
+import type { AssetSheetType } from "@/types";
+import { extractMentions, lineSpeechMarks, splitScriptLines, type MentionLookup } from "@/utils/reference-mentions";
+import { identity, shotAssetFields, type Kind, type Shot } from "./content";
+
+export interface Paragraph {
+  offset: number;
+  text: string;
+  shots: string[];
+}
+
+// Match exact excerpts only. A duplicate or edited passage has no unambiguous anchor.
+export function linkParagraphs(text: string, items: Shot[], kind: Kind): Paragraph[] {
+  const paragraphs = Array.from(text.matchAll(/[^\r\n]+/g), match => ({
+    text: match[0], offset: match.index, shots: [] as string[],
+  })).filter(p => p.text.trim());
+  for (const item of items) {
+    const excerpt = (kind === "segments" ? item.novel_text : item.source_text)?.trim();
+    if (!excerpt) continue;
+    const start = text.indexOf(excerpt);
+    if (start < 0 || text.indexOf(excerpt, start + 1) !== -1) continue;
+    for (const p of paragraphs) {
+      if (p.offset >= start + excerpt.length) break;
+      if (p.offset + p.text.length > start) p.shots.push(identity(item, kind));
+    }
+  }
+  return paragraphs;
+}
+
+export function references(shot: Shot, kind: Kind, lookup: MentionLookup) {
+  const refs = new Map<string, { type: AssetSheetType; name: string }>();
+  function add(type: AssetSheetType, name: string) {
+    if (name.trim()) refs.set(type + "/" + name, { type, name });
+  }
+  for (const { key } of shotAssetFields(kind)) {
+    const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
+    for (const name of (shot[key] as string[] | undefined) ?? []) add(type, name);
+  }
+  for (const line of shot.utterances ?? []) if (line.speaker) add("character", line.speaker);
+  if (kind === "video_units") {
+    for (const name of extractMentions(shot.text ?? "")) if (lookup[name]) add(lookup[name], name);
+    for (const line of splitScriptLines(shot.text ?? "")) {
+      for (const mark of lineSpeechMarks(line)) if (mark.speaker) add("character", mark.speaker);
+    }
+  }
+  return [...refs.values()];
+}

@@ -38,8 +38,15 @@ export function SegmentedControl<T extends string>({
       }
       const left = active.offsetLeft;
       const width = active.offsetWidth;
+      const initial = !indicator.style.transform;
+      if (initial) indicator.style.transition = "none";
       indicator.style.transform = `translateX(${left}px)`;
       indicator.style.width = `${width}px`;
+      if (initial) {
+        // 在恢复弹簧过渡前提交初始位置，避免首帧从最左侧滑入。
+        void indicator.offsetWidth;
+        indicator.style.removeProperty("transition");
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);

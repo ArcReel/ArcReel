@@ -10,6 +10,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
+import { createDeferred } from "@/test/deferred";
 import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { stubMediaElementPlayback } from "@/test/media-element";
@@ -43,6 +44,27 @@ async function openWorkbench(path: string) {
   });
   return router;
 }
+
+it("导入原文解释改编方式，按字符计数并保护未提交的稿件", async () => {
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  await openWorkbench("live/source");
+  const draft = await screen.findByRole("textbox", { name: "导入原文" });
+  const stage = within(screen.getByTestId("studio-stage"));
+  expect(stage.getByText("首次导入时，AI 会根据原文生成故事设定 · 价格未知")).toBeVisible();
+  expect(stage.getByText(/由 AI 改编为脚本/)).toBeVisible();
+  fireEvent.click(stage.getByRole("button", { name: "剧本" }));
+  expect(stage.getByText(/台词与画外音逐字保留/)).toBeVisible();
+  const pick = stage.getByRole("button", { name: "选择文件" });
+  const submit = stage.getByRole("button", { name: "导入原文" });
+  fireEvent.change(draft, { target: { value: "🌧雨落。" } });
+  expect(stage.getByText("4 字")).toBeVisible();
+  expect(pick).toBeDisabled();
+  expect(submit).toBeEnabled();
+  fireEvent.click(stage.getByRole("button", { name: "清空" }));
+  expect(draft).toHaveValue("");
+  expect(pick).toBeEnabled();
+  expect(submit).toBeDisabled();
+});
 
 it("只通知当前项目新增的失败", async () => {
   await openWorkbench("live");
@@ -82,9 +104,9 @@ function mockEpisodes() {
 it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文件后显示镜头", async () => {
   const getScript = mockEpisodes().mockRejectedValue(new Error("503"));
   await openWorkbench("live/episodes/1/script");
-  const stage = screen.getByTestId("studio-stage");
-  expect(stage).toHaveTextContent("本集脚本加载失败");
+  expect(screen.getByTestId("studio-stage")).toHaveTextContent("本集脚本加载失败");
   fireEvent.click(screen.getByRole("button", { name: "分镜" }));
+  const stage = screen.getByTestId("studio-stage");
   expect(stage).toHaveTextContent("本集脚本加载失败");
 
   getScript.mockResolvedValue({
@@ -100,6 +122,31 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
   expect(getScript).toHaveBeenLastCalledWith("live", "custom.json", expect.anything());
   fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
   expect(stage).toHaveTextContent("本集还没有脚本");
+});
+
+it("从项目页返回已加载的分集时同步显示可编辑的脚本", async () => {
+  const snapshot = (revision: number) => ({
+    script: {
+      episode: 1, title: "开篇", content_mode: "narration" as const, novel: { title: "故事", chapter: "1" },
+      segments: [makeNarrationSegment({ novel_text: "旁白" + revision })],
+    },
+    revision,
+  });
+  const get = mockEpisodes().mockResolvedValue(snapshot(1));
+  await openWorkbench("live/episodes/1/script");
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  let revision = 1;
+  for (const name of ["原文与分集", "项目资产"]) {
+    const next = createDeferred<ReturnType<typeof snapshot>>();
+    get.mockReturnValueOnce(next.promise);
+    fireEvent.click(sidebar.getByRole("button", { name }));
+    fireEvent.click(sidebar.getByRole("button", { name: /^第 1 集/ }));
+    const card = within(screen.getByRole("article", { name: "E1S01" }));
+    expect(card.getByRole("spinbutton")).toBeEnabled();
+    expect(card.getByDisplayValue("旁白" + revision)).toBeVisible();
+    await act(async () => next.resolve(snapshot(++revision)));
+    expect(screen.getByDisplayValue("旁白" + revision)).toBeVisible();
+  }
 });
 
 it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层播放", async () => {
@@ -153,8 +200,8 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   const script = bar.getByRole("button", { name: "脚本" });
   expect(script).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(script, { key: "ArrowRight" });
-  expect(router.history.at(-1)).toMatch(/episodes\/1\/assets$/);
-  expect(bar.getByRole("button", { name: "资产" })).toHaveAttribute("aria-current", "page");
+  expect(router.history.at(-1)).toMatch(/episodes\/1\/shots$/);
+  expect(bar.getByRole("button", { name: "分镜" })).toHaveAttribute("aria-current", "page");
   expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
 });
 
@@ -218,11 +265,11 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
   vi.spyOn(API, "getScript").mockResolvedValue(null);
   await openWorkbench("live/episodes/1/script");
   const bar = within(screen.getByTestId("studio-topbar"));
-  expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("3");
-  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
-  fireEvent.click(screen.getByRole("button", { name: /片齐缺时间线/ }));
-  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("3");
-  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("4");
+  expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("2");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
+  fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
+  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("2");
+  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
 });
 
 it("侧栏退出登录前确认未保存编辑，取消时保持登录", async () => {
@@ -255,4 +302,18 @@ it("侧栏退出登录前确认未保存编辑，取消时保持登录", async (
   fireEvent.click(within(confirm).getByRole("button", { name: "放弃修改" }));
   expect(logout).toHaveBeenCalledOnce();
   useAuthStore.setState(useAuthStore.getInitialState(), true);
+});
+
+it("广告项目只显示项目资产，能从资产页回到单集脚本", async () => {
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "广告", content_mode: "ad", style: "", characters: {},
+    episodes: [{ episode: 1, title: "夏天", script_file: "", script_status: "none" }],
+  }));
+  const router = await openWorkbench("live/assets");
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  expect(sidebar.queryByRole("button", { name: "原文与分集" })).not.toBeInTheDocument();
+  expect(sidebar.queryByRole("button", { name: "新建一集" })).not.toBeInTheDocument();
+  expect(sidebar.getByRole("button", { name: "项目资产" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(sidebar.getByRole("button", { name: "返回工作台" }));
+  expect(router.history.at(-1)).toBe("/app/studio/live/episodes/1/script");
 });

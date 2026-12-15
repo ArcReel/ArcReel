@@ -94,12 +94,12 @@ Queued legacy jobs for drama, narration, and reference-video script planning, ep
 
 Suppose file A comes before B. Pause splitting. Compare the existing episode sources with the preserved copy listed in the report or a pre-upgrade backup. Identify the part of A still to split. **Do not append it as a new file.** That would put B first.
 
-- **A exists and Split book shows B or Reached end of book.** A is for reference only. In **Script → Split book**, select **New blank episode**. Open the new episode in the episode list. In **Episode source**, paste one episode’s worth of text, check the source type and save. Repeat in order for the rest of A before returning to **Split book** to process B.
+- **A exists and Source & episodes shows B or All chapters split.** A is for reference only. In the sidebar, select **+** (**New episode**) next to **Episodes**. In the new episode, open **Episode source**, paste one episode’s worth of text, check the source type and save. Repeat in order for the rest of A before returning to **Source & episodes** to process B.
 - **A was missing at upgrade and Studio cannot read the source.** Ask the administrator to inspect `split_position` in the project’s `project.json` without editing it. Follow these steps only if there is text left to split, `offset` is `0`, `source_file` points to the missing `.txt` file (for example, `source/a.txt`), and `source/raw/` has no file of the same name.
 
   1. Save only the verified remainder of A as a UTF-8 file with the same name (`a.txt` here). Splitting starts at position 0, so uploading the entire backup would repeat earlier episodes.
-  2. In **Split book → Import book**, select the source type and use **Choose file** to upload the file. Do not paste the text or rename the file.
-  3. Refresh and check that you see `source/a.txt · 0` and the expected text. Click the end of the episode and select **Create episode up to cursor**. Finish A before checking and splitting B.
+  2. Open **Source & episodes**. If files are already listed, select **Import source**. Select the source type and use **Choose file** to upload the file. Do not paste the text or rename the file.
+  3. Refresh and check that the file is `a.txt` and that the remaining character count and text match the excerpt you prepared. Click the end of the episode and select **Create episode N up to here**. Finish A before checking and splitting B.
 
 If the missing file was fully split, do not upload an empty file. Stop splitting if the recovery conditions are not met, you cannot verify the remainder or the text after refresh differs. Keep the current project and ask the administrator to restore a separate copy from a complete backup. Check the episodes and their sources before resuming. Do not edit `project.json`.
 

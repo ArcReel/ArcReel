@@ -4,7 +4,8 @@ import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { ArtifactCount, EpisodeMeta, ProjectData } from "@/types/project";
+import type { ArtifactCount, EpisodeMeta } from "@/types/project";
+import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Check, CornerUpLeft, Pencil, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
@@ -20,7 +21,7 @@ import { useStudioStore } from "./studio-store";
 const NO_EPISODES: never[] = [];
 
 /**
- * 单行玻璃顶栏：当前集、四阶段切换与「下一步」位置。
+ * 单行玻璃顶栏：当前集、三阶段切换与「下一步」位置。
  * 「下一步」位置在有返回点时由「返回原处」占用（同一位置、同一时间只放一个去向）。
  * 检查器收成抽屉且未打开时，这里给出唯一的打开入口；抽屉打开后由检查器自身的关闭按钮收回。
  */
@@ -33,15 +34,16 @@ export function StudioTopBar() {
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   const episode = episodes.find((entry) => entry.episode === location.episode);
-  const heading =
+  const heading = location.view === "assets" ? t("studio_assets") : location.view === "source" ? t("studio_source") :
     location.view === "settings"
       ? t("studio_project_settings")
       : episode
-        ? episode.title
-          ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
-          : t("studio_episode_number", { episode: episode.episode })
+        ? episode.title.trim()
+          ? t("studio_episode_full", { episode: episodePosition(episodes, episode.episode), title: episode.title.trim() })
+          : episodeDisplayName(episodes, episode.episode, t)
         : "";
-  const showInspectorToggle = location.view === "workbench" && location.stage !== "assets" && layout.inspector === "drawer" && !drawerOpen;
+  const showInspectorToggle = (location.view === "workbench" || location.view === "source") && layout.inspector === "drawer" && !drawerOpen;
+  const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
 
   return (
     <header
@@ -72,7 +74,7 @@ export function StudioTopBar() {
             onChange={(stage) => go(switchStage(location, stage))}
             options={STUDIO_STAGES.map((stage, index) => {
               const current = stage === location.stage;
-              const { done, meta } = stageIndicator(stage, project, episode);
+              const { done, meta } = stageIndicator(stage, episode);
               return {
                 value: stage,
                 label: t(`studio_stage_${stage}`),
@@ -96,9 +98,7 @@ export function StudioTopBar() {
               <X aria-hidden />
             </Button>
           </span>
-        ) : location.view === "workbench" ? (
-          <StudioNextStep />
-        ) : null}
+        ) : <StudioNextStep />}
         <WorkspaceNotifications
           onNavigate={({ target }) => {
             if (target) openNotification(target);
@@ -108,8 +108,8 @@ export function StudioTopBar() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={t("studio_inspector_open")}
-            title={t("studio_inspector_open")}
+            aria-label={inspectorLabel}
+            title={inspectorLabel}
             onClick={() => setDrawerOpen(true)}
           >
             <PanelRightOpen aria-hidden />
@@ -130,16 +130,8 @@ function formatCount(count?: ArtifactCount): string | null {
 
 function stageIndicator(
   stage: typeof STUDIO_STAGES[number],
-  project: ProjectData | null,
   episode?: EpisodeMeta,
 ): { done: boolean; meta: string | null } {
-  if (stage === "assets") {
-    const sum = Object.values(project?.status?.assets ?? {}).reduce<ArtifactCount>((acc, item) => ({
-      total: acc.total + item.total, available: acc.available + item.available,
-      stale: (acc.stale ?? 0) + (item.stale ?? 0),
-    }), { total: 0, available: 0 });
-    return { done: isCountDone(sum), meta: formatCount(sum) };
-  }
   if (!episode) return { done: false, meta: null };
   if (stage === "script") {
     return { done: episode.script_status === "generated" && !episode.needs_replan, meta: null };

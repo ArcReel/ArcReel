@@ -30,6 +30,18 @@ describe("planStudioLayout", () => {
     expect(plan(3840, { rootFontSize: 21, agentWidth: 620, inspectorWidth: 500 })).toMatchObject({agentPx: 780, inspectorPx: 720});
   });
 
+  it("原文与 Agent 并排时优先保留阅读宽度，项目概览可按大纲宽度展开", () => {
+    const source = { stage: "source", inspectorKind: "outline" } as const;
+    expect(plan(1440, { ...source, agentOpen: false }).inspectorPx).toBe(290);
+    expect(plan(1920, source).inspector).toBe("pref");
+    expect(plan(1440, source)).toMatchObject({ inspector: "drawer", inspectorPx: 0, sidebar: "full" });
+    const pinned = { ...source, sidebarPreference: "full" } as const;
+    expect(plan(1180, pinned)).toMatchObject({ inspector: "drawer", inspectorPx: 0, sidebar: "full" });
+    expect(plan(1180, { ...pinned, inspectorDrawerOpen: true })).toMatchObject({
+      inspectorDocked: true, inspectorPx: 260, stagePx: 484,
+    });
+  });
+
   it("固定侧栏最后才让位，空间允许时回收前面的压缩", () => {
     expect(plan(1440, { ...WIDE_SHOTS, sidebarPreference: "full" })).toMatchObject({ sidebar: "full", stageWant: 400 });
     expect(plan(1280, { sidebarPreference: "full" }).steps).toEqual(["side-forced"]);

@@ -111,7 +111,7 @@ For a long-running or production instance, we recommend PostgreSQL. Follow the [
 
 ## 3. Complete the Initial Setup {#first-time-setup}
 
-The first time you enter the project lobby, the tour introduces the four production stages and ways to start a project. You can skip the tour and replay it later in **Settings → About**. To try writing a shot by hand, create a blank project. You can do this without configuring a model.
+The first time you enter the project lobby, the tour introduces the production workflow and ways to start a project. You can skip the tour and replay it later in **Settings → About**. To try writing a shot by hand, create a blank project. You can do this without configuring a model.
 
 Then open **Settings**.
 
@@ -129,13 +129,13 @@ Run a small batch first so you can check the provider quota, turnaround time, an
 
 ## 4. Create Your First Project {#create-first-project}
 
-In the lobby, click **New project**. Search existing projects by name. A project opens at its first episode on your first visit. Later visits open the most recent episode you viewed on this device that still exists. The **Agent** menu in the top bar lists running sessions and those waiting for your answer or approval. Select a session to return to its project and conversation. If the referenced episode still exists, it opens too.
+In the lobby, click **New project**. Search existing projects by name. Narration and drama projects without episodes open in **Source & episodes**. Projects with episodes open at the first episode on your first visit. Later visits open the most recent episode you viewed on this device that still exists. The **Agent** menu in the top bar lists running sessions and those waiting for your answer or approval. Select a session to return to its project and conversation. If the referenced episode still exists, it opens too.
 
 ### 4.1 Choose a Starting Point {#choose-project-source}
 
 #### Novel {#source-novel}
 
-Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, split the full source into episodes. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. ArcReel does not automatically overwrite the story setting afterward.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. ArcReel does not automatically overwrite the story setting afterward.
 
 In the project sidebar, open **Project Settings → Basics**, edit the story setting, and click **Save**. Future episode planning and script writing use the new setting. Existing scripts stay unchanged. If another window saves the same field first, your edits remain in the form. Copy any text you want to keep before clicking **Discard changes** to see the latest version.
 
@@ -153,7 +153,7 @@ Choose **Blank project** to start in the Episode 1 script draft. Add the first s
 
 #### Ad {#source-ad}
 
-An ad has one episode. Starting from **Blank project** saves your optional ad brief as the episode source. With **One-line idea**, the Agent asks about your audience and selling points and saves the ad brief after you confirm the concept. To show a product, add it in **Assets** and upload its original photos.
+An ad has one episode. Starting from **Blank project** saves your optional ad brief as the episode source. With **One-line idea**, the Agent asks about your audience and selling points and saves the ad brief after you confirm the concept. To show a product, add it in **Project assets** and upload its original photos.
 
 #### Import from Backup {#source-backup}
 
@@ -169,6 +169,10 @@ You can adjust the visual style, models, and voiceover in project settings. If s
 
 Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
+**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can import the full text. Use **Project Overview** on the right to edit story settings, track episode progress and see imported files. When space is tight, select **Open project overview** in the top bar. Select **+** (**New episode**) beside **Episodes** in the sidebar to open a new episode. Use the menu on a sidebar episode to rename, move or delete it. Review the impact list before confirming deletion.
+
+Inside an episode, the top bar switches between **Script**, **Storyboard** and **Edit**.
+
 In **Script**, click the episode title in the header to rename it. Press Enter to save or Esc to discard the change. Drag the divider to the right of the Agent panel or to the left of the inspector to resize it. You can also focus the divider with Tab and use the left and right arrow keys. Your device remembers each width. Double-click the divider to restore the default.
 
 Work through the process in stages instead of asking it to "generate the entire final video" at once.
@@ -179,9 +183,9 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 ### 5.2 Episodes and Script {#episodes-and-script}
 
-For a long work, open **Split book** and import the book. Place the cursor at the end of an episode and choose **Create episode up to cursor**, or use the text model to split the rest. Both options append episodes. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
+For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode N up to here**. You can also select **Split with AI** and review the scope and cost before confirming. Both options append episodes. Select **Import source** to add chapters after any text still waiting to be split. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
 
-In **Compare**, choose **Locate passage** to select a shot’s excerpt. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or append it to your Agent draft for review before sending.
+In **Compare**, select the paragraph number on a shot card to find its source passage. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or append it to your Agent draft for review before sending.
 
 If another window or the Agent changed this episode’s source, your input stays in the editor. Review the latest text before saving again. Only the current source is kept.
 
@@ -189,7 +193,7 @@ Choose an episode. Start with a blank script or ask the Agent to edit the existi
 
 ### 5.3 Character, Scene, and Prop Assets {#character-scene-prop-assets}
 
-In **Assets**, select a card to review its sheet or choose **Fill missing sheets for this episode** to generate the sheets you select. You can also upload an existing picture as an asset sheet. Continue once key character looks and product details are ready.
+In **Project assets**, select a card to review its sheet or choose **Fill missing sheets for this episode** to generate the sheets you select. You can also upload an existing picture as an asset sheet. Continue once key character looks and product details are ready.
 
 ### 5.4 Storyboard Images {#storyboard-images}
 

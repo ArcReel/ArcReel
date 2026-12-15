@@ -38,6 +38,7 @@ export interface RefreshProjectOptions {
 
 export interface LoadEpisodeScriptOptions {
   force?: boolean;
+  background?: boolean;
   speculative?: boolean;
   onError?: (err: unknown) => void;
 }

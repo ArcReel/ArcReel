@@ -10,7 +10,7 @@ import { useStudioStore } from "../studio-store";
 import { EpisodeSheets } from "./EpisodeSheets";
 
 async function leaveBeforeReceipt(destination: string) {
-  const router = memoryLocation({ path: "/app/studio/proj/episodes/1/assets", record: true });
+  const router = memoryLocation({ path: "/app/studio/proj/assets", record: true });
   useAppStore.getState().clearWorkspaceNotifications();
   useStudioStore.getState().enterProject("proj");
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({
@@ -48,5 +48,5 @@ it("切换项目后补图回执不在新项目解析同名角色，点击才返�
   expect(router.history.at(-1)).toBe("/app/studio/other");
   expect(toast?.action).toBeDefined();
   note.action?.onClick();
-  expect(decodeURIComponent(router.history.at(-1)!)).toBe("/app/studio/proj/episodes/1/assets?asset=character:小林");
+  expect(decodeURIComponent(router.history.at(-1)!)).toBe("/app/studio/proj/assets?asset=character:小林");
 });

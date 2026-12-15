@@ -1,8 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import {
   AlertCircle,
+  BookOpen,
+  Clapperboard,
+  Shapes,
   ChevronLeft,
   ChevronRight,
   Hand,
@@ -21,6 +25,8 @@ import { DeleteSessionDialog } from "@/components/copilot/DeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
+import { EpisodeActions, NewEpisode } from "./EpisodeActions";
+import { warmProjectSource } from "./StudioStage";
 import { AccountRow } from "./shared/AccountRow";
 import { TaskCenterPopover } from "./shared/TaskCenterPopover";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -87,6 +93,8 @@ export function StudioSidebar() {
   const [failedCover, setFailedCover] = useState<string | null>(null);
   const ratio = project?.aspect_ratio;
   const mode = project?.content_mode === "drama" ? "drama_animation" : project?.content_mode === "ad" ? "ad_short_video" : "narration_visuals";
+  const counts = Object.values(project?.status?.assets ?? {});
+  const badge = counts.reduce((n, c) => n + c.available, 0) + "/" + counts.reduce((n, c) => n + c.total, 0);
   const settingsLabel = location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings");
 
   return (
@@ -133,7 +141,30 @@ export function StudioSidebar() {
           <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
         </div>}
       </div>
-      <EpisodeSection rail={rail} />
+      {(["source", "assets"] as const).map(view => {
+        if (view === "source" && project?.content_mode === "ad") return null;
+        const label = t(`studio_${view}`);
+        const Icon = view === "source" ? BookOpen : Shapes;
+        return <button key={view} type="button" className={rowClass(location.view === view, rail)}
+          aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
+          title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
+          onMouseEnter={view === "source" ? warmProjectSource : undefined}
+          onFocus={view === "source" ? warmProjectSource : undefined}
+          onClick={() => go({ ...location, view, episode: null, selection: null })}>
+          <Icon className="size-4 shrink-0" />
+          {!rail && <><span className="flex-1 truncate">{label}</span>
+            {view === "assets" && <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{badge}</span>}</>}
+        </button>;
+      })}
+      {project?.content_mode === "ad" ? (
+        <div className="min-h-0 flex-1">
+          {location.view === "assets" && project.episodes[0] && <button type="button" className={rowClass(false, rail)}
+            aria-label={t("studio_back_to_workbench")} title={t("studio_back_to_workbench")}
+            onClick={() => go(switchEpisode(location, project.episodes[0].episode))}>
+            <Clapperboard className="size-4" />{!rail && t("studio_back_to_workbench")}
+          </button>}
+        </div>
+      ) : <EpisodeSection rail={rail} />}
       <SessionSection rail={rail} />
 
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
@@ -183,52 +214,57 @@ function EpisodeSection({ rail }: { rail: boolean }) {
 
   return (
     <section aria-labelledby="studio-episodes-heading" className="flex min-h-0 flex-1 flex-col gap-0.5">
-      <h2
-        id="studio-episodes-heading"
-        className={rail ? "sr-only" : "shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground"}
-      >
-        {t("studio_episodes")} · {episodes.length}
-      </h2>
+      <div className="flex items-center justify-between">
+        <h2
+          id="studio-episodes-heading"
+          className={rail ? "sr-only" : "shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground"}
+        >
+          {t("studio_episodes")} · {episodes.length}
+        </h2>
+        <NewEpisode />
+      </div>
       <div ref={listRef} data-testid="studio-episode-list" className="flex min-h-0 flex-1 flex-col gap-0.5 relative overflow-y-auto">
         {episodes.length === 0 && !rail ? (
           <div className="px-2 py-1.5 text-sm">
             <p className="font-medium">{t("studio_episode_empty_title")}</p>
-            <p className="text-xs text-muted-foreground">{t("studio_episode_empty_hint")}</p>
           </div>
         ) : null}
-        {episodes.map((episode) => {
+        {episodes.map((episode, index) => {
           const isCurrent = episode.episode === current;
-          const label = episode.title
-            ? t("studio_episode_full", { episode: episode.episode, title: episode.title })
-            : t("studio_episode_number", { episode: episode.episode });
+          const name = episodeDisplayName(episodes, episode.episode, t);
+          const label = episode.title.trim()
+            ? t("studio_episode_full", { episode: index + 1, title: name })
+            : name;
           return (
-            <button
-              key={episode.episode}
-              data-episode={episode.episode}
-              type="button"
-              aria-current={isCurrent ? "true" : undefined}
-              aria-label={label}
-              title={rail ? label : undefined}
-              className={cn(rowClass(isCurrent, rail), "shrink-0")}
-              onClick={() => go(switchEpisode(location, episode.episode))}
-            >
-              <span
-                className={cn(
-                  "grid h-6 min-w-6 shrink-0 place-items-center rounded-md px-1 text-xs font-semibold tabular-nums",
-                  isCurrent ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-                )}
+            <div key={episode.episode} className="group flex shrink-0 items-center">
+              <button
+                data-episode={episode.episode}
+                type="button"
+                aria-current={isCurrent ? "true" : undefined}
+                aria-label={label}
+                title={rail ? label : undefined}
+                className={cn(rowClass(isCurrent, rail), "flex-1")}
+                onClick={() => go(switchEpisode(location, episode.episode))}
               >
-                {episode.episode}
-              </span>
-              {rail ? null : (
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{episode.title || label}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {episode.item_count ? t("studio_shots_count", { count: episode.item_count }) : t("studio_script_draft")}
-                  </span>
+                <span
+                  className={cn(
+                    "grid h-6 min-w-6 shrink-0 place-items-center rounded-md px-1 text-xs font-semibold tabular-nums",
+                    isCurrent ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {index + 1}
                 </span>
-              )}
-            </button>
+                {rail ? null : (
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {episode.item_count ? t("studio_shots_count", { count: episode.item_count }) : t("studio_script_draft")}
+                    </span>
+                  </span>
+                )}
+              </button>
+              {!rail && <EpisodeActions episodes={episodes} index={index} />}
+            </div>
           );
         })}
       </div>

@@ -260,7 +260,7 @@ def cut_episodes(
             number = add_own_source_episode(
                 folder.parent, project, current.text[start:end], undo=undo, source_kind=current.source_kind
             )
-            project["episodes"][-1].update(metadata)
+            project["episodes"][-1].update(metadata, cut_from=current.source_file)
             ids.append(number)
             start = end
         cursor = {"source_file": current.source_file, "offset": current.offset + start}

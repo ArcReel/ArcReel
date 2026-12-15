@@ -267,7 +267,7 @@ test("batch settlement sends a notification after task results fall off the rece
   await post(request, `/__playwright/history/${project}`);
   const before = await recentIds(request, project);
   for (const id of ids) expect(before).not.toContain(id);
-  await page.getByRole("button", { name: "脚本", exact: true }).click();
+  await page.getByTestId("studio-episode-list").getByRole("button").first().click();
   const studio = await page.context().newPage();
   const original = `/app/studio/${project}/episodes/1/shots`;
   await expectRunningTogether(request, projectApi, ids);

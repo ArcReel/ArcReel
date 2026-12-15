@@ -25,8 +25,11 @@ useAuthStore.getState().initialize();
 
 const root = document.getElementById("app-root");
 if (root) {
+  const app = createRoot(root);
+  // 语言包也是异步分块，首屏在它们到达前就占好工作台的位置。
+  app.render(<AppRoutes initializing />);
   const render = () =>
-    createRoot(root).render(
+    app.render(
       <TooltipProvider>
         <AppRoutes />
       </TooltipProvider>,

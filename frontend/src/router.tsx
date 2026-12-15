@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { Route, Switch, Redirect } from "wouter";
+import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
+import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
@@ -57,11 +58,18 @@ function ConfigStatusLoader() {
   return null;
 }
 
+function RouteLoading({ initializing = false }: { initializing?: boolean }) {
+  const [pathname] = useLocation();
+  if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
+  if (pathname.startsWith(ROUTE_APP_STUDIO + "/")) return <StudioWorkbenchSkeleton />;
+  return initializing ? null : <LoadingState variant="screen" />;
+}
+
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
 
   if (isLoading) {
-    return <LoadingState variant="screen" />;
+    return <RouteLoading />;
   }
 
   if (!isAuthenticated) {
@@ -77,8 +85,9 @@ function LegacyProjectRedirect() {
   return <Redirect to={parseAppLink(href, origin) ?? ROUTE_APP_STUDIO} replace />;
 }
 
-export function AppRoutes() {
+export function AppRoutes({ initializing = false }: { initializing?: boolean }) {
   useStudioGlassScope();
+  if (initializing) return <RouteLoading initializing />;
   return (
     <LeaveGuardProvider>
       <ConfigStatusLoader />
@@ -86,7 +95,7 @@ export function AppRoutes() {
       <LazyBoundary variant="none">
         <OnboardingTour />
       </LazyBoundary>
-      <LazyBoundary variant="screen">
+      <LazyBoundary variant="screen" fallback={<RouteLoading />}>
         <Switch>
           <Route path="/login" component={LoginPage} />
 
