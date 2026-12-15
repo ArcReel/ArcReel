@@ -140,7 +140,7 @@ function RevisionPair({ file, kind, commit }: Props) {
           <label key={index} className="grid min-w-0 gap-1 text-sm">
             {t(index ? "script_target" : "script_compare")}
             <select
-              className="w-full rounded-lg border border-input bg-background p-2"
+              className="focus-ring w-full cursor-pointer rounded-lg border border-input bg-background px-2.5 py-2 text-xs text-foreground"
               value={number}
               onChange={(event) => {
                 setConfirm(false);

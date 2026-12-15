@@ -297,7 +297,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     read, episode, file, revision, kind, items, writing, editor, busy, canEdit, ad, meta,
     history, setHistory, review, current, latest, anchor, adopt, notice, setNotice,
     draft, save, discard, commit, remove, setRemove, redo, setRedo,
-    at, source, sourceOpened, sourceDirty, setSourceDirty, paragraphs, setSourceText,
+    at, source, sourceOpened, setSourceOpened, sourceDirty, setSourceDirty, paragraphs, setSourceText,
     view, changeView, write, running, latestTask, askAgent, begin, allowNavigation,
   };
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { History, Plus, Sparkles } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -61,7 +61,8 @@ function Manuscript() {
     const card = Array.from(scroll.current?.querySelectorAll<HTMLElement>("[data-shot-id]") ?? [])
       .find(node => node.dataset.shotId === jump.id);
     if (!card) return;
-    card.scrollIntoView({ block: "center" });
+    const reduce = document.documentElement.dataset.sgMotion === "reduce" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
     const target = jump.id === "new" ? card.querySelector("textarea") : card;
     target?.focus({ preventScroll: true });
     setJump(undefined);
@@ -109,7 +110,10 @@ function ScriptToolbar() {
       {revision && !!items.length && <Button size="sm" variant="ghost" disabled={running || missing || sourceDirty}
         onClick={() => setRedo(revision)}>{t("writing_redo")}</Button>}
       <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={t("script_history")} title={t("script_history")}
-        disabled={!revision || running || sourceDirty} onClick={() => { setNotice(""); setRedo(undefined); setHistory(true); }}><History /></Button>
+        disabled={!revision || running || sourceDirty}
+        onMouseEnter={() => { void import("./ScriptHistory"); }}
+        onFocus={() => { void import("./ScriptHistory"); }}
+        onClick={() => { setNotice(""); setRedo(undefined); setHistory(true); }}><History /></Button>
     </div>
     {redo && redo === revision && !running && <div role="alert" className="space-y-2 rounded-xl bg-destructive/5 p-3 text-sm">
       <p>{t("writing_warning")}</p>
@@ -122,7 +126,14 @@ function ScriptToolbar() {
 export function ScriptEditor() {
   const { t } = useTranslation("dashboard");
   const { read, editor, busy, meta, ad, view, changeView, canEdit, notice, draft, review, current, latest, anchor, adopt,
-    source, sourceOpened, history, kind } = useScript();
+    source, sourceOpened, setSourceOpened, history, kind } = useScript();
+  useEffect(() => {
+    void import("./EpisodeSourceView");
+  }, []);
+  const warmSource = () => {
+    void import("./EpisodeSourceView");
+    if (!sourceOpened) setSourceOpened(true);
+  };
   return <div ref={editor} className="sb-editor flex min-h-0 flex-1 flex-col">
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="max-h-[42%] shrink-0 space-y-2 overflow-y-auto border-b px-4 py-2">
@@ -132,6 +143,8 @@ export function ScriptEditor() {
           {meta && <>
           <ButtonGroup className="sb-switch">{(["body", "episode", "compare"] as const).map(next =>
             <button type="button" key={next} aria-pressed={next === view} disabled={next === "compare" && !canEdit && !draft}
+              onMouseEnter={next !== "body" ? warmSource : undefined}
+              onFocus={next !== "body" ? warmSource : undefined}
               onClick={() => changeView(next)}>{t(`source_${next}`)}</button>)}</ButtonGroup>
           {!ad && <Button size="sm" variant={view === "book" ? "secondary" : "ghost"} aria-pressed={view === "book"}
             onClick={() => changeView("book")}>{t("source_book")}</Button>}
@@ -150,7 +163,7 @@ export function ScriptEditor() {
       </div>
       <div className="sb-panes flex min-h-0 flex-1" data-view={view}>
         {sourceOpened && <div hidden={!source} className="sb-source min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <Suspense fallback={t("common:loading")}><EpisodeSourceView /></Suspense>
+          <Suspense fallback={<div className="paper space-y-4 p-4 opacity-50" aria-busy="true"><div className="h-4 w-4/5 rounded bg-muted" /><div className="h-4 w-11/12 rounded bg-muted" /><div className="h-4 w-3/4 rounded bg-muted" /></div>}><EpisodeSourceView /></Suspense>
         </div>}
         <Manuscript />
         {view === "book" && <div className="min-w-0 flex-1 overflow-auto p-4"><Suspense fallback={t("common:loading")}><WholeBook /></Suspense></div>}

@@ -87,6 +87,13 @@ export default function EpisodeSourceView() {
           </div>
         </section>
       )}
+      {!base && !message && (
+        <div className="paper space-y-4 opacity-50" aria-busy="true">
+          <div className="h-4 w-4/5 rounded bg-muted" />
+          <div className="h-4 w-11/12 rounded bg-muted" />
+          <div className="h-4 w-3/4 rounded bg-muted" />
+        </div>
+      )}
       {base && (
         <>
           <div className="flex flex-wrap items-center gap-2">

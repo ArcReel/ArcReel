@@ -63,7 +63,7 @@ export function ScriptOutlineInspector() {
       {cast.map(({ name, type, count }) => {
         const [owner, derivative] = splitDerivativeReference(name);
         const sheet = sheets.find(s => s.asset_type === type && s.name === owner && (s.derivative ?? "") === derivative);
-        return <button className="flex w-full items-center gap-2 rounded-lg px-1 py-2 text-left hover:bg-muted"
+        return <button className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-2 text-left hover:bg-muted"
           key={type + name} onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name }, "assets")}>
           <span className="min-w-0 flex-1 truncate">@{name}</span>
           <span className="font-mono text-xs text-muted-foreground">×{count}</span>
@@ -76,14 +76,17 @@ export function ScriptOutlineInspector() {
     {source && <section className="border-t pt-3">
       <h3 className="mb-2 font-semibold">{t("script_links")}</h3>
       {paragraphs.map((p, index) => <div key={p.offset} className="mb-2 flex flex-wrap items-center gap-1">
-        <button className="mr-auto text-xs hover:underline" onClick={() => locate(index)}>¶ {index + 1}</button>
+        <button className="mr-auto cursor-pointer text-xs hover:underline" onClick={() => locate(index)}>¶ {index + 1}</button>
         {p.shots.map(id => <button className="sb-chip" key={id} onClick={() => focusShot(id)}>{id}</button>)}
         {!p.shots.length && <span className="text-xs text-muted-foreground">{t("source_unlinked")}</span>}
       </div>)}
     </section>}
     <div className="border-t pt-3">
       {reason && <p className="mb-2 text-xs text-muted-foreground">{reason}</p>}
-      <Button className="w-full" variant="outline" disabled={busy || !!reason || view === "book"} onClick={() => { setNotice(""); setHistory(true); }}>
+      <Button className="w-full" variant="outline" disabled={busy || !!reason || view === "book"}
+        onMouseEnter={() => { void import("./ScriptHistory"); }}
+        onFocus={() => { void import("./ScriptHistory"); }}
+        onClick={() => { setNotice(""); setHistory(true); }}>
         <History />{t("script_history")} {revision && "#" + revision}
       </Button>
     </div>
