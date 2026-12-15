@@ -91,11 +91,10 @@ test("项目页管理分集，旧资产书签能返回原集", async ({ page, re
   await page.getByRole("button", { name: "返回原处" }).click();
   await expect(page).toHaveURL(root + "/episodes/2/script");
   const list = sidebar.getByTestId("studio-episode-list");
-  const menu = list.getByRole("button", { name: /第 2 集.*的操作/ });
-  await menu.click();
+  await list.getByRole("button", { name: /第 2 集.*的操作/ }).click();
   await page.getByRole("menuitem", { name: "上移" }).click();
   await expect(list.locator("[data-episode]").first()).toHaveAttribute("data-episode", "2");
-  await menu.click();
+  await list.getByRole("button", { name: /第 1 集.*的操作/ }).click();
   await page.getByRole("menuitem", { name: "重命名" }).click();
   const rename = page.getByRole("dialog", { name: "编辑分集标题" });
   await rename.getByRole("textbox").fill("新标题");
