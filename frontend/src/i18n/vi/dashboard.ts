@@ -197,6 +197,7 @@ export default {
   script_agent: "Nhờ Agent hỗ trợ",
   script_request: "Chia tập {{episode}} thành các cảnh quay theo bản gốc và giữ những cảnh đã có.",
   script_history: "Lịch sử phiên bản",
+  script_history_count: "{{count}} phiên bản",
   script_after: "Chèn bên dưới",
   script_up: "Di chuyển lên",
   script_down: "Di chuyển xuống",

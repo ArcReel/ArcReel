@@ -196,6 +196,7 @@ export default {
   script_agent: "Ask Agent for help",
   script_request: "Break episode {{episode}} into shots using its source. Keep existing shots.",
   script_history: "Revision history",
+  script_history_count: "Revisions: {{count}}",
   script_after: "Insert below",
   script_up: "Move up",
   script_down: "Move down",

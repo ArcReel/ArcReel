@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
@@ -147,6 +148,13 @@ it("shows both revisions and requires review against the latest before restoring
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("旧版内容")).toBeVisible();
   expect(drawer.getByText("新版内容")).toBeVisible();
+  const user = userEvent.setup();
+  const compare = drawer.getByRole("combobox", { name: "对照版本" });
+  compare.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: "#3" })).toBeVisible();
+  await user.keyboard("{Home}{Enter}");
+  expect(await drawer.findByText("两版镜头相同")).toBeVisible();
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#3/ })));
   await act(async () => fireEvent.click(drawer.getByRole("button", { name: /#2/ })));
@@ -185,6 +193,7 @@ it("pages old revisions separately from large shot changes", async () => {
   fireEvent.click(screen.getByRole("button", { name: /修订历史/ }));
   const drawer = within(await screen.findByRole("dialog"));
   const more = await drawer.findByRole("button", { name: "展开其余 2 镜" });
+  expect(drawer.getByText("共 32 版")).toBeVisible();
   expect(drawer.queryByText("S32")).not.toBeInTheDocument();
   fireEvent.click(more);
   expect(drawer.getAllByText("S32").length).toBeGreaterThan(0);

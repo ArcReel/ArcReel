@@ -197,6 +197,7 @@ export default {
   script_agent: "让 Agent 协助",
   script_request: "请根据第 {{episode}} 集原文拆分镜头，保留已写好的镜头。",
   script_history: "修订历史",
+  script_history_count: "共 {{count}} 版",
   script_after: "在下方插入",
   script_up: "上移一镜",
   script_down: "下移一镜",

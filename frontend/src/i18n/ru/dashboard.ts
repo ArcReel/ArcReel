@@ -199,6 +199,7 @@ export default {
   script_agent: "Попросить агента помочь",
   script_request: "Разбей текст эпизода {{episode}} на кадры, сохранив существующие.",
   script_history: "История версий",
+  script_history_count: "Всего версий: {{count}}",
   script_after: "Вставить ниже",
   script_up: "Переместить вверх",
   script_down: "Переместить вниз",
