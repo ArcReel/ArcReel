@@ -454,6 +454,7 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
     """review 子会话的工具面钉死为固定名单：任何声明改标 read_only 都必须在此显式审阅。"""
     assert set(REVIEW_ROLE_TOOL_IDS) == {
         "get_asset_sheet_status",
+        "get_director_scene",
         "get_episode_script",
         "get_generation_batch",
         "get_model_capabilities",

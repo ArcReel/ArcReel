@@ -4,6 +4,7 @@ from server.agent_toolset.agent_memory import AGENT_MEMORY_TOOLS
 from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
 from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration, UnscopedToolDeclaration
+from server.agent_toolset.director import DIRECTOR_TOOLS
 from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
 from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
 from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
@@ -33,6 +34,7 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *MEDIA_GENERATION_TOOLS,
     *VOICE_SAMPLE_TOOLS,
     *GRID_STORYBOARD_TOOLS,
+    *DIRECTOR_TOOLS,
     *IMAGE_REVIEW_TOOLS,
     *PROJECT_ASSET_TOOLS,
     *GLOBAL_ASSET_LIBRARY_TOOLS,
