@@ -77,6 +77,27 @@
       🎁 通过 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel">ArcReel 专属链接注册</a>，即可领取免费赠送额度。
     </td>
   </tr>
+  <tr>
+    <td width="200" align="center" valign="top">
+      <a href="https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=readme&campaign_id=arcreel&ad_group_id=readme">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/sponsors/modelgo-light.svg">
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/modelgo-dark.svg">
+          <img src="docs/assets/sponsors/modelgo-light.svg" alt="ModelGo" width="180">
+        </picture>
+      </a>
+    </td>
+    <td valign="top">
+      <strong>ModelGo｜一个 API Key 调用多款 AI 模型。</strong><br>
+      🎁 新用户充值最高赠 25 美金！5 折享 DeepSeek V4.1 Flash 1214 版。<br>
+      🎨 GPT-Image-2、Nano Banana 3、Seedream 5.5 等图片模型可选，文生图、参考图改图都能做。<br>
+      🎬 用 Seedance 2.5、MiniMax H3 等视频模型，生成创意视频片段。<br>
+      💡 Seedream 5.0 Flash 文生图限时 $0.0105/张，$1 约出 95 张图。<br>
+      💰 Seedance 2.0 Mini 限时 3.2 折，720P 视频素材约 0.02 $/秒，5 秒约 0.01 $。<br>
+      🧧 支持企业开票；支持微信、支付宝等支付方式。<br>
+      <strong>🔔 立即体验：<a href="https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=readme&campaign_id=arcreel&ad_group_id=readme">ModelGo官网</a></strong>
+    </td>
+  </tr>
 </table>
 
 ## 界面一览

@@ -77,6 +77,27 @@
       🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel">Sign up via ArcReel's exclusive link</a> to claim free bonus credits.
     </td>
   </tr>
+  <tr>
+    <td width="200" align="center" valign="top">
+      <a href="https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=readme&campaign_id=arcreel&ad_group_id=readme">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="docs/assets/sponsors/modelgo-light.svg">
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/modelgo-dark.svg">
+          <img src="docs/assets/sponsors/modelgo-light.svg" alt="ModelGo" width="180">
+        </picture>
+      </a>
+    </td>
+    <td valign="top">
+      <strong>ModelGo | One API Key for Multiple AI Models.</strong><br>
+      🎁 Up to $25 bonus on first top-up for new users! 50% off DeepSeek V4.1 Flash 1214.<br>
+      🎨 Image models including GPT-Image-2, Nano Banana 3, and Seedream 5.5 for text-to-image and reference-image editing.<br>
+      🎬 Video models including Seedance 2.5 and MiniMax H3 for creative video clips.<br>
+      💡 Seedream 5.0 Flash text-to-image limited-time offer: $0.0105/image (~95 images per $1).<br>
+      💰 Seedance 2.0 Mini limited-time 68% off: 720P video clips at ~$0.02/sec (~$0.01 for 5s).<br>
+      🧧 Enterprise invoicing supported, with WeChat Pay, Alipay, and more.<br>
+      <strong>🔔 Try now: <a href="https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=readme&campaign_id=arcreel&ad_group_id=readme">ModelGo Website</a></strong>
+    </td>
+  </tr>
 </table>
 
 ## Screenshots
