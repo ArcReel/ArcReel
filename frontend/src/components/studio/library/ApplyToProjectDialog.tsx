@@ -8,7 +8,6 @@ import {
   DialogBody,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -122,7 +121,6 @@ function ApplyToProjectForm({
     <>
       <DialogHeader>
         <DialogTitle>{t("apply_title", { name: asset.name })}</DialogTitle>
-        <DialogDescription>{t("apply_description")}</DialogDescription>
       </DialogHeader>
       <DialogBody>
         <div className="flex flex-col gap-5">

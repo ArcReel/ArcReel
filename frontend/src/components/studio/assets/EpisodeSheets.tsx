@@ -95,9 +95,9 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>{t(receipt || !targets.length ? "common:close" : "common:cancel")}</DialogClose>
           {!receipt && targets.length > 0 &&
-            <Button disabled={busy || !picked.length} onClick={generate} className="h-auto whitespace-normal">
+            <Button disabled={busy || !picked.length} onClick={generate} className="h-9 max-w-full">
               <Sparkles aria-hidden />{busy ? t("sheet_batch_submitting") : t("sheet_fill_selected", { count: picked.length })}
-              {!!picked.length && <span className="tabular-nums">{sheetPrice(picked)}</span>}
+              {!!picked.length && <span className="truncate tabular-nums">· {sheetPrice(picked)}</span>}
             </Button>}
         </DialogFooter>
       </DialogContent>

@@ -44,7 +44,6 @@ test("global asset library CRUD persists across reload, applies to a project, an
   await page.getByRole("button", { name: assetName, exact: true }).click();
   const sheet = page.getByRole("complementary", { name: assetName });
   await expect(sheet).toBeVisible();
-  await sheet.getByRole("button", { name: "编辑" }).click();
 
   const updatedDescription = "更新后的角色设定：旧书店掌柜，戴圆框眼镜，随身带着青铜书签。";
   await sheet.getByLabel("描述").fill(updatedDescription);
@@ -56,7 +55,7 @@ test("global asset library CRUD persists across reload, applies to a project, an
 
   await page.reload();
   await page.getByRole("button", { name: assetName, exact: true }).click();
-  await expect(sheet.getByText(updatedDescription)).toBeVisible();
+  await expect(sheet.getByLabel("描述")).toHaveValue(updatedDescription);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 

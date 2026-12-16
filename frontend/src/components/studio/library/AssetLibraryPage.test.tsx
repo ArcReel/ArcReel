@@ -80,7 +80,8 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
   });
 
   it("finishes pagination after duplicate rows caused by a concurrent front insert", async () => {
-    const initial = Array.from({ length: 61 }, (_, i) => makeAsset({ id: `a${i}`, name: `角色${i}` }));
+    const initial = Array.from({ length: 60 }, (_, i) => makeAsset({ id: `a${i}`, name: `角色${i}` }));
+    initial.push(makeAsset({ id: "s1", type: "scene", name: "山谷" }));
     let database = initial;
     const listSpy = vi.spyOn(API, "listAssets").mockImplementation(async (params) => {
       const offset = params?.offset ?? 0;
@@ -90,7 +91,9 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     await screen.findByRole("button", { name: "角色59" });
     database = [makeAsset({ id: "new", name: "新角色" }), ...initial];
     await reachBottomWhenArmed();
-    expect(await screen.findByRole("button", { name: "角色60" })).toBeInTheDocument();
+    const scenes = within(await screen.findByRole("region", { name: "场景" }));
+    expect(scenes.getByRole("button", { name: "山谷" })).toBeInTheDocument();
+    expect(listSpy.mock.calls[0][0]?.type).toBeUndefined();
     expect(screen.getAllByRole("button", { name: "角色59" })).toHaveLength(1);
     act(() => FakeIntersectionObserver.reachBottom());
     expect(listSpy).toHaveBeenCalledTimes(2);
@@ -98,7 +101,7 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
 
   it("reloads the next page from the shifted position when an asset is created while it is loading", async () => {
     const initial = Array.from({ length: 121 }, (_, i) => makeAsset({ id: `a${i}`, name: `角色${i}` }));
-    const created = makeAsset({ id: "new", name: "新角色" });
+    const created = makeAsset({ id: "new", name: "新场景", type: "scene" });
     let database = initial;
     const pending = createDeferred<void>();
     const started = createDeferred<void>();
@@ -110,7 +113,7 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
       }
       return page(database.slice(offset, offset + 60), { total: database.length });
     });
-    vi.spyOn(API, "createAsset").mockImplementation(async () => {
+    const create = vi.spyOn(API, "createAsset").mockImplementation(async () => {
       database = [created, ...initial];
       return { asset: created };
     });
@@ -121,10 +124,12 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
 
     fireEvent.click(screen.getAllByText("新增资产")[0]);
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新角色" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "场景" }));
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新场景" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    await screen.findByText("新角色");
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: "scene" }));
+    await screen.findByText("新场景");
     await act(async () => pending.resolve());
     await reachBottomWhenArmed();
     await screen.findByText("角色119");
@@ -141,7 +146,7 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
       .mockResolvedValueOnce(page([makeAsset()]))
       .mockResolvedValueOnce(page([scene]))
       .mockReturnValueOnce(refresh.promise);
-    renderPage();
+    renderPage("/app/assets?tab=character");
     await screen.findByText("王小明");
     fireEvent.click(screen.getByRole("button", { name: "场景" }));
     await screen.findByText("山谷");
@@ -156,33 +161,33 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
   it("keeps an external search navigation instead of rewriting it with stale input", async () => {
     vi.spyOn(API, "listAssets").mockResolvedValue(page([]));
     const location = renderPage("/app/assets?q=王");
-    await screen.findByText("没有名称包含「王」的角色");
+    await screen.findByText("没有名称包含「王」的资产");
     act(() => location.navigate("/app/assets?q=庙"));
-    expect(await screen.findByText("没有名称包含「庙」的角色")).toBeInTheDocument();
+    expect(await screen.findByText("没有名称包含「庙」的资产")).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "按名称搜索资产" })).toHaveValue("庙");
     expect(location.history?.at(-1)).toBe("/app/assets?q=庙");
   });
 
-  it("waits for image uploads before returning to details and disables saving during upload", async () => {
+  it("waits for image uploads before closing inline edits and disables saving during upload", async () => {
     const user = userEvent.setup();
-    const asset = makeAsset();
+    const asset = makeAsset({ source_project: null });
     const pending = createDeferred<{ asset: Asset }>();
     vi.spyOn(API, "listAssets").mockResolvedValue(page([asset]));
     vi.spyOn(API, "replaceAssetImage").mockReturnValue(pending.promise);
     renderPage();
     await user.click(await screen.findByRole("button", { name: "王小明" }));
-    await user.click(screen.getByRole("button", { name: "编辑" }));
+    expect(screen.queryByText("来源项目")).not.toBeInTheDocument();
     await user.upload(screen.getByLabelText("上传图片"), new File(["image"], "new.png", { type: "image/png" }));
     await user.type(screen.getByLabelText("描述"), "修改");
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "上传图片" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "返回详情" }));
+    await user.click(screen.getByRole("button", { name: "关闭检查器" }));
     expect(screen.getByLabelText("描述")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await act(async () => pending.resolve({ asset: { ...asset, image_path: "new.png" } }));
     const confirm = await screen.findByRole("alertdialog");
     await user.click(within(confirm).getByRole("button", { name: "放弃修改" }));
-    expect(await screen.findByRole("button", { name: "编辑" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("complementary")).not.toBeInTheDocument());
     expect(screen.queryByLabelText("描述")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,8 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Loader2, Pause, Play, Trash2, Upload } from "lucide-react";
+import { useStudio, useStudioProject } from "../studio-context";
+import { normalizeRoute } from "@/utils/generation-mode";
 import { API } from "@/api";
 import {
   AlertDialog,
@@ -105,6 +107,8 @@ export function CharacterVoiceField({
   busy = false,
 }: CharacterVoiceFieldProps) {
   const { t } = useTranslation(["dashboard", "assets", "common"]);
+  const { location, go } = useStudio();
+  const supportsReference = normalizeRoute(useStudioProject()?.generation_mode) === "reference_video";
   const voiceStyleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -236,13 +240,19 @@ export function CharacterVoiceField({
       </div>
       {voiceBinding === "prompt" ? (
         <Collapsible>
-          <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2" />}>
-            {t("dashboard:character_voice_binding_optional_summary")}
-            <ChevronRight aria-hidden data-icon="inline-end" className="transition-transform group-aria-expanded/button:rotate-90" />
-          </CollapsibleTrigger>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
+              {t(supportsReference ? "dashboard:character_voice_binding_optional_hint" : "dashboard:character_voice_binding_optional_summary")}
+              <ChevronRight aria-hidden data-icon="inline-end" className="transition-transform group-aria-expanded/button:rotate-90" />
+            </CollapsibleTrigger>
+            {supportsReference && <Button size="xs" variant="link"
+              onClick={() => go({ ...location, view: "settings", settingsTab: "voice" })}>
+              {t("dashboard:reference_audio_settings")}
+            </Button>}
+          </div>
           <CollapsibleContent>
             <div className="flex flex-col gap-1.5 pt-1.5">
-              <p className="text-xs text-muted-foreground">{t("dashboard:character_voice_binding_optional_hint")}</p>
+              {!supportsReference && <p className="text-xs text-muted-foreground">{t("dashboard:character_voice_binding_optional_hint")}</p>}
               {audio}
             </div>
           </CollapsibleContent>

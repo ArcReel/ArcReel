@@ -353,6 +353,8 @@ Check references and speakers against registered assets. In reference-to-video p
 
 In **Project assets**, you can create characters, scenes, props and ad products before adding an episode. Filter by type, name or sheet status. Select an episode to show its assets first. Other cards show **Not in this episode**. Episode numbers follow broadcast order, so you can distinguish episodes with the same title.
 
+The sidebar and progress ring show how many base assets have usable sheets out of the total. Stale sheets still count as usable. Episode batches include character looks separately. Hover over a pending card and choose **Generate Asset Sheet** to review the estimate and confirm.
+
 Select a card to edit its description or generate or upload a sheet in the inspector. Select a thumbnail to preview and switch versions. Under **Appearances**, select a shot to open it in Storyboarding. Use the return button to go back to the asset. If the inspector collapses, reopen it from the top bar.
 
 Select an episode and choose **Fill missing sheets for this episode** to see missing sheets referenced by its script. Each row lists the shot IDs and an estimate when available. Sheets with an image or a generation in progress are skipped. Clear any rows you want to leave out. Clearing a missing base sheet also clears the looks that depend on it. Check the selection and price, then submit. The receipt shows which tasks started and which sheets were already available or in progress.

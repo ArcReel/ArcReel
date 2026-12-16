@@ -8,7 +8,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
 import { makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { seedTasks } from "@/test/task-state";
-import type { ProjectData } from "@/types";
+import type { AssetSheetStatusRow, ProjectData } from "@/types";
 import { planStudioLayout } from "../layout/plan-layout";
 import { StudioContext } from "../studio-context";
 import { parseStudioLocation } from "../studio-location";
@@ -24,7 +24,7 @@ function Stage() {
   </StudioContext.Provider>;
 }
 
-function openStage(overrides: Partial<ProjectData> = {}) {
+function openStage(overrides: Partial<ProjectData> = {}, assets: AssetSheetStatusRow[] = []) {
   const project: ProjectData = {
     title: "Demo", content_mode: "drama", style: "Anime", episodes: [], scenes: {}, props: {},
     characters: {
@@ -38,7 +38,7 @@ function openStage(overrides: Partial<ProjectData> = {}) {
   };
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: structuredClone(project) });
   vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "林夕", versions: [], current_version: 0 });
-  vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: [] });
+  vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets });
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
   render(<Stage />);
   return project;
@@ -107,7 +107,7 @@ async function startImport() {
   const response = createDeferred<Awaited<ReturnType<typeof API.applyAssetsToProject>>>();
   vi.spyOn(API, "applyAssetsToProject").mockReturnValue(response.promise);
   const group = within(screen.getByRole("region", { name: "角色" }));
-  const open = () => fireEvent.click(group.getByRole("button", { name: "从资产库选择" }));
+  const open = () => fireEvent.click(group.getByRole("button", { name: "从库导入" }));
   open();
   for (const { name } of items) fireEvent.click(await screen.findByRole("button", { name }));
   fireEvent.click(screen.getByRole("button", { name: "导入 3 个" }));
@@ -174,10 +174,11 @@ it("分集按播出位置区分同名和无标题的集，补图仍指向稳定�
     { episode: 2, title: "", script_file: "episode_2.json" },
   ] });
   const picker = screen.getByRole("combobox", { name: "分集" });
-  expect(within(picker).getByRole("option", { name: "第 1 集 · 开场" })).toHaveValue("8");
-  expect(within(picker).getByRole("option", { name: "第 3 集" })).toHaveValue("2");
-  await userEvent.selectOptions(picker, "第 2 集 · 开场");
-  expect(picker).toHaveValue("4");
+  await userEvent.click(picker);
+  expect(await screen.findByRole("option", { name: "第 1 集 · 开场" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 3 集" })).toBeVisible();
+  await userEvent.click(screen.getByRole("option", { name: "第 2 集 · 开场" }));
+  expect(picker).toHaveTextContent("第 2 集 · 开场");
   expect(API.estimateGeneration).toHaveBeenCalledWith("demo", expect.objectContaining({ episode_id: 4 }), expect.anything());
 });
 
@@ -195,4 +196,34 @@ it("重生成前对照草稿与已保存描述，取消后不改图", async () =
   await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   expect(submit).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("红衣少女");
+});
+
+it("项目进度沿用可用基础图计数，分集仍展示造型的出场镜头", async () => {
+  const base = { asset_type: "character", description_missing: false, image_to_image: false, derivative: null } as const;
+  openStage({
+    episodes: [{ episode: 8, title: "开场", script_file: "episode_8.json" }],
+    status: {
+      needs_repair: false, repair_reason: null, source_remaining: false,
+      episodes_summary: { total: 1, scripted: 1, in_production: 0, completed: 0 },
+      assets: { character: { available: 1, stale: 1, total: 2 } },
+    },
+  }, [
+    { ...base, name: "林夕", unit_id: "character/林夕", status: "stale" },
+    { ...base, name: "苏白", unit_id: "character/苏白", status: "missing" },
+    { ...base, name: "林夕", unit_id: "character/林夕/便装", derivative: "便装", status: "current",
+      appearances: ["S1", "S2"].map(shot_id => ({ episode_id: 8, shot_id, storyboard: null })) },
+  ]);
+  expect(await screen.findByRole("button", { name: "第 1 集 · S2" })).toBeInTheDocument();
+  expect(screen.getByText("1/2")).toBeVisible();
+  expect(screen.getByText("第 1 集")).toBeVisible();
+  await userEvent.click(screen.getByRole("combobox", { name: "按设定图状态筛选" }));
+  await userEvent.click(await screen.findByRole("option", { name: "待生成" }));
+  const group = within(screen.getByRole("region", { name: "角色" }));
+  expect(group.queryByRole("button", { name: "林夕" })).not.toBeInTheDocument();
+  const submit = vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("offline"));
+  await userEvent.click(group.getByRole("button", { name: "生成设定图" }));
+  const generate = await screen.findByRole("button", { name: "生成设定图 · 价格未知" });
+  expect(submit).not.toHaveBeenCalled();
+  await userEvent.click(generate);
+  expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "single", unit_ids: ["character/苏白"], force: false });
 });

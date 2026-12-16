@@ -183,7 +183,7 @@ function AddToLibraryForm({
       </DialogHeader>
       <DialogBody>
         <div className="flex flex-col gap-5">
-          <AssetThumb
+          <AssetThumb type={resourceType} preview
             imageUrl={imageUrl}
             alt={t("asset_image_alt", { name: resourceId })}
             fallback={<span className="flex flex-col items-center gap-2 text-sm"><Icon aria-hidden className="size-8" />{t("no_sheet")}</span>}

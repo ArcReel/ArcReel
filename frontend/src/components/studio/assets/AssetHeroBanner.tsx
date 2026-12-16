@@ -1,28 +1,29 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles } from "lucide-react";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
-import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
-import type { AssetSheetStatusRow, EpisodeMeta, GenerationEstimate, GenerationEstimateRequest } from "@/types";
+import type { EstimateState } from "@/hooks/useGenerationEstimate";
+import type { AssetSheetStatusRow, GenerationEstimate } from "@/types";
 import { AssetRowsSkeleton } from "../shared/StudioSkeleton";
+import { useStudioProject } from "../studio-context";
+import { assetProgress } from "./model/gallery-model";
+import { AssetFilter } from "./AssetFilter";
 import { EpisodeSheets } from "./EpisodeSheets";
 import { sheetPrice } from "./sheet-generation";
 
-export function AssetHeroBanner({ project, episodes, episode, onEpisode, rows, pending }: {
-  pending: boolean;
-  project: string; episodes: EpisodeMeta[]; episode: number | null;
+export function AssetHeroBanner({ project, episode, onEpisode, rows, quote }: {
+  quote: EstimateState | null;
+  project: string; episode: number | null;
   onEpisode: (episode: number | null) => void; rows: AssetSheetStatusRow[];
 }) {
   const { t } = useTranslation(["assets", "dashboard", "common"]);
   const confirmLeave = useConfirmLeave();
   const [batch, setBatch] = useState<{ estimate: GenerationEstimate; episode: number; label: string }>();
-  const request = useMemo<GenerationEstimateRequest | null>(() => episode === null ? null :
-    { action: "asset", scope: "batch", episode_id: episode }, [episode]);
-  const quote = useGenerationEstimate(request);
+  const data = useStudioProject();
+  const { ready, total, label } = assetProgress(data);
   const estimate = quote?.status === "ready" ? quote.estimate : null;
-  const ready = rows.filter(row => row.status === "current").length;
-  const scope = episodes.map((ep, index) => ({
+  const scope = (data?.episodes ?? []).map((ep, index) => ({
     episode: ep.episode,
     label: [t("common:episode_position_name", { position: index + 1 }), ep.title?.trim()].filter(Boolean).join(" · "),
   }));
@@ -31,38 +32,29 @@ export function AssetHeroBanner({ project, episodes, episode, onEpisode, rows, p
   const price = estimate?.targets.length ? sheetPrice(estimate.targets) : null;
   return (
     <header className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border bg-card/60 px-4 py-3">
-      <div className="mr-auto flex min-h-14 items-center gap-3">
-        {pending ? <AssetRowsSkeleton rows={1} /> : <>
-          <span className="relative grid size-14 place-items-center text-xs font-semibold tabular-nums">
-            <svg aria-hidden viewBox="0 0 40 40" className="absolute inset-0 -rotate-90 fill-none stroke-[3]">
-              <circle cx="20" cy="20" r="18" className="stroke-muted" />
-              <circle cx="20" cy="20" r="18" pathLength="1" strokeDasharray={`${rows.length ? ready / rows.length : 0} 1`}
-                className="stroke-primary" />
-            </svg>
-            {ready}/{rows.length}
-          </span>
-          <div>
-            <h2 className="font-semibold">{t("sheet_project")}</h2>
-            <p className="text-xs text-muted-foreground">{t("sheet_progress", { ready, total: rows.length })}</p>
-          </div>
-        </>}
-      </div>
-      {scope.length > 0 && <div className="flex min-w-0 flex-col gap-1">
-        <select aria-label={t("dashboard:studio_episodes")} className="focus-ring max-w-56 truncate rounded-lg bg-muted px-2 py-1 text-sm font-medium"
-          value={episode ?? ""} onChange={e => onEpisode(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">{t("all_episodes")}</option>
-          {scope.map(ep => <option key={ep.episode} value={ep.episode}>{ep.label}</option>)}
-        </select>
+      <span role="img" aria-label={t("sheet_progress", { ready, total })}
+        className="relative grid size-14 shrink-0 place-items-center text-xs font-semibold tabular-nums">
+        <svg aria-hidden viewBox="0 0 40 40" className="absolute inset-0 -rotate-90 fill-none stroke-[3]">
+          <circle cx="20" cy="20" r="18" className="stroke-muted" />
+          <circle cx="20" cy="20" r="18" pathLength="1" strokeDasharray={`${total ? ready / total : 0} 1`}
+            className="stroke-primary" />
+        </svg>
+        {label}
+      </span>
+      {scope.length > 0 && <div className="mr-auto flex min-w-0 max-w-56 flex-col gap-1">
+        <AssetFilter label={t("dashboard:studio_episodes")} value={String(episode ?? "")}
+          onChange={value => onEpisode(value ? Number(value) : null)}
+          items={[{ value: "", label: t("all_episodes") }, ...scope.map(ep => ({ value: String(ep.episode), label: ep.label }))]} />
         {current && <span className="text-xs text-muted-foreground">{missing ? t("episode_missing", { n: missing }) :
           estimate && !estimate.targets.length ? t(estimate.skipped.length ? "sheet_batch_nothing" : "sheet_no_refs") : null}</span>}
       </div>}
       {quote?.status === "loading" && <AssetRowsSkeleton rows={1} />}
       {quote?.status === "failed" && <Button variant="outline" title={quote.message} onClick={quote.retry}>{t("retry")}</Button>}
       {estimate && current && (estimate.targets.length > 0 || estimate.skipped.length > 0) &&
-        <Button className="h-auto max-w-full flex-wrap whitespace-normal" variant={estimate.targets.length ? "default" : "outline"}
+        <Button className="h-9 max-w-full" variant={estimate.targets.length ? "default" : "outline"}
           onClick={() => confirmLeave(() => setBatch({ estimate, ...current }))}>
           <Sparkles aria-hidden />{t("sheet_fill")}
-          {price && <span className="text-xs tabular-nums">{price}</span>}
+          {price && <span className="truncate text-xs tabular-nums" title={price}>· {price}</span>}
         </Button>}
       {batch && <EpisodeSheets project={project} {...batch} onClose={() => setBatch(undefined)} />}
     </header>

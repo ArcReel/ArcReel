@@ -17,7 +17,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { errMsg } from "@/utils/async";
 import type { Asset, AssetType } from "@/types/assets/asset";
-import { ASSET_TYPE_ICON } from "../assets/model/asset-type-icons";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ASSET_TYPE_ICON, ASSET_TYPES } from "../assets/model/asset-type-icons";
 import { AssetThumb } from "../assets/AssetThumb";
 
 export function AssetCreateDialog({
@@ -25,7 +26,7 @@ export function AssetCreateDialog({
   onClose,
   onCreated,
 }: {
-  type: AssetType | null;
+  type: AssetType | "all" | null;
   onClose: () => void;
   onCreated: (asset: Asset) => void;
 }) {
@@ -43,6 +44,7 @@ export function AssetCreateDialog({
       <DialogContent showCloseButton={!creating}>
         {shownType && (
           <AssetCreateForm
+            key={shownType}
             type={shownType}
             creating={creating}
             setCreating={setCreating}
@@ -58,17 +60,18 @@ export function AssetCreateDialog({
 }
 
 function AssetCreateForm({
-  type,
+  type: initialType,
   creating,
   setCreating,
   onCreated,
 }: {
-  type: AssetType;
+  type: AssetType | "all";
   creating: boolean;
   setCreating: (creating: boolean) => void;
   onCreated: (asset: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
+  const [type, setType] = useState<AssetType>(initialType === "all" ? "character" : initialType);
   const formId = useId();
   const nameId = useId();
   const descriptionId = useId();
@@ -119,8 +122,10 @@ function AssetCreateForm({
       </DialogHeader>
       <DialogBody>
         <form id={formId} onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-5">
+          {initialType === "all" && <SegmentedControl<AssetType> value={type} onChange={setType} label={t("library_tabs_label")}
+            className="self-start" options={ASSET_TYPES.map(kind => ({ value: kind, label: t(`type.${kind}`), disabled: creating }))} />}
           <div className="flex flex-col gap-2">
-            <AssetThumb
+            <AssetThumb type={type} preview
               imageUrl={image ? previewUrl : null}
               alt={t("image_preview_alt")}
               fallback={<Icon aria-hidden className="size-8" />}

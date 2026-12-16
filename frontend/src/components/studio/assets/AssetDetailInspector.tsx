@@ -18,7 +18,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { DEFAULT_CHARACTER_VOICE_BINDING } from "@/types";
 import type { AssetSheetStatusRow, AssetSheetType, Character, Product } from "@/types";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
-import { ASSET_SHEET_TYPE_ICON } from "./model/asset-type-icons";
+import { ASSET_SHEET_TYPE_ICON, sheetPreviewStyle } from "./model/asset-type-icons";
 import { isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
 import { AssetDialogs } from "./AssetDialogs";
 import { type SheetSelection, KeepSheet, sheetReason, useSheetGeneration } from "./sheet-generation";
@@ -79,6 +79,7 @@ interface AssetDetailInspectorProps {
   asset: GalleryAssetSource;
   sheetStatus: AssetSheetStatusRow | undefined;
   generating: boolean;
+  batchAvailable: boolean;
   onRenamed: (from: string, to: string) => void;
   studio: SheetSelection;
 }
@@ -90,6 +91,7 @@ export function AssetDetailInspector({
   asset,
   sheetStatus,
   generating,
+  batchAvailable,
   onRenamed,
   studio,
 }: AssetDetailInspectorProps) {
@@ -228,7 +230,8 @@ export function AssetDetailInspector({
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="flex flex-col gap-6">
           <section aria-label={t("assets:sheet_section")} className="flex flex-col gap-3">
-            <div className="relative aspect-video overflow-hidden rounded-lg border border-border bg-muted/40">
+            <div style={sheetPreviewStyle(assetType)}
+              className={cn("relative mx-auto max-h-[300px] overflow-hidden rounded-xl", !imageUrl && "bg-muted/50")}>
               {imageUrl ? (
                 <button
                   type="button"
@@ -256,15 +259,16 @@ export function AssetDetailInspector({
                 className="absolute top-2 left-2"
               />}
             </div>
-            <AssetVersions history={history} projectName={projectName} resourceType={VERSION_RESOURCE[assetType]} resourceId={name}
+            <AssetVersions assetType={assetType} history={history} projectName={projectName} resourceType={VERSION_RESOURCE[assetType]} resourceId={name}
               busy={imageBusy || unit.dirty} checkBusy={() => isAssetBusy("image", assetType, projectName, name)} />
             <div className="flex flex-col gap-1.5">
               <GenerateButton
+                variant={sheetStatus?.status === "current" || batchAvailable || unit.dirty ? "outline" : "default"}
                 onClick={generate}
                 loading={generating}
                 disabled={!describable || imageBusy || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
                 label={sheet.price && !sheet.skipped ? `${generateLabel} · ${sheet.price}` : generateLabel}
-                className="h-auto min-h-8 w-full whitespace-normal"
+                className="h-auto min-h-9 w-full whitespace-normal py-1.5"
               />
               {sheetStatus?.keep_token && (
                 <KeepSheet project={projectName} row={sheetStatus} disabled={imageBusy || unit.dirty || !imageUrl || sheetStatus.description !== value.description.trim()} />
@@ -277,6 +281,19 @@ export function AssetDetailInspector({
               )}
             </div>
           </section>
+
+          {character && (
+            <EditorSection title={t("assets:derivatives")}>
+              <CharacterDerivativesField
+                studio={studio}
+                projectName={projectName}
+                characterName={name}
+                derivatives={character.derivatives ?? {}}
+                ownerSheet={character.character_sheet}
+                busy={writingBusy}
+              />
+            </EditorSection>
+          )}
 
           <EditorSection
             title={t("assets:field.description")}
@@ -336,17 +353,15 @@ export function AssetDetailInspector({
           )}
 
           {character && (
-            <EditorSection title={t("dashboard:voice_section")}>
-              <CharacterVoiceField
-                projectName={projectName}
-                name={name}
-                voiceStyle={value.voiceStyle}
-                onVoiceStyleChange={(next) => setField("voiceStyle", next)}
-                referenceAudio={character.reference_audio}
-                voiceBinding={voiceBinding}
-                busy={writingBusy}
-              />
-            </EditorSection>
+            <CharacterVoiceField
+              projectName={projectName}
+              name={name}
+              voiceStyle={value.voiceStyle}
+              onVoiceStyleChange={(next) => setField("voiceStyle", next)}
+              referenceAudio={character.reference_audio}
+              voiceBinding={voiceBinding}
+              busy={writingBusy}
+            />
           )}
 
           {assetType !== "product" && (
@@ -360,23 +375,10 @@ export function AssetDetailInspector({
               />
             </EditorSection>
           )}
-
-          {character && (
-            <EditorSection title={t("assets:derivatives")}>
-              <CharacterDerivativesField
-                studio={studio}
-                projectName={projectName}
-                characterName={name}
-                derivatives={character.derivatives ?? {}}
-                ownerSheet={character.character_sheet}
-                busy={writingBusy}
-              />
-            </EditorSection>
-          )}
         </div>
       </div>
 
-      <UnsavedChangesBar unit={unit} className="mx-5 mb-4 shrink-0" />
+      <UnsavedChangesBar unit={unit} saveVariant="outline" className="mx-5 mb-4 shrink-0" />
 
       <AssetImageDialog
         src={viewingSheet ? imageUrl : null}

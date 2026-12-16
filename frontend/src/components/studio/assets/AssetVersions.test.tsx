@@ -7,7 +7,7 @@ import { useAppStore } from "@/stores/app-store";
 
 function History({ checkBusy = () => false }: { checkBusy?: () => boolean }) {
   const history = useVersions("demo", "characters", "Alice");
-  return <AssetVersions projectName="demo" resourceType="characters" resourceId="Alice" history={history} checkBusy={checkBusy} />;
+  return <AssetVersions assetType="character" projectName="demo" resourceType="characters" resourceId="Alice" history={history} checkBusy={checkBusy} />;
 }
 
 describe("AssetVersions", () => {
@@ -86,15 +86,13 @@ describe("AssetVersions", () => {
       expect(screen.getByRole("button", { name: "v1：移入项目回收站？" })).toBeInTheDocument();
     });
 
-    it("greys out the current version with the reason and never deletes it", async () => {
+    it("identifies the current version without offering a delete action", async () => {
       mockVersions();
-      const remove = vi.spyOn(API, "deleteFileViewEntry").mockResolvedValue(deleted);
       render(<History />);
-      const current = await screen.findByRole("button", { name: "当前版本不能删除，先切换到其他版本" });
-      expect(current).toHaveAttribute("aria-disabled", "true");
+      const current = await screen.findByRole("button", { name: "v2", current: true });
       fireEvent.click(current);
-      expect(screen.queryByRole("button", { name: /v2：/ })).not.toBeInTheDocument();
-      expect(remove).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: /当前版本不能删除|将 v2 移入项目回收站/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "切换到此版本" })).not.toBeInTheDocument();
     });
 
     it("rechecks occupancy when confirming and refuses if the resource became busy", async () => {

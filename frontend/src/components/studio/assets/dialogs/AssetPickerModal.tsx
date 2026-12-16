@@ -111,7 +111,7 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
                           isSelected ? "border-primary bg-primary/10" : "border-border hover:border-input",
                         )}
                       >
-                        <AssetThumb
+                        <AssetThumb type={asset.type}
                           imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
                           alt=""
                           fallback={<Icon aria-hidden className="size-6" />}

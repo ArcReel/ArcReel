@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { Asset } from "@/types/assets/asset";
-import { ASSET_TYPE_ICON, assetAspect } from "../assets/model/asset-type-icons";
+import { ASSET_TYPE_ICON } from "../assets/model/asset-type-icons";
 import { AssetThumb } from "../assets/AssetThumb";
 
 export type AssetCardAction = "open" | "edit" | "apply" | "delete";
@@ -39,7 +39,7 @@ export const AssetCard = memo(function AssetCard({
       <AssetThumb
         eager={eager}
         imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
-        aspectRatio={assetAspect[asset.type]}
+        type={asset.type}
         alt=""
         fallback={<Icon aria-hidden className="size-8" />}
       />

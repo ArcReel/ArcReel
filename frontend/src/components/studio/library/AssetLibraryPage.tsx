@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, Shapes } from "lucide-react";
+import { cn } from "cn";
+import { assetColor } from "@/utils/asset-colors";
 import { API } from "@/api";
 import { ApplyToProjectDialog } from "./ApplyToProjectDialog";
 import { AssetCard, type AssetCardAction } from "./AssetCard";
 import { AssetCreateDialog } from "./AssetCreateDialog";
-import { LibraryInspector, type LibraryInspectorMode } from "./LibraryInspector";
+import { LibraryInspector } from "./LibraryInspector";
 import { ASSET_TYPE_ICON, ASSET_TYPES, assetGrid } from "../assets/model/asset-type-icons";
 import { DeleteAssetDialog } from "./DeleteAssetDialog";
 import { LoadMoreSentinel } from "../assets/LoadMoreSentinel";
@@ -20,6 +22,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { Asset, AssetType } from "@/types/assets/asset";
 
+type Category = AssetType | "all";
+
 function isAssetType(value: string | null): value is AssetType {
   return value === "character" || value === "scene" || value === "prop";
 }
@@ -27,11 +31,11 @@ function isAssetType(value: string | null): value is AssetType {
 // 首屏优先解码，较慢的图片不能阻止分类切换。
 const EAGER_CARDS = 12;
 
-function useLibraryGrid(type: AssetType, q: string, { items, loading, error }: AssetPages) {
+function useLibraryGrid(type: Category, q: string, { items, loading, error }: AssetPages) {
   const [cache, setCache] = useState<{
     q: string;
-    last: AssetType;
-    byType: Partial<Record<AssetType, Asset[]>>;
+    last: Category;
+    byType: Partial<Record<Category, Asset[]>>;
   }>({ q, last: type, byType: {} });
   const byType = cache.q === q ? cache.byType : {};
   const cached = byType[type];
@@ -77,14 +81,14 @@ export function AssetLibraryPage() {
 
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const tabParam = params.get("tab");
-  const activeTab: AssetType = isAssetType(tabParam) ? tabParam : "character";
+  const activeTab: Category = isAssetType(tabParam) ? tabParam : "all";
   const urlQ = params.get("q") ?? "";
 
   const writeQuery = useCallback(
-    (patch: { tab?: AssetType; q?: string }) => {
+    (patch: { tab?: Category; q?: string }) => {
       const next = new URLSearchParams(search);
       if (patch.tab !== undefined) {
-        if (patch.tab === "character") next.delete("tab");
+        if (patch.tab === "all") next.delete("tab");
         else next.set("tab", patch.tab);
       }
       if (patch.q !== undefined) {
@@ -107,27 +111,27 @@ export function AssetLibraryPage() {
   }, [debounced, q, urlQ, writeQuery]);
 
   const searchTerm = urlQ.trim();
-  const pages = useAssetPages({ type: activeTab, q: searchTerm });
+  const pages = useAssetPages({ type: activeTab === "all" ? undefined : activeTab, q: searchTerm });
   const { add, update, remove } = pages;
   const grid = useLibraryGrid(activeTab, searchTerm, pages);
 
-  const [detail, setDetail] = useState<{ id: string; mode: LibraryInspectorMode } | null>(null);
-  const [creatingType, setCreatingType] = useState<AssetType | null>(null);
+  const [detail, setDetail] = useState<string | null>(null);
+  const [creatingType, setCreatingType] = useState<Category | null>(null);
   const [applyTarget, setApplyTarget] = useState<Asset | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
-  const detailAsset = detail && grid.type === activeTab ? (grid.items?.find((asset) => asset.id === detail.id) ?? null) : null;
+  const detailAsset = detail && grid.type === activeTab ? (grid.items?.find((asset) => asset.id === detail) ?? null) : null;
   if (detail && detailAsset === null) setDetail(null);
 
   const handleCardAction = useCallback((action: AssetCardAction, asset: Asset) => {
     confirmLeave(() => {
-      if (action === "open" || action === "edit") setDetail({ id: asset.id, mode: action === "open" ? "view" : "edit" });
+      if (action === "open" || action === "edit") setDetail(asset.id);
       else if (action === "apply") setApplyTarget(asset);
       else setDeleteTarget(asset);
     });
   }, [confirmLeave]);
 
   const createButton = (
-    <Button onClick={() => confirmLeave(() => setCreatingType(activeTab))}>
+    <Button variant={detailAsset ? "outline" : "default"} onClick={() => confirmLeave(() => setCreatingType(activeTab))}>
       <Plus aria-hidden data-icon="inline-start" />
       {t("add_asset")}
     </Button>
@@ -140,10 +144,7 @@ export function AssetLibraryPage() {
         <main className="surface-island min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
             <header className="flex flex-wrap items-center gap-3">
-              <div className="mr-auto">
-                <h1 className="text-xl font-semibold">{t("library_title")}</h1>
-                <p className="mt-1 text-sm text-muted-foreground">{t("library_subtitle")}</p>
-              </div>
+              <h1 className="mr-auto text-xl font-semibold">{t("library_title")}</h1>
               <InputGroup className="w-56">
                 <InputGroupAddon>
                   <Search aria-hidden />
@@ -159,17 +160,17 @@ export function AssetLibraryPage() {
               {createButton}
             </header>
             <div className="overflow-x-auto">
-              <SegmentedControl<AssetType> value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
-                options={ASSET_TYPES.map(type => ({ value: type, label: t(`type.${type}`), meta: pages.counts?.[type] }))} />
+              <SegmentedControl<Category> value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
+                options={[{ value: "all", label: t("all_types") }, ...ASSET_TYPES.map(type => ({
+                  value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
+                }))]} />
             </div>
-            <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm} createButton={createButton}
+            <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm}
               onCardAction={handleCardAction} selected={detailAsset?.id} />
           </div>
         </main>
         {detailAsset && <LibraryInspector key={detailAsset.id}
           asset={detailAsset}
-          mode={detail?.mode ?? "view"}
-          onModeChange={(mode) => setDetail((prev) => (prev ? { ...prev, mode } : prev))}
           onClose={() => setDetail(null)}
           onApply={setApplyTarget}
           onDelete={setDeleteTarget}
@@ -187,22 +188,20 @@ function LibraryPanel({
   type, items, pending,
   pages,
   searchTerm,
-  createButton,
   onCardAction, selected,
 }: {
   selected?: string;
-  type: AssetType;
+  type: Category;
   items: Asset[] | undefined;
   pending: boolean;
   pages: AssetPages;
   searchTerm: string;
-  createButton: ReactNode;
   onCardAction: (action: AssetCardAction, asset: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
-  const Icon = ASSET_TYPE_ICON[type];
+  const Icon = type === "all" ? Shapes : ASSET_TYPE_ICON[type];
 
-  if (!items) return <AssetGridSkeleton type={type} />;
+  if (!items) return <AssetGridSkeleton type={type === "all" ? "character" : type} />;
   if (pages.error) {
     return (
       <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -227,19 +226,32 @@ function LibraryPanel({
         </span>
         <p className="text-base font-medium">{t(`library_empty_${type}`)}</p>
         <p className="max-w-sm text-sm text-muted-foreground">{t("library_empty_hint")}</p>
-        {createButton}
       </div>
     );
   }
   return (
     <div className="flex flex-col gap-4" inert={pending} aria-busy={pending || pages.loading}>
-      <ul className={assetGrid[type]}>
-        {items.map((asset, index) => (
-          <li key={asset.id} className="flex min-w-0">
-            <AssetCard asset={asset} eager={index < EAGER_CARDS} selected={selected === asset.id} onAction={onCardAction} />
-          </li>
-        ))}
-      </ul>
+      {ASSET_TYPES.map(kind => {
+        const group = items.filter(item => item.type === kind);
+        if (!group.length) return null;
+        const GroupIcon = ASSET_TYPE_ICON[kind];
+        const label = t(`type.${kind}`);
+        return (
+          <section key={kind} aria-label={label} className="space-y-2">
+            {type === "all" && <h2 className="flex items-center gap-2 text-base font-semibold">
+              <GroupIcon aria-hidden className={cn("size-4", assetColor(kind).textClass)} />{label}
+              <span className="text-sm font-normal text-muted-foreground tabular-nums">{pages.counts?.[kind]}</span>
+            </h2>}
+            <ul className={assetGrid[kind]}>
+              {group.map((asset, index) => (
+                <li key={asset.id} className="flex min-w-0">
+                  <AssetCard asset={asset} eager={index < EAGER_CARDS} selected={selected === asset.id} onAction={onCardAction} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
       <LoadMoreSentinel
         hasMore={!pending && pages.hasMore}
         loading={pages.loadingMore}

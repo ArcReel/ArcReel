@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useActiveResourceIds } from "@/stores/tasks-store";
-import type { AssetSheetStatusRow, AssetSheetType, ProjectData } from "@/types";
+import type { AssetSheetStatusRow, AssetSheetType, GenerationEstimateRequest, ProjectData } from "@/types";
 import { assetColor } from "@/utils/asset-colors";
 import { errMsg } from "@/utils/async";
 import { splitDerivativeReference } from "@/utils/reference-mentions";
@@ -30,6 +30,8 @@ import { useStudio, useStudioProject } from "../studio-context";
 import { parseStudioLocation, STUDIO_ASSET_TYPES } from "../studio-location";
 import { entryEpisode, useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { useReceiptAction } from "../useBatchReceipt";
+import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
+import { AssetFilter } from "./AssetFilter";
 import { AssetHeroBanner } from "./AssetHeroBanner";
 
 function assetsOf(project: ProjectData, type: AssetSheetType): Record<string, GalleryAssetSource> {
@@ -106,17 +108,17 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
   const title = t(`dashboard:studio_agent_ref_type_${type}`);
   return (
     <section aria-label={title} className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Icon className={cn("size-4", assetColor(type).textClass)} aria-hidden />
-        <h3 className="min-w-0 flex-1 truncate text-base font-semibold">{title}
+        <h3 className="min-w-fit flex-1 truncate text-base font-semibold">{title}
           <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">{items.length}</span>
         </h3>
-          {type !== "product" &&
-            <Button variant="ghost" size="icon-sm" disabled={submitting} aria-label={t("from_library")} title={t("from_library")}
-              onClick={() => confirmLeave(() => setModal("library"))}><Library aria-hidden /></Button>}
-          <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirmLeave(() => setModal("new"))}>
-            <Plus aria-hidden />{t(`gallery_add.${type}`)}
-          </Button>
+        {type !== "product" &&
+          <Button variant="ghost" size="sm" disabled={submitting}
+            onClick={() => confirmLeave(() => setModal("library"))}><Library aria-hidden />{t("from_library")}</Button>}
+        <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirmLeave(() => setModal("new"))}>
+          <Plus aria-hidden />{t(`gallery_add.${type}`)}
+        </Button>
       </div>
       {!items.length && <p className="border-l-2 border-border pl-3 text-sm text-muted-foreground">
         {query || status ? t("gallery_no_match") : t(`gallery_empty_title.${type}`)}
@@ -160,11 +162,14 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
     }
     go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } });
   }, []);
-  const { rows, loaded, retry } = useAssetSheetStatus(location.project, !!project, "appearances");
+  const { rows, retry } = useAssetSheetStatus(location.project, !!project, "appearances");
   const byId = useMemo(() => new Map(rows.map((row) => [row.unit_id, row])), [rows]);
   const [scope, setScope] = useState<number | null>();
   const episode = scope === null ? null : project?.episodes.find(e => e.episode === scope)?.episode
     ?? entryEpisode(location.project, project?.episodes ?? []);
+  const request = useMemo<GenerationEstimateRequest | null>(() => episode == null ? null :
+    { action: "asset", scope: "batch", episode_id: episode }, [episode]);
+  const quote = useGenerationEstimate(request);
   const [category, setCategory] = useState<AssetSheetType | "all">("all");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
@@ -196,7 +201,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       {retry && <div role="alert" className="flex items-center gap-2 text-sm">
         {t("common:load_failed")}<Button size="sm" variant="outline" onClick={retry}>{t("retry")}</Button>
       </div>}
-      <AssetHeroBanner pending={!loaded && !rows.length && !retry} project={location.project} episodes={project.episodes} episode={episode} onEpisode={setScope} rows={rows} />
+      <AssetHeroBanner quote={quote} project={location.project} episode={episode} onEpisode={setScope} rows={rows} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-full overflow-x-auto">
           <SegmentedControl<AssetSheetType | "all"> label={t("library_tabs_label")} value={category} onChange={setCategory}
@@ -205,14 +210,15 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
             }))]} />
         </div>
         <div className="flex min-w-0 items-center gap-2">
-          <select aria-label={t("sheet_filter_label")} className="focus-ring max-w-40 truncate rounded-lg bg-muted px-2 py-1.5 text-sm"
-            value={status} onChange={event => setStatus(event.target.value)}>
-            <option value="">{t("sheet_filter_all")}</option>
-            <option value="missing">{t("sheet_filter_pending")}</option>
-            <option value="stale">{t("sheet_filter_stale")}</option>
-            <option value="current">{t("gallery_marker.current")}</option>
-            <option value="blocked">{t("gallery_marker.blocked")}</option>
-          </select>
+          <div className="max-w-40 shrink-0">
+            <AssetFilter label={t("sheet_filter_label")} value={status} onChange={setStatus} items={[
+              { value: "", label: t("sheet_filter_all") },
+              { value: "missing", label: t("sheet_filter_pending") },
+              { value: "stale", label: t("sheet_filter_stale") },
+              { value: "current", label: t("gallery_marker.current") },
+              { value: "blocked", label: t("gallery_marker.blocked") },
+            ]} />
+          </div>
           <Input type="search" value={query} aria-label={t("search_label")} placeholder={t("search_placeholder")}
             className="w-48 max-w-full" onChange={event => setQuery(event.target.value)} />
         </div>
@@ -229,6 +235,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       {(shown) => shown ? (
         <AssetDetailInspector key={`${type}/${owner}`} projectName={location.project} assetType={type} asset={shown}
           name={owner} onRenamed={(_, next) => select(next)}
+          batchAvailable={quote?.status === "ready" && quote.estimate.targets.length > 0}
           sheetStatus={byId.get(`${type}/${owner}`)}
           generating={hasActiveAssetName(generating, owner)}
           studio={{ byId, derivative, allowNavigation, selectLook }} />

@@ -37,6 +37,7 @@ import { formatRelativeTime } from "@/utils/date-format";
 import { useNowTick } from "@/hooks/useNowTick";
 import type { SessionMeta, SessionStatus } from "@/types";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
+import { assetProgress } from "./assets/model/gallery-model";
 import { useStudio, useStudioAgent, useStudioProject } from "./studio-context";
 import { studioProjectPath, switchEpisode } from "./studio-location";
 import { useStudioStore } from "./studio-store";
@@ -113,8 +114,7 @@ export function StudioSidebar() {
   const [failedCover, setFailedCover] = useState<string | null>(null);
   const ratio = project?.aspect_ratio;
   const mode = project?.content_mode === "drama" ? "drama_animation" : project?.content_mode === "ad" ? "ad_short_video" : "narration_visuals";
-  const counts = Object.values(project?.status?.assets ?? {});
-  const badge = counts.reduce((n, c) => n + c.available, 0) + "/" + counts.reduce((n, c) => n + c.total, 0);
+  const { label: badge } = assetProgress(project);
   const settingsLabel = location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings");
 
   return (

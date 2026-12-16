@@ -409,7 +409,7 @@ export function CharacterDerivativeRow({
         </div>
       </div>
 
-      {studio.derivative === name && <AssetVersions history={history} key={resourceId} projectName={projectName}
+      {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
         resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={rowBusy || unit.dirty}
         checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}
       <Textarea
@@ -421,12 +421,12 @@ export function CharacterDerivativeRow({
         rows={2}
       />
 
-      <UnsavedChangesBar unit={unit} />
+      <UnsavedChangesBar unit={unit} saveVariant="outline" />
       <div className="flex flex-wrap items-center gap-1.5">
         <GenerateButton
           onClick={generate}
           loading={generating}
-          className="h-auto min-h-7 max-w-full whitespace-normal"
+          className="h-auto min-h-8 max-w-full whitespace-normal py-1"
           disabled={rowBusy || !ownerHasSheet || !describable || sheet.loading || (!!sheet.skipped && !(unit.dirty && sheet.needsDescription))}
           label={(
             unit.dirty

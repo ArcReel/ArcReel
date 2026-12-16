@@ -1,4 +1,4 @@
-import type { AssetSheetStatusRow, AssetSheetType, Character, Product, Prop, Scene } from "@/types";
+import type { AssetSheetStatusRow, AssetSheetType, ProjectData, Character, Product, Prop, Scene } from "@/types";
 
 export const GALLERY_THUMB_WIDTH = 640;
 
@@ -50,3 +50,14 @@ export const VERSION_RESOURCE = {
   prop: "props",
   product: "products",
 } as const satisfies Record<AssetSheetType, string>;
+
+/** 与项目摘要一致：基础资产的旧图仍可用，造型只参与分集补图。 */
+export function assetProgress(project: ProjectData | null) {
+  let ready = 0;
+  let total = 0;
+  for (const count of Object.values(project?.status?.assets ?? {})) {
+    ready += count.available;
+    total += count.total;
+  }
+  return { ready, total, label: `${ready}/${total}` };
+}

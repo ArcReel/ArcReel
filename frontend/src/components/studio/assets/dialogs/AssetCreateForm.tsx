@@ -159,7 +159,6 @@ export function AssetCreateForm({
               </div>
             </>
           )}
-          <p className="text-sm text-muted-foreground">{t(`assets:create_more_hint.${assetType}`)}</p>
         </div>
       </DialogBody>
       <DialogFooter className="flex-wrap">

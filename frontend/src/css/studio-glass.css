@@ -20,6 +20,8 @@
    主色上的文字色默认按浅白 / 深墨取，换成明度相近的品牌色时可一并覆盖 --sg-brand-ink-*。
    logo 不读 token：胶片条浅色 #10A0AF、深色 #2EA8B5 写在 logo 文件里，白标时连同文件一起替换。 */
 :root {
+    --sg-ease-out: cubic-bezier(.23, 1, .32, 1);
+    --sg-ease-exit: cubic-bezier(.4, 0, 1, 1);
     --sg-brand-light: #0A6C78;
     --sg-brand-dark: #46C2CE;
     --sg-brand-ink-light: #FFFFFF;
@@ -48,7 +50,6 @@ html[data-studio-glass] {
     --sg-radius-control: 0.75rem;
 
     --sg-ease-spring: cubic-bezier(.34, 1.36, .5, 1);
-    --sg-ease-out: cubic-bezier(.23, 1, .32, 1);
     --sg-ease-drawer: cubic-bezier(.32, .72, 0, 1);
 
     /* 画面永远放在近黑底上，保证色彩判断准确 */
@@ -489,7 +490,11 @@ html[data-studio-glass] [data-change-dot]::after {
 
 .sg-popup {
     transform-origin: var(--transform-origin, center);
-    transition: opacity 160ms var(--sg-ease-out), scale 160ms var(--sg-ease-out);
+    transition: opacity 180ms var(--sg-ease-out), scale 180ms var(--sg-ease-out);
+}
+.sg-popup[data-ending-style], .sg-scrim[data-ending-style] {
+    transition-duration: 135ms;
+    transition-timing-function: var(--sg-ease-exit);
 }
 /* 模型选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
 .sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
@@ -502,6 +507,17 @@ html[data-studio-glass] [data-change-dot]::after {
 @starting-style {
     .sg-popup { opacity: 0; scale: .96; }
 }
+.asset-version-preview {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 170ms var(--sg-ease-out), opacity 170ms ease;
+}
+.asset-version-preview[data-instant] { transition: none; }
+.asset-version-preview[inert] { grid-template-rows: 0fr; opacity: 0; }
+@starting-style {
+    .asset-version-preview { grid-template-rows: 0fr; opacity: 0; }
+}
+
 .sg-press { transition-property: transform, scale, color, background-color, box-shadow; }
 html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visible) { scale: .97; }
 @media (hover: hover) and (pointer: fine) {
@@ -711,8 +727,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 [data-slot="dialog-overlay"][data-ending-style]:has(~ .shot-darkroom),
 .shot-darkroom.sg-popup[data-size="viewer"][data-ending-style],
 .shot-darkroom[data-ending-style] > :is(header, footer, [data-viewer-shot]) {
-    transition-duration: 160ms;
-    transition-timing-function: var(--sg-ease-out);
+    transition-duration: 135ms;
+    transition-timing-function: var(--sg-ease-exit);
 }
 [data-sg-motion="reduce"] :is(.shot-preview, .shot-darkroom > header, .shot-darkroom > footer, [data-viewer-shot]) {
     transform: none !important;

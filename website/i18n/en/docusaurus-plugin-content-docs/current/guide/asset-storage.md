@@ -54,7 +54,7 @@ Choose **Select from provider asset library** from the more-actions menu in the 
 
 ## Save to the Global Asset Library and Apply to Other Projects {#asset-library-across-projects}
 
-Open the asset library from the top bar and search by name or filter by type. Select a card to view or edit it on the right, or apply it to a project to create an independent copy. Deleting the global entry leaves project copies intact.
+Open the asset library from the top bar. **All** groups assets by character, scene and prop. You can also search by name. Select a card, edit its name, description or voice style on the right, then choose **Save**. Apply it to a project to create an independent copy, or choose **Import from library** in the corresponding group in Project assets. Deleting the global entry leaves project copies intact.
 
 When **Add to Library** finds an entry of the same type and name, you can change the name before adding it or choose **Overwrite Existing** to update that entry. If a generation or edit task for the asset image or any of its derivatives is queued or running, wait for it to finish before adding the asset to the library. You can add a character while a voice preview is in progress.
 
