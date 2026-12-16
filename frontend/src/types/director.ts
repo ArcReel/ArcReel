@@ -1,4 +1,6 @@
 import type { AssetType } from "./assets/asset";
+import type { DirectorEnvironment } from "./director-environment";
+import type { DirectorMotion } from "@/components/canvas/director/motion/tracks";
 
 /** 右手系，Y 向上，单位为米；相机朝局部 −Z。 */
 export type DirectorVec3 = [number, number, number];
@@ -26,6 +28,7 @@ export interface DirectorActor extends DirectorTransform {
   asset?: DirectorAsset<"character"> | null;
   proxy: string;
   pose: DirectorPose;
+  rig?: Partial<Record<string, DirectorVec3>> | null;
 }
 
 export type DirectorPrimitiveKind = "box" | "cylinder" | "plane";
@@ -57,4 +60,6 @@ export interface DirectorScene {
   objects: DirectorObject[];
   cameras: DirectorCamera[];
   active_camera_id: string;
+  motion?: DirectorMotion | null;
+  environment?: DirectorEnvironment | null;
 }

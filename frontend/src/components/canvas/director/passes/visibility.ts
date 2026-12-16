@@ -84,6 +84,9 @@ function renderVisibility(frame: VisibilityFrame) {
   const target = new WebGLRenderTarget(width, height, { samples: 0 });
   try {
     scene.traverseVisible((object) => {
+      // TransformControls updates its handle material colours during updateMatrixWorld,
+      // even when the capture camera ignores the editor layer.
+      if (!camera.layers.test(object.layers)) return;
       if (!("isMesh" in object)) {
         // Helpers must not paint labels or hide a mesh attached to them.
         if ("isLine" in object || "isPoints" in object || "isSprite" in object) {

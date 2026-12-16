@@ -51,6 +51,8 @@ import { NarrationAudioCard } from "./NarrationAudioCard";
 import { NotesDrawer } from "./NotesDrawer";
 import { PromptPreviewButton } from "@/components/shared/PromptPreviewButton";
 import { ReferencesSection } from "./ReferencesSection";
+import { DirectorLauncher } from "../director/DirectorLauncher";
+import type { CompositionRef } from "@/api/director";
 import { statusFromAssets } from "./shot-status";
 import { StatusBadge } from "./StatusBadge";
 import { ShotStructureActions, type InsertShotHandler } from "./ShotStructureActions";
@@ -493,7 +495,8 @@ export function ShotDetail({
   const { value: fields, setValue, dirty } = unit;
   const saving = unit.status === "saving";
   const [formSwitching, setFormSwitching] = useState<PromptSide | null>(null);
-  const editBusy = saving || formSwitching !== null;
+  const [directorSubmitting, setDirectorSubmitting] = useState(false);
+  const editBusy = saving || formSwitching !== null || directorSubmitting;
   const refreshPending = !shotFieldsEqual(source, unit.savedValue);
   const saveForPreview = unit.save;
   const preparePreview = useCallback(async () => !refreshPending && await saveForPreview(), [refreshPending, saveForPreview]);
@@ -745,6 +748,24 @@ export function ShotDetail({
         onSave={handleRefsApply}
         disabled={editBusy || readOnly}
       />
+      {episode !== undefined && scriptFile && !isAd && !assets?.grid_id && (
+        <DirectorLauncher
+          key={`${projectName}:${episode}:${scriptFile}:${segmentId}`}
+          projectName={projectName}
+          episode={episode}
+          resourceId={segmentId}
+          scriptFile={scriptFile}
+          contentMode={contentMode}
+          sceneNames={fields.scenes}
+          propNames={fields.props}
+          applied={"composition_ref" in segment ? segment.composition_ref as CompositionRef | null : null}
+          readOnly={readOnly}
+          disabled={editBusy || refreshPending || !!generatingStoryboard || !!uploadingKind || restoringMedia}
+          dirty={dirty}
+          beforeOpen={preparePreview}
+          onSubmitting={setDirectorSubmitting}
+        />
+      )}
     </ShotGroup>
   );
 

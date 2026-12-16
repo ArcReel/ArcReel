@@ -108,7 +108,10 @@ it("rejects context loss during readback instead of encoding a black frame, rest
   const override = scene.overrideMaterial = new MeshBasicMaterial();
   const mesh = new Mesh();
   const material = mesh.material;
-  scene.add(mesh);
+  const handle = new Mesh();
+  handle.layers.set(1);
+  const handleMaterial = handle.material;
+  scene.add(mesh, handle);
   const original = new WebGLRenderTarget();
   let target = original;
   let lost = false;
@@ -121,7 +124,11 @@ it("rejects context loss during readback instead of encoding a black frame, rest
     shadowMap: { enabled: true }, xr: { enabled: false },
     getRenderTarget: () => target, setRenderTarget: (next: WebGLRenderTarget) => { target = next; },
     getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
-    render() {}, readRenderTargetPixels() { lost = true; },
+    render() {
+      // Gizmos update their material colour when Three updates the scene graph.
+      expect(handle.material).toBe(handleMaterial);
+    },
+    readRenderTargetPixels() { lost = true; },
   } as unknown as WebGLRenderer;
   const frame: DirectorPassOptions = {
     scene, renderer, camera: new PerspectiveCamera(), width: 8, height: 8,
