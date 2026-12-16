@@ -100,7 +100,9 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
             <h2 className={cn("min-w-0 font-semibold tracking-tight", resume ? "text-3xl" : "text-base")}>
               <span className="block truncate" title={title}>{title}</span>
             </h2>
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {/* 网格卡为同名项目的标识和元数据各留一行，避免其中一张换行时整排跳动。 */}
+            <div className={cn("flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground",
+              !resume && "min-h-[calc(2lh+0.625rem)] content-start")}>
               {displayName && displayName !== title && (
                 <span className="max-w-full truncate rounded bg-muted px-1.5 py-0.5" title={project.name}>{project.name}</span>
               )}

@@ -1,6 +1,6 @@
 import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
 import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, Film, LayoutGrid, Plus } from "lucide-react";
 import { cn } from "cn";
@@ -19,9 +19,8 @@ import { buildStudioPath } from "../studio-location";
 import { useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { isFiltered, matchesShot, useShotsView, type EpisodeScriptRead, type ShotFacts } from "./episode-shots";
 import { editShotOrder, isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
-import { ShotFilterControls, useStripSize } from "./ShotFilter";
-
-const STRIP_REM = { s: 3.75, m: 5, l: 7 };
+import { stripStyle, useStripSize } from "./strip-size";
+import { ShotFilterControls } from "./ShotFilter";
 
 export function useShotAgent() {
   const { location, openFocus } = useStudio();
@@ -131,7 +130,6 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   const project = useStudioProject();
   const [view, update] = useShotsView();
   const density = useStripSize();
-  const size = density.size;
   const { sortDisabled, move } = useShotOrder(read);
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
@@ -177,10 +175,6 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
     return () => box.removeEventListener("wheel", onWheel);
   }, [ready]);
   const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
-  const effective = size === "auto" ? (layout.stagePx >= 1100 ? "l" : layout.stagePx >= 700 ? "m" : "s") : size;
-  const ratio = project?.aspect_ratio === "9:16" ? 9 / 16 : 16 / 9;
-  // 排序只在未筛选、非选择态、读到修订时开放，鼠标与键盘一起禁用。
-
 
   const revealShot = useCallback(
     (button: HTMLButtonElement | null) => {
@@ -196,7 +190,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   const select = (id: string) => go({ ...location, selection: { kind: "shot", shot_id: id } });
 
 
-  const vars = { "--strip-h": `${STRIP_REM[effective]}rem`, "--strip-w": `${Math.max(STRIP_REM[effective] * ratio, 3.6)}rem` } as CSSProperties;
+  const vars = stripStyle(density.size, layout.stagePx, project?.aspect_ratio === "9:16");
   return (
     <section aria-label={t("shots_strip")} data-testid="shot-strip" className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
       <ShotFilterControls read={read} density={density} />

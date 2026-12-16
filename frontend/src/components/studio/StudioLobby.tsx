@@ -160,7 +160,7 @@ export function StudioLobby() {
 
   return (
     <>
-      <main className="sg-content-enter min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>

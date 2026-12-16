@@ -199,7 +199,7 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
 function Scroll({ children }: { children: ReactNode }) {
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-      <div className="sg-content-enter mx-auto max-w-3xl">{children}</div>
+      <div className="mx-auto max-w-3xl">{children}</div>
     </div>
   );
 }
