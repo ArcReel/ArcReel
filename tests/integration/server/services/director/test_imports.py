@@ -13,8 +13,10 @@ from pydantic import ValidationError
 
 from lib.director.environment import DirectorEnvironment
 from lib.director.imports import MAX_BYTES, MAX_NODES, preflight
-from lib.infra.api_errors import ApiError
+from lib.infra.api_errors import ApiError, ConflictError
 from lib.material.project_media import get_unversioned_media_locator
+from lib.project.file_view import move_file_to_trash
+from lib.project.reference_index import FileRole, ReferenceIndex
 from server.services.director import imports
 from server.services.director.scenes import Shot, read_state
 from server.services.project.project_archive import ProjectArchiveService
@@ -171,6 +173,25 @@ async def test_project_scope_and_scene_selection(tmp_path: Path, monkeypatch: py
         with pytest.raises(ApiError) as error:
             await imports.publish(SHOT, catalog.binding_token, data=glb())
         assert error.value.status_code == 403
+
+
+async def test_shared_imports_survive_unreferenced_file_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    async with director_client(tmp_path, monkeypatch) as (pm, _):
+        root = pm.get_project_path("demo")
+        token = (await asyncio.to_thread(imports.catalog, SHOT)).binding_token
+        for data in (glb(), image(), image(fmt="JPEG")):
+            name = await imports.publish(SHOT, token, data=data)
+            relative = f"director/imports/{name}"
+            index = await asyncio.to_thread(ReferenceIndex.build, root)
+            assert index.role_of(relative) == FileRole.REFERENCED
+            with pytest.raises(ConflictError, match="file_view_delete_not_allowed"):
+                await asyncio.to_thread(move_file_to_trash, root, relative)
+            assert await imports.read(SHOT, name) == data
+
+        stray = "director/imports/unused.png"
+        (root / stray).write_bytes(image())
+        await asyncio.to_thread(move_file_to_trash, root, stray)
+        assert not (root / stray).exists()
 
 
 async def test_draft_and_camera_recheck_local_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

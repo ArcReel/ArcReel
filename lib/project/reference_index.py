@@ -197,6 +197,12 @@ class ReferenceIndex:
             return _AGENT_CONFIG
         if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) and len(parts) == 3:
             return FileReference(FileRole.MEMORY, FileOwner("memory", id=parts[2]))
+        # 导演台导入目录本身就是项目共享素材库，未选入当前草稿的素材也能被其他镜头复用。
+        if len(parts) == 3 and parts[:2] == ("director", "imports"):
+            from lib.director.imports import is_import
+
+            if is_import(parts[2]):
+                return FileReference(FileRole.REFERENCED, _PROJECT)
         # 历史构图按内容寻址，可由多镜及回收站共用；移除当前绑定不等于可以删除内容。
         if _DIRECTOR_SNAPSHOT_RE.fullmatch(rel):
             return FileReference(FileRole.HISTORY)
