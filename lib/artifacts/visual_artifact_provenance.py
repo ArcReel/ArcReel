@@ -37,6 +37,8 @@ class VisualReference:
     logical_id: str | None = None
     kind: str | None = None
     content_digest: str | None = field(default=None, compare=False, repr=False)
+    # Proxy colour → one-based character image number in the final request.
+    composition_mapping: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self) -> None:
         _require_non_empty("visual reference role", self.role)
@@ -65,6 +67,8 @@ class VisualReference:
             }
         if self.kind is not None:
             evidence["kind"] = self.kind
+        if self.composition_mapping:
+            evidence["mapping"] = [{"proxy": proxy, "image": number} for proxy, number in self.composition_mapping]
         return evidence
 
 

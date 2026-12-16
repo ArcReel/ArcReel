@@ -11,7 +11,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from lib.artifacts.visual_artifact_provenance import VisualReference
@@ -157,16 +157,7 @@ def _freeze_references(
         frozen_provider.append(_replace_reference_path(reference, handle))
         source_paths[str(handle)] = descriptor.source_path
         descriptors[handle] = descriptor
-        frozen_visuals.append(
-            VisualReference(
-                path=handle,
-                role=visual.role,
-                logical_type=visual.logical_type,
-                logical_id=visual.logical_id,
-                kind=visual.kind,
-                content_digest=descriptor.content_digest,
-            )
-        )
+        frozen_visuals.append(replace(visual, path=handle, content_digest=descriptor.content_digest))
     return FrozenImageReferences(
         frozen_provider,
         tuple(frozen_visuals),

@@ -15,11 +15,16 @@ from lib.artifacts.generation_input import (
 from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ImageBucketCapabilityError
+from lib.director.reference import COMPOSITION_INVALID
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
 from lib.project.resource_paths import resource_relative_path
-from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
+from lib.prompts.reference_image_numbering import (
+    COMPOSITION_ROLE,
+    PREVIOUS_STORYBOARD_ROLE,
+    require_reference_image_limit,
+)
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.tasks.generation_context import ImageLaneRequest, ImageLaneResult, resolve_generation_context
 
@@ -195,6 +200,8 @@ def check_storyboard_image_limit(
         resource_id=resource_id,
         observation=observation if observation is not None else project_input_observation(project_path),
     )
+    if any(gap.code == COMPOSITION_INVALID for gap in assembled.gaps):
+        raise ImageCapabilityError(COMPOSITION_INVALID)
     visuals = [ref.visual for ref in assembled.references]
     if planned_ids and not any(ref.role == PREVIOUS_STORYBOARD_ROLE for ref in visuals):
         items, id_field, *_ = get_storyboard_items(script)
@@ -203,13 +210,14 @@ def check_storyboard_image_limit(
         if previous_id is not None and previous_id in planned_ids:
             expected_rel = resource_relative_path("storyboards", previous_id)
             if expected_rel not in {ref.artifact_path for ref in assembled.references}:
-                visuals.append(
+                visuals.insert(
+                    len(visuals) - 1 if visuals and visuals[-1].role == COMPOSITION_ROLE else len(visuals),
                     VisualReference(
                         project_path / expected_rel,
                         role=PREVIOUS_STORYBOARD_ROLE,
                         logical_type="storyboard",
                         logical_id=previous_id,
-                    )
+                    ),
                 )
     if maximum is not None:
         require_reference_image_limit(visuals, maximum, model=model)

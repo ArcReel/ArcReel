@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -98,3 +99,44 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
         if failure is not None:
             assert failure.code == "image_reference_images_exceeded"
             assert failure.params["count"] == sent
+
+
+def test_planned_previous_storyboard_precedes_director_reference(tmp_path):
+    image = image_bytes(1)
+    digest = hashlib.sha256(image).hexdigest()
+    rel = f"director/snapshots/{digest}.png"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_bytes(image)
+    current = {
+        "segment_id": "E1S02",
+        "image_prompt": "空镜",
+        "composition_ref": {
+            "aspect_ratio": "16:9",
+            "schema_version": 1,
+            "scene_digest": "a" * 64,
+            "camera_id": "a",
+            "image_digest": digest,
+            "mapping": [],
+        },
+    }
+    script = {"content_mode": "narration", "segments": [{"segment_id": "E1S01"}, current]}
+
+    def reserve():
+        return check_storyboard_image_limit(
+            {"aspect_ratio": "16:9"},
+            script,
+            tmp_path,
+            episode=1,
+            resource_id="E1S02",
+            limit=(1, "probe"),
+            planned_ids={"E1S01"},
+        )
+
+    with pytest.raises(ImageCapabilityError) as error:
+        reserve()
+    assert error.value.params["names"] == "构图参考图"
+    current["segment_break"] = True
+    assert reserve() == 1
+    (tmp_path / rel).unlink()
+    with pytest.raises(ImageCapabilityError, match="director_composition_invalid"):
+        reserve()

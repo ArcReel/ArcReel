@@ -22,6 +22,21 @@ from lib.script.reference_video.text_parser import render_mentions
 REFERENCE_IMAGES_KEY = "Reference_Images"
 
 PREVIOUS_STORYBOARD_ROLE = "previous_storyboard"
+COMPOSITION_ROLE = "composition"
+_PROXY_LABELS = {
+    "blue": "蓝色",
+    "orange": "橙色",
+    "green": "绿色",
+    "red": "红色",
+    "yellow": "黄色",
+    "purple": "紫色",
+    "pink": "粉色",
+    "cyan": "青色",
+    "crimson": "深红色",
+    "teal": "蓝绿色",
+    "gold": "金色",
+    "magenta": "品红色",
+}
 
 PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION = "只参考构图与色调"
 
@@ -64,8 +79,19 @@ def _describe(slot: ReferenceImageSlot) -> str:
 def reference_images_declaration(references: Sequence[ReferenceImageSlot]) -> str:
     """``Reference_Images`` 行的值：按类型分组的编号声明；无参考图时为空串。"""
     groups: dict[str, list[str]] = {}
+    composed = any(slot.role == COMPOSITION_ROLE for slot in references)
     for position, slot in enumerate(references):
-        groups.setdefault(_describe(slot), []).append(reference_image_label(position))
+        if slot.role == COMPOSITION_ROLE:
+            mapping: tuple[tuple[str, int], ...] = getattr(slot, "composition_mapping", ())
+            parts = ["构图参考图，控制站位、姿势、视角和遮挡"]
+            parts.extend(f"{_PROXY_LABELS.get(proxy, proxy)}人偶对应图{number}" for proxy, number in mapping)
+            parts.append("忽略代理颜色及白模材质")
+            description = "，".join(parts)
+        elif composed and slot.role == PREVIOUS_STORYBOARD_ROLE:
+            description = "上一分镜图，只参考色调与连续性"
+        else:
+            description = _describe(slot)
+        groups.setdefault(description, []).append(reference_image_label(position))
     if not groups:
         return ""
     return "；".join(f"{'、'.join(labels)}为{description}" for description, labels in groups.items()) + "。"
@@ -81,6 +107,8 @@ def require_reference_image_limit(
     previous = {}
     for position, reference in enumerate(references[max_reference_images:], start=max_reference_images + 1):
         name = reference.logical_id or f"#{position}"
+        if reference.role == COMPOSITION_ROLE:
+            name = "构图参考图"
         if reference.role == PREVIOUS_STORYBOARD_ROLE:
             previous["previous_storyboard"] = name
         names.append(name)
@@ -98,7 +126,7 @@ def mention_replacements(references: Sequence[ReferenceImageSlot]) -> dict[str, 
     """引用名（比对坐标系）→ 该资产首张参考图的「图N」。上一分镜图与补充参考图没有可指认的名字。"""
     replacements: dict[str, str] = {}
     for position, slot in enumerate(references):
-        if slot.role == PREVIOUS_STORYBOARD_ROLE or slot.logical_id is None:
+        if slot.role in (PREVIOUS_STORYBOARD_ROLE, COMPOSITION_ROLE) or slot.logical_id is None:
             continue
         replacements.setdefault(asset_name_comparison_key(slot.logical_id), reference_image_label(position))
     return replacements
@@ -111,6 +139,7 @@ def render_reference_mentions(text: str, references: Sequence[ReferenceImageSlot
 
 
 __all__ = [
+    "COMPOSITION_ROLE",
     "PREVIOUS_STORYBOARD_REFERENCE_DESCRIPTION",
     "PREVIOUS_STORYBOARD_ROLE",
     "REFERENCE_IMAGES_KEY",

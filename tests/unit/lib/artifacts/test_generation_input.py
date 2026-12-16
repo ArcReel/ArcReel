@@ -3,6 +3,7 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
+import hashlib
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -304,6 +305,104 @@ class TestGaps:
 
         with pytest.raises(ValueError, match="products_in_shot"):
             fixture.assemble()
+
+
+def _composed(tmp_path: Path) -> _Fixture:
+    fixture = _Fixture(tmp_path)
+    fixture.project["content_mode"] = "drama"
+    tmp = tmp_path / "candidate.png"
+    Image.new("RGB", (90, 160), "navy").save(tmp)
+    digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    relative = f"director/snapshots/{digest}.png"
+    (tmp_path / relative).parent.mkdir(parents=True)
+    tmp.rename(tmp_path / relative)
+    fixture.files.add(relative)
+    fixture.script = {
+        "episode": 1,
+        "content_mode": "drama",
+        "scenes": [
+            {"scene_id": "E1S01", "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"}},
+            {
+                "scene_id": TARGET,
+                "image_prompt": "@[张三]回望@[张三/劲装]",
+                "characters_in_scene": ["张三", "张三/劲装"],
+                "composition_ref": {
+                    "schema_version": 1,
+                    "aspect_ratio": "9:16",
+                    "image_digest": digest,
+                    "scene_digest": "a" * 64,
+                    "camera_id": "wide",
+                    "mapping": [
+                        {"object_id": "a", "proxy": "blue", "name": "张三"},
+                        {"object_id": "b", "proxy": "orange", "name": "张三/劲装"},
+                    ],
+                },
+            },
+        ],
+    }
+    return fixture
+
+
+@pytest.mark.parametrize("segment_break", [False, True])
+def test_director_preview_freeze_and_basis_use_final_order(tmp_path, segment_break):
+    fixture = _composed(tmp_path)
+    item = fixture.script["scenes"][1]
+    item["segment_break"] = segment_break
+    assembled = _admitted(fixture)
+    assert _identities(assembled)[-1] == ("composition", None, None, None)
+    preview = assembled.render(max_reference_images=4, model="m")
+    assert ("图3为构图参考图" if segment_break else "图4为构图参考图") in preview.prompt
+    assert ("只参考色调与连续性" in preview.prompt) == (not segment_break)
+    assert "蓝色人偶对应图1" in preview.prompt
+    assert "橙色人偶对应图2" in preview.prompt
+    with assembled.freeze(max_reference_images=4, model="m", bind_claims=_identity_binder) as frozen:
+        assert frozen.prompt == preview.prompt
+        assert frozen.basis.digest == assembled.expected_basis().digest
+    ref = item["composition_ref"]
+    ref["scene_digest"] = "b" * 64
+    ref["mapping"].reverse()
+    assert _admitted(fixture).expected_basis().digest == frozen.basis.digest
+    a, b = ref["mapping"]
+    a["name"], b["name"] = b["name"], a["name"]
+    assert _admitted(fixture).expected_basis().digest != frozen.basis.digest
+
+
+def test_director_image_only_and_digest_change_before_freeze(tmp_path):
+    from lib.backends.image_errors import ImageCapabilityError
+
+    fixture = _composed(tmp_path)
+    item = fixture.script["scenes"][1]
+    item.update(segment_break=True, characters_in_scene=[], image_prompt="空镜")
+    item["composition_ref"]["mapping"] = []
+    assembled = _admitted(fixture)
+    assert len(assembled.references) == 1
+    with pytest.raises(ImageCapabilityError) as err:
+        assembled.render(max_reference_images=0, model="m")
+    assert err.value.params["names"] == "构图参考图"
+    fixture.write_image(assembled.references[-1].artifact_path)
+    with pytest.raises(ImageCapabilityError):
+        assembled.freeze(max_reference_images=1, model="m", bind_claims=_identity_binder)
+    refusal = fixture.assemble().refusal
+    assert refusal is not None
+    assert refusal.codes == ("director_composition_invalid",)
+
+
+@pytest.mark.parametrize("change", ["aspect", "binding", "missing", "duplicate"])
+def test_director_invalid_composition_is_a_gap_not_an_optional_reference(tmp_path, change):
+    fixture = _composed(tmp_path)
+    ref = fixture.script["scenes"][1]["composition_ref"]
+    if change == "aspect":
+        ref["aspect_ratio"] = "16:9"
+    elif change == "binding":
+        ref["mapping"][0]["name"] = "不存在"
+    elif change == "missing":
+        ref["image_digest"] = "e" * 64
+    else:
+        ref["mapping"][1]["proxy"] = "blue"
+    assembled = fixture.assemble()
+    assert assembled.refusal is not None
+    assert assembled.refusal.codes == ("director_composition_invalid",)
+    assembled.expected_basis()
 
 
 class TestFreeze:

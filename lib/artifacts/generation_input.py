@@ -39,7 +39,10 @@ from lib.artifacts.visual_artifact_provenance import (
     build_asset_sheet_visual_basis,
     build_storyboard_image_visual_basis,
     project_basis_records_asset_names,
+    visual_file_digest,
 )
+from lib.backends.image_errors import ImageCapabilityError
+from lib.director.reference import COMPOSITION_INVALID, composition_input
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPE,
     DERIVATIVE_SOURCE_KIND,
@@ -55,7 +58,11 @@ from lib.prompts.prompt_builders import (
     build_scene_prompt,
     render_storyboard_image_prompt,
 )
-from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
+from lib.prompts.reference_image_numbering import (
+    COMPOSITION_ROLE,
+    PREVIOUS_STORYBOARD_ROLE,
+    require_reference_image_limit,
+)
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
@@ -327,7 +334,7 @@ def storyboard_image_input(
     """按项目现状为一张分镜图备齐生成输入。
 
     装配序：商品（每件先资产图、再原图；没有资产图的商品只用原图）→ 角色、场景、道具资产图
-    （按字段序）→ 上一分镜图（序号大于 0 且不是 ``segment_break`` 时），整条按路径去重、保留
+    （按字段序）→ 上一分镜图（序号大于 0 且不是 ``segment_break`` 时）→ 已应用构图，整条按路径去重、保留
     首次出现。
 
     缺口：引用未登记；角色、场景、道具没有资产图或资产图不可用；商品声明了资产图但不可用；
@@ -366,6 +373,15 @@ def storyboard_image_input(
 
     if index > 0 and not item.get("segment_break"):
         assembly.add_previous_storyboard(items[index - 1], id_field=id_field, episode=episode)
+    if "composition_ref" in item:
+        if (
+            id_field == "shot_id"
+            or project.get("grid_storyboard")
+            or project.get("generation_mode") == "reference_video"
+        ):
+            assembly.gap(InputGap(COMPOSITION_INVALID, name=resource_id))
+        else:
+            assembly.add_composition(item["composition_ref"], canvas_ratio, resource_id)
 
     return StoryboardImageInput(
         semantics=StoryboardImageSemantics(
@@ -674,6 +690,29 @@ class _Assembly:
             )
         )
 
+    def add_composition(self, ref: object, aspect_ratio: str, resource_id: str) -> None:
+        source = composition_input(ref, aspect_ratio, [r.visual for r in self.references])
+        gap = InputGap(COMPOSITION_INVALID, name=resource_id)
+        if source is None or source.relative_path in self._seen_paths:
+            self.gap(gap)
+            return
+        observed = self._observation.observe(source.relative_path)
+        if observed is None or observed.artifact_path != source.relative_path:
+            self.gap(gap)
+            return
+        try:
+            digest = observed.content_digest or visual_file_digest(observed.path)
+        except OSError:
+            self.gap(gap)
+            return
+        if digest != source.image_digest:
+            self.gap(gap)
+            return
+        visual = VisualReference(
+            path=observed.path, role=COMPOSITION_ROLE, composition_mapping=source.mapping, content_digest=digest
+        )
+        self._append(AssembledReference(visual=visual, artifact_path=observed.artifact_path))
+
     def add_previous_storyboard(self, previous_item: object, *, id_field: str, episode: int) -> None:
         """上一分镜图是系统推导的可选输入：不可用只是略去，不产生缺口。"""
 
@@ -837,6 +876,11 @@ def _freeze(
         for reference, frozen_visual in zip(references, frozen.visual_references, strict=True):
             if frozen_visual.content_digest is None:
                 raise ValueError("frozen visual reference has no content digest")
+            if (
+                frozen_visual.role == COMPOSITION_ROLE
+                and frozen_visual.content_digest != reference.visual.content_digest
+            ):
+                raise ImageCapabilityError(COMPOSITION_INVALID)
             content_digests[reference.artifact_path] = frozen_visual.content_digest
         claims = tuple(
             bind_claims([reference.claim for reference in references if reference.claim is not None], content_digests)
