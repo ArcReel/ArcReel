@@ -121,7 +121,7 @@ export function StudioSidebar() {
     <nav
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
-      className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "p-1.5" : "p-2")}
+      className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "px-[6px] py-1.5 *:w-[calc(4rem-12px)]" : "p-2")}
     >
       <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
         <Link

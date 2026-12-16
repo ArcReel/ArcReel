@@ -375,19 +375,51 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     animation-iteration-count: 1 !important;
 }
 
-/* 只有面板参与进退，快照始终保持原尺寸，侧栏和舞台直接显示新布局。 */
-html[data-studio-glass] [data-agent-morph] { view-transition-name: studio-agent; }
-html[data-studio-glass]::view-transition-old(root) { display: none; }
-html[data-studio-glass]::view-transition-group(root),
-html[data-studio-glass]::view-transition-new(root) { animation: none; }
-html[data-studio-glass]::view-transition-new(studio-agent) {
-    animation: sg-agent-enter 180ms var(--sg-ease-out) both;
+/* 形变期间只改变外层网格。间距计入列宽，面板离开网格后仍保留舞台的位置。 */
+@property --studio-cols {
+    syntax: "*";
+    inherits: false;
 }
-html[data-studio-glass]::view-transition-old(studio-agent) {
-    animation: sg-agent-enter 140ms ease-in reverse both;
+[data-agent-morphing="true"] {
+    column-gap: 0;
+
+    & > [data-testid="studio-sidebar"] { grid-column: 1; margin-right: var(--studio-gap); }
+    & > [data-testid="studio-workarea"] { grid-column: 3; }
+    & .sg-resize { opacity: 0; pointer-events: none; }
 }
-@keyframes sg-agent-enter {
-    from { opacity: 0; transform: translateX(-10px); }
+
+.sg-agent-morph-lens {
+    position: fixed;
+    inset: 0 auto auto 0;
+    z-index: 61;
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    box-shadow: var(--sg-shadow-pop), inset 0 0 0 1px var(--sg-brand-line);
+}
+.sg-agent-morph-lens::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: linear-gradient(148deg, var(--sg-glass-rim-hi), transparent 42% 64%, var(--sg-glass-rim-lo));
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+}
+/* 先退去雾面，再收起高光，让对话在落定前就能读清。 */
+.sg-agent-morph-frost {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--sg-glass-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(1.85);
+    backdrop-filter: blur(22px) saturate(1.85);
+}
+[data-sg-transparency="reduce"] .sg-agent-morph-frost {
+    background: var(--sg-glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 
 /* Base UI 在收起过渡结束后卸载工作记录和计划内容。 */

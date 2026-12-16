@@ -12,7 +12,8 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget } from "@/types";
 import { ColumnResize } from "./layout/ColumnResize";
 import { useStudioLayout } from "./layout/useStudioLayout";
-import { transitionAgentPanel } from "./agent/panel-morph";
+import { BrandOrb } from "@/components/ui/orb";
+import { cancelAgentMorph, transitionAgentPanel } from "./agent/panel-morph";
 import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
 import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
@@ -153,25 +154,19 @@ function StudioProject({
   const layout = useStudioLayout(location, projectData?.aspect_ratio, inspectorDrawerOpen);
 
   useStudioSessionRoute(location, go, agent);
+  // 浏览器后退、布局偏好变更或离开项目时，旧面板的终点已不再有效。
+  useLayoutEffect(() => cancelAgentMorph, [layout.sidebarPx, layout.agentPx, layout.agent]);
   const openSession = useCallback(
     (session: string) => {
       const next = { ...location, session, approvalId: null };
       if (location.session !== null) go(next);
-      else transitionAgentPanel(() => go(next));
+      else transitionAgentPanel("open", session, () => go(next));
     },
     [go, location],
   );
   const closeAgent = useCallback(() => {
-    transitionAgentPanel(
-      () => go({ ...location, session: null, approvalId: null }),
-      () => {
-        const target =
-          document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`) ??
-          document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]') ??
-          document.getElementById("studio-session-new");
-        target?.focus({ preventScroll: true });
-      },
-    );
+    if (location.session === null) return;
+    transitionAgentPanel("close", location.session, () => go({ ...location, session: null, approvalId: null }));
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
   const closeInspector = useCallback(() => {
@@ -222,6 +217,7 @@ function StudioProject({
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
         <StudioSidebar />
+        <div hidden data-agent-echo><BrandOrb size="sm" /></div>
         {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
         {layout.agentPx > 0 && <ColumnResize column="agent" />}
         <StudioWorkArea />

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
+import { reducedAgentMotion } from "./agent/panel-morph";
 import { AgentHeader } from "./agent/AgentHeader";
 import { AgentSubagentView, SubagentNavContext } from "./agent/AgentSubagentView";
 import { AgentMessageList, type AgentMessageListHandle } from "./agent/AgentMessageList";
@@ -84,6 +85,18 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
   }, []);
   const panel = useRef<HTMLElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  const previousSession = useRef(location.session);
+  useLayoutEffect(() => {
+    if (previousSession.current === location.session) return;
+    previousSession.current = location.session;
+    if (reducedAgentMotion()) return;
+    const settle = messages.current?.animate?.(
+      [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+      { duration: 160, easing: getComputedStyle(document.documentElement).getPropertyValue("--sg-ease-out") },
+    );
+    return () => settle?.cancel();
+  }, [location.session]);
   const inChild = Boolean(openSubagent);
   useEffect(() => {
     const node = panel.current;
@@ -101,7 +114,6 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     <aside
       aria-label={t("studio_agent_panel")}
       data-testid="studio-agent"
-      data-agent-morph=""
       data-studio-drawer={drawer ? "agent" : undefined}
       data-overlay={drawer ? "true" : undefined}
       ref={panel}
@@ -111,21 +123,23 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         drawer && "absolute inset-y-(--studio-gap) left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w)",
       )}
     >
-      <AgentHeader child={openSubagent} onClose={closeAgent} />
-      {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
-      <SubagentNavContext.Provider value={enter}>
-        <div hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
-          <AgentMessageList
-            key={currentSessionId ?? NEW_SESSION}
-            ref={list}
-            onSubmitEdit={archived ? undefined : (id, text, images) => voidCall(agent.rewriteMessage(id, text, images))}
-            onRetryStartup={retry ? () => composer.current?.send() : undefined}
-          />
-        </div>
-      </SubagentNavContext.Provider>
-      <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
-        follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
-        readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <AgentHeader child={openSubagent} onClose={closeAgent} />
+        {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
+        <SubagentNavContext.Provider value={enter}>
+          <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
+            <AgentMessageList
+              key={currentSessionId ?? NEW_SESSION}
+              ref={list}
+              onSubmitEdit={archived ? undefined : (id, text, images) => voidCall(agent.rewriteMessage(id, text, images))}
+              onRetryStartup={retry ? () => composer.current?.send() : undefined}
+            />
+          </div>
+        </SubagentNavContext.Provider>
+        <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
+          follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
+          readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />
+      </div>
     </aside>
   );
 }

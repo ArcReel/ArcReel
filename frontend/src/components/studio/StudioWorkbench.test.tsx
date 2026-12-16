@@ -104,6 +104,48 @@ it("窄侧栏没有会话时仅保留一个新会话入口，关闭面板后焦�
   expect(create).toHaveFocus();
 });
 
+it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新会话", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  await openWorkbench("live/assets");
+  vi.useFakeTimers();
+  // jsdom 没有布局。为面板及其锚点提供可见尺寸，让真实的动画走完。
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.testid === "studio-agent" ? new DOMRect(72, 8, 380, 884) : new DOMRect(18, 400, 36, 36);
+  });
+  const toggle = () => fireEvent.keyDown(window, { key: "/" });
+  const lenses = () => document.querySelectorAll("[data-agent-morph-lens]");
+  toggle();
+  expect(lenses()).toHaveLength(1);
+  act(() => vi.advanceTimersByTime(110));
+  toggle();
+  expect(screen.getByTestId("studio-session-new")).toHaveFocus();
+  expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
+  expect(lenses()).toHaveLength(1);
+  act(() => vi.advanceTimersByTime(90));
+  toggle();
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.getByTestId("studio-agent")).toBeVisible();
+  expect(lenses()).toHaveLength(0);
+  expect(document.querySelector("aside[inert]")).toBeNull();
+  expect(screen.getByTestId("studio-shell")).not.toHaveAttribute("data-agent-morphing");
+  toggle();
+  fireEvent.resize(window);
+  expect(lenses()).toHaveLength(0);
+  expect(document.querySelector("aside[inert]")).toBeNull();
+});
+
+it("减弱动态时立即开合面板，不挂载形变层", async () => {
+  localStorage.setItem("arcreel_reduce_motion", "reduce");
+  await openWorkbench("live/assets");
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(18, 400, 36, 36));
+  fireEvent.click(screen.getByTestId("studio-session-new"));
+  expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
+  expect(document.querySelector("[data-agent-morph-lens]")).toBeNull();
+  fireEvent.keyDown(window, { key: "/" });
+  expect(screen.getByTestId("studio-session-new")).toHaveFocus();
+  expect(document.querySelector("aside[inert]")).toBeNull();
+});
+
 it("宽侧栏折叠会话后，窄侧栏仍能直接打开运行中的会话或新建会话", async () => {
   useStudioStore.setState({ sidebarPreference: "rail", sessionsCollapsed: true });
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
