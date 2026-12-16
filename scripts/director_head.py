@@ -24,11 +24,11 @@ def turn_gu_face(ids: Image.Image, depth: Image.Image) -> Image.Image:
     if ids.size != (1024, 576) or depth.size != ids.size:
         raise ValueError("Expected paired 1024×576 controls")
     green = ids.convert("RGB").getchannel("G")
-    box = green.getbbox()
-    if box == (461, 204, 568, 502):
+    # Calibrated silhouettes for the original and target-facing root rotations.
+    bounds = green.getbbox()
+    if bounds in ((461, 204, 568, 502), (470, 204, 567, 502)):
         return ImageOps.mirror(turn_gu_face(ImageOps.mirror(ids), ImageOps.mirror(depth)))
-    bounds = (456, 204, 563, 502)
-    if box != bounds:
+    if bounds is None or bounds not in ((456, 204, 563, 502), (457, 204, 554, 502)):
         raise ValueError("Unexpected middle actor bounds")
     source = depth.convert("L")
     turned = source.copy()

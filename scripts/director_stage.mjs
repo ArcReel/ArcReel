@@ -415,6 +415,16 @@ export async function render(canvas, spec) {
   };
   capture(calibrated, "depth-grounded");
   capture(calibrated, "depth-grounded-reverse", -1);
+  // The mannequin faces +Z at zero yaw. Aim the entire root at Lin, not just the nose.
+  const [x, z] = calibrated.actors.gu;
+  const [targetX, targetZ] = calibrated.actors.lin;
+  const yaw = T.MathUtils.radToDeg(Math.atan2(targetX - x, targetZ - z));
+  const turned = { ...calibrated, actors: { ...calibrated.actors, gu: [x, z, yaw] } };
+  for (const sign of [1, -1]) {
+    const name = sign === 1 ? "depth-body" : "depth-body-reverse";
+    capture(turned, name, sign);
+    grounding[name].yaw = T.MathUtils.radToDeg(actors.gu.rotation.y);
+  }
   capture(spec.cases[0], "portrait", 1, true);
   capture(spec.cases[0], "restored");
   shots.overview = sheet.toDataURL();

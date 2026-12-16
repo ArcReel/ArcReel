@@ -98,6 +98,17 @@ try {
         const name = key.slice(0, -4);
         const labels = await read(shots[key]);
         const depth = await read(shots[name + "-z"]);
+        if (name.startsWith("depth-body")) {
+          const original = name.replace("depth-body", "depth-grounded");
+          const baseline = await read(shots[original + "-ids"]);
+          const z = await read(shots[original + "-z"]);
+          for (let i = 0; i < labels.length; i += 4) {
+            if (labels[i] !== baseline[i] || labels[i + 2] !== baseline[i + 2])
+              throw new Error(`Turning Gu changed another mask in ${name}`);
+            if (!labels[i + 1] && !baseline[i + 1] && depth[i] !== z[i])
+              throw new Error(`Turning Gu changed unrelated depth in ${name}`);
+          }
+        }
         const counts = [0, 0, 0];
         const sums = [0, 0, 0];
         const bounds = channels.map(() => ({
@@ -212,6 +223,16 @@ try {
   const forward = result.grounding["depth-grounded"].crop;
   const reverse = result.grounding["depth-grounded-reverse"].crop;
   assert.deepEqual(reverse, { ...forward, x: 1024 - forward.x - forward.width });
+  for (const suffix of ["", "-reverse"]) {
+    const base = `depth-grounded${suffix}`;
+    const turned = `depth-body${suffix}`;
+    assert.ok(masks[turned], `missing body rotation: ${turned}`);
+    assert.deepEqual(result.grounding[turned].feet, result.grounding[base].feet);
+    assert.equal(result.grounding[turned].horizonY, result.grounding[base].horizonY);
+    assert.notEqual(masks[turned].gu.count, masks[base].gu.count);
+    assert.ok(Math.abs(masks[turned].gu.x - masks[base].gu.x) < 12);
+    assert.ok(Math.abs(result.grounding[turned].yaw - (suffix ? 42.65 : -42.65)) < 0.1);
+  }
   for (const name of ["overlap-lin", "overlap-gu"]) assert.ok(masks[name] && masks[`${name}-reverse`]);
   delete shots.restored;
   await mkdir(out, { recursive: true });

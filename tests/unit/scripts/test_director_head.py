@@ -16,9 +16,12 @@ def controls():
     return ids, depth
 
 
-def test_middle_actor_face_moves_toward_screen_left_without_touching_the_body():
+@pytest.mark.parametrize("shoulders", [(456, 562), (457, 553)])
+def test_middle_actor_face_moves_toward_screen_left_without_touching_the_body(shoulders):
     ids = Image.new("RGB", (1024, 576))
-    ImageDraw.Draw(ids).rectangle((456, 204, 562, 501), fill="lime")
+    draw = ImageDraw.Draw(ids)
+    draw.ellipse((489, 204, 534, 259), fill="lime")
+    draw.rectangle((shoulders[0], 257, shoulders[1], 501), fill="lime")
     depth = Image.new("L", ids.size)
     depth.paste(176, mask=ids.getchannel("G"))
     turned = turn_gu_face(ids, depth)
