@@ -816,3 +816,34 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     background: linear-gradient(white, white) center / 2px 45% no-repeat;
     filter: drop-shadow(0 0 1px #000);
 }
+
+/* 保留原生范围控件的拖动和键盘操作，轨道之外也可按下。 */
+.edit-volume {
+    background: linear-gradient(var(--primary) 0 0) left center no-repeat,
+                linear-gradient(var(--border) 0 0) left center no-repeat;
+    --thumb-scale: 1;
+}
+.edit-volume:enabled:hover { --thumb-scale: 1.08; }
+.edit-volume:enabled:active { --thumb-scale: .94; }
+.edit-volume::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--primary);
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 4px rgb(0 0 0 / .24);
+    scale: var(--thumb-scale);
+    transition: scale 120ms var(--sg-ease-out);
+}
+.edit-volume::-moz-range-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--primary);
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 4px rgb(0 0 0 / .24);
+    scale: var(--thumb-scale);
+    transition: scale 120ms var(--sg-ease-out);
+}

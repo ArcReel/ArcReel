@@ -30,7 +30,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-overlay bg-scrim transition-opacity duration-160 ease-out data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:duration-135 data-[ending-style]:ease-[cubic-bezier(.4,0,1,1)]",
+        "fixed inset-0 isolate z-overlay bg-scrim transition-opacity duration-150 ease-out starting:opacity-0 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[ending-style]:duration-135 data-[ending-style]:ease-[cubic-bezier(.4,0,1,1)]",
         className
       )}
       {...props}

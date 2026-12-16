@@ -220,11 +220,11 @@ test("字幕选择随导出缺口定位到另一个片段而失效", async ({ pa
   await delivery.getByRole("button", { name: /定位片段 · E1S01 · 0:01/ }).click();
   await expect(page).toHaveURL(/clip=c2/);
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:01");
+  await expect(inspector.getByRole("heading", { name: /E1S01 0:01 ·/ })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/clip=c1/);
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:00");
   await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+  await expect(inspector.getByRole("heading", { name: /E1S01 0:00 ·/ })).toBeVisible();
   await page.getByRole("button", { name: "缺 2 段视频" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /E1S01 · 0:01/ }).click();
   await expect(page.getByTestId("edit-playback-clock")).toHaveText("00:01.0");
@@ -241,10 +241,11 @@ test("换片时补片提示跟随选中项，收起期间保留内容但不能�
     base_revision: created.revision, summary: "复用第一镜",
     operations: [{ op: "insert", unit_id: "E1S01", after: "c1" }, { op: "insert", unit_id: "E1S01", after: "c2" }],
   });
-  // 只改变第三段的素材状态，无需在测试中生成视频。
+  // 用两种缺口区分复用同一镜头的片段，第三段可播放。
   await page.route(`**${timeline}`, async (route) => {
     const response = await route.fetch();
     const json = await response.json() as { clips: { status: string }[] };
+    json.clips[1].status = "video_unreadable";
     json.clips[2].status = "ready";
     await route.fulfill({ response, json });
   });
@@ -252,9 +253,9 @@ test("换片时补片提示跟随选中项，收起期间保留内容但不能�
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
   const tracks = page.getByTestId("edit-tracks");
   const footer = page.getByTestId("studio-inspector").locator("footer");
-  await expect(footer).toContainText("E1S01 · 0:00");
+  await expect(footer).toContainText("当前片段缺分镜图");
   await tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ }).click();
-  await expect(footer).toContainText("E1S01 · 0:01");
+  await expect(footer).toContainText("视频无法读取");
   const ready = tracks.getByRole("button", { name: /^片段 E1S01 · 0:02/ });
   // 在选中变化的同一帧检查，避免依赖机器速度或动画时长。
   const switchToReady = () => ready.evaluate(async (button) => {
@@ -264,7 +265,7 @@ test("换片时补片提示跟随选中项，收起期间保留内容但不能�
     return { text: panel?.textContent, inert: !!panel?.closest("[inert]") };
   });
   const exiting = await switchToReady();
-  expect(exiting.text).toContain("E1S01 · 0:01");
+  expect(exiting.text).toContain("视频无法读取");
   expect(exiting.inert).toBe(true);
   await expect(footer).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -292,7 +293,7 @@ test("预览安排重试成功后才允许导出，并恢复旧审片链接的�
   await retry.click();
   await expect(exportButton).toBeEnabled();
   const clock = page.getByTestId("edit-playback-clock");
-  await expect(page.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:01");
+  await expect(page.getByTestId("studio-inspector").getByRole("heading", { name: /E1S01 0:01 ·/ })).toBeVisible();
   await expect(clock).toHaveText("00:01.0");
   await page.goto(link + "&t=0");
   await expect(clock).toHaveText("00:01.0");
@@ -454,3 +455,22 @@ for (const kind of ["video", "bgm"] as const) {
     else expect(latest.bgm[0].source_in).toBe(3);
   });
 }
+
+test("原声音量在回车后保存，取消静音恢复之前的音量", async ({ page, request }) => {
+  const name = "live-edit-volume";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  const inspector = page.getByTestId("studio-inspector");
+  const volume = inspector.getByRole("slider", { name: "音量" });
+  await volume.press("End");
+  await volume.press("ArrowLeft");
+  await expect(volume).toHaveValue("99");
+  await volume.press("Enter");
+  await inspector.getByRole("button", { name: "静音", exact: true }).click();
+  await expect(volume).toHaveValue("0");
+  await inspector.getByRole("button", { name: "取消静音" }).click();
+  await expect(volume).toHaveValue("99");
+  const latest = await (await request.get(timeline)).json() as { revision: number; clips: { source_volume: number }[] };
+  expect(latest.revision).toBe(created.revision + 3);
+  expect(latest.clips[0].source_volume).toBe(0.99);
+});

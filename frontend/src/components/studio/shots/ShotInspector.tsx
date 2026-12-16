@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
+import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -643,7 +644,8 @@ function MediaActionDock({
   );
 }
 
-export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel }: {
+export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer }: {
+  footer?: boolean;
   noImageModel?: boolean;
   secondary?: boolean;
   retry?: boolean;
@@ -697,11 +699,19 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
     }
   };
   const blocked = disabled || dirty || running || busy || !estimate?.targets.length;
+  const hints = <>
+    {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
+    {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
+    {skipped && !running && !skipped.request_duration_seconds ? (
+      <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
+    ) : null}
+  </>;
   return (
-    <div className="min-w-28 flex-1 space-y-1">
+    <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
+      {footer && hints}
       <Button
         variant={secondary ? "outline" : "default"}
-        className="h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal"
+        className={cn("h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
         disabled={blocked}
         onClick={() => void submit()}
       >
@@ -710,11 +720,7 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
           <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
         )}
       </Button>
-      {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
-      {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
-      {skipped && !running && !skipped.request_duration_seconds ? (
-        <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
-      ) : null}
+      {!footer && hints}
     </div>
   );
 }

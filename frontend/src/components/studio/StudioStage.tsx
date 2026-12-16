@@ -18,7 +18,7 @@ import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
 import { StudioProjectSettings } from "./settings/StudioProjectSettings";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
-import { EditInspector } from "./edit/EditInspector";
+import { EditInspector, EditInspectorTitle } from "./edit/EditInspector";
 import { EditSessionProvider } from "./edit/edit-session";
 import { EditStageBody } from "./edit/EditStage";
 
@@ -70,6 +70,7 @@ const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
     stage: () => <EditStageBody />,
+    title: () => <EpisodeOnly><EditInspectorTitle /></EpisodeOnly>,
     inspector: () => <EpisodeOnly><EditInspector /></EpisodeOnly>,
     bin: () => <EpisodeOnly><EditBin /></EpisodeOnly>,
   },

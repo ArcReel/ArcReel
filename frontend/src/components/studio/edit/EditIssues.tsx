@@ -41,7 +41,7 @@ export function IssueList({ issues, labels, onSelectClip }: IssueListProps) {
       {issues.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("edit_view_issues_none")}</p>
       ) : (
-        <ul className="space-y-1">
+        <ul className="space-y-2">
           {issues.map((issue) => {
             const clipId = issue.clip_ids.find((id) => labels.has(id));
             const params = {
@@ -61,7 +61,7 @@ export function IssueList({ issues, labels, onSelectClip }: IssueListProps) {
                   <button
                     type="button"
                     onClick={() => onSelectClip(clipId)}
-                    className="focus-ring flex w-full items-start gap-2 rounded-sm px-1.5 py-1 text-left text-xs text-subtle-foreground hover:bg-muted"
+                    className="focus-ring flex w-full items-start gap-2 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-left text-xs leading-relaxed text-subtle-foreground hover:bg-muted"
                   >
                     {dot}
                     {text}
