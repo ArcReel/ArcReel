@@ -392,5 +392,9 @@
   "sponsors.compshare.description": {
     "message": "Cost-effective H3 video generation: up to 30s, 4K, CNY 0.08/sec at 768P, with API access and enterprise concurrency.",
     "description": "CompShare description in the navbar sponsor card"
+  },
+  "sponsors.modelgo.description": {
+    "message": "One API key for multiple AI image & video models — up to $25 bonus for new users, with enterprise invoicing.",
+    "description": "ModelGo description in the navbar sponsor card"
   }
 }
