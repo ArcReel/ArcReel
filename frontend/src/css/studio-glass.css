@@ -588,8 +588,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 
 .sg-agent-capsule {
     --sg-press-scale: .985;
-    --agent-ring: var(--sg-glass-edge);
-    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .96);
+    --agent-ring: var(--border);
+    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .95);
     --agent-shadow: 0 1px 3px rgb(15 23 42 / .06);
     --agent-lift: 0 2px 6px rgb(15 23 42 / .12);
     background-image: linear-gradient(180deg, rgb(255 255 255 / .92), rgb(248 250 252 / .82));
@@ -597,12 +597,22 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     transition-property: background-color, box-shadow, border-color, transform, scale;
 }
 .dark .sg-agent-capsule {
-    --agent-ring: rgb(255 255 255 / .12);
-    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .16);
+    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .14);
     --agent-shadow: 0 2px 10px rgb(0 0 0 / .35);
     --agent-lift: 0 3px 12px rgb(0 0 0 / .42);
     background-image: linear-gradient(180deg, rgb(255 255 255 / .09), rgb(255 255 255 / .04));
 }
+[data-sg-motion="full"] .sg-agent-capsule .sg-orb[data-busy]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(circle at 30% 18%, rgb(255 255 255 / .45), transparent 35%);
+    animation: spin 3s linear infinite;
+}
+.sg-agent-capsule[data-status="running"] { --agent-ring: color-mix(in srgb, var(--primary) 38%, transparent); }
+.sg-agent-capsule[data-status="attention"] { --agent-ring: color-mix(in srgb, var(--warn) 48%, transparent); }
+.sg-agent-capsule[data-status="error"] { --agent-ring: color-mix(in srgb, var(--destructive) 38%, transparent); }
 @media (hover: hover) and (pointer: fine) {
     .sg-agent-capsule:hover {
         background-color: rgb(255 255 255 / .45);

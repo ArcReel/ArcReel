@@ -10,10 +10,12 @@ import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import i18n from "@/test/i18n";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectSummary } from "@/types";
 import { GlobalShell } from "./shared/GlobalShell";
+import { StudioLobbySkeleton } from "./shared/StudioSkeleton";
 import { StudioLobby } from "./StudioLobby";
 
 const emptyProject = (title: string): ProjectData => ({
@@ -56,6 +58,17 @@ async function fillBasics(title: string) {
   fireEvent.change(within(dialog).getByLabelText("项目标题"), { target: { value: title } });
   return dialog;
 }
+
+it("大厅首次加载时等译文就绪再显示标题", () => {
+  vi.spyOn(i18n, "loadNamespaces").mockReturnValue(new Promise(() => {}));
+  const loading = vi.spyOn(i18n, "hasLoadedNamespace").mockReturnValue(false);
+  const { rerender } = render(<StudioLobbySkeleton />);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+
+  loading.mockRestore();
+  rerender(<StudioLobbySkeleton />);
+  expect(screen.getByRole("heading", { name: "所有项目" })).toBeVisible();
+});
 
 it("区分项目列表加载、失败和空列表，重试后清除失败信息", async () => {
   vi.spyOn(API, "listProjects").mockRejectedValueOnce(new Error("网络中断")).mockResolvedValue({ projects: [] });

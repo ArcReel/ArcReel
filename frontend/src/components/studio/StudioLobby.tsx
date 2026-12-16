@@ -68,7 +68,7 @@ function useStudioProjects() {
  * 只按项目名搜索；新建项目的四种起点与从备份导入都在同一个新建弹窗里。
  */
 export function StudioLobby() {
-  const { t } = useTranslation("dashboard");
+  const { t, ready } = useTranslation("dashboard");
   const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -107,7 +107,7 @@ export function StudioLobby() {
   const sortOptions = (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) }));
   const hasProjects = !!projects?.length;
 
-  if (state === null) return <GlobalBodySkeleton />;
+  if (!ready || state === null) return <GlobalBodySkeleton />;
 
   let content;
   if ("error" in state) {
