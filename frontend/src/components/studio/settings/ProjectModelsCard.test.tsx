@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -63,6 +63,39 @@ const EMPTY_GLOBALS = {
 };
 
 describe("ProjectModelsCard", () => {
+  it("offers only supported custom durations and respects model-controlled audio", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const audio = vi.fn();
+    const durations = [3, 4, 5, 6, 7];
+    const provider = videoProvider("ark", "Ark", "seedance", durations, []);
+    const props = {
+      providers: [provider],
+      capabilities: { ...projectModelCapabilities(null, null, "", false), supportedDurations: durations },
+      i2vError: null,
+      options: { videoBackends: ["ark/seedance"], imageBackends: [], textBackends: [], providerNames: {} },
+      globalDefaults: { ...EMPTY_GLOBALS, video: "ark/seedance" },
+      onChange,
+      onVideoGenerateAudioChange: audio,
+    };
+    const { rerender } = render(<ProjectModelsCard {...props} value={EMPTY_VALUE} />);
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(audio).toHaveBeenCalledWith(false);
+    await user.click(screen.getByRole("button", { name: "自定义" }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ defaultDuration: 5 }));
+    provider.models!.seedance.audio_track = "always_on";
+    rerender(<ProjectModelsCard {...props} value={{ ...EMPTY_VALUE, defaultDuration: 5 }} videoGenerateAudio={false} />);
+    expect(screen.getByText("有声 · 由模型决定")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "关闭" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "改为开启" }));
+    expect(audio).toHaveBeenLastCalledWith(true);
+    fireEvent.change(screen.getByRole("slider", { name: "默认时长" }), { target: { value: "7" } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ defaultDuration: 7 }));
+    await user.click(screen.getByRole("button", { name: "自动" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ defaultDuration: null }));
+  });
+
   it("clears unsupported defaultDuration and keeps supported duration when switching executing video model", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

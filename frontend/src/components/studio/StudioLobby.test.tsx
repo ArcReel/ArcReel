@@ -54,8 +54,6 @@ async function fillBasics(title: string) {
   fireEvent.click(await screen.findByRole("button", { name: "新建项目" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("项目标题"), { target: { value: title } });
-  fireEvent.click(within(dialog).getByRole("radio", { name: /剧情演绎/ }));
-  fireEvent.click(within(dialog).getByRole("radio", { name: /分镜图生视频/ }));
   return dialog;
 }
 
@@ -121,12 +119,17 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   });
   const router = await openLobby();
 
-  expect(screen.getByRole("link", { name: /回到创作/ })).toHaveTextContent("夜巡（night-a）");
-  expect(screen.getAllByText("夜巡（night-a）")).toHaveLength(1);
+  const hero = screen.getByRole("link", { name: /继续创作/ });
+  expect(within(hero).getByRole("heading")).toHaveTextContent(/^夜巡$/);
+  expect(within(hero).getByText("night-a")).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("combobox", { name: "项目排序" }));
+  await user.click(await screen.findByRole("option", { name: "最早活动" }));
+  expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading")[0]).toHaveTextContent("白昼");
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   expect(screen.getByRole("searchbox")).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "night" } });
-  expect(screen.queryByText("回到创作")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /继续创作/ })).not.toBeInTheDocument();
   expect(screen.getByText("没有名称包含「night」的项目")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
@@ -151,14 +154,18 @@ it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明�
   await user.click(screen.getByRole("button", { name: "新建项目" }));
   await user.click(screen.getByRole("button", { name: "取消" }));
   await user.click(screen.getByRole("button", { name: "新建项目" }));
+  await user.type(screen.getByLabelText("项目标题"), "夜色");
   await user.click(screen.getByLabelText("原文"));
   await user.paste("第一章 夜色");
   await user.click(screen.getByRole("radio", { name: /^已有剧本/ }));
+  expect(screen.getByRole("radio", { name: /剧情演绎/ })).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: /旁白/ }));
   fireEvent.change(screen.getByLabelText("原文"), { target: { value: "外景 雨夜" } });
   await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
   await user.type(screen.getByLabelText("你的灵感"), "未来来信");
   await user.click(screen.getByRole("radio", { name: /空白项目/ }));
   await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  expect(screen.getByRole("radio", { name: /旁白/ })).toBeChecked();
   expect(screen.getByLabelText("你的灵感")).toHaveValue("未来来信");
   await user.click(screen.getByRole("radio", { name: /^小说/ }));
   expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
@@ -168,6 +175,7 @@ it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明�
   expect(leave.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
   await user.click(leave.getByRole("button", { name: "继续编辑" }));
   expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
+  expect(screen.getByLabelText("项目标题")).toHaveValue("夜色");
   await user.click(screen.getByRole("button", { name: "关闭" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -192,7 +200,7 @@ it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", asy
   expect(create).not.toHaveBeenCalled();
 });
 
-it("别的项目加载期间建好首集，返回大厅可看到新项目和集数，创建弹窗已关闭", async () => {
+it("别的项目加载期间建好首集，返回大厅可看到新项目和下一步，创建弹窗已关闭", async () => {
   const router = memoryLocation({ path: "/app/studio", record: true });
   const Workbench = lazy(() => new Promise<never>(() => {}));
   const episode = createDeferred<{ episode: number }>();
@@ -231,10 +239,10 @@ it("别的项目加载期间建好首集，返回大厅可看到新项目和集�
   expect(router.history.at(-1)).toBe("/app/studio/old");
   await act(async () => router.navigate("/app/studio"));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: /夜巡/ })).toHaveTextContent("已完成 0 / 1 集");
+  expect(await screen.findByRole("link", { name: /夜巡/ })).toHaveTextContent("编写脚本 · 1 集");
 });
 
-it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
+it.each(["替未来寄信的快递员", ""])("灵感「%s」建第 1 集并只预填新会话，不替创作者发送", async (idea) => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
   const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "idea", project: emptyProject("送信人") });
   const episode = vi.spyOn(API, "createEpisode").mockResolvedValue({ episode: 1 });
@@ -243,13 +251,13 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
 
   const dialog = await fillBasics("送信人");
   fireEvent.click(within(dialog).getByRole("radio", { name: /一句灵感/ }));
-  fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: "替未来寄信的快递员" } });
+  if (idea) fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: idea } });
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并开始构思" })));
 
-  expect(create).toHaveBeenCalledWith(expect.objectContaining({ from_idea: true }));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ from_idea: true, content_mode: "drama" }));
   expect(episode).toHaveBeenCalledWith("idea", { if_empty: true });
   expect(send).not.toHaveBeenCalled();
-  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain("替未来寄信的快递员");
+  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain(idea || "送信人");
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
   expect(router.history.at(-1)).toBe("/app/studio/idea/episodes/1/script?session=new");
 });
@@ -266,11 +274,11 @@ it("原文导入失败后重试沿用已建项目，成功后落到整本原文"
 
   const dialog = await fillBasics("长篇");
   fireEvent.change(within(dialog).getByLabelText("原文"), { target: { value: "第一章 夜色" } });
-  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: /创建并导入小说/ })));
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并导入小说" })));
   expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：请求过于频繁");
 
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "重试" })));
-  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content_mode: "narration", generation_mode: "storyboard" }));
   expect(upload).toHaveBeenCalledTimes(2);
   expect(upload.mock.calls[1]?.slice(0, 2)).toEqual(["book", "source"]);
   expect(upload.mock.calls[1]?.[4]).toMatchObject({ sourceKind: "novel" });

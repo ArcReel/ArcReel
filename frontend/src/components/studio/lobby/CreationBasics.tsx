@@ -1,9 +1,9 @@
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { GenerationRouteCards } from "../settings/GenerationRouteCards";
+import { GenerationRouteCards } from "./GenerationRouteCards";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import { CreationField } from "./CreationField";
 
@@ -12,9 +12,9 @@ export type ContentMode = "drama" | "narration" | "ad";
 export interface CreationBasicsValue {
   title: string;
   brief?: string;
-  contentMode: ContentMode | null;
+  contentMode: ContentMode;
   aspectRatio: "9:16" | "16:9";
-  generationRoute: GenerationRoute | null;
+  generationRoute: GenerationRoute;
 }
 
 const CONTENT_MODES: readonly { mode: ContentMode; labelKey: string; descKey: string }[] = [
@@ -41,11 +41,9 @@ export interface CreationBasicsProps {
   titleRef?: Ref<HTMLInputElement>;
   /** 广告简报输入；起点自带原文时由调用方关闭。 */
   showBrief?: boolean;
-  /** 生成方式卡片下方的说明。 */
-  routeNote?: ReactNode;
 }
 
-export function CreationBasics({ value, onChange, titleRef, showBrief = true, routeNote }: CreationBasicsProps) {
+export function CreationBasics({ value, onChange, titleRef, showBrief = true }: CreationBasicsProps) {
   const { t } = useTranslation("dashboard");
   const reactId = useId();
   const titleId = `${reactId}-title`;
@@ -53,7 +51,7 @@ export function CreationBasics({ value, onChange, titleRef, showBrief = true, ro
   const aspectId = `${reactId}-aspect`;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label htmlFor={titleId} className="text-sm font-medium text-foreground">
           {t("project_title")}
@@ -69,10 +67,10 @@ export function CreationBasics({ value, onChange, titleRef, showBrief = true, ro
         />
       </div>
 
-      <CreationField title={<span id={contentModeId}>{t("content_mode")}</span>} description={t("wizard_content_mode_hint")}>
-        <div role="radiogroup" aria-labelledby={contentModeId} aria-required="true" className="grid grid-cols-3 gap-2.5">
+      <CreationField title={<span id={contentModeId}>{t("content_mode")}</span>} locked>
+        <div role="radiogroup" aria-labelledby={contentModeId} aria-required="true" className="grid gap-2 @md:grid-cols-3">
           {CONTENT_MODES.map(({ mode, labelKey, descKey }) => (
-            <label key={mode} className={cn(choiceClass(value.contentMode === mode), "flex-col gap-1 px-3 py-2.5")}>
+            <label key={mode} className={cn(choiceClass(value.contentMode === mode), "flex-col gap-0.5 px-3 py-2 wrap-anywhere")}>
               <input
                 type="radio"
                 name={contentModeId}
@@ -107,7 +105,7 @@ export function CreationBasics({ value, onChange, titleRef, showBrief = true, ro
       <CreationField title={<span id={aspectId}>{t("aspect_ratio")}</span>}>
         <div role="radiogroup" aria-labelledby={aspectId} className="flex gap-2.5">
           {ASPECT_RATIOS.map(({ ratio, labelKey, glyph }) => (
-            <label key={ratio} className={cn(choiceClass(value.aspectRatio === ratio), "items-center gap-2 px-3 py-2")}>
+            <label key={ratio} className={cn(choiceClass(value.aspectRatio === ratio), "items-center gap-2 px-3 py-1.5")}>
               <input
                 type="radio"
                 name={aspectId}
@@ -125,15 +123,8 @@ export function CreationBasics({ value, onChange, titleRef, showBrief = true, ro
 
       <GenerationRouteCards
         value={value.generationRoute}
-        onChange={(next) =>
-          onChange({
-            ...value,
-            generationRoute: next,
-          })
-        }
-      >
-        {routeNote}
-      </GenerationRouteCards>
+        onChange={(generationRoute) => onChange({ ...value, generationRoute })}
+      />
     </div>
   );
 }

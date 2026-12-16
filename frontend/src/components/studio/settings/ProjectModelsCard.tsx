@@ -1,14 +1,12 @@
 import { useMemo, type ReactNode } from "react";
-import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { RotateCcw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { TabHeader } from "./SettingsBlock";
 import { InlineWarning } from "@/components/shared/InlineWarning";
-import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   durationOutOfRangeReason,
   type ModelCapabilities,
@@ -244,16 +242,6 @@ export function ProjectModelsCard({
 
   const audioControl = lookupVideoAudioControl(providers, executingVideo, usesReferenceImages ? "r2v" : "i2v", customProviders);
   const audioLocked = audioControl === "always_on" || audioControl === "always_off";
-  const audioDisplayValue = audioLocked
-    ? audioControl === "always_on"
-    : (videoGenerateAudio ?? null);
-  const audioLockedHint = audioLocked
-    ? t(
-        audioControl === "always_on"
-          ? "dashboard:audio_switch_locked_always_on"
-          : "dashboard:audio_switch_locked_always_off",
-      )
-    : null;
   const audioConflict =
     audioControl === "always_on" && (videoGenerateAudio ?? globalVideoGenerateAudio) === false;
 
@@ -367,11 +355,6 @@ export function ProjectModelsCard({
   const audioOverride = onVideoGenerateAudioChange ? (videoGenerateAudio ?? null) : null;
   const overrideCount = countModelOverrides(value, audioOverride);
 
-  const namedModel = (fullValue: string) => {
-    const idx = fullValue.indexOf("/");
-    if (idx === -1) return options.providerNames[fullValue] || fullValue;
-    return options.modelNames?.[fullValue] || fullValue.slice(idx + 1);
-  };
   const globalChannelModel: Record<ModelChannel, string | undefined> = {
     video: effectiveModel(usesReferenceImages ? globalDefaults.videoR2V : globalDefaults.videoI2V, globalDefaults.video),
     image: effectiveModel(globalDefaults.imageT2I, globalDefaults.image),
@@ -382,22 +365,8 @@ export function ProjectModelsCard({
     image: globalChannelModel.image ? undefined : globalDefaults.auto?.t2i,
     text: globalChannelModel.text ? undefined : globalDefaults.auto?.text,
   };
-  const channelModelLabel = (channel: ModelChannel) => {
-    const model = globalChannelModel[channel];
-    if (model) return namedModel(model);
-    const auto = channelAuto[channel];
-    if (auto === null) return t("dashboard:auto_select_unavailable");
-    return auto ? t("dashboard:auto_select_current", { model: namedModel(auto) }) : t("dashboard:auto_select");
-  };
-
   const channelSource = (channel: ModelChannel, title: string) => {
-    if (!channelOverridden(channel, value, audioOverride)) {
-      return (
-        <Badge variant="outline" className="min-w-0">
-          <TruncatedText text={t("dashboard:model_follow_global_source", { model: channelModelLabel(channel) })} />
-        </Badge>
-      );
-    }
+    if (!channelOverridden(channel, value, audioOverride)) return null;
     return (
       <div className="flex shrink-0 items-center gap-1.5">
         <Badge>{t("dashboard:model_project_source")}</Badge>
@@ -438,12 +407,8 @@ export function ProjectModelsCard({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="surface-island flex min-h-12 items-center justify-between gap-3 px-5 py-2 text-sm">
-        <p className="text-subtle-foreground">
-          {overrideCount === 0
-            ? t("dashboard:model_overrides_none")
-            : t("dashboard:model_overrides_notice", { count: overrideCount })}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 pr-2">
+        <TabHeader title={t("dashboard:project_settings_tab_models")} />
         {overrideCount > 0 && (
           <Button variant="ghost" size="sm" onClick={resetAllChannels}>
             <RotateCcw data-icon="inline-start" />
@@ -510,25 +475,12 @@ export function ProjectModelsCard({
         {showDuration && supportedDurations && supportedDurations.length > 0 && (
           <div className="flex flex-col gap-2">
             <FieldTitle>{t("duration_label")}</FieldTitle>
-            {isContinuousIntegerRange(supportedDurations) && supportedDurations.length >= 5 ? (
-              <DurationSlider
-                options={supportedDurations}
-                value={value.defaultDuration}
-                onChange={handleDurationClick}
-                ariaLabel={t("duration_label")}
-                autoLabel={t("duration_auto")}
-                disabled={durationStale}
-              />
-            ) : (
-              <DurationButtonGroup
-                options={supportedDurations}
-                value={value.defaultDuration}
-                onChange={handleDurationClick}
-                ariaLabel={t("duration_label")}
-                autoLabel={t("duration_auto")}
-                disabled={durationStale}
-              />
-            )}
+            <DurationControl
+              options={supportedDurations}
+              value={value.defaultDuration}
+              onChange={handleDurationClick}
+              disabled={durationStale}
+            />
             {durationNoticeKey && (
               <InlineWarning
                 message={t(durationNoticeKey, { value: value.defaultDuration })}
@@ -544,26 +496,23 @@ export function ProjectModelsCard({
         {onVideoGenerateAudioChange && (
           <div className="flex flex-col gap-2">
             <FieldTitle>{t("dashboard:generate_audio_label")}</FieldTitle>
-            <RadioGroup
-              aria-label={t("dashboard:audio_settings_sr_label")}
-              value={String(audioDisplayValue)}
-              onValueChange={(next) => onVideoGenerateAudioChange(next === "null" ? null : next === "true")}
-              disabled={audioLocked}
-            >
-              {(
-                [
-                  [null, t("dashboard:follow_global_default")],
-                  [true, t("dashboard:enabled_label")],
-                  [false, t("dashboard:disabled_label")],
-                ] as const
-              ).map(([val, label]) => (
-                <Label key={String(val)}>
-                  <RadioGroupItem value={String(val)} />
-                  {label}
-                </Label>
-              ))}
-            </RadioGroup>
-            {audioLockedHint && <p className="text-xs text-muted-foreground">{audioLockedHint}</p>}
+            {audioLocked ? (
+              <Badge variant="secondary">
+                {t(audioControl === "always_on" ? "dashboard:project_audio_on" : "dashboard:project_audio_off")}
+              </Badge>
+            ) : (
+              <SegmentedControl
+                label={t("dashboard:audio_settings_sr_label")}
+                className="max-w-full self-start overflow-x-auto"
+                value={audioOverride === null ? "global" : audioOverride ? "on" : "off"}
+                onChange={(next) => onVideoGenerateAudioChange(next === "global" ? null : next === "on")}
+                options={[
+                  { value: "global", label: t("dashboard:project_audio_global") },
+                  { value: "on", label: t("dashboard:enabled_label") },
+                  { value: "off", label: t("dashboard:disabled_label") },
+                ]}
+              />
+            )}
             {audioConflict && (
               <InlineWarning
                 message={t("dashboard:audio_switch_conflict_notice")}
@@ -699,137 +648,47 @@ function resolutionStale(stored: string | null, options: readonly string[]): boo
   return value !== undefined && !options.some((option) => option.trim().toLowerCase() === value);
 }
 
-
-function DurationOption({
-  checked,
-  label,
-  tabIndex,
-  disabled,
-  onClick,
-}: {
-  checked: boolean;
-  label: string;
-  tabIndex?: number;
+function DurationControl({ options, value, onChange, disabled }: {
+  options: readonly number[];
+  value: number | null;
+  onChange: (next: number | null) => void;
   disabled: boolean;
-  onClick: () => void;
 }) {
+  const { t } = useTranslation(["templates", "dashboard"]);
+  // 按模型支持的档位移动，避免在不连续的范围内提交无效秒数。
+  const durations = [...options].sort((a, b) => a - b);
+  const index = value === null ? -1 : durations.indexOf(value);
+  const continuous = isContinuousIntegerRange(durations);
+  const initial = durations.reduce((best, seconds) => Math.abs(seconds - 5) < Math.abs(best - 5) ? seconds : best);
   return (
-    <Button
-      variant={checked ? "secondary" : "outline"}
-      size="sm"
-      role="radio"
-      aria-checked={checked}
-      aria-label={label}
-      aria-disabled={disabled || undefined}
-      tabIndex={tabIndex}
-      onClick={onClick}
-    >
-      {label}
-    </Button>
-  );
-}
-
-function DurationButtonGroup({
-  options,
-  value,
-  onChange,
-  ariaLabel,
-  autoLabel,
-  disabled = false,
-}: {
-  options: readonly number[];
-  value: number | null;
-  onChange: (next: number | null) => void;
-  ariaLabel: string;
-  autoLabel: string;
-  disabled?: boolean;
-}) {
-  const { t } = useTranslation("dashboard");
-  const isAutoActive = value === null;
-  // 兜底为可聚焦入口，否则整个 radiogroup 无 tabIndex=0 元素，键盘 Tab 无法触达、用户无从重选。
-  const hasActiveOption = value !== null && options.includes(value);
-  const isAutoTabbable = isAutoActive || !hasActiveOption;
-  const select = (next: number | null) => {
-    if (!disabled) onChange(next);
-  };
-  return (
-    <div
-      className={cn("flex flex-wrap gap-2", disabled && "opacity-50")}
-      role="radiogroup"
-      aria-label={ariaLabel}
-      aria-disabled={disabled || undefined}
-    >
-      <DurationOption
-        checked={isAutoActive}
-        label={autoLabel}
-        tabIndex={isAutoTabbable ? 0 : -1}
-        disabled={disabled}
-        onClick={() => select(null)}
+    <div className="flex flex-wrap items-center gap-3">
+      <SegmentedControl
+        label={t("duration_label")}
+        value={value === null ? "auto" : "custom"}
+        onChange={(next) => onChange(next === "auto" ? null : index < 0 ? initial : value)}
+        options={[
+          { value: "auto", label: t("dashboard:auto_label"), disabled },
+          { value: "custom", label: t("category.custom"), disabled },
+        ]}
       />
-      {options.map((d) => {
-        const active = value === d;
-        return (
-          <DurationOption
-            key={d}
-            checked={active}
-            label={t("duration_seconds_value_text", { value: d })}
-            tabIndex={active ? 0 : -1}
-            disabled={disabled}
-            onClick={() => select(d)}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function DurationSlider({
-  options,
-  value,
-  onChange,
-  ariaLabel,
-  autoLabel,
-  disabled = false,
-}: {
-  options: readonly number[];
-  value: number | null;
-  onChange: (next: number | null) => void;
-  ariaLabel: string;
-  autoLabel: string;
-  disabled?: boolean;
-}) {
-  const { t } = useTranslation("dashboard");
-  const min = options[0];
-  const max = options[options.length - 1];
-  const isValueInRange = value !== null && options.includes(value);
-  const sliderValue = isValueInRange ? value : min;
-  const isAutoActive = value === null;
-  const valueText = value === null ? autoLabel : t("duration_seconds_value_text", { value });
-  return (
-    <div className={cn("flex flex-wrap items-center gap-3", disabled && "opacity-50")}>
-      <DurationOption
-        checked={isAutoActive}
-        label={autoLabel}
-        disabled={disabled}
-        onClick={() => {
-          if (!disabled) onChange(null);
-        }}
-      />
-      <input
-        type="range"
-        aria-label={ariaLabel}
-        aria-valuetext={valueText}
-        min={min}
-        max={max}
-        step={1}
-        value={sliderValue}
-        disabled={disabled}
-        onChange={(e) => onChange(parseInt(e.target.value, 10))}
-        className="min-w-30 flex-1 accent-primary"
-      />
-      <span className="min-w-10 text-right text-xs tabular-nums text-subtle-foreground">
-        {valueText}
-      </span>
+      {value !== null && (
+        <div className="flex min-w-32 max-w-[240px] flex-1 items-center gap-2">
+          {durations.length > 1 && (
+            <input
+              type="range"
+              aria-label={t("duration_label")}
+              aria-valuetext={t("dashboard:duration_seconds_value_text", { value })}
+              min={continuous ? durations[0] : 0}
+              max={continuous ? durations.at(-1) : durations.length - 1}
+              value={continuous ? value : Math.max(0, index)}
+              disabled={disabled}
+              onChange={(event) => onChange(continuous ? event.target.valueAsNumber : durations[event.target.valueAsNumber])}
+              className="min-w-0 flex-1 accent-primary"
+            />
+          )}
+          <span className="min-w-8 text-right text-sm font-medium tabular-nums">{value}s</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -15,8 +15,6 @@ import {
 
 import type { ProjectStyle } from "./model/project-settings-form";
 
-type StyleTab = "custom" | StyleCategory;
-
 interface TemplateCardProps {
   thumbnail: string;
   label: string;
@@ -90,14 +88,14 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
   );
 }
 
-export function StylePicker({ value, onChange }: { value: ProjectStyle; onChange: (style: ProjectStyle) => void }) {
+export function StylePicker({ mode, value, onChange }: { mode: "template" | "image"; value: ProjectStyle; onChange: (style: ProjectStyle) => void }) {
   const { t } = useTranslation(["common", "templates"]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(warmStyleThumbnails, []);
   const preview = value.kind === "image" ? value.preview : null;
   const templateId = value.kind === "template" ? value.templateId : null;
-  const [activeTab, setActiveTab] = useState<StyleTab>(() =>
-    preview ? "custom" : STYLE_TEMPLATES.find(item => item.id === templateId)?.category ?? "live");
+  const [activeTab, setActiveTab] = useState<StyleCategory>(() =>
+    STYLE_TEMPLATES.find(item => item.id === templateId)?.category ?? "live");
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -125,48 +123,47 @@ export function StylePicker({ value, onChange }: { value: ProjectStyle; onChange
     </div>
   );
 
-  return (
-    <Tabs value={activeTab} onValueChange={(tab: StyleTab) => setActiveTab(tab)}>
+  if (mode === "template") return (
+    <Tabs value={activeTab} onValueChange={(tab: StyleCategory) => setActiveTab(tab)}>
       <TabsList>
         <TabsTrigger value="live">{t("templates:category.live")}</TabsTrigger>
         <TabsTrigger value="anim">{t("templates:category.anim")}</TabsTrigger>
-        <TabsTrigger value="custom">{t("templates:category.custom")}</TabsTrigger>
       </TabsList>
 
       <TabsContent value="live" className="mt-2">{templateGrid("live")}</TabsContent>
       <TabsContent value="anim" className="mt-2">{templateGrid("anim")}</TabsContent>
-      <TabsContent value="custom" className="mt-2">
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">{t("templates:tab_custom_desc")}</p>
-          {preview ? (
-            <div className="relative overflow-hidden rounded-lg border border-border">
-              <img src={preview} alt={t("templates:upload_reference")} className="h-48 w-full object-cover" />
-              <div className="absolute top-2 right-2">
-                <Button variant="secondary" size="icon-sm" onClick={() => onChange({ kind: "none" })} aria-label={t("common:remove")}>
-                  <X />
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-input px-3 py-8 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <Upload className="size-4" aria-hidden />
-              {t("templates:upload_reference")}
-            </button>
-          )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".png,.jpg,.jpeg,.webp"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-          <p className="text-xs text-muted-foreground">{t("templates:supported_formats")}</p>
-        </div>
-      </TabsContent>
     </Tabs>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {preview ? (
+        <div className="relative overflow-hidden rounded-lg border border-border">
+          <img src={preview} alt={t("templates:upload_reference")} className="h-48 w-full object-cover" />
+          <div className="absolute top-2 right-2">
+            <Button variant="secondary" size="icon-sm" onClick={() => onChange({ kind: "none" })} aria-label={t("common:remove")}>
+              <X />
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-input px-3 py-8 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <Upload className="size-4" aria-hidden />
+          {t("templates:upload_reference")}
+        </button>
+      )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+      <p className="text-xs text-muted-foreground">{t("templates:supported_formats")}</p>
+    </div>
   );
 }

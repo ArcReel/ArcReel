@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
@@ -46,18 +48,29 @@ function CurrentStyle({ value: style }: { value: ProjectStyle }) {
 
 export function ProjectStyleCard({ value: style, onChange }: { value: ProjectStyle; onChange: (next: ProjectStyle) => void }) {
   const { t } = useTranslation("dashboard");
+  const [mode, setMode] = useState<"template" | "image">(style.kind === "image" ? "image" : "template");
 
   return (
     <div className="flex flex-col gap-3">
-      <TabHeader title={t("project_settings_tab_style")} description={t("project_style_desc")} />
+      <TabHeader title={t("project_settings_tab_style")} />
       <section className="surface-island flex items-center justify-between gap-4 p-5">
         <CurrentStyle value={style} />
         {style.kind !== "none" && (
           <Button variant="ghost" onClick={() => onChange({ kind: "none" })}>{t("style_clear")}</Button>
         )}
       </section>
-      <section className="surface-island p-5">
-        <StylePicker value={style} onChange={onChange} />
+      <section className="surface-island flex flex-col gap-4 p-5">
+        <SegmentedControl
+          className="max-w-full self-start overflow-x-auto"
+          label={t("project_settings_tab_style")}
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "template", label: t("style_templates") },
+            { value: "image", label: t("style_reference_image") },
+          ]}
+        />
+        <StylePicker mode={mode} value={style} onChange={onChange} />
       </section>
     </div>
   );

@@ -9,7 +9,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppStore } from "@/stores/app-store";
 import type { FileViewEntry, FileViewOwner } from "@/types";
@@ -121,11 +121,8 @@ export function FileView({ projectName, openOwner }: { projectName: string; open
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-6 py-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">{t("file_view_title")}</h2>
-          <p className="text-sm text-muted-foreground">{t("file_view_description")}</p>
-        </div>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+        <h2 className="text-base font-semibold">{t("file_view_title")}</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Tabs
             value={section}
@@ -235,10 +232,11 @@ function FilesSection({
   };
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="@container/files flex min-h-0 flex-1">
       <nav
         aria-label={t("file_view_tree_label")}
-        className="relative flex w-[clamp(240px,32cqw,360px)] shrink-0 flex-col overflow-y-auto border-r px-2 py-3 [scrollbar-gutter:stable]"
+        className={cn("relative flex min-w-0 flex-col overflow-y-auto border-r px-2 py-3 [scrollbar-gutter:stable]",
+          selected ? "w-[clamp(160px,32cqw,360px)] shrink-0" : "flex-1")}
       >
         {checked.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 px-2 pb-3">
@@ -267,15 +265,11 @@ function FilesSection({
       {selected ? (
         <FileDetail key={selected.path} projectName={projectName} entry={selected} deleting={deleting} onDelete={() => void moveToTrash([selected])} openOwner={openOwner} />
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center">
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <File aria-hidden />
-              </EmptyMedia>
-              <EmptyTitle>{t("file_view_select_hint")}</EmptyTitle>
-            </EmptyHeader>
-          </Empty>
+        <div className="hidden w-2/5 max-w-sm p-5 @xl/files:block">
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-10 text-center text-sm text-muted-foreground">
+            <File aria-hidden className="size-6" />
+            {t("file_view_select_hint")}
+          </div>
         </div>
       )}
     </div>
@@ -315,9 +309,11 @@ function DirectoryList(props: DirectoryListProps) {
   if (state.entries.length === 0) {
     return <p className="px-2 py-1 text-xs text-muted-foreground">{t("file_view_empty_dir")}</p>;
   }
-  return (
+  const isSystem = (entry: FileViewEntry) => path === "" && (entry.name.startsWith(".") || entry.role === "agent_config");
+  const system = state.entries.filter(isSystem);
+  const rows = (entries: FileViewEntry[]) => (
     <ul className="flex flex-col gap-px">
-      {state.entries.map((entry) => {
+      {entries.map((entry) => {
         const open = expanded.has(entry.path);
         const rowClass = "focus-ring flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors duration-fast";
         if (entry.type === "directory") {
@@ -379,6 +375,19 @@ function DirectoryList(props: DirectoryListProps) {
         );
       })}
     </ul>
+  );
+  if (!system.length) return rows(state.entries);
+  return (
+    <>
+      {rows(state.entries.filter(entry => !isSystem(entry)))}
+      <Collapsible className="mt-2 border-t pt-2">
+        <CollapsibleTrigger className="focus-ring flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted/60 aria-expanded:*:rotate-90">
+          <ChevronRight aria-hidden className="size-3.5 transition-transform" />
+          {t("file_view_system")}
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pl-4">{rows(system)}</CollapsibleContent>
+      </Collapsible>
+    </>
   );
 }
 

@@ -46,24 +46,35 @@ export type LobbyProjectCardProps = {
 function Pipeline({ progress }: { progress: LobbyPipeline }) {
   const { t } = useTranslation("dashboard");
   const { shots, assets, storyboards, videos, edit } = progress;
+  const ratio = (ready: number, total: number) => total ? `${ready}/${total}` : "—";
   const stages = [
-    ["script", shots, shots, String(shots)],
-    ["assets", assets.ready, assets.total, `${assets.ready}/${assets.total}`],
-    ["shots", videos.ready + storyboards.ready, videos.total + storyboards.total,
-      [storyboards.total ? `${storyboards.ready}/${storyboards.total}` : null, `${videos.ready}/${videos.total}`].filter(Boolean).join(" · ")],
-    ["edit", edit.video_clips, edit.clips, `${edit.video_clips}/${edit.clips}`],
+    ["script", 0, 0, String(shots)],
+    ["assets", assets.ready, assets.total, ratio(assets.ready, assets.total)],
+    ["shots", videos.ready, videos.total, ratio(videos.ready, videos.total)],
+    ["edit", edit.video_clips, edit.clips, ratio(edit.video_clips, edit.clips)],
   ] as const;
-  return <div className="grid grid-cols-[1fr_1fr_1.55fr_1fr] gap-1.5 text-xs tabular-nums">
-    {stages.map(([stage, ready, total, count]) => (
-      <div key={stage} className="min-w-0 space-y-1.5" title={t(`pipeline_${stage}`)}>
-        <div className="h-1 overflow-hidden rounded-full bg-foreground/10">
-          <div className="h-full rounded-full bg-primary" style={{ width: `${total ? 100 * ready / total : 0}%` }} />
-        </div>
-        <div className="truncate text-muted-foreground">{t(`studio_stage_${stage}`)}</div>
-        <span className="block truncate font-medium" aria-label={`${t(`pipeline_${stage}`)} ${count}`}>{count}</span>
-      </div>
-    ))}
-  </div>;
+  return (
+    <div className="grid grid-cols-4 gap-2 text-xs tabular-nums">
+      {stages.map(([stage, ready, total, count]) => {
+        const hint = stage === "shots" && storyboards.total
+          ? t("pipeline_storyboards", { ready: storyboards.ready, total: storyboards.total })
+          : t(`pipeline_${stage}`);
+        return (
+          <div key={stage} className="min-w-0 space-y-1.5" title={hint}>
+            <div className="h-1 overflow-hidden rounded-full bg-foreground/10">
+              {stage === "script" ? (
+                shots > 0 && <div className="size-1 rounded-full bg-primary" />
+              ) : (
+                <div className="h-full rounded-full bg-primary" style={{ width: `${total ? 100 * ready / total : 0}%` }} />
+              )}
+            </div>
+            <div className="truncate text-muted-foreground">{t(`studio_stage_${stage}`)}</div>
+            <span className="block truncate font-medium" aria-label={`${hint} ${count}`}>{count}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function LobbyProjectCard({ project, href, displayName, actions, operation, refreshEpoch = 0, exporting, resume }:
@@ -71,8 +82,8 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
   const { t, i18n } = useTranslation("dashboard");
   const status = project.status;
   const progress = status.pipeline;
-  const episodes = status.episodes_summary;
-  const title = displayName ?? getProjectDisplayName(project.title, t("untitled_project"));
+  const title = getProjectDisplayName(project.title, t("untitled_project"));
+  const updated = updatedText(project.last_activity_at, i18n.language, t);
   const mode = project.content_mode;
   const metadata = [
     mode && t(({ narration: "narration_visuals", drama: "drama_animation", ad: "ad_short_video" })[mode]),
@@ -85,23 +96,27 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
       <Link href={href} className={cn("flex flex-1 flex-col text-foreground no-underline outline-none", resume && "sm:flex-row")}>
         <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} wide={!!resume} name={project.name} />
         <div className={cn("flex min-w-0 flex-1 flex-col gap-3 p-4", resume && "justify-center gap-4 sm:px-8 sm:py-6")}>
-          {resume}
-          <div className="space-y-1">
+          <div className={cn("space-y-1", resume && "sm:pr-7")}>
             <h2 className={cn("min-w-0 font-semibold tracking-tight", resume ? "text-3xl" : "text-base")}>
               <span className="block truncate" title={title}>{title}</span>
             </h2>
-            <p className="truncate text-xs text-muted-foreground">{metadata}</p>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              {displayName && displayName !== title && (
+                <span className="max-w-full truncate rounded bg-muted px-1.5 py-0.5" title={project.name}>{project.name}</span>
+              )}
+              {metadata && <span className="truncate">{metadata}</span>}
+            </div>
           </div>
           {progress && <Pipeline progress={progress} />}
-          <div className="mt-auto space-y-1">
-            <p className="flex items-center gap-1.5 text-sm font-medium">
-              <ChevronRight className="size-4 shrink-0 text-primary" aria-hidden />
-              {progress ? t(`pipeline_next_${progress.next_step.kind}`, { n: progress.next_step.count }) : t("lobby_card_needs_repair")}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {[episodes?.total ? t("lobby_card_progress", { completed: episodes.completed, total: episodes.total }) : null, updatedText(project.last_activity_at, i18n.language, t)]
-                .filter(Boolean).join(" · ")}
-            </p>
+          <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <p className="flex items-center gap-1.5 text-sm font-medium">
+                <ChevronRight className="size-4 shrink-0 text-primary" aria-hidden />
+                {progress ? t(`pipeline_next_${progress.next_step.kind}`, { n: progress.next_step.count }) : t("lobby_card_needs_repair")}
+              </p>
+              {updated && <p className="text-xs text-muted-foreground">{updated}</p>}
+            </div>
+            {resume}
           </div>
         </div>
       </Link>
@@ -110,12 +125,13 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
           running={operation === "retry"} disabled={!!operation || !!exporting} />
       )}
 
-      <div className="absolute top-2 right-2">
+      <div className={cn("absolute top-2 right-2 transition-opacity duration-150",
+        !operation && "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-aria-expanded:opacity-100")}>
         <DropdownMenu>
           <DropdownMenuTrigger
             disabled={!!operation}
             render={
-              <Button variant="secondary" size="icon-sm" aria-label={t("dashboard:lobby_card_actions", { title })} />
+              <Button variant="secondary" size="icon-sm" aria-label={t("dashboard:lobby_card_actions", { title: displayName ?? title })} />
             }
           >
             {operation === "duplicate" ? <Loader2 className="animate-spin" aria-hidden /> : <MoreHorizontal aria-hidden />}

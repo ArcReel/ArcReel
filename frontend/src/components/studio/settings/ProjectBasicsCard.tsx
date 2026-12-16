@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import { DurationTierPicker } from "./DurationTierPicker";
 import { EpisodeTargetDurationField } from "./EpisodeTargetDurationField";
-import { RouteLockBadge } from "./GenerationRouteCards";
+import { Lock } from "lucide-react";
 import { ROUTE_META } from "./model/generation-route-meta";
 import { InlineWarning } from "@/components/shared/InlineWarning";
 import { SpeechRateField } from "./SpeechRateField";
@@ -69,8 +69,8 @@ export function ProjectBasicsCard({ value, savedValue, onChange, facts }: Projec
       )}
 
       <SettingsBlock title={t("generation_route")} aside={<RouteLockBadge />}>
-        <div className="rounded-lg border border-border px-3.5 py-2.5">
-          <div className="flex items-baseline gap-2">
+        <div>
+          <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-sm font-medium text-foreground">{t(route.nameKey)}</span>
             <span className="text-xs text-muted-foreground">{route.tag}</span>
           </div>
@@ -137,5 +137,15 @@ function StoryBlock({ value, onChange }: Pick<ProjectBasicsCardProps, "value" | 
         </div>
       </div>
     </SettingsBlock>
+  );
+}
+
+function RouteLockBadge() {
+  const { t } = useTranslation("dashboard");
+  return (
+    <span className="inline-flex items-center gap-1 rounded-sm border border-warn/30 bg-warn/5 px-1.5 py-0.5 text-xs text-warn">
+      <Lock aria-hidden className="size-3" />
+      {t("generation_route_locked")}
+    </span>
   );
 }

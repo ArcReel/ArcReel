@@ -13,6 +13,7 @@ import {
   useProjectSettingsEditor,
   type ProjectSettingsContext,
 } from "./useProjectSettingsEditor";
+import { ShotPresence } from "../shots/ShotPresence";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -138,7 +139,6 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     content = <StudioProjectFiles />;
   }
 
-  const showSaveBar = isFormTab(tab) || (tab === "files" && editor.unit.dirty);
   const nav = (
     <nav
       aria-label={t("studio_project_settings")}
@@ -180,28 +180,27 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
   return (
     <SettingsFrame nav={nav}>
       {content}
-      {showSaveBar ? (
-        <div className="glass-surface shrink-0 rounded-2xl px-5 py-3">
-          {editor.unit.externallyUpdated && editor.unit.status === "error" && (
-            <Button variant="link" size="sm" onClick={editor.unit.discard}>{t("common:adopt_new_content")}</Button>
-          )}
-          <SaveBar unit={editor.unit} />
-        </div>
-      ) : null}
+      <span role="status" className="sr-only">{editor.unit.status === "saved" && t("common:save_status_saved")}</span>
+      <ShotPresence className="sg-save-bar shrink-0">
+        {editor.unit.dirty && (
+          <div className="glass-surface rounded-2xl px-5 py-3">
+            {editor.unit.externallyUpdated && editor.unit.status === "error" && (
+              <Button variant="link" size="sm" onClick={editor.unit.discard}>{t("common:adopt_new_content")}</Button>
+            )}
+            <SaveBar unit={editor.unit} />
+          </div>
+        )}
+      </ShotPresence>
     </SettingsFrame>
   );
 }
 
 /** 导航岛与内容岛。窄于约 760px 时导航收为内容上方的一行，同一组按钮只渲染一次。 */
 function SettingsFrame({ nav, children }: { nav: ReactNode; children: ReactNode }) {
-  const { t } = useTranslation("dashboard");
   return (
     <div className="@container/settings flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-(--studio-gap) @3xl/settings:grid-cols-[13rem_minmax(0,1fr)] @3xl/settings:grid-rows-1">
         <aside className="surface-island relative flex min-w-0 flex-col gap-2 p-2 @3xl/settings:min-h-0 @3xl/settings:overflow-y-auto">
-          <div className="hidden flex-col gap-0.5 px-2.5 pt-2 pb-1 @3xl/settings:flex">
-            <span className="text-xs text-muted-foreground">{t("project_settings_scope_hint")}</span>
-          </div>
           {nav}
         </aside>
         <main data-testid="studio-stage" className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden">

@@ -21,6 +21,8 @@ it("deletes checked files individually, retains a failed selection and restores 
   });
   const files = new Map([
     ...["a.txt", "b.txt", "c.txt"].map((name) => [name, entry(name)] as const),
+    ["AGENTS.md", entry("AGENTS.md", "agent_config")] as const,
+    [".agents", { ...entry(".agents"), type: "directory" }] as const,
     ["project.json", entry("project.json", "structure")] as const,
     ["source.txt", { ...entry("source.txt"), owner: { kind: "source" as const } }] as const,
   ]);
@@ -51,6 +53,10 @@ it("deletes checked files individually, retains a failed selection and restores 
   for (const name of ["a.txt", "b.txt", "c.txt"]) {
     await user.click(await screen.findByRole("checkbox", { name: `选择 ${name}` }));
   }
+  expect(screen.queryByRole("button", { name: /AGENTS.md/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "系统文件" }));
+  expect(screen.getByRole("button", { name: /AGENTS.md/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /\.agents/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("checkbox", { name: "选择 project.json" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "选择 source.txt" })).not.toBeInTheDocument();
 

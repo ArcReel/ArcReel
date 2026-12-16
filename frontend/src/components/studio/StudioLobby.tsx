@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { ChevronDown, Clapperboard, Plus, Search, Trash2 } from "lucide-react";
+import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
 import { settingsSectionPath } from "@/app-routes";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
 import { lobbyProjects, type LobbyFilter, type LobbySort } from "./lobby/model/lobby-projects";
@@ -103,6 +104,7 @@ export function StudioLobby() {
     actions: cardActions.actions, operation: cardActions.operations.get(project.name),
     exporting: cardActions.exportingProjects.has(project.name), refreshEpoch,
   });
+  const sortOptions = (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) }));
   const hasProjects = !!projects?.length;
 
   let content;
@@ -157,11 +159,19 @@ export function StudioLobby() {
   }
 
   return (
-    <>
-      <main className="sg-content-enter min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
-          <div className="flex min-h-8 flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-xl font-semibold">{t("studio_lobby_title")}</h1>
+    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
+      <GlobalTopBar labels={labels} episodeOrders={episodeOrders} />
+      <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
+            <Link
+              href={settingsSectionPath("general", { focus: "deleted-projects" })}
+              className={buttonVariants({ variant: "ghost", size: "sm", className: "text-muted-foreground" })}
+            >
+              <Trash2 aria-hidden data-icon="inline-start" />
+              {t("lobby_deleted_projects")}
+            </Link>
             {hasProjects ? (
               <>
                 <InputGroup className="w-72 max-w-full">
@@ -197,24 +207,17 @@ export function StudioLobby() {
                   { value: "draft", label: t("lobby_draft") },
                 ]} />
             </div>
-            <div className="relative">
-              <select aria-label={t("lobby_sort")} className="glass-surface h-9 cursor-pointer appearance-none rounded-xl pr-9 pl-3 text-sm"
-                value={sort} onChange={event => setSort(event.target.value as LobbySort)}>
-                {(["recent", "oldest", "title"] as const).map(value =>
-                  <option key={value} value={value}>{t(`lobby_sort_${value}`)}</option>)}
-              </select>
-              <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            </div>
+            <Select items={sortOptions} value={sort} onValueChange={(value) => { if (value) setSort(value); }}>
+              <SelectTrigger aria-label={t("lobby_sort")} className="glass-surface rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false} className="sg-popup animate-none!">
+                {sortOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>}
           {hero && <ResumeHeroIsland {...cardProps(hero)} />}
           {content}
-          <Link
-            href={settingsSectionPath("general", { focus: "deleted-projects" })}
-            className={buttonVariants({ variant: "ghost", size: "sm", className: "self-end text-muted-foreground" })}
-          >
-            <Trash2 aria-hidden data-icon="inline-start" />
-            {t("lobby_deleted_projects")}
-          </Link>
         </div>
       </main>
       {creating && (

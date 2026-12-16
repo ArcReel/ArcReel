@@ -492,7 +492,13 @@ html[data-studio-glass] [data-change-dot]::after {
     transform-origin: var(--transform-origin, center);
     transition: opacity 180ms var(--sg-ease-out), scale 180ms var(--sg-ease-out);
 }
-.sg-popup[data-ending-style], .sg-scrim[data-ending-style] {
+.sg-save-bar { transition: opacity 180ms var(--sg-ease-out), transform 180ms var(--sg-ease-out); }
+.sg-save-bar[inert] { opacity: 0; transform: translateY(12px); }
+.sg-save-bar[data-instant] { transition: none; }
+@starting-style {
+    .sg-save-bar { opacity: 0; transform: translateY(12px); }
+}
+.sg-popup[data-ending-style], .sg-scrim[data-ending-style], .sg-save-bar[inert] {
     transition-duration: 135ms;
     transition-timing-function: var(--sg-ease-exit);
 }

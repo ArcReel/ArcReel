@@ -42,7 +42,6 @@ import {
   type ProjectFacts,
   type ProjectSettingsForm,
 } from "./model/project-settings-form";
-import { TabHeader } from "./SettingsBlock";
 import { ProjectStyleCard } from "./ProjectStyleCard";
 import { ProjectVoiceCard } from "./ProjectVoiceCard";
 
@@ -382,59 +381,56 @@ export function useProjectSettingsEditor({
       case "models":
         if (!modelsReady) return <LoadingState variant="pane" />;
         return (
-          <div className="flex flex-col gap-3">
-            <TabHeader title={t("project_settings_tab_models")} />
-            <ProjectModelsCard
-              capabilities={capabilities}
-              i2vError={i2vCapabilities.videoModelError}
-              value={modelValue}
-              onChange={({
-                videoResolution: _videoResolution,
-                videoResolutions,
-                imageResolution: _imageResolution,
-                imageResolutions,
-                ...next
-              }) => {
-                const nextT2iModel = executingImageModel(next, globals, "t2i");
-                const nextResolutions =
-                  videoResolutions !== modelValue.videoResolutions
-                    ? videoResolutions
-                    : imageResolutions !== modelValue.imageResolutions
-                      ? imageResolutions
-                      : value.models.modelResolutions;
-                setValue((prev) => ({
-                  ...prev,
-                  models: {
-                    ...prev.models,
-                    ...next,
-                    imageQuality: nextT2iModel === t2iModel ? next.imageQuality : storedImageQuality(prev.modelSettings, nextT2iModel),
-                    modelResolutions: nextResolutions ?? prev.models.modelResolutions,
-                  },
-                }));
-              }}
-              providers={context.providers}
-              customProviders={context.customProviders}
-              options={{
-                videoBackends: context.options.videoBackends,
-                imageBackends: context.options.imageBackends,
-                textBackends: context.options.textBackends,
-                providerNames,
-                modelNames,
-              }}
-              candidates={candidates}
-              candidatesError={
-                candidatesError ? { onRetry: () => void reloadCandidates(), retrying: candidatesRetrying } : undefined
-              }
-              globalDefaults={globals}
-              videoGenerateAudio={value.models.generateAudio}
-              globalVideoGenerateAudio={context.globalGenerateAudio}
-              onVideoGenerateAudioChange={(generateAudio) =>
-                setValue((prev) => ({ ...prev, models: { ...prev.models, generateAudio } }))
-              }
-              usesReferenceImages={usesReferenceImages}
-              showDuration={facts.contentMode !== "ad"}
-            />
-          </div>
+          <ProjectModelsCard
+            capabilities={capabilities}
+            i2vError={i2vCapabilities.videoModelError}
+            value={modelValue}
+            onChange={({
+              videoResolution: _videoResolution,
+              videoResolutions,
+              imageResolution: _imageResolution,
+              imageResolutions,
+              ...next
+            }) => {
+              const nextT2iModel = executingImageModel(next, globals, "t2i");
+              const nextResolutions =
+                videoResolutions !== modelValue.videoResolutions
+                  ? videoResolutions
+                  : imageResolutions !== modelValue.imageResolutions
+                    ? imageResolutions
+                    : value.models.modelResolutions;
+              setValue((prev) => ({
+                ...prev,
+                models: {
+                  ...prev.models,
+                  ...next,
+                  imageQuality: nextT2iModel === t2iModel ? next.imageQuality : storedImageQuality(prev.modelSettings, nextT2iModel),
+                  modelResolutions: nextResolutions ?? prev.models.modelResolutions,
+                },
+              }));
+            }}
+            providers={context.providers}
+            customProviders={context.customProviders}
+            options={{
+              videoBackends: context.options.videoBackends,
+              imageBackends: context.options.imageBackends,
+              textBackends: context.options.textBackends,
+              providerNames,
+              modelNames,
+            }}
+            candidates={candidates}
+            candidatesError={
+              candidatesError ? { onRetry: () => void reloadCandidates(), retrying: candidatesRetrying } : undefined
+            }
+            globalDefaults={globals}
+            videoGenerateAudio={value.models.generateAudio}
+            globalVideoGenerateAudio={context.globalGenerateAudio}
+            onVideoGenerateAudioChange={(generateAudio) =>
+              setValue((prev) => ({ ...prev, models: { ...prev.models, generateAudio } }))
+            }
+            usesReferenceImages={usesReferenceImages}
+            showDuration={facts.contentMode !== "ad"}
+          />
         );
     }
   };

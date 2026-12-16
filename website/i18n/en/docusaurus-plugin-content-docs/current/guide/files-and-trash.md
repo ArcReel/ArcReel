@@ -12,7 +12,7 @@ This page explains how to browse project files in the project settings, where de
 
 In the project sidebar, open **Project Settings → Files & backup**. Click **Export backup** to download a project ZIP. Download the original final cut or Jianying draft separately in the Edit stage.
 
-Browse the directory tree under **Project files**. Each file and directory shows its size, and large directories expand on demand. Infrastructure files such as lock files, migration backups, and internal metadata are not shown.
+Browse the directory tree under **Project files**. Expand **System files** at the bottom to find hidden files and folders in the project root and `AGENTS.md`. Each file and directory shows its size, and large directories expand on demand. Infrastructure files such as lock files, migration backups, and internal metadata are not shown.
 
 Select a file to preview images, video, audio, and text (including JSON). Large files are not previewed in the page. Any file can be downloaded.
 

@@ -23,7 +23,6 @@ export function StoryDraftStage() {
 
   return <section className="mx-auto max-w-2xl space-y-5 py-6">
     <header className="flex items-center gap-2">
-      <Sparkles className="size-5 text-primary" aria-hidden />
       <h2 className="text-xl font-semibold">{t("story_draft")}</h2>
     </header>
     <div role="log" aria-label={t("story_draft")} className="space-y-5 text-base leading-8 whitespace-pre-wrap">
@@ -32,7 +31,12 @@ export function StoryDraftStage() {
       {active && draft && <i className="sb-caret" />}
     </div>
     <div className="flex flex-wrap gap-2 border-t pt-4">
-      {!location.session && <Button onClick={() => openSession(session ?? NEW_SESSION)}>{t("script_agent")}</Button>}
+      <Button onClick={(event) => {
+        if (location.session) document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus();
+        else openSession(session ?? NEW_SESSION, event.currentTarget);
+      }}>
+        <Sparkles aria-hidden />{t("story_draft_polish")}
+      </Button>
       <Button variant="outline" onClick={() => changeView("episode")}><BookOpen />{t("source_episode")}</Button>
       <Button variant="ghost" onClick={() => void begin(null)}>{t("script_first")}</Button>
     </div>

@@ -385,6 +385,7 @@ export function AgentComposer({
             )}
             <InputGroupTextarea
               ref={textareaRef}
+              data-agent-composer=""
               role="combobox"
               rows={1}
               value={text}

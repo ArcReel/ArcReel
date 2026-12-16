@@ -1,8 +1,6 @@
-import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ModelLifecycleNotices } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { NarrationDeliveryFields } from "@/components/shared/model-config/NarrationDeliveryFields";
 import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
@@ -47,7 +45,7 @@ export function ProjectVoiceCard({
   lifecycle,
 }: ProjectVoiceCardProps) {
   const { t } = useTranslation("dashboard");
-  const bindingId = useId();
+  const binding = VOICE_BINDINGS.find(option => option.value === value.voiceBinding);
 
   const handleNarrationChange = (next: NarrationDeliveryValue) => {
     onChange((prev) => ({ ...prev, narration: next }));
@@ -70,22 +68,15 @@ export function ProjectVoiceCard({
       </SettingsBlock>
 
       {generationRoute === "reference_video" && (
-        <SettingsBlock title={t("character_voice_binding_title")} titleId={bindingId}>
-          <RadioGroup
-            aria-labelledby={bindingId}
+        <SettingsBlock title={t("character_voice_binding_title")}>
+          <SegmentedControl<CharacterVoiceBinding>
+            label={t("character_voice_binding_title")}
+            className="max-w-full self-start overflow-x-auto"
             value={value.voiceBinding}
-            onValueChange={(next) => onChange((prev) => ({ ...prev, voiceBinding: next as CharacterVoiceBinding }))}
-          >
-            {VOICE_BINDINGS.map((option) => (
-              <Label key={option.value} className="items-start">
-                <RadioGroupItem value={option.value} className="mt-0.5" />
-                <span className="flex flex-col gap-1">
-                  {t(option.labelKey)}
-                  <span className="max-w-[40em] text-xs font-normal text-muted-foreground">{t(option.descKey)}</span>
-                </span>
-              </Label>
-            ))}
-          </RadioGroup>
+            options={VOICE_BINDINGS.map(option => ({ value: option.value, label: t(option.labelKey) }))}
+            onChange={(voiceBinding) => onChange(prev => ({ ...prev, voiceBinding }))}
+          />
+          {binding && <p className="max-w-[40em] text-xs text-muted-foreground">{t(binding.descKey)}</p>}
         </SettingsBlock>
       )}
     </div>

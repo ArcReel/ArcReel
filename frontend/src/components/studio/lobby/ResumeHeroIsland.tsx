@@ -1,4 +1,5 @@
-import { ArrowUpRight } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button";
+import { ArrowRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { LobbyProjectCard, type LobbyProjectCardProps } from "./LobbyProjectCard";
 import { readLastWorkbench } from "../studio-store";
@@ -15,9 +16,9 @@ export function ResumeHeroIsland(props: LobbyProjectCardProps) {
   const stage = target?.view === "assets" ? t("studio_assets") : target?.view === "source" ? t("studio_source")
     : target && position ? `${t("common:episode_position_name", { position })} · ${t(`studio_stage_${target.stage}`)}` : null;
   return <LobbyProjectCard {...props} href={href} resume={
-    <div className="flex items-center gap-2 pr-6 text-sm font-medium text-primary">
-      <ArrowUpRight aria-hidden className="size-4" />{t("lobby_resume")}
-      {stage && <span className="truncate text-xs text-muted-foreground">· {stage}</span>}
-    </div>
+    <span className={buttonVariants({ size: "lg", className: "ml-auto max-w-full" })}>
+      <span className="truncate">{t("lobby_resume")}{stage && ` · ${stage}`}</span>
+      <ArrowRight aria-hidden data-icon="inline-end" />
+    </span>
   } />;
 }
