@@ -173,6 +173,25 @@ async def test_project_scope_and_scene_selection(tmp_path: Path, monkeypatch: py
         assert error.value.status_code == 403
 
 
+async def test_draft_and_camera_recheck_local_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    async with director_client(tmp_path, monkeypatch) as (pm, client):
+        state = (await client.get(URL)).json()
+        file = preflight(glb())
+        payload = draft(state, SCENE | {"environment": {"model": file}})
+        assert (await client.put(URL + "/draft", json=payload)).status_code == 409
+        await imports.publish(SHOT, state["binding_token"], data=glb())
+        saved = await client.put(URL + "/draft", json=payload)
+        assert saved.status_code == 200
+        (pm.get_project_path("demo") / "director/imports" / file).unlink()
+        request = {
+            "expected_revision": saved.json()["revision"],
+            "binding_token": state["binding_token"],
+            "camera_id": SCENE["active_camera_id"],
+        }
+        assert (await client.post(URL + "/preview", json=request)).status_code == 409
+        assert (await client.get(URL)).json() == saved.json()
+
+
 @pytest.mark.parametrize("scope", ["full", "current"])
 async def test_upload_archive_offline_reopen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str):
     async with director_client(tmp_path, monkeypatch) as (pm, client):
@@ -213,3 +232,8 @@ async def test_upload_archive_offline_reopen(tmp_path: Path, monkeypatch: pytest
         assert (await asyncio.to_thread(imports.catalog, target)).files == sorted(files)
         for file, payload in files.items():
             assert await imports.read(target, file) == payload
+            locator = get_unversioned_media_locator(
+                pm.get_project_path(result.project_name), f"director/imports/{file}"
+            )
+            assert locator
+            assert locator.digest == hashlib.sha256(payload).hexdigest()

@@ -28,6 +28,7 @@ from lib.infra.api_errors import BadGatewayError
 from lib.material.formal_objects import (
     ObjectContentStorage,
     RemoteSaveFailedError,
+    stores_extension_remotely,
 )
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_manager import project_names_lock
@@ -280,10 +281,11 @@ class ProjectArchiveService(ProjectArchiveExporter):
                                 except RemoteSaveFailedError as exc:
                                     raise BadGatewayError("archive_import_remote_save_failed", **exc.params) from exc
                                 storage.track(self.project_manager.projects_dir / target_name)
-                            else:
-                                history = SQLiteHistory(prepared_dir)
-                                for relative, path in self._director_images(prepared_dir):
-                                    history.put_media_locator(relative, digest=path.stem, extension=path.suffix)
+                            history = SQLiteHistory(prepared_dir)
+                            for relative, path in self._director_media(prepared_dir):
+                                if storage is not None and stores_extension_remotely(path.suffix):
+                                    continue  # 保留已上传图片的远端定位；GLB 始终随项目本地保存。
+                                history.put_media_locator(relative, digest=path.stem, extension=path.suffix)
                             target_dir = self.project_manager.projects_dir / target_name
                             if conflict_resolution == "overwritten" and target_dir.exists():
                                 self._replace_project_dir(prepared_dir, target_dir)

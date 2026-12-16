@@ -1,6 +1,5 @@
 import type { AssetType } from "./assets/asset";
 import type { DirectorEnvironment } from "./director-environment";
-import type { DirectorMotion } from "@/components/canvas/director/motion/tracks";
 
 /** 右手系，Y 向上，单位为米；相机朝局部 −Z。 */
 export type DirectorVec3 = [number, number, number];
@@ -51,6 +50,41 @@ export interface DirectorCamera {
   position: DirectorVec3;
   look_at: DirectorLookAt;
   vertical_fov: number;
+}
+
+export type DirectorInterpolation = "linear" | "ease" | "step";
+export interface DirectorTrackValues {
+  position: DirectorVec3;
+  rotation: DirectorQuaternion;
+  look_at: DirectorVec3;
+  vertical_fov: number;
+}
+export type DirectorTrack<P extends keyof DirectorTrackValues = keyof DirectorTrackValues> = {
+  [K in P]: {
+    target_id: string;
+    property: K;
+    interpolation: DirectorInterpolation;
+    keyframes: { time_ms: number; value: DirectorTrackValues[K] }[];
+  };
+}[P];
+
+export interface DirectorFollow {
+  target_id: string;
+  subject_id: string;
+  start_ms: number;
+  end_ms: number;
+  distance: number;
+  height: number;
+  angle_deg: number;
+  focus_height: number;
+}
+
+export interface DirectorMotion {
+  schema_version: 1;
+  duration_ms: number;
+  tracks: DirectorTrack[];
+  follows: DirectorFollow[];
+  markers: number[];
 }
 
 /** 与 tests/fixtures/director/two-person.json 共用的草稿内容，不含归属、修订号和编辑器状态。 */

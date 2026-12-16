@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.director.composition import CompositionMapping, CompositionRef
+from lib.director.imports import validate_environment_files
 from lib.director.lifecycle import binding_token
 from lib.director.scene import DirectorScene, scene_digest
 from lib.director.store import DirectorStore, Draft
@@ -218,6 +219,7 @@ class BoundScene:
             raise UnprocessableError("director_camera_invalid")
         if draft.scene.aspect_ratio != self.ratio:
             raise UnprocessableError("director_image_invalid")
+        validate_environment_files(self.store.root, draft.scene.environment)
         if invalid := self.invalid_assets(draft.scene):
             raise UnprocessableError("director_assets_invalid", names=", ".join(invalid))
         actors = [obj for obj in draft.scene.objects if obj.kind == "actor" and not obj.hidden]
@@ -242,6 +244,7 @@ def save_draft(shot: Shot, request: SaveDraft) -> DirectorState:
         bound.check_version(request)
         if request.scene.aspect_ratio != bound.ratio:
             raise UnprocessableError("director_image_invalid")
+        validate_environment_files(bound.store.root, request.scene.environment)
         bound.draft = Draft(
             episode=shot.episode,
             resource_id=shot.resource_id,

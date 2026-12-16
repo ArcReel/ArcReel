@@ -880,7 +880,7 @@ def _freeze(
                 frozen_visual.role == COMPOSITION_ROLE
                 and frozen_visual.content_digest != reference.visual.content_digest
             ):
-                raise ImageCapabilityError(COMPOSITION_INVALID)
+                raise ImageCapabilityError("director_composition_invalid")
             content_digests[reference.artifact_path] = frozen_visual.content_digest
         claims = tuple(
             bind_claims([reference.claim for reference in references if reference.claim is not None], content_digests)

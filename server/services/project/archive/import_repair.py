@@ -17,6 +17,7 @@ from lib.agent.profile_manifest import refresh_relocated_skill_projections
 from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
+from lib.director.imports import iter_archived_imports
 from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.infra.content_digest import CONTENT_DIGEST_RE, sha256_file
 from lib.infra.json_io import load_json
@@ -1170,8 +1171,9 @@ class ProjectArchiveImportRepairer:
         )
 
     @staticmethod
-    def _director_images(project_dir: Path) -> Iterator[tuple[str, Path]]:
-        """只为内容地址与实际字节一致的快照重建定位，完整包也保留历史构图。"""
+    def _director_media(project_dir: Path) -> Iterator[tuple[str, Path]]:
+        """只为通过校验的环境素材和内容地址匹配的快照重建定位。"""
+        yield from iter_archived_imports(project_dir)
         for path in (project_dir / "director/snapshots").glob("*.png"):
             if (
                 CONTENT_DIGEST_RE.fullmatch(path.stem)
@@ -1216,7 +1218,7 @@ class ProjectArchiveImportRepairer:
             result.append((normalized_rel, path))
 
         _collect(project.get("style_image"))
-        for relative, _ in self._director_images(project_dir):
+        for relative, _ in self._director_media(project_dir):
             _collect(relative)
 
         characters = project.get("characters")

@@ -201,7 +201,7 @@ def check_storyboard_image_limit(
         observation=observation if observation is not None else project_input_observation(project_path),
     )
     if any(gap.code == COMPOSITION_INVALID for gap in assembled.gaps):
-        raise ImageCapabilityError(COMPOSITION_INVALID)
+        raise ImageCapabilityError("director_composition_invalid")
     visuals = [ref.visual for ref in assembled.references]
     if planned_ids and not any(ref.role == PREVIOUS_STORYBOARD_ROLE for ref in visuals):
         items, id_field, *_ = get_storyboard_items(script)

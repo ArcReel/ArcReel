@@ -10,8 +10,6 @@ import type { DirectorCrowd, DirectorEnvironment } from "@/types/director-enviro
 import { errMsg } from "@/utils/async";
 import { importsEndpoint } from "./environment/loader";
 
-export { DirectorEnvironmentView } from "./environment/EnvironmentView";
-
 interface Props {
   shot: DirectorShot;
   scene: DirectorScene;
