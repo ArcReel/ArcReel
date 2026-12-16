@@ -217,7 +217,7 @@ function ReadyStage({ view }: { view: EditView }) {
     handled.current = request;
     const time = review.time === null ? null : Number(review.time);
     const clip = clipId ? clips.find((item) => item.clipId === clipId) : null;
-    if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start);
+    if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start, "clip");
     else if (time !== null) seek(time);
   }, [appLinkId, clipId, clips, review, seek, settled]);
   const time = player.t;
@@ -318,7 +318,7 @@ function Transport({ player }: { player: PreviewPlayer }) {
   const jump = (to: number) => {
     const clip = clips[to];
     if (!clip) return;
-    player.seek(clip.start);
+    player.seek(clip.start, "clip");
     session.select({ kind: "clip", id: clip.clipId });
   };
   const { t } = useTranslation("dashboard");

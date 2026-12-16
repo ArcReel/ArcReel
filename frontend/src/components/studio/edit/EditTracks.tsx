@@ -181,7 +181,7 @@ export function EditTracks({ view, player }: {
   };
 
   const activate = (clip: EditClip) => {
-    player.seek(clip.start);
+    player.seek(clip.start, "clip");
     session.select({ kind: "clip", id: clip.id });
   };
   const begin = (kind: GestureKind, id: string) => (event: PointerEvent<HTMLElement>) => {

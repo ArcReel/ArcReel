@@ -79,10 +79,18 @@ interface MediaSlot {
 
 interface VideoSlot extends MediaSlot {
   element: HTMLVideoElement;
+  hasFrame: boolean;
   used: number;
 }
 
 type PictureSlot = VideoSlot | { element: HTMLImageElement; key: string; used: number };
+
+// 寻址时 readyState 会暂时回退，浏览器仍显示上一帧。槽只绑定一个素材版本，
+// 首帧解码后就可一直参与合成，避免两侧交替寻址时画面在全透明和全覆盖之间跳变。
+function pictureReady(slot: PictureSlot) {
+  if (!("generation" in slot)) return !!slot.element.naturalWidth;
+  return slot.hasFrame ||= slot.element.readyState >= 2;
+}
 
 function onPictureReady(slot: PictureSlot, paint: (() => void) | null) {
   if ("generation" in slot) {
@@ -113,6 +121,7 @@ function transitionAt(list: PreviewClip[], index: number, at: number) {
 function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, audible: boolean, blocked: (value: boolean) => void) {
   if (!("generation" in slot)) return false;
   const video = slot.element;
+  pictureReady(slot); // 改写 currentTime 前记录已有的画面。
   // 与导出一致：叠化借用入点前和出点后的素材，越界或定格时延用边界帧。
   const source = clip.sourceIn + at - clip.start;
   const end = clip.sourceIn + clip.pictureEnd - clip.start;
@@ -148,7 +157,8 @@ export interface PreviewPlayer {
   play: () => void;
   pause: () => void;
   toggle: () => void;
-  seek: (t: number) => void;
+  /** 仅暂停选片时单独展示片头。时间尺和带时间码的审片链接始终预览转场。 */
+  seek: (t: number, intent?: "clip") => void;
 }
 
 function silence(slot: MediaSlot) {
@@ -247,8 +257,9 @@ export function usePreviewPlayer(
   }, []);
   const pool = useRef(new Map<string, PictureSlot>());
   const audioPool = useRef<AudioSlot[]>([]);
-  const clock = useRef({ t: 0, playing: false, last: 0, frame: 0 });
+  const clock = useRef({ t: 0, playing: false, inspecting: false, last: 0, frame: 0 });
   const [t, setT] = useState(0);
+  const [flash, setFlash] = useState<PreviewPlayer["flash"]>(null);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -287,7 +298,8 @@ export function usePreviewPlayer(
     element.preload = "auto";
     element.muted = true;
     element.dataset.slotKey = clip.key;
-    const slot: VideoSlot = { key: clip.key, element, used: performance.now(), generation: 0 };
+    const slot: VideoSlot = { key: clip.key, element, used: performance.now(), generation: 0, hasFrame: false };
+    element.addEventListener("loadeddata", () => { slot.hasFrame = true; }, { once: true });
     pool.current.set(clip.key, slot);
     return slot;
   }, []);
@@ -297,7 +309,11 @@ export function usePreviewPlayer(
       const list = clipsRef.current;
       const index = list.findIndex((clip) => at >= clip.start && at < clip.end);
       const current = list[index];
-      const cut = transitionAt(list, index, at);
+      const cut = clock.current.inspecting && at === current?.start ? null : transitionAt(list, index, at);
+      const transition = cut?.outgoing.transition;
+      setFlash(transition && transition !== "dissolve"
+        ? { white: transition === "fade_white" || transition === "flash_white", opacity: 1 - fadeOpacity(current, at) }
+        : null);
       const blend = cut?.outgoing.transition === "dissolve" && cut.outgoing.key && cut.incoming.key ? cut : null;
       const bottom = blend?.outgoing ?? current;
       const top = blend?.incoming;
@@ -323,8 +339,7 @@ export function usePreviewPlayer(
       if (overlay && blend) {
         // 源上合成：下层不透明，上层覆盖 p，实际权重分别为 1-p 和 p，不透出黑底。
         const paint = () => {
-          const ready = (slot: PictureSlot) => "generation" in slot ? slot.element.readyState >= 2 : !!slot.element.naturalWidth;
-          overlay.element.style.opacity = String(!ready(overlay) ? 0 : base && ready(base) ? blend.progress : 1);
+          overlay.element.style.opacity = String(!pictureReady(overlay) ? 0 : base && pictureReady(base) ? blend.progress : 1);
         };
         overlay.element.style.zIndex = "1";
         paint();
@@ -382,6 +397,7 @@ export function usePreviewPlayer(
     if (state.playing || !clipsRef.current.length) return;
     if (state.t >= durationRef.current) state.t = 0;
     setBlocked(false);
+    state.inspecting = false;
     state.playing = true;
     state.last = performance.now();
     setPlaying(true);
@@ -394,8 +410,9 @@ export function usePreviewPlayer(
   }, [align, stopLoop]);
 
   const seek = useCallback(
-    (to: number) => {
+    (to: number, intent?: "clip") => {
       const state = clock.current;
+      state.inspecting = !state.playing && intent === "clip";
       state.t = Math.min(Math.max(to, 0), durationRef.current);
       state.last = performance.now();
       setT(state.t);
@@ -441,10 +458,6 @@ export function usePreviewPlayer(
 
   const index = clips.findIndex((clip) => t >= clip.start && t < clip.end);
   const active = clips[index] ?? null;
-  const transition = transitionAt(clips, index, t)?.outgoing.transition;
-  const flash = active && transition && transition !== "dissolve"
-    ? { white: transition === "fade_white" || transition === "flash_white", opacity: 1 - fadeOpacity(active, t) }
-    : null;
   return {
     t,
     flash,

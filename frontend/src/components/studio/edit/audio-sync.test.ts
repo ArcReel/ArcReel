@@ -209,7 +209,7 @@ describe("trackStall", () => {
   });
 });
 
-describe("preview audio", () => {
+describe("preview player", () => {
   function voice(clip: number, start: number, source = clip) {
     return {
       clip_id: `c${clip}`, audio_path: `versions/audio/U${source}_v1_orig.wav`,
@@ -246,23 +246,114 @@ describe("preview audio", () => {
     };
   }
 
-  it("seeks both sides of a dissolve even when the same footage is reused, without playing the other side's audio", () => {
+  function transitionPreview(type = "dissolve", incoming = "U2.mp4") {
     const source = {
       unit_id: "U1", video_path: "U1.mp4", video_version: 1, content_version_id: null,
       is_image: false, media_duration_us: 10e6, missing_us: 0, source_duration_us: 4e6, volume: 1, hold_us: 0,
     };
+    // 512 ms 对应 32 次模拟帧回调，能精确采样两个端点、切点及四分点。
     const preview = renderPreview([], [
-      { ...source, clip_id: "c1", start_us: 0, source_in_us: 2e6, fade_in_us: 0, fade_out_us: 0.25e6,
-        transition_to_next: { type: "dissolve", duration_us: 0.5e6 } },
-      { ...source, clip_id: "c2", start_us: 4e6, source_in_us: 1e6, fade_in_us: 0.25e6, fade_out_us: 0, transition_to_next: null },
+      { ...source, clip_id: "c1", start_us: 0, source_in_us: 2e6, fade_in_us: 0, fade_out_us: 256000,
+        transition_to_next: { type, duration_us: 512000 } },
+      { ...source, clip_id: "c2", video_path: incoming, is_image: incoming.endsWith(".png"), start_us: 4e6,
+        source_in_us: 1e6, fade_in_us: 256000, fade_out_us: 0, transition_to_next: null },
     ]);
     const stage = document.createElement("div");
+    document.body.append(stage);
     preview.result.current.attachStage(stage);
+    preview.seek(3);
+    return { ...preview, stage, unmount: () => { preview.unmount(); stage.remove(); } };
+  }
+
+  it("seeks both sides of a dissolve even when the same footage is reused, without playing the other side's audio", () => {
+    const preview = transitionPreview("dissolve", "U1.mp4");
     preview.seek(4);
-    const videos = [...stage.querySelectorAll("video")];
+    const videos = [...preview.stage.querySelectorAll("video")];
     expect(videos.map((video) => video.currentTime).sort()).toEqual([1, 6]);
     expect(videos.every((video) => video.muted)).toBe(true);
     preview.unmount();
+  });
+
+  function dissolvePreview() {
+    const preview = transitionPreview();
+    const outgoing = preview.stage.querySelector<HTMLVideoElement>('[src="U1.mp4"]')!;
+    const incoming = preview.stage.querySelector<HTMLVideoElement>('[src="U2.mp4"]')!;
+    const ready = (video: HTMLVideoElement, value: number) => Object.defineProperty(video, "readyState", { configurable: true, value });
+    ready(outgoing, 4);
+    ready(incoming, 4);
+    const expectMix = (weight: number) => {
+      expect(incoming).not.toHaveClass("invisible");
+      expect(Number(incoming.style.opacity)).toBeCloseTo(weight);
+      if (weight < 1) {
+        expect(outgoing).not.toHaveClass("invisible");
+        expect(outgoing).toHaveStyle({ opacity: "1" });
+        expect(Number(incoming.style.zIndex)).toBeGreaterThan(Number(outgoing.style.zIndex));
+      }
+    };
+    return { ...preview, outgoing, incoming, ready, expectMix };
+  }
+
+  it("keeps the decoded pictures blended in both scrub directions while seeks lower readyState", () => {
+    const { seek, incoming, outgoing, ready, expectMix, unmount } = dissolvePreview();
+    seek(3.744);
+    expectMix(0);
+    for (const [at, weight, seeking] of [
+      [3.872, 0.25, outgoing], [4, 0.5, incoming], [4.128, 0.75, incoming], [4.256, 1, outgoing],
+      [4.128, 0.75, outgoing], [4, 0.5, outgoing], [3.872, 0.25, incoming], [3.744, 0, incoming],
+    ] as const) {
+      ready(seeking, 1);
+      seek(at);
+      expectMix(weight);
+      ready(seeking, 4);
+      seeking.dispatchEvent(new Event("seeked"));
+      expectMix(weight);
+    }
+    unmount();
+  });
+
+  it("plays through both halves of a dissolve without dropping the preloaded frame during a seek", () => {
+    vi.useFakeTimers();
+    const { seek, result, incoming, ready, expectMix, unmount } = dissolvePreview();
+    seek(3.744);
+    act(() => result.current.play());
+    act(() => vi.advanceTimersByTime(16));
+    expectMix(0);
+    ready(incoming, 1);
+    act(() => vi.advanceTimersByTime(128));
+    expectMix(0.25);
+    ready(incoming, 4);
+    for (const weight of [0.5, 0.75, 1]) {
+      act(() => vi.advanceTimersByTime(128));
+      expectMix(weight);
+    }
+    unmount();
+  });
+
+  it("keeps a paused selected storyboard clean at the cut even after the previous video finishes seeking", () => {
+    const { stage, result, seek, unmount } = transitionPreview("dissolve", "U2.png");
+    const video = stage.querySelector("video")!;
+    const image = stage.querySelector("img")!;
+    Object.defineProperty(image, "naturalWidth", { value: 120 });
+    seek(3.9);
+    act(() => result.current.seek(4, "clip"));
+    expect(result.current.t).toBe(4);
+    expect(image).toHaveStyle({ opacity: "1" });
+    Object.defineProperty(video, "readyState", { value: 4 });
+    video.dispatchEvent(new Event("seeked"));
+    expect(image).toHaveStyle({ opacity: "1" });
+    expect(video).toHaveClass("invisible");
+    seek(4);
+    expect(image).toHaveStyle({ opacity: "0.5" });
+    unmount();
+  });
+
+  it("shows flash white at the scrubbed cut but not when inspecting that clip", () => {
+    const { result, seek, unmount } = transitionPreview("flash_white");
+    act(() => result.current.seek(4, "clip"));
+    expect(result.current.flash).toBeNull();
+    seek(4);
+    expect(result.current.flash).toEqual({ white: true, opacity: 1 });
+    unmount();
   });
 
   function playingPreview() {
