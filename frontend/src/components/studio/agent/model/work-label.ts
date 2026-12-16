@@ -71,7 +71,6 @@ export type EpisodeRefs = readonly Pick<EpisodeMeta, "episode" | "title" | "scri
 
 const SUMMARY_JOINER = " · ";
 const MAX_LISTED = 3;
-const MAX_FALLBACK_CHARS = 120;
 
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -239,12 +238,6 @@ function builtinSummary(name: string, input: ToolInput, t: TFunction, f: Summary
   }
 }
 
-function fallbackSummary(input: ToolInput): string {
-  if (Object.keys(input).length === 0) return "";
-  const json = JSON.stringify(input);
-  return json.length > MAX_FALLBACK_CHARS ? `${json.slice(0, MAX_FALLBACK_CHARS)}…` : json;
-}
-
 export interface WorkLabel {
   name: string;
   summary: string;
@@ -311,7 +304,7 @@ export function toolLabel(
     const summarize = ARCREEL_TOOL_SUMMARIES[id];
     return {
       name: t(`dashboard:tool_name_${id}`, { defaultValue: id }),
-      summary: summarize ? summarize(args, f) : fallbackSummary(args),
+      summary: summarize ? summarize(args, f) : "",
       icon: arcreelToolIcon(id),
     };
   }
@@ -319,7 +312,7 @@ export function toolLabel(
   const builtin = BUILTIN_TOOLS[name];
   return {
     name: builtin ? t(`dashboard:${builtin.key}`) : name,
-    summary: builtinSummary(name, args, t, f) ?? fallbackSummary(args),
+    summary: builtinSummary(name, args, t, f) ?? "",
     icon: builtin?.icon ?? Wrench,
   };
 }

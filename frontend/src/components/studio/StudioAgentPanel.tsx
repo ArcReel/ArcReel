@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AgentHeader } from "./agent/AgentHeader";
-import { AgentSubagentStrip } from "./agent/AgentSubagentStrip";
 import { AgentSubagentView, SubagentNavContext } from "./agent/AgentSubagentView";
 import { AgentMessageList, type AgentMessageListHandle } from "./agent/AgentMessageList";
 import type { AgentComposerHandle } from "./agent/AgentComposer";
@@ -64,7 +63,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     }
   }, [approvalPending, location, go]);
 
-  // 子会话：父会话里的 Agent/Task 调用，列在顶部，点开后只读查看，可随时回到父会话。
+  // 子会话：父会话里的 Agent/Task 调用，显示在消息流，点开后只读查看，可随时回到父会话。
   const subagents = useMemo(() => collectSubagents(turns, draftTurn), [turns, draftTurn]);
   const [subagentId, setSubagentId] = useState<string | null>(null);
   const [subagentSession, setSubagentSession] = useState(currentSessionId);
@@ -112,9 +111,8 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
         drawer && "absolute inset-y-(--studio-gap) left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w)",
       )}
     >
-      <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
-      {subagents.length > 0 && <div hidden={!!openSubagent}><AgentSubagentStrip blocks={subagents} onOpen={enter} /></div>}
-      {openSubagent && <AgentSubagentView block={openSubagent} />}
+      <AgentHeader child={openSubagent} onClose={closeAgent} />
+      {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
       <SubagentNavContext.Provider value={enter}>
         <div hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
           <AgentMessageList

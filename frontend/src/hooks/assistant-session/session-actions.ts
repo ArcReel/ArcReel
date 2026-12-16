@@ -430,7 +430,10 @@ export function createAssistantSessionActions(deps: {
   const interrupt = async (projectName: string | null) => {
     const operation = lifecycle.sessionOperation(projectName);
     const { sessionId } = operation;
-    if (!projectName || !sessionId || !operation.isCurrent() || stream.getStatus() !== "running") return;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+    // 重连时审批和提问可能先于运行状态到达，此时仍要能停止这一轮。
+    const { pendingApprovals, pendingQuestion } = store.getState();
+    if (stream.getStatus() !== "running" && !pendingApprovals.length && !pendingQuestion) return;
 
     store.getState().setInterrupting(true);
     try {

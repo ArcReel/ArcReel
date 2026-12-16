@@ -27,7 +27,7 @@ export type EstimateState =
   | { status: "ready"; estimate: GenerationEstimate }
   | { status: "failed"; message: string; retry: () => void };
 
-/** 与付费按钮、批量清单共用 POST generation/estimate；价格未知照常显示，不阻止批准。 */
+/** 与付费按钮、批量清单共用 POST generation/estimate；未返回报价时仍可批准。 */
 export function useGenerationEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
   const project = useProjectsStore((s) => s.currentProjectName);
   const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));

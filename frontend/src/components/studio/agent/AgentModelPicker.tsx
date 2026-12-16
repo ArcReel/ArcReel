@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Shield, Star, Terminal, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -31,6 +31,7 @@ import type { ReasoningEffort } from "@/types/system/system";
 import { reportNonAbortError, voidCall } from "@/utils/async";
 
 export interface AgentModelPickerProps {
+  anchor: RefObject<HTMLDivElement | null>;
   sessionConfig: AgentSessionConfig | null;
   hasExistingSession: boolean;
   disabled: boolean;
@@ -187,7 +188,7 @@ function useAgentModelOptions(pickerOpen: boolean) {
   return { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry };
 }
 
-/** 右列的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
+/** 底栏的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
 function useCandidateEfforts(open: boolean, candidate: Candidate | null, current: AgentSessionConfig | null) {
   const [entry, setEntry] = useState<{ candidate: Candidate; data: AgentModelCapabilitiesResponse | null } | null>(null);
   const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort | null>(null);
@@ -224,6 +225,7 @@ function useCandidateEfforts(open: boolean, candidate: Candidate | null, current
 }
 
 function ModelPicker({
+  anchor,
   sessionConfig,
   hasExistingSession,
   disabled,
@@ -233,6 +235,8 @@ function ModelPicker({
   onSwitchConfig,
 }: AgentModelPickerProps) {
   const { t } = useTranslation(["dashboard", "common"]);
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const measurePanel = useCallback((node: HTMLButtonElement | null) => setPanel(node?.closest("aside") ?? null), []);
   const { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
   const selectedKey = currentKey(sessionConfig);
@@ -303,6 +307,7 @@ function ModelPicker({
           <InputGroupButton
             size="xs"
             disabled={controlsDisabled}
+            ref={measurePanel}
             data-testid="agent-model-switcher-trigger"
             aria-label={t("dashboard:agent_switch_model_connection", { current: triggerLabel })}
             className="min-w-0 max-w-48 shrink justify-start"
@@ -324,8 +329,12 @@ function ModelPicker({
       </PopoverTrigger>
       <PopoverContent
         side="top"
-        align="start"
-        className="sg-agent-picker w-[min(40rem,calc(100vw-2rem))] data-closed:overflow-hidden"
+        anchor={anchor}
+        sideOffset={6}
+        collisionBoundary={panel ?? undefined}
+        collisionPadding={12}
+        collisionAvoidance={{ side: "none", align: "shift" }}
+        className="sg-agent-picker w-[min(var(--anchor-width),var(--available-width),36rem)] gap-0 rounded-2xl p-0"
         data-testid="agent-model-picker"
       >
         {loadState === "failed" ? (
@@ -334,124 +343,125 @@ function ModelPicker({
             <Button variant="outline" size="sm" onClick={retry}>{t("common:retry")}</Button>
           </div>
         ) : loadState === "loading" ? (
-          <div className="flex h-80"><AgentOptionsSkeleton columns={3} /></div>
+          <div className="flex p-2"><AgentOptionsSkeleton columns={2} /></div>
         ) : sources.length === 0 ? (
           <p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
         ) : (
-          <div className="grid h-80 grid-cols-[24%_minmax(0,1fr)_25%] divide-x divide-border">
-            <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
-              {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
-                const active = !needle && source === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setQuery("");
-                      setHighlightKey(null);
-                      setSource(item.key);
-                    }}
-                    className={cn(
-                      "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
-                      active && "bg-primary/12 text-foreground",
-                    )}
-                  >
-                    {item.key.startsWith("provider:")
-                      ? <ProviderIcon providerId={item.key.slice(9)} className="size-4 shrink-0" />
-                      : <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex min-h-0 flex-col gap-1.5 p-1.5">
-              <InputGroup className="h-8 shrink-0">
-                <InputGroupAddon>
-                  <Search aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("dashboard:agent_picker_search")}
-                  aria-label={t("dashboard:agent_picker_search")}
-                />
-              </InputGroup>
-              <ul aria-label={t("dashboard:agent_picker_models")} className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-                {listed.length === 0 && (
-                  <li className="px-2 py-1.5 text-xs text-muted-foreground">
-                    {source === FAVORITES && !needle ? t("dashboard:agent_picker_favorites_empty") : t("dashboard:agent_picker_no_match")}
-                  </li>
-                )}
-                {listed.map((candidate) => {
-                  const reason = lockReason(candidate);
-                  const isSelected = candidate === selected;
-                  const starred = favorites.includes(candidate.key);
+          <>
+            <div className="grid max-h-80 min-h-0 grid-cols-[34%_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] divide-x divide-border">
+              <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
+                {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
+                  const active = !needle && source === item.key;
                   return (
-                    <li
-                      key={candidate.key}
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setQuery("");
+                        setHighlightKey(null);
+                        setSource(item.key);
+                      }}
                       className={cn(
-                        "group/model flex min-w-0 items-center gap-1 rounded-md pr-1 hover:bg-muted/70",
-                        candidate.key === highlight?.key && "bg-muted",
+                        "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                        active && "bg-primary/12 text-foreground",
                       )}
-                      onPointerEnter={() => setHighlightKey(candidate.key)}
                     >
-                      <button
-                        type="button"
-                        disabled={controlsDisabled || reason !== null}
-                        title={reason ?? undefined}
-                        aria-current={isSelected ? "true" : undefined}
-                        data-testid={`agent-option-${candidate.key}`}
-                        onFocus={() => setHighlightKey(candidate.key)}
-                        onClick={() => {
-                          setHighlightKey(candidate.key);
-                          if (!isSelected) apply(lockedPatch(candidate));
-                        }}
-                        className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-                          {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
-                        </span>
-                        {(needle || source === FAVORITES) && (
-                          <span className="max-w-full truncate text-muted-foreground">{candidate.sourceLabel}</span>
-                        )}
-                        {reason && <span className="max-w-full truncate text-muted-foreground">{reason}</span>}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={starred}
-                        disabled={savingFavorites}
-                        aria-label={t(starred ? "dashboard:agent_picker_unfavorite" : "dashboard:agent_picker_favorite", { name: candidate.label })}
-                        onClick={() => toggleFavorite(candidate.key)}
-                        className={cn(
-                          "grid size-6 shrink-0 place-items-center rounded-md outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50",
-                          !starred && "opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
-                        )}
-                      >
-                        <Star aria-hidden className={cn("size-3.5", starred ? "fill-current text-primary" : "text-muted-foreground")} />
-                      </button>
-                    </li>
+                      {item.key.startsWith("provider:")
+                        ? <ProviderIcon providerId={item.key.slice(9)} className="size-4 shrink-0" />
+                        : <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    </button>
                   );
                 })}
-              </ul>
-              {favoriteError && (
-                <p role="alert" className="shrink-0 px-1 text-xs text-destructive">
-                  {t(favoriteError === "limit" ? "dashboard:agent_picker_favorites_limit" : "dashboard:agent_picker_favorites_failed")}
-                </p>
-              )}
+              </div>
+              <div className="flex min-h-0 min-w-0 flex-col gap-1.5 p-1.5">
+                <InputGroup className="h-8 shrink-0">
+                  <InputGroupAddon>
+                    <Search aria-hidden />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={t("dashboard:agent_picker_search")}
+                    aria-label={t("dashboard:agent_picker_search")}
+                  />
+                </InputGroup>
+                <ul aria-label={t("dashboard:agent_picker_models")} className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+                  {listed.length === 0 && (
+                    <li className="px-2 py-1.5 text-xs text-muted-foreground">
+                      {source === FAVORITES && !needle ? t("dashboard:agent_picker_favorites_empty") : t("dashboard:agent_picker_no_match")}
+                    </li>
+                  )}
+                  {listed.map((candidate) => {
+                    const reason = lockReason(candidate);
+                    const isSelected = candidate === selected;
+                    const starred = favorites.includes(candidate.key);
+                    return (
+                      <li
+                        key={candidate.key}
+                        className={cn(
+                          "group/model flex min-w-0 items-center gap-1 rounded-md pr-1 hover:bg-muted/70",
+                          candidate.key === highlight?.key && "bg-muted",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          disabled={controlsDisabled || reason !== null}
+                          title={reason ?? undefined}
+                          aria-current={isSelected ? "true" : undefined}
+                          data-testid={`agent-option-${candidate.key}`}
+                          onFocus={() => setHighlightKey(candidate.key)}
+                          onClick={() => {
+                            setHighlightKey(candidate.key);
+                            if (!isSelected) apply(lockedPatch(candidate));
+                          }}
+                          className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <span className="flex w-full min-w-0 items-center gap-1.5">
+                            <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
+                            {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+                          </span>
+                          {(needle || source === FAVORITES) && (
+                            <span className="max-w-full truncate text-muted-foreground">{candidate.sourceLabel}</span>
+                          )}
+                          {reason && <span className="max-w-full truncate text-muted-foreground">{reason}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={starred}
+                          disabled={savingFavorites}
+                          aria-label={t(starred ? "dashboard:agent_picker_unfavorite" : "dashboard:agent_picker_favorite", { name: candidate.label })}
+                          onClick={() => toggleFavorite(candidate.key)}
+                          className={cn(
+                            "grid size-6 shrink-0 place-items-center rounded-md outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50",
+                            !starred && "opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
+                          )}
+                        >
+                          <Star aria-hidden className={cn("size-3.5", starred ? "fill-current text-primary" : "text-muted-foreground")} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {favoriteError && (
+                  <p role="alert" className="shrink-0 px-1 text-xs text-destructive">
+                    {t(favoriteError === "limit" ? "dashboard:agent_picker_favorites_limit" : "dashboard:agent_picker_favorites_failed")}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-col gap-1.5 border-t p-2">
               {hasExistingSession && (
-                <p role="note" data-testid="agent-switch-cache-warning" className="shrink-0 px-1 text-xs text-muted-foreground">
+                <p role="note" data-testid="agent-switch-cache-warning" className="text-xs text-muted-foreground">
                   {t("dashboard:agent_switch_model_cache_warning")}
                 </p>
               )}
-            </div>
-            <div className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5" aria-label={t("dashboard:agent_reasoning_effort_label")} role="group">
-              <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("dashboard:agent_reasoning_effort_label")}</p>
               {highlight && highlight.engines.length > 1 && highlightIsCurrent && !lockedEngine && (
                 <SegmentedControl
+                  className="min-w-0 [&_button]:min-w-0 [&_button]:flex-1 [&_button]:px-1 [&_.sg-seg-label]:truncate"
                   label={t("agent_switch_connection_label")}
                   options={highlight.engines.map(route => ({
                     value: route.engine_kind, label: engineLabel(route.engine_kind, null, t), disabled: controlsDisabled,
@@ -463,41 +473,36 @@ function ModelPicker({
                   }}
                 />
               )}
-              {!highlight ? null : efforts.hidden ? (
-                <p className="px-2 text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_hidden")}</p>
-              ) : efforts.loading ? (
-                <AgentOptionsSkeleton />
-              ) : (
+              {highlight && !efforts.hidden && (
                 <>
-                  {effortRows.map((effort) => {
-                    const lockedOut = lockReason(highlight) !== null;
-                    const active = currentEffort !== undefined && currentEffort === effort;
-                    return (
-                      <button
-                        key={effort ?? "engine"}
-                        type="button"
-                        aria-pressed={active}
-                        disabled={controlsDisabled || lockedOut}
-                        onClick={() =>
-                          apply(highlightIsCurrent ? { reasoning_effort: effort } : { ...lockedPatch(highlight), reasoning_effort: effort })
-                        }
-                        className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-primary/12 disabled:opacity-45"
-                      >
-                        <span className="min-w-0 flex-1 truncate">{effortLabel(effort)}</span>
-                        {effort === defaultRow && (
-                          <span className="shrink-0 text-muted-foreground">{t("dashboard:agent_reasoning_effort_default_short")}</span>
-                        )}
-                        {active && <Check aria-hidden className="size-3.5 shrink-0 text-primary" />}
-                      </button>
-                    );
-                  })}
-                  {!efforts.known && (
-                    <p className="px-2 pt-1 text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_unknown")}</p>
+                  <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                    {t("dashboard:agent_reasoning_effort_label")}
+                    {efforts.loading ? <Loader2 aria-hidden className="size-3 animate-spin" /> : (
+                      <span>{t("dashboard:agent_reasoning_effort_default_short")} · {effortLabel(defaultRow)}</span>
+                    )}
+                  </div>
+                  <SegmentedControl
+                    label={t("dashboard:agent_reasoning_effort_label")}
+                    className="min-w-0 [&_button]:h-7 [&_button]:min-w-0 [&_button]:grow [&_button]:px-1 [&_button]:text-xs [&_.sg-seg-label]:truncate"
+                    value={currentEffort === undefined ? "" : currentEffort ?? "engine"}
+                    options={effortRows.map(effort => ({
+                      value: effort ?? "engine",
+                      label: effortLabel(effort),
+                      title: effortLabel(effort),
+                      disabled: controlsDisabled || efforts.loading || !!lockReason(highlight),
+                    }))}
+                    onChange={value => {
+                      const reasoning_effort = efforts.allowed.find(effort => effort === value) ?? null;
+                      apply(highlightIsCurrent ? { reasoning_effort } : { ...lockedPatch(highlight), reasoning_effort });
+                    }}
+                  />
+                  {!efforts.known && !efforts.loading && (
+                    <p className="text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_unknown")}</p>
                   )}
                 </>
               )}
             </div>
-          </div>
+          </>
         )}
       </PopoverContent>
     </Popover>
@@ -511,6 +516,8 @@ function PermissionChip({
   onSwitchConfig,
 }: Pick<AgentModelPickerProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
   const { t } = useTranslation("dashboard");
+  const [open, setOpen] = useState(false);
+  if (disabled && open) setOpen(false);
   const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "auto";
   const caps = sessionConfig?.capabilities;
   const supported = (mode: PermissionMode) =>
@@ -527,7 +534,7 @@ function PermissionChip({
       : null;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         render={
           <InputGroupButton
@@ -556,14 +563,12 @@ function PermissionChip({
               if (next !== currentMode) voidCall(onSwitchConfig({ permission_mode: next as PermissionMode }));
             }}
           >
-            {ALL_PERMISSION_MODES.map((mode) => (
-              <DropdownMenuRadioItem key={mode} value={mode} disabled={!supported(mode)} closeOnClick className="items-start">
+            {ALL_PERMISSION_MODES.filter(supported).map((mode) => (
+              <DropdownMenuRadioItem key={mode} value={mode} closeOnClick className="items-start">
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span>{modeName(mode)}</span>
                   <span className="text-xs text-muted-foreground">
-                    {supported(mode)
-                      ? t(`dashboard:agent_permission_desc_${mode.replace(/-/g, "_")}`)
-                      : t("dashboard:agent_permission_unsupported")}
+                    {t(`dashboard:agent_permission_desc_${mode.replace(/-/g, "_")}`)}
                   </span>
                 </span>
               </DropdownMenuRadioItem>

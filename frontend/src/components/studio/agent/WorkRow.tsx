@@ -61,7 +61,7 @@ export function WorkRow({ icon: Icon, name, summary, status, children, onOpen }:
 
   if (onOpen) {
     return (
-      <Button variant="ghost" size="xs" className="-ml-2 max-w-full" onClick={onOpen}>
+      <Button variant="ghost" size="xs" className="max-w-full justify-start self-start text-muted-foreground" onClick={onOpen}>
         {head}
         <ChevronRight data-icon="inline-end" aria-hidden />
       </Button>

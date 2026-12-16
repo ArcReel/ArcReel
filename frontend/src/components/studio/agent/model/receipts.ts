@@ -11,7 +11,6 @@ export interface ScriptReceipt {
 }
 export interface BatchReceipt {
   kind: "batch";
-  id: string;
   total: number;
   done: number;
   failed: number;
@@ -42,7 +41,7 @@ export function toolReceipt(block: ContentBlock): ScriptReceipt | BatchReceipt |
       Array.isArray(batch.members) && Array.isArray(batch.skipped)) {
     const { total, succeeded, failed } = batch.counts;
     if (typeof total !== "number" || typeof succeeded !== "number" || typeof failed !== "number") return null;
-    return { kind: "batch", id: batch.batch_id, total, done: succeeded, failed, skipped: batch.skipped.length,
+    return { kind: "batch", total, done: succeeded, failed, skipped: batch.skipped.length,
       targets: batch.members.flatMap(row => object(row) && typeof row.unit_id === "string" ? [row.unit_id] : []) };
   }
   return null;

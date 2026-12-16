@@ -434,12 +434,12 @@ html[data-studio-glass] [data-change-dot]::after {
     transform-origin: var(--transform-origin, center);
     transition: opacity 160ms var(--sg-ease-out), scale 160ms var(--sg-ease-out);
 }
+/* 模型选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
+.sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
 .sg-popup[data-ending-style] {
     transition-duration: 135ms;
     transition-timing-function: cubic-bezier(.4, 0, 1, 1);
 }
-/* 三栏选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
-.sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
 .sg-agent-picker { will-change: opacity, scale; }
 .sg-popup:is([data-starting-style], [data-ending-style]) { opacity: 0; scale: .96; }
 @starting-style {

@@ -277,8 +277,9 @@ describe("工作台抽屉", () => {
     act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
       { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
     ] }] }));
-    fireEvent.click(screen.getByRole("button", { name: "检查光线" }));
+    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
     expect(screen.getByText("光线一致")).toBeVisible();
+    expect(screen.getByRole("button", { name: "返回主会话" })).toBeVisible();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByText("光线一致")).not.toBeInTheDocument();
     expect(input()).toHaveValue("留在这里");

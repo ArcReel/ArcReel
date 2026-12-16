@@ -207,7 +207,7 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
 });
 
-it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏保留会话短标题", async () => {
+it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏用提示显示会话全名", async () => {
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
@@ -216,7 +216,9 @@ it("待处理项与下一步合并为单一入口，选中后跳转并提供返�
     { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "write_script", shot_number: null },
   ] });
   const router = await openWorkbench("live/episodes/1/script");
-  expect(screen.getByRole("button", { name: /修正夜景灯光/ })).toHaveTextContent("修正夜景");
+  const session = screen.getByRole("button", { name: /修正夜景灯光/ });
+  expect(session).toHaveAttribute("title", "修正夜景灯光 · 空闲");
+  expect(session).not.toHaveTextContent("修正夜景");
   fireEvent.click(screen.getByTestId("studio-next-step"));
   const panel = await screen.findByRole("dialog", { name: "待处理清单" });
   fireEvent.click(within(panel).getByRole("button", { name: /第 2 集/ }));

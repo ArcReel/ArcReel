@@ -36,6 +36,8 @@ When the Agent requests approval to generate storyboard grids, the card lists el
 
 ### Queue, steer, and rewrite messages {#queued-messages}
 
+When an approval card appears, choose **Allow** or **Deny** for the current request. To request changes, type your feedback in the composer and send it. This declines the request and gives the Agent your feedback. Your original message draft returns after review. Use **Stop reply** to interrupt the entire turn. The permission menu lists only modes supported by the active engine.
+
 You can send more messages while the agent works. The server keeps pending messages across restarts. You can edit, delete, or reorder them until delivery starts. The server sends the first message once the current turn ends and all questions and approvals have been resolved.
 
 - To add instructions to the current turn, select **Interject** on a pending message. If the engine does not support steering, choose **Run next** to move it to the front of the queue.

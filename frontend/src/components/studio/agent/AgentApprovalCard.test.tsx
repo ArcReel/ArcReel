@@ -28,28 +28,31 @@ describe("AgentApprovalCard", () => {
     "only offers a one-time grant for %s",
     (category) => {
       render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={vi.fn()} />);
-      expect(screen.queryByRole("button", { name: "本会话允许" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "仅本次允许" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: "本会话都允许" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
     },
   );
 
-  it("emits allow_once, allow_session, deny, and deny_with_feedback", () => {
+  it.each(["edit", "file_write"] as const)("offers a session grant for %s alongside allow and deny", (category) => {
     const onRespond = vi.fn();
-    render(<AgentApprovalCard pendingApproval={makeApproval()} responding={false} onRespond={onRespond} />);
+    render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={onRespond} />);
 
     fireEvent.click(screen.getByTestId("agent-approval-allow-once"));
-    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_once", undefined);
+    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_once");
 
-    fireEvent.click(screen.getByTestId("agent-approval-allow-session"));
-    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_session", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "本会话都允许" }));
+    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_session");
 
     fireEvent.click(screen.getByTestId("agent-approval-deny"));
-    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "deny", undefined);
+    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "deny");
+  });
 
-    fireEvent.click(screen.getByTestId("agent-approval-deny-feedback-toggle"));
-    const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "请改用只读工具" } });
-    fireEvent.click(screen.getByTestId("agent-approval-deny-feedback-submit"));
-    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "deny_with_feedback", "请改用只读工具");
+  it("shows the action once without an unpriced estimate or serialized tool input", () => {
+    render(<AgentApprovalCard pendingApproval={makeApproval({
+      category: "generate", tool_name: "mcp__arcreel__generate_storyboards", tool_input: { script: "episode_1.json" },
+    })} responding={false} onRespond={vi.fn()} />);
+    const card = screen.getByRole("region", { name: "待审批操作" });
+    expect(card).toHaveTextContent("生成分镜图");
+    expect(card).not.toHaveTextContent(/生成\s*生成|价格未知|调用参数|episode_1\.json.*}/);
   });
 });

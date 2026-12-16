@@ -4,7 +4,7 @@ import { AgentComposer, type AgentComposerHandle } from "./AgentComposer";
 import { useTranslation } from "react-i18next";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { FocusTarget } from "@/types";
+import type { FocusTarget, PendingApproval } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
@@ -29,30 +29,41 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
   const config = useAssistantStore((s) => s.sessionConfig);
   const archived = config?.archived_readonly;
   const sending = useAssistantStore((s) => s.sending);
-  const interaction = useAssistantStore((s) => !!s.pendingQuestion || s.answeringQuestion || !!s.pendingApprovals.length);
+  const question = useAssistantStore(s => !!s.pendingQuestion || s.answeringQuestion);
+  const approvals = useAssistantStore(s => s.pendingApprovals);
+  const approval = question ? undefined : approvals.find(item => item.approval_id === approvalId) ?? approvals[0];
+  const responding = useAssistantStore(s => s.respondingApprovalId !== null);
   const running = useAssistantStore(s => s.sessionStatus === "running");
+  const placeholder = question ? t("question_waiting")
+    : approval ? t("agent_approval_feedback_placeholder")
+    : running ? t("generating_queue_hint") : t("input_placeholder");
   return (
     <>
-      <AgentInteraction api={agent} approvalId={approvalId} onLocate={onLocate} follow={follow} />
+      {!readonly && (
+        <AgentInteraction api={agent} approvalId={approvalId} pendingApproval={approval} responding={responding}
+          queued={approvals.length - 1} onLocate={onLocate} follow={follow} />
+      )}
       {archived ? (
         <div role="status" className="surface-well flex items-center justify-between gap-2 p-3 text-xs">
           {t("agent_archived_readonly_banner")}
           <Button size="xs" variant="outline" onClick={onNewSession}>{t("new_session_action")}</Button>
         </div>
       ) : (
-        <div hidden={readonly}>
+        <div hidden={readonly} className="shrink-0">
           <AgentComposer
             ref={composer}
             currentRef={currentRef}
             draftKey={draftKey}
-            disabled={interaction || sending}
-            hidden={interaction}
-            running={running}
-            sending={sending}
+            disabled={question || (approval ? responding : sending)}
+            feedbackId={approval?.approval_id}
+            questionPending={question}
+            running={running || question || !!approval}
+            sending={approval ? responding : sending}
             supportsInterrupt={config?.capabilities?.supports_interrupt !== false}
             supportsSteer={config?.capabilities?.supports_steer}
-            placeholder={running ? t("generating_queue_hint") : t("input_placeholder")}
+            placeholder={placeholder}
             onSend={(text, images, episode) => { follow?.(); return agent.sendMessage(text, images, draftKey, episode); }}
+            onFeedback={(id, text) => { follow?.(); voidCall(agent.respondApproval(id, "deny_with_feedback", text)); }}
             onInterrupt={() => voidCall(agent.interrupt())}
             onQueueAction={agent.updateQueuedMessage}
             onSwitchConfig={agent.updateSessionConfig}
@@ -67,16 +78,16 @@ function focusApproval(node: HTMLElement | null) {
   node?.focus();
 }
 
-function AgentInteraction({ api, approvalId, onLocate, follow }: {
+function AgentInteraction({ api, approvalId, pendingApproval, queued, responding, onLocate, follow }: {
+  pendingApproval?: PendingApproval;
+  responding: boolean;
+  queued: number;
   api: AssistantSessionApi;
   approvalId?: string | null;
   onLocate?: (target: FocusTarget) => void;
   follow?: () => void;
 }) {
   const pendingQuestion = useAssistantStore((s) => s.pendingQuestion);
-  const pendingApprovals = useAssistantStore((s) => s.pendingApprovals);
-  const pendingApproval = pendingApprovals.find((item) => item.approval_id === approvalId) ?? pendingApprovals[0];
-  const responding = useAssistantStore((s) => s.respondingApprovalId);
   const answering = useAssistantStore((s) => s.answeringQuestion);
   const error = useAssistantStore((s) => s.error);
   const listError = useAssistantStore((s) => s.sessionListError);
@@ -95,10 +106,10 @@ function AgentInteraction({ api, approvalId, onLocate, follow }: {
       ref={approvalId === pendingApproval.approval_id ? focusApproval : undefined}
       pendingApproval={pendingApproval}
       located={approvalId === pendingApproval.approval_id}
-      queued={pendingApprovals.length - 1}
-      responding={responding === pendingApproval.approval_id}
+      queued={queued}
+      responding={responding}
       error={error}
-      onRespond={(id, decision, feedback) => { follow?.(); voidCall(api.respondApproval(id, decision, feedback)); }}
+      onRespond={(id, decision) => { follow?.(); voidCall(api.respondApproval(id, decision)); }}
       onLocate={onLocate}
     />
   );

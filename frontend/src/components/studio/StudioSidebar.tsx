@@ -134,7 +134,7 @@ export function StudioSidebar() {
         {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
           className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
           <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
-            {[...title][0]}
+            {rail ? <Clapperboard aria-hidden className="size-4" /> : [...title][0]}
           </span>}
         {!rail && <div className="min-w-0">
           <h1 className="truncate font-semibold">{title}</h1>
@@ -213,16 +213,13 @@ function EpisodeSection({ rail }: { rail: boolean }) {
   }, [current, rail, episodes.length]);
 
   return (
-    <section aria-labelledby="studio-episodes-heading" className="flex min-h-0 flex-1 flex-col gap-0.5">
-      <div className="flex items-center justify-between">
-        <h2
-          id="studio-episodes-heading"
-          className={rail ? "sr-only" : "shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground"}
-        >
+    <section aria-label={rail ? t("studio_episodes") : undefined} aria-labelledby={rail ? undefined : "studio-episodes-heading"} className="flex min-h-0 flex-1 flex-col gap-0.5">
+      {!rail && <div className="flex items-center justify-between">
+        <h2 id="studio-episodes-heading" className="shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground">
           {t("studio_episodes")} · {episodes.length}
         </h2>
         <NewEpisode />
-      </div>
+      </div>}
       <div ref={listRef} data-testid="studio-episode-list" className="flex min-h-0 flex-1 flex-col gap-0.5 relative overflow-y-auto">
         {episodes.length === 0 && !rail ? (
           <div className="px-2 py-1.5 text-sm">
@@ -301,7 +298,13 @@ function SessionSection({ rail }: { rail: boolean }) {
           className={cn(rowClass(false, rail), !rail && "min-w-0 flex-1")}
         >
           {rail ? (
-            <BrandOrb size="sm" busy={aggregate === "running"} />
+            <span className="relative inline-flex">
+              <BrandOrb size="sm" busy={aggregate === "running"} />
+              {aggregate && <span aria-hidden className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-(--sg-island)",
+                aggregate === "attention" ? "bg-warn" : aggregate === "error" ? "bg-destructive" : "bg-primary",
+              )} />}
+            </span>
           ) : (
             <>
               <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
@@ -311,7 +314,7 @@ function SessionSection({ rail }: { rail: boolean }) {
               {sessions.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span> : null}
             </>
           )}
-          {aggregate ? <SessionStateIcon state={aggregate} /> : null}
+          {!rail && aggregate ? <SessionStateIcon state={aggregate} /> : null}
         </button>
         <Button
           variant="ghost"
@@ -344,11 +347,11 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-current={open ? "true" : undefined}
                   aria-label={label}
                   title={rail ? label : undefined}
-                  className={cn(rowClass(open, rail), rail ? "rail-pin h-auto flex-col gap-1 py-1" : "pr-8")}
+                  className={cn(rowClass(open, rail), !rail && "pr-8")}
                   onClick={() => openSession(session.id)}
                 >
                   <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
-                  {rail ? <span className="max-w-full truncate text-[.735rem] leading-tight">{[...name.trim()].slice(0, 4).join("")}</span> : (
+                  {!rail && (
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate">{name}</span>
                       <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>

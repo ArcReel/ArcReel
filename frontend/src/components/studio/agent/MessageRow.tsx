@@ -86,7 +86,7 @@ function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: s
 
   return (
     <Message align="end">
-      <MessageContent>
+      <MessageContent className="flex-row-reverse flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <Bubble variant="tinted" align="end" className="surface-well max-w-[88%] rounded-2xl rounded-br-md text-foreground">
           <BubbleContent>
             <div className="flex flex-col gap-2">
@@ -186,7 +186,7 @@ function ActionRow({ align, children }: { align: "start" | "end"; children: Reac
     <div
       className={
         align === "end"
-          ? "flex h-7 items-center gap-0.5 self-end opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+          ? "flex h-7 items-center gap-0.5 opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
           : "flex h-7 items-center gap-0.5 self-start opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
       }
     >

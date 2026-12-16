@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ArrowUp, Loader2, AtSign, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUp, Loader2, AtSign, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import {
@@ -44,7 +44,9 @@ interface AgentComposerProps {
   supportsInterrupt?: boolean;
   supportsSteer?: boolean;
   placeholder: string;
-  hidden?: boolean;
+  questionPending?: boolean;
+  feedbackId?: string;
+  onFeedback?: (id: string, text: string) => void;
   onSend: (text: string, images?: AttachedImage[], episodeId?: number) => Promise<boolean>;
   onInterrupt: () => void;
   onQueueAction: AssistantSessionApi["updateQueuedMessage"];
@@ -80,7 +82,9 @@ export function AgentComposer({
   supportsInterrupt = true,
   supportsSteer = false,
   placeholder,
-  hidden,
+  questionPending = false,
+  feedbackId,
+  onFeedback,
   onSend,
   onInterrupt,
   onQueueAction,
@@ -93,7 +97,11 @@ export function AgentComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
-  const text = useAssistantStore((s) => s.composerDrafts[draftKey]?.text ?? "");
+  // 审批只接收纯文本。原会话草稿、引用和附件保留到审批结束。
+  const [feedback, setFeedback] = useState({ id: feedbackId, text: "" });
+  if (feedback.id !== feedbackId) setFeedback({ id: feedbackId, text: "" });
+  const draftText = useAssistantStore((s) => s.composerDrafts[draftKey]?.text ?? "");
+  const text = feedbackId ? feedback.text : draftText;
   const setText = useCallback((value: string) => useAssistantStore.getState().setComposerDraft(draftKey, value), [draftKey]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -127,13 +135,12 @@ export function AgentComposer({
   // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
   const input = useAssistantStore((s) => s.input);
   const [shownDraftKey, setShownDraftKey] = useState(draftKey);
-  if (slash && (input || draftKey !== shownDraftKey)) closeSlash();
+  if (slash && (feedbackId || questionPending || input || draftKey !== shownDraftKey)) closeSlash();
   if (draftKey !== shownDraftKey) {
     setShownDraftKey(draftKey);
     if (images.length > 0) removeImages(images.map((image) => image.id));
     invalidatePendingTranscodes();
   }
-  const showQueue = useAssistantStore((s) => s.queuedMessages.length > 0);
   const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
@@ -143,24 +150,19 @@ export function AgentComposer({
   const accountChanged = Boolean(sessionConfig?.account_changed);
   const switchBlocked = disabled || running || hasQueuedMessages;
   const switchDisabled = switchBlocked || switchingConfig;
-  const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
-  const hasContent = text.trim().length > 0 || images.length > 0;
+  const attachDisabled = !!feedbackId || disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
+  const hasContent = text.trim().length > 0 || (!feedbackId && images.length > 0);
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
-  const canSend =
-    !disabled &&
-    !switchingConfig &&
-    !connectionMissing &&
-    !accountChanged &&
-    !isReading &&
-    hasContent &&
-    !tooManyImages;
+  const canSend = !disabled && hasContent && (feedbackId
+    ? !!onFeedback
+    : !switchingConfig && !connectionMissing && !accountChanged && !isReading && !tooManyImages);
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const frozenRef = useAssistantStore((s) => s.composerDrafts[draftKey]?.reference);
   const setReference = useAssistantStore((s) => s.setComposerReference);
   useEffect(() => {
-    if (text.trim() && frozenRef === undefined) setReference(draftKey, currentRef);
-  }, [currentRef, draftKey, frozenRef, text, setReference]);
+    if (draftText.trim() && frozenRef === undefined) setReference(draftKey, currentRef);
+  }, [currentRef, draftKey, frozenRef, draftText, setReference]);
   const draftRef = frozenRef === "dismissed" ? null : frozenRef === undefined ? currentRef : frozenRef;
   const stale = frozenRef !== "dismissed" && frozenRef !== undefined && currentRef !== null && JSON.stringify(frozenRef) !== JSON.stringify(currentRef);
 
@@ -181,32 +183,34 @@ export function AgentComposer({
     [draftRef, refLabel, t],
   );
 
-  const referenceChip = draftRef || stale ? (
-    <div data-testid="studio-agent-draft-ref" className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-      {draftRef && (
-        <span className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md bg-muted pr-0.5 pl-1.5 text-foreground">
-          <AtSign aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{stale ? t("studio_agent_ref_still", { ref: refLabel(draftRef) }) : refLabel(draftRef)}</span>
-          <button
-            type="button"
-            aria-label={t("studio_agent_ref_remove", { ref: refLabel(draftRef) })}
-            onClick={() => setReference(draftKey, "dismissed")}
-            className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <X aria-hidden className="size-3" />
-          </button>
-        </span>
-      )}
+  const referenceChip = !feedbackId && (draftRef || stale) ? (
+    <div data-testid="studio-agent-draft-ref" className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-1 text-xs text-foreground">
+      {draftRef && <>
+        <AtSign aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate">{refLabel(draftRef)}</span>
+      </>}
       {stale && currentRef && (
-        <Button type="button" variant="link" size="xs" onClick={() => setReference(draftKey, currentRef)}>
-          {t("studio_agent_ref_rebind", { ref: refLabel(currentRef) })}
-        </Button>
+        <button type="button" onClick={() => setReference(draftKey, currentRef)}
+          aria-label={t("studio_agent_ref_rebind", { ref: refLabel(currentRef) })}
+          className="inline-flex min-w-0 items-center gap-1 rounded-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+          <ArrowLeftRight aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{refLabel(currentRef)}</span>
+        </button>
       )}
+      {draftRef && <button type="button" aria-label={t("studio_agent_ref_remove", { ref: refLabel(draftRef) })}
+        onClick={() => setReference(draftKey, "dismissed")}
+        className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-background focus-visible:ring-2 focus-visible:ring-ring">
+        <X aria-hidden className="size-3" />
+      </button>}
     </div>
   ) : null;
 
   const send = useCallback(() => {
     if (!canSend) return;
+    if (feedbackId) {
+      onFeedback?.(feedbackId, text.trim());
+      return;
+    }
     invalidatePendingTranscodes();
     closeSlash();
     const { content, episodeId } = prepareMessage(text.trim());
@@ -215,7 +219,7 @@ export function AgentComposer({
         if (accepted) removeImages(images.map((image) => image.id));
       }),
     );
-  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, prepareMessage, removeImages, text]);
+  }, [canSend, closeSlash, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, prepareMessage, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -274,6 +278,7 @@ export function AgentComposer({
 
   const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
+    if (feedbackId) return setFeedback({ id: feedbackId, text: value });
     setText(value);
     const token = findSlashToken(value, event.target.selectionStart ?? value.length, useAssistantStore.getState().skills);
     setSlash(token);
@@ -305,17 +310,18 @@ export function AgentComposer({
     if (files.length > 0) addFiles(files);
   };
 
-  const hasAttachments = images.length > 0;
+  const hasAttachments = !feedbackId && images.length > 0;
+  const showStop = running && supportsInterrupt;
 
   return (
-    <div hidden={hidden && !showQueue} className="flex shrink-0 flex-col gap-2 p-3 pt-1">
+    <div className="flex shrink-0 flex-col gap-2 px-[12px] pt-1 pb-3">
       <AgentQueuedTray
         onQueueAction={onQueueAction}
-        questionPending={Boolean(hidden)}
+        questionPending={questionPending || !!feedbackId}
         running={running}
         supportsSteer={supportsSteer}
       />
-      <div hidden={hidden}>
+      <div>
         {connectionMissing && (
           <div className="mb-2" data-testid="agent-connection-missing-banner">
             <InlineWarning
@@ -336,7 +342,7 @@ export function AgentComposer({
             <InlineWarning message={t("agent_account_changed_banner")} />
           </div>
         )}
-        {(attachError || tooManyImages) && (
+        {!feedbackId && (attachError || tooManyImages) && (
           <p role="alert" className="mb-2 text-xs text-destructive">
             {tooManyImages ? t("composer_too_many_images_hint", { count: MAX_ATTACHED_IMAGES }) : attachError}
           </p>
@@ -398,12 +404,13 @@ export function AgentComposer({
               aria-expanded={slashOpen}
               aria-controls={slashOpen ? slashListId : undefined}
               aria-activedescendant={slashOpen ? slashActiveId : undefined}
-              disabled={disabled}
+              disabled={disabled && !questionPending}
+              readOnly={questionPending}
               className="min-h-14 max-h-[25vh] text-sm leading-relaxed"
             />
             <InputGroupAddon align="block-end">
               <DropdownMenu>
-                <DropdownMenuTrigger render={<InputGroupButton size="icon-sm" disabled={disabled} aria-label={t("agent_add_context")} />}>
+                <DropdownMenuTrigger render={<InputGroupButton size="icon-sm" disabled={disabled || !!feedbackId} aria-label={t("agent_add_context")} />}>
                   <Plus aria-hidden />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start">
@@ -417,6 +424,7 @@ export function AgentComposer({
               </DropdownMenu>
               <Suspense fallback={<AgentPickerSkeleton />}>
                 <AgentModelPicker
+                  anchor={groupRef}
                   sessionConfig={sessionConfig}
                   hasExistingSession={currentSessionId !== null}
                   disabled={switchBlocked}
@@ -426,17 +434,15 @@ export function AgentComposer({
                   onSwitchConfig={onSwitchConfig}
                 />
               </Suspense>
-              {sending ? (
-                <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
-                  <Loader2 aria-hidden className="animate-spin" />
-                </Button>
-              ) : running && !hasContent && supportsInterrupt ? (
-                <Button variant="outline" size="icon-sm" className="ml-auto shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
+              {showStop && (
+                <Button variant="outline" size="icon-sm" className="shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
                   <Square aria-hidden />
                 </Button>
-              ) : (
-                <Button size="icon-sm" className="ml-auto shrink-0" onClick={send} disabled={!canSend} aria-label={t("send_message")}>
-                  <ArrowUp aria-hidden />
+              )}
+              {(!showStop || hasContent) && (
+                <Button size="icon-sm" className="shrink-0" onClick={send} disabled={!canSend}
+                  aria-label={t(sending ? "send_message_pending" : feedbackId ? "agent_approval_deny_with_feedback" : "send_message")}>
+                  {sending ? <Loader2 aria-hidden className="animate-spin" /> : <ArrowUp aria-hidden />}
                 </Button>
               )}
             </InputGroupAddon>

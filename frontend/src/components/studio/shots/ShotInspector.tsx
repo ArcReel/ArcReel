@@ -336,18 +336,22 @@ function StoryboardFields({
     setLines(lines.map((line, i) => (index === i ? next : line)));
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
   const dock = { ...modelMeta, value, patch, shot, disabled, dirty, videoReady, capsLoading };
+  const { location, go } = useStudio();
+  const bothMissing = modelMeta.noImageModel && modelMeta.unresolved && !value.video_model;
   const bodyText = value[body] ?? "";
+  const speech = [
+    kind === "segments" && bodyText.trim() && t("shots_narration"),
+    kind === "shots" && bodyText.trim() && t("script_voiceover_text"),
+    lines.some(line => line.kind === "voiceover") && t("script_voiceover"),
+    lines.some(line => line.kind === "dialogue") && t("script_line"),
+  ].filter(Boolean).join(" · ");
   const contextPreview = (bodyText || value.source_text || "").replace(/\s+/g, " ").trim();
   return <div className="space-y-3.5 text-sm">
+    {bothMissing && <ModelSetupStrip media="both" onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />}
     <section className={cardClass} aria-label={t("shots_preview_image")}>
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-          <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
-        </h3>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-          {t("shots_chars", { n: Array.from(value.image_prompt ?? "").length })}
-        </span>
-      </div>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+        <ImageIcon aria-hidden className="size-4" />{t("shots_preview_image")}
+      </h3>
       {statusFailed && (
         <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-warn/10 px-2.5 py-1.5 text-xs text-muted-foreground">
           <span>{t("common:load_failed")}</span>
@@ -364,7 +368,11 @@ function StoryboardFields({
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
         <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
       </fieldset>
-      <MediaActionDock media="image" {...dock} />
+      {bothMissing ? (
+        <GenerateButton setupShown noImageModel resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+      ) : (
+        <MediaActionDock media="image" {...dock} />
+      )}
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
@@ -374,7 +382,7 @@ function StoryboardFields({
         <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
           value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
         <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground">
-          <span>{t(lines.length ? "script_line" : "shots_no_lines")}</span>
+          <span>{speech || t("shots_no_lines")}</span>
           <div className="flex items-center">
             <Button size="xs" variant="ghost" className="rounded-full px-1.5"
               onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}>
@@ -408,9 +416,9 @@ function StoryboardFields({
             ))}
           </div>
         )}
-        <Duration kind={kind} value={value} patch={patch} caps={caps} />
+        <Duration kind={kind} value={value} patch={patch} caps={caps} speech={speech} />
       </fieldset>
-      <MediaActionDock media="video" {...dock} />
+      {!bothMissing && <MediaActionDock media="video" {...dock} />}
     </section>
     <details className="group rounded-xl bg-muted/30 px-3 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
@@ -429,13 +437,14 @@ function StoryboardFields({
   </div>;
 }
 
-function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapabilities }) {
+function Duration({ kind, value, patch, caps, speech }: EditorProps & { caps: ModelCapabilities; speech?: string }) {
   const { t } = useTranslation("dashboard");
   const slots = useMemo(
     () => [...(caps.supportedDurations ?? caps.rawDurations ?? [])].sort((a, b) => a - b),
     [caps.supportedDurations, caps.rawDurations],
   );
-  const estimate = useShotTiming(kind, value);
+  const timing = useShotTiming(kind, value);
+  const estimate = speech === "" ? 0 : timing;
   const duration = value.duration_seconds;
   const set = (seconds: number | null) => patch({ duration_seconds: seconds });
   const segmented = slots.length >= 2 && slots.length <= 4;
@@ -459,7 +468,7 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
 
   const hintParts: string[] = [];
   if (unsupported) hintParts.push(t("shots_duration_unsupported", { n: duration }));
-  if (needsLonger) hintParts.push(t("shots_duration_speech_hint", { n: estimate }));
+  if (needsLonger) hintParts.push(t("shots_duration_speech_hint", { speech: speech ?? t("shots_dialogue"), n: estimate }));
   if (exceedsMax) hintParts.push(t("shots_duration_split_hint", { max: maxSlot }));
   const actionLabel = suggested == null
     ? null
@@ -529,14 +538,14 @@ function Duration({ kind, value, patch, caps }: EditorProps & { caps: ModelCapab
   );
 }
 
-function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video"; onConfigure: () => void }) {
+function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video" | "both"; onConfigure: () => void }) {
   const { t } = useTranslation("dashboard");
   const video = media === "video";
   return (
     <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/70 py-1.5 pr-1.5 pl-3">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
         {video ? <Clapperboard aria-hidden className="size-3.5" /> : <ImageIcon aria-hidden className="size-3.5" />}
-        {t(video ? "shots_needs_video_model" : "shots_needs_image_model")}
+        {t(media === "both" ? "shots_needs_models" : video ? "shots_needs_video_model" : "shots_needs_image_model")}
       </span>
       <Button size="xs" variant="outline" onClick={onConfigure}>
         <Settings2 aria-hidden />{t("shots_configure")}
@@ -644,8 +653,9 @@ function MediaActionDock({
   );
 }
 
-export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer }: {
+export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer, setupShown }: {
   footer?: boolean;
+  setupShown?: boolean;
   noImageModel?: boolean;
   secondary?: boolean;
   retry?: boolean;
@@ -676,9 +686,10 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
 
   if (needsModel || (noImageModel && skipped && !running)) {
+    if (setupShown && needsModel) return null;
     return (
       <div className="w-full space-y-1">
-        <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />
+        {!setupShown && <ModelSetupStrip media={action === "video" ? "video" : "image"} onConfigure={() => go({ ...location, view: "settings", settingsTab: "models" })} />}
         {!needsModel && skipped && <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>}
       </div>
     );

@@ -76,7 +76,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
       <span
         className={cn(
           "min-w-0",
-          status === "completed" && "text-muted-foreground line-through",
+          status === "completed" && "text-muted-foreground",
           status === "in_progress" && "text-foreground",
           status === "pending" && "text-subtle-foreground",
         )}

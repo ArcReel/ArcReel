@@ -81,7 +81,7 @@ export function AgentQuestionnaireCard({ pendingQuestion, answering, error, onSu
   return (
     <div
       className={cn(
-        "surface-raised mx-3 mb-3 flex min-h-0 flex-col rounded-xl border border-border p-3",
+        "surface-raised mx-[12px] mb-1 flex min-h-0 flex-col rounded-xl border border-border p-3",
         hasQueuedMessages ? "max-h-[50cqh]" : "max-h-[70cqh]",
       )}
     >

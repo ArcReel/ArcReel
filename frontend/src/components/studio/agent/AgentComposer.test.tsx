@@ -39,7 +39,7 @@ describe("AgentComposer 草稿", () => {
     const input = screen.getByRole("combobox", { name: "Agent 输入" });
     fireEvent.change(input, { target: { value: "改成雨夜" } });
     view.rerender(shot("B02", 2));
-    expect(screen.getByText(/仍发给.*A01/)).toBeVisible();
+    expect(screen.getByText(/A01/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /改为当前.*B02/ }));
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     expect(send).toHaveBeenCalledWith("改成雨夜\n\n（针对第 2 集 · 镜头 B02）", undefined, 2);

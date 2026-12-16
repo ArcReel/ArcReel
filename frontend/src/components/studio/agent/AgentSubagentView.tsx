@@ -1,4 +1,6 @@
-import { createContext, useContext } from "react";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
@@ -11,7 +13,7 @@ import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./model/work-
 /** 子 Agent 在消息里只留一行入口，点开进入只读子会话。 */
 export const SubagentNavContext = createContext<((blockId: string) => void) | null>(null);
 
-export function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
+function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
   const task = block.task_info;
   if (task?.task_status === "failed" || block.is_error) return "error";
   if (task?.task_status === "completed" || block.result !== undefined) return "ok";
@@ -142,18 +144,26 @@ function SubTimeline({
   );
 }
 
-export function AgentSubagentView({ block }: { block: ContentBlock }) {
+export function AgentSubagentView({ block, onBack }: { block: ContentBlock; onBack: () => void }) {
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => { back.current?.focus({ preventScroll: true }); }, [block.id]);
   const { t } = useTranslation("dashboard");
   const subBlocks = (block.sub_turns ?? []).flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
   const conclusion = subagentConclusion(block);
   return (
-    <div data-testid="studio-agent-subagent" className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-      <p role="note" className="text-xs text-muted-foreground">{t("studio_agent_subagent_readonly")}</p>
-      {subBlocks.length > 0 || conclusion ? (
-        <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
-      ) : (
-        <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
-      )}
-    </div>
+    <>
+      <div data-testid="studio-agent-subagent" className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
+        {subBlocks.length > 0 || conclusion ? (
+          <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
+        ) : (
+          <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
+        )}
+      </div>
+      <div className="shrink-0 border-t p-3">
+        <Button ref={back} variant="outline" className="w-full" onClick={onBack}>
+          <ArrowLeft aria-hidden />{t("studio_agent_subagent_back")}
+        </Button>
+      </div>
+    </>
   );
 }
