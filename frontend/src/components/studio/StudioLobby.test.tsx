@@ -22,12 +22,19 @@ const emptyProject = (title: string): ProjectData => ({
   title, content_mode: "drama", style: "", characters: {}, episodes: [],
 });
 
-const summary = (name: string, title: string): ProjectSummary => ({
+const summary = (name: string, title: string, episodes?: number[]): ProjectSummary => ({
   name,
   title,
   style: "",
   thumbnail: null,
-  status: {},
+  status: episodes ? {
+    assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
+    episodes_summary: { total: episodes.length, scripted: 0, in_production: 0, completed: 0 },
+    pipeline: {
+      episode_order: episodes, state: "draft", shots: 0, assets: { ready: 0, total: 0 }, storyboards: { ready: 0, total: 0 },
+      videos: { ready: 0, total: 0 }, edit: { clips: 0, video_clips: 0 }, next_step: { kind: "script", count: episodes.length },
+    },
+  } : {},
   last_activity_at: null,
 });
 
@@ -120,7 +127,7 @@ it("没有活跃会话时也能从顶栏打开 Agent 列表", async () => {
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
   vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({
-    projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡"), summary("sun", "白昼")],
+    projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡", [8, 3]), summary("sun", "白昼")],
   });
   vi.mocked(API.listActiveAgentSessions).mockResolvedValue({
     sessions: [
@@ -158,6 +165,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
     expect.stringContaining("new · 运行中"),
     expect.stringContaining("白昼 · 出错"),
   ]);
+  expect(rows[1]).toHaveTextContent("第 2 集 · 改稿");
   fireEvent.click(rows[1]!);
   expect(router.history.at(-1)).toBe("/app/studio/night-b/episodes/3/script?session=s-b");
 });
@@ -241,15 +249,7 @@ it("别的项目加载期间建好首集，返回大厅可看到新项目和下�
   await act(async () => router.navigate("/app/studio/old"));
   expect(dialog).not.toBeVisible();
 
-  const card = summary("night", "夜巡");
-  card.status = {
-    assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
-    episodes_summary: { total: 1, scripted: 0, in_production: 0, completed: 0 },
-    pipeline: {
-      episode_order: [1], state: "draft", shots: 0, assets: { ready: 0, total: 0 }, storyboards: { ready: 0, total: 0 },
-      videos: { ready: 0, total: 0 }, edit: { clips: 0, video_clips: 0 }, next_step: { kind: "script", count: 1 },
-    },
-  };
+  const card = summary("night", "夜巡", [1]);
   list.mockResolvedValue({ projects: [card] });
   await act(async () => episode.resolve({ episode: 1 }));
   expect(router.history.at(-1)).toBe("/app/studio/old");

@@ -31,9 +31,9 @@ export function StoryDraftStage() {
       {active && draft && <i className="sb-caret" />}
     </div>
     <div className="flex flex-wrap gap-2 border-t pt-4">
-      <Button onClick={(event) => {
+      <Button onClick={() => {
         if (location.session) document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus();
-        else openSession(session ?? NEW_SESSION, event.currentTarget);
+        else openSession(session ?? NEW_SESSION);
       }}>
         <Sparkles aria-hidden />{t("story_draft_polish")}
       </Button>

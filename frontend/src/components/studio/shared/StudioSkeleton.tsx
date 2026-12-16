@@ -5,15 +5,14 @@ import { useTranslation } from "react-i18next";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { useStudioLayout } from "../layout/useStudioLayout";
 import type { StudioLocation, StudioStage } from "../studio-location";
-
 import { PreviewCanvas as ShotCanvas, PreviewGrid, StageFrame } from "../shots/ShotPreviewLayout";
 import { stripStyle, useStripSize } from "../shots/strip-size";
 import { useStudio, useStudioProject } from "../studio-context";
 import { SettingsFrame } from "./SettingsFrame";
 
-function Skeleton({ className, children, style }: { className: string; children: ReactNode; style?: CSSProperties }) {
+function Skeleton({ className, children }: { className: string; children: ReactNode }) {
   const { t, ready } = useTranslation("common");
-  return <div className={className} style={style} role="status" aria-busy aria-label={ready ? t("loading") : undefined}>
+  return <div className={className} role="status" aria-busy aria-label={ready ? t("loading") : undefined}>
     {children}
   </div>;
 }
@@ -135,18 +134,17 @@ export function ShotsStageSkeleton({ status }: { status?: ReactNode }) {
   </Skeleton>;
 }
 
-function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage | Exclude<StudioLocation["view"], "workbench"> }) {
+function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage | "source" | "assets" }) {
   if (stage === "assets") return <AssetCatalogSkeleton />;
   if (stage === "edit") return <EditStageSkeleton />;
-  if (stage === "shots") return <ShotsPlaceholder stagePx={stagePx} />;
-  if (stage === "source" || stage === "script") return <SourceDeskSkeleton />;
-  return <Skeleton className="flex flex-col"><Toolbar height="h-[48px]" /></Skeleton>;
+  if (stage === "shots") return <Skeleton className="flex min-h-0 flex-1 flex-col overflow-hidden"><ShotsPlaceholder stagePx={stagePx} /></Skeleton>;
+  return <SourceDeskSkeleton />;
 }
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
-  return <Skeleton className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
+  return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
     style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
     <div style={{ width: layout.sidebarPx }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
@@ -158,7 +156,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
-      {stage === "settings" ? <SettingsPlaceholder /> : (
+      {stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
           {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
             {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
@@ -173,7 +171,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
         </div>
       )}
     </div>
-  </Skeleton>;
+  </div>;
 }
 
 function SettingsPlaceholder() {

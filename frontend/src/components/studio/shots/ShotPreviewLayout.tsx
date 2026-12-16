@@ -17,7 +17,7 @@ export function PreviewGrid({ compare, portrait, children }: { compare?: boolean
 export function StageFrame({ portrait, tag, children }: { portrait: boolean; tag?: string; children?: ReactNode }) {
   return (
     <div className="flex min-h-0 min-w-0 items-center justify-center [container-type:size]">
-      <div className="surface-media relative overflow-hidden rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.08),0_22px_50px_-22px_rgba(0,0,0,0.42)] ring-1 ring-black/8 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.07),0_24px_56px_-20px_rgba(0,0,0,0.85)] dark:ring-white/8"
+      <div className="surface-media relative overflow-hidden rounded-2xl shot-frame"
         style={{ aspectRatio: portrait ? "9/16" : "16/9", height: portrait ? "min(100cqh, 100cqw * 16 / 9)" : "min(100cqh, 100cqw * 9 / 16)" }}>
         {children}
         {tag && <span className="pointer-events-none absolute top-2 left-2">

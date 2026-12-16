@@ -498,16 +498,12 @@ html[data-studio-glass] [data-change-dot]::after {
 @starting-style {
     .sg-save-bar { opacity: 0; transform: translateY(12px); }
 }
-.sg-popup[data-ending-style], .sg-scrim[data-ending-style], .sg-save-bar[inert] {
+.sg-popup[data-ending-style], .sg-save-bar[inert] {
     transition-duration: 135ms;
     transition-timing-function: var(--sg-ease-exit);
 }
 /* 模型选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
 .sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
-.sg-popup[data-ending-style] {
-    transition-duration: 135ms;
-    transition-timing-function: cubic-bezier(.4, 0, 1, 1);
-}
 .sg-agent-picker { will-change: opacity, scale; }
 .sg-popup:is([data-starting-style], [data-ending-style]) { opacity: 0; scale: .96; }
 @starting-style {
@@ -589,20 +585,10 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .sg-agent-capsule {
     --sg-press-scale: .985;
     --agent-ring: var(--sg-glass-edge);
-    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .96);
-    --agent-shadow: 0 1px 3px rgb(15 23 42 / .06);
-    --agent-lift: 0 2px 6px rgb(15 23 42 / .12);
-    background-image: linear-gradient(180deg, rgb(255 255 255 / .92), rgb(248 250 252 / .82));
-    box-shadow: var(--agent-sheen), var(--agent-shadow), 0 0 0 1px var(--agent-ring);
-    transition-property: background-color, box-shadow, border-color, transform, scale;
+    background-image: var(--sg-btn-glass);
+    box-shadow: inset 0 1px 0 var(--sg-btn-rim), var(--sg-btn-shadow), 0 0 0 1px var(--agent-ring);
 }
-.dark .sg-agent-capsule {
-    --agent-ring: rgb(255 255 255 / .12);
-    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .16);
-    --agent-shadow: 0 2px 10px rgb(0 0 0 / .35);
-    --agent-lift: 0 3px 12px rgb(0 0 0 / .42);
-    background-image: linear-gradient(180deg, rgb(255 255 255 / .09), rgb(255 255 255 / .04));
-}
+.dark .sg-agent-capsule { --agent-ring: rgb(255 255 255 / .12); }
 [data-sg-motion="full"] .sg-agent-capsule .sg-orb[data-busy]::before {
     content: "";
     position: absolute;
@@ -613,10 +599,9 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 }
 @media (hover: hover) and (pointer: fine) {
     .sg-agent-capsule:hover {
-        background-color: rgb(255 255 255 / .45);
-        box-shadow: var(--agent-sheen), var(--agent-lift), 0 0 0 1px var(--agent-ring);
+        background-image: var(--sg-btn-glass-hover);
+        box-shadow: inset 0 1px 0 var(--sg-btn-rim), var(--sg-glass-shadow), 0 0 0 1px var(--agent-ring);
     }
-    .dark .sg-agent-capsule:hover { background-color: rgb(255 255 255 / .05); }
 }
 
 .sg-resize {
@@ -695,6 +680,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     --sg-glass-solid: #292b30;
 }
 /* 对照按舞台内容区的宽高比切换，画幅受限时仍向中缝靠拢。 */
+.shot-frame { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .08), 0 22px 50px -22px rgb(0 0 0 / .42); }
+.dark .shot-frame { box-shadow: 0 0 0 1px rgb(255 255 255 / .1444), 0 24px 56px -20px rgb(0 0 0 / .85); }
 .shot-preview.grid-cols-2 > :first-child { justify-content: end; }
 .shot-preview.grid-cols-2 > :last-child { justify-content: start; }
 .shot-landscape { grid-template-rows: repeat(2, minmax(0, 1fr)); }
@@ -954,7 +941,6 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     transition: scale 120ms var(--sg-ease-out);
 }
 
-.sg-content-enter { opacity: 1; transition: opacity 160ms var(--ease-out); }
 .sg-inspector-slide {
     transition: transform 200ms cubic-bezier(.23, 1, .32, 1), opacity 200ms cubic-bezier(.23, 1, .32, 1);
 }
@@ -965,7 +951,6 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     transition-timing-function: cubic-bezier(.4, 0, 1, 1);
 }
 @starting-style {
-    .sg-content-enter { opacity: 0; }
     .sg-inspector-slide { opacity: 0; transform: translateX(16px); }
 }
 [data-sg-motion="reduce"] :is(.sg-inspector-slide, .sg-content-enter) { transition: none !important; }
