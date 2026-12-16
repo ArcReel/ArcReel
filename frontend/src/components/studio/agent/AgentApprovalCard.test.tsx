@@ -47,12 +47,20 @@ describe("AgentApprovalCard", () => {
     expect(onRespond).toHaveBeenLastCalledWith("apr-1", "deny");
   });
 
-  it("shows the action once without an unpriced estimate or serialized tool input", () => {
+  it("shows the question for an MCP elicitation", () => {
+    render(<AgentApprovalCard pendingApproval={makeApproval({
+      category: "mcp_elicitation", tool_name: "elicitation", tool_input: { message: "Share the project?" },
+    })} responding={false} onRespond={vi.fn()} />);
+    expect(screen.getByRole("region")).toHaveTextContent("Share the project?");
+  });
+
+  it("flags unknown pricing when generation has no estimate request", () => {
     render(<AgentApprovalCard pendingApproval={makeApproval({
       category: "generate", tool_name: "mcp__arcreel__generate_storyboards", tool_input: { script: "episode_1.json" },
     })} responding={false} onRespond={vi.fn()} />);
     const card = screen.getByRole("region", { name: "待审批操作" });
     expect(card).toHaveTextContent("生成分镜图");
-    expect(card).not.toHaveTextContent(/生成\s*生成|价格未知|调用参数|episode_1\.json.*}/);
+    expect(card).toHaveTextContent("价格未知");
+    expect(card).not.toHaveTextContent(/生成\s*生成|调用参数|episode_1\.json.*}/);
   });
 });

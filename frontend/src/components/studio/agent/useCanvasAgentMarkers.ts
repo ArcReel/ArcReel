@@ -22,8 +22,9 @@ export function useCanvasAgentMarkers() {
       const type = input.asset_type ?? input.resource_type ?? input.type;
       const assets = typeof type === "string" && ["character", "scene", "prop", "product"].includes(type);
       const episode = input.episode_id ?? input.episode;
+      const script = input.script ?? input.script_file;
       const sameEpisode = (episode == null || episode === location.episode)
-        && (typeof input.script !== "string" || (file && normalizeScriptFile(input.script) === normalizeScriptFile(file)));
+        && (typeof script !== "string" || (file && normalizeScriptFile(script) === normalizeScriptFile(file)));
       const ids = [input.unit_ids, input.unit_id, input.shot_id, input.segment_ids, input.scene_ids, input.ids, input.resource_id];
       if (assets) ids.push(input.name, input.names);
       if (input.target && typeof input.target === "object" && "ids" in input.target) ids.push(input.target.ids);
@@ -43,8 +44,8 @@ export function useCanvasAgentMarkers() {
     };
     const scan = (blocks: ContentBlock[]) => {
       for (const block of blocks) {
-        if (block.type !== "tool_use" || block.result !== undefined || block.is_error) continue;
-        if (block.input && /^mcp(?:__arcreel__|_arcreel_)/.test(block.name ?? "")) mark(block.input, "active");
+        if (block.type !== "tool_use") continue;
+        if (block.result === undefined && !block.is_error && block.input && /^mcp(?:__arcreel__|_arcreel_)/.test(block.name ?? "")) mark(block.input, "active");
         for (const turn of block.sub_turns ?? []) scan(turn.content);
       }
     };

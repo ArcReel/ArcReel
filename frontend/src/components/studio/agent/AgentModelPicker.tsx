@@ -246,9 +246,14 @@ function ModelPicker({
   const [source, setSource] = useState<string>(FAVORITES);
   const [query, setQuery] = useState("");
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
-  const highlight = candidates.find(c => c.key === highlightKey)
-    ?? (source === FAVORITES ? candidates.find(c => c.key === favorites[0]) : candidates.find(c => c.source === source))
-    ?? selected;
+  const needle = query.trim().toLocaleLowerCase();
+  const listed = needle
+    ? candidates.filter((c) => `${c.label} ${c.sourceLabel} ${c.model ?? ""}`.toLocaleLowerCase().includes(needle))
+    : source === FAVORITES
+      ? favorites.flatMap((key) => candidates.filter((c) => c.key === key))
+      : candidates.filter((c) => c.source === source);
+
+  const highlight = listed.find(c => c.key === highlightKey) ?? listed[0] ?? null;
   const highlightIsCurrent = highlight !== null && highlight === selected;
   const efforts = useCandidateEfforts(pickerOpen, highlight, highlightIsCurrent ? sessionConfig : null);
   const lockedEngine = hasExistingSession ? sessionConfig?.engine_kind : null;
@@ -279,13 +284,6 @@ function ModelPicker({
     return route ? { ...candidate.patch, engine_kind: route.engine_kind, wire_protocol: route.wire_protocol } : candidate.patch;
   };
   const apply = (patch: AgentSessionConfigPatch) => voidCall(onSwitchConfig(patch));
-
-  const needle = query.trim().toLocaleLowerCase();
-  const listed = needle
-    ? candidates.filter((c) => `${c.label} ${c.sourceLabel} ${c.model ?? ""}`.toLocaleLowerCase().includes(needle))
-    : source === FAVORITES
-      ? favorites.flatMap((key) => candidates.filter((c) => c.key === key))
-      : candidates.filter((c) => c.source === source);
 
   const effortLabel = (effort: ReasoningEffort | null) =>
     effort ? t(`dashboard:pm_cap_reasoning_effort_${effort}`) : t("dashboard:agent_reasoning_effort_engine");

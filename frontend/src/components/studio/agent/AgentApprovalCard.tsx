@@ -115,9 +115,11 @@ function GenerationScope({
             ? t("agent_approval_estimate_targets", { count: estimate.targets.length })
             : t(`agent_approval_scope_${request.scope}`)}
         </span>
-        {price && <span className="font-medium text-foreground tabular-nums">
+        {price ? <span className="font-medium text-foreground tabular-nums">
           {estimate?.unpriced_count ? t("agent_approval_priced_only", { cost: price }) : price}
-        </span>}
+        </span> : (
+          <span>{t(state?.status === "loading" ? "agent_approval_estimate_loading" : "agent_approval_estimate_unknown")}</span>
+        )}
       </div>
       {units.length > 0 && (
         // 全项目批量可能有几十个对象：明细在卡内滚动，金额与审批按钮始终留在可见处。
@@ -186,9 +188,9 @@ export function AgentApprovalCard({
   const estimateRequest = pendingApproval.category === "generate" ? pendingApproval.estimate_request : null;
   const estimate = useGenerationEstimate(estimateRequest);
 
-  const { command, file_path, path } = pendingApproval.tool_input ?? {};
-  const detail = [command, file_path, path].find((value): value is string => typeof value === "string" && !!value.trim());
-  const summary = detail ?? label.summary;
+  const input = pendingApproval.tool_input ?? {};
+  const summary = [input.command, input.file_path, input.path, label.summary, pendingApproval.description, input.message]
+    .find((value): value is string => typeof value === "string" && !!value.trim());
   const submit = (decision: ApprovalDecision) => {
     if (!responding) onRespond(pendingApproval.approval_id, decision);
   };
@@ -229,7 +231,17 @@ export function AgentApprovalCard({
           {pendingApproval.blocked_path && (
             <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{pendingApproval.blocked_path}</p>
           )}
-          {estimateRequest && <GenerationScope request={estimateRequest} state={estimate} onLocate={onLocate} />}
+          {!summary && Object.keys(input).length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer">{t("tool_call_input_label")}</summary>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(input, null, 2)}</pre>
+            </details>
+          )}
+          {estimateRequest ? (
+            <GenerationScope request={estimateRequest} state={estimate} onLocate={onLocate} />
+          ) : pendingApproval.category === "generate" && (
+            <p className="text-xs">{t("agent_approval_estimate_unknown")}</p>
+          )}
         </div>
       </div>
 

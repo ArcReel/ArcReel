@@ -12,6 +12,7 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditResult,
     ScriptBatchOperation,
 )
+from lib.script.script_models import get_generated_assets
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 
@@ -63,10 +64,13 @@ def _shot_preview(result: ScriptBatchEditResult) -> ShotPreview | None:
         text = " · ".join(parts)
         return text if len(text) <= 240 else text[:239] + "…"
 
-    media = change.after.get("generated_assets") or change.before.get("generated_assets") or {}
+    media = get_generated_assets(change.after) or get_generated_assets(change.before)
     thumbnail = media.get("storyboard_image") or media.get("video_thumbnail")
     return ShotPreview(
-        shot_id=change.shot_id, before=excerpt(change.before), after=excerpt(change.after), thumbnail=thumbnail
+        shot_id=change.shot_id,
+        before=excerpt(change.before),
+        after=excerpt(change.after),
+        thumbnail=thumbnail if isinstance(thumbnail, str) else None,
     )
 
 
