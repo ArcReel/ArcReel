@@ -12,6 +12,8 @@ type Frame = Columns & {
   orb: number;
   orbScale: number;
   contentScale: number;
+  contentY: number;
+  frost: number;
 };
 
 let active: { direction: Direction; current: Frame; cancel: () => void } | undefined;
@@ -35,14 +37,18 @@ function smooth(u: number, start: number, end: number) {
 }
 
 // 单位质量，临界阻尼 c = 2√k。给定初速度，按有限时长归一化，终点无需补帧。
-function spring(stiffness: number, duration: number) {
+function spring(stiffness: number, duration: number, velocity: number) {
   const w = Math.sqrt(stiffness);
-  const response = (t: number) => 1 - (1 + (w - 2) * t) * Math.exp(-w * t);
+  const response = (t: number) => 1 - (1 + (w - velocity) * t) * Math.exp(-w * t);
   const end = response(duration / 1000);
   return (ms: number) => response(Math.min(duration, Math.max(0, ms)) / 1000) / end;
 }
-const expand = spring(300, 350);
-const tuck = spring(360, 290);
+const OPEN_MS = 350;
+const CLOSE_MS = 290;
+const LAND_MS = 235;
+// 展开初速接近临界阻尼的固有频率，半程显字时裁切边缘已越过标题。
+const expand = spring(340, OPEN_MS, 18);
+const tuck = spring(460, LAND_MS, 2);
 
 function resolveSessionAnchor(sidebar: HTMLElement, id: string) {
   const create = sidebar.querySelector<HTMLElement>("#studio-session-new");
@@ -61,6 +67,18 @@ function measure(node: HTMLElement): Rect {
   return { x, y, width, height, radius };
 }
 
+// 宽侧栏的会话热区随字号变化。落点居中收至 224 × 44，窄栏圆球与其他入口沿用实测尺寸。
+function landingRect(anchor: HTMLElement): Rect {
+  const rect = measure(anchor);
+  if (!anchor.dataset.sessionId || rect.width <= rect.height) return rect;
+  const width = Math.min(rect.width, 224);
+  const height = Math.min(rect.height, 44);
+  return {
+    ...rect, width, height,
+    x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2,
+  };
+}
+
 function interpolate(a: Rect, b: Rect, u: number, opening: boolean): Rect {
   // 打开时先横向铺开，内容透过雾面时，裁切边缘已经让出两侧图标的位置。
   const horizontal = opening ? 1 - (1 - u) ** 4 : u;
@@ -71,17 +89,23 @@ function interpolate(a: Rect, b: Rect, u: number, opening: boolean): Rect {
   };
 }
 
-function frameAt(start: Frame, finish: Columns & { rect: Rect }, opening: boolean, u: number): Frame {
-  const reveal = opening ? smooth(u, .24, .80) : smooth(u, .06, .52);
-  const bloom = opening ? smooth(u, 0, .34) : smooth(u, .36, .84);
+function frameAt(start: Frame, finish: Columns & { rect: Rect }, opening: boolean, elapsed: number): Frame {
+  // 弹簧只驱动几何。显字、雾面与落点交接各自按时间推进，反向时从上一帧续接。
+  const uRect = opening ? expand(elapsed) : tuck(elapsed);
+  const p = clamp(elapsed / (opening ? OPEN_MS : CLOSE_MS));
+  const reveal = opening ? smooth(p, .50, .90) : smooth(p, 0, .45);
+  const bloom = opening ? smooth(p, 0, .42) : smooth(elapsed, 90, 205);
+  const dissolve = opening ? smooth(p, .68, 1) : smooth(elapsed, 225, CLOSE_MS);
   return {
-    rect: interpolate(start.rect, finish.rect, u, opening),
-    side: mix(start.side, finish.side, u), agent: mix(start.agent, finish.agent, u),
+    rect: interpolate(start.rect, finish.rect, uRect, opening),
+    side: mix(start.side, finish.side, uRect), agent: mix(start.agent, finish.agent, uRect),
     content: mix(start.content, opening ? 1 : 0, reveal),
-    lift: opening ? mix(start.lift, 1, bloom) * (1 - smooth(u, .62, 1)) : 1 - smooth(u, .91, 1),
-    orb: opening ? mix(start.orb, 0, bloom) : mix(start.orb, 1, bloom) * (1 - smooth(u, .93, 1)),
-    orbScale: mix(start.orbScale, opening ? 1.32 : .95, bloom),
-    contentScale: mix(start.contentScale, opening ? 1 : .91, reveal),
+    contentScale: mix(start.contentScale, opening ? 1 : .93, reveal),
+    contentY: mix(start.contentY, 0, reveal),
+    lift: mix(start.lift, 1, smooth(p, 0, .42)) * (1 - dissolve),
+    frost: opening ? mix(start.frost, 0, smooth(p, .46, .86)) : mix(start.frost, 1, reveal),
+    orb: mix(start.orb, opening ? 0 : .95, bloom),
+    orbScale: mix(start.orbScale, opening ? 1.32 : .96, bloom),
   };
 }
 
@@ -147,7 +171,8 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   const start = previous ?? (before && {
     ...columns(opening ? undefined : before), rect: before,
     content: opening ? 0 : 1, lift: 1, orb: opening ? .92 : 0,
-    orbScale: opening ? 1 : 1.22, contentScale: opening ? .91 : 1,
+    orbScale: opening ? 1 : 1.18, contentScale: opening ? .97 : 1,
+    contentY: opening ? 6 : 0, frost: 1,
   });
   const frozen = !opening && source && before?.width ? freeze(source) : null;
 
@@ -155,7 +180,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   const target = opening ? findPanel() : resolveSessionAnchor(sidebar, session);
   if (!opening) target?.focus({ preventScroll: true });
   if (!target || !start || !before?.width) return;
-  const end = measure(target);
+  const end = opening ? measure(target) : landingRect(target);
   if (!end.width) return;
   const full = opening ? end : before;
   const small = opening ? start.rect : end;
@@ -179,9 +204,10 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
     ? sidebar.querySelector<HTMLElement>("[data-sidebar-inner]") : null;
   sidebarInner?.style.setProperty("--sg-sidebar-full-w", `${finish.side}px`);
   const original = panel.style.cssText;
+  // 让对话在雾面上独立淡出，避免收起首帧被不透明的背板遮住。
   Object.assign(panel.style, {
     position: "fixed", left: `${full.x}px`, top: `${full.y}px`, width: `${full.width}px`, height: `${full.height}px`,
-    zIndex: "60", margin: "0", pointerEvents: "none", contain: "layout style",
+    zIndex: "62", margin: "0", pointerEvents: "none", contain: "layout style",
   });
   frozen?.mount();
   document.body.append(lens);
@@ -212,8 +238,8 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   const flight = { direction, current: start, cancel };
   active = flight;
 
-  const paint = (u: number) => {
-    const state = frameAt(start, finish, opening, u);
+  const paint = (elapsed: number) => {
+    const state = frameAt(start, finish, opening, elapsed);
     flight.current = state;
     const { x, y, width, height, radius } = state.rect;
     // 固定排版尺寸，裁切窗口横向居中，纵向跟随会话在面板中的相对位置。
@@ -223,14 +249,14 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
     panel.style.clipPath = `inset(${top}px ${left}px ${dy - top}px ${left}px round ${radius}px)`;
     panel.style.transform = `translate3d(${x - left - full.x}px,${y - top - full.y}px,0)`;
     panel.style.opacity = String(state.content);
-    content.style.transform = `scale(${state.contentScale})`;
+    content.style.transform = `translateY(${state.contentY}px) scale(${state.contentScale})`;
 
     lens.style.transform = `translate3d(${x}px,${y}px,0)`;
     lens.style.width = `${width}px`;
     lens.style.height = `${height}px`;
     lens.style.borderRadius = `${radius}px`;
     lens.style.opacity = String(state.lift);
-    frost.style.opacity = String(opening ? (1 - start.content) * (1 - smooth(u, .26, .74)) : 1 - state.content);
+    frost.style.opacity = String(state.frost);
     orb.style.opacity = String(state.orb);
     orb.style.transform = `scale(${state.orbScale})`;
     if (glide) {
@@ -238,7 +264,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
         const visible = smooth(state.side, finish.side * .56, finish.side * .94);
         // 打开途中反向时列宽还没收窄，等回弹结束再显字，避免连续反向时闪现。
         const reversing = previous && !opening;
-        sidebarInner.style.opacity = String(reversing ? Math.min(visible, smooth(u, .7, .94)) : visible);
+        sidebarInner.style.opacity = String(reversing ? Math.min(visible, smooth(elapsed, 110, LAND_MS)) : visible);
       }
       // 零列间距时把侧栏右侧的间距放进第一列；第二列已含面板右侧的间距。
       appliedColumns = `${(state.side + gap).toFixed(2)}px ${state.agent.toFixed(2)}px minmax(0,1fr)`;
@@ -248,17 +274,18 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
 
   window.addEventListener("resize", cancel);
   paint(0);
-  const progress = opening ? expand : tuck;
+  const duration = opening ? OPEN_MS : CLOSE_MS;
   const begin = performance.now();
+  let landed = false;
   const tick = (now: number) => {
-    const u = progress(now - begin);
-    paint(u);
-    if (u < 1) {
-      raf = requestAnimationFrame(tick);
-    } else {
-      cancel();
-      if (!opening) pulse(target);
+    const elapsed = Math.max(0, now - begin);
+    paint(elapsed);
+    if (!opening && !landed && elapsed >= LAND_MS) {
+      landed = true;
+      pulse(target);
     }
+    if (elapsed < duration) raf = requestAnimationFrame(tick);
+    else cancel();
   };
   raf = requestAnimationFrame(tick);
 }
