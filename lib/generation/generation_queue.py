@@ -19,6 +19,7 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
+from lib.director.reference import COMPOSITION_INVALID
 from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
 from lib.generation.generation_admission import generation_admission_lock
 from lib.generation.generation_batch import (
@@ -75,6 +76,13 @@ def _voice_sample_request_facts(payload: dict[str, Any] | None) -> dict[str, Any
     return {"voice": data.get("voice"), "prompt": data.get("prompt")}
 
 
+def storyboard_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """没有摘要即入队时未应用构图；旧任务同样不能自动采用新构图。"""
+    if payload is None or "composition_ref_digest" not in payload:
+        return {}
+    return {"composition_ref_digest": payload["composition_ref_digest"]}
+
+
 def _reference_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     from lib.script.reference_video.request_projection import ReferenceRequestOptions
 
@@ -108,7 +116,7 @@ class TaskType(StrEnum):
 type DedupeFactExtractor = Callable[[dict[str, Any] | None], dict[str, Any]]
 
 DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor | None] = {
-    TaskType.STORYBOARD: None,
+    TaskType.STORYBOARD: storyboard_request_facts,
     TaskType.GRID: None,
     TaskType.TTS: None,
     TaskType.VIDEO: None,
@@ -144,7 +152,7 @@ def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor | None:
 
 
 class ActiveTaskRequestConflict(RuntimeError):
-    """An active video task owns the resource with different request facts."""
+    """An active task owns the resource with different request facts."""
 
     def __init__(self, *, resource_id: str, existing_task_id: str) -> None:
         self.resource_id = resource_id
@@ -152,6 +160,12 @@ class ActiveTaskRequestConflict(RuntimeError):
         super().__init__(
             f"resource '{resource_id}' already has active task '{existing_task_id}' with different request options"
         )
+
+
+class StoryboardCompositionConflict(ActiveTaskRequestConflict):
+    """A different applied snapshot is already queued for this storyboard."""
+
+    key = COMPOSITION_INVALID
 
 
 class GenerationBatchNotFound(ValueError):
@@ -586,6 +600,8 @@ class GenerationQueue:
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
             if dedupe_extractor is not None and dedupe_extractor(existing_payload) != requested_facts:
+                if task_type == "storyboard":
+                    raise StoryboardCompositionConflict(resource_id=resource_id, existing_task_id=existing_task_id)
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 
         if task_type == "image_edit" and resource_type is None:
@@ -630,7 +646,7 @@ class GenerationQueue:
             async with asset_admission_locks(project_name, asset):
                 await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
                 result = await _enqueue()
-        elif task_type in {"tts", "video", "reference_video"} and script_file:
+        elif task_type in {"storyboard", "tts", "video", "reference_video"} and script_file:
             async with generation_admission_lock(
                 project_name=project_name,
                 script_file=script_file,

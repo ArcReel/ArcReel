@@ -40,6 +40,7 @@ from lib.generation.generation_queue_client import (
     EnqueuedTask,
     TaskSpec,
     get_active_tasks_for_resources,
+    storyboard_composition_payload,
     submit_generation_batch,
 )
 from lib.generation.generation_result import (
@@ -210,14 +211,14 @@ def storyboard_image_prompt(segment: dict[str, Any], style: str, style_descripti
 def _storyboard_image_lane(
     items: Sequence[dict[str, Any]], index: int, reference_fields: Sequence[str | None]
 ) -> ImageLane:
-    """这张分镜图会走哪个生图通道：有参考图（资产图或上一张分镜图）就是图生图。
+    """这张分镜图会走哪个生图通道：有参考图（资产图、上一张分镜图或已应用构图）就是图生图。
 
     与执行侧的装配同序判定：引用了商品、角色、场景或道具，或者接在上一张分镜图之后
     （不是首张、也不是章节切分点）。只用来报价，上一张分镜图最终不可用时执行侧会改走文生图。
     """
 
     item = items[index]
-    if index > 0 and not item.get("segment_break"):
+    if "composition_ref" in item or (index > 0 and not item.get("segment_break")):
         return "i2i"
     for field_name in reference_fields:
         value = item.get(field_name) if field_name else None
@@ -279,6 +280,7 @@ class StoryboardImageBatchPlan:
                 media_type="image",
                 resource_id=plan.resource_id,
                 prompt=items_by_id[plan.resource_id].get("image_prompt"),
+                extra_payload=storyboard_composition_payload(items_by_id[plan.resource_id]),
                 script_file=self.script_file,
                 dependency_resource_id=plan.dependency_resource_id,
                 dependency_group=plan.dependency_group,
@@ -350,7 +352,7 @@ def plan_storyboard_image_batch(
                     detail=str(exc),
                     action=GenerationAction.FIX_INPUT,
                 )
-        if problem is None and observation is not None:
+        if problem is None and (observation is not None or "composition_ref" in item):
             try:
                 check_storyboard_image_limit(
                     project,

@@ -9,8 +9,10 @@ from lib.db.models.task import Task
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.generation.generation_admission import generation_admission_lock
 from lib.generation.generation_queue import (
+    ActiveTaskRequestConflict,
     GenerationQueue,
 )
+from lib.generation.generation_queue_client import TaskSpec, batch_enqueue_only
 from lib.generation.task_failure import encode_failure
 from tests.fakes import observe_file_lock_contention
 
@@ -22,11 +24,14 @@ async def queue(db_factory):
 
 
 class TestGenerationQueue:
-    async def test_narration_task_admission_waits_for_the_shared_restore_guard(
+    @pytest.mark.parametrize(("task_type", "media_type"), [("tts", "audio"), ("storyboard", "image")])
+    async def test_task_admission_waits_for_the_shared_selection_guard(
         self,
         queue,
         tmp_path,
         monkeypatch,
+        task_type,
+        media_type,
     ):
         from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 
@@ -44,11 +49,11 @@ class TestGenerationQueue:
             enqueue = tasks.create_task(
                 queue.enqueue_task(
                     project_name="admission-demo",
-                    task_type="tts",
-                    media_type="audio",
+                    task_type=task_type,
+                    media_type=media_type,
                     resource_id="E1S01",
                     script_file="episode_01.json",
-                    provider_id="audio-provider",
+                    provider_id="test-provider",
                 )
             )
             await asyncio.wait_for(lock_contended.wait(), timeout=5)
@@ -56,6 +61,37 @@ class TestGenerationQueue:
 
         result = enqueue.result()
         assert result["deduped"] is False
+
+    async def test_active_storyboard_does_not_deduplicate_a_different_composition(self, queue):
+        request = {
+            "project_name": "demo",
+            "task_type": "storyboard",
+            "media_type": "image",
+            "resource_id": "E1S01",
+            "script_file": "episode_01.json",
+            "provider_id": "image-provider",
+        }
+        await queue.enqueue_task(**request, payload={"prompt": "a"})
+        with pytest.raises(ActiveTaskRequestConflict):
+            await queue.enqueue_task(**request, payload={"prompt": "a", "composition_ref_digest": "b" * 64})
+
+        await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
+        specs = [
+            TaskSpec.from_request(
+                task_type="storyboard",
+                media_type="image",
+                resource_id=resource_id,
+                script_file="episode_01.json",
+                prompt="a",
+                extra_payload={"composition_ref_digest": "b" * 64},
+            )
+            for resource_id in ["E1S01", "E1S02"]
+        ]
+        enqueued, failures = await batch_enqueue_only(project_name="demo", queue=queue, specs=specs)
+        assert [task.resource_id for task in enqueued] == ["E1S02"]
+        assert len(failures) == 1
+        assert failures[0].enqueue_problem is not None
+        assert failures[0].enqueue_problem.code == "director_composition_invalid"
 
     async def test_active_reference_video_task_rejects_a_different_confirmed_duration(self, queue):
         await queue.enqueue_task(

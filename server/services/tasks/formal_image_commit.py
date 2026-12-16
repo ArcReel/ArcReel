@@ -78,6 +78,11 @@ class FormalImageCommitOutcome:
 
     version: int
     created_at: str
+    history_path: str | None = None
+
+
+class _KeepPaidImageInHistory(Exception):
+    """Exit the metadata write lock without publishing the staged image or rewriting the script."""
 
 
 type StagedImageCommit = Callable[[Path, Path, Mapping[str, Any]], int]
@@ -85,13 +90,13 @@ type MetadataCommitter = Callable[[Callable[[], None]], None]
 type ContentVersionCommitHook = Callable[[ContentVersion], None]
 
 
-def _created_at_for_version(versions: Any, resource_type: str, resource_id: str, version: int) -> str:
+def _image_version_record(versions: Any, resource_type: str, resource_id: str, version: int) -> dict[str, Any]:
     records = versions.get_versions(resource_type, resource_id).get("versions", [])
     for record in records:
         if record.get("version") == version:
             created_at = record.get("created_at")
             if isinstance(created_at, str) and created_at:
-                return created_at
+                return record
     raise RuntimeError("formal image version metadata is missing its creation timestamp")
 
 
@@ -133,12 +138,21 @@ def _commit_staged_formal_image(
     registered_version_box: list[int] = []
     resolved_basis_box: list[ArtifactBasis | ArtifactBasisDescriptor | None] = []
 
+    def _metadata(resolved_basis: ArtifactBasis | ArtifactBasisDescriptor | None) -> dict[str, Any]:
+        committed_metadata = dict(version_metadata)
+        if IMAGE_ARTIFACT_BASIS_FIELD in committed_metadata:
+            raise ValueError(f"{IMAGE_ARTIFACT_BASIS_FIELD} is reserved for formal image activation")
+        if isinstance(resolved_basis, ArtifactBasis):
+            committed_metadata[IMAGE_ARTIFACT_BASIS_FIELD] = resolved_basis.to_evidence_dict()
+        return committed_metadata
+
     def _register() -> None:
         registered_version = versions.get_current_version(resource_type, resource_id)
         if type(registered_version) is not int or registered_version < 1:
             raise RuntimeError("formal image staged activation has no selected version")
         registered_version_box.append(registered_version)
-        created_at_box.append(_created_at_for_version(versions, resource_type, resource_id, registered_version))
+        record = _image_version_record(versions, resource_type, resource_id, registered_version)
+        created_at_box.append(record["created_at"])
         register_formal_task_artifact(
             project_path,
             resource_type=resource_type,
@@ -161,11 +175,6 @@ def _commit_staged_formal_image(
                 script_file=script_file,
             )
         resolved_basis_box.append(resolved_basis)
-        committed_metadata = dict(version_metadata)
-        if IMAGE_ARTIFACT_BASIS_FIELD in committed_metadata:
-            raise ValueError(f"{IMAGE_ARTIFACT_BASIS_FIELD} is reserved for formal image activation")
-        if isinstance(resolved_basis, ArtifactBasis):
-            committed_metadata[IMAGE_ARTIFACT_BASIS_FIELD] = resolved_basis.to_evidence_dict()
         version_box.append(
             versions.commit_staged_version(
                 resource_type=resource_type,
@@ -174,11 +183,26 @@ def _commit_staged_formal_image(
                 staged_file=staged_file,
                 current_file=current_file,
                 on_commit=_register,
-                **committed_metadata,
+                **_metadata(resolved_basis),
             )
         )
 
-    commit_metadata(_activate)
+    try:
+        commit_metadata(_activate)
+    except _KeepPaidImageInHistory:
+        paid = versions.commit_staged_paid_version(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            staged_file=staged_file,
+            current_file=current_file,
+            select_current=False,
+            **_metadata(basis),
+        )
+        record = _image_version_record(versions, resource_type, resource_id, paid.version)
+        return FormalImageCommitOutcome(
+            version=paid.version, created_at=record["created_at"], history_path=record["file"]
+        )
     if (
         len(version_box) != 1
         or len(registered_version_box) != 1
@@ -261,6 +285,7 @@ def _write_storyboard_image_metadata(
     resource_id: str,
     artifact_path: str,
     on_commit: Callable[[Path], None],
+    composition_matches: Callable[[Mapping[str, Any]], bool] | None,
 ) -> None:
     """Point one storyboard item at its new image."""
 
@@ -270,6 +295,8 @@ def _write_storyboard_image_metadata(
         if resolved is None:
             raise KeyError(f"场景 '{resource_id}' 不存在")
         item, _index = resolved
+        if composition_matches is not None and not composition_matches(item):
+            raise _KeepPaidImageInHistory
         pm._set_scene_asset_in_script(script, resource_id, "storyboard_image", artifact_path)
         if not isinstance(item.get("generated_assets"), Mapping):
             raise RuntimeError("storyboard metadata commit did not produce generated_assets")
@@ -331,6 +358,7 @@ def storyboard_formal_image_callback(
     outcome_box: list[FormalImageCommitOutcome],
     project_manager: ProjectManager,
     selected_upload: bool = False,
+    composition_matches: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> StagedImageCommit:
     """Build a staged storyboard activation using the shared formal image seam."""
 
@@ -347,6 +375,7 @@ def storyboard_formal_image_callback(
             resource_id=resource_id,
             artifact_path=artifact_path,
             on_commit=_activate,
+            composition_matches=composition_matches,
         )
 
     return staged_formal_image_callback(
@@ -473,11 +502,13 @@ async def run_formal_image_task(
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {
         "version": outcome.version,
-        "file_path": plan.artifact_path,
+        "file_path": outcome.history_path or plan.artifact_path,
         "created_at": outcome.created_at,
         "resource_type": plan.resource_type,
         "resource_id": plan.resource_id,
     }
+    if outcome.history_path is not None:
+        result["selected_current"] = False
     if plan.warnings:
         result["warnings"] = list(plan.warnings)
     return result

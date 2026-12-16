@@ -1,6 +1,7 @@
 """单条生成路由（分镜图 / 视频 / 资产图）集成测试：真实 ProjectManager + 真实 SQLite GenerationQueue。"""
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -14,12 +15,13 @@ from lib.artifacts.artifact_activation import ArtifactKey, register_current_arti
 from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import BadRequestError
+from lib.infra.content_digest import canonical_json_digest
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.factories import make_display_names
+from tests.factories import image_bytes, make_display_names
 from tests.fakes import bind_session_factory, use_generation_queue, use_image_admission_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
@@ -180,6 +182,51 @@ def _build_app(
 
 
 class TestGenerateRouter:
+    async def test_storyboard_queue_pins_applied_composition_not_client_prompt(self, tmp_path, monkeypatch, db_factory):
+        image = image_bytes(1)
+        digest = hashlib.sha256(image).hexdigest()
+        ref = {
+            "schema_version": 1,
+            "scene_digest": "a" * 64,
+            "image_digest": digest,
+            "camera_id": "main",
+            "aspect_ratio": "9:16",
+            "mapping": [],
+        }
+        segments = _default_segments()
+        segments[0]["composition_ref"] = ref
+        script = {"episode": 1, "content_mode": "narration", "segments": segments}
+        pm, root = _seed_project(
+            tmp_path,
+            project_updates={"aspect_ratio": "9:16"},
+            script=script,
+        )
+        snapshot = root / f"director/snapshots/{digest}.png"
+        snapshot.parent.mkdir(parents=True)
+        snapshot.write_bytes(image)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/projects/demo/generate/storyboard/E1S01",
+                json={"script_file": "episode_1.json", "prompt": "雨夜"},
+            )
+            segments[0]["composition_ref"] = {**ref, "camera_id": "side"}
+            (root / "scripts/episode_1.json").write_text(json.dumps(script))
+            conflict = await client.post(
+                "/api/v1/projects/demo/generate/storyboard/E1S01",
+                json={"script_file": "episode_1.json", "prompt": "雨夜"},
+            )
+        assert response.status_code == 200, response.text
+        row = await queue.get_task(response.json()["task_id"])
+        assert row is not None
+        assert row["payload"] == {
+            "script_file": "episode_1.json",
+            "prompt": "雨夜",
+            "composition_ref_digest": canonical_json_digest(ref),
+        }
+        assert conflict.status_code == 409
+        assert i18n_message("director_composition_invalid") in conflict.text
+
     async def test_storyboard_video_and_asset_enqueue_and_dedup(self, tmp_path, monkeypatch, db_factory):
         """分镜图、视频与四类资产图正常入队落 SQLite，重复提交命中真实去重返回 deduped=True。"""
         pm, _dir = _seed_project(tmp_path)

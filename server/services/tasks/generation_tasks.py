@@ -51,13 +51,16 @@ from lib.artifacts.visual_artifact_provenance import (
 from lib.config.resolver import video_bucket_for_generation_mode
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
+from lib.director.reference import COMPOSITION_INVALID
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.generation.generation_queue import (
     DispatchProviderChanged,
     ensure_dispatch_provider,
     get_generation_queue,
+    storyboard_request_facts,
     without_video_execution_identity,
 )
+from lib.generation.generation_queue_client import storyboard_composition_payload
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
@@ -67,7 +70,7 @@ from lib.generation.video_request_facts import (
     require_video_request_facts,
 )
 from lib.generation.video_result import build_video_task_result
-from lib.infra.api_errors import ConflictError
+from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
@@ -443,10 +446,26 @@ async def execute_storyboard_task(
     if payload.get("prompt") is None:
         raise ValueError("prompt is required for storyboard task")
 
+    queued_composition = storyboard_request_facts(payload)
+
+    def _composition_matches(item: Mapping[str, Any]) -> bool:
+        return storyboard_composition_payload(item) == queued_composition
+
+    def _check_composition(script: dict[str, Any]) -> int:
+        items, id_field, *_ = get_storyboard_items(script)
+        resolved = find_storyboard_item(items, id_field, resource_id)
+        if resolved is None:
+            raise ValueError(f"scene/segment not found: {resource_id}")
+        item, index = resolved
+        if not _composition_matches(item):
+            raise BadRequestError(COMPOSITION_INVALID)
+        return index
+
     def _load() -> _StoryboardImageInputs:
         _project = get_project_manager().load_project(project_name)
         _project_path = get_project_manager().get_project_path(project_name)
         _script = get_project_manager().load_script(project_name, script_file)
+        item_index = _check_composition(_script)
         _script_input = resolve_usable_episode_script_input(
             project_path=_project_path,
             project=_project,
@@ -459,6 +478,7 @@ async def execute_storyboard_task(
             _script,
             episode=_script_input.episode,
             resource_id=resource_id,
+            item_index=item_index,
             observation=project_input_observation(_project_path),
         )
         if (_refusal := _generation_input.refusal) is not None:
@@ -506,8 +526,14 @@ async def execute_storyboard_task(
     async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
         formal_claims = (inputs.script_claim, *frozen.claims)
 
+        def _recheck_inputs() -> None:
+            pm = get_project_manager()
+            with pm.script_lock(project_name, script_file):
+                _check_composition(pm.load_script(project_name, script_file))
+                assert_current_artifact_input_claims_usable(project_path, formal_claims)
+
         async def _assert_claims_usable() -> None:
-            await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
+            await asyncio.to_thread(_recheck_inputs)
 
         async def _pre_submit(_generator: Any) -> None:
             await _assert_claims_usable()
@@ -524,6 +550,7 @@ async def execute_storyboard_task(
                 basis=frozen.basis,
                 outcome_box=outcome_box,
                 project_manager=get_project_manager(),
+                composition_matches=_composition_matches,
             )
 
         return await run_formal_image_task(

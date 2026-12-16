@@ -32,8 +32,8 @@ from lib.config.resolver import (
     video_bucket_for_generation_mode,
 )
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
-from lib.generation.generation_queue import get_generation_queue
-from lib.generation.generation_queue_client import TaskSpec
+from lib.generation.generation_queue import StoryboardCompositionConflict, get_generation_queue
+from lib.generation.generation_queue_client import TaskSpec, storyboard_composition_payload
 from lib.generation.video_request_facts import (
     VideoRequestFactsFailure,
     end_frame_duration_failure,
@@ -173,11 +173,15 @@ async def generate_storyboard(
         user_id=user.id,
     )
 
-    def check_limit() -> int:
+    def check_limit() -> tuple[int, dict[str, str]]:
         current_script = (
             get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
         )
-        return check_storyboard_image_limit(
+        items, id_field, *_ = get_storyboard_items(current_script)
+        resolved = find_storyboard_item(items, id_field, segment_id)
+        if resolved is None:
+            raise NotFoundError("segment_not_found", id=segment_id)
+        count = check_storyboard_image_limit(
             project,
             current_script,
             path,
@@ -186,9 +190,10 @@ async def generate_storyboard(
             limit=(maximum, model),
             planned_ids=planned_ids,
         )
+        return count, storyboard_composition_payload(resolved[0])
 
     try:
-        ref_count = await run_sync_transaction(check_limit)
+        ref_count, composition = await run_sync_transaction(check_limit)
     except ImageCapabilityError as exc:
         raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
     await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
@@ -199,18 +204,22 @@ async def generate_storyboard(
         resource_id=segment_id,
         prompt=req.prompt,
         script_file=req.script_file,
+        extra_payload=composition,
     )
 
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-    )
+    try:
+        result = await queue.enqueue_task(
+            project_name=project_name,
+            task_type=spec.task_type,
+            media_type=spec.media_type,
+            resource_id=spec.resource_id,
+            script_file=spec.script_file,
+            payload=spec.payload,
+            source="webui",
+            user_id=user.id,
+        )
+    except StoryboardCompositionConflict as exc:
+        raise ConflictError(exc.key) from exc
 
     return {
         "success": True,

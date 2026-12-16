@@ -22,12 +22,14 @@ from lib.generation.generation_batch import (
 from lib.generation.generation_queue import (
     TASK_WORKER_LEASE_TTL_SEC,
     GenerationQueue,
+    StoryboardCompositionConflict,
     cleanup_fresh_generation_batch,
     get_generation_queue,
     read_queue_poll_interval,
 )
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _ as translate_default
+from lib.infra.content_digest import canonical_json_digest
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id_segments
@@ -269,6 +271,13 @@ _VIDEO_TASK_TYPES = frozenset({"video"})
 _IMAGE_STRUCTURED_TASK_TYPES = frozenset({"storyboard"})
 _TTS_TASK_TYPES = frozenset({"tts"})
 _ASSET_SHEET_TASK_TYPES = frozenset(ASSET_SPECS)
+
+
+def storyboard_composition_payload(item: Mapping[str, Any]) -> dict[str, str]:
+    """只固定正式构图身份，含相机和角色映射；未应用时保持原有任务载荷。"""
+    if "composition_ref" not in item:
+        return {}
+    return {"composition_ref_digest": canonical_json_digest(item["composition_ref"])}
 
 
 def _validate_prompt(task_type: str, prompt: str | dict[str, Any] | None) -> None:
@@ -566,8 +575,11 @@ async def _enqueue_sequentially(
                 ),
                 queue=queue,
             )
-        except AssetResourceBusy as exc:
-            busy_error = busy_error or exc
+        except (AssetResourceBusy, StoryboardCompositionConflict) as exc:
+            if isinstance(exc, AssetResourceBusy):
+                busy_error = busy_error or exc
+            else:
+                non_busy_error = True
             detail = translate_default(exc.key)
             failures.append(
                 BatchTaskResult(

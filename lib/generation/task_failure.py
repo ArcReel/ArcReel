@@ -107,6 +107,7 @@ GENERATION_INPUT_FAILURE_CODES: frozenset[str] = frozenset(
         "asset_original_missing",
         "derivative_description_required",
         "derivative_owner_sheet_missing",
+        "director_composition_invalid",
         "reference_asset_missing",
         "reference_asset_unregistered",
         "script_prompt_pending",
