@@ -101,6 +101,9 @@ from server.routers.assets import (
 from server.routers.episodes import (
     ad_script,
     director,
+    director_imports,
+    director_planning,
+    director_previs,
     episode_management,
     episode_planning,
     episodes_view,
@@ -500,12 +503,13 @@ app.include_router(
     tags=["项目回收站"],
 )
 app.include_router(episodes_view.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["分集视图"])
-app.include_router(
-    director.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["3D 导演台"],
-)
+for director_module in (director, director_imports, director_planning, director_previs):
+    app.include_router(
+        director_module.router,
+        prefix="/api/v1",
+        dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
+        tags=["3D 导演台"],
+    )
 app.include_router(
     episode_management.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["集管理"]
 )

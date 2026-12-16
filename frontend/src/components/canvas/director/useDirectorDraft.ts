@@ -99,7 +99,8 @@ export function useDirectorDraft(shot: DirectorShot, initial: DirectorState) {
   const capture = () => run(async () => {
     const view = controls.current;
     if (!view) throw new Error(t("director_no_webgl"));
-    const image = await view.capture();
+    const image = await view.capture(scene);
+    if (!image) throw new Error(t("director_stale"));
     if (!mounted.current) return;
     const saved = await persist(scene);
     if (!mounted.current || !saved.scene_digest) return;
@@ -136,7 +137,20 @@ export function useDirectorDraft(shot: DirectorShot, initial: DirectorState) {
     edit(cloneScene(previous.scene, state.aspect_ratio, state.assets));
   });
   const restoreApplied = (snapshot: DirectorScene) => run(async () => {
-    const next = { ...snapshot, aspect_ratio: state.aspect_ratio };
+    const applied = state.applied;
+    if (!applied || !snapshot.cameras.some((camera) => camera.id === applied.camera_id)) {
+      throw new Error(t("director_stale"));
+    }
+    // The immutable snapshot predates later asset renames. Match by object ID,
+    // never by array position or by a former character name that may be reused.
+    const next = structuredClone(snapshot);
+    next.aspect_ratio = state.aspect_ratio;
+    next.active_camera_id = applied.camera_id;
+    const names = new Map(applied.mapping.map((entry) => [entry.object_id, entry.name]));
+    for (const actor of next.objects) {
+      const name = names.get(actor.id);
+      if (actor.kind === "actor" && name) actor.asset = { type: "character", name };
+    }
     edit(next);
     await persist(next);
   });

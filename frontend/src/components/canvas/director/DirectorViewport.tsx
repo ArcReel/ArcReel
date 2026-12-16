@@ -4,23 +4,31 @@ import { DoubleSide, Layers, PerspectiveCamera, type Group } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls, type TransformControlsMode } from "three/addons/controls/TransformControls.js";
 import { useTranslation } from "react-i18next";
+import type { DirectorShot } from "@/api/director";
 import type { DirectorCamera, DirectorScene } from "@/types/director";
 import { ActorProxy } from "./ActorProxy";
+import { DirectorEnvironmentView } from "./environment/EnvironmentView";
 import { cameraFromView, FLOOR_LAYER, shootingCamera } from "./camera-model";
 import { capturePNG, captureSize } from "./capture";
 import { controlArchive, orderedRoots } from "./control-export";
 import { captureDirectorPasses } from "./passes";
 import { actorRig } from "./rig/pose";
 import { transformObject } from "./scene-model";
+import { withSampleTransforms } from "./sample-frame";
+import { exportGlb } from "./export/frame-renderer";
 
 export interface ViewControls {
   view: (preset: "front" | "top" | "reset") => void;
   camera: () => DirectorCamera;
-  capture: () => Promise<Blob>;
+  capture: (expected: DirectorScene) => Promise<Blob> | null;
   exportControls: () => Promise<Blob>;
+  renderFrame: (sample: DirectorScene) => Promise<Blob>;
+  exportGlb: (base: DirectorScene) => Promise<Blob>;
 }
 
 interface ViewportProps {
+  shot: DirectorShot;
+  onEnvironmentReady: (ready: boolean) => void;
   scene: DirectorScene;
   selected: string | null;
   select: (id: string) => void;
@@ -37,7 +45,7 @@ helpers.set(1);
 const floorLayers = new Layers();
 floorLayers.set(FLOOR_LAYER);
 
-function Stage({ scene, selected, mode, snap, edit, select, controls, onReady }: ViewportProps) {
+function Stage({ shot, scene, selected, mode, snap, edit, select, controls, onReady, onEnvironmentReady }: ViewportProps) {
   const { camera, gl, scene: world, invalidate } = useThree();
   const nodes = useRef(new Map<string, Group>());
   const orbit = useRef<OrbitControls | null>(null);
@@ -122,10 +130,17 @@ function Stage({ scene, selected, mode, snap, edit, select, controls, onReady }:
       invalidate();
     },
     camera: () => cameraFromView(camera as PerspectiveCamera, orbit.current!.target),
-    capture() {
-      if (gizmo.current?.dragging) throw new Error("TransformControls");
+    capture(expected) {
+      // Canvas is a separate React root. Never pair a frame from the previous
+      // commit (or an unfinished gizmo drag) with a newer draft.
+      if (scene !== expected || gizmo.current?.dragging) return null;
       return capturePNG(gl, world, scene);
     },
+    renderFrame(sample) {
+      if (gizmo.current?.dragging) throw new Error("TransformControls");
+      return withSampleTransforms(sample, nodes.current, () => capturePNG(gl, world, sample));
+    },
+    exportGlb: (base) => exportGlb(world, base),
     async exportControls() {
       if (gizmo.current?.dragging || gl.getContext().isContextLost()) throw new Error("WebGL 2");
       const roots = orderedRoots(scene, nodes.current);
@@ -164,17 +179,16 @@ function Stage({ scene, selected, mode, snap, edit, select, controls, onReady }:
   /* eslint-disable react/no-unknown-property -- Three Fiber 在此渲染 Three.js 对象而非 DOM，专用属性由 ThreeElements 校验。 */
   return (
     <>
-      <color attach="background" args={[0xe0e3e7]} />
-      <hemisphereLight intensity={1.8} />
-      <directionalLight position={[4, 8, 5]} intensity={2.4} />
+      <DirectorEnvironmentView scene={scene} shot={shot} onReady={onEnvironmentReady} />
       <gridHelper args={[30, 60]} layers={helpers} />
-      <mesh layers={floorLayers} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
+      {!scene.environment?.panorama && <mesh layers={floorLayers} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
         <planeGeometry args={[60, 60]} />
         <meshStandardMaterial color={0xb9c0c7} />
-      </mesh>
+      </mesh>}
       {scene.objects.map((o, index) => o.hidden ? null : (
         <group
           key={o.id}
+          userData={{ directorId: o.id }}
           ref={(node) => {
             if (node) nodes.current.set(o.id, node);
             else nodes.current.delete(o.id);
@@ -224,18 +238,18 @@ export function DirectorViewport(props: ViewportProps) {
   }, [onReady]);
   return (
     <WebGLBoundary fallback={<p role="alert" className="p-4 text-warn">{t("director_no_webgl")}</p>}>
-    <div className="relative min-h-72 min-w-0 flex-1 overflow-hidden bg-muted">
-      <Canvas
-        flat frameloop="demand" dpr={[1, 2]}
-        camera={{ position: [3, 3, 6], fov: 40, near: 0.02, far: 4000 }}
-        aria-label={t("director_view")}
-      >
-        <Stage {...props} onReady={notify} />
-      </Canvas>
-      <p className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground">
-        {lost ? t("director_no_webgl") : t("director_view_help")}
-      </p>
-    </div>
+      <div className="relative min-h-72 min-w-0 flex-1 overflow-hidden bg-muted">
+        <Canvas
+          flat frameloop="demand" dpr={[1, 2]}
+          camera={{ position: [3, 3, 6], fov: 40, near: 0.02, far: 4000 }}
+          aria-label={t("director_view")}
+        >
+          <Stage {...props} onReady={notify} />
+        </Canvas>
+        <p className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-popover px-2 py-1 text-xs text-popover-foreground">
+          {lost ? t("director_no_webgl") : t("director_view_help")}
+        </p>
+      </div>
     </WebGLBoundary>
   );
 }

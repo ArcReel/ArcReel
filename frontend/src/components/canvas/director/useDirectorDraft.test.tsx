@@ -15,6 +15,25 @@ const baseline: DirectorState = {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it("恢复时跟随正式引用的拍摄机位和改名，不修改历史片场", async () => {
+  const snapshot = initialScene("16:9", ["原名", "乙"]);
+  const state: DirectorState = {
+    ...baseline, assets: ["新名", "乙"],
+    applied: {
+      schema_version: 1, aspect_ratio: "16:9", camera_id: "shoulder-b", image_digest: "i", scene_digest: "s",
+      mapping: [{ object_id: snapshot.objects[0].id, name: "新名", proxy: "blue" }],
+    },
+  };
+  const save = vi.spyOn(directorApi, "saveDraft").mockResolvedValue({ ...state, revision: 1 });
+  const { result } = renderHook(() => useDirectorDraft(shot, state));
+  await act(async () => { await result.current.restoreApplied(snapshot); });
+  const restored = result.current.history.scene;
+  expect(restored.active_camera_id).toBe("shoulder-b");
+  expect(restored.objects[0].asset?.name).toBe("新名");
+  expect(snapshot.objects[0].asset?.name).toBe("原名");
+  expect(save).toHaveBeenCalledWith(shot, { expected_revision: 0, binding_token: "b", scene: restored });
+});
+
 it("保存冲突保留本地修改，不更新版本，不覆盖远程草稿", async () => {
   const save = vi.spyOn(directorApi, "saveDraft").mockRejectedValue(new ApiRequestError("Conflict", null, 409));
   const { result } = renderHook(() => useDirectorDraft(shot, baseline));
@@ -43,10 +62,12 @@ it("截图先保存再预览，移除或应用改变剧本指纹后，旧候选�
   const { result } = renderHook(() => useDirectorDraft(shot, baseline));
   const scene = result.current.history.scene;
   const image = new Blob(["png"], { type: "image/png" });
+  const capture = vi.fn().mockResolvedValue(image);
   result.current.controls.current = {
-    capture: () => Promise.resolve(image), view: vi.fn(), camera: vi.fn(), exportControls: vi.fn(),
+    capture, view: vi.fn(), camera: vi.fn(), exportControls: vi.fn(), renderFrame: vi.fn(), exportGlb: vi.fn(),
   };
   await act(async () => { await result.current.capture(); });
+  expect(capture).toHaveBeenCalledWith(scene);
   expect(save).toHaveBeenCalledBefore(preview);
   expect(preview).toHaveBeenCalledWith(shot, { binding_token: "b", expected_revision: 1, camera_id: "wide" });
   const [item] = result.current.candidates;

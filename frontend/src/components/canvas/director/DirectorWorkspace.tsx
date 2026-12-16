@@ -15,6 +15,9 @@ import { Inspector } from "./Inspector";
 import { CaptureTray } from "./CaptureTray";
 import { MotionTimeline } from "./MotionTimeline";
 import { evaluate } from "./motion/evaluate";
+import { PrevisPanel } from "./export/PrevisPanel";
+import { PlanningPanel } from "./planning/PlanningPanel";
+import { EnvironmentPanel } from "./EnvironmentPanel";
 import { useDirectorDraft } from "./useDirectorDraft";
 import { removeObject } from "./scene-model";
 
@@ -62,13 +65,20 @@ function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps 
   const [selected, select] = useState<string | null>(scene.objects[0]?.id ?? null);
   const [mode, setMode] = useState<TransformControlsMode>("translate");
   const [snap, setSnap] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [webglReady, setReady] = useState(false);
+  const [environmentReady, setEnvironmentReady] = useState(false);
+  const ready = webglReady && environmentReady;
   const [removing, setRemoving] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [timeMs, seek] = useState(0);
   // Only the viewport sees the evaluated frame. Draft writes and undo always use the base scene.
   const displayScene = preview ? evaluate(scene, timeMs) : scene;
-  const locked = pending || removing;
+  const locked = pending || removing || exporting;
+  function currentView() {
+    if (!controls.current) throw new Error(t("director_no_webgl"));
+    return controls.current;
+  }
   const object = scene.objects.find((o) => o.id === selected);
   const unbound = scene.objects.some((o) => o.kind === "actor" && !o.hidden && !o.asset);
   const root = useRef<HTMLDivElement>(null);
@@ -125,6 +135,8 @@ function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps 
       <div inert={locked} className="grid flex-1 grid-cols-1 @4xl:min-h-0 @4xl:grid-cols-[13rem_minmax(0,1fr)_17rem]">
         <aside inert={preview} className="relative min-w-0 border-r p-3 @4xl:overflow-y-auto">
           <ObjectTree scene={scene} selected={selected} select={select} edit={edit} assets={state.assets} references={references} />
+          {!preview && <PlanningPanel shot={shot} scene={scene} edit={edit} state={state} previousId={previousId} />}
+          {!preview && <EnvironmentPanel shot={shot} scene={scene} edit={edit} />}
         </aside>
         <div className="order-first flex min-h-0 min-w-0 flex-col @4xl:order-none">
           <div className="flex flex-wrap items-center gap-1 border-b p-2">
@@ -141,7 +153,8 @@ function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps 
                 onClick={() => controls.current?.view(preset)}>{t(`director_${preset}`)}</Button>)}
           </div>
           <LazyBoundary variant="pane">
-            <DirectorViewport scene={displayScene} selected={preview ? null : selected} mode={mode} snap={snap}
+            <DirectorViewport shot={shot} onEnvironmentReady={setEnvironmentReady}
+              scene={displayScene} selected={preview ? null : selected} mode={mode} snap={snap}
               edit={edit} select={select} controls={controls} onReady={setReady} />
           </LazyBoundary>
         </div>
@@ -155,6 +168,11 @@ function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps 
           {!preview && object && <Inspector key={object.id} scene={scene} object={object} edit={edit} select={select} assets={state.assets} />}
         </aside>
       </div>
+      {preview && <div className="border-t px-4 py-2">
+        <PrevisPanel shot={shot} scene={scene} disabled={!ready || pending || removing}
+          renderFrame={(sample) => currentView().renderFrame(sample)}
+          exportGlb={() => currentView().exportGlb(scene)} onBusyChange={setExporting} />
+      </div>}
       <div inert={locked} hidden={preview}>
         <CaptureTray scene={scene} candidates={draft.candidates} digest={state.scene_digest} disabled={busy || locked}
           apply={(item) => void draft.apply(item)} restore={(item) => void draft.restore(item)} remove={draft.remove} />
