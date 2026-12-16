@@ -333,7 +333,7 @@ function SessionSection({ rail }: { rail: boolean }) {
         <Button
           variant="ghost"
           size="icon-sm"
-          className={rail ? "size-[36px] rounded-xl aria-pressed:bg-primary/12" : undefined}
+          className={rail ? "size-[36px] rounded-full aria-pressed:bg-primary/12" : undefined}
           id="studio-session-new"
           data-testid="studio-session-new"
           aria-label={t("studio_session_new")}
@@ -363,7 +363,7 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-current={open ? "true" : undefined}
                   aria-label={label}
                   title={rail ? label : undefined}
-                  className={cn(rowClass(open, rail), rail ? "mx-auto size-[36px]" : "pr-8", rail && open && "ring-1 ring-primary/35")}
+                  className={cn(rowClass(open, rail), rail ? "mx-auto size-[36px] rounded-full" : "pr-8", rail && open && "ring-1 ring-primary/35")}
                   onClick={() => openSession(session.id)}
                 >
                   {rail ? <SessionOrb state={state} /> : (
