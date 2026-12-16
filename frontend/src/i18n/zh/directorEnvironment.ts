@@ -1,0 +1,26 @@
+import type enEnvironment from "../en/directorEnvironment";
+
+export default {
+  title: "片场环境",
+  import: "导入模型或全景图",
+  formats: "支持自包含的静态 GLB 和 2:1 的 PNG、JPEG 图片，单个文件不超过 32 MB。",
+  fromScene: "从场景图导入",
+  importPanorama: "导入全景",
+  uploading: "正在导入…",
+  none: "无",
+  model: "场景模型",
+  panorama: "全景图",
+  distant: "全景图仅作远景背景，移动相机时没有视差。",
+  rotation: "旋转角度（°）",
+  brightness: "背景亮度",
+  scale: "模型缩放",
+  light: "灯光强度",
+  crowd: "群众阵列",
+  rows: "行数",
+  columns: "列数",
+  spacing: "间距（米）",
+  x: "中心 X（米）",
+  z: "前排 Z（米）",
+  limits: "请检查文件格式和大小。静态 GLB 须内嵌纹理，纹理边长不超过 4096 像素，最多 25 万个三角面、256 个节点。全景图须为 2:1 的 PNG 或 JPEG，最大 8192 × 4096。单个文件不超过 32 MB。",
+  loadFailed: "无法加载环境素材，请重新选择或导入文件。",
+} satisfies Record<keyof typeof enEnvironment, string>;

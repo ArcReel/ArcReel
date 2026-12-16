@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from lib.director.environment import DirectorEnvironment
 from lib.director.motion import DirectorMotion, validate_motion
 from lib.director.pose import RigPose
 from lib.infra.content_digest import canonical_json_digest
@@ -146,6 +147,7 @@ class DirectorScene(_SceneModel):
     cameras: list[DirectorCamera] = Field(min_length=1, max_length=MAX_CAMERAS)
     active_camera_id: Identifier
     motion: DirectorMotion | None = Field(default=None, exclude_if=lambda value: value is None)
+    environment: DirectorEnvironment | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("schema_version", mode="before")
     @classmethod

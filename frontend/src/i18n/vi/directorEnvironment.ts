@@ -1,0 +1,26 @@
+import type enEnvironment from "../en/directorEnvironment";
+
+export default {
+  title: "Môi trường",
+  import: "Nhập mô hình hoặc ảnh toàn cảnh",
+  formats: "GLB tĩnh tự chứa hoặc ảnh PNG/JPEG tỷ lệ 2:1. Tối đa 32 MB mỗi tệp.",
+  fromScene: "Nhập từ ảnh bối cảnh",
+  importPanorama: "Nhập ảnh toàn cảnh",
+  uploading: "Đang nhập…",
+  none: "Không có",
+  model: "Mô hình bối cảnh",
+  panorama: "Ảnh toàn cảnh",
+  distant: "Ảnh toàn cảnh chỉ làm nền xa, không có thị sai khi di chuyển máy quay.",
+  rotation: "Góc xoay (°)",
+  brightness: "Độ sáng nền",
+  scale: "Tỷ lệ mô hình",
+  light: "Cường độ sáng",
+  crowd: "Đám đông",
+  rows: "Số hàng",
+  columns: "Số cột",
+  spacing: "Khoảng cách (m)",
+  x: "Tâm X (m)",
+  z: "Hàng đầu Z (m)",
+  limits: "Kiểm tra định dạng và kích thước. GLB tĩnh phải có họa tiết nhúng tối đa 4096 px, không quá 250.000 tam giác và 256 nút. Ảnh toàn cảnh PNG/JPEG 2:1 tối đa 8192 × 4096. Mỗi tệp tối đa 32 MB.",
+  loadFailed: "Không thể tải tài nguyên môi trường. Hãy chọn tệp khác hoặc nhập lại.",
+} satisfies Record<keyof typeof enEnvironment, string>;
