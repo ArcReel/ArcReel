@@ -145,11 +145,12 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   }
   // 原文与 Agent 并排时，先收起项目概览，给正文留出阅读宽度。展开仍走原生推开式抽屉。
   take("inspector-drawer", readingWithAgent && base.inspector === "pref");
-  take("side", input.sidebarPreference === "auto");
   take("inspector-min", draft.inspector === "pref" && inspectorPref > px(inspectorMin));
   take("agent-min", base.agent === "pref" && agentPref > px(W.agentMin));
   take("bin-narrow", base.bin === "full");
-  take("side-forced", pinned);
+  // 期望宽度只驱动列宽收紧，舞台低于下限才收起侧栏。
+  take("side", input.sidebarPreference === "auto" && stage() < stageMin);
+  take("side-forced", pinned && stage() < stageMin);
   take("inspector-drawer", !readingWithAgent && base.inspector === "pref" &&
     input.viewportWidth < STUDIO_INSPECTOR_DRAWER_BELOW && stage() < stageMin);
 

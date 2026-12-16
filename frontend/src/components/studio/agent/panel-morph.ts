@@ -175,7 +175,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   frost.className = "sg-agent-morph-frost";
   const orb = echo.cloneNode(true) as HTMLElement;
   lens.append(frost, orb);
-  const sidebarInner = glide && shell.dataset.sidebar === "full"
+  const sidebarInner = start.side !== finish.side && shell.dataset.sidebar === "full"
     ? sidebar.querySelector<HTMLElement>("[data-sidebar-inner]") : null;
   sidebarInner?.style.setProperty("--sg-sidebar-full-w", `${finish.side}px`);
   const original = panel.style.cssText;
@@ -237,7 +237,7 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
       if (sidebarInner) {
         const visible = smooth(state.side, finish.side * .56, finish.side * .94);
         // 打开途中反向时列宽还没收窄，等回弹结束再显字，避免连续反向时闪现。
-        const reversing = previous && !opening && start.side !== finish.side;
+        const reversing = previous && !opening;
         sidebarInner.style.opacity = String(reversing ? Math.min(visible, smooth(u, .7, .94)) : visible);
       }
       // 零列间距时把侧栏右侧的间距放进第一列；第二列已含面板右侧的间距。
