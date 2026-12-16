@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
+import { useStudioGlassReduced } from "@/studio-glass";
 import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList } from "./EditIssues";
@@ -25,8 +26,26 @@ export function EditInspector() {
   const clip = selection?.kind === "clip" ? session.view?.readout.clips.find((c) => c.id === selection.id) : undefined;
   return <>
     <div className="relative min-h-0 flex-1 overflow-y-auto p-3"><InspectorContent /></div>
-    {clip && clip.status !== "ready" && <GenerationFooter key={clip.id} clip={clip} />}
+    <GenerationPanel clip={clip?.status === "ready" ? undefined : clip} />
   </>;
+}
+
+function GenerationPanel({ clip }: { clip?: EditClip }) {
+  const reduced = useStudioGlassReduced("motion") || document.documentElement.dataset.sgMotion === "reduced";
+  // 退场时冻结最后一段，重新选中缺素材片段时直接接管尚未收完的面板。
+  const [last, setLast] = useState(clip);
+  if (clip !== last && (clip || reduced)) setLast(clip);
+  const shown = clip ?? last;
+  return (
+    <div className="edit-generation grid max-h-[45%] shrink-0 overflow-hidden" inert={!clip}
+      onTransitionEnd={(event) => {
+        if (!clip && event.target === event.currentTarget && event.propertyName === "grid-template-rows") setLast(undefined);
+      }}>
+      <div className="min-h-0 overflow-y-auto">
+        {shown && <GenerationFooter key={shown.id} clip={shown} />}
+      </div>
+    </div>
+  );
 }
 
 function GenerationFooter({ clip }: { clip: EditClip }) {
@@ -39,7 +58,7 @@ function GenerationFooter({ clip }: { clip: EditClip }) {
   const needsImage = shot && !shot.reference && !shot.image;
   const reason = t(`edit_view_issue_${clip.status}`, { clip: clipLabel(clip), missing: clip.missing });
   const blocked = session.exportRevision === null || read.revision === null || clip.status === "unit_deleted";
-  return <footer className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t p-3 text-xs">
+  return <footer className="space-y-2 border-t p-3 text-xs">
     <p className="text-warn">{reason}</p>
     {needsImage && <p>{t("shots_video_needs_image")}</p>}
     {dirty && <p>{t("shots_unsaved")}</p>}

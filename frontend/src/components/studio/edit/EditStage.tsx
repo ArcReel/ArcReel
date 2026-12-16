@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { previewAspect } from "@/utils/preview-aspect";
 import { useStudio, useStudioProject } from "../studio-context";
+import { EditStageSkeleton } from "../shared/StudioSkeleton";
+import { StudioExport } from "../StudioExport";
 import { audioPlacements } from "./audio-sync";
 import { EditTimelineMenu } from "./EditTimelineMenu";
 import { EditTracks } from "./EditTracks";
@@ -23,7 +25,7 @@ const InlinePromptOverlay = lazy(() => import("./InlinePromptOverlay"));
 const NAME_MAX_LENGTH = 40;
 
 /** 标题栏里的时间线切换、新建与更多操作；导出入口挂载位保持在其后。 */
-export function TimelinePicker() {
+function TimelinePicker() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const [creating, setCreating] = useState(false);
@@ -119,34 +121,45 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
   );
 }
 
+function EditHeader() {
+  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
+    <TimelinePicker />
+    <StudioExport />
+  </div>;
+}
+
 /** 剪辑舞台正文：空态、加载与失败，或预览、草稿提示与四轨。 */
 export function EditStageBody() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
+  const header = session.timelines?.length || session.view ? <EditHeader /> : null;
   const missing = session.status === "missing";
   if (missing || session.status === "error") {
     // 读失败时草稿仍在：照常显示，读到最新版之前不能重做
     return (
-      <div className="flex flex-col gap-2 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {missing ? (
-            <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
-          ) : (
-            <p role="alert" className="text-sm text-destructive">{session.error}</p>
-          )}
-          <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
-          {missing && !session.draft ? (
-            <Button variant="outline" size="sm" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
-          ) : null}
+      <>
+        <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
+          {header}
+          <div className="flex flex-wrap items-center gap-2 p-4">
+            {missing ? (
+              <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
+            ) : (
+              <p role="alert" className="text-sm text-destructive">{session.error}</p>
+            )}
+            <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
+            {missing && !session.draft ? (
+              <Button variant="outline" size="sm" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
+            ) : null}
+          </div>
         </div>
         {session.draft ? <DraftBanner /> : null}
-      </div>
+      </>
     );
   }
-  if (session.status === "loading" || !session.view) {
-    if (session.status === "empty") return <EmptyTimelines />;
-    return <p className="p-4 text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
-  }
+  if (session.status === "empty") return (
+    <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden"><EmptyTimelines /></div>
+  );
+  if (session.status === "loading" || !session.view) return <EditStageSkeleton header={header} />;
   return <ReadyStage key={session.view.readout.timeline.id} view={session.view} />;
 }
 
@@ -233,8 +246,9 @@ function ReadyStage({ view }: { view: EditView }) {
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
-    <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap) surface-canvas" onKeyDown={onKeyDown}>
+    <div className="sg-content-enter flex min-h-0 flex-1 flex-col gap-(--studio-gap)" onKeyDown={onKeyDown}>
       <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
+        <EditHeader />
         <Preview player={player} view={view} aspect={aspect} />
         <Transport player={player} />
       </div>

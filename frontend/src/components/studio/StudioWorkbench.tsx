@@ -9,8 +9,7 @@ import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
 import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { FocusTarget, ProjectData } from "@/types";
-import type { StudioLayoutInput } from "./layout/plan-layout";
+import type { FocusTarget } from "@/types";
 import { ColumnResize } from "./layout/ColumnResize";
 import { useStudioLayout } from "./layout/useStudioLayout";
 import { morphAgentPanel } from "./agent/panel-morph";
@@ -25,21 +24,6 @@ import { useOpenNotification } from "./useOpenNotification";
 import { entryEpisode, rememberEpisode, useStudioStore } from "./studio-store";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
-
-/** 当前位置需要的列：阶段声明的检查器与素材库，以及分镜阶段 16:9 画幅想要的更宽舞台。 */
-function stageColumns(
-  location: StudioLocation,
-  aspectRatio: ProjectData["aspect_ratio"],
-): Pick<StudioLayoutInput, "stage" | "inspectorKind" | "wideStage"> {
-  if (location.view === "source") return { stage: "source", inspectorKind: "outline", wideStage: false };
-  const stage = location.view === "workbench" ? location.stage : location.view;
-  const visible = stage === "assets" ? location.selection?.kind === "asset" : stage !== "settings" && location.episode !== null;
-  return {
-    stage,
-    inspectorKind: !visible ? "none" : stage === "script" ? "outline" : "detail",
-    wideStage: stage === "shots" && (typeof aspectRatio === "string" ? aspectRatio : aspectRatio?.video ?? aspectRatio?.storyboard) === "16:9",
-  };
-}
 
 /** 一次 Escape 只收起一个抽屉。焦点在外时，先收起最近打开的抽屉。 */
 function useDrawerEscape(agent: boolean, inspector: boolean, closeAgent: () => void, closeInspector: () => void) {
@@ -163,16 +147,10 @@ function StudioProject({
   }), [confirmLeave, navigate]);
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
-  const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
   const assetDetail = location.view === "assets" && location.selection?.kind === "asset";
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const inspectorDrawerOpen = assetDetail || drawerOpen;
-  const layout = useStudioLayout({
-    ...stageColumns(location, projectData?.aspect_ratio),
-    agentOpen: location.session !== null,
-    sidebarPreference,
-    inspectorDrawerOpen,
-  });
+  const layout = useStudioLayout(location, projectData?.aspect_ratio, inspectorDrawerOpen);
 
   useStudioSessionRoute(location, go, agent);
   const openSession = useCallback(

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useInsertionEffect, useSyncExternalStore } from "react";
 
 /**
  * Studio Glass 作用域与无障碍偏好（本机偏好，不经后端保存）。
@@ -105,10 +105,10 @@ export function useStudioGlassReduced(aspect: StudioGlassAspect): boolean {
 }
 
 /**
- * 在应用根挂载一次，统一同步主题偏好与系统设置。
+ * 在子组件测量布局前应用主题，确保首屏骨架按 Studio 根字号计算列宽。
  */
 export function useStudioGlassScope() {
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     scopeCount += 1;
     ensureSources();
     document.documentElement.setAttribute(SCOPE_ATTRIBUTE, "");

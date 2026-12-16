@@ -10,6 +10,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { StudioFailureCanvas } from "../StudioPendingItems";
+import { ShotsStageSkeleton } from "../shared/StudioSkeleton";
 import { ScriptStatus } from "../StageHeader";
 import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
@@ -107,11 +108,12 @@ export function ShotsStage() {
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
+  if (read.status === "loading") return <ShotsStageSkeleton />;
   if (!ready || !read.shots.length) return <>
     <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
-    {read.status !== "loading" && <StudioFailureCanvas scriptOnly />}
+    <StudioFailureCanvas scriptOnly />
   </>;
-  return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
+  return <div className="sg-content-enter relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
       <ShotPreview read={read} videoRef={videoRef} />
       <ShotFilmstripDock read={read} />

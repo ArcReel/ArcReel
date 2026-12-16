@@ -764,6 +764,29 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 [data-edit-kind="video"] { background: var(--primary); color: var(--primary-foreground); }
 [data-edit-kind="image"] { background: #f5c76c; color: #342509; }
 [data-edit-kind="placeholder"] { background: #d7dce1; color: #262933; }
+.edit-generation { grid-template-rows: 1fr; opacity: 1; }
+.edit-generation[inert] { grid-template-rows: 0fr; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-sg-motion="reduce"], [data-sg-motion="reduced"]) {
+        .sg-content-enter {
+            opacity: 1;
+            transition: opacity 160ms var(--ease-out);
+            @starting-style { opacity: 0; }
+        }
+
+        .edit-generation {
+            transition: grid-template-rows 180ms var(--sg-ease-out), opacity 180ms var(--sg-ease-out);
+        }
+        .edit-generation > div { transition: transform 180ms var(--sg-ease-out); }
+        .edit-generation[inert], .edit-generation[inert] > div {
+            transition-duration: 140ms;
+            transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+        }
+        .edit-generation[inert] > div { transform: translateY(6px); }
+    }
+}
+
 .edit-strip {
     background-color: #363d49;
     background-image: linear-gradient(#11182788, #11182722 45%, #111827aa),

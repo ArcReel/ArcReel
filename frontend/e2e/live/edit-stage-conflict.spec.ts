@@ -234,6 +234,45 @@ test("字幕选择随导出缺口定位到另一个片段而失效", async ({ pa
   await expect(tracks.getByRole("button", { name: "路面还湿着。" })).toBeVisible();
 });
 
+test("换片时补片提示跟随选中项，收起期间保留内容但不能再操作", async ({ page, request }) => {
+  const name = "live-edit-generation";
+  const { created, timeline } = await seed(request, name);
+  await post(request, `${timeline}/edit`, {
+    base_revision: created.revision, summary: "复用第一镜",
+    operations: [{ op: "insert", unit_id: "E1S01", after: "c1" }, { op: "insert", unit_id: "E1S01", after: "c2" }],
+  });
+  // 只改变第三段的素材状态，无需在测试中生成视频。
+  await page.route(`**${timeline}`, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json() as { clips: { status: string }[] };
+    json.clips[2].status = "ready";
+    await route.fulfill({ response, json });
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  const tracks = page.getByTestId("edit-tracks");
+  const footer = page.getByTestId("studio-inspector").locator("footer");
+  await expect(footer).toContainText("E1S01 · 0:00");
+  await tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ }).click();
+  await expect(footer).toContainText("E1S01 · 0:01");
+  const ready = tracks.getByRole("button", { name: /^片段 E1S01 · 0:02/ });
+  // 在选中变化的同一帧检查，避免依赖机器速度或动画时长。
+  const switchToReady = () => ready.evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    const panel = document.querySelector('[data-testid="studio-inspector"] footer');
+    return { text: panel?.textContent, inert: !!panel?.closest("[inert]") };
+  });
+  const exiting = await switchToReady();
+  expect(exiting.text).toContain("E1S01 · 0:01");
+  expect(exiting.inert).toBe(true);
+  await expect(footer).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tracks.getByRole("button", { name: /^片段 E1S01 · 0:00/ }).click();
+  await expect(footer).toBeVisible();
+  expect((await switchToReady()).text).toBeUndefined();
+});
+
 test("预览安排重试成功后才允许导出，并恢复旧审片链接的片段位置", async ({ page, request }) => {
   const name = "live-edit-preview-retry";
   const { created, timeline } = await seed(request, name);

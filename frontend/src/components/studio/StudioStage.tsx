@@ -8,21 +8,19 @@ import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioPendingProvider } from "./StudioPendingItems";
-import { InspectorSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
+import { InspectorSkeleton, SourceDeskSkeleton, StageSkeleton } from "./shared/StudioSkeleton";
 import { StudioTopBar } from "./StudioTopBar";
-import { StageHeader } from "./StageHeader";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
 import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutlineInspector";
 import { ScriptEditor } from "./script/ScriptEditor";
 import { ShotReadContext, useEpisodeScript, useShotStageRead } from "./shots/episode-shots";
 import { ShotInspector, ShotInspectorTitle } from "./shots/ShotInspector";
-import { StudioExport } from "./StudioExport";
 import { StudioProjectSettings } from "./settings/StudioProjectSettings";
 import { ShotsStage } from "./shots/ShotsStage";
 import { EditBin } from "./edit/EditBin";
 import { EditInspector } from "./edit/EditInspector";
 import { EditSessionProvider } from "./edit/edit-session";
-import { EditStageBody, TimelinePicker } from "./edit/EditStage";
+import { EditStageBody } from "./edit/EditStage";
 
 /**
  * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
@@ -71,7 +69,7 @@ const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   script: { stage: () => <ScriptEditor />, inspector: () => <InspectorScroll><ScriptOutlineInspector /></InspectorScroll>, title: () => <ScriptOutlineTitle /> },
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
-    stage: () => <EditStage />,
+    stage: () => <EditStageBody />,
     inspector: () => <EpisodeOnly><EditInspector /></EpisodeOnly>,
     bin: () => <EpisodeOnly><EditBin /></EpisodeOnly>,
   },
@@ -129,7 +127,7 @@ export function StudioWorkArea() {
           <Suspense fallback={<SourceLoading />}><SourceWorkspace /></Suspense>
         ) : (
           <StageScope>
-            <StageColumns stage={location.episode !== null ? mount.stage() : <SourceDeskSkeleton />} bin={mount.bin?.()}
+            <StageColumns stage={location.episode !== null ? mount.stage() : <StageSkeleton stage={location.stage} />} bin={mount.bin?.()}
               title={mount.title?.()} inspector={mount.inspector()} />
           </StageScope>
         )}
@@ -143,6 +141,7 @@ function StageColumns({ stage, title, inspector, bin }: {
 }) {
   const { t } = useTranslation("dashboard");
   const { location, layout } = useStudio();
+  const edit = location.view === "workbench" && location.stage === "edit";
   const inspectorVisible = layout.inspectorPx > 0;
   const innerVars = {
     "--studio-inner": [layout.binPx ? `${layout.binPx}px` : null, "minmax(0,1fr)", inspectorVisible ? `${layout.inspectorPx}px` : null]
@@ -166,7 +165,8 @@ function StageColumns({ stage, title, inspector, bin }: {
         {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
         {location.view === "assets" ? <AssetStage /> : (
           <>
-            <main data-testid="studio-stage" data-stage-content={location.view === "source" ? "source" : location.stage} className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden">
+            <main data-testid="studio-stage" data-stage-content={location.view === "source" ? "source" : location.stage}
+              className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
               {stage}
             </main>
             {inspectorVisible ? <Inspector title={title}>{inspector}</Inspector> : null}
@@ -232,18 +232,5 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
       <InspectorHeader closable title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
-  );
-}
-
-function EditStage() {
-  const { t } = useTranslation("dashboard");
-  return (
-    <>
-      <StageHeader title={t("studio_stage_edit")}>
-        <TimelinePicker />
-        <StudioExport />
-      </StageHeader>
-      <EditStageBody />
-    </>
   );
 }
