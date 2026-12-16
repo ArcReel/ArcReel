@@ -27,6 +27,26 @@ const slider = () => screen.getByRole("slider") as HTMLInputElement;
 
 afterEach(() => vi.useRealTimers());
 
+it("分镜时长与预演不一致时允许保留旧轨道或明确按新时长缩放", () => {
+  const scene = initialScene("16:9", ["A"]);
+  scene.motion = { schema_version: 1, duration_ms: 5000, markers: [2500], tracks: [], follows: [] };
+  const edit = vi.fn();
+  const seek = vi.fn();
+  const timeline = (shotDurationMs: number) => (
+    <MotionTimeline scene={scene} edit={edit} timeMs={1250} seek={seek} shotDurationMs={shotDurationMs} />
+  );
+  const { rerender } = render(timeline(5000));
+  expect(screen.queryByRole("button", { name: label("scale_motion") })).toBeNull();
+  rerender(timeline(8000));
+  click("keep_duration");
+  expect(edit).not.toHaveBeenCalled();
+  expect(slider().max).toBe("5000");
+  rerender(timeline(6000));
+  click("scale_motion");
+  expect(edit.mock.calls[0][0].motion).toMatchObject({ duration_ms: 6000, markers: [3000] });
+  expect(seek).toHaveBeenCalledWith(1500);
+});
+
 it("从两帧之间定位相邻帧不跳帧；保留原时长不触发编辑", () => {
   const saved = setup();
   const original = saved();

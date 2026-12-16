@@ -16,13 +16,18 @@ interface Props {
   edit: (scene: DirectorScene) => void;
   timeMs: number;
   seek: (ms: number) => void;
+  shotDurationMs?: number;
 }
 
-function DurationEditor({ motion, apply }: { motion: DirectorMotion; apply: (next: DirectorMotion) => void }) {
+function DurationEditor({ motion, shotDurationMs, apply }: {
+  motion: DirectorMotion; shotDurationMs?: number; apply: (next: DirectorMotion) => void;
+}) {
   const { t } = useTranslation("dashboard");
   const [pending, setPending] = useState<string | null>(null);
-  const changed = pending !== null && Number(pending) !== motion.duration_ms;
-  const scaled = changed ? scaleMotion(motion, Number(pending)) : null;
+  const [keep, setKeep] = useState(false);
+  const target = pending !== null ? Number(pending) : keep ? undefined : shotDurationMs;
+  const changed = target !== undefined && target !== motion.duration_ms;
+  const scaled = changed ? scaleMotion(motion, target) : null;
   return (
     <div className="grid min-w-0 gap-1">
       <label className="flex min-w-0 items-center justify-between gap-2">
@@ -32,8 +37,12 @@ function DurationEditor({ motion, apply }: { motion: DirectorMotion; apply: (nex
       </label>
       {changed && (
         <div className="flex flex-wrap gap-1">
+          {pending === null && <p role="status">{t("director_shot_duration", { ms: target })}</p>}
           <Button size="xs" disabled={!scaled} onClick={() => scaled && apply(scaled)}>{t("director_scale_motion")}</Button>
-          <Button size="xs" variant="outline" onClick={() => setPending(null)}>{t("director_keep_duration")}</Button>
+          <Button size="xs" variant="outline" onClick={() => {
+            setPending(null);
+            setKeep(true);
+          }}>{t("director_keep_duration")}</Button>
           {!scaled && <p role="alert" className="text-destructive">{t("director_invalid_duration")}</p>}
         </div>
       )}
@@ -41,7 +50,7 @@ function DurationEditor({ motion, apply }: { motion: DirectorMotion; apply: (nex
   );
 }
 
-export function MotionTimeline({ scene, edit, timeMs, seek }: Props) {
+export function MotionTimeline({ scene, edit, timeMs, seek, shotDurationMs }: Props) {
   const { t } = useTranslation("dashboard");
   const motion = scene.motion ?? emptyMotion();
   const duration = motion.duration_ms;
@@ -103,7 +112,7 @@ export function MotionTimeline({ scene, edit, timeMs, seek }: Props) {
       </div>
       {crossesWall(scene, ms) && <p role="status" className="text-destructive">{t("director_wall_warning")}</p>}
       <fieldset className="grid min-w-0 gap-2" disabled={playing}>
-        <DurationEditor key={duration} motion={motion} apply={(next) => {
+        <DurationEditor key={`${duration}:${shotDurationMs}`} motion={motion} shotDurationMs={shotDurationMs} apply={(next) => {
           save(next);
           seek(Math.round(ms * next.duration_ms / duration));
         }} />

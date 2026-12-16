@@ -92,6 +92,7 @@ export default {
   director_joint_leftFoot: "Bàn chân trái",
   director_joint_rightFoot: "Bàn chân phải",
   director_duration_ms: "Thời lượng (ms)",
+  director_shot_duration: "Cảnh quay dài {{ms}} ms. Điều chỉnh thời lượng xem trước cho khớp?",
   director_scale_motion: "Co giãn các rãnh",
   director_keep_duration: "Giữ thời lượng",
   director_invalid_duration: "Thời lượng ngoài phạm vi hoặc các khung chính trùng nhau.",

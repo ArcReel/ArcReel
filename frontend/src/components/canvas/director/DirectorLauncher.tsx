@@ -46,6 +46,7 @@ export function DirectorLauncher({
   const items = getScriptItems(script, contentMode);
   const index = items.findIndex((item) => getScriptItemId(item, contentMode) === resourceId);
   const previousId = index > 0 ? getScriptItemId(items[index - 1], contentMode) : undefined;
+  const seconds = items[index]?.duration_seconds;
   const shot = { projectName, episode, resourceId };
   const launch = async () => {
     if (disabled || busy || preparing) return;
@@ -78,6 +79,7 @@ export function DirectorLauncher({
           </DialogHeader>
           {open && <LazyBoundary variant="pane">
             <DirectorWorkspace shot={shot} previousId={previousId} readOnly={!enabled} busy={busy || disabled}
+              shotDurationMs={seconds && seconds > 0 ? Math.round(seconds * 1000) : undefined}
               references={{ projectName, sceneNames, propNames }} />
           </LazyBoundary>}
         </DialogContent>

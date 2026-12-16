@@ -91,6 +91,7 @@ export default {
   director_joint_leftFoot: "Left foot",
   director_joint_rightFoot: "Right foot",
   director_duration_ms: "Duration (ms)",
+  director_shot_duration: "The shot lasts {{ms}} ms. Match the preview duration?",
   director_scale_motion: "Scale tracks",
   director_keep_duration: "Keep duration",
   director_invalid_duration: "Duration is out of range or keys would overlap.",

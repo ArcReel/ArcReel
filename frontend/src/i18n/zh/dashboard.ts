@@ -92,6 +92,7 @@ export default {
   director_joint_leftFoot: "左脚",
   director_joint_rightFoot: "右脚",
   director_duration_ms: "时长（毫秒）",
+  director_shot_duration: "分镜时长为 {{ms}} 毫秒。要调整预演时长吗？",
   director_scale_motion: "按比例缩放轨道",
   director_keep_duration: "保留原时长",
   director_invalid_duration: "时长超出范围，或缩放后关键帧重叠。",

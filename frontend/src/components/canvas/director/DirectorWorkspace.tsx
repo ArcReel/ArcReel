@@ -24,6 +24,7 @@ import { removeObject } from "./scene-model";
 interface WorkspaceProps {
   shot: DirectorShot;
   previousId?: string;
+  shotDurationMs?: number;
   references: ShotAssets;
   readOnly: boolean;
   busy: boolean;
@@ -57,7 +58,7 @@ export default function DirectorWorkspace(props: WorkspaceProps) {
   return <Editor {...props} initial={initial} />;
 }
 
-function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps & { initial: DirectorState }) {
+function Editor({ initial, shot, previousId, shotDurationMs, references, busy }: WorkspaceProps & { initial: DirectorState }) {
   const { t } = useTranslation("dashboard");
   const draft = useDirectorDraft(shot, initial);
   const { history, edit, controls, state, dispatch, dirty, pending } = draft;
@@ -159,7 +160,7 @@ function Editor({ initial, shot, previousId, references, busy }: WorkspaceProps 
           </LazyBoundary>
         </div>
         <aside className="relative min-w-0 space-y-4 border-l p-3 @4xl:overflow-y-auto">
-          {preview && <MotionTimeline scene={scene} edit={edit} timeMs={timeMs} seek={seek} />}
+          {preview && <MotionTimeline scene={scene} edit={edit} timeMs={timeMs} seek={seek} shotDurationMs={shotDurationMs} />}
           {!preview && state.applied && <CompositionCard shot={shot} applied={state.applied}
             key={`${state.applied.scene_digest}:${state.applied.image_digest}`} canRemove disabled={busy || locked}
             changed={dirty || state.scene_digest !== state.applied.scene_digest}

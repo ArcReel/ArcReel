@@ -92,6 +92,7 @@ export default {
   director_joint_leftFoot: "Левая стопа",
   director_joint_rightFoot: "Правая стопа",
   director_duration_ms: "Длительность (мс)",
+  director_shot_duration: "Длительность кадра — {{ms}} мс. Изменить длительность превью под неё?",
   director_scale_motion: "Масштабировать дорожки",
   director_keep_duration: "Сохранить длительность",
   director_invalid_duration: "Недопустимая длительность или совпадение ключей.",
