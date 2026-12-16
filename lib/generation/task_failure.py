@@ -30,6 +30,7 @@ from lib.infra.error_params import (
 
 CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
+        "director_composition_invalid",
         "audio_duration_out_of_range",
         "image_aspect_ratio_not_supported",
         "image_capability_missing_i2i",
