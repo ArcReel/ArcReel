@@ -113,15 +113,16 @@ export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean })
   </Skeleton>;
 }
 
-export function StageSkeleton({ stage }: { stage: StudioStage }) {
+function StageSkeleton({ stage }: { stage: StudioStage | Exclude<StudioLocation["view"], "workbench"> }) {
   if (stage === "edit") return <EditStageSkeleton />;
   if (stage === "shots") return <ShotsStageSkeleton />;
-  return <SourceDeskSkeleton />;
+  if (stage === "source" || stage === "script") return <SourceDeskSkeleton />;
+  return <Skeleton className="flex flex-col"><Toolbar height="h-[48px]" /></Skeleton>;
 }
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
-  const stage = location.stage;
+  const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
     style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
     <div style={{ width: layout.sidebarPx }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
@@ -131,7 +132,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
           <Bar className="size-5 shrink-0" />{layout.sidebar === "full" && <Bar className={`h-3 ${width}`} />}
         </div>)}
     </div>
-    {layout.agentPx > 0 && <div className="surface-island shrink-0" style={{ width: layout.agentPx }} />}
+    {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
       <div className="flex min-h-0 flex-1 gap-(--studio-gap)">

@@ -76,18 +76,48 @@ it("只通知当前项目新增的失败", async () => {
 });
 
 it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组按钮（折叠 %s）", async (collapsed) => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1600);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "拟稿", status: "idle", created_at: "", updated_at: "" }],
   });
   await openWorkbench("live");
   const group = screen.getByRole("button", { name: "Agent 会话" });
-  const row = screen.getByRole("button", { name: /拟稿/ });
+  const row = screen.getByRole("button", { name: "拟稿 · 空闲" });
   fireEvent.click(row);
   if (collapsed) fireEvent.click(group);
   const close = screen.getByRole("button", { name: "关闭 Agent 面板" });
   close.focus();
   fireEvent.click(close);
   expect(collapsed ? group : row).toHaveFocus();
+});
+
+it("窄侧栏没有会话时仅保留一个新会话入口，关闭面板后焦点回到该入口", async () => {
+  useStudioStore.setState({ sidebarPreference: "rail" });
+  await openWorkbench("live");
+  const sessions = within(screen.getByTestId("studio-sessions"));
+  const create = sessions.getByRole("button", { name: "新会话" });
+  expect(sessions.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(create);
+  const close = await screen.findByRole("button", { name: "关闭 Agent 面板" });
+  close.focus();
+  fireEvent.click(close);
+  expect(create).toHaveFocus();
+});
+
+it("宽侧栏折叠会话后，窄侧栏仍能直接打开运行中的会话或新建会话", async () => {
+  useStudioStore.setState({ sidebarPreference: "rail", sessionsCollapsed: true });
+  vi.mocked(API.listAssistantSessions).mockResolvedValue({
+    sessions: [{ id: "s1", project_name: "live", title: "拟稿", status: "running", created_at: "", updated_at: "" }],
+  });
+  await openWorkbench("live");
+  const sessions = within(screen.getByTestId("studio-sessions"));
+  const session = sessions.getByRole("button", { name: "拟稿 · 运行中" });
+  expect(session).toHaveAttribute("title", "拟稿 · 运行中");
+  expect(sessions.getAllByRole("button")).toHaveLength(2);
+  fireEvent.click(session);
+  expect(session).toHaveAttribute("aria-current", "true");
+  fireEvent.click(sessions.getByRole("button", { name: "新会话" }));
+  expect(session).not.toHaveAttribute("aria-current");
 });
 
 function mockEpisodes() {

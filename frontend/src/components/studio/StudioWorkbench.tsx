@@ -167,7 +167,8 @@ function StudioProject({
       () => {
         const target =
           document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`) ??
-          document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
+          document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]') ??
+          document.getElementById("studio-session-new");
         target?.focus({ preventScroll: true });
       },
     );

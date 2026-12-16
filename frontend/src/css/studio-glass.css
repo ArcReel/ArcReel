@@ -402,6 +402,28 @@ html[data-studio-glass]::view-transition-old(studio-agent) {
     html:not([data-sg-motion="reduce"]) .sg-agent-fold[data-ending-style] { transition-duration: 140ms; }
 }
 
+/* 工作台内容就绪后淡入。检查器操作区退出时由 ShotPresence 保留最后一帧。 */
+.sg-content-enter { opacity: 1; }
+.shot-action-fold { display: grid; grid-template-rows: 1fr; }
+.shot-action-fold[inert] { grid-template-rows: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+    html[data-sg-motion="full"] .sg-content-enter {
+        transition: opacity 160ms var(--ease-out);
+        @starting-style { opacity: 0; }
+    }
+    html[data-sg-motion="full"] .shot-action-fold {
+        transition-property: grid-template-rows, opacity, transform;
+        transition-duration: 180ms;
+        transition-timing-function: var(--sg-ease-out);
+        @starting-style { grid-template-rows: 0fr; opacity: 0; transform: translateY(6px); }
+    }
+    html[data-sg-motion="full"] .shot-action-fold[inert] {
+        transform: translateY(6px);
+        transition-duration: 140ms;
+        transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+    }
+}
+
 /* 外来改动沿对象内缘高亮，不改布局或占用焦点环。 */
 html[data-studio-glass] [data-change-pulse] {
     outline: 3px solid var(--primary);
