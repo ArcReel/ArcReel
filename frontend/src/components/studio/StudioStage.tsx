@@ -9,6 +9,7 @@ import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioPendingProvider } from "./StudioPendingItems";
 import { InspectorSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
+import { useInspectorPresence } from "./shared/useInspectorPresence";
 import { StudioTopBar } from "./StudioTopBar";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
 import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutlineInspector";
@@ -178,7 +179,6 @@ function StageColumns({ stage, title, inspector, bin }: {
 
 function InspectorHeader({ closable, title }: { closable: boolean; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go } = useStudio();
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   return (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
@@ -189,7 +189,7 @@ function InspectorHeader({ closable, title }: { closable: boolean; title?: React
           size="icon-sm"
           aria-label={t("studio_inspector_close")}
           title={t("studio_inspector_close")}
-          onClick={() => location.view === "assets" && layout.inspector !== "drawer" ? go({ ...location, selection: null }) : setDrawerOpen(false)}
+          onClick={() => setDrawerOpen(false)}
         >
           <X aria-hidden />
         </Button>
@@ -198,33 +198,32 @@ function InspectorHeader({ closable, title }: { closable: boolean; title?: React
   );
 }
 
-function Inspector({ children, title }: { children: ReactNode; title?: ReactNode }) {
+function InspectorOverlay({ children, title }: { children: ReactNode; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { layout, location } = useStudio();
   const isAsset = location.view === "assets";
   const open = useStudioStore(s => s.inspectorDrawerOpen);
   const overlay = layout.mode === "drawers";
-  const hidden = layout.inspector === "drawer" && !open;
+  const closed = layout.inspector === "drawer" && !open;
+  const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(closed ? null : true);
+  // 资产编辑单元持有未提交的草稿，收起时隐藏，切换选择才卸载。
+  if (!shown && !isAsset) return null;
   return (
     <aside
+      ref={panel}
       aria-label={t("studio_inspector")}
       data-testid="studio-inspector"
       data-asset={isAsset && location.selection?.kind === "asset" ? `${location.selection.asset_type}/${location.selection.asset_id}` : undefined}
       data-studio-drawer={overlay ? "inspector" : undefined}
       data-overlay={overlay || undefined}
+      data-closing={closing || undefined}
+      inert={closed}
+      aria-hidden={closed || undefined}
       style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
-      className={`surface-island min-h-0 min-w-0 flex-col overflow-hidden ${hidden ? "hidden" : "flex"} ${overlay ? "absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 w-(--studio-drawer-w) shadow-overlay" : ""}`}
+      className={`surface-island min-h-0 min-w-0 flex-col overflow-hidden ${shown ? "flex" : "hidden"} ${overlay ? "sg-inspector-slide absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 w-(--studio-drawer-w) shadow-overlay" : ""}`}
     >
-      <InspectorHeader closable={isAsset || layout.inspectorDocked || overlay} title={title} />
+      <InspectorHeader closable={layout.inspectorDocked || overlay} title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
   );
-}
-
-function InspectorOverlay({ children, title }: { children: ReactNode; title?: ReactNode }) {
-  const open = useStudioStore((s) => s.inspectorDrawerOpen);
-  const { layout, location } = useStudio();
-  // 资产编辑单元持有未提交的草稿，收起时隐藏，切换选择才卸载。
-  if (layout.inspector === "drawer" && !open && location.view !== "assets") return null;
-  return <Inspector title={title}>{children}</Inspector>;
 }

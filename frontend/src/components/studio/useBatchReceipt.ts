@@ -10,7 +10,7 @@ import { useStudioStore } from "./studio-store";
 
 interface ReceiptNotice {
   text: string;
-  target: FocusTarget;
+  target?: FocusTarget;
 }
 
 /** 返回地址只取提交时的项目与目标。按钮点击经 wouter 进入当前的离开拦截。 */
@@ -57,7 +57,7 @@ export function useBatchReceipt<T>(project: string, key: string, episode?: numbe
         const { text, target } = notice(value);
         const app = useAppStore.getState();
         if (useStudioStore.getState().project !== project) {
-          const selection = target.kind === "asset" || target.kind === "shot" ? target : null;
+          const selection = target?.kind === "asset" || target?.kind === "shot" ? target : null;
           app.pushNotification(`${project} · ${text}`, "info", { action: receiptAction({ ...origin, selection }) });
         } else app.pushNotification(text, "info", { target, silent: !!document.getElementById("shot-grid-title") });
       };

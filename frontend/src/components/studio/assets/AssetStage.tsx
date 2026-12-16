@@ -1,22 +1,24 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "react-i18next";
 import { Library, Plus } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
-import { AssetPickerModal } from "./dialogs/AssetPickerModal";
+import { lazyNamed } from "@/utils/lazy-component";
 import { ASSET_SHEET_TYPE_ICON, assetGrid } from "./model/asset-type-icons";
 import { AssetDetailInspector } from "./AssetDetailInspector";
 import { AssetCreateForm } from "./dialogs/AssetCreateForm";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { hasActiveAssetName } from "./model/assetBusyGuard";
-import { toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { toGalleryAsset, type GalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { AssetCard } from "./AssetCard";
 import { useAssetSheetStatus } from "./model/useAssetSheetStatus";
-import { AssetGridSkeleton, AssetRowsSkeleton } from "../shared/StudioSkeleton";
+import { AssetCatalogSkeleton, AssetInspectorSkeleton, AssetRowsSkeleton } from "../shared/StudioSkeleton";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
+import { EditUnitRetentionContext } from "@/components/shared/edit-unit/edit-unit-retention";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
@@ -34,13 +36,29 @@ import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
 import { AssetFilter } from "./AssetFilter";
 import { AssetHeroBanner } from "./AssetHeroBanner";
 
+const AssetPickerModal = lazyNamed(() => import("./dialogs/AssetPickerModal"), "AssetPickerModal");
+
 function assetsOf(project: ProjectData, type: AssetSheetType): Record<string, GalleryAssetSource> {
   return project[`${type}s`] ?? {};
 }
 
-function AssetGroup({ type, project, rows, selected, episode, query, status, isCurrent, onSelect }: {
+function groupItems(project: ProjectData, type: AssetSheetType, rows: Map<string, AssetSheetStatusRow>,
+  episode: number | null, query: string, status: string) {
+  const featured: GalleryAsset[] = [];
+  const other: GalleryAsset[] = [];
+  for (const [name, value] of Object.entries(assetsOf(project, type))) {
+    const row = rows.get(`${type}/${name}`);
+    if (!name.toLocaleLowerCase().includes(query) || (status && row?.status !== status)) continue;
+    const appears = episode !== null && row?.appearances?.some(a => a.episode_id === episode);
+    (appears ? featured : other).push(toGalleryAsset(type, name, value));
+  }
+  return [...featured, ...other];
+}
+
+function AssetGroup({ type, project, rows, agentMarkers, selected, episode, items, filtered, isCurrent, onSelect }: {
+  agentMarkers: ReadonlyMap<string, AgentMarker>;
   onSelect: (type: AssetSheetType, name: string) => void;
-  isCurrent: () => boolean; episode: number | null; query: string; status: string;
+  isCurrent: () => boolean; episode: number | null; items: GalleryAsset[]; filtered: boolean;
   type: AssetSheetType; project: ProjectData; rows: Map<string, AssetSheetStatusRow>; selected?: string;
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
@@ -52,18 +70,6 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
   const [modal, setModal] = useState<"new" | "library" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const closeCreate = () => confirmLeave(() => setModal(null));
-  const assets = assetsOf(project, type);
-  const items = useMemo(() => {
-    const featured = new Set<string>();
-    const matches = [];
-    for (const [name, value] of Object.entries(assets)) {
-      const row = rows.get(`${type}/${name}`);
-      if (!name.toLocaleLowerCase().includes(query) || (status && row?.status !== status)) continue;
-      if (episode !== null && row?.appearances?.some(a => a.episode_id === episode)) featured.add(name);
-      matches.push(toGalleryAsset(type, name, value));
-    }
-    return matches.sort((a, b) => Number(featured.has(b.name)) - Number(featured.has(a.name)));
-  }, [assets, type, rows, episode, query, status]);
   const Icon = ASSET_SHEET_TYPE_ICON[type];
   const importAssets = async (ids: string[]) => {
     if (submitting) return;
@@ -115,17 +121,18 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
         </h3>
         {type !== "product" &&
           <Button variant="ghost" size="sm" disabled={submitting}
+            onPointerEnter={AssetPickerModal.preload} onFocus={AssetPickerModal.preload}
             onClick={() => confirmLeave(() => setModal("library"))}><Library aria-hidden />{t("from_library")}</Button>}
         <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirmLeave(() => setModal("new"))}>
           <Plus aria-hidden />{t(`gallery_add.${type}`)}
         </Button>
       </div>
       {!items.length && <p className="border-l-2 border-border pl-3 text-sm text-muted-foreground">
-        {query || status ? t("gallery_no_match") : t(`gallery_empty_title.${type}`)}
+        {filtered ? t("gallery_no_match") : t(`gallery_empty_title.${type}`)}
       </p>}
       <ul className={assetGrid[type]}>
         {items.map(asset => <li key={asset.name} className="min-w-0">
-          <AssetCard asset={asset} project={projectName} episode={episode} row={rows.get(`${type}/${asset.name}`)}
+          <AssetCard agentStatus={agentMarkers.get(`${type}/${asset.name}`)} asset={asset} project={projectName} episode={episode} row={rows.get(`${type}/${asset.name}`)}
             generating={hasActiveAssetName(active, asset.name)} selected={asset.name === selected} onSelect={onSelect} />
         </li>)}
       </ul>
@@ -135,8 +142,14 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
             onCreated={(name) => { setModal(null); onSelect(type, name); }} onSubmittingChange={setSubmitting} />
         </DialogContent>
       </Dialog>
-      {modal === "library" && type !== "product" && <AssetPickerModal type={type}
-        existingNames={new Set(Object.keys(assets))} onClose={() => setModal(null)} onImport={(ids) => void importAssets(ids)} />}
+      {modal === "library" && type !== "product" && (
+        <Suspense fallback={<Dialog open onOpenChange={() => setModal(null)}>
+          <DialogContent size="xl"><DialogTitle>{t(`picker_title_${type}`)}</DialogTitle><AssetRowsSkeleton /></DialogContent>
+        </Dialog>}>
+          <AssetPickerModal type={type} existingNames={new Set(Object.keys(assetsOf(project, type)))}
+            onClose={() => setModal(null)} onImport={(ids) => void importAssets(ids)} />
+        </Suspense>
+      )}
     </section>
   );
 }
@@ -144,6 +157,7 @@ function AssetGroup({ type, project, rows, selected, episode, query, status, isC
 export function AssetStage({ children }: { children: (catalog: ReactNode, inspector: ReactNode) => ReactNode }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const studio = useStudio();
+  const agentMarkers = useCanvasAgentMarkers();
   const { location, go } = studio;
   // 刷新可能先卸载旧造型行。由仍在场的资产阶段核对选择，并保留最新的集和会话。
   const live = useRef<typeof studio | null>(null);
@@ -162,29 +176,47 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
     }
     go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } });
   }, []);
-  const { rows, retry } = useAssetSheetStatus(location.project, !!project, "appearances");
+  const { rows, loaded, retry } = useAssetSheetStatus(location.project, !!project, "appearances");
   const byId = useMemo(() => new Map(rows.map((row) => [row.unit_id, row])), [rows]);
   const [scope, setScope] = useState<number | null>();
   const episode = scope === null ? null : project?.episodes.find(e => e.episode === scope)?.episode
     ?? entryEpisode(location.project, project?.episodes ?? []);
-  const request = useMemo<GenerationEstimateRequest | null>(() => episode == null ? null :
-    { action: "asset", scope: "batch", episode_id: episode }, [episode]);
-  const quote = useGenerationEstimate(request);
+  const request = useMemo<GenerationEstimateRequest>(() => episode === null
+    ? { action: "asset", scope: "batch" }
+    : { action: "asset", scope: "batch", episode_id: episode }, [episode]);
+  const quote = useGenerationEstimate(project ? request : null);
   const [category, setCategory] = useState<AssetSheetType | "all">("all");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const scroll = useStudioScrollMemory<HTMLDivElement>("assets.grid");
-  const selected = location.selection?.kind === "asset" ? location.selection : null;
+  const search = query.trim().toLocaleLowerCase();
+  const { types, groups } = useMemo(() => {
+    const types = STUDIO_ASSET_TYPES.filter(kind => kind !== "product" || project?.content_mode === "ad" || !!Object.keys(project?.products ?? {}).length);
+    const groups = project ? types.filter(kind => category === "all" || kind === category)
+      .map(kind => ({ kind, items: groupItems(project, kind, byId, episode, search, status) })) : [];
+    return { types, groups };
+  }, [project, byId, episode, category, search, status]);
+  const desktop = studio.layout.mode === "columns" && studio.layout.inspector !== "drawer";
+  const firstVisible = groups.find(group => group.items.length)?.items[0];
+  // 默认详情不写入地址。编辑期间固定当前资产，避免筛选、出场顺序刷新或收窄窗口丢失草稿。
+  const [pinned, setPinned] = useState<GalleryAsset>();
+  const preview = pinned ?? (desktop ? firstVisible : undefined);
+  const retention = useMemo(() => ({
+    protect: (_key: string, dirty: boolean) => setPinned(dirty ? preview : undefined),
+  }), [preview]);
+  const selected = location.selection?.kind === "asset" ? location.selection : preview && {
+    kind: "asset" as const, asset_type: preview.type, asset_id: preview.name,
+  };
   const type = selected?.asset_type ?? "character";
   const [owner, derivative] = splitDerivativeReference(selected?.asset_id ?? "");
   const generating = useActiveResourceIds(type, location.project);
-  if (!project) return children(<div className="space-y-5 p-5"><AssetRowsSkeleton rows={2} /><AssetGridSkeleton /></div>, null);
+  if (!project) return children(<AssetCatalogSkeleton />, <div className="p-3"><AssetInspectorSkeleton /></div>);
   const assets = assetsOf(project, type);
   const asset = Object.hasOwn(assets, owner) ? assets[owner] : undefined;
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } }, { replace: true });
   const selectLook = (look: string | null, ifSelected?: string) => {
     const current = live.current;
-    const asset = current?.location.selection;
+    const asset = current?.location.selection ?? selected;
     if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== "character") return;
     if (ifSelected && asset.asset_id !== `${owner}/${ifSelected}`) return;
     current.go({ ...current.location, selection: { ...asset, asset_id: look ? `${owner}/${look}` : owner } }, { replace: true });
@@ -195,13 +227,12 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
     return next?.project === location.project && next.view === "assets" && next.selection?.kind === "asset" &&
       next.selection.asset_type === type && splitDerivativeReference(next.selection.asset_id)[0] === owner;
   };
-  const types = STUDIO_ASSET_TYPES.filter((kind) => kind !== "product" || project.content_mode === "ad" || !!Object.keys(project.products ?? {}).length);
   const catalog = (
-    <div ref={scroll} className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+    <div ref={scroll} className="sg-content-enter relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
       {retry && <div role="alert" className="flex items-center gap-2 text-sm">
         {t("common:load_failed")}<Button size="sm" variant="outline" onClick={retry}>{t("retry")}</Button>
       </div>}
-      <AssetHeroBanner quote={quote} project={location.project} episode={episode} onEpisode={setScope} rows={rows} />
+      <AssetHeroBanner loaded={loaded} quote={quote} project={location.project} episode={episode} onEpisode={setScope} rows={rows} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-full overflow-x-auto">
           <SegmentedControl<AssetSheetType | "all"> label={t("library_tabs_label")} value={category} onChange={setCategory}
@@ -223,23 +254,28 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
             className="w-48 max-w-full" onChange={event => setQuery(event.target.value)} />
         </div>
       </div>
-      {types.filter(kind => category === "all" || kind === category).map(kind => (
-        <AssetGroup key={kind} type={kind} project={project} rows={byId} episode={episode} status={status} query={query.trim().toLocaleLowerCase()}
+      {groups.map(({ kind, items }) => (
+        <AssetGroup key={kind} agentMarkers={agentMarkers} type={kind} project={project} rows={byId} episode={episode} items={items} filtered={!!(search || status)}
           isCurrent={() => live.current?.location.project === location.project} onSelect={selectCard}
           selected={selected?.asset_type === kind ? owner : undefined} />
       ))}
     </div>
   );
-  return children(catalog, selected && (
-    <RetainedEditUnit identity={asset ? `${type}/${owner}` : ""} value={asset} message={t("editor_asset_removed")}>
-      {(shown) => shown ? (
-        <AssetDetailInspector key={`${type}/${owner}`} projectName={location.project} assetType={type} asset={shown}
-          name={owner} onRenamed={(_, next) => select(next)}
-          batchAvailable={quote?.status === "ready" && quote.estimate.targets.length > 0}
-          sheetStatus={byId.get(`${type}/${owner}`)}
-          generating={hasActiveAssetName(generating, owner)}
-          studio={{ byId, derivative, allowNavigation, selectLook }} />
-      ) : <p className="p-5 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
-    </RetainedEditUnit>
+  if (!selected) return children(catalog, <p className="p-5 text-sm text-muted-foreground">
+    {t(firstVisible ? "inspector_select" : search || status ? "gallery_no_match" : "inspector_empty")}
+  </p>);
+  return children(catalog, (
+    <EditUnitRetentionContext.Provider value={retention}>
+      <RetainedEditUnit identity={asset ? `${type}/${owner}` : ""} value={asset} message={t("editor_asset_removed")}>
+        {(shown) => shown ? (
+          <AssetDetailInspector key={`${type}/${owner}`} projectName={location.project} assetType={type} asset={shown}
+            name={owner} onRenamed={(_, next) => select(next)}
+            batchAvailable={quote?.status === "ready" && quote.estimate.targets.length > 0}
+            sheetStatus={byId.get(`${type}/${owner}`)}
+            generating={hasActiveAssetName(generating, owner)}
+            studio={{ byId, derivative, allowNavigation, selectLook }} />
+        ) : <p className="p-5 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
+      </RetainedEditUnit>
+    </EditUnitRetentionContext.Provider>
   ));
 }

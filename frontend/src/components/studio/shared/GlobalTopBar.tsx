@@ -6,6 +6,9 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
 import { BRAND } from "@/branding";
+import { useProjectsStore } from "@/stores/projects-store";
+import { useSegmentThumb } from "@/components/ui/segmented-control";
+import { useProjectLabels } from "./useProjectLabels";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BrandOrb } from "@/components/ui/orb";
@@ -55,14 +58,19 @@ function useActiveAgents() {
 
 const navClass = (current: boolean) =>
   cn(
-    "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-    current ? "bg-(--sg-glass-thumb) text-foreground shadow-(--sg-glass-thumb-shadow)" : "text-muted-foreground hover:text-foreground",
+    "relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+    current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
   );
 
-export function GlobalTopBar({ labels }: { labels?: ReadonlyMap<string, string> }) {
+export function GlobalTopBar({ labels: suppliedLabels }: { labels?: ReadonlyMap<string, string> }) {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
   const configComplete = useConfigStatusStore((s) => s.isComplete);
-  const [path] = useLocation();
+  const [location] = useLocation();
+  const path = location.replace(/\/$/, "");
+  const { group, thumb } = useSegmentThumb<HTMLElement>(path, 2);
+  const projects = useProjectsStore(s => s.projects);
+  const projectLabels = useProjectLabels(projects);
+  const labels = suppliedLabels ?? (projects.length ? projectLabels : undefined);
   const sessions = useActiveAgents();
   useTaskRefresh(null);
   const label = (name: string) => labels?.get(name) ?? name;
@@ -74,7 +82,8 @@ export function GlobalTopBar({ labels }: { labels?: ReadonlyMap<string, string> 
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
         <span className="hidden text-base font-semibold md:inline">{BRAND.name}</span>
       </div>
-      <nav aria-label={t("studio_lobby_nav")} className="flex min-w-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
+      <nav ref={group} aria-label={t("studio_lobby_nav")} className="sg-seg relative flex min-w-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
+        <span ref={thumb} aria-hidden className="sg-seg-thumb" />
         <Link href={ROUTE_APP_STUDIO} aria-current={path === ROUTE_APP_STUDIO ? "page" : undefined} className={navClass(path === ROUTE_APP_STUDIO)}>
           <FolderOpen aria-hidden className="size-4" />
           {t("studio_lobby_projects")}

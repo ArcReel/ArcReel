@@ -23,12 +23,14 @@ const UPDATED_AT_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeS
 
 export function LibraryInspector({
   asset,
+  closing,
   onClose,
   onApply,
   onDelete,
   onChanged,
 }: {
   asset: Asset;
+  closing: boolean;
   onClose: () => void;
   onApply: (asset: Asset) => void;
   onDelete: (asset: Asset) => void;
@@ -37,6 +39,7 @@ export function LibraryInspector({
   const confirmLeave = useConfirmLeave();
   const { t, i18n } = useTranslation(["assets", "dashboard"]);
   useEffect(() => {
+    if (closing) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
         confirmLeave(onClose);
@@ -44,7 +47,7 @@ export function LibraryInspector({
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [confirmLeave, onClose]);
+  }, [closing, confirmLeave, onClose]);
 
   const audioUrl = API.getGlobalAssetUrl(asset.audio_path, asset.updated_at);
   const nameId = useId();
@@ -88,7 +91,7 @@ export function LibraryInspector({
 
   const busy = uploading || unit.status === "saving";
   return (
-    <aside aria-label={asset.name} className="surface-island relative flex w-[25rem] max-w-full flex-col overflow-hidden max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:shadow-overlay">
+    <aside aria-label={asset.name} className="glass-surface relative flex w-full flex-col overflow-hidden rounded-2xl shadow-overlay">
       <header className="flex items-center gap-2 px-4 pt-3">
         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <Label className="sr-only" htmlFor={nameId}>{t("field.name")}</Label>

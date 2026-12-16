@@ -16,7 +16,7 @@ function name(id: string) {
 }
 
 export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
-  project: string; episode: number; label: string; estimate: GenerationEstimate; onClose: () => void;
+  project: string; episode: number | null; label: string; estimate: GenerationEstimate; onClose: () => void;
 }) {
   const { t } = useTranslation(["assets", "common", "dashboard"]);
   const [open, setOpen] = useState(true);
@@ -36,7 +36,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
   };
   const generate = () => {
     const unit_ids = picked.map((row) => row.unit_id);
-    void submit({ action: "asset", scope: "batch", episode_id: episode, unit_ids }, ({ generation_batch: batch }) => {
+    void submit({ action: "asset", scope: "batch", episode_id: episode ?? undefined, unit_ids }, ({ generation_batch: batch }) => {
       const receipts = new Map(batch.members.map((row) => [row.unit_id, receiptText(row)]));
       for (const row of batch.skipped) receipts.set(row.unit_id, sheetReason("reuse"));
       return receipts;
@@ -47,7 +47,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
         [name(unit_id), ...(shots ?? []), receipts.get(unit_id) ?? t("sheet_not_submitted")].join(" · "));
       return {
         text: [`${t("sheet_receipt")} · ${label}`, ...lines].join("\n"),
-        target: asset ? { kind: "asset", asset_type: asset, asset_id: parts.join("/") } : { kind: "episode", episode_id: episode },
+        target: asset ? { kind: "asset", asset_type: asset, asset_id: parts.join("/") } : episode !== null ? { kind: "episode", episode_id: episode } : undefined,
       };
     });
   };
@@ -56,7 +56,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
       onOpenChangeComplete={(visible) => { if (!visible) onClose(); }}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t(receipt ? "sheet_receipt" : "sheet_fill")} · {label}</DialogTitle>
+          <DialogTitle>{t(receipt ? "sheet_receipt" : episode === null ? "sheet_fill_all" : "sheet_fill")} · {label}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <ul className="divide-y divide-border">

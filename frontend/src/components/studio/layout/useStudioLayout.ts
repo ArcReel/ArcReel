@@ -22,7 +22,7 @@ function stageColumns(
   if (location.view === "source") return { stage: "source", inspectorKind: "outline", wideStage: false };
   // 项目根地址在确定落地分集前显示分镜占位，预留相同的检查器宽度。
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
-  const visible = stage === "assets" ? location.selection?.kind === "asset" : stage !== "settings";
+  const visible = stage !== "settings";
   return {
     stage,
     inspectorKind: !visible ? "none" : stage === "script" ? "outline" : "detail",

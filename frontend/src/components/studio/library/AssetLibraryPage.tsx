@@ -13,8 +13,8 @@ import { ASSET_TYPE_ICON, ASSET_TYPES, assetGrid } from "../assets/model/asset-t
 import { DeleteAssetDialog } from "./DeleteAssetDialog";
 import { LoadMoreSentinel } from "../assets/LoadMoreSentinel";
 import { useAssetPages, type AssetPages } from "../assets/model/useAssetPages";
-import { GlobalTopBar } from "../shared/GlobalTopBar";
-import { AssetGridSkeleton } from "../shared/StudioSkeleton";
+import { useInspectorPresence } from "../shared/useInspectorPresence";
+import { LibraryGridSkeleton } from "../shared/StudioSkeleton";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -120,6 +120,7 @@ export function AssetLibraryPage() {
   const [applyTarget, setApplyTarget] = useState<Asset | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
   const detailAsset = detail && grid.type === activeTab ? (grid.items?.find((asset) => asset.id === detail) ?? null) : null;
+  const { panel, shown, closing } = useInspectorPresence<Asset, HTMLDivElement>(detailAsset);
   if (detail && detailAsset === null) setDetail(null);
 
   const handleCardAction = useCallback((action: AssetCardAction, asset: Asset) => {
@@ -138,48 +139,49 @@ export function AssetLibraryPage() {
   );
 
   return (
-    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2 text-foreground">
-      <GlobalTopBar />
-      <div className="relative flex min-h-0 flex-1 gap-2">
-        <main className="surface-island min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
-            <header className="flex flex-wrap items-center gap-3">
-              <h1 className="mr-auto text-xl font-semibold">{t("library_title")}</h1>
-              <InputGroup className="w-56">
-                <InputGroupAddon>
-                  <Search aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  type="search"
-                  aria-label={t("search_label")}
-                  placeholder={t("search_placeholder")}
-                  value={q}
-                  onChange={(event) => setInput({ urlQ, value: event.target.value })}
-                />
-              </InputGroup>
-              {createButton}
-            </header>
-            <div className="overflow-x-auto">
-              <SegmentedControl<Category> value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
-                options={[{ value: "all", label: t("all_types") }, ...ASSET_TYPES.map(type => ({
-                  value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
-                }))]} />
-            </div>
-            <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm}
-              onCardAction={handleCardAction} selected={detailAsset?.id} />
+    <div className="relative flex min-h-0 flex-1 text-foreground">
+      <main className="surface-island min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
+          <header className="flex flex-wrap items-center gap-3">
+            <h1 className="mr-auto text-xl font-semibold">{t("library_title")}</h1>
+            <InputGroup className="w-56">
+              <InputGroupAddon>
+                <Search aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                aria-label={t("search_label")}
+                placeholder={t("search_placeholder")}
+                value={q}
+                onChange={(event) => setInput({ urlQ, value: event.target.value })}
+              />
+            </InputGroup>
+            {createButton}
+          </header>
+          <div className="overflow-x-auto">
+            <SegmentedControl<Category> value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
+              options={[{ value: "all", label: t("all_types") }, ...ASSET_TYPES.map(type => ({
+                value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
+              }))]} />
           </div>
-        </main>
-        {detailAsset && <LibraryInspector key={detailAsset.id}
-          asset={detailAsset}
+          <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm}
+            onCardAction={handleCardAction} selected={detailAsset?.id} />
+        </div>
+      </main>
+      {shown && <div ref={panel} className="sg-inspector-slide absolute inset-y-2 right-2 z-10 flex w-[25rem] max-w-[calc(100%-1rem)] md:top-20"
+        inert={closing} aria-hidden={closing || undefined} data-closing={closing || undefined}>
+        <LibraryInspector key={shown.id}
+          asset={shown}
+          closing={closing}
           onClose={() => setDetail(null)}
           onApply={setApplyTarget}
           onDelete={setDeleteTarget}
           onChanged={update}
-        />}
-        <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
-        <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />
-        <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={remove} />
-      </div>
+        />
+      </div>}
+      <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
+      <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />
+      <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={remove} />
     </div>
   );
 }
@@ -201,7 +203,7 @@ function LibraryPanel({
   const { t } = useTranslation("assets");
   const Icon = type === "all" ? Shapes : ASSET_TYPE_ICON[type];
 
-  if (!items) return <AssetGridSkeleton type={type === "all" ? "character" : type} />;
+  if (!items) return <LibraryGridSkeleton type={type} />;
   if (pages.error) {
     return (
       <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -216,11 +218,11 @@ function LibraryPanel({
   }
   if (items.length === 0) {
     return searchTerm ? (
-      <p className="py-24 text-center text-sm text-muted-foreground">
+      <p className="sg-content-enter py-24 text-center text-sm text-muted-foreground">
         {t("library_no_match", { type: t(`type.${type}`), query: searchTerm })}
       </p>
     ) : (
-      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border py-20 text-center">
+      <div className="sg-content-enter flex flex-col items-center gap-3 rounded-lg border border-dashed border-border py-20 text-center">
         <span className="flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary">
           <Icon aria-hidden className="size-5" />
         </span>
@@ -230,7 +232,7 @@ function LibraryPanel({
     );
   }
   return (
-    <div className="flex flex-col gap-4" inert={pending} aria-busy={pending || pages.loading}>
+    <div className="sg-content-enter flex flex-col gap-4" inert={pending} aria-busy={pending || pages.loading}>
       {ASSET_TYPES.map(kind => {
         const group = items.filter(item => item.type === kind);
         if (!group.length) return null;

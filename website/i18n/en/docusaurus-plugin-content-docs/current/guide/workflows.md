@@ -355,9 +355,11 @@ In **Project assets**, you can create characters, scenes, props and ad products 
 
 The sidebar and progress ring show how many base assets have usable sheets out of the total. Stale sheets still count as usable. Episode batches include character looks separately. Hover over a pending card and choose **Generate Asset Sheet** to review the estimate and confirm.
 
-Select a card to edit its description or generate or upload a sheet in the inspector. Select a thumbnail to preview and switch versions. Under **Appearances**, select a shot to open it in Storyboarding. Use the return button to go back to the asset. If the inspector collapses, reopen it from the top bar.
+On desktop, the inspector shows the first card by default. Select another card to edit its description, generate a sheet or upload one. Select a thumbnail to preview and switch versions. Under **Appearances**, select a shot to open it in Storyboarding. Use the return button to go back to the asset. On narrow screens, selecting a card opens the inspector. You can reopen it from the top bar after closing it.
 
-Select an episode and choose **Fill missing sheets for this episode** to see missing sheets referenced by its script. Each row lists the shot IDs and an estimate when available. Sheets with an image or a generation in progress are skipped. Clear any rows you want to leave out. Clearing a missing base sheet also clears the looks that depend on it. Check the selection and price, then submit. The receipt shows which tasks started and which sheets were already available or in progress.
+Select an episode and choose **Fill missing sheets for this episode** to see missing sheets referenced by its script. Each row lists the shot IDs and an estimate when available. To include missing sheets across the project, select **All episodes** and choose **Fill missing project sheets**.
+
+Sheets with an image or a generation in progress are skipped. Clear any rows you want to leave out. Clearing a missing base sheet also clears the looks that depend on it. Check the selection and price, then submit. The receipt shows which tasks started and which sheets were already available or in progress.
 
 If a generated sheet says **Description changed**, you can still use it for video. To keep it, save the description, select **Keep existing sheet**, and check the image and text together. Confirming costs nothing and leaves the image and version intact. When you switch back to that version, the workbench remembers the description you accepted for it. Other versions keep their own records. Changes to the project style or reference images can still make the sheet stale. Older versions without a record of the original inputs may lack this option.
 

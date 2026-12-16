@@ -341,7 +341,7 @@ async function assets(page) {
           channel.port1.onmessage = () => resolve(performance.now() - event.timeStamp);
           const waitForDetail = () => {
             const inspector = document.querySelector('[data-testid="studio-inspector"]');
-            if (inspector?.offsetWidth && inspector.querySelector("textarea")) channel.port2.postMessage(null);
+            if (inspector?.offsetWidth && inspector.dataset.asset === node.dataset.asset && inspector.querySelector("textarea")) channel.port2.postMessage(null);
             else if (performance.now() - event.timeStamp > 2000) reject(new Error("Inspector did not open"));
             else requestAnimationFrame(waitForDetail);
           };
@@ -351,8 +351,6 @@ async function assets(page) {
     });
     await card.click();
     samples.push(await page.evaluate(() => window.nextPaint));
-    await page.keyboard.press("Escape");
-    await page.getByTestId("studio-inspector").waitFor({ state: "hidden" });
   }
   const max = Math.max(...samples);
   if (!Number.isFinite(max) || max > 100) process.exitCode = 1;

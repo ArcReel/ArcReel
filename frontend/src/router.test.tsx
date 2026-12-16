@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -51,6 +51,22 @@ describe("AppRoutes", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("大厅与资产库来回切换时保留导航和活跃会话轮询", async () => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+    vi.spyOn(API, "listAssets").mockResolvedValue({ items: [], total: 0, counts: { character: 0, scene: 0, prop: 0 } });
+    const sessions = vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
+    renderAt("/app/studio");
+    await screen.findByRole("heading", { name: "所有项目" });
+    const library = screen.getByRole("link", { name: "全局资产库" });
+    fireEvent.click(library);
+    await screen.findByRole("heading", { name: "资产库" });
+    expect(library).toBeVisible();
+    expect(library).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("link", { name: "项目" }));
+    await screen.findByRole("heading", { name: "所有项目" });
+    expect(sessions).toHaveBeenCalledOnce();
   });
 
   it("直达项目时，认证完成前以可访问的骨架屏占位", () => {

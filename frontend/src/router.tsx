@@ -4,6 +4,7 @@ import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { parseStudioLocation } from "@/components/studio/studio-location";
+import { GlobalShell } from "@/components/studio/shared/GlobalShell";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
@@ -62,7 +63,7 @@ function ConfigStatusLoader() {
 function RouteLoading({ initializing = false }: { initializing?: boolean }) {
   const [pathname] = useLocation();
   if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
-  if (pathname === ROUTE_APP_ASSETS) return <StudioLobbySkeleton assets />;
+  if (pathname === ROUTE_APP_ASSETS || pathname === ROUTE_APP_ASSETS + "/") return <StudioLobbySkeleton assets />;
   const location = parseStudioLocation(pathname, window.location.search);
   if (location) return <StudioWorkbenchSkeleton location={location} />;
   return initializing ? null : <LoadingState variant="screen" />;
@@ -116,15 +117,14 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
             </AuthGuard>
           </Route>
 
-          <Route path={ROUTE_APP_ASSETS}>
+          <Route path={/^\/app\/(?:studio|assets)\/?$/}>
             <AuthGuard>
-              <AssetLibraryPage />
-            </AuthGuard>
-          </Route>
-
-          <Route path={ROUTE_APP_STUDIO}>
-            <AuthGuard>
-              <StudioLobby />
+              <GlobalShell>
+                <Switch>
+                  <Route path={ROUTE_APP_ASSETS} component={AssetLibraryPage} />
+                  <Route path={ROUTE_APP_STUDIO} component={StudioLobby} />
+                </Switch>
+              </GlobalShell>
             </AuthGuard>
           </Route>
 

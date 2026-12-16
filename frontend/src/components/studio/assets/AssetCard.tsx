@@ -13,12 +13,14 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { AssetSheetStatusRow } from "@/types";
 import { assetColor } from "@/utils/asset-colors";
 import { CrossfadeImage } from "../shared/CrossfadeImage";
+import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
+import type { AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { ASSET_SHEET_TYPE_ICON, assetAspect } from "./model/asset-type-icons";
 import { GALLERY_THUMB_WIDTH, markerOf, type GalleryAsset } from "./model/gallery-model";
 
-export const AssetCard = memo(function AssetCard({ asset, project, row, generating, selected, episode, onSelect }: {
-  asset: GalleryAsset; project: string; row?: AssetSheetStatusRow; generating: boolean;
+export const AssetCard = memo(function AssetCard({ asset, project, row, agentStatus, generating, selected, episode, onSelect }: {
+  asset: GalleryAsset; project: string; row?: AssetSheetStatusRow; agentStatus?: AgentMarker; generating: boolean;
   selected: boolean; episode: number | null; onSelect: (type: GalleryAsset["type"], name: string) => void;
 }) {
   const { t } = useTranslation("assets");
@@ -42,6 +44,7 @@ export const AssetCard = memo(function AssetCard({ asset, project, row, generati
             className="object-cover" alt="" loading="lazy"
             fallback={<Icon aria-hidden className={cn("size-10 opacity-70", assetColor(type).textClass,
               quick && "transition-opacity group-hover/asset:opacity-0 group-focus-within/asset:opacity-0 [@media(hover:none)]:opacity-0")} />} />
+          {agentStatus && <span className="absolute top-2 right-2 flex"><CanvasAgentMarker status={agentStatus} /></span>}
           {row && <GalleryStatusMarker marker={marker} className="absolute top-2 left-2" />}
           {outside && <span className="absolute bottom-2 left-2 rounded-md bg-background px-2 py-1 text-xs text-foreground">{t("outside_episode")}</span>}
         </span>

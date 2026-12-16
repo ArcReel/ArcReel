@@ -114,6 +114,9 @@ test("an older active image appears in usage and blocks asset writes while allow
   await alias.getByRole("textbox", { name: "别名" }).fill("讲解员");
   await alias.getByRole("button", { name: "添加", exact: true }).click();
   await expect(sheet.getByRole("button", { name: "删除别名「讲解员」" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "关闭检查器" })).toHaveCount(0);
+  await page.setViewportSize({ width: 1179, height: 800 });
+  await page.getByRole("button", { name: "打开检查器" }).click();
   await sheet.getByRole("button", { name: "关闭检查器" }).click();
   await expect(sheet).toBeHidden();
 
@@ -308,6 +311,10 @@ test("catalog preview formats and combined filters work before episode creation"
   await post(request, `${api}/props`, { name: "灯笼", description: "纸灯" });
   await page.goto(`/app/studio/${project}/assets`);
   const catalog = page.getByRole("main");
+  const inspector = page.getByRole("complementary", { name: "检查器" });
+  await expect(inspector.getByRole("heading", { name: "林夕" })).toBeVisible();
+  await expect(page).toHaveURL(`/app/studio/${project}/assets`);
+  await expect(catalog.getByRole("button", { name: /^补全项目设定图/ })).toBeVisible();
   for (const [name, ratio] of [["林夕", 3 / 4], ["庭院", 16 / 9], ["灯笼", 1]] as const) {
     const preview = catalog.getByRole("img", { name: `「${name}」的设定图` });
     await expect(preview).toBeVisible();
@@ -316,6 +323,7 @@ test("catalog preview formats and combined filters work before episode creation"
   }
   await catalog.getByRole("button", { name: "场景", exact: true }).click();
   await expect(catalog.getByRole("button", { name: "林夕" })).toHaveCount(0);
+  await expect(inspector.getByRole("heading", { name: "庭院" })).toBeVisible();
   await catalog.getByRole("searchbox").fill("林");
   await expect(catalog.getByRole("button", { name: "庭院" })).toHaveCount(0);
   await catalog.getByRole("button", { name: "角色", exact: true }).click();

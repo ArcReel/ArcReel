@@ -13,6 +13,7 @@ import { useConfigStatusStore } from "@/stores/config-status-store";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectSummary } from "@/types";
+import { GlobalShell } from "./shared/GlobalShell";
 import { StudioLobby } from "./StudioLobby";
 
 const emptyProject = (title: string): ProjectData => ({
@@ -44,7 +45,7 @@ afterEach(() => {
 async function openLobby() {
   const router = memoryLocation({ path: "/app/studio", record: true });
   await act(async () => {
-    render(<Router hook={router.hook}><LeaveGuardProvider><StudioLobby /></LeaveGuardProvider></Router>);
+    render(<Router hook={router.hook}><LeaveGuardProvider><GlobalShell><StudioLobby /></GlobalShell></LeaveGuardProvider></Router>);
   });
   return router;
 }

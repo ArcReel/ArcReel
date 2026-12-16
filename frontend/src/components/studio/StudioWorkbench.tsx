@@ -148,11 +148,10 @@ function StudioProject({
   }), [confirmLeave, navigate]);
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
-  const assetDetail = location.view === "assets" && location.selection?.kind === "asset";
   const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const layout = useStudioLayout(location, projectData?.aspect_ratio, inspectorDrawerOpen);
 
-  // 新选择自动展示详情。只打开会话时让位给目录，保留选择和检查器中的草稿。
+  // 新选择自动打开窄屏抽屉，手动关闭时保留选择与草稿。
   const assetId = location.view === "assets" && location.selection?.kind === "asset"
     ? `${location.selection.asset_type}/${location.selection.asset_id}` : null;
   const previousAsset = useRef<string | null>(null);
@@ -160,11 +159,9 @@ function StudioProject({
     const store = useStudioStore.getState();
     if (assetId !== previousAsset.current) {
       store.setInspectorDrawerOpen(!!assetId && layout.inspector === "drawer");
-    } else if (assetId && layout.mode === "columns" && location.session) {
-      store.setInspectorDrawerOpen(false);
     }
     previousAsset.current = assetId;
-  }, [assetId, layout.inspector, layout.mode, location.session]);
+  }, [assetId, layout.inspector]);
 
   useStudioSessionRoute(location, go, agent);
   // 浏览器后退、布局偏好变更或离开项目时，旧面板的终点已不再有效。
@@ -182,11 +179,8 @@ function StudioProject({
     transitionAgentPanel("close", location.session, () => go({ ...location, session: null, approvalId: null }));
   }, [go, location]);
   useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
-  const closeInspector = useCallback(() => {
-    if (assetDetail && layout.inspector !== "drawer") go({ ...location, selection: null });
-    else useStudioStore.getState().setInspectorDrawerOpen(false);
-  }, [assetDetail, go, location, layout.inspector]);
-  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" ? inspectorDrawerOpen : assetDetail, closeAgent, closeInspector);
+  const closeInspector = useCallback(() => useStudioStore.getState().setInspectorDrawerOpen(false), []);
+  useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent, closeInspector);
 
   const value = useMemo<StudioContextValue>(
     () => ({
