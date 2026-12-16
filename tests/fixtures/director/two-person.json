@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "aspect_ratio": "16:9",
+  "objects": [
+    {
+      "id": "a",
+      "kind": "actor",
+      "asset": { "type": "character", "name": "林晚" },
+      "proxy": "blue",
+      "pose": "stand",
+      "position": [-1, 0, 0],
+      "rotation": [0, 0.70710678, 0, 0.70710678],
+      "scale": [1, 1, 1]
+    },
+    {
+      "id": "b",
+      "kind": "actor",
+      "asset": { "type": "character", "name": "顾辰" },
+      "proxy": "orange",
+      "pose": "sit",
+      "position": [1, 0, 0],
+      "rotation": [0, -0.70710678, 0, 0.70710678],
+      "scale": [1, 1, 1]
+    }
+  ],
+  "cameras": [
+    {
+      "id": "wide",
+      "position": [0, 1.5, 4],
+      "look_at": { "point": [0, 1, 0] },
+      "vertical_fov": 40
+    }
+  ],
+  "active_camera_id": "wide"
+}
