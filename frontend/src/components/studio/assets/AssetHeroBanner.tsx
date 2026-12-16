@@ -22,7 +22,10 @@ export function AssetHeroBanner({ project, episode, onEpisode, rows, loaded, quo
   const [batch, setBatch] = useState<{ estimate: GenerationEstimate; episode: number | null; label: string }>();
   const data = useStudioProject();
   const { ready, total, label } = assetProgress(data);
-  const estimate = quote?.status === "ready" ? quote.estimate : null;
+  const [staleEstimate, setStaleEstimate] = useState<GenerationEstimate | null>(null);
+  const loading = quote?.status === "loading";
+  const estimate = quote?.status === "ready" ? quote.estimate : loading ? staleEstimate : null;
+  if (quote?.status === "ready" && quote.estimate !== staleEstimate) setStaleEstimate(quote.estimate);
   const scope = (data?.episodes ?? []).map((ep, index) => ({
     episode: ep.episode,
     label: [t("common:episode_position_name", { position: index + 1 }), ep.title?.trim()].filter(Boolean).join(" · "),
@@ -32,7 +35,7 @@ export function AssetHeroBanner({ project, episode, onEpisode, rows, loaded, quo
   const relevant = all ? rows : rows.filter(row => row.appearances?.some(a => a.episode_id === episode));
   const missing = relevant.filter(row => row.status === "missing").length;
   const hasBatch = estimate && (estimate.targets.length > 0 || estimate.skipped.length > 0);
-  const complete = loaded && estimate && !hasBatch && !missing;
+  const complete = loaded && !loading && estimate && !hasBatch && !missing;
   const subtitle = missing ? t(all ? "project_missing" : "episode_missing", { n: missing })
     : complete ? t(all ? "sheets_ready" : relevant.length ? "sheet_batch_nothing" : "sheet_no_refs") : null;
   const price = estimate?.targets.length ? sheetPrice(estimate.targets) : null;
@@ -58,10 +61,11 @@ export function AssetHeroBanner({ project, episode, onEpisode, rows, loaded, quo
       {complete && <span className="sg-status" data-pill data-state="succeeded">
         {t(all ? "project_ready" : "episode_ready")}
       </span>}
-      {quote?.status === "loading" && <AssetRowsSkeleton rows={1} />}
+      {loading && !estimate && <AssetRowsSkeleton rows={1} />}
       {quote?.status === "failed" && <Button variant="outline" title={quote.message} onClick={quote.retry}>{t("retry")}</Button>}
       {hasBatch &&
-        <Button className="h-9 max-w-full" variant={estimate.targets.length ? "default" : "outline"}
+        <Button className="h-9 max-w-full transition-[opacity,transform,scale,box-shadow]! disabled:opacity-70"
+          disabled={loading} aria-busy={loading} variant={estimate.targets.length ? "default" : "outline"}
           onClick={() => confirmLeave(() => setBatch({ estimate, episode, label: current?.label ?? t("all_episodes") }))}>
           <Sparkles aria-hidden /><span className="truncate">{t(all ? "sheet_fill_all" : "sheet_fill")}</span>
           {price && <span className="truncate text-xs tabular-nums" title={price}>· {price}</span>}

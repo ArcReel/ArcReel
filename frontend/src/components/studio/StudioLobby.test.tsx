@@ -98,6 +98,14 @@ it("删除已写入但列表超时时可以重试，迟到的旧卡片不会重�
   expect(remove).toHaveBeenCalledOnce();
 });
 
+it("没有活跃会话时也能从顶栏打开 Agent 列表", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  await openLobby();
+  fireEvent.click(screen.getByRole("button", { name: /^Agent ·/ }));
+  const popup = await screen.findByRole("dialog", { name: "活跃的 Agent 会话" });
+  expect(within(popup).getByText("当前没有运行中的 Agent 会话")).toBeVisible();
+});
+
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
   vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({

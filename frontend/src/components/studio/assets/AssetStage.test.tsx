@@ -241,6 +241,26 @@ it("桌面默认展示首张卡片，筛选期间保留编辑内容，可直接�
   expect(screen.getByRole("button", { name: "便装", pressed: true })).toBeVisible();
 });
 
+it("切换分集重新估价时保留补图按钮，拿到新报价后才允许操作", async () => {
+  const next = createDeferred<Awaited<ReturnType<typeof API.estimateGeneration>>>();
+  const estimate = { targets: [{ unit_id: "character/苏白" }], skipped: [], estimated_cost: null, unpriced_count: 1 };
+  openStage({ episodes: [{ episode: 4, title: "开场", script_file: "episode_4.json" }] }, [], "");
+  await screen.findByText("本集已就绪");
+  vi.mocked(API.estimateGeneration).mockResolvedValue(estimate);
+  const scope = screen.getByRole("combobox", { name: "分集" });
+  await userEvent.click(scope);
+  await userEvent.click(await screen.findByRole("option", { name: "全部分集" }));
+  const fill = await screen.findByRole("button", { name: /补全项目设定图/ });
+  vi.mocked(API.estimateGeneration).mockReturnValueOnce(next.promise);
+  await userEvent.click(scope);
+  await userEvent.click(await screen.findByRole("option", { name: /开场/ }));
+  expect(fill).toBeVisible();
+  expect(fill).toBeDisabled();
+  await act(async () => next.resolve(estimate));
+  expect(fill).toHaveAccessibleName(/补本集设定图/);
+  expect(fill).toBeEnabled();
+});
+
 it("从已就绪的分集切换到全部分集时，按项目统计、估价和提交缺图", async () => {
   openStage({ episodes: [{ episode: 4, title: "开场", script_file: "episode_4.json" }] }, [
     { asset_type: "character", name: "苏白", unit_id: "character/苏白", status: "missing",
