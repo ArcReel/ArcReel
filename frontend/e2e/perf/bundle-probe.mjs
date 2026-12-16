@@ -14,6 +14,7 @@ function total(pattern) {
 }
 const gzip = {
   StudioWorkbench: total(/^StudioWorkbench-.*\.js$/),
+  AssetLibraryPage: total(/^AssetLibraryPage-.*\.js$/),
   js: total(/\.js$/),
   css: total(/\.css$/),
   ExportCompositionDialog: total(/^ExportCompositionDialog-.*\.js$/),
@@ -22,4 +23,4 @@ const gzip = {
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));
-if (gzip.StudioWorkbench > 195_000 || gzip.css > 43_000) process.exitCode = 1;
+if (gzip.StudioWorkbench > 195_000 || gzip.AssetLibraryPage > 18_000 || gzip.css > 43_000) process.exitCode = 1;

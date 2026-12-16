@@ -13,13 +13,13 @@ async function leaveBeforeReceipt(destination: string) {
   const router = memoryLocation({ path: "/app/studio/proj/assets", record: true });
   useAppStore.getState().clearWorkspaceNotifications();
   useStudioStore.getState().enterProject("proj");
-  vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+  const estimate = {
     targets: [{ unit_id: "character/小林", shots: ["E1U1"] }, { unit_id: "scene/公园", shots: ["E1U2"] }],
     skipped: [], estimated_cost: null, unpriced_count: 2,
-  });
+  };
   const response = createDeferred<GenerationSubmission>();
   const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(response.promise);
-  const view = render(<Router hook={router.hook}><EpisodeSheets project="proj" episode={1} onClose={vi.fn()} /></Router>);
+  const view = render(<Router hook={router.hook}><EpisodeSheets project="proj" episode={1} label="第 1 集" estimate={estimate} onClose={vi.fn()} /></Router>);
   fireEvent.click(await screen.findByRole("checkbox", { name: "公园" }));
   fireEvent.click(screen.getByRole("button", { name: /生成 1 张/ }));
   view.unmount();

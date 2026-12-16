@@ -1,3 +1,5 @@
+import type { AssetSheetType } from "@/types";
+import { assetAspect, assetGrid } from "../assets/model/asset-type-icons";
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PreviewCanvas } from "./PreviewCanvas";
@@ -114,6 +116,7 @@ export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean })
 }
 
 function StageSkeleton({ stage }: { stage: StudioStage | Exclude<StudioLocation["view"], "workbench"> }) {
+  if (stage === "assets") return <AssetCatalogSkeleton />;
   if (stage === "edit") return <EditStageSkeleton />;
   if (stage === "shots") return <ShotsStageSkeleton />;
   if (stage === "source" || stage === "script") return <SourceDeskSkeleton />;
@@ -144,7 +147,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
         </div>
         {layout.inspectorPx > 0 && <div className="surface-island shrink-0 overflow-hidden" style={{ width: layout.inspectorPx }}>
           <div className="flex h-10 items-center border-b px-3"><Bar className="h-4 w-20" /></div>
-          <div className="p-3"><InspectorSkeleton /></div>
+          <div className="p-3">{stage === "assets" ? <AssetInspectorSkeleton /> : <InspectorSkeleton />}</div>
         </div>}
       </div>
     </div>
@@ -159,13 +162,57 @@ export function LobbyCardsSkeleton() {
   </div>;
 }
 
-export function StudioLobbySkeleton() {
-  return <Skeleton className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-    <TopBar />
-    <div className="surface-island min-h-0 flex-1 overflow-hidden">
-      <div className="mx-auto max-w-7xl space-y-5 p-6"><Bar className="h-8 w-32" /><LobbyCardsSkeleton /></div>
+export function AssetInspectorSkeleton() {
+  return <div className="space-y-4">
+    <Bar className="h-6 w-1/2" />
+    <Bar className="mx-auto aspect-[3/4] max-h-[300px] rounded-xl" />
+    <InspectorSkeleton />
+  </div>;
+}
+
+export function AssetCatalogSkeleton() {
+  return <Skeleton className="space-y-5 overflow-hidden p-5">
+    <div className="flex h-[76px] items-center gap-4 rounded-2xl border bg-card/60 px-4">
+      <Bar className="size-14 shrink-0 rounded-full" />
+      <div className="mr-auto w-32 space-y-2"><Bar className="h-8" /><Bar /></div>
+      <Bar className="h-9 w-40" />
+    </div>
+    <div className="flex flex-wrap justify-between gap-3">
+      <Bar className="h-[calc(2rem+6px)] w-64 rounded-full" />
+      <Bar className="h-8 w-72" />
+    </div>
+    <div className="space-y-2"><Bar className="h-7 w-24" /><AssetGridSkeleton /></div>
+  </Skeleton>;
+}
+
+export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) {
+  return <div className="space-y-2">
+    {type === "all" && <Bar className="h-6 w-24" />}
+    <AssetGridSkeleton type={type === "all" ? "character" : type} />
+  </div>;
+}
+
+export function GlobalBodySkeleton({ assets }: { assets: boolean }) {
+  return <Skeleton className={assets ? "surface-island min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-hidden"}>
+    <div className={assets ? "mx-auto max-w-7xl space-y-6 p-5 md:p-7" : "mx-auto flex max-w-7xl flex-col gap-5 p-6"}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Bar className="mr-auto h-7 w-24" />
+        <Bar className={assets ? "h-8 w-56" : "h-8 w-72 max-w-full"} />
+        <Bar className="h-8 w-28" />
+      </div>
+      {assets ? <>
+        <Bar className="h-[calc(2rem+6px)] w-64 max-w-full rounded-full" />
+        <LibraryGridSkeleton type="all" />
+      </> : <LobbyCardsSkeleton />}
     </div>
   </Skeleton>;
+}
+
+export function StudioLobbySkeleton({ assets = false }: { assets?: boolean }) {
+  return <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
+    <TopBar />
+    <GlobalBodySkeleton assets={assets} />
+  </div>;
 }
 
 export function ScriptCardsSkeleton({ diff = false }: { diff?: boolean }) {
@@ -213,4 +260,19 @@ export function AgentOptionsSkeleton({ columns = 1 }: { columns?: number }) {
 
 export function AgentPickerSkeleton() {
   return <Skeleton className="flex min-w-0 flex-1 gap-2"><Bar className="h-6 w-1/2" /><Bar className="h-6 w-1/4" /></Skeleton>;
+}
+
+export function AssetRowsSkeleton({ rows = 3 }: { rows?: number }) {
+  return <Skeleton className="min-w-28 space-y-2">
+    {Array.from({ length: rows }, (_, i) => <Bar key={i} className="h-8 w-full" />)}
+  </Skeleton>;
+}
+
+export function AssetGridSkeleton({ type = "character" }: { type?: AssetSheetType }) {
+  return <Skeleton className={assetGrid[type]}>
+    {[1, 2, 3, 4, 5, 6].map(card => <div key={card} className="space-y-3">
+      <div style={{ aspectRatio: assetAspect[type] }} className="rounded-2xl bg-foreground/10" />
+      <Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
+    </div>)}
+  </Skeleton>;
 }

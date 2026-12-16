@@ -15,7 +15,7 @@ import {
 } from "@/utils/reference-mentions";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
-import { PromptPreviewButton } from "@/components/shared/PromptPreviewButton";
+import { PromptPreview } from "@/components/studio/shared/PromptPreview";
 import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
@@ -521,7 +521,7 @@ export function ShotReferencePromptEditor({
       <div className="mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
         {label && <span className="mr-auto text-sm font-medium text-foreground">{label}</span>}
         <div className="flex items-center gap-2">
-          <PromptPreviewButton
+          <PromptPreview
             title={t("reference_prompt_preview_title")}
             beforeOpen={beforePreview}
             saveFirst={dirty}

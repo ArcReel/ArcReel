@@ -9,10 +9,12 @@ import { SaveStatus, type EditUnitControls } from "./SaveStatus";
 export function UnsavedChangesBar({
   unit,
   busy = false,
+  saveVariant = "default",
   className,
 }: {
   unit: EditUnitControls;
   busy?: boolean;
+  saveVariant?: "default" | "outline";
   className?: string;
 }) {
   const { t } = useTranslation("common");
@@ -32,7 +34,7 @@ export function UnsavedChangesBar({
           <Button variant="ghost" size="sm" disabled={saving || busy} onClick={unit.discard}>
             {t("discard_changes")}
           </Button>
-          <Button size="sm" disabled={saving || busy} onClick={() => void unit.save()}>
+          <Button size="sm" variant={saveVariant} disabled={saving || busy} onClick={() => void unit.save()}>
             {saving ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
             {t("save")}
           </Button>

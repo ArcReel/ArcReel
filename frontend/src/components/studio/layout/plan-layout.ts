@@ -103,8 +103,8 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
   const pinned = input.sidebarPreference === "full";
   const readingWithAgent = input.stage === "source" && input.agentOpen && !drawers;
-  const want = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned) ? px(W.stageWide)
-    : input.stage === "edit" ? px(400) : stageMin;
+  const wide = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned);
+  const want = wide ? px(W.stageWide) : input.stage === "edit" ? px(400) : stageMin;
   const base: Draft = {
     sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",
@@ -143,7 +143,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     Object.assign(draft, yields[id]);
     taken.push(id);
   }
-  // 原文与 Agent 并排时，先收起项目概览，给正文留出阅读宽度。展开仍走原生推开式抽屉。
+  // 原文与 Agent 并排时，先收起检查器，保留正文宽度。展开仍走原生推开式抽屉。
   take("inspector-drawer", readingWithAgent && base.inspector === "pref");
   take("inspector-min", draft.inspector === "pref" && inspectorPref > px(inspectorMin));
   take("agent-min", base.agent === "pref" && agentPref > px(W.agentMin));
@@ -151,7 +151,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   // 期望宽度只驱动列宽收紧，舞台低于下限才收起侧栏。
   take("side", input.sidebarPreference === "auto" && stage() < stageMin);
   take("side-forced", pinned && stage() < stageMin);
-  take("inspector-drawer", !readingWithAgent && base.inspector === "pref" &&
+  take("inspector-drawer", !readingWithAgent && input.stage !== "assets" && base.inspector === "pref" &&
     input.viewportWidth < STUDIO_INSPECTOR_DRAWER_BELOW && stage() < stageMin);
 
   // 后一次让位可能已释放足够空间。按原顺序从头重放，避免恢复检查器宽度时覆盖抽屉状态。

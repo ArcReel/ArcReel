@@ -265,7 +265,7 @@ describe("工作台抽屉", () => {
     const target = screen.getByRole("button", { name });
     target.focus();
     fireEvent.keyDown(target, { key: "Escape" });
-    expect(screen.queryByTestId("studio-inspector")).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
     expect(router.history.at(-1)).toMatch(/session=s1&approval=a1$/);
   });
@@ -304,7 +304,7 @@ describe("工作台抽屉", () => {
     expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("studio-inspector")).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
   });
 
   it("通知浮层消费 Escape 时不关闭抽屉", async () => {

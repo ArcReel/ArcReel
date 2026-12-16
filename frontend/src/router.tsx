@@ -4,6 +4,7 @@ import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { parseStudioLocation } from "@/components/studio/studio-location";
+import { GlobalShell } from "@/components/studio/shared/GlobalShell";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
@@ -25,7 +26,7 @@ import {
 const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfigPage"), "SystemConfigPage");
 const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
-const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
+const AssetLibraryPage = lazyNamed(() => import("@/components/studio/library/AssetLibraryPage"), "AssetLibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
 function ReturnToTracker() {
@@ -62,6 +63,7 @@ function ConfigStatusLoader() {
 function RouteLoading({ initializing = false }: { initializing?: boolean }) {
   const [pathname] = useLocation();
   if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
+  if (pathname === ROUTE_APP_ASSETS || pathname === ROUTE_APP_ASSETS + "/") return <StudioLobbySkeleton assets />;
   const location = parseStudioLocation(pathname, window.location.search);
   if (location) return <StudioWorkbenchSkeleton location={location} />;
   return initializing ? null : <LoadingState variant="screen" />;
@@ -115,15 +117,14 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
             </AuthGuard>
           </Route>
 
-          <Route path={ROUTE_APP_ASSETS}>
+          <Route path={/^\/app\/(?:studio|assets)\/?$/}>
             <AuthGuard>
-              <AssetLibraryPage />
-            </AuthGuard>
-          </Route>
-
-          <Route path={ROUTE_APP_STUDIO}>
-            <AuthGuard>
-              <StudioLobby />
+              <GlobalShell>
+                <Switch>
+                  <Route path={ROUTE_APP_ASSETS} component={AssetLibraryPage} />
+                  <Route path={ROUTE_APP_STUDIO} component={StudioLobby} />
+                </Switch>
+              </GlobalShell>
             </AuthGuard>
           </Route>
 

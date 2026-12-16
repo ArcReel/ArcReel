@@ -9,6 +9,7 @@ import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioPendingProvider } from "./StudioPendingItems";
 import { InspectorSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
+import { useInspectorPresence } from "./shared/useInspectorPresence";
 import { StudioTopBar } from "./StudioTopBar";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
 import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutlineInspector";
@@ -128,6 +129,8 @@ export function StudioWorkArea() {
           <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
         ) : location.view === "workbench" && location.episode === null ? (
           <StageLoading />
+        ) : location.view === "assets" ? (
+          <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
         ) : (
           <StageScope>
             <StageColumns stage={mount.stage()} bin={mount.bin?.()}
@@ -153,31 +156,24 @@ function StageColumns({ stage, title, inspector, bin }: {
   } as CSSProperties;
 
   return (
-    <>
-      <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
-        {layout.binPx > 0 && bin ? (
-          <aside
-            aria-label={t("studio_bin")}
-            data-testid="studio-bin"
-            data-state={layout.bin}
-            className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
-          >
-            {bin}
-          </aside>
-        ) : null}
-        {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
-        {location.view === "assets" ? <AssetStage /> : (
-          <>
-            <main data-testid="studio-stage" data-stage-content={location.view === "source" ? "source" : location.stage}
-              className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
-              {stage}
-            </main>
-            {inspectorVisible ? <Inspector title={title}>{inspector}</Inspector> : null}
-          </>
-        )}
-      </div>
-      {location.view !== "assets" && layout.mode === "drawers" && layout.inspector === "drawer" ? <InspectorOverlay title={title}>{inspector}</InspectorOverlay> : null}
-    </>
+    <div style={innerVars} className="relative grid min-h-0 flex-1 grid-cols-(--studio-inner) gap-(--studio-gap)">
+      {layout.binPx > 0 && bin ? (
+        <aside
+          aria-label={t("studio_bin")}
+          data-testid="studio-bin"
+          data-state={layout.bin}
+          className="surface-island relative min-h-0 overflow-x-hidden overflow-y-auto p-2"
+        >
+          {bin}
+        </aside>
+      ) : null}
+      {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
+      <main data-testid="studio-stage" data-stage-content={location.view === "workbench" ? location.stage : location.view}
+        className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
+        {stage}
+      </main>
+      {layout.inspector !== "off" && <InspectorOverlay title={title}>{inspector}</InspectorOverlay>}
+    </div>
   );
 }
 
@@ -202,37 +198,31 @@ function InspectorHeader({ closable, title }: { closable: boolean; title?: React
   );
 }
 
-function Inspector({ children, title }: { children: ReactNode; title?: ReactNode }) {
-  const { t } = useTranslation("dashboard");
-  const { layout } = useStudio();
-  return (
-    <aside
-      aria-label={t("studio_inspector")}
-      data-testid="studio-inspector"
-      className="surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"
-    >
-      <InspectorHeader closable={layout.inspectorDocked} title={title} />
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-    </aside>
-  );
-}
-
-/** 视口 < 1180：检查器覆盖在舞台右侧，打开时不推开其他栏。 */
 function InspectorOverlay({ children, title }: { children: ReactNode; title?: ReactNode }) {
   const { t } = useTranslation("dashboard");
-  const { layout } = useStudio();
-  const open = useStudioStore((s) => s.inspectorDrawerOpen);
-  if (!open) return null;
+  const { layout, location } = useStudio();
+  const isAsset = location.view === "assets";
+  const open = useStudioStore(s => s.inspectorDrawerOpen);
+  const overlay = layout.mode === "drawers";
+  const closed = layout.inspector === "drawer" && !open;
+  const { panel, shown, closing } = useInspectorPresence<boolean, HTMLElement>(closed ? null : true);
+  // 资产编辑单元持有未提交的草稿，收起时隐藏，切换选择才卸载。
+  if (!shown && !isAsset) return null;
   return (
     <aside
+      ref={panel}
       aria-label={t("studio_inspector")}
       data-testid="studio-inspector"
-      data-studio-drawer="inspector"
-      data-overlay="true"
-      style={{ "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties}
-      className="surface-island absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 flex w-(--studio-drawer-w) flex-col overflow-hidden shadow-overlay"
+      data-asset={isAsset && location.selection?.kind === "asset" ? `${location.selection.asset_type}/${location.selection.asset_id}` : undefined}
+      data-studio-drawer={overlay ? "inspector" : undefined}
+      data-overlay={overlay || undefined}
+      data-closing={closing || undefined}
+      inert={closed}
+      aria-hidden={closed || undefined}
+      style={overlay ? { "--studio-drawer-w": `${layout.inspectorDrawerPx}px` } as CSSProperties : undefined}
+      className={`surface-island min-h-0 min-w-0 flex-col overflow-hidden ${shown ? "flex" : "hidden"} ${overlay ? "sg-inspector-slide absolute inset-y-(--studio-gap) right-(--studio-gap) z-10 w-(--studio-drawer-w) shadow-overlay" : ""}`}
     >
-      <InspectorHeader closable title={title} />
+      <InspectorHeader closable={layout.inspectorDocked || overlay} title={title} />
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </aside>
   );

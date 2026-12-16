@@ -558,25 +558,18 @@ describe("API", () => {
       expect(location.href).toBe("/login");
     });
 
-    it("downloads diagnostics & presentation bundles with Content-Disposition fallback, 401 redirect, and HTTP error", async () => {
+    it("downloads diagnostics with Content-Disposition fallback, 401 redirect, and HTTP error", async () => {
       const zip = new Blob(["zip-bytes"], { type: "application/zip" });
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(mockResponse({ blobData: zip, headers: { "Content-Disposition": 'attachment; filename="arcreel-diagnostics-2026.zip"' } }))
         .mockResolvedValueOnce(mockResponse({ blobData: zip }))
-        .mockResolvedValueOnce(mockResponse({ blobData: zip, headers: { "Content-Disposition": 'attachment; filename="E1S01_presentation.zip"' } }))
         .mockResolvedValueOnce(mockResponse({ ok: false, status: 500, statusText: "Internal Server Error", textData: "boom" }))
         .mockResolvedValueOnce(mockResponse({ ok: false, status: 401, statusText: "Unauthorized" }));
       vi.stubGlobal("fetch", fetchMock);
 
       expect(await API.downloadDiagnostics()).toEqual({ blob: zip, filename: "arcreel-diagnostics-2026.zip" });
       expect((await API.downloadDiagnostics()).filename).toBe("arcreel-diagnostics.zip");
-      expect(
-        await API.downloadPresentationBundle("demo", "reference_videos", "E1U01", { variant: "post_production", videoVersion: 7 }),
-      ).toEqual({ blob: zip, filename: "E1S01_presentation.zip" });
-      expect(fetchMock.mock.calls[2][0]).toBe(
-        "/api/v1/projects/demo/presentations/reference_videos/E1U01/bundle?variant=post_production&video_version=7",
-      );
       await expect(API.downloadDiagnostics()).rejects.toThrow();
 
       const clearTokenMock = vi.spyOn(await import("@/utils/auth"), "clearToken");

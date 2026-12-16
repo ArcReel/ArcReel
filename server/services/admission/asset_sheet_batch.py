@@ -20,7 +20,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
@@ -54,7 +54,9 @@ from lib.project.project_manager import ProjectManager, find_episode
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.prompts.prompt_builders import build_character_derivative_prompt
 from lib.references.reference_catalog import derivative_reference
+from lib.script.script_models import get_generated_assets
 from lib.script.script_references import payload_reference_names
+from lib.script.script_skeleton import resolve_kind_items
 from server.services.admission.image_references import check_asset_image_limit, limit_problem, reference_image_limit
 from server.services.currency.asset_sheet_keep import description_change
 
@@ -556,6 +558,38 @@ def asset_sheet_statuses(
     return rows
 
 
+class AssetAppearance(TypedDict):
+    episode_id: int
+    shot_id: str
+    storyboard: str | None
+
+
+def _index_appearances(
+    project: Mapping[str, Any],
+    script: dict[str, Any],
+    episode_id: int,
+    index: dict[str, list[AssetAppearance]],
+    items: list[Any],
+    id_field: str,
+) -> None:
+    images = {
+        item[id_field]: get_generated_assets(item).get("storyboard_image")
+        for item in items
+        if isinstance(item, dict) and isinstance(item.get(id_field), str)
+    }
+    for unit, ids in episode_unit_shot_ids(project, script).items():
+        appearances = index.setdefault(unit, [])
+        for shot_id in ids:
+            image = images.get(shot_id)
+            appearances.append(
+                {
+                    "episode_id": episode_id,
+                    "shot_id": shot_id,
+                    "storyboard": image if isinstance(image, str) else None,
+                }
+            )
+
+
 def collect_asset_sheet_statuses(
     projects: ProjectManager,
     project_name: str,
@@ -563,6 +597,7 @@ def collect_asset_sheet_statuses(
     asset_type: str | None = None,
     episode_id: int | None = None,
     include_derivative_references: bool = False,
+    include_appearances: bool = False,
 ) -> tuple[list[AssetSheetUnit], list[dict[str, Any]]]:
     """统一读取项目（或指定集/类型）资产图状态与可选衍生引用标记，供 Web 路由与 Agent 工具共用。
 
@@ -590,16 +625,27 @@ def collect_asset_sheet_statuses(
     if shots is not None:
         for row in rows:
             row["shots"] = list(shots.get(row["unit_id"], ()))
-    if include_derivative_references:
+    if include_derivative_references or include_appearances:
+        appearances: dict[str, list[AssetAppearance]] = {}
         ref_names: set[str] = set()
         complete = True
         for entry in project.get("episodes", []):
             if filename := entry.get("script_file"):
                 try:
-                    ref_names.update(payload_reference_names(projects.load_script_readonly(project_name, filename)))
+                    payload = projects.load_script_readonly(project_name, filename)
+                    ref_names.update(payload_reference_names(payload))
+                    items, id_field, _ = resolve_kind_items(payload)
+                    if not isinstance(items, list):
+                        complete = False
+                        continue
+                    if include_appearances:
+                        _index_appearances(project, payload, entry["episode"], appearances, items, id_field)
                 except OSError, ValueError:
                     complete = False
         for row in rows:
+            if include_appearances:
+                # 脚本未读全时不能把缺失的镜号解释成「本集未出场」。
+                row["appearances"] = appearances.get(row["unit_id"], []) if complete else None
             if derivative := row["derivative"]:
                 ref = derivative_reference(
                     asset_name_comparison_key(row["name"]), asset_name_comparison_key(derivative)

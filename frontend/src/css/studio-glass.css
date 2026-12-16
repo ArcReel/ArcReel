@@ -20,6 +20,8 @@
    主色上的文字色默认按浅白 / 深墨取，换成明度相近的品牌色时可一并覆盖 --sg-brand-ink-*。
    logo 不读 token：胶片条浅色 #10A0AF、深色 #2EA8B5 写在 logo 文件里，白标时连同文件一起替换。 */
 :root {
+    --sg-ease-out: cubic-bezier(.23, 1, .32, 1);
+    --sg-ease-exit: cubic-bezier(.4, 0, 1, 1);
     --sg-brand-light: #0A6C78;
     --sg-brand-dark: #46C2CE;
     --sg-brand-ink-light: #FFFFFF;
@@ -48,7 +50,6 @@ html[data-studio-glass] {
     --sg-radius-control: 0.75rem;
 
     --sg-ease-spring: cubic-bezier(.34, 1.36, .5, 1);
-    --sg-ease-out: cubic-bezier(.23, 1, .32, 1);
     --sg-ease-drawer: cubic-bezier(.32, .72, 0, 1);
 
     /* 画面永远放在近黑底上，保证色彩判断准确 */
@@ -489,7 +490,11 @@ html[data-studio-glass] [data-change-dot]::after {
 
 .sg-popup {
     transform-origin: var(--transform-origin, center);
-    transition: opacity 160ms var(--sg-ease-out), scale 160ms var(--sg-ease-out);
+    transition: opacity 180ms var(--sg-ease-out), scale 180ms var(--sg-ease-out);
+}
+.sg-popup[data-ending-style], .sg-scrim[data-ending-style] {
+    transition-duration: 135ms;
+    transition-timing-function: var(--sg-ease-exit);
 }
 /* 模型选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
 .sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
@@ -502,8 +507,19 @@ html[data-studio-glass] [data-change-dot]::after {
 @starting-style {
     .sg-popup { opacity: 0; scale: .96; }
 }
+.asset-version-preview {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 170ms var(--sg-ease-out), opacity 170ms ease;
+}
+.asset-version-preview[data-instant] { transition: none; }
+.asset-version-preview[inert] { grid-template-rows: 0fr; opacity: 0; }
+@starting-style {
+    .asset-version-preview { grid-template-rows: 0fr; opacity: 0; }
+}
+
 .sg-press { transition-property: transform, scale, color, background-color, box-shadow; }
-html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visible) { scale: .97; }
+html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visible) { scale: var(--sg-press-scale, .97); }
 @media (hover: hover) and (pointer: fine) {
     html:not([data-sg-motion="reduce"]) .sg-press.bg-primary:hover:not(:disabled) {
         transform: translateY(-1px);
@@ -563,6 +579,32 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     border-radius: inherit;
     animation: spin 1s linear infinite;
 }
+
+.sg-agent-capsule {
+    --sg-press-scale: .985;
+    --agent-ring: var(--sg-glass-edge);
+    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .96);
+    --agent-shadow: 0 1px 3px rgb(15 23 42 / .06);
+    --agent-lift: 0 2px 6px rgb(15 23 42 / .12);
+    background-image: linear-gradient(180deg, rgb(255 255 255 / .92), rgb(248 250 252 / .82));
+    box-shadow: var(--agent-sheen), var(--agent-shadow), 0 0 0 1px var(--agent-ring);
+    transition-property: background-color, box-shadow, border-color, transform, scale;
+}
+.dark .sg-agent-capsule {
+    --agent-ring: rgb(255 255 255 / .12);
+    --agent-sheen: inset 0 1px 0 rgb(255 255 255 / .16);
+    --agent-shadow: 0 2px 10px rgb(0 0 0 / .35);
+    --agent-lift: 0 3px 12px rgb(0 0 0 / .42);
+    background-image: linear-gradient(180deg, rgb(255 255 255 / .09), rgb(255 255 255 / .04));
+}
+@media (hover: hover) and (pointer: fine) {
+    .sg-agent-capsule:hover {
+        background-color: rgb(255 255 255 / .45);
+        box-shadow: var(--agent-sheen), var(--agent-lift), 0 0 0 1px var(--agent-ring);
+    }
+    .dark .sg-agent-capsule:hover { background-color: rgb(255 255 255 / .05); }
+}
+
 .sg-resize {
     position: absolute;
     inset-block: 0;
@@ -711,8 +753,8 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 [data-slot="dialog-overlay"][data-ending-style]:has(~ .shot-darkroom),
 .shot-darkroom.sg-popup[data-size="viewer"][data-ending-style],
 .shot-darkroom[data-ending-style] > :is(header, footer, [data-viewer-shot]) {
-    transition-duration: 160ms;
-    transition-timing-function: var(--sg-ease-out);
+    transition-duration: 135ms;
+    transition-timing-function: var(--sg-ease-exit);
 }
 [data-sg-motion="reduce"] :is(.shot-preview, .shot-darkroom > header, .shot-darkroom > footer, [data-viewer-shot]) {
     transform: none !important;
@@ -898,3 +940,19 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     scale: var(--thumb-scale);
     transition: scale 120ms var(--sg-ease-out);
 }
+
+.sg-content-enter { opacity: 1; transition: opacity 160ms var(--ease-out); }
+.sg-inspector-slide {
+    transition: transform 200ms cubic-bezier(.23, 1, .32, 1), opacity 200ms cubic-bezier(.23, 1, .32, 1);
+}
+.sg-inspector-slide[data-closing] {
+    opacity: 0;
+    transform: translateX(16px);
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+}
+@starting-style {
+    .sg-content-enter { opacity: 0; }
+    .sg-inspector-slide { opacity: 0; transform: translateX(16px); }
+}
+[data-sg-motion="reduce"] :is(.sg-inspector-slide, .sg-content-enter) { transition: none !important; }

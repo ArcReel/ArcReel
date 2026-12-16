@@ -15,7 +15,7 @@ import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 import { LobbyCardsSkeleton } from "./shared/StudioSkeleton";
-import { GlobalTopBar } from "./shared/GlobalTopBar";
+import { useProjectLabels } from "./shared/useProjectLabels";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
 
@@ -77,20 +77,11 @@ export function StudioLobby() {
   });
   const projects = state && "projects" in state ? state.projects : null;
   // 卡片与顶栏用同一个显示名。附在重名项目后的 ID 不参与搜索。
-  const { labels, shown } = useMemo(() => {
-    const titles = new Map<string, string>();
-    const counts = new Map<string, number>();
-    for (const project of projects ?? []) {
-      const title = getProjectDisplayName(project.title, t("untitled_project"));
-      titles.set(project.name, title);
-      counts.set(title, (counts.get(title) ?? 0) + 1);
-    }
+  const labels = useProjectLabels(projects);
+  const shown = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    const shown = (projects ?? []).filter(({ name }) => !q || titles.get(name)?.toLocaleLowerCase().includes(q));
-    for (const [name, title] of titles) {
-      if ((counts.get(title) ?? 0) > 1) titles.set(name, t("studio_lobby_project_with_id", { title, name }));
-    }
-    return { labels: titles, shown };
+    return (projects ?? []).filter(({ title }) =>
+      !q || getProjectDisplayName(title, t("untitled_project")).toLocaleLowerCase().includes(q));
   }, [projects, query, t]);
   const hasProjects = !!projects?.length;
 
@@ -154,11 +145,10 @@ export function StudioLobby() {
   }
 
   return (
-    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-      <GlobalTopBar labels={labels} />
-      <main className="surface-island min-h-0 flex-1 overflow-y-auto">
+    <>
+      <main className="sg-content-enter min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-h-8 flex-wrap items-center gap-3">
             <h1 className="mr-auto text-xl font-semibold">{t("studio_lobby_title")}</h1>
             {hasProjects ? (
               <>
@@ -202,6 +192,6 @@ export function StudioLobby() {
       )}
       {projectImport.element}
       {cardActions.element}
-    </div>
+    </>
   );
 }

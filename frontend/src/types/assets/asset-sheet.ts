@@ -13,6 +13,7 @@ export interface AssetSheetStatusRow extends AssetSheetRef {
   status: AssetSheetStatus;
   description_missing: boolean;
   image_to_image: boolean;
+  appearances?: { episode_id: number; shot_id: string; storyboard: string | null }[] | null;
   referenced?: boolean | null;
   keep_token?: string;
   description?: string;

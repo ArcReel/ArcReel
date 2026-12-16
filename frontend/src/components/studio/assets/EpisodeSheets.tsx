@@ -1,15 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles } from "lucide-react";
-import { API } from "@/api";
-import { receiptText, sheetPrice, sheetReason } from "@/components/canvas/lorebook/sheet-generation";
+import { receiptText, sheetPrice, sheetReason } from "./sheet-generation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import type { GenerationEstimate } from "@/types";
-import { errMsg } from "@/utils/async";
 import { STUDIO_ASSET_TYPES } from "../studio-location";
 import { useBatchReceipt } from "../useBatchReceipt";
 
@@ -17,31 +15,16 @@ function name(id: string) {
   return id.split("/").slice(1).join(" / ");
 }
 
-export function EpisodeSheets({ project, episode, onClose }: {
-  project: string; episode: number; onClose: () => void;
+export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
+  project: string; episode: number | null; label: string; estimate: GenerationEstimate; onClose: () => void;
 }) {
   const { t } = useTranslation(["assets", "common", "dashboard"]);
-  const [estimate, setEstimate] = useState<GenerationEstimate>();
-  const [error, setError] = useState("");
-  const [selected, setSelected] = useState(new Set<string>());
+  const [open, setOpen] = useState(true);
+  const [selected, setSelected] = useState(() => new Set(estimate.targets.map(row => row.unit_id)));
   const { busy, receipt, submit } = useBatchReceipt<Map<string, string>>(project, JSON.stringify([project, episode]));
 
-  // 打开时冻结候选清单。执行只传勾选项，外窗补齐的项目由提交回执说明。
-  useEffect(() => {
-    const controller = new AbortController();
-    void API.estimateGeneration(project, { action: "asset", scope: "batch", episode_id: episode }, { signal: controller.signal })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setEstimate(result);
-        setSelected(new Set(result.targets.map((row) => row.unit_id)));
-      })
-      .catch((e) => { if (!controller.signal.aborted) setError(errMsg(e)); });
-    return () => controller.abort();
-  }, [project, episode]);
-
-  const targets = estimate?.targets ?? [];
+  const { targets, skipped } = estimate;
   const picked = targets.filter((row) => selected.has(row.unit_id));
-  const skipped = estimate?.skipped ?? [];
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(selected);
     if (checked) next.add(id);
@@ -53,7 +36,7 @@ export function EpisodeSheets({ project, episode, onClose }: {
   };
   const generate = () => {
     const unit_ids = picked.map((row) => row.unit_id);
-    void submit({ action: "asset", scope: "batch", episode_id: episode, unit_ids }, ({ generation_batch: batch }) => {
+    void submit({ action: "asset", scope: "batch", episode_id: episode ?? undefined, unit_ids }, ({ generation_batch: batch }) => {
       const receipts = new Map(batch.members.map((row) => [row.unit_id, receiptText(row)]));
       for (const row of batch.skipped) receipts.set(row.unit_id, sheetReason("reuse"));
       return receipts;
@@ -63,20 +46,19 @@ export function EpisodeSheets({ project, episode, onClose }: {
       const lines = picked.map(({ unit_id, shots }) =>
         [name(unit_id), ...(shots ?? []), receipts.get(unit_id) ?? t("sheet_not_submitted")].join(" · "));
       return {
-        text: [`${t("sheet_receipt")} · ${t("dashboard:studio_episode_number", { episode })}`, ...lines].join("\n"),
-        target: asset ? { kind: "asset", asset_type: asset, asset_id: parts.join("/") } : { kind: "episode", episode_id: episode },
+        text: [`${t("sheet_receipt")} · ${label}`, ...lines].join("\n"),
+        target: asset ? { kind: "asset", asset_type: asset, asset_id: parts.join("/") } : episode !== null ? { kind: "episode", episode_id: episode } : undefined,
       };
     });
   };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}
+      onOpenChangeComplete={(visible) => { if (!visible) onClose(); }}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t(receipt ? "sheet_receipt" : "sheet_fill")} · {t("dashboard:studio_episode_number", { episode })}</DialogTitle>
+          <DialogTitle>{t(receipt ? "sheet_receipt" : episode === null ? "sheet_fill_all" : "sheet_fill")} · {label}</DialogTitle>
         </DialogHeader>
         <DialogBody>
-          {error ? <p role="alert" className="text-destructive">{error}</p> : !estimate ? t("sheet_batch_loading") : null}
-          {estimate && !targets.length && <p className="text-sm">{t(skipped.length ? "sheet_batch_nothing" : "sheet_no_refs")}</p>}
           <ul className="divide-y divide-border">
             {(receipt ? picked : targets).map((row) => {
               const id = row.unit_id;
@@ -102,7 +84,7 @@ export function EpisodeSheets({ project, episode, onClose }: {
             })}
           </ul>
           {!receipt && skipped.length > 0 && (
-            <details className="mt-3 text-xs text-muted-foreground">
+            <details open={!targets.length} className="mt-3 text-xs text-muted-foreground">
               <summary className="cursor-pointer">{t("sheet_batch_skipped", { count: skipped.length })}</summary>
               {skipped.map((row) => <p key={row.unit_id} className="mt-2 wrap-anywhere">
                 {name(row.unit_id)} · {row.shots?.join(" · ")} · {sheetReason(row.reason)}
@@ -113,9 +95,9 @@ export function EpisodeSheets({ project, episode, onClose }: {
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>{t(receipt || !targets.length ? "common:close" : "common:cancel")}</DialogClose>
           {!receipt && targets.length > 0 &&
-            <Button disabled={busy || !picked.length} onClick={generate} className="h-auto whitespace-normal">
+            <Button disabled={busy || !picked.length} onClick={generate} className="h-9 max-w-full">
               <Sparkles aria-hidden />{busy ? t("sheet_batch_submitting") : t("sheet_fill_selected", { count: picked.length })}
-              {!!picked.length && <span className="tabular-nums">{sheetPrice(picked)}</span>}
+              {!!picked.length && <span className="truncate tabular-nums">· {sheetPrice(picked)}</span>}
             </Button>}
         </DialogFooter>
       </DialogContent>

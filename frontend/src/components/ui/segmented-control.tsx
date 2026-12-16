@@ -20,18 +20,16 @@ interface SegmentedControlProps<T> {
   navigation?: boolean;
 }
 
-export function SegmentedControl<T extends string>({
-  options, value, onChange, label, variant = "pill", className, navigation = false,
-}: SegmentedControlProps<T>) {
-  const group = useRef<HTMLDivElement>(null);
+export function useSegmentThumb<T extends HTMLElement>(value: string, count: number) {
+  const group = useRef<T>(null);
   const thumb = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const root = group.current;
     const indicator = thumb.current;
     if (!root || !indicator) return;
-    const buttons = root.querySelectorAll("button");
+    const items = root.querySelectorAll("button, a");
     const measure = () => {
-      const active = root.querySelector("button[data-selected]");
+      const active = root.querySelector('[data-selected], a[aria-current="page"]');
       if (!(active instanceof HTMLElement)) {
         indicator.style.width = "0";
         return;
@@ -51,11 +49,18 @@ export function SegmentedControl<T extends string>({
     measure();
     const observer = new ResizeObserver(measure);
     // Earlier options may grow without the selected option changing width.
-    buttons.forEach((button) => observer.observe(button));
+    items.forEach((item) => observer.observe(item));
     observer.observe(root);
     return () => observer.disconnect();
-  }, [value, options.length]);
+  }, [value, count]);
 
+  return { group, thumb };
+}
+
+export function SegmentedControl<T extends string>({
+  options, value, onChange, label, variant = "pill", className, navigation = false,
+}: SegmentedControlProps<T>) {
+  const { group, thumb } = useSegmentThumb<HTMLDivElement>(value, options.length);
   const enabled = options.filter((option) => !option.disabled);
   const tabStop = enabled.find((option) => option.value === value) ?? enabled[0];
   return (

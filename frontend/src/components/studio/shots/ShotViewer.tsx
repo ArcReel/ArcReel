@@ -13,7 +13,8 @@ import { matchesShot, shotPreviewMode, videoResource, useShotsView, type Episode
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 import { ShotClip } from "./ShotClip";
 import { ShotPresence } from "./ShotPresence";
-import { useRestore, useVersions, versionUrl, VersionReadFailure } from "./ShotVersionPopover";
+import { useRestore } from "./ShotVersionPopover";
+import { useVersions, versionUrl, VersionReadFailure } from "../shared/versions";
 
 interface View { scale: number; x: number; y: number }
 const FIT = { scale: 1, x: 0, y: 0 };

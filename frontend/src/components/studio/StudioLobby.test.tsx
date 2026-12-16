@@ -13,6 +13,7 @@ import { useConfigStatusStore } from "@/stores/config-status-store";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectSummary } from "@/types";
+import { GlobalShell } from "./shared/GlobalShell";
 import { StudioLobby } from "./StudioLobby";
 
 const emptyProject = (title: string): ProjectData => ({
@@ -44,7 +45,7 @@ afterEach(() => {
 async function openLobby() {
   const router = memoryLocation({ path: "/app/studio", record: true });
   await act(async () => {
-    render(<Router hook={router.hook}><LeaveGuardProvider><StudioLobby /></LeaveGuardProvider></Router>);
+    render(<Router hook={router.hook}><LeaveGuardProvider><GlobalShell><StudioLobby /></GlobalShell></LeaveGuardProvider></Router>);
   });
   return router;
 }
@@ -97,6 +98,14 @@ it("删除已写入但列表超时时可以重试，迟到的旧卡片不会重�
   expect(remove).toHaveBeenCalledOnce();
 });
 
+it("没有活跃会话时也能从顶栏打开 Agent 列表", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+  await openLobby();
+  fireEvent.click(screen.getByRole("button", { name: /^Agent ·/ }));
+  const popup = await screen.findByRole("dialog", { name: "活跃的 Agent 会话" });
+  expect(within(popup).getByText("当前没有运行中的 Agent 会话")).toBeVisible();
+});
+
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
   vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({
@@ -106,6 +115,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
     sessions: [
       { id: "s-a", episode_id: null, project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
       { id: "s-b", episode_id: 3, project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
+      { id: "s-d", episode_id: null, project_name: "new", title: "新稿", status: "running", attention: null, updated_at: "" },
       { id: "s-c", episode_id: 1, project_name: "sun", title: "构思", status: "error", attention: null, updated_at: "" },
     ],
   });
@@ -116,11 +126,12 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 1 · 等你确认 1 · 出错 1" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 2 · 等你确认 1 · 出错 1" }));
   const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("夜巡（night-a） · 运行中"),
     expect.stringContaining("夜巡（night-b） · 等你确认"),
+    expect.stringContaining("new · 运行中"),
     expect.stringContaining("白昼 · 出错"),
   ]);
   fireEvent.click(rows[1]!);
