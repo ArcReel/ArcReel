@@ -89,11 +89,11 @@
     </td>
     <td valign="top">
       <strong>ModelGo | One API Key for Multiple AI Models.</strong><br>
-      🎁 Up to $25 bonus on first top-up for new users! 50% off DeepSeek V4.1 Flash 1214.<br>
+      🎁 Up to &#36;25 bonus on first top-up for new users! 50% off DeepSeek V4.1 Flash 1214.<br>
       🎨 Image models including GPT-Image-2, Nano Banana 3, and Seedream 5.5 for text-to-image and reference-image editing.<br>
       🎬 Video models including Seedance 2.5 and MiniMax H3 for creative video clips.<br>
-      💡 Seedream 5.0 Flash text-to-image limited-time offer: $0.0105/image (~95 images per $1).<br>
-      💰 Seedance 2.0 Mini limited-time 68% off: 720P video clips at ~$0.02/sec (~$0.01 for 5s).<br>
+      💡 Seedream 5.0 Flash text-to-image limited-time offer: &#36;0.0105/image (~95 images per &#36;1).<br>
+      💰 Seedance 2.0 Mini limited-time 68% off: 720P video clips at ~&#36;0.02/sec (~&#36;0.01 for 5s).<br>
       🧧 Enterprise invoicing supported, with WeChat Pay, Alipay, and more.<br>
       <strong>🔔 Try now: <a href="https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=readme&campaign_id=arcreel&ad_group_id=readme">ModelGo Website</a></strong>
     </td>
