@@ -130,6 +130,10 @@ for (const [label, lens, names, ratio] of [
     await expect(dialog.getByRole("heading", { name: `片场对象 · ${names.length}` })).toBeVisible();
     await camera(dialog).selectOption(lens);
     const png = await capture(dialog, names.length);
+    const cameraName = lens === "wide" ? "全景" : "越肩 A";
+    const candidate = dialog.getByRole("article");
+    await expect(candidate.getByText(`${cameraName} · ${ratio}`, { exact: true })).toBeVisible();
+    await expect(candidate.getByText(`蓝色 · ${names[0]}`, { exact: true })).toBeVisible();
     await screenshot(page, "candidate");
     await button(dialog, "应用到分镜").click();
     await expect(dialog.getByRole("img", { name: "已应用构图" })).toBeVisible();
@@ -137,6 +141,7 @@ for (const [label, lens, names, ratio] of [
     await page.reload();
     const applied = page.getByRole("img", { name: "已应用构图" });
     await expect(applied).toBeVisible();
+    await expect(page.getByText(`${cameraName} · ${ratio}`, { exact: true })).toBeVisible();
     const snapshot = await shot.read("applied");
     expect(snapshot.applied).toMatchObject({ camera_id: lens, aspect_ratio: ratio, image_digest: hash(png) });
     expect(snapshot.applied?.mapping.map((entry) => entry.name)).toEqual(names);

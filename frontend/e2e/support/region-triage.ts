@@ -13,7 +13,7 @@ export interface RegionTriageEntry {
 }
 
 export const REGION_TRIAGE_MANIFEST = {
-  // Protected non-workbench contracts (16 specs)
+  // Protected non-workbench contracts (17 specs)
   "agent-access.spec.ts": {
     tier: "protected",
     reason: "外部 Agent 接入与访问令牌管理（非工作台全局设置契约）",
@@ -29,6 +29,10 @@ export const REGION_TRIAGE_MANIFEST = {
   "create-project.spec.ts": {
     tier: "protected",
     reason: "项目大厅新建项目向导与无障碍契约",
+  },
+  "director.spec.ts": {
+    tier: "protected",
+    reason: "3D 导演台入口可用性、离线提示和键盘焦点恢复契约，不依赖工作台布局",
   },
   "endpoints.spec.ts": {
     tier: "protected",

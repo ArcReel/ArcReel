@@ -5,6 +5,7 @@ import type { DirectorScene } from "@/types/director";
 import { downloadBlob } from "@/utils/download";
 import { isCurrent, type Candidate } from "./capture";
 import { activeCamera } from "./camera-model";
+import { cameraLabel, proxyLabel } from "./display-labels";
 
 interface TrayProps {
   scene: DirectorScene;
@@ -29,7 +30,7 @@ export function CaptureTray({ scene, candidates, digest, disabled, apply, restor
             <img src={item.url} alt={t("director_candidate")} className="h-32 w-1/3 rounded-md bg-muted object-contain" />
             <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
               <div className="flex items-center gap-1">
-                <strong className="min-w-0 flex-1 truncate">{camera.name ?? camera.id} · {item.scene.aspect_ratio}</strong>
+                <strong className="min-w-0 flex-1 truncate">{cameraLabel(t, camera)} · {item.scene.aspect_ratio}</strong>
                 <Button size="icon-xs" variant="ghost" aria-label={t("common:export")}
                   onClick={() => downloadBlob(item.image, "composition.png")}><Download /></Button>
                 <Button size="icon-xs" variant="ghost" aria-label={t("common:delete")} onClick={() => remove(item)}><X /></Button>
@@ -39,7 +40,7 @@ export function CaptureTray({ scene, candidates, digest, disabled, apply, restor
                   <svg className="size-3 shrink-0" viewBox="0 0 12 12" aria-hidden>
                     <circle cx="6" cy="6" r="5" fill={proxy} stroke="currentColor" />
                   </svg>
-                  {proxy} · {name}
+                  {proxyLabel(t, proxy)} · {name}
                 </p>
               ))}
               {current && item.preview ? (

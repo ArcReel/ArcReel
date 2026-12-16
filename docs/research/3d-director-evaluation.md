@@ -21,6 +21,7 @@
 - 运动预演分别验证浏览器编码和强制 `PREVIS_FFMPEG=1` 回退。设 `PREVIS_BLENDER` 为 Blender 可执行文件路径可核对首尾机位。5 秒、24 FPS 的样例为 120 帧，最后一帧时间为 `119/24` 秒。未写入正式视频。
 - [HappyWan 端点说明](../api-docs/endpoints/dashscope-happywan-video.md)区分图像、音频参考与视频输入。现有 `happywan` 和 `happywan-prime` 接入未开放参考视频，`lib/backends/video_backends/metering.py` 也未计入输入视频秒数。尚未确认同时满足输入组合、授权、计费和取消要求的端点，因此只交付预演导出，不开放按轨迹生成；未实测付费视频或付费文本提案。
 - 在 Apple M5、32 GiB、Chrome 159.0.8154.59 无头模式、ANGLE Metal、1440×900 视口下，10 人偶加 30 个几何体，拖动手柄时记录 81 个 `requestAnimationFrame` 间隔，中位帧率约 59.9 FPS。这是浏览器回调采样，不是 GPU 完帧计数。连续开关 10 次，创建和释放各 10 个 WebGL 2 上下文，每次关闭后存活数均为 0。撤销后草稿摘要不变，未应用构图。
+- 在同一设备上用同一脚本复测 10 人偶加 30 个几何体的拖动操作。按动画时间戳对发出 `drawElements` 调用的帧去重，两次各采集 90 个间隔。Chrome 159.0.8154.59 使用 ANGLE Metal 硬件加速时中位绘制帧率约为 60 FPS，Chromium 159.0.8154.6 使用 SwiftShader 软件渲染时约为 12 FPS，后者未达到建议的 30 FPS。该指标统计绘制调用，不代表 GPU 实际呈现帧率。两次均连续开关 10 次，每次关闭后活跃上下文均为 0。
 
 ## 首轮结果
 

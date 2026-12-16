@@ -6,6 +6,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { resolveCharacterForm } from "@/utils/reference-mentions";
 import type { DirectorScene } from "@/types/director";
 import { RefThumbnail } from "../timeline/RefThumbnail";
+import { proxyLabel } from "./display-labels";
 import { addActor } from "./scene-model";
 import { addProp, arrange, layouts, props as propKinds } from "./layout-presets";
 
@@ -73,7 +74,7 @@ export function ObjectTree({ scene, selected, edit, select, assets, references }
                 onClick={() => select(o.id)}>
                 {o.kind === "actor" ? <UserRound /> : <Box />}
                 <span className="truncate" title={label}>{i + 1} · {label}</span>
-                {o.kind === "actor" && <svg aria-label={o.proxy} viewBox="0 0 12 12" role="img">
+                {o.kind === "actor" && <svg aria-label={proxyLabel(t, o.proxy)} viewBox="0 0 12 12" role="img">
                   <circle cx="6" cy="6" r="5" fill={o.proxy} stroke="currentColor" />
                 </svg>}
               </Button>

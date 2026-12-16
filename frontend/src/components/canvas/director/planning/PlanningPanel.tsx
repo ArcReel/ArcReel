@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { DirectorScene } from "@/types/director";
 import { errMsg } from "@/utils/async";
 import { activeCamera } from "../camera-model";
+import { cameraLabel, proxyLabel } from "../display-labels";
 import { minimumCast, requestPlan, templates, type Action, type Proposal } from "./api";
 import { planningMessages } from "./messages";
 
@@ -127,6 +128,7 @@ function ShotPlanner({ shot, scene, edit, state, previousId }: Props) {
 function SceneSummary({ title, scene, labels }: {
   title: string; scene: DirectorScene; labels: ReturnType<typeof planningMessages>;
 }) {
+  const { t } = useTranslation("dashboard");
   const camera = activeCamera(scene);
   const coordinates = (values: number[]) => values.map((v) => Number(v.toFixed(2))).join(", ");
   return (
@@ -134,8 +136,8 @@ function SceneSummary({ title, scene, labels }: {
       <strong>{title}</strong>
       <span>{labels.objects}: {scene.objects.length} · {labels.tracks}: {scene.motion?.tracks.length ?? 0}</span>
       {scene.objects.map((o) => o.kind === "actor" && !o.hidden &&
-        <span key={o.id}>{o.asset?.name ?? o.name ?? o.id} · ({coordinates(o.position)})</span>)}
-      <span>{labels.camera}: {camera.name ?? camera.id} · ({coordinates(camera.position)}) · {Number(camera.vertical_fov.toFixed(1))}°</span>
+        <span key={o.id}>{o.asset?.name ?? o.name ?? proxyLabel(t, o.proxy)} · ({coordinates(o.position)})</span>)}
+      <span>{labels.camera}: {cameraLabel(t, camera)} · ({coordinates(camera.position)}) · {Number(camera.vertical_fov.toFixed(1))}°</span>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { errMsg } from "@/utils/async";
 import { refreshAfterWrite } from "../shared/refreshAfterWrite";
 import type { DirectorScene } from "@/types/director";
+import { cameraLabel } from "./display-labels";
 
 interface CardProps {
   shot: DirectorShot;
@@ -82,7 +83,7 @@ export function CompositionCard({
       {image && <img className="h-20 w-28 rounded-md bg-muted object-contain" src={image} alt={t("director_applied")} />}
       <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
         <h3 className="font-medium">{t("director_applied")}</h3>
-        <p>{camera?.name ?? applied.camera_id} · {applied.aspect_ratio}</p>
+        <p>{cameraLabel(t, camera ?? { id: applied.camera_id })} · {applied.aspect_ratio}</p>
         {changed && <p className="text-warn">{t("director_changed")}</p>}
         <div className="flex flex-wrap gap-1">
           {snapshot && onRestore &&

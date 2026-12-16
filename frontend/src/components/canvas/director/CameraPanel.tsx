@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import type { DirectorCamera, DirectorScene } from "@/types/director";
 import { downloadBlob } from "@/utils/download";
 import { activeCamera, targetPoint } from "./camera-model";
+import { cameraLabel } from "./display-labels";
 import type { ViewControls } from "./DirectorViewport";
 import { NumericField, VectorField } from "./Inspector";
 
@@ -40,7 +41,7 @@ export function CameraPanel({ scene, edit, controls, ready }: {
       <h3 className="text-sm font-medium">{t("director_camera")} · {scene.aspect_ratio}</h3>
       <select aria-label={t("director_camera")} className="h-8 min-w-0 rounded-md border bg-background px-2"
         value={camera.id} onChange={(event) => edit({ ...scene, active_camera_id: event.target.value })}>
-        {scene.cameras.map((item) => <option value={item.id} key={item.id}>{item.name ?? item.id}</option>)}
+        {scene.cameras.map((item) => <option value={item.id} key={item.id}>{cameraLabel(t, item)}</option>)}
       </select>
       <div className="flex flex-wrap gap-1">
         <Button size="xs" variant="outline" disabled={full || !ready} onClick={() => {
@@ -54,7 +55,7 @@ export function CameraPanel({ scene, edit, controls, ready }: {
           edit({ ...scene, cameras, active_camera_id: cameras[0].id });
         }}>{t("common:delete")}</Button>
       </div>
-      <Input aria-label={t("director_camera_name")} value={camera.name ?? ""} placeholder={camera.id}
+      <Input aria-label={t("director_camera_name")} value={camera.name ?? ""} placeholder={cameraLabel(t, camera)}
         maxLength={128} onChange={(event) => update({ name: event.target.value || null })} />
       <VectorField label={t("director_camera_position")} value={camera.position} onChange={(position) => update({ position })} />
       <div className="flex items-center justify-between gap-2">

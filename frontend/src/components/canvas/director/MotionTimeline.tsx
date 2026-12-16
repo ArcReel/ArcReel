@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { DirectorScene } from "@/types/director";
+import { cameraLabel } from "./display-labels";
 import { NumericField } from "./Inspector";
 import { crossesWall } from "./motion/evaluate";
 import { FollowEditor } from "./motion/FollowEditor";
@@ -135,7 +136,7 @@ export function MotionTimeline({ scene, edit, timeMs, seek, shotDurationMs }: Pr
           {targets.map((item, index) => (
             <option value={item.id} key={item.id}>
               {"kind" in item ? `${index + 1} · ${item.name ?? item.asset?.name ?? t(`director_${item.kind}`)}`
-                : `${t("director_camera")} · ${item.name ?? item.id}`}
+                : `${t("director_camera")} · ${cameraLabel(t, item)}`}
             </option>
           ))}
         </select>
