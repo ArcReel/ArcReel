@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
+import { cn } from "cn";
 import { API } from "@/api";
 import { enqueueGeneration } from "@/actions/generation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -43,10 +44,10 @@ import {
 import { ShotGridSplit } from "./ShotGridSplit";
 import { ShotStaleNotice } from "./ShotStaleNotice";
 
-function useCurrentShot() {
+function useCurrentShot(inlineId?: string) {
   const { location } = useStudio();
   const read = useShotRead();
-  const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const id = inlineId ?? (location.selection?.kind === "shot" ? location.selection.shot_id : null);
   const shot = id ? (read.shots.find((item) => item.id === id) ?? null) : null;
   return { read, id, shot };
 }
@@ -113,10 +114,10 @@ function modelFullLabel(fullValue: string, options: SystemConfigOptions): string
   return `${options.provider_names?.[provider] || provider} · ${options.model_names?.[fullValue] || fullValue.slice(idx + 1)}`;
 }
 
-export function ShotInspector() {
+export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const { read, id, shot } = useCurrentShot();
+  const { read, id, shot } = useCurrentShot(inlineId);
   const project = useStudioProject();
   const [view, updateView] = useShotsView();
   const target: ShotTarget | null =
@@ -158,7 +159,7 @@ export function ShotInspector() {
   if (!shot) return <p role="status" className="p-3 text-sm text-muted-foreground">{t("shots_missing", { id })}</p>;
 
   const visible = read.shots.filter((item) => matchesShot(item, view));
-  const outside = isFiltered(view) && !matchesShot(shot, view);
+  const outside = !inlineId && isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
   const pending = isShotDraftPending(draft);
   const unresolved = noVideoModel || caps.videoModelUnresolved;
@@ -168,6 +169,22 @@ export function ShotInspector() {
     if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
   };
   const fields = { kind: read.kind, value, patch, caps };
+  const needsBoard = !reference && !shot.video && (!shot.image || shot.status?.storyboard_status === "stale");
+  const prompt = needsBoard ? "image_prompt" : "video_prompt";
+  const referenceEditor = (
+    <ShotReferencePromptEditor
+      key={shotDraftKey(target)}
+      unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
+      projectName={target.project}
+      episode={target.episode}
+      value={value.text ?? ""}
+      onChange={(text) => patch({ text })}
+      label={t("reference_editor_view_script")}
+      dirty={dirty}
+      saving={pending}
+      beforePreview={() => saveShotDraft(target)}
+    />
+  );
   const modelMeta: ModelProps = {
     options,
     settings,
@@ -197,7 +214,7 @@ export function ShotInspector() {
             </div>
           </div>
         )}
-        {!reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
+        {!inlineId && !reference && project?.content_mode !== "ad" && <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending} />}
         {draft?.notice && (
           <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
@@ -219,29 +236,34 @@ export function ShotInspector() {
             )}
           </div>
         )}
-        {view.selecting && (
+        {!inlineId && view.selecting && (
           <p className="mb-3 w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {t("shots_only_this")}
           </p>
         )}
-        {reference ? (
+        {inlineId ? (
+          <div className="space-y-3 px-2 py-1">
+            <fieldset disabled={readOnly || pending} className="min-w-0">
+              {reference ? (
+                referenceEditor
+              ) : (
+                <label className="grid gap-2 text-sm font-medium">
+                  {t(needsBoard ? "script_image_prompt" : "script_video_prompt")}
+                  <Textarea className="min-h-36 leading-relaxed" value={value[prompt] ?? ""}
+                    onChange={(event) => patch({ [prompt]: event.target.value || null })} />
+                </label>
+              )}
+            </fieldset>
+            <GenerateButton resource={needsBoard ? "storyboard" : reference ? "reference_video" : "video"}
+              shot={shot} dirty={dirty} disabled={readOnly || pending} noImageModel={needsBoard && noImageModel} />
+          </div>
+        ) : reference ? (
           <section className={cardClass} aria-label={t("shots_preview_video")}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <Film aria-hidden className="size-4" />{t("shots_preview_video")}
             </h3>
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
-              <ShotReferencePromptEditor
-                key={shotDraftKey(target)}
-                unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
-                projectName={target.project}
-                episode={target.episode}
-                value={value.text ?? ""}
-                onChange={(text) => patch({ text })}
-                label={t("reference_editor_view_script")}
-                dirty={dirty}
-                saving={pending}
-                beforePreview={() => saveShotDraft(target)}
-              />
+              {referenceEditor}
             </fieldset>
             <fieldset disabled={readOnly || pending} className="min-w-0">
               <Duration {...fields} />
@@ -622,7 +644,8 @@ function MediaActionDock({
   );
 }
 
-export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel }: {
+export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer }: {
+  footer?: boolean;
   noImageModel?: boolean;
   secondary?: boolean;
   retry?: boolean;
@@ -636,10 +659,12 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   const existing = action === "storyboard" ? !!shot.image : !!shot.video;
   const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
+  const stale = shot.status?.storyboard_status === "stale";
+  const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
-    () => (episode === null || disabled || dirty ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
-    [action, disabled, dirty, episode, existing, shot.id],
+    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
+    [action, disabled, dirty, episode, existing, needsFreshImage, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
   const estimate = state?.status === "ready" ? state.estimate : null;
@@ -648,7 +673,6 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
     action === "video"
       ? !!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)
       : skipped?.reason === "image_default_model_not_set";
-  const stale = shot.status?.storyboard_status === "stale";
   const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
 
   if (needsModel || (noImageModel && skipped && !running)) {
@@ -675,13 +699,23 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
       setBusy(false);
     }
   };
-  const blocked = disabled || dirty || running || busy || !estimate?.targets.length;
+  const blocked = needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
+  const hints = <>
+    {needsFreshImage && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
+    {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
+    {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
+    {skipped && !running && !skipped.request_duration_seconds ? (
+      <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
+    ) : null}
+  </>;
   return (
-    <div className="min-w-28 flex-1 space-y-1">
+    <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
+      {footer && hints}
       <Button
         variant={secondary ? "outline" : "default"}
-        className="h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal"
+        className={cn("h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
         disabled={blocked}
+        title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
         onClick={() => void submit()}
       >
         <span>{running ? t("shots_generating") : label}</span>
@@ -689,11 +723,7 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
           <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
         )}
       </Button>
-      {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
-      {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
-      {skipped && !running && !skipped.request_duration_seconds ? (
-        <p className="text-xs text-muted-foreground wrap-anywhere">{shotSkipReasonText(skipped.reason, action)}</p>
-      ) : null}
+      {!footer && hints}
     </div>
   );
 }

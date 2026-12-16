@@ -10,6 +10,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { StudioFailureCanvas } from "../StudioPendingItems";
+import { ShotsStageSkeleton } from "../shared/StudioSkeleton";
 import { ScriptStatus } from "../StageHeader";
 import { matchesShot, shotPreviewMode, useShotRead, videoResource, useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import { discardShotDraft, isDirty, isShotDraftPending, saveShotDraft, settleWrittenDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
@@ -27,6 +28,7 @@ function typing(target: EventTarget | null) {
 
 export function ShotsStage() {
   const read = useShotRead();
+  const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const [view, updateView] = useShotsView();
   useShotDraftGuard(read);
   const { location, go, appLinkId } = useStudio();
@@ -107,13 +109,14 @@ export function ShotsStage() {
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
+  if (read.status === "loading") return <ShotsStageSkeleton portrait={portrait} />;
   if (!ready || !read.shots.length) return <>
     <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
-    {read.status !== "loading" && <StudioFailureCanvas scriptOnly />}
+    <StudioFailureCanvas scriptOnly />
   </>;
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
-      <ShotPreview read={read} videoRef={videoRef} />
+      <ShotPreview read={read} videoRef={videoRef} portrait={portrait} />
       <ShotFilmstripDock read={read} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
@@ -126,9 +129,9 @@ export function ShotsStage() {
 }
 
 /** 未保存的单镜草稿：换镜、切阶段或离开前统一询问保存或放弃；只改会话的地址变化不拦。 */
-function useShotDraftGuard(read: EpisodeScriptRead) {
+export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
   const { location } = useStudio();
-  const id = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const id = inlineId ?? (location.selection?.kind === "shot" ? location.selection.shot_id : null);
   const { file, kind } = read;
   const episode = location.episode;
   const project = location.project;
@@ -146,12 +149,13 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
       const here = new URL(buildStudioPath(location), window.location.origin);
       const next = new URL(to, here);
       if (next.origin !== here.origin || next.pathname !== here.pathname) return false;
+      if (inlineId) return next.searchParams.get("tl") === here.searchParams.get("tl") && next.searchParams.get("clip") === here.searchParams.get("clip");
       return next.searchParams.get("shot") === here.searchParams.get("shot");
     },
-    [location],
+    [location, inlineId],
   );
   // 回执只确认写入。刷新失败时保留挂起的导航，手动重读或后台读到新修订后再检查有无后续输入。
-  useLeaveGuard({ dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
+  useLeaveGuard({ scope: inlineId ? "edit-prompt" : undefined, dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
   // 写入后刷新失败的草稿：别处刷新读到写入后的修订时撤掉。
   const revision = read.revision;
   useEffect(() => {
@@ -159,7 +163,7 @@ function useShotDraftGuard(read: EpisodeScriptRead) {
   }, [target, revision, draft?.written]);
 }
 
-function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
+function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const [view, updateView, selectPreview] = useShotsView();
@@ -177,7 +181,6 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const resource = video ? videoResource(read.kind) : "storyboards";
   const history = useVersions(location.project, resource, shot?.id ?? null);
   const unselected = video && !shot?.video ? history.list?.[0] : undefined;
-  const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const draft = useShotDrafts((s) => id && location.episode ? s.drafts[shotDraftKey({ project: location.project, episode: location.episode, id })] : undefined);
   const disabled = !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
   const openImage = () => updateView({ viewing: true, viewerMode: "image" });

@@ -35,7 +35,7 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
 
   await stream;
   const hold = page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" });
-  const clip = page.getByTestId("edit-tracks").getByRole("button", { name: "c1" });
+  const clip = page.getByTestId("edit-tracks").getByRole("button", { name: /^片段 E1S01 · 0:00/ });
   await hold.fill("0.5");
   await post(request, `${timeline}/edit`, {
     base_revision: created.revision, summary: "外部修改定格与音量",
@@ -68,7 +68,7 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
   expect(latest.clips[0]).toMatchObject({ id: "c1", hold: 0.5, source_volume: 0.5 });
 });
 
-test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问并保留输入，保存只改这一句", async ({ page, request }) => {
+test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问并保留输入，保存只改这一句且末尾空格不影响撤销", async ({ page, request }) => {
   const name = "live-edit-subtitle";
   const { created, timeline } = await seed(request, name);
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
@@ -79,7 +79,7 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
   const text = page.getByTestId("studio-inspector").getByRole("textbox", { name: "显示文字" });
   await text.fill("雨终于停了。");
   await expect(exportButton).toBeDisabled();
-  await page.getByTestId("edit-tracks").getByRole("button", { name: "c1" }).click();
+  await page.getByTestId("edit-tracks").getByRole("button", { name: /^片段 E1S01 · 0:00/ }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("字幕改字尚未保存");
   await dialog.getByRole("button", { name: "继续编辑" }).click();
@@ -88,13 +88,19 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
   await expect(page).toHaveURL(/session=new/);
   await expect(text).toHaveValue("雨终于停了。");
 
-  await page.getByTestId("studio-inspector").getByRole("button", { name: "保存" }).click();
+  const save = page.getByTestId("studio-inspector").getByRole("button", { name: "保存" });
+  await save.click();
+  await expect(exportButton).toBeEnabled();
+  await text.fill("雨终于停了。 ");
+  await save.click();
   await expect(exportButton).toBeEnabled();
   const latest = await (await request.get(timeline)).json() as { revision: number; subtitle_overrides: unknown[] };
   expect(latest.revision).toBe(created.revision + 1);
   expect(latest.subtitle_overrides).toEqual([
     expect.objectContaining({ clip: "c1", index: 0, source: "雨停了。", text: "雨终于停了。", active: true }),
   ]);
+  await page.getByTestId("studio-stage").getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(text).toHaveValue("雨停了。");
 });
 
 test("外部删除正在改字幕的剪法后仍拦截离开，放弃输入后才切换并允许导出", async ({ page, request }) => {
@@ -129,9 +135,14 @@ test("剪辑舞台：系统组合键和 Tab 移焦不误删，激活片段后可
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
   const tracks = page.getByTestId("edit-tracks");
-  const first = tracks.getByRole("button", { name: /^片段 c1/ });
-  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  const first = tracks.getByRole("button", { name: /^片段 E1S01 · 0:00/ });
+  const second = tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ });
   await expect(second).toBeVisible();
+  const box = (await second.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(page.getByTestId("edit-playback-clock")).toHaveText("00:01.0");
+  await page.mouse.up();
   await first.click();
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Meta+Backspace");
@@ -147,16 +158,41 @@ test("剪辑舞台：系统组合键和 Tab 移焦不误删，激活片段后可
   expect(latest.clips).toEqual([expect.objectContaining({ id: "c1" })]);
 });
 
+test("切点按钮不遮挡两侧裁剪手柄，点击只修改前一段的转场", async ({ page, request }) => {
+  const name = "live-edit-transition";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
+  await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
+  const tracks = page.getByTestId("edit-tracks");
+  const cut = tracks.getByRole("button", { name: "转场 · 硬切" });
+  await expect(cut).toBeEnabled();
+  const box = (await cut.boundingBox())!;
+  for (const [id, edge] of [["c1", "out"], ["c2", "in"]]) {
+    const handle = tracks.locator(`[data-clip-id="${id}"] [data-handle="${edge}"]`);
+    await expect(handle).toBeVisible();
+    expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+  }
+  await cut.click();
+  await page.getByRole("button", { name: "叠化", exact: true }).click();
+  await expect(tracks.getByRole("button", { name: "转场 · 叠化" })).toBeVisible();
+  const latest = await (await request.get(timeline)).json() as {
+    revision: number; clips: { id: string; transition_to_next: { type: string } | null }[];
+  };
+  expect(latest.revision).toBe(created.revision + 2);
+  expect(latest.clips).toMatchObject([{ id: "c1", transition_to_next: { type: "dissolve" } }, { id: "c2" }]);
+});
+
 test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", async ({ page, request }) => {
   const name = "live-edit-bin";
   const { created } = await seed(request, name);
-  await page.setViewportSize({ width: 1180, height: 720 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&session=new`);
-  // 1180px 时检查器让入抽屉，回收余量后素材库恢复全宽。1280px 时检查器占列，素材库才收窄。
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
+  await bin.getByRole("button", { name: "音频", exact: true }).click();
   await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await expect(page.getByTestId("studio-inspector")).toBeVisible();
   await expect(bin).toHaveAttribute("data-state", "narrow");
   const music = bin.getByRole("button", { name: "音乐" });
   await expect(music).toBeVisible();
@@ -172,19 +208,70 @@ test("字幕选择随导出缺口定位到另一个片段而失效", async ({ pa
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
   const tracks = page.getByTestId("edit-tracks");
-  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  const second = tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ });
   await expect(second).toBeVisible();
   await tracks.getByRole("button", { name: "雨停了。" }).first().click();
   const inspector = page.getByTestId("studio-inspector");
   await expect(inspector.getByRole("textbox", { name: "显示文字" })).toBeVisible();
   await page.locator('[data-studio-mount="export"] button').click();
-  await page.getByRole("dialog").getByRole("button", { name: /^c2 ·/ }).click();
+  const delivery = page.getByRole("dialog");
+  await expect(delivery.getByRole("button", { name: "去补分镜图" })).toBeEnabled();
+  await expect(delivery.getByRole("button", { name: "生成视频" })).toHaveCount(0);
+  await delivery.getByRole("button", { name: /定位片段 · E1S01 · 0:01/ }).click();
   await expect(page).toHaveURL(/clip=c2/);
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await expect(inspector.getByRole("heading", { name: /E1S01 0:01 ·/ })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/clip=c1/);
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c1");
+  await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+  await expect(inspector.getByRole("heading", { name: /E1S01 0:00 ·/ })).toBeVisible();
+  await page.getByRole("button", { name: "缺 2 段视频" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /E1S01 · 0:01/ }).click();
+  await expect(page.getByTestId("edit-playback-clock")).toHaveText("00:01.0");
+  const inline = inspector.getByRole("textbox", { name: "显示文字 · 0:01" });
+  await inline.fill("路面还湿着。");
+  await inspector.getByRole("button", { name: "保存" }).click();
+  await expect(tracks.getByRole("button", { name: "路面还湿着。" })).toBeVisible();
+});
+
+test("换片时补片提示跟随选中项，收起期间保留内容但不能再操作", async ({ page, request }) => {
+  const name = "live-edit-generation";
+  const { created, timeline } = await seed(request, name);
+  await post(request, `${timeline}/edit`, {
+    base_revision: created.revision, summary: "复用第一镜",
+    operations: [{ op: "insert", unit_id: "E1S01", after: "c1" }, { op: "insert", unit_id: "E1S01", after: "c2" }],
+  });
+  // 用两种缺口区分复用同一镜头的片段，第三段可播放。
+  await page.route(`**${timeline}`, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json() as { clips: { status: string }[] };
+    json.clips[1].status = "video_unreadable";
+    json.clips[2].status = "ready";
+    await route.fulfill({ response, json });
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  const tracks = page.getByTestId("edit-tracks");
+  const footer = page.getByTestId("studio-inspector").locator("footer");
+  await expect(footer).toContainText("当前片段缺分镜图");
+  await tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ }).click();
+  await expect(footer).toContainText("视频无法读取");
+  const ready = tracks.getByRole("button", { name: /^片段 E1S01 · 0:02/ });
+  // 在选中变化的同一帧检查，避免依赖机器速度或动画时长。
+  const switchToReady = () => ready.evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    const panel = document.querySelector('[data-testid="studio-inspector"] footer');
+    return { text: panel?.textContent, inert: !!panel?.closest("[inert]") };
+  });
+  const exiting = await switchToReady();
+  expect(exiting.text).toContain("视频无法读取");
+  expect(exiting.inert).toBe(true);
+  await expect(footer).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tracks.getByRole("button", { name: /^片段 E1S01 · 0:00/ }).click();
+  await expect(footer).toBeVisible();
+  expect((await switchToReady()).text).toBeUndefined();
 });
 
 test("预览安排重试成功后才允许导出，并恢复旧审片链接的片段位置", async ({ page, request }) => {
@@ -206,7 +293,7 @@ test("预览安排重试成功后才允许导出，并恢复旧审片链接的�
   await retry.click();
   await expect(exportButton).toBeEnabled();
   const clock = page.getByTestId("edit-playback-clock");
-  await expect(page.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await expect(page.getByTestId("studio-inspector").getByRole("heading", { name: /E1S01 0:01 ·/ })).toBeVisible();
   await expect(clock).toHaveText("00:01.0");
   await page.goto(link + "&t=0");
   await expect(clock).toHaveText("00:01.0");
@@ -325,7 +412,7 @@ for (const kind of ["video", "bgm"] as const) {
       const { bgm } = await upload.json() as { bgm: { id: string } };
       await post(request, `${timeline}/edit`, {
         base_revision: created.revision, summary: "延长画面并插入音乐",
-        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0 }],
+        operations: [{ op: "set_hold", clip: "c1", hold: 3 }, { op: "insert_bgm", bgm_id: bgm.id, start: 0, fade_in: 0, fade_out: 2 }],
       });
     }
     await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
@@ -337,6 +424,13 @@ for (const kind of ["video", "bgm"] as const) {
     for (let i = 0; i < 4 && (await block.boundingBox())!.width > 46; i++) await zoomOut.click();
     const box = (await block.boundingBox())!;
     expect(box.width).toBe(46);
+    // 4 秒音乐的 2 秒淡出占一半，拖到只剩 1 秒时应铺满且不越界。
+    const waveform = block.locator("svg");
+    const fade = block.locator('[data-fade="out"]');
+    if (kind === "bgm") {
+      await expect(block.locator('[data-fade="in"]')).toHaveCount(0);
+      expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width / 2, 0);
+    }
     let writes = 0;
     page.on("request", (req) => {
       if (req.method() === "POST" && new URL(req.url()).pathname === `${timeline}/edit`) writes++;
@@ -346,6 +440,7 @@ for (const kind of ["video", "bgm"] as const) {
       await page.mouse.down();
       await page.mouse.move(box.x + 40, box.y - 8);
       await expect(block).toHaveCSS("width", "12px");
+      if (kind === "bgm") expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width, 0);
       await expect(ready).toBeDisabled();
       if (cancel) await page.keyboard.press("Escape");
       await page.mouse.up();
@@ -360,3 +455,22 @@ for (const kind of ["video", "bgm"] as const) {
     else expect(latest.bgm[0].source_in).toBe(3);
   });
 }
+
+test("原声音量在回车后保存，取消静音恢复之前的音量", async ({ page, request }) => {
+  const name = "live-edit-volume";
+  const { created, timeline } = await seed(request, name);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&clip=c1`);
+  const inspector = page.getByTestId("studio-inspector");
+  const volume = inspector.getByRole("slider", { name: "音量" });
+  await volume.press("End");
+  await volume.press("ArrowLeft");
+  await expect(volume).toHaveValue("99");
+  await volume.press("Enter");
+  await inspector.getByRole("button", { name: "静音", exact: true }).click();
+  await expect(volume).toHaveValue("0");
+  await inspector.getByRole("button", { name: "取消静音" }).click();
+  await expect(volume).toHaveValue("99");
+  const latest = await (await request.get(timeline)).json() as { revision: number; clips: { source_volume: number }[] };
+  expect(latest.revision).toBe(created.revision + 3);
+  expect(latest.clips[0].source_volume).toBe(0.99);
+});

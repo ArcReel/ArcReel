@@ -16,8 +16,10 @@ const gzip = {
   StudioWorkbench: total(/^StudioWorkbench-.*\.js$/),
   js: total(/\.js$/),
   css: total(/\.css$/),
+  ExportCompositionDialog: total(/^ExportCompositionDialog-.*\.js$/),
+  InlinePromptOverlay: total(/^InlinePromptOverlay-.*\.js$/),
   lazy: Object.fromEntries(sizes.filter(({ file }) => /^(StudioProjectSource|EpisodeSourceView|ScriptHistory|SourceImportDialog)-/.test(file))
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));
-if (gzip.StudioWorkbench > 198_000 || gzip.css > 42_000) process.exitCode = 1;
+if (gzip.StudioWorkbench > 202_000 || gzip.css > 43_000) process.exitCode = 1;

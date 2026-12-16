@@ -22,7 +22,7 @@ const WIDE_SHOTS = { wideStage: true } as const;
 
 describe("planStudioLayout", () => {
   it("各阶段有独立下限，脚本使用大纲宽度，偏好宽度按根字号缩放", () => {
-    for (const [stage, min] of Object.entries({ script: 440, assets: 420, shots: 400, edit: 400, settings: 660 })) {
+    for (const [stage, min] of Object.entries({ script: 440, assets: 420, shots: 400, edit: 352, settings: 660 })) {
       expect(plan(1440, { stage: stage as StudioLayoutInput["stage"] }).stageMin).toBe(min);
     }
     expect(plan(1440, { stage: "script", inspectorKind: "outline" }).inspectorPx).toBe(290);
@@ -99,10 +99,9 @@ describe("planStudioLayout", () => {
   });
 
   it("1280 断点：只有视口小于 1280 且舞台仍低于下限时，检查器才改为推开式抽屉", () => {
-    // 1200 剪辑：四步让位后舞台 372 仍低于下限 → 检查器收成抽屉，回收后舞台 504
-    const at1200 = plan(1200, EDIT);
-    expect(at1200.steps).toEqual(["side", "inspector-drawer"]);
-    expect(at1200).toMatchObject({ inspector: "drawer", inspectorPx: 0, mode: "columns", stagePx: 504 });
+    // 素材库收窄后可让舞台低于期望宽度，保留剪辑检查器。
+    expect(plan(1180, EDIT)).toMatchObject({ inspector: "min", bin: "narrow", stagePx: 352 });
+    expect(plan(1200, EDIT)).toMatchObject({ inspector: "min", bin: "narrow", stagePx: 372 });
     // 1279 剪辑：回收后舞台 411 已够，检查器保持占列
     expect(plan(1279, EDIT)).toMatchObject({ inspector: "min", stagePx: 411 });
     // 同样不足的布局（放大根字号），1279 收抽屉，1280 起不再收抽屉
@@ -111,11 +110,11 @@ describe("planStudioLayout", () => {
   });
 
   it("推开式抽屉打开后按收窄宽度占列，侧栏、Agent、素材库同时让位，舞台不低于下限", () => {
-    const opened = plan(1180, { ...EDIT, inspectorDrawerOpen: true });
+    const opened = plan(1279, { ...EDIT, rootFontSize: 16, inspectorDrawerOpen: true });
     expect(opened).toMatchObject({
       inspector: "drawer",
       inspectorDocked: true,
-      inspectorPx: 320,
+      inspectorPx: 366,
       sidebar: "rail",
       agent: "min",
       bin: "hidden",

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Clapperboard, Download, Film, Images, FileText, GalleryHorizontalEnd, Loader2, RotateCw } from "lucide-react";
@@ -21,8 +21,15 @@ import type {
   TaskItem,
 } from "@/types";
 import type { TimelineNarration } from "@/types/edit-timeline";
-import { useBlockedReason } from "./useBlockedReason";
-import { useRenderArtifact, type RenderArtifactView } from "./useRenderArtifact";
+import { useBlockedReason } from "./render/useBlockedReason";
+import { useRenderArtifact, type RenderArtifactView } from "./render/useRenderArtifact";
+
+import { useProjectsStore } from "@/stores/projects-store";
+import type { EditTimelineReadout } from "@/types/edit-timeline";
+import { useEditSession } from "./edit-session";
+import { useStudioProject } from "../studio-context";
+import { composition } from "./render/edit-render-model";
+import { ExportGaps } from "./render/ExportGaps";
 
 const DRAFT_PATH_STORAGE_KEY = "arcreel_jianying_draft_path";
 const JIANYING_VERSION_STORAGE_KEY = "arcreel_jianying_version";
@@ -37,24 +44,27 @@ const STATUS_DOT: Record<RenderArtifactStatus, string> = {
 const formats = {
   final_cut: Film,
   jianying_draft: Clapperboard,
+  animatic: GalleryHorizontalEnd,
   images: Images,
   pdf: FileText,
-  animatic: GalleryHorizontalEnd,
 } as const;
 
 interface ExportOptions {
-  revision?: number;
+  revision: number;
+  counts: ReturnType<typeof composition>;
   refresh?: number;
   verificationError?: string | null;
+  verificationPending?: boolean;
   checkSelection?: () => Promise<boolean>;
   gaps?: ReactNode;
   onlyGaps?: boolean;
   reference?: boolean;
 }
 
-interface RenderDialogProps extends ExportOptions {
+interface ExportCompositionDialogProps extends ExportOptions {
   open: boolean;
   onClose: () => void;
+  onClosed?: () => void;
   projectName: string;
   timelineId: string;
   timelineName: string;
@@ -62,16 +72,17 @@ interface RenderDialogProps extends ExportOptions {
   narrationAvailable: boolean;
 }
 
-export function RenderDialog({
+export function ExportCompositionDialog({
   open,
   onClose,
+  onClosed,
   projectName,
   timelineId,
   timelineName,
   issues,
   narrationAvailable,
   ...options
-}: RenderDialogProps) {
+}: ExportCompositionDialogProps) {
   const { t } = useTranslation("dashboard");
   const [kind, setKind] = useState<RenderKind>("final_cut");
   const [draftPath, setDraftPath] = useState(() => localStorage.getItem(DRAFT_PATH_STORAGE_KEY) ?? "");
@@ -91,35 +102,34 @@ export function RenderDialog({
       onOpenChange={(next) => {
         if (!next && !busy) onClose();
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
     >
-      <DialogContent size={options.revision ? "lg" : "default"}>
+      <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
         <DialogHeader>
           <DialogTitle>
-            <span className="block truncate">{options.revision
-              ? `${t("common:export")} · ${timelineName} · v${options.revision}`
-              : t("edit_render_dialog_title", { name: timelineName })}</span>
+            <span className="block truncate">{`${t("common:export")} · ${timelineName} · v${options.revision}`}</span>
           </DialogTitle>
         </DialogHeader>
-        {open && (
-          <RenderPanel
-            key={JSON.stringify([projectName, timelineId, options.revision, kind, narration, subtitles])}
-            {...options}
-            projectName={projectName}
-            timelineId={timelineId}
-            kind={kind}
-            onKindChange={setKind}
-            narration={narrationAvailable ? narration : null}
-            onNarrationChange={setNarration}
-            burnSubtitles={burnSubtitles}
-            onBurnSubtitlesChange={setBurnSubtitles}
-            draftPath={draftPath}
-            onDraftPathChange={setDraftPath}
-            jianyingVersion={jianyingVersion}
-            onJianyingVersionChange={setJianyingVersion}
-            blockedReason={blockedReason}
-            onBusyChange={setBusy}
-          />
-        )}
+        <RenderPanel
+          key={JSON.stringify([projectName, timelineId, options.revision, kind, narration, subtitles])}
+          {...options}
+          projectName={projectName}
+          timelineId={timelineId}
+          kind={kind}
+          onKindChange={setKind}
+          narration={narrationAvailable ? narration : null}
+          onNarrationChange={setNarration}
+          burnSubtitles={burnSubtitles}
+          onBurnSubtitlesChange={setBurnSubtitles}
+          draftPath={draftPath}
+          onDraftPathChange={setDraftPath}
+          jianyingVersion={jianyingVersion}
+          onJianyingVersionChange={setJianyingVersion}
+          blockedReason={blockedReason}
+          onBusyChange={setBusy}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -160,7 +170,7 @@ function RenderPanel({
   onJianyingVersionChange,
   blockedReason: videoBlock,
   onBusyChange,
-  gaps, revision, reference, onlyGaps, verificationError, checkSelection, refresh,
+  gaps, counts, revision, reference, onlyGaps, verificationError, verificationPending, checkSelection, refresh,
 }: ExportOptions & {
   projectName: string;
   timelineId: string;
@@ -207,7 +217,7 @@ function RenderPanel({
     : missing.length ? t("export_missing_images", { units: missing.join(", ") }) : null;
   const hasFile = artifact !== null && artifact.version !== null;
   const draftReady = draftPath.trim().length > 0;
-  const available = !verificationError && !submitting && !state.loading && !state.loadError;
+  const available = !verificationError && !verificationPending && !submitting && !state.loading && !state.loadError;
   const disabled = !available || busy;
   const canDownload = hasFile && !disabled && (!isDraft || draftReady);
 
@@ -257,7 +267,7 @@ function RenderPanel({
     ? t(isDraft ? "edit_render_reexport_draft" : "edit_render_rerender_final_cut")
     : t(isDraft ? "edit_render_export_draft" : "edit_render_render_final_cut");
   const downloadIsPrimary = !verificationError && artifact?.status === "current";
-  const otherTask = submitting && revision && state.task && state.task.payload.revision !== revision;
+  const otherTask = submitting && revision && state.task && state.task.payload?.revision !== revision;
 
   const downloadButton = (
     <Button
@@ -294,16 +304,30 @@ function RenderPanel({
     <>
       <DialogBody>
         <div className="@container flex flex-col gap-4">
-          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="grid grid-cols-6 gap-2">
-            {(Object.keys(formats) as RenderKind[]).map((value) => {
-              if (!revision && value !== "final_cut" && value !== "jianying_draft") return null;
-              const Icon = formats[value];
-              return (
-                <KindOption key={value} name={kindGroupName} value={value} selected={kind === value}
-                  disabled={busy} onSelect={onKindChange} icon={<Icon aria-hidden className="size-4" />}
-                  title={t(`edit_render_kind_${value}`)} hint={t(`edit_render_kind_${value}_hint`)} />
-              );
-            })}
+          <section data-testid="edit-composition" className="space-y-2 rounded-xl border bg-card p-3">
+            <div className="flex h-2 overflow-hidden rounded-full bg-muted">
+              {(["video", "image", "placeholder"] as const).map((key) =>
+                <span key={key} data-edit-kind={key} style={{ flex: counts[key] }} />)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              {(["video", "image", "placeholder"] as const).map((key) => <span key={key} className="flex items-center gap-1.5">
+                <i className="size-2 rounded-xs" data-edit-kind={key} />{t(`edit_kind_${key}`)} <b>{counts[key]}</b>
+              </span>)}
+            </div>
+          </section>
+          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="space-y-2">
+            {([["final_cut", "jianying_draft"], ["animatic", "images", "pdf"]] as const).map((row) => (
+              <div key={row[0]} className={cn("grid gap-2", row.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
+                {row.map((value) => {
+                  const Icon = formats[value];
+                  return (
+                    <KindOption key={value} name={kindGroupName} value={value} selected={kind === value}
+                      disabled={busy} onSelect={onKindChange} icon={<Icon aria-hidden className="size-4" />}
+                      title={t(`edit_render_kind_${value}`)} hint={t(`edit_render_kind_${value}_hint`)} />
+                  );
+                })}
+              </div>
+            ))}
           </div>
 
           {!boards && narration !== null && (
@@ -373,8 +397,8 @@ function RenderPanel({
             </>
           )}
 
-          {blockedReason !== null && !(kind === "final_cut" && gaps && onlyGaps) && <ErrorLine text={blockedReason} />}
-          {kind === "final_cut" && gaps}
+          {blockedReason !== null && (boards || !gaps || !onlyGaps) && <ErrorLine text={blockedReason} />}
+          {!boards && gaps}
           {otherTask ? (
             <p role="status" className="text-sm text-warn">{t("export_other_revision_running")}</p>
           ) : !requesting && !state.submitError && (
@@ -415,8 +439,7 @@ function KindOption({
   return (
     <label
       className={cn(
-        value === "final_cut" || value === "jianying_draft" ? "col-span-3" : "col-span-3 @md:col-span-2",
-        "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+        "flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
         selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
       )}
     >
@@ -493,6 +516,7 @@ function ArtifactStatusRow({
   if (artifact === null) {
     return loading ? <p className="text-xs text-muted-foreground">{t("edit_render_status_loading")}</p> : null;
   }
+  if (artifact.version === null && artifact.status === "missing") return null;
   const status = artifact.status;
   const otherFile = "revision" in artifact && artifact.version !== null && artifact.revision !== revision;
   const when = formatRelativeTime(artifact.rendered_at, language);
@@ -557,4 +581,71 @@ function ErrorLine({ text }: { text: string }) {
       {text}
     </p>
   );
+}
+
+export default function ExportSelection({ open = true, project, episode, id, revision, close, onClosed }: {
+  open?: boolean; project: string; episode: number; id: string; revision: number; close: () => void; onClosed?: () => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  const settings = useStudioProject();
+  const { exportRevision, timeline, view, error: sessionError } = useEditSession();
+  const snapshot = useProjectsStore((s) => s.projectSnapshotRevisions[project] ?? 0);
+  const [verified, setVerified] = useState<{ read: EditTimelineReadout; snapshot: number }>();
+  const [error, setError] = useState<string>();
+  const read = verified?.read ?? (view?.readout.timeline.id === id ? view.readout : undefined);
+  const changed = timeline && (timeline.id !== id || timeline.revision !== revision);
+  const problem = changed ? t("export_changed") : error ?? sessionError;
+  const ready = open && !problem && verified?.snapshot === snapshot && exportRevision === revision && timeline?.id === id;
+  const guard = useRef<AbortController | null>(null);
+  // 只作废尚在复核的操作。已发出的写请求由各自的回执流程接管。
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    guard.current = controller;
+    return () => controller.abort();
+  }, [ready, snapshot]);
+  const validate = useCallback(async (signal: AbortSignal) => {
+    const view = await API.getEditTimeline(project, id, { signal });
+    if (view.timeline.episode !== episode || view.timeline.id !== id ||
+        view.revision !== revision || view.latest_revision !== revision) {
+      throw new Error(t("export_changed"));
+    }
+    return view;
+  }, [project, episode, id, revision, t]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void validate(controller.signal).then((view) => {
+      if (controller.signal.aborted) return;
+      setVerified({ read: view, snapshot });
+      setError(undefined);
+    }).catch((err: unknown) => { if (!controller.signal.aborted) setError(errMsg(err)); });
+    return () => controller.abort();
+  }, [validate, snapshot]);
+  const checkSelection = async () => {
+    const signal = guard.current?.signal;
+    if (!ready || !signal || signal.aborted) return false;
+    try {
+      await validate(signal);
+      return !signal.aborted && (useProjectsStore.getState().projectSnapshotRevisions[project] ?? 0) === snapshot;
+    } catch (err) {
+      if (!signal.aborted) setError(errMsg(err));
+      return false;
+    }
+  };
+  if (!read || !settings) return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }} onOpenChangeComplete={(next) => { if (!next) onClosed?.(); }}>
+      <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
+        <DialogHeader><DialogTitle>{t("common:export")}</DialogTitle></DialogHeader>
+        <DialogBody><p role="status">{problem ?? t("edit_view_loading")}</p></DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
+  const onlyGaps = read.issues.every((issue) => issue.severity !== "blocking" ||
+    ["unit_deleted", "range_unknown", "video_missing", "video_short", "video_unreadable"].includes(issue.code));
+  return <ExportCompositionDialog open={open} onClose={close} onClosed={onClosed} projectName={project} timelineId={id} timelineName={read.timeline.name}
+    counts={composition(read.clips, view?.media.schedule?.clips ?? [])}
+    revision={read.revision} narrationAvailable={settings.narration_delivery === "use_tts"}
+    reference={settings.generation_mode === "reference_video"} issues={read.issues}
+    refresh={snapshot} verificationError={problem ?? null} verificationPending={!ready && !problem} checkSelection={checkSelection}
+    onlyGaps={onlyGaps} gaps={<ExportGaps view={read} close={close} disabled={!ready} checkSelection={checkSelection} />} />;
 }

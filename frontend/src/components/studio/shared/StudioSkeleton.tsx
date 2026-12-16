@@ -1,5 +1,8 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { PreviewCanvas } from "./PreviewCanvas";
+import { useStudioLayout } from "../layout/useStudioLayout";
+import type { StudioLocation, StudioStage } from "../studio-location";
 
 function Skeleton({ className, children }: { className: string; children: ReactNode }) {
   const { t, ready } = useTranslation("common");
@@ -69,26 +72,82 @@ function TopBar() {
   </div>;
 }
 
-export function StudioWorkbenchSkeleton() {
-  return <Skeleton className="surface-canvas flex h-dvh gap-[8px] overflow-hidden p-[8px]">
-    <div className="surface-island w-[220px] shrink-0 space-y-6 overflow-hidden p-3 max-md:w-14">
+export function EditStageSkeleton({ header, portrait = false }: { header?: ReactNode; portrait?: boolean }) {
+  return <Skeleton className="flex min-h-0 flex-1 flex-col gap-(--studio-gap)">
+    <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
+      {header ?? <Toolbar height="h-10" />}
+      <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/60 dark:bg-black/20">
+        <PreviewCanvas portrait={portrait} />
+      </div>
+      <div className="flex shrink-0 items-center gap-3 border-t px-2 py-1.5">
+        <Bar className="h-7 w-24" /><Bar className="h-3 w-32" />
+      </div>
+    </div>
+    <div className="surface-island min-h-0 overflow-hidden pb-1">
+      <div className="flex items-center justify-between border-b px-2 py-1.5">
+        <Bar className="h-7 w-36" /><Bar className="h-3 w-24" />
+      </div>
+      <div className="edit-ruler h-7 border-b" />
+      {["h-[76px]", "h-10", "h-9", "h-11"].map(height =>
+        <div key={height} className={`flex items-center gap-4 border-b px-2 py-1 ${height}`}>
+          <Bar className="h-3 w-20 shrink-0" /><Bar className="h-full w-2/5" /><Bar className="h-full w-1/3" />
+        </div>)}
+    </div>
+  </Skeleton>;
+}
+
+export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean }) {
+  const { t, ready } = useTranslation("dashboard");
+  return <Skeleton className="@container flex min-h-0 flex-1 flex-col">
+    {ready && <span className="sr-only">{t("studio_script_loading")}</span>}
+    <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/65 p-3 dark:bg-[#0D0F13]">
+      <PreviewCanvas portrait={portrait} />
+    </div>
+    <div className="flex shrink-0 items-center justify-between px-3 py-2">
+      <Bar className="h-4 w-1/3" /><Bar className="h-8 w-36" />
+    </div>
+    <div className="glass-surface mx-2.5 mb-2.5 flex shrink-0 gap-2 overflow-hidden rounded-2xl p-2">
+      {[1, 2, 3, 4, 5, 6, 7].map(i =>
+        <Bar key={i} className="aspect-video h-15 shrink-0 @min-[700px]:h-20 @min-[1100px]:h-28" />)}
+    </div>
+  </Skeleton>;
+}
+
+export function StageSkeleton({ stage }: { stage: StudioStage }) {
+  if (stage === "edit") return <EditStageSkeleton />;
+  if (stage === "shots") return <ShotsStageSkeleton />;
+  return <SourceDeskSkeleton />;
+}
+
+export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
+  const layout = useStudioLayout(location);
+  const stage = location.stage;
+  return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
+    style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
+    <div style={{ width: layout.sidebarPx }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
-          <Bar className="size-5 shrink-0" /><Bar className={`h-3 max-md:hidden ${width}`} />
+          <Bar className="size-5 shrink-0" />{layout.sidebar === "full" && <Bar className={`h-3 ${width}`} />}
         </div>)}
     </div>
-    <div className="flex min-w-0 flex-1 flex-col gap-[8px]">
+    {layout.agentPx > 0 && <div className="surface-island shrink-0" style={{ width: layout.agentPx }} />}
+    <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
-      <div className="flex min-h-0 flex-1 gap-[8px]">
-        <div className="surface-island flex min-w-0 flex-1 flex-col overflow-hidden"><Desk /></div>
-        <div className="surface-island w-[300px] shrink-0 overflow-hidden max-[1180px]:hidden">
+      <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
+        {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
+          {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
+        </div>}
+        <div className={stage === "edit" ? "flex min-w-0 flex-1 flex-col" : "surface-island flex min-w-0 flex-1 flex-col overflow-hidden"}>
+          <StageSkeleton stage={stage} />
+        </div>
+        {layout.inspectorPx > 0 && <div className="surface-island shrink-0 overflow-hidden" style={{ width: layout.inspectorPx }}>
           <div className="flex h-10 items-center border-b px-3"><Bar className="h-4 w-20" /></div>
           <div className="p-3"><InspectorSkeleton /></div>
-        </div>
+        </div>}
       </div>
     </div>
-  </Skeleton>;
+  </div>;
 }
 
 export function LobbyCardsSkeleton() {

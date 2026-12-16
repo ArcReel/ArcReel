@@ -23,13 +23,11 @@ export const ISSUE_LIST_HEADING_ID = "edit-view-issues-title";
 
 interface IssueListProps {
   issues: readonly EditTimelineIssue[];
-  clipIds: ReadonlySet<string>;
-  /** 问题文案里镜头的显示名；镜头已删除时返回 null。 */
-  unitLabel: (unitId: string) => string | number | null;
+  labels: ReadonlyMap<string, string>;
   onSelectClip: (clipId: string) => void;
 }
 
-export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueListProps) {
+export function IssueList({ issues, labels, onSelectClip }: IssueListProps) {
   const { t, i18n } = useTranslation("dashboard");
   return (
     <section aria-labelledby={ISSUE_LIST_HEADING_ID}>
@@ -43,14 +41,13 @@ export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueLis
       {issues.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("edit_view_issues_none")}</p>
       ) : (
-        <ul className="space-y-1">
+        <ul className="space-y-2">
           {issues.map((issue) => {
-            const clipId = issue.clip_ids.find((id) => clipIds.has(id));
+            const clipId = issue.clip_ids.find((id) => labels.has(id));
             const params = {
               ...issue.params,
-              clip: formatNameList(issue.clip_ids, i18n.language),
-              unit: issue.unit_id ? (unitLabel(issue.unit_id) ?? t("common:deleted")) : "",
-              code: issue.code,
+              clip: formatNameList(issue.clip_ids.map((id) => labels.get(id) ?? t("common:deleted")), i18n.language),
+              unit: issue.unit_id ?? "",
             };
             const cause = typeof issue.params.cause === "string" ? `_${issue.params.cause}` : "";
             const text = t(`edit_view_issue_${issue.code}${cause}`, {
@@ -64,7 +61,7 @@ export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueLis
                   <button
                     type="button"
                     onClick={() => onSelectClip(clipId)}
-                    className="focus-ring flex w-full items-start gap-2 rounded-sm px-1.5 py-1 text-left text-xs text-subtle-foreground hover:bg-muted"
+                    className="focus-ring flex w-full items-start gap-2 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-left text-xs leading-relaxed text-subtle-foreground hover:bg-muted"
                   >
                     {dot}
                     {text}

@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArtifactCount, EpisodeMeta } from "@/types/project";
-import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
 import { Check, CornerUpLeft, Pencil, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
@@ -38,9 +38,7 @@ export function StudioTopBar() {
     location.view === "settings"
       ? t("studio_project_settings")
       : episode
-        ? episode.title.trim()
-          ? t("studio_episode_full", { episode: episodePosition(episodes, episode.episode), title: episode.title.trim() })
-          : episodeDisplayName(episodes, episode.episode, t)
+        ? episodeDisplayName(episodes, episode.episode, t, true)
         : "";
   const showInspectorToggle = (location.view === "workbench" || location.view === "source") && layout.inspector === "drawer" && !drawerOpen;
   const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
@@ -74,7 +72,7 @@ export function StudioTopBar() {
             onChange={(stage) => go(switchStage(location, stage))}
             options={STUDIO_STAGES.map((stage, index) => {
               const current = stage === location.stage;
-              const { done, meta } = stageIndicator(stage, episode);
+              const done = stageComplete(stage, episode);
               return {
                 value: stage,
                 label: t(`studio_stage_${stage}`),
@@ -82,7 +80,6 @@ export function StudioTopBar() {
                   current ? "bg-primary text-primary-foreground" : done ? "bg-(--sg-ok-soft) text-good" : "bg-card/60 text-muted-foreground")}>
                   {done ? <Check className="size-3.5" /> : index + 1}
                 </span>,
-                meta: !current ? meta : null,
               };
             })} />
         </nav>
@@ -124,32 +121,11 @@ function isCountDone(count?: ArtifactCount): boolean {
   return Boolean(count && count.total > 0 && count.available === count.total && !count.stale);
 }
 
-function formatCount(count?: ArtifactCount): string | null {
-  return count?.total ? `${count.available}/${count.total}` : null;
-}
-
-function stageIndicator(
-  stage: typeof STUDIO_STAGES[number],
-  episode?: EpisodeMeta,
-): { done: boolean; meta: string | null } {
-  if (!episode) return { done: false, meta: null };
-  if (stage === "script") {
-    return { done: episode.script_status === "generated" && !episode.needs_replan, meta: null };
-  }
-  if (stage === "shots") {
-    if (episode.storyboards?.total) {
-      const display = episode.storyboards.available < episode.storyboards.total || !episode.videos?.total
-        ? episode.storyboards
-        : episode.videos;
-      return {
-        done: isCountDone(episode.storyboards) && isCountDone(episode.videos),
-        meta: formatCount(display),
-      };
-    }
-    return { done: isCountDone(episode.videos), meta: formatCount(episode.videos) };
-  }
-  const done = episode.status === "completed";
-  return { done, meta: done ? null : formatCount(episode.videos) };
+function stageComplete(stage: typeof STUDIO_STAGES[number], episode?: EpisodeMeta): boolean {
+  if (!episode) return false;
+  if (stage === "script") return episode.script_status === "generated" && !episode.needs_replan;
+  if (stage === "shots") return isCountDone(episode.videos) && (!episode.storyboards?.total || isCountDone(episode.storyboards));
+  return episode.status === "completed";
 }
 
 function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: string }) {
@@ -161,28 +137,19 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
   const restoreFocusOnCommit = useRef(false);
   const label = t("studio_edit_title");
 
-  function focusTriggerIfIdle() {
-    requestAnimationFrame(() => {
-      const btn = trigger.current;
-      if (!btn || !btn.isConnected || btn.disabled) return;
-      if (document.activeElement === document.body || document.activeElement === null) {
-        btn.focus();
-      }
-    });
-  }
+  // Enter 后等待输入框卸载、保存完成再归还焦点，避免异步保存跨帧时按钮仍然禁用。
+  useLayoutEffect(() => {
+    if (draft !== null || saving || !restoreFocusOnCommit.current) return;
+    restoreFocusOnCommit.current = false;
+    if (document.activeElement === document.body || document.activeElement === null) trigger.current?.focus();
+  }, [draft, saving]);
 
   async function save() {
     if (draft === null || saving) return;
-    const shouldRestoreFocus = restoreFocusOnCommit.current;
-    restoreFocusOnCommit.current = false;
     const title = draft.trim();
     setDraft(null);
-    if (title === episode.title) {
-      if (shouldRestoreFocus) focusTriggerIfIdle();
-      return;
-    }
+    if (title === episode.title) return;
     setSaving(true);
-    let reopened = false;
     try {
       await episodesApi.updateEpisodeTitle(location.project, episode.episode, title);
       if (useProjectsStore.getState().currentProjectName === location.project) {
@@ -190,11 +157,10 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
       }
     } catch (error) {
       useAppStore.getState().pushToast(t("episode_title_update_failed", { message: errMsg(error) }), "error");
-      reopened = true;
+      restoreFocusOnCommit.current = false;
       setDraft(title);
     } finally {
       setSaving(false);
-      if (shouldRestoreFocus && !reopened) focusTriggerIfIdle();
     }
   }
 
@@ -219,9 +185,8 @@ function EpisodeTitle({ episode, heading }: { episode: EpisodeMeta; heading: str
         if (event.key === "Escape") {
           event.stopPropagation();
           event.preventDefault();
-          restoreFocusOnCommit.current = false;
+          restoreFocusOnCommit.current = true;
           setDraft(null);
-          requestAnimationFrame(() => trigger.current?.focus());
         }
       }} />
   );

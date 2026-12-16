@@ -1,6 +1,6 @@
 import type { StudioStage } from "../studio-location";
 
-const STAGE_MIN = { script: 440, source: 440, assets: 420, shots: 400, edit: 400, settings: 660 } as const;
+const STAGE_MIN = { script: 440, source: 440, assets: 420, shots: 400, edit: 352, settings: 660 } as const;
 
 export const STUDIO_COLUMN_WIDTHS = {
   gap: 8,
@@ -103,7 +103,8 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
   const pinned = input.sidebarPreference === "full";
   const readingWithAgent = input.stage === "source" && input.agentOpen && !drawers;
-  const want = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned) ? px(W.stageWide) : stageMin;
+  const want = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned) ? px(W.stageWide)
+    : input.stage === "edit" ? px(400) : stageMin;
   const base: Draft = {
     sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",

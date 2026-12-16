@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { AlertTriangle, Loader2, Pause, Play, Plus } from "lucide-react";
+import { Loader2, Pause, Play, Plus, SkipBack, SkipForward } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -9,20 +9,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
-import { previewAspect } from "@/utils/preview-aspect";
+import { previewAspect, type PreviewAspect } from "@/utils/preview-aspect";
 import { useStudio, useStudioProject } from "../studio-context";
+import { PreviewCanvas } from "../shared/PreviewCanvas";
+import { EditStageSkeleton } from "../shared/StudioSkeleton";
+import { StudioExport } from "../StudioExport";
 import { audioPlacements } from "./audio-sync";
 import { EditTimelineMenu } from "./EditTimelineMenu";
 import { EditTracks } from "./EditTracks";
 import { useEditSession, type EditView } from "./edit-session";
 import { subtitleLayout } from "./subtitle-layout";
 import { formatClock } from "./timeline-format";
-import { fadeOpacity, usePreviewPlayer, type PreviewPlayer } from "./usePreviewPlayer";
+import { usePreviewPlayer, type PreviewPlayer } from "./usePreviewPlayer";
 
+const InlinePromptOverlay = lazy(() => import("./InlinePromptOverlay"));
 const NAME_MAX_LENGTH = 40;
 
 /** 标题栏里的时间线切换、新建与更多操作；导出入口挂载位保持在其后。 */
-export function TimelinePicker() {
+function TimelinePicker() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const [creating, setCreating] = useState(false);
@@ -118,35 +122,48 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
   );
 }
 
+function EditHeader() {
+  return <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
+    <TimelinePicker />
+    <StudioExport />
+  </div>;
+}
+
 /** 剪辑舞台正文：空态、加载与失败，或预览、草稿提示与四轨。 */
 export function EditStageBody() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
+  const project = useStudioProject();
+  const aspect = project ? previewAspect(project) : "16:9";
+  const header = session.timelines?.length || session.view ? <EditHeader /> : null;
   const missing = session.status === "missing";
   if (missing || session.status === "error") {
     // 读失败时草稿仍在：照常显示，读到最新版之前不能重做
     return (
-      <div className="flex flex-col gap-2 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {missing ? (
-            <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
-          ) : (
-            <p role="alert" className="text-sm text-destructive">{session.error}</p>
-          )}
-          <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
-          {missing && !session.draft ? (
-            <Button variant="outline" size="sm" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
-          ) : null}
+      <>
+        <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
+          {header}
+          <div className="flex flex-wrap items-center gap-2 p-4">
+            {missing ? (
+              <p role="alert" className="text-sm text-warn">{t("edit_draft_missing", { name: session.view?.readout.timeline.name })}</p>
+            ) : (
+              <p role="alert" className="text-sm text-destructive">{session.error}</p>
+            )}
+            <Button variant="outline" size="sm" onClick={session.reload}>{t("edit_view_retry")}</Button>
+            {missing && !session.draft ? (
+              <Button variant="outline" size="sm" disabled={session.saving} onClick={session.discardDraft}>{t("common:discard_changes")}</Button>
+            ) : null}
+          </div>
         </div>
         {session.draft ? <DraftBanner /> : null}
-      </div>
+      </>
     );
   }
-  if (session.status === "loading" || !session.view) {
-    if (session.status === "empty") return <EmptyTimelines />;
-    return <p className="p-4 text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
-  }
-  return <ReadyStage view={session.view} />;
+  if (session.status === "empty") return (
+    <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden"><EmptyTimelines /></div>
+  );
+  if (session.status === "loading" || !session.view) return <EditStageSkeleton header={header} portrait={aspect === "9:16"} />;
+  return <ReadyStage key={session.view.readout.timeline.id} view={session.view} aspect={aspect} />;
 }
 
 function EmptyTimelines() {
@@ -174,10 +191,8 @@ function EmptyTimelines() {
   );
 }
 
-function ReadyStage({ view }: { view: EditView }) {
+function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect }) {
   const session = useEditSession();
-  const project = useStudioProject();
-  const aspect = previewAspect(project);
   const urlFor = useCallback(
     (clip: EditTimelinePreviewMedia["schedule"]["clips"][number]) =>
       API.getFileUrl(session.project, clip.video_path, clip.content_version_id ?? clip.video_version),
@@ -186,11 +201,26 @@ function ReadyStage({ view }: { view: EditView }) {
   const audio = useMemo(() => audioPlacements(view.media), [view.media]);
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
   const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl);
-  const { setPlayhead, settled } = session;
+  const { setPlayhead, settled, prompt } = session;
+  const [mountedPrompt, setMountedPrompt] = useState<string | null>(null);
+  if (prompt && mountedPrompt !== prompt) setMountedPrompt(prompt);
+  const activePrompt = prompt ?? mountedPrompt;
+  const { pause } = player;
+  useEffect(() => { if (prompt) pause(); }, [pause, prompt]);
   const { location, appLinkId } = useStudio();
   const { review, selection } = location;
   const clipId = selection?.kind === "clip" && selection.timeline_id === view.media.timeline_id ? selection.clip_id : null;
   const { clips, seek } = player;
+  // 预解码静帧片段的图片，避免从视频片段切到分镜图片段时出现解码黑帧。
+  useEffect(() => {
+    for (const item of clips) {
+      if (item.isImage && item.url) {
+        const img = new Image();
+        img.decoding = "sync";
+        img.src = item.url;
+      }
+    }
+  }, [clips]);
   const handled = useRef<string | null>(null);
   useEffect(() => {
     // 同一次审片等待读回，只定位一次。开关会话或后台更新排程都不应拉回播放头。
@@ -201,7 +231,7 @@ function ReadyStage({ view }: { view: EditView }) {
     handled.current = request;
     const time = review.time === null ? null : Number(review.time);
     const clip = clipId ? clips.find((item) => item.clipId === clipId) : null;
-    if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start);
+    if (clip && (time === null || time < clip.start || time >= clip.end)) seek(clip.start, "clip");
     else if (time !== null) seek(time);
   }, [appLinkId, clipId, clips, review, seek, settled]);
   const time = player.t;
@@ -210,56 +240,58 @@ function ReadyStage({ view }: { view: EditView }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
-    if (event.key !== " " || target.closest("input,textarea,select,button,[role=combobox],[role=slider]")) return;
+    if (prompt || event.key !== " " || target.closest("input,textarea,select,button,[role=combobox],[role=slider]")) return;
     event.preventDefault();
     player.toggle();
   };
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" onKeyDown={onKeyDown}>
-      <Preview player={player} view={view} aspect={aspect} />
-      <Transport player={player} />
+    <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap)" onKeyDown={onKeyDown}>
+      <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
+        <EditHeader />
+        <Preview player={player} view={view} aspect={aspect} />
+        <Transport player={player} />
+      </div>
       <DraftBanner />
       <EditTracks view={view} player={player} />
+      {activePrompt && (
+        <Suspense fallback={null}>
+          <InlinePromptOverlay
+            id={activePrompt}
+            open={!!prompt}
+            onClosed={() => setMountedPrompt(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
 
-function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: "9:16" | "16:9" }) {
+function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: PreviewAspect }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   // 先解构：attachStage 交给 ref，其余字段才是渲染用的状态。
   const { active, attachStage, buffering } = player;
-  const opacity = active ? fadeOpacity(active, player.t) : 1;
-  const showImage = active?.isImage && active.url;
   const gap = active && !active.isImage && (!active.key || player.t >= active.pictureEnd) && player.t < active.holdStart;
   const subtitle = view.media.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
   const layout = subtitleLayout(aspect);
-  const clip = active ? view.readout.clips.find((item) => item.id === active.clipId) : null;
   return (
-    <div className="@container-size relative flex min-h-40 flex-[1_1_45%] items-center justify-center">
-      <div
+    <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
+      <PreviewCanvas
+        portrait={aspect === "9:16"}
         role="region"
         aria-label={t("edit_view_player_aria")}
         data-testid="edit-preview"
-        className={cn(
-          "@container-size relative overflow-hidden rounded-lg surface-media",
-          aspect === "9:16" ? "aspect-[9/16] w-[min(100cqw,calc(100cqh*9/16))]" : "aspect-video w-[min(100cqw,calc(100cqh*16/9))]",
-        )}
       >
-        <div ref={attachStage} className="absolute inset-0" />
-        {showImage ? (
-          <img
-            src={active.url ?? undefined}
-            alt=""
-            className="absolute inset-0 size-full object-contain opacity-(--o)"
-            style={{ "--o": opacity } as CSSProperties}
-          />
-        ) : null}
-        {gap ? (
-          <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
-        ) : null}
+        <div className="absolute inset-0 isolate">
+          <div ref={attachStage} className="absolute inset-0 isolate" />
+          {player.flash && <div className={cn("absolute inset-0", player.flash.white ? "bg-white" : "bg-black")}
+            style={{ opacity: player.flash.opacity }} />}
+          {gap ? (
+            <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
+          ) : null}
+        </div>
         {subtitle ? (
           <p
             data-testid="edit-player-subtitle"
@@ -275,43 +307,41 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
             {subtitle.text}
           </p>
         ) : null}
-        {clip ? (
-          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5 text-xs">
-            <span className="max-w-full truncate rounded-sm surface-media px-1.5 py-0.5 tabular-nums">
-              {clip.id} · {clip.unit_id}
-            </span>
-            {clip.status !== "ready" ? (
-              <span className="inline-flex items-center gap-1 rounded-sm bg-card px-1.5 py-0.5 text-warn">
-                <AlertTriangle aria-hidden className="size-3" />
-                {t(`edit_clip_status_${clip.status}`)}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
         {buffering ? (
-          <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-sm surface-media px-1.5 py-0.5 text-xs">
+          <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5 text-xs">
             <Loader2 aria-hidden className="size-3 animate-spin" />
             {t("edit_view_buffering")}
           </span>
         ) : null}
         {session.saving ? (
-          <span role="status" className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-sm surface-media px-1.5 py-0.5 text-xs">
+          <span role="status" className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-md glass-media px-1.5 py-0.5 text-xs">
             {t("edit_saving")}
           </span>
         ) : null}
-      </div>
+      </PreviewCanvas>
     </div>
   );
 }
 
 function Transport({ player }: { player: PreviewPlayer }) {
+  const session = useEditSession();
+  const { active, clips } = player;
+  const index = active ? clips.indexOf(active) : clips.length;
+  const jump = (to: number) => {
+    const clip = clips[to];
+    if (!clip) return;
+    player.seek(clip.start, "clip");
+    session.select({ kind: "clip", id: clip.clipId });
+  };
   const { t } = useTranslation("dashboard");
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-3">
+    <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5">
+      <Button size="icon-sm" variant="ghost" aria-label={t("edit_prev")} disabled={index <= 0} onClick={() => jump(index - 1)}><SkipBack /></Button>
       <Button size="icon-sm" onClick={player.toggle} disabled={!player.clips.length} aria-label={player.playing ? t("edit_view_pause") : t("edit_view_play")}>
         {player.playing ? <Pause aria-hidden /> : <Play aria-hidden />}
       </Button>
-      <span className="text-sm text-subtle-foreground tabular-nums">
+      <Button size="icon-sm" variant="ghost" aria-label={t("edit_next")} disabled={index + 1 >= clips.length} onClick={() => jump(index + 1)}><SkipForward /></Button>
+      <span className="mx-1 font-mono text-xs text-subtle-foreground tabular-nums">
         <span data-testid="edit-playback-clock">{formatClock(player.t)}</span>{" "}
         <span className="text-muted-foreground">/ {formatClock(player.duration)}</span>
       </span>

@@ -29,7 +29,8 @@ async function fixture(request) {
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
   }
-  if (values.scenario === "filmstrip" || values.scenario === "manuscript") {
+  if (["filmstrip", "manuscript", "timeline"].includes(values.scenario)) {
+    const count = values.scenario === "timeline" ? 20 : 32;
     const base = `${path}/${name}`;
     await post("/api/v1/onboarding/seen", {});
     if (!episodes.find((ep) => ep.episode === 1 && ep.script_status === "generated")) await post(`${base}/episodes/1/blank-script`);
@@ -37,10 +38,10 @@ async function fixture(request) {
     if (!snapshot.ok()) throw new Error(await snapshot.text());
     const { script, revision } = await snapshot.json();
     const segments = script.segments;
-    if (segments.length < 32) {
+    if (segments.length < count) {
       const operations = [];
       let after_id = segments.at(-1)?.segment_id ?? null;
-      for (let i = segments.length + 1; i <= 32; i++) {
+      for (let i = segments.length + 1; i <= count; i++) {
         const segment_id = `E1S${String(i).padStart(2, "0")}`;
         operations.push({ op: "insert_after", after_id, item: {
           segment_id, novel_text: `Rain over the city · ${i}`, duration_seconds: 4, segment_break: false,
@@ -49,6 +50,13 @@ async function fixture(request) {
         after_id = segment_id;
       }
       await post(`${base}/script-edits`, { episode: 1, expected_revision: revision, operations });
+    }
+    if (values.scenario === "timeline") {
+      const list = await request.get(`${base}/edit-timelines?episode=1`);
+      if (!list.ok()) throw new Error(await list.text());
+      if (!(await list.json()).timelines.length) {
+        await post(`${base}/episodes/1/edit-timelines`, { from: "script", name: "Timeline probe" });
+      }
     }
   }
   return name;
@@ -193,10 +201,68 @@ async function manuscript(page) {
   return { shots: 32, samples: samples.length, inputToPaintMs: { p50: samples[31], p95, max: samples.at(-1) } };
 }
 
-const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript]]);
+async function timeline(page) {
+  const project = await fixture(page.request);
+  // Isolate the test document for high-resolution frame timestamps. Chromium's
+  // 100 μs clock jitter otherwise reports 16.8 ms even on idle 60 Hz frames.
+  await page.route("**/episodes/1/edit", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: {
+      ...response.headers(),
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+    } });
+  });
+  await page.goto(`/app/studio/${project}/episodes/1/edit`);
+  const clips = page.getByTestId("edit-tracks").locator("[data-clip-id]");
+  await clips.nth(19).waitFor();
+  if (await clips.count() !== 20) throw new Error("Expected a 20-clip timeline");
+  const zoom = page.getByTestId("edit-zoom");
+  const slider = await zoom.boundingBox();
+  const drag = async (x, y, end, steps) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(end, y, { steps });
+    await page.mouse.up();
+  };
+  await settle(page);
+  const zoomDrag = await measure(page, async () => {
+    const left = slider.x + 5, right = slider.x + slider.width - 5;
+    const y = slider.y + slider.height / 2;
+    await drag(left, y, right, 48);
+    if (await zoom.inputValue() !== "4") throw new Error("Zoom did not increase");
+    await drag(right, y, left, 48);
+  });
+  if (await zoom.inputValue() !== "0") throw new Error("Zoom did not return to minimum");
+  const scrub = await measure(page, async () => {
+    const ruler = page.getByTestId("edit-ruler");
+    const scroller = page.getByTestId("edit-tracks");
+    const last = await clips.last().boundingBox();
+    const first = await clips.first().boundingBox();
+    const length = last.x + last.width - first.x;
+    const viewport = await scroller.boundingBox();
+    const y = (await ruler.boundingBox()).y + 8;
+    let position = 0;
+    while (position < length) {
+      await scroller.evaluate((node, x) => { node.scrollLeft = x; }, position);
+      const start = (await ruler.boundingBox()).x + position;
+      const distance = Math.min(length - position, viewport.x + viewport.width - start - 8);
+      if (distance <= 0) throw new Error("No visible ruler");
+      await drag(start + (position ? 0 : 2), y, start + distance, Math.ceil(distance / 5));
+      position += distance;
+    }
+    const head = await page.getByTestId("edit-playhead").boundingBox();
+    const end = await clips.last().boundingBox();
+    if (Math.abs(head.x - end.x - end.width) > 4) throw new Error("Scrub missed the final clip");
+  });
+  if (Math.max(zoomDrag.frameMs.p95, scrub.frameMs.p95) > 16.7) process.exitCode = 1;
+  return { zoomDrag, scrub };
+}
+
+const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript [--project <name>]");
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline [--project <name>]");
 if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }

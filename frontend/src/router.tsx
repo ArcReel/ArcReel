@@ -3,6 +3,7 @@ import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
+import { parseStudioLocation } from "@/components/studio/studio-location";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
@@ -61,7 +62,8 @@ function ConfigStatusLoader() {
 function RouteLoading({ initializing = false }: { initializing?: boolean }) {
   const [pathname] = useLocation();
   if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
-  if (pathname.startsWith(ROUTE_APP_STUDIO + "/")) return <StudioWorkbenchSkeleton />;
+  const location = parseStudioLocation(pathname, window.location.search);
+  if (location) return <StudioWorkbenchSkeleton location={location} />;
   return initializing ? null : <LoadingState variant="screen" />;
 }
 

@@ -232,9 +232,7 @@ function EpisodeSection({ rail }: { rail: boolean }) {
         {episodes.map((episode, index) => {
           const isCurrent = episode.episode === current;
           const name = episodeDisplayName(episodes, episode.episode, t);
-          const label = episode.title.trim()
-            ? t("studio_episode_full", { episode: index + 1, title: name })
-            : name;
+          const label = episodeDisplayName(episodes, episode.episode, t, true);
           return (
             <div key={episode.episode} className="group flex shrink-0 items-center">
               <button

@@ -89,7 +89,7 @@ export default {
   'action_retry_project_migration': 'исправьте указанные файлы проекта и повторите обновление данных',
 
   'problem_generation_unit_not_found': 'Этого фрагмента больше нет в сценарии.',
-  'problem_generation_unit_input_unusable': 'Этому фрагменту не хватает нужных входных данных.',
+  'problem_generation_unit_input_unusable': 'Проверьте раскадровку или референсы этого кадра.',
   'problem_generation_unit_request_invalid': 'Запрос для этого фрагмента некорректен.',
   'problem_script_prompt_pending': "Заполните промпт этого кадра.",
   'problem_generation_artifact_state_unavailable': 'Не удаётся прочитать существующий файл этого фрагмента.',

@@ -1,16 +1,6 @@
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { EpisodeScriptRead } from "./shots/episode-shots";
-
-export function StageHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
-      {children}
-    </div>
-  );
-}
 
 export function ScriptStatus({ status, shots, retry }: Pick<EpisodeScriptRead, "status" | "shots" | "retry">) {
   const { t } = useTranslation("dashboard");
