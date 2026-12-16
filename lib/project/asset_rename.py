@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from lib.director.lifecycle import rewrite_bindings
 from lib.material.project_media import list_unversioned_media_locators
 from lib.material.storage import MediaLocator, normalize_project_media_path
 from lib.project.asset_types import (
@@ -125,7 +126,7 @@ def rewrite_payload_references(payload: dict, asset_type: str, old_name: str, ne
     只识别骨架结构、不校验语义：结构校验由写盘统一入口的「不更坏」守卫兜底。
     """
     list_fields = _LIST_FIELDS_BY_TYPE[asset_type]
-    count = 0
+    count = rewrite_bindings(payload, asset_type, lambda name: renamed_reference(name, old_name, new_name))
 
     if asset_type == "character" and not split_derivative_reference(asset_name_comparison_key(old_name))[1]:
         embedded = payload.get("characters")

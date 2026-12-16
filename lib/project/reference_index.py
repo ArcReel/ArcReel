@@ -27,6 +27,7 @@ from typing import Any
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME, MEMORY_DIRNAME
 from lib.artifacts.artifact_manifest import ArtifactKind, ProjectArtifactManifestAdapter
 from lib.bgm.library import PROJECT_BGM_FIELD
+from lib.director.composition import composition_image_path, composition_scene_path
 from lib.episode.episode_ids import item_id_episode
 from lib.episode.episode_paths import (
     SCRIPT_PLAN_PRODUCT_FILENAMES,
@@ -44,6 +45,7 @@ from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_as
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
+from lib.script.script_skeleton import STORYBOARD_ITEM_ID_PATTERN
 
 __all__ = ["FileOwner", "FileReference", "FileRole", "ReferenceIndex", "is_infrastructure_path"]
 
@@ -110,6 +112,7 @@ _INFRASTRUCTURE = FileReference(FileRole.INFRASTRUCTURE)
 _AGENT_CONFIG = FileReference(FileRole.AGENT_CONFIG)
 
 _TIMELINE_PATH_RE = re.compile(r"^edit_timelines/episode_[1-9]\d*/(tl-[0-9a-f]{8})\.json$")
+_DIRECTOR_SNAPSHOT_RE = re.compile(r"director/snapshots/[a-f0-9]{64}\.(?:json|png)")
 _RENDER_RECORD_SUFFIX = ".render.json"
 _ITEM_ARRAYS = (("segments", "segment_id"), ("scenes", "scene_id"), ("shots", "shot_id"), ("video_units", "unit_id"))
 _ASSET_TYPE_BY_BUCKET = {spec.bucket_key: asset_type for asset_type, spec in ASSET_SPECS.items()}
@@ -194,6 +197,23 @@ class ReferenceIndex:
             return _AGENT_CONFIG
         if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) and len(parts) == 3:
             return FileReference(FileRole.MEMORY, FileOwner("memory", id=parts[2]))
+        # 历史构图按内容寻址，可由多镜及回收站共用；移除当前绑定不等于可以删除内容。
+        if _DIRECTOR_SNAPSHOT_RE.fullmatch(rel):
+            return FileReference(FileRole.HISTORY)
+        if (
+            len(parts) == 4
+            and parts[0] == "director"
+            and parts[2].isdigit()
+            and (
+                (
+                    parts[1] == "drafts"
+                    and parts[3].endswith(".json")
+                    and STORYBOARD_ITEM_ID_PATTERN.fullmatch(parts[3][:-5])
+                )
+                or (parts[1] == "bindings" and STORYBOARD_ITEM_ID_PATTERN.fullmatch(parts[3]))
+            )
+        ):
+            return FileReference(FileRole.HISTORY)
         timeline = rel.lower()
         if _TIMELINE_PATH_RE.match(timeline) and self._canonical(timeline) == rel:
             episode = int(PurePosixPath(timeline).parts[1].removeprefix("episode_"))
@@ -330,6 +350,13 @@ class ReferenceIndex:
                 else:
                     owner = FileOwner("segment", id=item_id, episode=episode)
                     self._resources.update((resource_type, item_id) for resource_type in _SEGMENT_RESOURCE_TYPES)
+                    if STORYBOARD_ITEM_ID_PATTERN.fullmatch(item_id):
+                        self._mark(f"director/drafts/{episode}/{item_id}.json", FileRole.STRUCTURE, owner)
+                        self._mark(f"director/bindings/{episode}/{item_id}", FileRole.STRUCTURE, owner)
+                    ref = item.get("composition_ref")
+                    if isinstance(ref, Mapping):
+                        self._mark(composition_image_path(ref["image_digest"]), FileRole.REFERENCED, owner)
+                        self._mark(composition_scene_path(ref["scene_digest"]), FileRole.REFERENCED, owner)
                 assets = get_generated_assets(item)
                 for field in ("storyboard_image", "storyboard_last_image", "video_clip", "narration_audio"):
                     self._mark(assets.get(field), FileRole.REFERENCED, owner)

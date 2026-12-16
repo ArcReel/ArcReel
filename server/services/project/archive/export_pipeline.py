@@ -55,6 +55,7 @@ from lib.project.project_schema import (
     parse_project_schema_version,
     project_schema_is_current,
 )
+from lib.project.reference_index import FileRole, ReferenceIndex
 
 FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
 
@@ -104,6 +105,13 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         work_files = locked_remote_work_files(project_dir)
         if scope == "full" or not work_files:
             return work_files
+        if any(item.path.startswith("director/snapshots/") for item in work_files):
+            index = ReferenceIndex.build(project_dir)
+            work_files = [
+                item
+                for item in work_files
+                if not item.path.startswith("director/snapshots/") or index.role_of(item.path) == FileRole.REFERENCED
+            ]
         history = SQLiteHistory(project_dir)
         keys = {(item.resource_type, item.resource_id) for item in work_files if item.source != "media_locator"}
         versions = history.resources(keys) if history.is_enabled() else self._load_versions_payload(project_dir)
@@ -381,6 +389,13 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
                     for name in visible_files
                     if (relative_dir / name).as_posix() in retained_version_files
                     or (relative_dir.parts == ("versions",) and name == "versions.json")
+                ]
+            if is_current and relative_dir.parts == ("director", "snapshots"):
+                index = ReferenceIndex.build(snapshot_dir)
+                visible_files = [
+                    name
+                    for name in visible_files
+                    if index.role_of((relative_dir / name).as_posix()) == FileRole.REFERENCED
                 ]
 
             if relative_dir != Path("."):

@@ -16,6 +16,7 @@ MESSAGES = {
     "asset_rename_history_conflict": 'Vẫn còn lịch sử phiên bản của một tài nguyên đã xóa dưới tên mới "{name}". Không có thay đổi nào được thực hiện; hãy xóa lịch sử đó hoặc chọn tên khác',
     "asset_merge_same_asset": 'Không thể gộp "{name}" vào chính nó',
     "asset_merge_derivative_needs_character": "Chỉ nhân vật mới có thể gộp thành phái sinh",
+    "asset_merge_director_collision": "Sau khi gộp, nhiều hình nhân trong cảnh quay {id} sẽ gắn với cùng một nhân vật. Hãy kiểm tra bản nháp và bố cục đã áp dụng trong bàn đạo diễn trước.",
     "asset_merge_rejected": 'Gộp "{name}" không vượt qua kiểm tra. Không có thay đổi nào được thực hiện; vui lòng làm mới và thử lại',
     "asset_merge_derivative_conflict": 'Phái sinh "{name}" dưới "{target}" vẫn còn tệp sót lại hoặc lịch sử phiên bản. Không có thay đổi nào được thực hiện; hãy dọn dẹp trước khi gộp',
     "asset_derivative_invalid_name": "Tên phái sinh '{name}' không hợp lệ: không cho phép các ký tự như / \\ : * ? \" < > | ], ký tự điều khiển, .., dấu chấm ở cuối hoặc tên dành riêng của Windows (ví dụ CON)",

@@ -255,6 +255,13 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
         files.append(script_path)
     leftovers.append(project_dir / "scripts" / f".episode_{episode}.json.lock")
     dirs = [episode_drafts_dir(project_dir, episode)]
+    # 构图快照按内容共用，不随集搬走。草稿和绑定代次必须成对进入回收站。
+    director = project_dir / "director"
+    if not director.is_symlink():
+        for category in ("drafts", "bindings"):
+            directory = director / category / str(episode)
+            if not directory.parent.is_symlink() and not directory.is_symlink() and directory.is_dir():
+                dirs.append(directory)
     for name in _EPISODE_DIRS:
         dirs.append(project_dir / name / f"episode_{episode}")
         leftovers.append(project_dir / name / f".episode_{episode}.lock")

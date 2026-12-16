@@ -18,7 +18,7 @@ from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
 from lib.artifacts.sqlite_history import ResourceBatch, SQLiteHistory
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import parse_positive_episode_num
-from lib.infra.content_digest import sha256_file
+from lib.infra.content_digest import CONTENT_DIGEST_RE, sha256_file
 from lib.infra.json_io import load_json
 from lib.infra.path_safety import PathTraversalError, safe_join, try_safe_join
 from lib.infra.project_write_journal import is_history_database_name
@@ -1169,8 +1169,20 @@ class ProjectArchiveImportRepairer:
             or self._importable_unversioned_images(project_dir)
         )
 
+    @staticmethod
+    def _director_images(project_dir: Path) -> Iterator[tuple[str, Path]]:
+        """只为内容地址与实际字节一致的快照重建定位，完整包也保留历史构图。"""
+        for path in (project_dir / "director/snapshots").glob("*.png"):
+            if (
+                CONTENT_DIGEST_RE.fullmatch(path.stem)
+                and path.is_file()
+                and not path.is_symlink()
+                and sha256_file(path) == path.stem
+            ):
+                yield path.relative_to(project_dir).as_posix(), path
+
     def _importable_unversioned_images(self, project_dir: Path) -> list[tuple[str, Path]]:
-        """暂存目录里 4 类在用无版本图片：风格参考图、角色原图、商品原图列表与分镜尾帧。"""
+        """风格参考图、角色原图、商品原图、分镜尾帧与导演台截图。"""
         project = self._load_json_file(project_dir / self.project_manager.PROJECT_FILE)
         if not isinstance(project, dict):
             return []
@@ -1204,6 +1216,8 @@ class ProjectArchiveImportRepairer:
             result.append((normalized_rel, path))
 
         _collect(project.get("style_image"))
+        for relative, _ in self._director_images(project_dir):
+            _collect(relative)
 
         characters = project.get("characters")
         if isinstance(characters, dict):

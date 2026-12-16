@@ -16,6 +16,7 @@ MESSAGES = {
     "asset_rename_history_conflict": "新名称「{name}」下还留有已删除资产的历史版本，未做任何更改，请先清理该历史版本或换一个名称",
     "asset_merge_same_asset": "不能把「{name}」并入它自己",
     "asset_merge_derivative_needs_character": "只有角色可以并为衍生",
+    "asset_merge_director_collision": "合并后，分镜 {id} 的多个人偶将绑定到同一角色。请先在导演台复核草稿和已应用的构图。",
     "asset_merge_rejected": "「{name}」合并未通过校验，未做任何更改，请刷新后重试",
     "asset_merge_derivative_conflict": "「{target}」名下的衍生「{name}」还留有残留文件或历史版本，未做任何更改，请先清理后再合并",
     "asset_derivative_invalid_name": '衍生名「{name}」无效：不允许 / \\ : * ? " < > | ] 等字符、控制字符、..、以点结尾或 Windows 保留名（如 CON）',

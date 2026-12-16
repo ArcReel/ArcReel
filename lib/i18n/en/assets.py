@@ -16,6 +16,7 @@ MESSAGES = {
     "asset_rename_history_conflict": 'Version history from a deleted asset still exists under the new name "{name}". Nothing was changed; clear that history or pick another name',
     "asset_merge_same_asset": 'Cannot merge "{name}" into itself',
     "asset_merge_derivative_needs_character": "Only characters can be merged as a derivative",
+    "asset_merge_director_collision": "Merging would bind multiple actors in shot {id} to the same character. Review the draft and applied composition in the director first.",
     "asset_merge_rejected": 'Merging "{name}" failed validation. Nothing was changed; please refresh and try again',
     "asset_merge_derivative_conflict": 'Leftover files or version history remain for derivative "{name}" under "{target}". Nothing was changed; clear them before merging',
     "asset_derivative_invalid_name": "Derivative name '{name}' is invalid: characters like / \\ : * ? \" < > | ], control characters, .., a trailing dot, or Windows reserved names (e.g. CON) are not allowed",

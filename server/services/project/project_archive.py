@@ -23,6 +23,7 @@ from lib.artifacts.artifact_manifest import (
     decode_artifact_manifest_payload,
 )
 from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.director.lifecycle import bound_drafts
 from lib.infra.api_errors import BadGatewayError
 from lib.material.formal_objects import (
     ObjectContentStorage,
@@ -254,11 +255,15 @@ class ProjectArchiveService(ProjectArchiveExporter):
                         self._prepare_project_dir(staging_dir, target_name) as prepared_dir,
                         project_names_lock(self.project_manager.layout),
                     ):
+                        source_name = target_name
                         target_name, conflict_resolution = self._resolve_conflict(
                             target_name,
                             project_title=str(project.get("title") or "").strip(),
                             conflict_policy=conflict_policy,
                         )
+                        if source_name != target_name:
+                            for store, draft in bound_drafts(prepared_dir, source_name, rename_to=target_name):
+                                store.write(draft)
 
                         archived_links = self._verified_archived_links(prepared_dir, manifest, target_name)
 
@@ -275,6 +280,10 @@ class ProjectArchiveService(ProjectArchiveExporter):
                                 except RemoteSaveFailedError as exc:
                                     raise BadGatewayError("archive_import_remote_save_failed", **exc.params) from exc
                                 storage.track(self.project_manager.projects_dir / target_name)
+                            else:
+                                history = SQLiteHistory(prepared_dir)
+                                for relative, path in self._director_images(prepared_dir):
+                                    history.put_media_locator(relative, digest=path.stem, extension=path.suffix)
                             target_dir = self.project_manager.projects_dir / target_name
                             if conflict_resolution == "overwritten" and target_dir.exists():
                                 self._replace_project_dir(prepared_dir, target_dir)

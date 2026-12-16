@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactKind, ArtifactManifestError, ArtifactStatus
+from lib.director.lifecycle import rewrite_bindings
 from lib.material.work_files import material_file_present
 from lib.project.asset_derivatives import derivative_sheet_relative_path, derivative_table, find_derivative_name
 from lib.project.asset_rename import asset_files_named, asset_media_locators_named
@@ -40,7 +41,7 @@ MERGEABLE_ASSET_TYPES: tuple[str, ...] = tuple(
     asset_type for asset_type, spec in ASSET_SPECS.items() if ALIASES_FIELD in spec.extra_list_fields
 )
 
-MergeRejection = Literal["type_not_mergeable", "same_asset", "derivative_needs_character"]
+MergeRejection = Literal["type_not_mergeable", "same_asset", "derivative_needs_character", "director_collision"]
 
 
 class AssetMergeNotFoundError(KeyError):
@@ -54,9 +55,10 @@ class AssetMergeNotFoundError(KeyError):
 class AssetMergeRejectedError(ValueError):
     """这次合并不成立（类型不可合并、并入自己、非角色并为衍生），整体拒绝、不落盘。"""
 
-    def __init__(self, reason: MergeRejection, detail: str):
+    def __init__(self, reason: MergeRejection, detail: str, *, resource_id: str | None = None):
         super().__init__(detail)
         self.reason: MergeRejection = reason
+        self.resource_id = resource_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +188,27 @@ def merge_payload_references(
     spec = ASSET_SPECS[asset_type]
     names = speakers = mentions = 0
     written: set[str] = set()
+
+    def reject_collision(resource_id: str) -> None:
+        raise AssetMergeRejectedError(
+            "director_collision",
+            f"合并后分镜 {resource_id} 的多个代理将指向同一角色，请先复核导演台草稿和已应用的构图",
+            resource_id=resource_id,
+        )
+
+    names += rewrite_bindings(
+        payload,
+        asset_type,
+        lambda name: merged_reference(
+            name,
+            source,
+            target,
+            as_derivative=as_derivative,
+            speaker=False,
+            derivatives=derivatives,
+        ),
+        on_collision=reject_collision,
+    )
 
     def remap_for(kind: str) -> tuple[Callable[[str, bool], str | None], list[int]]:
         hits = [0]

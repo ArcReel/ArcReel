@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lib.artifacts.formal_write import formal_write_transaction
+from lib.director.lifecycle import bound_drafts
 from lib.episode.episode_paths import REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME, SCRIPT_PLAN_FILENAMES
 from lib.infra.content_digest import canonical_json_digest
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json_or_none
@@ -532,6 +533,8 @@ class ProjectAssetOperations(ProjectScriptStore):
                     stack.enter_context(self._script_lock(project_name, filename))
                 stack.enter_context(self._project_lock(project_name))
                 if draft_files == current_drafts() and script_files == self._canonical_episode_scripts(project_name):
+                    # 片场写入也持剧本锁与项目锁；取齐后只选绑定仍有效的草稿，不锁或改写历史快照。
+                    draft_files.extend(store.path for store, _ in bound_drafts(project_dir, project_name))
                     yield script_files, draft_files
                     return
 
@@ -574,7 +577,8 @@ class ProjectAssetOperations(ProjectScriptStore):
             changes = rewrite_payload_references(payload, asset_type, old_name, new_name)
             if changes:
                 scan.drafts.append((path, payload, fingerprint))
-                scan.episode_references[path.parent.name] += changes
+                episode_dir = f"episode_{path.parent.name}" if path.parent.name.isdigit() else path.parent.name
+                scan.episode_references[episode_dir] += changes
         return scan
 
     def _carry_script_plan_confirmations(
@@ -778,6 +782,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     filename,
                     sync_project=False,
                     before=before,
+                    composition_write=True,
                 )
             self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
             for path, payload, _fingerprint in changed_drafts:
@@ -938,6 +943,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     filename,
                     sync_project=False,
                     before=before,
+                    composition_write=True,
                 )
             self._carry_script_plan_confirmations(project_dir, project, changed_drafts)
             for path, payload, _fingerprint in changed_drafts:
@@ -1102,6 +1108,9 @@ class ProjectAssetOperations(ProjectScriptStore):
                 if not changes.total:
                     continue
                 changed_drafts.append((path, payload, fingerprint))
+                if path.parent.name.isdigit():
+                    tally(int(path.parent.name), draft=changes.names)
+                    continue
                 tally(
                     self.filename_episode(path.parent.name),
                     script_plan=changes.names,
@@ -1171,7 +1180,9 @@ class ProjectAssetOperations(ProjectScriptStore):
 
             state_before = asset_trash.state_before(project_dir)
             for filename, script, before in changed_scripts:
-                self._write_script_unlocked(project_name, script, filename, sync_project=False, before=before)
+                self._write_script_unlocked(
+                    project_name, script, filename, sync_project=False, before=before, composition_write=True
+                )
             self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
             for path, payload, _fingerprint in changed_drafts:
                 atomic_write_json(path, payload)

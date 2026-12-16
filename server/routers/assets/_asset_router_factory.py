@@ -141,6 +141,7 @@ class _MergeRequest(BaseModel):
 _MERGE_REJECTION_KEYS: dict[str, str] = {
     "same_asset": "asset_merge_same_asset",
     "derivative_needs_character": "asset_merge_derivative_needs_character",
+    "director_collision": "asset_merge_director_collision",
 }
 
 
@@ -402,7 +403,7 @@ def build_asset_router(
                 raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=exc.name)) from exc
             except AssetMergeRejectedError as exc:
                 raise HTTPException(
-                    status_code=422, detail=_t(_MERGE_REJECTION_KEYS[exc.reason], name=entry_name)
+                    status_code=422, detail=_t(_MERGE_REJECTION_KEYS[exc.reason], name=entry_name, id=exc.resource_id)
                 ) from exc
             except AssetRenameFileCollisionError as exc:
                 raise HTTPException(
