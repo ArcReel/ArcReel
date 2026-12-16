@@ -14,6 +14,7 @@ from lib.director.composition import composition_image_path, composition_scene_p
 from lib.director.scene import DirectorScene
 from lib.director.store import DirectorStore
 from lib.episode.episode_deletion import delete_episode, episode_deletion_impact
+from lib.infra.json_io import atomic_write_json
 from lib.material.project_media import commit_unversioned_media_bytes, get_unversioned_media_locator
 from lib.project import project_trash
 from lib.project.asset_merge import AssetMergeRejectedError
@@ -197,6 +198,24 @@ def test_cascade_renames_draft_and_mapping_not_snapshot(pm: ProjectManager):
     assert snapshot
     assert snapshot[0] == state.scene
     assert path.read_bytes() == original
+
+
+def test_rename_when_legacy_script_gets_first_creation_timestamp(pm: ProjectManager):
+    script = pm.load_script("demo", SHOT.filename)
+    script["metadata"].pop("created_at")
+    atomic_write_json(pm.get_project_path("demo") / "scripts" / SHOT.filename, script)
+    save_draft(
+        SHOT,
+        SaveDraft(
+            binding_token=read_state(SHOT).binding_token, expected_revision=0, scene=DirectorScene.model_validate(SCENE)
+        ),
+    )
+    pm.rename_asset("demo", "characters", "林晚", "小林")
+    state = read_state(SHOT)
+    assert state.revision == 2
+    assert state.scene
+    assert state.scene.objects[0].asset
+    assert state.scene.objects[0].asset.name == "小林"
 
 
 @pytest.mark.parametrize("as_derivative", [True, False])

@@ -581,6 +581,19 @@ class ProjectAssetOperations(ProjectScriptStore):
                 scan.episode_references[episode_dir] += changes
         return scan
 
+    def _write_cascade_drafts(
+        self, project_dir: Path, project: dict, changed_drafts: Sequence[tuple[Path, dict, str]]
+    ) -> None:
+        self._carry_script_plan_confirmations(project_dir, project, changed_drafts)
+        for path, payload, _fingerprint in changed_drafts:
+            if path.parent.name.isdigit():
+                # 仍持项目和剧本锁。旧剧本刚补创建时间时，写剧本已迁移过令牌，不能用扫描时的旧值覆盖。
+                current = load_json_or_none(path)
+                if not isinstance(current, dict) or current.get("revision") != payload["revision"] - 1:
+                    raise ValueError(f"导演台草稿已变化：{path.name}")
+                payload["binding_token"] = current["binding_token"]
+            atomic_write_json(path, payload)
+
     def _carry_script_plan_confirmations(
         self, project_dir: Path, project: dict, changed_drafts: Sequence[tuple[Path, dict, str]]
     ) -> None:
@@ -784,9 +797,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     before=before,
                     composition_write=True,
                 )
-            self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
+            self._write_cascade_drafts(project_dir, mutated, changed_drafts)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_key, new_clean),), moves=(*moves, *derivatives.moves)
             )
@@ -945,9 +956,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     before=before,
                     composition_write=True,
                 )
-            self._carry_script_plan_confirmations(project_dir, project, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
+            self._write_cascade_drafts(project_dir, project, changed_drafts)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_reference, new_reference),), moves=relocation.moves
             )
@@ -1183,9 +1192,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 self._write_script_unlocked(
                     project_name, script, filename, sync_project=False, before=before, composition_write=True
                 )
-            self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
+            self._write_cascade_drafts(project_dir, mutated, changed_drafts)
             self._rename_grid_references(
                 project_dir,
                 asset_type,

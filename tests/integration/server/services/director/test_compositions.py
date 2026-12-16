@@ -229,9 +229,15 @@ async def test_generic_script_patch_cannot_forge_composition(tmp_path: Path, mon
             {"op": "insert", "item": {"composition_ref": state["applied"]}},
             {"op": "split", "id": "E1S01", "parts": [{}, {"composition_ref": state["applied"]}]},
         ):
-            result = await run_declared_tool(PATCH_EPISODE_SCRIPT, harness, {
-                "script": "episode_1.json", "base_revision": state["script_fingerprint"], "operations": [operation],
-            })
+            result = await run_declared_tool(
+                PATCH_EPISODE_SCRIPT,
+                harness,
+                {
+                    "script": "episode_1.json",
+                    "base_revision": state["script_fingerprint"],
+                    "operations": [operation],
+                },
+            )
             assert result.value is not None
             assert result.value.problems[0].code == "operation_invalid"
         assert pm.load_script("demo", "episode_1.json")["segments"][0]["composition_ref"] == state["applied"]
