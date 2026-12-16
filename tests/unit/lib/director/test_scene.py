@@ -31,6 +31,22 @@ def test_shared_scene_round_trip(payload: Payload) -> None:
     assert scene_digest(scene) == "e250777bd98126e7bcc3edbaa52a9e0473655fb6912ef9bb040798a22b3812c0"
 
 
+def test_director_preserves_rig_and_timeline_and_rejects_orphaned_tracks(payload: Payload) -> None:
+    payload["objects"][0]["rig"] = {"head": [0, -30, 0]}
+    track = {
+        "target_id": "a",
+        "property": "position",
+        "interpolation": "linear",
+        "keyframes": [{"time_ms": 0, "value": [-1, 0, 0]}, {"time_ms": 5000, "value": [0, 0, 0]}],
+    }
+    payload["motion"] = {"schema_version": 1, "duration_ms": 5000, "tracks": [track], "markers": [], "follows": []}
+    scene = DirectorScene.model_validate(payload)
+    assert DirectorScene.model_validate_json(scene.model_dump_json()) == scene
+    track["target_id"] = "deleted"
+    with pytest.raises(ValidationError, match="motion target"):
+        DirectorScene.model_validate(payload)
+
+
 def test_empty_shot_and_unbound_objects(payload: Payload) -> None:
     assert not DirectorScene.model_validate({**payload, "objects": [], "aspect_ratio": "9:16"}).objects
     actor = payload["objects"][0]

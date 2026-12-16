@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from lib.director.motion import DirectorMotion, validate_motion
+from lib.director.pose import RigPose
 from lib.infra.content_digest import canonical_json_digest
 from lib.project.asset_types import ASSET_SPECS, validate_asset_name
 from lib.references.reference_catalog import derivative_reference, split_derivative_reference
@@ -85,6 +87,8 @@ class DirectorActor(_Transform):
     kind: Literal["actor"]
     proxy: ProxyColor
     pose: Literal["stand", "sit", "walk"]
+    # 新增可选通道缺省时不进入 v1 已保存快照的内容地址。
+    rig: RigPose | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _Primitive(_Transform):
@@ -141,6 +145,7 @@ class DirectorScene(_SceneModel):
     objects: list[DirectorObject] = Field(max_length=MAX_OBJECTS)
     cameras: list[DirectorCamera] = Field(min_length=1, max_length=MAX_CAMERAS)
     active_camera_id: Identifier
+    motion: DirectorMotion | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -174,6 +179,7 @@ class DirectorScene(_SceneModel):
                 point = target.point
             if point == camera.position:
                 raise ValueError("camera position and target must differ")
+        validate_motion(self)
         return self
 
 
