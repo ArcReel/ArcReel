@@ -105,24 +105,31 @@ it("窄侧栏没有会话时仅保留一个新会话入口，关闭面板后焦�
 });
 
 it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新会话", async () => {
-  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
-  await openWorkbench("live/assets");
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  await openWorkbench("live/episodes/1/shots");
   vi.useFakeTimers();
   // jsdom 没有布局。为面板及其锚点提供可见尺寸，让真实的动画走完。
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.testid === "studio-sidebar") {
+      return new DOMRect(8, 8, this.parentElement?.dataset.sidebar === "rail" ? 56 : 240, 884);
+    }
     return this.dataset.testid === "studio-agent" ? new DOMRect(72, 8, 380, 884) : new DOMRect(18, 400, 36, 36);
   });
   const toggle = () => fireEvent.keyDown(window, { key: "/" });
   const lenses = () => document.querySelectorAll("[data-agent-morph-lens]");
   toggle();
   expect(lenses()).toHaveLength(1);
-  act(() => vi.advanceTimersByTime(110));
+  act(() => vi.advanceTimersByTime(120));
+  expect(screen.getByTestId("studio-shell")).toHaveAttribute("data-sidebar", "rail");
   toggle();
   expect(screen.getByTestId("studio-session-new")).toHaveFocus();
   expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
   expect(lenses()).toHaveLength(1);
   act(() => vi.advanceTimersByTime(90));
+  const inner = screen.getByTestId("studio-sidebar").querySelector("[data-sidebar-inner]");
+  expect(inner).toHaveStyle({ opacity: "0" });
   toggle();
+  expect(inner).not.toHaveStyle({ opacity: "0" });
   act(() => vi.advanceTimersByTime(400));
   expect(screen.getByTestId("studio-agent")).toBeVisible();
   expect(lenses()).toHaveLength(0);

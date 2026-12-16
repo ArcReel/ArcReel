@@ -121,91 +121,96 @@ export function StudioSidebar() {
     <nav
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
-      className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "px-[6px] py-1.5 *:w-[calc(4rem-12px)]" : "p-2")}
+      className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2")}
     >
-      <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
-        <Link
-          href={ROUTE_APP_STUDIO}
-          aria-label={t("studio_back_to_projects")}
-          title={t("studio_back_to_projects")}
-          className={
-            rail
-              ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
-              : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          }
-        >
-          <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
-          {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
-          title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
-          disabled={rail && !layout.canExpandSidebar}
-          className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
-          onClick={() => setPreference(rail ? "full" : "rail")}
-        >
-          {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
-        </Button>
-      </div>
-
-      <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
-        {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
-          className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
-          <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
-            {rail ? <Clapperboard aria-hidden className="size-4" /> : [...title][0]}
-          </span>}
-        {!rail && <div className="min-w-0">
-          <h1 className="truncate font-semibold">{title}</h1>
-          <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
-        </div>}
-      </div>
-      {(["source", "assets"] as const).map(view => {
-        if (view === "source" && project?.content_mode === "ad") return null;
-        const label = t(`studio_${view}`);
-        const Icon = view === "source" ? BookOpen : Shapes;
-        return <button key={view} type="button" className={rowClass(location.view === view, rail)}
-          aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
-          title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
-          onMouseEnter={view === "source" ? warmProjectSource : undefined}
-          onFocus={view === "source" ? warmProjectSource : undefined}
-          onClick={() => go({ ...location, view, episode: null, selection: null })}>
-          <Icon className="size-4 shrink-0" />
-          {!rail && <><span className="flex-1 truncate">{label}</span>
-            {view === "assets" && <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{badge}</span>}</>}
-        </button>;
-      })}
-      {project?.content_mode === "ad" ? (
-        <div className="min-h-0 flex-1">
-          {location.view === "assets" && project.episodes[0] && <button type="button" className={rowClass(false, rail)}
-            aria-label={t("studio_back_to_workbench")} title={t("studio_back_to_workbench")}
-            onClick={() => go(switchEpisode(location, project.episodes[0].episode))}>
-            <Clapperboard className="size-4" />{!rail && t("studio_back_to_workbench")}
-          </button>}
-        </div>
-      ) : <EpisodeSection rail={rail} />}
-      <SessionSection rail={rail} />
-
-      <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
-        <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
-        <button
-          type="button"
-          aria-label={settingsLabel}
-          title={rail ? settingsLabel : undefined}
-          className={rowClass(location.view === "settings", rail)}
-          onClick={() => {
-            if (location.view === "settings") {
-              navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
-            } else {
-              go({ ...location, view: "settings", settingsTab: null });
+      <div
+        data-sidebar-inner=""
+        className={cn("flex min-h-0 flex-1 shrink-0 flex-col gap-1", rail && "w-[calc(4rem-12px)]")}
+      >
+        <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
+          <Link
+            href={ROUTE_APP_STUDIO}
+            aria-label={t("studio_back_to_projects")}
+            title={t("studio_back_to_projects")}
+            className={
+              rail
+                ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
+                : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             }
-          }}
-        >
-          {location.view === "settings" ? <ChevronLeft aria-hidden className="size-4" /> : <Settings2 aria-hidden className="size-4" />}
-          {rail ? null : <span className="truncate">{settingsLabel}</span>}
-        </button>
-        <AccountRow rail={rail} />
+          >
+            <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
+            {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
+          </Link>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
+            title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
+            disabled={rail && !layout.canExpandSidebar}
+            className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
+            onClick={() => setPreference(rail ? "full" : "rail")}
+          >
+            {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
+          </Button>
+        </div>
+
+        <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
+          {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
+            className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
+            <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
+              {rail ? <Clapperboard aria-hidden className="size-4" /> : [...title][0]}
+            </span>}
+          {!rail && <div className="min-w-0">
+            <h1 className="truncate font-semibold">{title}</h1>
+            <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
+          </div>}
+        </div>
+        {(["source", "assets"] as const).map(view => {
+          if (view === "source" && project?.content_mode === "ad") return null;
+          const label = t(`studio_${view}`);
+          const Icon = view === "source" ? BookOpen : Shapes;
+          return <button key={view} type="button" className={rowClass(location.view === view, rail)}
+            aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
+            title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
+            onMouseEnter={view === "source" ? warmProjectSource : undefined}
+            onFocus={view === "source" ? warmProjectSource : undefined}
+            onClick={() => go({ ...location, view, episode: null, selection: null })}>
+            <Icon className="size-4 shrink-0" />
+            {!rail && <><span className="flex-1 truncate">{label}</span>
+              {view === "assets" && <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{badge}</span>}</>}
+          </button>;
+        })}
+        {project?.content_mode === "ad" ? (
+          <div className="min-h-0 flex-1">
+            {location.view === "assets" && project.episodes[0] && <button type="button" className={rowClass(false, rail)}
+              aria-label={t("studio_back_to_workbench")} title={t("studio_back_to_workbench")}
+              onClick={() => go(switchEpisode(location, project.episodes[0].episode))}>
+              <Clapperboard className="size-4" />{!rail && t("studio_back_to_workbench")}
+            </button>}
+          </div>
+        ) : <EpisodeSection rail={rail} />}
+        <SessionSection rail={rail} />
+
+        <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
+          <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
+          <button
+            type="button"
+            aria-label={settingsLabel}
+            title={rail ? settingsLabel : undefined}
+            className={rowClass(location.view === "settings", rail)}
+            onClick={() => {
+              if (location.view === "settings") {
+                navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
+              } else {
+                go({ ...location, view: "settings", settingsTab: null });
+              }
+            }}
+          >
+            {location.view === "settings" ? <ChevronLeft aria-hidden className="size-4" /> : <Settings2 aria-hidden className="size-4" />}
+            {rail ? null : <span className="truncate">{settingsLabel}</span>}
+          </button>
+          <AccountRow rail={rail} />
+        </div>
       </div>
     </nav>
   );

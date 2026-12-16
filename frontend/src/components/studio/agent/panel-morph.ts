@@ -41,8 +41,8 @@ function spring(stiffness: number, duration: number) {
   const end = response(duration / 1000);
   return (ms: number) => response(Math.min(duration, Math.max(0, ms)) / 1000) / end;
 }
-const expand = spring(380, 340);
-const tuck = spring(500, 250);
+const expand = spring(300, 350);
+const tuck = spring(360, 290);
 
 function resolveSessionAnchor(sidebar: HTMLElement, id: string) {
   const create = sidebar.querySelector<HTMLElement>("#studio-session-new");
@@ -61,26 +61,27 @@ function measure(node: HTMLElement): Rect {
   return { x, y, width, height, radius };
 }
 
-function interpolate(a: Rect, b: Rect, u: number): Rect {
+function interpolate(a: Rect, b: Rect, u: number, opening: boolean): Rect {
+  // 打开时先横向铺开，内容透过雾面时，裁切边缘已经让出两侧图标的位置。
+  const horizontal = opening ? 1 - (1 - u) ** 4 : u;
   return {
     x: mix(a.x, b.x, u), y: mix(a.y, b.y, u),
-    width: mix(a.width, b.width, u), height: mix(a.height, b.height, u),
+    width: mix(a.width, b.width, horizontal), height: mix(a.height, b.height, u),
     radius: mix(a.radius, b.radius, u),
   };
 }
 
 function frameAt(start: Frame, finish: Columns & { rect: Rect }, opening: boolean, u: number): Frame {
-  const reveal = opening ? smooth(u, .14, .76) : smooth(u, 0, .36);
-  const bloom = opening ? smooth(u, 0, .34) : smooth(u, .34, .88);
-  const land = opening ? smooth(u, .58, 1) : smooth(u, .88, 1);
+  const reveal = opening ? smooth(u, .24, .80) : smooth(u, .06, .52);
+  const bloom = opening ? smooth(u, 0, .34) : smooth(u, .36, .84);
   return {
-    rect: interpolate(start.rect, finish.rect, u),
+    rect: interpolate(start.rect, finish.rect, u, opening),
     side: mix(start.side, finish.side, u), agent: mix(start.agent, finish.agent, u),
     content: mix(start.content, opening ? 1 : 0, reveal),
-    lift: mix(start.lift, 1, opening ? bloom : reveal) * (1 - land),
-    orb: mix(start.orb, opening ? 0 : .9, bloom) * (1 - land),
-    orbScale: mix(start.orbScale, opening ? 1.32 : .94, bloom),
-    contentScale: mix(start.contentScale, opening ? 1 : .93, reveal),
+    lift: opening ? mix(start.lift, 1, bloom) * (1 - smooth(u, .62, 1)) : 1 - smooth(u, .91, 1),
+    orb: opening ? mix(start.orb, 0, bloom) : mix(start.orb, 1, bloom) * (1 - smooth(u, .93, 1)),
+    orbScale: mix(start.orbScale, opening ? 1.32 : .95, bloom),
+    contentScale: mix(start.contentScale, opening ? 1 : .91, reveal),
   };
 }
 
@@ -145,8 +146,8 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   const before = source && measure(source);
   const start = previous ?? (before && {
     ...columns(opening ? undefined : before), rect: before,
-    content: opening ? 0 : 1, lift: opening ? 1 : 0, orb: opening ? .92 : 0,
-    orbScale: opening ? 1 : 1.25, contentScale: opening ? .94 : 1,
+    content: opening ? 0 : 1, lift: 1, orb: opening ? .92 : 0,
+    orbScale: opening ? 1 : 1.22, contentScale: opening ? .91 : 1,
   });
   const frozen = !opening && source && before?.width ? freeze(source) : null;
 
@@ -174,11 +175,13 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
   frost.className = "sg-agent-morph-frost";
   const orb = echo.cloneNode(true) as HTMLElement;
   lens.append(frost, orb);
-  const melt = document.documentElement.dataset.sgTransparency !== "reduce";
+  const sidebarInner = glide && shell.dataset.sidebar === "full"
+    ? sidebar.querySelector<HTMLElement>("[data-sidebar-inner]") : null;
+  sidebarInner?.style.setProperty("--sg-sidebar-full-w", `${finish.side}px`);
   const original = panel.style.cssText;
   Object.assign(panel.style, {
     position: "fixed", left: `${full.x}px`, top: `${full.y}px`, width: `${full.width}px`, height: `${full.height}px`,
-    zIndex: "60", margin: "0", pointerEvents: "none",
+    zIndex: "60", margin: "0", pointerEvents: "none", contain: "layout style",
   });
   frozen?.mount();
   document.body.append(lens);
@@ -197,6 +200,8 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
     }
     if (glide) {
       delete shell.dataset.agentMorphing;
+      sidebarInner?.style.removeProperty("--sg-sidebar-full-w");
+      sidebarInner?.style.removeProperty("opacity");
       // 后退或布局偏好变化时 React 可能已经写入新的列宽。
       if (shell.style.getPropertyValue("--studio-cols") === appliedColumns) {
         shell.style.setProperty("--studio-cols", finalColumns);
@@ -219,17 +224,22 @@ export function transitionAgentPanel(direction: Direction, session: string, upda
     panel.style.transform = `translate3d(${x - left - full.x}px,${y - top - full.y}px,0)`;
     panel.style.opacity = String(state.content);
     content.style.transform = `scale(${state.contentScale})`;
-    if (melt) content.style.filter = state.content === 1 ? "none" : `blur(${1.5 * (1 - state.content)}px)`;
 
     lens.style.transform = `translate3d(${x}px,${y}px,0)`;
     lens.style.width = `${width}px`;
     lens.style.height = `${height}px`;
     lens.style.borderRadius = `${radius}px`;
     lens.style.opacity = String(state.lift);
-    frost.style.opacity = String(1 - state.content);
+    frost.style.opacity = String(opening ? (1 - start.content) * (1 - smooth(u, .26, .74)) : 1 - state.content);
     orb.style.opacity = String(state.orb);
     orb.style.transform = `scale(${state.orbScale})`;
     if (glide) {
+      if (sidebarInner) {
+        const visible = smooth(state.side, finish.side * .56, finish.side * .94);
+        // 打开途中反向时列宽还没收窄，等回弹结束再显字，避免连续反向时闪现。
+        const reversing = previous && !opening && start.side !== finish.side;
+        sidebarInner.style.opacity = String(reversing ? Math.min(visible, smooth(u, .7, .94)) : visible);
+      }
       // 零列间距时把侧栏右侧的间距放进第一列；第二列已含面板右侧的间距。
       appliedColumns = `${(state.side + gap).toFixed(2)}px ${state.agent.toFixed(2)}px minmax(0,1fr)`;
       shell.style.setProperty("--studio-cols", appliedColumns);

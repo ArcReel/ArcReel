@@ -384,12 +384,15 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     column-gap: 0;
 
     & > [data-testid="studio-sidebar"] { grid-column: 1; margin-right: var(--studio-gap); }
+    /* 外层裁切，内部始终按最终列宽排版，避免收起面板时挤压标签。 */
+    &[data-sidebar="full"] [data-sidebar-inner] { width: calc(var(--sg-sidebar-full-w, 240px) - 1rem); }
     & > [data-testid="studio-workarea"] { grid-column: 3; }
     & .sg-resize { opacity: 0; pointer-events: none; }
 }
 
 .sg-agent-morph-lens {
     position: fixed;
+    will-change: transform, opacity;
     inset: 0 auto auto 0;
     z-index: 61;
     pointer-events: none;
@@ -413,8 +416,8 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     inset: 0;
     border-radius: inherit;
     background: var(--sg-glass-bg);
-    -webkit-backdrop-filter: blur(22px) saturate(1.85);
-    backdrop-filter: blur(22px) saturate(1.85);
+    -webkit-backdrop-filter: blur(12px) saturate(1.55);
+    backdrop-filter: blur(12px) saturate(1.55);
 }
 [data-sg-transparency="reduce"] .sg-agent-morph-frost {
     background: var(--sg-glass-solid);
