@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { PreviewCanvas } from "./PreviewCanvas";
 import { useStudioLayout } from "../layout/useStudioLayout";
 import type { StudioLocation, StudioStage } from "../studio-location";
 
@@ -71,16 +72,12 @@ function TopBar() {
   </div>;
 }
 
-function PreviewCanvas() {
-  return <div className="surface-media aspect-video w-[min(100cqw,calc(100cqh*16/9))] rounded-lg" />;
-}
-
-export function EditStageSkeleton({ header }: { header?: ReactNode }) {
+export function EditStageSkeleton({ header, portrait = false }: { header?: ReactNode; portrait?: boolean }) {
   return <Skeleton className="flex min-h-0 flex-1 flex-col gap-(--studio-gap)">
     <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
       {header ?? <Toolbar height="h-10" />}
       <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/60 dark:bg-black/20">
-        <PreviewCanvas />
+        <PreviewCanvas portrait={portrait} />
       </div>
       <div className="flex shrink-0 items-center gap-3 border-t px-2 py-1.5">
         <Bar className="h-7 w-24" /><Bar className="h-3 w-32" />
@@ -99,12 +96,12 @@ export function EditStageSkeleton({ header }: { header?: ReactNode }) {
   </Skeleton>;
 }
 
-export function ShotsStageSkeleton() {
+export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean }) {
   const { t, ready } = useTranslation("dashboard");
   return <Skeleton className="@container flex min-h-0 flex-1 flex-col">
     {ready && <span className="sr-only">{t("studio_script_loading")}</span>}
     <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/65 p-3 dark:bg-[#0D0F13]">
-      <PreviewCanvas />
+      <PreviewCanvas portrait={portrait} />
     </div>
     <div className="flex shrink-0 items-center justify-between px-3 py-2">
       <Bar className="h-4 w-1/3" /><Bar className="h-8 w-36" />

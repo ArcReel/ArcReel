@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,7 @@ function GenerationPanel({ clip }: { clip?: EditClip }) {
         if (!clip && event.target === event.currentTarget && event.propertyName === "grid-template-rows") setLast(undefined);
       }}>
       <div className="min-h-0 overflow-y-auto">
-        {shown && <GenerationFooter key={shown.id} clip={shown} />}
+        {shown && <GenerationFooter clip={shown} />}
       </div>
     </div>
   );
@@ -58,7 +59,8 @@ function GenerationFooter({ clip }: { clip: EditClip }) {
   const needsImage = shot && !shot.reference && !shot.image;
   const reason = t(`edit_view_issue_${clip.status}`, { clip: clipLabel(clip), missing: clip.missing });
   const blocked = session.exportRevision === null || read.revision === null || clip.status === "unit_deleted";
-  return <footer className="space-y-2 border-t p-3 text-xs">
+  // 换镜重新估价时，为两行提示和生成操作留位，避免报价返回前面板短暂收缩。
+  return <footer className={cn("space-y-2 border-t p-3 text-xs", shot && !blocked && "min-h-28")}>
     <p className="text-warn">{reason}</p>
     {needsImage && <p>{t("shots_video_needs_image")}</p>}
     {dirty && <p>{t("shots_unsaved")}</p>}

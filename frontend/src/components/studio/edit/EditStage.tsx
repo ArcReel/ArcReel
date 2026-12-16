@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
-import { previewAspect } from "@/utils/preview-aspect";
+import { previewAspect, type PreviewAspect } from "@/utils/preview-aspect";
 import { useStudio, useStudioProject } from "../studio-context";
+import { PreviewCanvas } from "../shared/PreviewCanvas";
 import { EditStageSkeleton } from "../shared/StudioSkeleton";
 import { StudioExport } from "../StudioExport";
 import { audioPlacements } from "./audio-sync";
@@ -132,6 +133,8 @@ function EditHeader() {
 export function EditStageBody() {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
+  const project = useStudioProject();
+  const aspect = project ? previewAspect(project) : "16:9";
   const header = session.timelines?.length || session.view ? <EditHeader /> : null;
   const missing = session.status === "missing";
   if (missing || session.status === "error") {
@@ -159,8 +162,8 @@ export function EditStageBody() {
   if (session.status === "empty") return (
     <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden"><EmptyTimelines /></div>
   );
-  if (session.status === "loading" || !session.view) return <EditStageSkeleton header={header} />;
-  return <ReadyStage key={session.view.readout.timeline.id} view={session.view} />;
+  if (session.status === "loading" || !session.view) return <EditStageSkeleton header={header} portrait={aspect === "9:16"} />;
+  return <ReadyStage key={session.view.readout.timeline.id} view={session.view} aspect={aspect} />;
 }
 
 function EmptyTimelines() {
@@ -188,10 +191,8 @@ function EmptyTimelines() {
   );
 }
 
-function ReadyStage({ view }: { view: EditView }) {
+function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect }) {
   const session = useEditSession();
-  const project = useStudioProject();
-  const aspect = previewAspect(project);
   const urlFor = useCallback(
     (clip: EditTimelinePreviewMedia["schedule"]["clips"][number]) =>
       API.getFileUrl(session.project, clip.video_path, clip.content_version_id ?? clip.video_version),
@@ -246,7 +247,7 @@ function ReadyStage({ view }: { view: EditView }) {
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
-    <div className="sg-content-enter flex min-h-0 flex-1 flex-col gap-(--studio-gap)" onKeyDown={onKeyDown}>
+    <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap)" onKeyDown={onKeyDown}>
       <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
         <EditHeader />
         <Preview player={player} view={view} aspect={aspect} />
@@ -267,7 +268,7 @@ function ReadyStage({ view }: { view: EditView }) {
   );
 }
 
-function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: "9:16" | "16:9" }) {
+function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: PreviewAspect }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   // 先解构：attachStage 交给 ref，其余字段才是渲染用的状态。
@@ -277,14 +278,11 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
   const layout = subtitleLayout(aspect);
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
-      <div
+      <PreviewCanvas
+        portrait={aspect === "9:16"}
         role="region"
         aria-label={t("edit_view_player_aria")}
         data-testid="edit-preview"
-        className={cn(
-          "@container-size relative overflow-hidden rounded-lg surface-media",
-          aspect === "9:16" ? "aspect-[9/16] w-[min(100cqw,calc(100cqh*9/16))]" : "aspect-video w-[min(100cqw,calc(100cqh*16/9))]",
-        )}
       >
         <div className="absolute inset-0 isolate">
           <div ref={attachStage} className="absolute inset-0 isolate" />
@@ -320,7 +318,7 @@ function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditVi
             {t("edit_saving")}
           </span>
         ) : null}
-      </div>
+      </PreviewCanvas>
     </div>
   );
 }

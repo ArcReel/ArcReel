@@ -28,6 +28,7 @@ function typing(target: EventTarget | null) {
 
 export function ShotsStage() {
   const read = useShotRead();
+  const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const [view, updateView] = useShotsView();
   useShotDraftGuard(read);
   const { location, go, appLinkId } = useStudio();
@@ -108,14 +109,14 @@ export function ShotsStage() {
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
-  if (read.status === "loading") return <ShotsStageSkeleton />;
+  if (read.status === "loading") return <ShotsStageSkeleton portrait={portrait} />;
   if (!ready || !read.shots.length) return <>
     <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
     <StudioFailureCanvas scriptOnly />
   </>;
-  return <div className="sg-content-enter relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
+  return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
-      <ShotPreview read={read} videoRef={videoRef} />
+      <ShotPreview read={read} videoRef={videoRef} portrait={portrait} />
       <ShotFilmstripDock read={read} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
@@ -162,7 +163,7 @@ export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
   }, [target, revision, draft?.written]);
 }
 
-function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
+function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const [view, updateView, selectPreview] = useShotsView();
@@ -180,7 +181,6 @@ function ShotPreview({ read, videoRef }: { read: EpisodeScriptRead; videoRef: Re
   const resource = video ? videoResource(read.kind) : "storyboards";
   const history = useVersions(location.project, resource, shot?.id ?? null);
   const unselected = video && !shot?.video ? history.list?.[0] : undefined;
-  const portrait = useStudioProject()?.aspect_ratio === "9:16";
   const draft = useShotDrafts((s) => id && location.episode ? s.drafts[shotDraftKey({ project: location.project, episode: location.episode, id })] : undefined);
   const disabled = !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
   const openImage = () => updateView({ viewing: true, viewerMode: "image" });

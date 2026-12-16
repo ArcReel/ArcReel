@@ -769,12 +769,6 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 
 @media (prefers-reduced-motion: no-preference) {
     html:not([data-sg-motion="reduce"], [data-sg-motion="reduced"]) {
-        .sg-content-enter {
-            opacity: 1;
-            transition: opacity 160ms var(--ease-out);
-            @starting-style { opacity: 0; }
-        }
-
         .edit-generation {
             transition: grid-template-rows 180ms var(--sg-ease-out), opacity 180ms var(--sg-ease-out);
         }
