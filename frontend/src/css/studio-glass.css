@@ -8,7 +8,7 @@
    三层材质：
    - 底布（surface-canvas）：页面背景。
    - 浮岛（surface-island / surface-raised / surface-well）：台词、稿件、画面、时间线与长对话，始终不透明。
-   - 液态玻璃（glass-surface / glass-media）：只给顶栏、工具坞、浮层、Agent 面板等控制层。
+   - 液态玻璃（glass-surface / glass-media）：只给顶栏、工具坞、浮层、Agent 输入框等控制层。
      两者自带 position: relative 以承载高光层，可用 absolute / sticky / fixed 覆盖。
 
    深浅沿用 theme.ts 的 .dark 类；减少透明度与减弱动态由 studio-glass.ts 解析后写成
@@ -375,39 +375,88 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     animation-iteration-count: 1 !important;
 }
 
-/* ---------- Agent 面板从会话行形变展开、收回原行（components/studio/agent/panel-morph.ts） ----------
-   只有带 data-agent-morph 的一对元素参与；页面其余部分不做整页淡入淡出，布局变化即时完成。 */
-html[data-studio-glass] [data-agent-morph] {
-    view-transition-name: studio-agent;
+/* 形变期间只改变外层网格。间距计入列宽，面板离开网格后仍保留舞台的位置。 */
+@property --studio-cols {
+    syntax: "*";
+    inherits: false;
 }
-html[data-studio-glass]::view-transition-old(root),
-html[data-studio-glass]::view-transition-new(root) {
-    animation: none;
+[data-agent-morphing="true"] {
+    column-gap: 0;
+
+    & > [data-testid="studio-sidebar"] { grid-column: 1; margin-right: var(--studio-gap); }
+    /* 外层裁切，内部始终按最终列宽排版，避免收起面板时挤压标签。 */
+    &[data-sidebar="full"] [data-sidebar-inner] { width: calc(var(--sg-sidebar-full-w, 240px) - 1rem); }
+    & > [data-testid="studio-workarea"] { grid-column: 3; }
+    & .sg-resize { opacity: 0; pointer-events: none; }
 }
-html[data-studio-glass]::view-transition-group(studio-agent) {
-    animation-duration: 280ms;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
-    border-radius: 0.75rem;
-    overflow: clip;
+
+.sg-agent-morph-lens {
+    position: fixed;
+    will-change: transform, opacity;
+    inset: 0 auto auto 0;
+    z-index: 61;
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    box-shadow: var(--sg-shadow-pop), inset 0 0 0 1px var(--sg-brand-line);
 }
-html[data-studio-glass]::view-transition-old(studio-agent),
-html[data-studio-glass]::view-transition-new(studio-agent) {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: left top;
+.sg-agent-morph-lens::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: linear-gradient(148deg, var(--sg-glass-rim-hi), transparent 42% 64%, var(--sg-glass-rim-lo));
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
 }
-html[data-studio-glass]::view-transition-old(studio-agent) {
-    animation: sg-morph-fade-out 140ms ease-out both;
+/* 先退去雾面，再收起高光，让对话在落定前就能读清。 */
+.sg-agent-morph-frost {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--sg-glass-bg);
+    -webkit-backdrop-filter: blur(12px) saturate(1.55);
+    backdrop-filter: blur(12px) saturate(1.55);
 }
-html[data-studio-glass]::view-transition-new(studio-agent) {
-    animation: sg-morph-fade-in 200ms 60ms ease-out both;
+[data-sg-transparency="reduce"] .sg-agent-morph-frost {
+    background: var(--sg-glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
-@keyframes sg-morph-fade-out {
-    to { opacity: 0; }
+
+/* Base UI 在收起过渡结束后卸载工作记录和计划内容。 */
+.sg-agent-fold { display: grid; grid-template-rows: 1fr; }
+.sg-agent-fold:is([data-starting-style], [data-ending-style]) { grid-template-rows: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-sg-motion="reduce"]) .sg-agent-fold {
+        transition-property: grid-template-rows, opacity;
+        transition-duration: 180ms;
+        transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+    }
+    html:not([data-sg-motion="reduce"]) .sg-agent-fold[data-ending-style] { transition-duration: 140ms; }
 }
-@keyframes sg-morph-fade-in {
-    from { opacity: 0; }
+
+/* 工作台内容就绪后淡入。检查器操作区退出时由 ShotPresence 保留最后一帧。 */
+.sg-content-enter { opacity: 1; }
+.shot-action-fold { display: grid; grid-template-rows: 1fr; }
+.shot-action-fold[inert] { grid-template-rows: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+    html[data-sg-motion="full"] .sg-content-enter {
+        transition: opacity 160ms var(--ease-out);
+        @starting-style { opacity: 0; }
+    }
+    html[data-sg-motion="full"] .shot-action-fold {
+        transition-property: grid-template-rows, opacity, transform;
+        transition-duration: 180ms;
+        transition-timing-function: var(--sg-ease-out);
+        @starting-style { grid-template-rows: 0fr; opacity: 0; transform: translateY(6px); }
+    }
+    html[data-sg-motion="full"] .shot-action-fold[inert] {
+        transform: translateY(6px);
+        transition-duration: 140ms;
+        transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+    }
 }
 
 /* 外来改动沿对象内缘高亮，不改布局或占用焦点环。 */
@@ -442,11 +491,13 @@ html[data-studio-glass] [data-change-dot]::after {
     transform-origin: var(--transform-origin, center);
     transition: opacity 160ms var(--sg-ease-out), scale 160ms var(--sg-ease-out);
 }
+/* 模型选择器失焦时也要保留与权限菜单相同的玻璃退场。 */
+.sg-popup[data-instant]:not([data-instant="dismiss"], .sg-agent-picker) { transition-duration: 0ms; }
 .sg-popup[data-ending-style] {
     transition-duration: 135ms;
     transition-timing-function: cubic-bezier(.4, 0, 1, 1);
 }
-.sg-popup[data-instant]:not([data-instant="dismiss"]) { transition-duration: 0ms; }
+.sg-agent-picker { will-change: opacity, scale; }
 .sg-popup:is([data-starting-style], [data-ending-style]) { opacity: 0; scale: .96; }
 @starting-style {
     .sg-popup { opacity: 0; scale: .96; }

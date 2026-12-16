@@ -8,7 +8,7 @@ import type { TodoItem } from "@/types";
 
 
 /** 消息流里最新的一版计划：未完成时默认展开，可折叠；不常驻在输入框上方。 */
-export function PlanCard({ todos }: { todos: TodoItem[] }) {
+export function AgentPlanCard({ todos }: { todos: TodoItem[] }) {
   const { t } = useTranslation("dashboard");
   const done = todos.filter((todo) => todo.status === "completed").length;
   const finished = done === todos.length;
@@ -17,11 +17,11 @@ export function PlanCard({ todos }: { todos: TodoItem[] }) {
   if (todos.length === 0) return null;
 
   return (
-    <div data-testid="agent-plan" className="my-1 rounded-lg border border-border bg-card/60 px-1 py-0.5">
+    <div data-testid="agent-plan" className="surface-well my-1 rounded-xl px-1.5 py-1">
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="w-full justify-start" />}>
           {current ? (
-            <span aria-hidden className="size-1.5 shrink-0 animate-breath rounded-full bg-primary" />
+            <span aria-hidden className="size-1.5 shrink-0 motion-safe:in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
           ) : finished ? (
             <Check aria-hidden className="text-muted-foreground" />
           ) : (
@@ -37,19 +37,21 @@ export function PlanCard({ todos }: { todos: TodoItem[] }) {
           </span>
           <ChevronDown aria-hidden data-icon="inline-end" className="text-muted-foreground transition-transform group-aria-expanded/button:rotate-180" />
         </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div
-            role="region"
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
-            tabIndex={0}
-            aria-label={t("todo_list_label")}
-            className="relative max-h-64 overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <ul className="flex flex-col gap-1">
-              {todos.map((todo, index) => (
-                <TodoRow key={`${index}-${todo.content}`} todo={todo} />
-              ))}
-            </ul>
+        <CollapsibleContent className="sg-agent-fold" inert={!open}>
+          <div className="min-h-0 overflow-hidden">
+            <div
+              role="region"
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+              tabIndex={0}
+              aria-label={t("todo_list_label")}
+              className="relative max-h-64 overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
+            >
+              <ul className="flex flex-col gap-1">
+                {todos.map((todo, index) => (
+                  <TodoRow key={`${index}-${todo.content}`} todo={todo} />
+                ))}
+              </ul>
+            </div>
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -66,7 +68,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
         {status === "completed" ? (
           <Check aria-label={t("todo_status_completed")} className="size-3.5 text-muted-foreground" />
         ) : status === "in_progress" ? (
-          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 animate-breath rounded-full bg-primary" />
+          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 motion-safe:in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
         ) : (
           <Circle aria-label={t("todo_status_pending")} className="size-3 text-muted-foreground" />
         )}
@@ -74,7 +76,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
       <span
         className={cn(
           "min-w-0",
-          status === "completed" && "text-muted-foreground line-through",
+          status === "completed" && "text-muted-foreground",
           status === "in_progress" && "text-foreground",
           status === "pending" && "text-subtle-foreground",
         )}

@@ -44,7 +44,6 @@ interface ComposerDraft {
 interface AssistantState {
   sessions: SessionMeta[];
   currentSessionId: string | null;
-  sessionsLoading: boolean;
 
   entries: TimelineEntry[];
   draft: DraftMirror | null;
@@ -58,6 +57,8 @@ interface AssistantState {
   input: string;
   /** 未发送的输入框文字与引用，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
   composerDrafts: Record<string, ComposerDraft>;
+  /** 当前会话已提交的画布引用。排队时保留，直到对应用户条目进入消息流才标记。 */
+  submittedRefs: Record<string, DraftRef>;
   sending: boolean;
   interrupting: boolean;
   error: string | null;
@@ -67,7 +68,6 @@ interface AssistantState {
   startupFailureOrigin: StartupFailureOrigin | null;
 
   sessionStatus: SessionStatus | null;
-  sessionStatusDetail: string | null;
   sessionConfig: AgentSessionConfig | null;
   contextUsage: ContextUsageSnapshot | null;
   switchingConfig: boolean;
@@ -78,12 +78,6 @@ interface AssistantState {
   respondingApprovalId: string | null;
 
   skills: SkillInfo[];
-  skillsLoading: boolean;
-
-  editingTurnUuid: string | null;
-
-  currentProject: string | null;
-
   isDraftSession: boolean;
 
   sessionResumeSignals: SessionResumeSignal[];
@@ -92,7 +86,6 @@ interface AssistantState {
 
   setSessions: (sessions: SessionMeta[]) => void;
   setCurrentSessionId: (id: string | null) => void;
-  setSessionsLoading: (loading: boolean) => void;
   setEntries: (entries: TimelineEntry[]) => void;
   appendEntry: (entry: TimelineEntry) => void;
   setDraftSnapshot: (draft: DraftState | null, rev: number) => void;
@@ -115,7 +108,6 @@ interface AssistantState {
   setSessionListError: (error: string | null) => void;
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
-  setSessionStatusDetail: (detail: string | null) => void;
   setSessionConfig: (config: AgentSessionConfig | null) => void;
   setContextUsage: (usage: ContextUsageSnapshot | null) => void;
   setSwitchingConfig: (switching: boolean) => void;
@@ -128,9 +120,6 @@ interface AssistantState {
   clearPendingApprovals: () => void;
   setRespondingApprovalId: (id: string | null) => void;
   setSkills: (skills: SkillInfo[]) => void;
-  setSkillsLoading: (loading: boolean) => void;
-  setEditingTurnUuid: (uuid: string | null) => void;
-  setCurrentProject: (project: string | null) => void;
   setIsDraftSession: (draft: boolean) => void;
   notifySessionResumed: (projectName: string, sessionId: string) => void;
   requestSessionResync: (projectName: string, refreshList?: boolean) => void;
@@ -180,7 +169,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
   return {
     sessions: [],
     currentSessionId: null,
-    sessionsLoading: false,
     entries: [],
     draft: null,
     draftRev: 0,
@@ -191,6 +179,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     queuedMessages: [],
     input: "",
     composerDrafts: {},
+    submittedRefs: {},
     sending: false,
     interrupting: false,
     error: null,
@@ -199,7 +188,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     startupFailure: null,
     startupFailureOrigin: null,
     sessionStatus: null,
-    sessionStatusDetail: null,
     sessionConfig: null,
     contextUsage: null,
     switchingConfig: false,
@@ -208,16 +196,12 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     pendingApprovals: [],
     respondingApprovalId: null,
     skills: [],
-    skillsLoading: false,
-    editingTurnUuid: null,
-    currentProject: null,
     isDraftSession: false,
     sessionResumeSignals: [],
     sessionActivities: {},
 
     setSessions: (sessions) => set({ sessions }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
-    setSessionsLoading: (loading) => set({ sessionsLoading: loading }),
 
     setEntries: (entries) => {
       const prevEntries = get().entries;
@@ -285,6 +269,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       set({
         entries: [],
         queuedMessages: [],
+        submittedRefs: {},
         draft: null,
         draftRev: 0,
         turns: [],
@@ -293,7 +278,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         startupFailure: null,
         startupFailureOrigin: null,
         interrupting: false,
-        editingTurnUuid: null,
         sessionConfig: null,
         contextUsage: null,
       });
@@ -356,7 +340,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setStartupFailure: (failure, origin = "send") =>
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),
-    setSessionStatusDetail: (detail) => set({ sessionStatusDetail: detail }),
     setSessionConfig: (config) => set({ sessionConfig: config }),
     setContextUsage: (usage) => set({ contextUsage: usage }),
     setSwitchingConfig: (switching) => set({ switchingConfig: switching }),
@@ -388,9 +371,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     clearPendingApprovals: () => set({ pendingApprovals: [], respondingApprovalId: null }),
     setRespondingApprovalId: (respondingApprovalId) => set({ respondingApprovalId }),
     setSkills: (skills) => set({ skills }),
-    setSkillsLoading: (loading) => set({ skillsLoading: loading }),
-    setEditingTurnUuid: (uuid) => set({ editingTurnUuid: uuid }),
-    setCurrentProject: (project) => set({ currentProject: project, sessionListError: null }),
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
     notifySessionResumed: (projectName, sessionId) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),

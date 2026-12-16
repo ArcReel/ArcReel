@@ -113,15 +113,16 @@ export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean })
   </Skeleton>;
 }
 
-export function StageSkeleton({ stage }: { stage: StudioStage }) {
+function StageSkeleton({ stage }: { stage: StudioStage | Exclude<StudioLocation["view"], "workbench"> }) {
   if (stage === "edit") return <EditStageSkeleton />;
   if (stage === "shots") return <ShotsStageSkeleton />;
-  return <SourceDeskSkeleton />;
+  if (stage === "source" || stage === "script") return <SourceDeskSkeleton />;
+  return <Skeleton className="flex flex-col"><Toolbar height="h-[48px]" /></Skeleton>;
 }
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
-  const stage = location.stage;
+  const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
     style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
     <div style={{ width: layout.sidebarPx }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
@@ -131,7 +132,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
           <Bar className="size-5 shrink-0" />{layout.sidebar === "full" && <Bar className={`h-3 ${width}`} />}
         </div>)}
     </div>
-    {layout.agentPx > 0 && <div className="surface-island shrink-0" style={{ width: layout.agentPx }} />}
+    {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
       <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
@@ -191,4 +192,25 @@ export function HistorySkeleton() {
       <div className="p-4"><ScriptCardsSkeleton diff /></div>
     </div>
   </div>;
+}
+
+export function AgentTranscriptSkeleton() {
+  return <Skeleton className="min-h-0 flex-1 space-y-5 overflow-hidden p-4">
+    {[1, 2].map(row => <div key={row} className="space-y-3">
+      <Bar className="ml-auto h-12 w-3/4" /><Bar className="h-5 w-1/3" />
+      <Bar /><Bar /><Bar className="h-3 w-2/3" />
+    </div>)}
+  </Skeleton>;
+}
+
+export function AgentOptionsSkeleton({ columns = 1 }: { columns?: number }) {
+  return <Skeleton className="flex flex-1 gap-3 p-2">
+    {Array.from({ length: columns }, (_, i) => <div key={i} className="flex-1 space-y-3">
+      <Bar className="h-6 w-full" /><Bar /><Bar className="h-3 w-2/3" /><Bar />
+    </div>)}
+  </Skeleton>;
+}
+
+export function AgentPickerSkeleton() {
+  return <Skeleton className="flex min-w-0 flex-1 gap-2"><Bar className="h-6 w-1/2" /><Bar className="h-6 w-1/4" /></Skeleton>;
 }

@@ -36,13 +36,14 @@ export function TaskCenterPopover(props: Scope) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         data-testid={global ? "lobby-tasks" : "studio-tasks"}
-        aria-label={global && pending ? `${t("studio_tasks")} · ${pending}` : t("studio_tasks")}
+        aria-label={compact && pending ? `${t("studio_tasks")} · ${pending}` : t("studio_tasks")}
         title={t("studio_tasks")}
         className={cn("sg-press relative flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-xl px-2 text-sm transition-transform duration-150 hover:bg-muted aria-expanded:bg-accent",
           !global && "w-full")}>
         <ListChecks aria-hidden className="size-4" />
         {!compact && <span className="flex-1 text-left">{t("studio_tasks")}</span>}
-        {pending > 0 && <span className={cn("rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums",
+        {pending > 0 && !global && props.rail ? <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" /> :
+          pending > 0 && <span className={cn("rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums",
           compact && "absolute -top-0.5 right-0")}>{pending}</span>}
       </PopoverTrigger>
       <PopoverContent side={global ? "bottom" : "right"} align="end" sideOffset={10}

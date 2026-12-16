@@ -1,8 +1,8 @@
-import { useImperativeHandle, useMemo, type Ref } from "react";
-import { Bot } from "lucide-react";
+import { useState, useImperativeHandle, useMemo, type Ref } from "react";
+import { AgentEmptyState } from "./AgentEmptyState";
 import { useTranslation } from "react-i18next";
 import type { ImagePayload, TimelineEntry } from "@/types";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { AgentTranscriptSkeleton } from "../shared/StudioSkeleton";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -15,30 +15,30 @@ import {
 import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { ArrivedFailuresContext } from "./arrived-failures";
-import { buildDisplayItems } from "./display-items";
+import { buildDisplayItems } from "./model/display-items";
 import { MessageRow } from "./MessageRow";
-import { canEditUserTurn } from "./utils";
+import { canEditUserTurn } from "./model/utils";
 
 
-export interface MessageFlowHandle {
+export interface AgentMessageListHandle {
   scrollToEnd: () => void;
 }
 
-interface MessageFlowProps {
-  ref?: Ref<MessageFlowHandle>;
+interface AgentMessageListProps {
+  ref?: Ref<AgentMessageListHandle>;
   onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
   onRetryStartup?: () => void;
 }
 
-export function MessageFlow(props: MessageFlowProps) {
+export function AgentMessageList(props: AgentMessageListProps) {
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-      <MessageFlowBody {...props} />
+      <AgentMessageListBody {...props} />
     </MessageScrollerProvider>
   );
 }
 
-function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps) {
+function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessageListProps) {
   const { t } = useTranslation("dashboard");
   const { scrollToEnd } = useMessageScroller();
   useImperativeHandle(ref, () => ({ scrollToEnd: () => void scrollToEnd() }), [scrollToEnd]);
@@ -46,8 +46,7 @@ function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps
   const turns = useAssistantStore((s) => s.turns);
   const draftTurn = useAssistantStore((s) => s.draftTurn);
   const messagesLoading = useAssistantStore((s) => s.messagesLoading);
-  const editingTurnUuid = useAssistantStore((s) => s.editingTurnUuid);
-  const setEditingTurnUuid = useAssistantStore((s) => s.setEditingTurnUuid);
+  const [editingTurnUuid, setEditingTurnUuid] = useState<string | null>(null);
   const sending = useAssistantStore((s) => s.sending);
   const hasPendingQuestion = useAssistantStore((s) => Boolean(s.pendingQuestion));
   const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
@@ -59,18 +58,7 @@ function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps
   const arrived = useMemo(() => arrivedFailures(entries, historySeq), [entries, historySeq]);
 
   if (items.length === 0 && !startupFailure) {
-    if (messagesLoading) return <div className="min-h-0 flex-1" />;
-    return (
-      <Empty className="min-h-0 flex-1">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Bot aria-hidden />
-          </EmptyMedia>
-          <EmptyTitle>{t("start_chat_hint")}</EmptyTitle>
-          <EmptyDescription>{t("quick_skill_hint")}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    );
+    return messagesLoading ? <AgentTranscriptSkeleton /> : <AgentEmptyState />;
   }
 
   return (
@@ -92,7 +80,7 @@ function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps
                   submitting={sending}
                   onStartEdit={setEditingTurnUuid}
                   onCancelEdit={() => setEditingTurnUuid(null)}
-                  onSubmitEdit={onSubmitEdit ?? (() => {})}
+                  onSubmitEdit={onSubmitEdit}
                 />
               </MessageScrollerItem>
             ))}

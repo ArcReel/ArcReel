@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
-import { DeleteSessionDialog } from "@/components/copilot/DeleteSessionDialog";
+import { StudioDeleteSessionDialog } from "./agent/StudioDeleteSessionDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
@@ -59,6 +59,26 @@ function SessionStateIcon({ state, className }: { state: SessionState; className
   return <span aria-hidden className={cn(base, "grid place-items-center")}>
     <span className={cn("size-2 rounded-full", state === "completed" ? "bg-good" : "border border-(--sg-idle)")} />
   </span>;
+}
+
+const BADGE_CLASS: Record<SessionState, string> = {
+  attention: "grid size-3.5 place-items-center bg-warn text-(--sg-island)",
+  error: "size-2.5 bg-destructive",
+  running: "size-2.5 bg-primary",
+  completed: "size-2 bg-good",
+  interrupted: "size-2 bg-warn/80",
+  idle: "size-2 border border-(--sg-idle) bg-(--sg-island)",
+};
+
+function SessionOrb({ state }: { state: SessionState }) {
+  return (
+    <span aria-hidden className="relative inline-flex">
+      <BrandOrb size="sm" busy={state === "running"} />
+      <span className={cn("absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-(--sg-island)", BADGE_CLASS[state])}>
+        {state === "attention" && <Hand className="size-2" strokeWidth={3} />}
+      </span>
+    </span>
+  );
 }
 
 const AGGREGATE_ORDER: SessionState[] = ["attention", "error", "running"];
@@ -101,91 +121,96 @@ export function StudioSidebar() {
     <nav
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
-      className={cn("surface-island flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden", rail ? "p-1.5" : "p-2")}
+      className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2")}
     >
-      <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
-        <Link
-          href={ROUTE_APP_STUDIO}
-          aria-label={t("studio_back_to_projects")}
-          title={t("studio_back_to_projects")}
-          className={
-            rail
-              ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
-              : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          }
-        >
-          <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
-          {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
-          title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
-          disabled={rail && !layout.canExpandSidebar}
-          className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
-          onClick={() => setPreference(rail ? "full" : "rail")}
-        >
-          {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
-        </Button>
-      </div>
-
-      <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
-        {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
-          className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
-          <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
-            {[...title][0]}
-          </span>}
-        {!rail && <div className="min-w-0">
-          <h1 className="truncate font-semibold">{title}</h1>
-          <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
-        </div>}
-      </div>
-      {(["source", "assets"] as const).map(view => {
-        if (view === "source" && project?.content_mode === "ad") return null;
-        const label = t(`studio_${view}`);
-        const Icon = view === "source" ? BookOpen : Shapes;
-        return <button key={view} type="button" className={rowClass(location.view === view, rail)}
-          aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
-          title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
-          onMouseEnter={view === "source" ? warmProjectSource : undefined}
-          onFocus={view === "source" ? warmProjectSource : undefined}
-          onClick={() => go({ ...location, view, episode: null, selection: null })}>
-          <Icon className="size-4 shrink-0" />
-          {!rail && <><span className="flex-1 truncate">{label}</span>
-            {view === "assets" && <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{badge}</span>}</>}
-        </button>;
-      })}
-      {project?.content_mode === "ad" ? (
-        <div className="min-h-0 flex-1">
-          {location.view === "assets" && project.episodes[0] && <button type="button" className={rowClass(false, rail)}
-            aria-label={t("studio_back_to_workbench")} title={t("studio_back_to_workbench")}
-            onClick={() => go(switchEpisode(location, project.episodes[0].episode))}>
-            <Clapperboard className="size-4" />{!rail && t("studio_back_to_workbench")}
-          </button>}
-        </div>
-      ) : <EpisodeSection rail={rail} />}
-      <SessionSection rail={rail} />
-
-      <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
-        <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
-        <button
-          type="button"
-          aria-label={settingsLabel}
-          title={rail ? settingsLabel : undefined}
-          className={rowClass(location.view === "settings", rail)}
-          onClick={() => {
-            if (location.view === "settings") {
-              navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
-            } else {
-              go({ ...location, view: "settings", settingsTab: null });
+      <div
+        data-sidebar-inner=""
+        className={cn("flex min-h-0 flex-1 shrink-0 flex-col gap-1", rail && "w-[calc(4rem-12px)]")}
+      >
+        <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
+          <Link
+            href={ROUTE_APP_STUDIO}
+            aria-label={t("studio_back_to_projects")}
+            title={t("studio_back_to_projects")}
+            className={
+              rail
+                ? buttonVariants({ variant: "ghost", size: "icon-sm", className: "text-muted-foreground hover:text-foreground" })
+                : "sg-press mr-auto inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-medium leading-none text-muted-foreground transition-[background-color,color,transform] duration-150 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             }
-          }}
-        >
-          {location.view === "settings" ? <ChevronLeft aria-hidden className="size-4" /> : <Settings2 aria-hidden className="size-4" />}
-          {rail ? null : <span className="truncate">{settingsLabel}</span>}
-        </button>
-        <AccountRow rail={rail} />
+          >
+            <ChevronLeft aria-hidden className={rail ? "size-4" : "size-3.5 shrink-0"} />
+            {!rail && <span className="leading-none">{t("studio_lobby_title")}</span>}
+          </Link>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
+            title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
+            disabled={rail && !layout.canExpandSidebar}
+            className="text-muted-foreground hover:text-foreground disabled:pointer-events-auto disabled:cursor-not-allowed"
+            onClick={() => setPreference(rail ? "full" : "rail")}
+          >
+            {rail ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
+          </Button>
+        </div>
+
+        <div title={title} className={cn("sd-proj mb-1 flex shrink-0 items-center gap-2.5 rounded-2xl", rail ? "justify-center" : "bg-muted p-2")}>
+          {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
+            className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
+            <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
+              {rail ? <Clapperboard aria-hidden className="size-4" /> : [...title][0]}
+            </span>}
+          {!rail && <div className="min-w-0">
+            <h1 className="truncate font-semibold">{title}</h1>
+            <p className="truncate text-xs text-muted-foreground">{[project && t(mode), typeof ratio === "string" ? ratio : ratio?.video ?? ratio?.storyboard].filter(Boolean).join(" · ")}</p>
+          </div>}
+        </div>
+        {(["source", "assets"] as const).map(view => {
+          if (view === "source" && project?.content_mode === "ad") return null;
+          const label = t(`studio_${view}`);
+          const Icon = view === "source" ? BookOpen : Shapes;
+          return <button key={view} type="button" className={rowClass(location.view === view, rail)}
+            aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
+            title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
+            onMouseEnter={view === "source" ? warmProjectSource : undefined}
+            onFocus={view === "source" ? warmProjectSource : undefined}
+            onClick={() => go({ ...location, view, episode: null, selection: null })}>
+            <Icon className="size-4 shrink-0" />
+            {!rail && <><span className="flex-1 truncate">{label}</span>
+              {view === "assets" && <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{badge}</span>}</>}
+          </button>;
+        })}
+        {project?.content_mode === "ad" ? (
+          <div className="min-h-0 flex-1">
+            {location.view === "assets" && project.episodes[0] && <button type="button" className={rowClass(false, rail)}
+              aria-label={t("studio_back_to_workbench")} title={t("studio_back_to_workbench")}
+              onClick={() => go(switchEpisode(location, project.episodes[0].episode))}>
+              <Clapperboard className="size-4" />{!rail && t("studio_back_to_workbench")}
+            </button>}
+          </div>
+        ) : <EpisodeSection rail={rail} />}
+        <SessionSection rail={rail} />
+
+        <div className="flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
+          <TaskCenterPopover project={location.project} rail={rail} openFocus={openFocus} />
+          <button
+            type="button"
+            aria-label={settingsLabel}
+            title={rail ? settingsLabel : undefined}
+            className={rowClass(location.view === "settings", rail)}
+            onClick={() => {
+              if (location.view === "settings") {
+                navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
+              } else {
+                go({ ...location, view: "settings", settingsTab: null });
+              }
+            }}
+          >
+            {location.view === "settings" ? <ChevronLeft aria-hidden className="size-4" /> : <Settings2 aria-hidden className="size-4" />}
+            {rail ? null : <span className="truncate">{settingsLabel}</span>}
+          </button>
+          <AccountRow rail={rail} />
+        </div>
       </div>
     </nav>
   );
@@ -213,17 +238,14 @@ function EpisodeSection({ rail }: { rail: boolean }) {
   }, [current, rail, episodes.length]);
 
   return (
-    <section aria-labelledby="studio-episodes-heading" className="flex min-h-0 flex-1 flex-col gap-0.5">
-      <div className="flex items-center justify-between">
-        <h2
-          id="studio-episodes-heading"
-          className={rail ? "sr-only" : "shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground"}
-        >
+    <section aria-label={rail ? t("studio_episodes") : undefined} aria-labelledby={rail ? undefined : "studio-episodes-heading"} className="flex min-h-0 flex-1 flex-col gap-0.5">
+      {!rail && <div className="flex items-center justify-between">
+        <h2 id="studio-episodes-heading" className="shrink-0 px-2 pt-1 text-xs font-medium text-muted-foreground">
           {t("studio_episodes")} · {episodes.length}
         </h2>
         <NewEpisode />
-      </div>
-      <div ref={listRef} data-testid="studio-episode-list" className="flex min-h-0 flex-1 flex-col gap-0.5 relative overflow-y-auto">
+      </div>}
+      <div ref={listRef} data-testid="studio-episode-list" className={cn("relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto", rail && "[scrollbar-width:none]")}>
         {episodes.length === 0 && !rail ? (
           <div className="px-2 py-1.5 text-sm">
             <p className="font-medium">{t("studio_episode_empty_title")}</p>
@@ -276,10 +298,10 @@ function SessionSection({ rail }: { rail: boolean }) {
   const { deleteSession } = useStudioAgent();
   const sessions = useAssistantStore((s) => s.sessions);
   const draftOpen = useAssistantStore((s) => s.isDraftSession && s.currentSessionId === null);
-  const collapsed = useStudioStore((s) => s.sessionsCollapsed);
+  const collapsed = useStudioStore((s) => !rail && s.sessionsCollapsed);
   const setCollapsed = useStudioStore((s) => s.setSessionsCollapsed);
   const [toDelete, setToDelete] = useState<SessionMeta | null>(null);
-  const aggregate = aggregateState(sessions, location.session);
+  const aggregate = rail ? null : aggregateState(sessions, location.session);
   const stateLabel = (state: SessionState) => t(`studio_session_status_${state}`);
   // 已经开着一个空白新会话时，新建按钮只是把它带到前面，不再叠一份。
   const newOpen = location.session === NEW_SESSION && draftOpen;
@@ -290,43 +312,40 @@ function SessionSection({ rail }: { rail: boolean }) {
       data-state={collapsed ? "collapsed" : "expanded"}
       className={cn("flex shrink-0 flex-col gap-0.5 border-t border-border pt-1", !collapsed && "max-h-[40%] min-h-0")}
     >
-      <div className={cn("flex shrink-0 items-center gap-0.5", rail && "flex-col")}>
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-controls="studio-session-list"
-          onClick={() => setCollapsed(!collapsed)}
-          aria-label={aggregate ? `${t("studio_sessions")} · ${stateLabel(aggregate)}` : t("studio_sessions")}
-          title={rail ? t("studio_sessions") : undefined}
-          className={cn(rowClass(false, rail), !rail && "min-w-0 flex-1")}
-        >
-          {rail ? (
-            <BrandOrb size="sm" busy={aggregate === "running"} />
-          ) : (
-            <>
-              <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
-              <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
-                {t("studio_sessions")}
-              </span>
-              {sessions.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span> : null}
-            </>
-          )}
-          {aggregate ? <SessionStateIcon state={aggregate} /> : null}
-        </button>
+      <div className={cn("flex shrink-0 items-center gap-0.5", rail && "justify-center")}>
+        {!rail && (
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls="studio-session-list"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label={aggregate ? `${t("studio_sessions")} · ${stateLabel(aggregate)}` : t("studio_sessions")}
+            className={cn(rowClass(false, false), "flex-1")}
+          >
+            <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
+            <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
+              {t("studio_sessions")}
+            </span>
+            {sessions.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span> : null}
+            {aggregate && <SessionStateIcon state={aggregate} />}
+          </button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
+          className={rail ? "size-[36px] rounded-full aria-pressed:bg-primary/12" : undefined}
+          id="studio-session-new"
           data-testid="studio-session-new"
           aria-label={t("studio_session_new")}
           title={t("studio_session_new")}
           aria-pressed={newOpen}
-          onClick={(event) => openSession(NEW_SESSION, event.currentTarget)}
+          onClick={() => openSession(NEW_SESSION)}
         >
-          <Plus aria-hidden />
+          {rail && !sessions.length ? <BrandOrb size="sm" /> : <Plus aria-hidden />}
         </Button>
       </div>
-      {collapsed ? null : (
-        <div id="studio-session-list" className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+      {collapsed || (rail && !sessions.length) ? null : (
+        <div id="studio-session-list" className={cn("relative flex min-h-0 flex-col gap-0.5 overflow-y-auto", rail && "py-1 [scrollbar-width:none]")}>
           {sessions.length === 0 && !rail ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">{t("studio_sessions_empty")}</p>
           ) : null}
@@ -344,17 +363,19 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-current={open ? "true" : undefined}
                   aria-label={label}
                   title={rail ? label : undefined}
-                  className={cn(rowClass(open, rail), rail ? "rail-pin h-auto flex-col gap-1 py-1" : "pr-8")}
-                  onClick={(event) => openSession(session.id, event.currentTarget)}
+                  className={cn(rowClass(open, rail), rail ? "mx-auto size-[36px] rounded-full" : "pr-8", rail && open && "ring-1 ring-primary/35")}
+                  onClick={() => openSession(session.id)}
                 >
-                  <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
-                  {rail ? <span className="max-w-full truncate text-[.735rem] leading-tight">{[...name.trim()].slice(0, 4).join("")}</span> : (
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{name}</span>
-                      <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>
-                        {stateLabel(state)}<SessionAge value={session.updated_at} />
+                  {rail ? <SessionOrb state={state} /> : (
+                    <>
+                      <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{name}</span>
+                        <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>
+                          {stateLabel(state)}<SessionAge value={session.updated_at} />
+                        </span>
                       </span>
-                    </span>
+                    </>
                   )}
                 </button>
                 {rail ? null : (
@@ -385,7 +406,7 @@ function SessionSection({ rail }: { rail: boolean }) {
           })}
         </div>
       )}
-      <DeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
+      <StudioDeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
     </section>
   );
 }

@@ -35,7 +35,7 @@ export type { SummaryFormat, ToolInput };
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
 export function isWorkBlock(block: ContentBlock): boolean {
-  if (isPlanBlock(block)) return false;
+  if (isPlanBlock(block) || block.sub_turns || block.name === "Agent" || block.name === "Task") return false;
   return (
     block.type === "tool_use" ||
     block.type === "tool_result" ||
@@ -71,7 +71,6 @@ export type EpisodeRefs = readonly Pick<EpisodeMeta, "episode" | "title" | "scri
 
 const SUMMARY_JOINER = " · ";
 const MAX_LISTED = 3;
-const MAX_FALLBACK_CHARS = 120;
 
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -158,7 +157,7 @@ export function createSummaryFormat(
   };
 }
 
-const ARCREEL_TOOL_PREFIX = /^mcp__arcreel__([a-z0-9_]+)$/;
+const ARCREEL_TOOL_PREFIX = /^mcp(?:__arcreel__|_arcreel_)([a-z0-9_]+)$/;
 
 const BUILTIN_TOOLS: Record<string, { key: string; icon: LucideIcon }> = {
   Read: { key: "tool_builtin_read", icon: FileText },
@@ -239,12 +238,6 @@ function builtinSummary(name: string, input: ToolInput, t: TFunction, f: Summary
   }
 }
 
-function fallbackSummary(input: ToolInput): string {
-  if (Object.keys(input).length === 0) return "";
-  const json = JSON.stringify(input);
-  return json.length > MAX_FALLBACK_CHARS ? `${json.slice(0, MAX_FALLBACK_CHARS)}…` : json;
-}
-
 export interface WorkLabel {
   name: string;
   summary: string;
@@ -311,7 +304,7 @@ export function toolLabel(
     const summarize = ARCREEL_TOOL_SUMMARIES[id];
     return {
       name: t(`dashboard:tool_name_${id}`, { defaultValue: id }),
-      summary: summarize ? summarize(args, f) : fallbackSummary(args),
+      summary: summarize ? summarize(args, f) : "",
       icon: arcreelToolIcon(id),
     };
   }
@@ -319,7 +312,7 @@ export function toolLabel(
   const builtin = BUILTIN_TOOLS[name];
   return {
     name: builtin ? t(`dashboard:${builtin.key}`) : name,
-    summary: builtinSummary(name, args, t, f) ?? fallbackSummary(args),
+    summary: builtinSummary(name, args, t, f) ?? "",
     icon: builtin?.icon ?? Wrench,
   };
 }

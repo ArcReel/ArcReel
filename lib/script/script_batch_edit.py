@@ -156,6 +156,13 @@ class ScriptBatchEditProblem(BaseModel):
     action: str
 
 
+class ShotChange(BaseModel):
+    shot_id: str
+    before: dict[str, Any]
+    after: dict[str, Any]
+    fields: list[str]
+
+
 class ScriptBatchEditResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -165,6 +172,7 @@ class ScriptBatchEditResult(BaseModel):
     before_revision: int
     revision: int
     writing_basis: WritingBasis | None = Field(default=None, exclude=True)
+    preview_change: ShotChange | None = Field(default=None, exclude=True)
     committed_items: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     regeneration_required_ids: tuple[str, ...] = Field(default=(), exclude=True)
     affected_ids: tuple[str, ...] = ()
@@ -192,7 +200,7 @@ class _OperationApplyError(ScriptEditError):
 
 def _shot_changes(
     original: dict[str, Any], candidate: dict[str, Any], affected: list[str], episode: int, filename: str, revision: int
-) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+) -> tuple[list[dict[str, Any]], tuple[str, ...], ShotChange | None]:
     """用本次提交的前后镜头计算字段；重新读盘可能已经是下一位作者的版本。"""
     items, key, kind = resolve_items(candidate)
     before = {
@@ -201,10 +209,15 @@ def _shot_changes(
     after = {item[key]: item for item in items if isinstance(item, dict) and isinstance(item.get(key), str)}
     changes = []
     regeneration = []
+    preview = None
     for item_id in affected:
         fields = changed_fields(before.get(item_id, {}), after.get(item_id, {}))
         if not fields:
             continue
+        if preview is None and (visible := [field for field in fields if field not in {key, "generated_assets"}]):
+            preview = ShotChange(
+                shot_id=item_id, before=before.get(item_id, {}), after=after.get(item_id, {}), fields=visible
+            )
         action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
         if action == "updated" and set(fields).intersection(VISUAL_LAYER_FIELDS[kind]):
             regeneration.append(item_id)
@@ -236,7 +249,7 @@ def _shot_changes(
                 **build_change_label("episode", episode=episode),
             }
         )
-    return changes, tuple(regeneration)
+    return changes, tuple(regeneration), preview
 
 
 class ScriptBatchEditor:
@@ -641,8 +654,9 @@ class ScriptBatchEditor:
 
         revision = script_revision(candidate)
         regeneration: tuple[str, ...] = ()
+        preview = None
         if episode_number and episode_number > 0 and revision != before_revision:
-            changes, regeneration = _shot_changes(
+            changes, regeneration, preview = _shot_changes(
                 original, candidate, affected_ids, episode_number, resolved_script, revision
             )
             emit_project_change_batch(project_name, changes)
@@ -653,6 +667,7 @@ class ScriptBatchEditor:
             before_revision=before_revision,
             revision=revision,
             affected_ids=tuple(affected_ids),
+            preview_change=preview,
             committed_items=final_items,
             writing_basis=WritingBasis.capture(candidate) if writing else None,
             regeneration_required_ids=regeneration,

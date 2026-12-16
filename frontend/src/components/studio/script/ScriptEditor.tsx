@@ -172,7 +172,7 @@ export function ScriptEditor() {
     void import("./EpisodeSourceView").catch(() => undefined);
     if (!sourceOpened) setSourceOpened(true);
   };
-  return <div ref={editor} className="sb-editor flex min-h-0 flex-1 flex-col">
+  return <div ref={editor} className="sg-content-enter sb-editor flex min-h-0 flex-1 flex-col">
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <nav className="relative z-10 flex h-[48px] shrink-0 items-center gap-1 border-b px-3">
         {meta && <>

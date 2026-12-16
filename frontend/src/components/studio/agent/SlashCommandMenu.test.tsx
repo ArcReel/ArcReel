@@ -27,6 +27,7 @@ function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
     onSend,
     ...render(
       <AgentComposer
+        currentRef={null} draftKey="demo:draft"
         disabled={false}
         running={false}
         sending={false}
@@ -65,6 +66,6 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
 
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("/edit-video", undefined);
+    expect(onSend).toHaveBeenCalledWith("/edit-video", undefined, undefined);
   });
 });

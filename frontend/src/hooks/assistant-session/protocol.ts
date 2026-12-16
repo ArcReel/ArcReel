@@ -16,8 +16,6 @@ import type {
 } from "@/types";
 import { ALL_PERMISSION_MODES, GENERATION_ASSET_TYPES } from "@/types";
 import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
-import { tryParseJson } from "@/utils/json";
-import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 
 const VALID_SESSION_STATUSES: ReadonlySet<SessionStatus> = new Set([
   "idle",
@@ -34,7 +32,6 @@ export function parseSessionStatus(value: unknown): SessionStatus | null {
   return VALID_SESSION_STATUSES.has(value as SessionStatus) ? (value as SessionStatus) : null;
 }
 
-const LAST_SESSION_KEY = "arcreel:lastSessionByProject";
 
 export function configErrorDetail(error: unknown): string | null {
   if (!(error instanceof ApiRequestError)) return null;
@@ -414,27 +411,6 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
     created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
     estimate_request: approvalEstimate(payload.tool_name, payload.estimate_request),
   };
-}
-
-function readLastSessionMap(): Record<string, unknown> {
-  const raw = safeLocalStorageGet(LAST_SESSION_KEY);
-  if (!raw) return {};
-  const parsed = tryParseJson(raw);
-  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
-    return {};
-  }
-  return parsed.value as Record<string, unknown>;
-}
-
-export function getLastSessionId(projectName: string): string | null {
-  const value = readLastSessionMap()[projectName];
-  return typeof value === "string" ? value : null;
-}
-
-export function saveLastSessionId(projectName: string, sessionId: string): void {
-  const map = readLastSessionMap();
-  map[projectName] = sessionId;
-  safeLocalStorageSet(LAST_SESSION_KEY, JSON.stringify(map));
 }
 
 export interface ConfigRevisionTracker {

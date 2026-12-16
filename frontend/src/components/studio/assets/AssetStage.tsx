@@ -1,3 +1,5 @@
+import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
+import { useCanvasAgentMarkers } from "../agent/useCanvasAgentMarkers";
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
@@ -41,6 +43,7 @@ function AssetGroup({ type, project, rows, selected, isCurrent }: {
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const { location, go } = useStudio();
+  const agentMarkers = useCanvasAgentMarkers();
   const projectName = location.project;
   const receiptAction = useReceiptAction();
   const active = useActiveResourceIds(type, projectName);
@@ -125,6 +128,7 @@ function AssetGroup({ type, project, rows, selected, isCurrent }: {
                   <CrossfadeImage src={image ? API.getFileUrl(projectName, image, fingerprints(image), { width: 640 }) : null}
                     className="object-contain" alt="" loading="lazy"
                     fallback={<Icon aria-hidden className={cn("size-9", assetColor(type).textClass)} />} />
+                  <span className="absolute top-2 right-2 flex"><CanvasAgentMarker status={agentMarkers.get(`${type}/${asset.name}`)} /></span>
                   <GalleryStatusMarker marker={marker} className="absolute top-2 left-2" />
                 </span>
                 <span className="flex w-full flex-col gap-1 p-3">

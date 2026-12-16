@@ -17,6 +17,7 @@ _PERMISSION_RANK: dict[PermissionMode, int] = {mode: idx for idx, mode in enumer
 ApprovalCategory = Literal[
     "command", "file_read", "file_write", "mcp_elicitation", "generic", "read_only", "edit", "generate", "destructive"
 ]
+SESSION_ALLOWABLE_CATEGORIES: frozenset[ApprovalCategory] = frozenset({"edit", "file_write"})
 APPROVAL_CATEGORIES: tuple[ApprovalCategory, ...] = (
     "command",
     "file_read",
@@ -148,6 +149,7 @@ __all__ = [
     "APPROVAL_DECISIONS",
     "DEFAULT_PERMISSION_MODE",
     "PERMISSION_MODES",
+    "SESSION_ALLOWABLE_CATEGORIES",
     "ApprovalCategory",
     "ApprovalDecision",
     "InvalidPermissionModeError",

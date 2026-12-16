@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.permissions import PermissionMode
+from lib.agent.permissions import SESSION_ALLOWABLE_CATEGORIES, ApprovalCategory, PermissionMode
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
@@ -255,7 +255,7 @@ class SessionLifecycle:
             if not request.delegated_session_id and (managed.turn_result or {}).get("session_status") == "interrupted":
                 return ApprovalResolution(decision="deny")
             request = request.model_copy(update={"session_id": session_id})
-            if request.grant_key in managed.session_allowed_rules:
+            if request.category in SESSION_ALLOWABLE_CATEGORIES and request.category in managed.session_allowed_rules:
                 return ApprovalResolution(decision="allow_once")
 
             loop = asyncio.get_running_loop()
@@ -315,7 +315,7 @@ class SessionLifecycle:
         fork_anchor_uuid: str | None = None,
         expected_account_ref: str | None = None,
         existing_channel: SseChannel | None = None,
-        existing_allowed_rules: set[str] | None = None,
+        existing_allowed_rules: set[ApprovalCategory] | None = None,
     ) -> ManagedSession:
         connection = runtime_source.connection
         api_binding = runtime_source.api_binding

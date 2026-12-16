@@ -6,20 +6,20 @@ import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { QueuedMessage, QueuedMessageAction } from "@/types";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
-import { MessageEditor } from "./chat/MessageEditor";
+import { MessageEditor } from "./MessageEditor";
 import { voidCall } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave, keepFocusInside } from "@/utils/inline-confirm";
-import { turnImageAttachments, turnPlainText } from "./chat/utils";
+import { turnImageAttachments, turnPlainText } from "./model/utils";
 
 
-interface QueuedMessageTrayProps {
+interface AgentQueuedTrayProps {
   onQueueAction: AssistantSessionApi["updateQueuedMessage"];
   questionPending: boolean;
   running: boolean;
   supportsSteer: boolean;
 }
 
-export function QueuedMessageTray(props: QueuedMessageTrayProps) {
+export function AgentQueuedTray(props: AgentQueuedTrayProps) {
   const { t } = useTranslation("dashboard");
   const messages = useAssistantStore((s) => s.queuedMessages);
   const listRef = useRef<HTMLUListElement>(null);
@@ -56,7 +56,7 @@ export function QueuedMessageTray(props: QueuedMessageTrayProps) {
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
         tabIndex={0}
         className={cn(
-          "relative flex flex-col gap-1 overflow-y-auto rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          "surface-well relative flex flex-col gap-1 overflow-y-auto rounded-xl p-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
           props.questionPending ? "max-h-[15cqh]" : "max-h-[30cqh]",
         )}
       >
@@ -76,7 +76,7 @@ function QueuedMessageItem({
   questionPending,
   running,
   supportsSteer,
-}: { message: QueuedMessage; index: number; count: number } & QueuedMessageTrayProps) {
+}: { message: QueuedMessage; index: number; count: number } & AgentQueuedTrayProps) {
   const { t } = useTranslation("dashboard");
   const interrupting = useAssistantStore((s) => s.interrupting);
   const [deleteTarget, setDeleteTarget] = useState<QueuedMessage | null>(null);
@@ -126,7 +126,7 @@ function QueuedMessageItem({
     );
   }
   return (
-    <li className="flex flex-wrap items-start gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
+    <li className="flex flex-wrap items-start gap-2 rounded-lg bg-card px-2.5 py-1.5 text-xs">
       {pending && <span className="sr-only">{t("queued_message_state_queued")}</span>}
       <Clock aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
       <div className="min-w-20 flex-1">

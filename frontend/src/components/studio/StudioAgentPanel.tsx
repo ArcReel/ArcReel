@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, AtSign, Bot, X } from "lucide-react";
 import { cn } from "cn";
-import { AgentConversation } from "@/components/copilot/AgentConversation";
-import {
-  deriveDescription,
-  deriveStatus,
-  SubagentBody,
-  subagentConclusion,
-  SubagentNavContext,
-} from "@/components/copilot/chat/SubagentCard";
-import { Button } from "@/components/ui/button";
+import { reducedAgentMotion } from "./agent/panel-morph";
+import { AgentHeader } from "./agent/AgentHeader";
+import { AgentSubagentView, SubagentNavContext } from "./agent/AgentSubagentView";
+import { AgentMessageList, type AgentMessageListHandle } from "./agent/AgentMessageList";
+import type { AgentComposerHandle } from "./agent/AgentComposer";
+import { AgentDock } from "./agent/AgentDock";
+import { voidCall } from "@/utils/async";
 import { composerDraftKey, useAssistantStore, type DraftRef } from "@/stores/assistant-store";
 import type { ContentBlock, Turn } from "@/types";
 import { useStudio, useStudioAgent } from "./studio-context";
@@ -26,10 +23,6 @@ function refFromLocation(location: StudioLocation): DraftRef | null {
   return { kind: "episode", episode_id: location.episode };
 }
 
-function sameRef(a: DraftRef | null, b: DraftRef | null): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 function isSubagentBlock(block: ContentBlock): boolean {
   return block.type === "tool_use" && (block.name === "Agent" || block.name === "Task" || Boolean(block.sub_turns));
 }
@@ -43,34 +36,22 @@ function collectSubagents(turns: Turn[], draft: Turn | null): ContentBlock[] {
   return found;
 }
 
-/**
- * AgentConversation 提供消息流、提问、审批和输入框。
- * 这里只负责标题与开合、子会话导航，以及把画布选中项作为草稿引用附在消息正文之后。
- * 占列时宽度来自列宽方案；视口 < 1180 时覆盖在侧栏右侧。打开与关闭由侧栏会话行经 openSession / closeAgent 驱动。
- */
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location, layout, go, openFocus, openSession, closeAgent } = useStudio();
   const agent = useStudioAgent();
-  const isDraft = useAssistantStore((s) => s.isDraftSession);
+  const list = useRef<AgentMessageListHandle>(null);
+  const composer = useRef<AgentComposerHandle>(null);
+  const follow = useCallback(() => list.current?.scrollToEnd(), []);
+  const archived = useAssistantStore(s => s.sessionConfig?.archived_readonly);
+  const retry = useAssistantStore((s) => s.startupFailureOrigin === "send");
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
-  const session = useAssistantStore((s) => s.sessions.find((entry) => entry.id === location.session) ?? null);
-  const sessionStatus = useAssistantStore((s) => s.sessionStatus);
   const turns = useAssistantStore((s) => s.turns);
   const draftTurn = useAssistantStore((s) => s.draftTurn);
   const pendingApprovals = useAssistantStore((s) => s.pendingApprovals);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
-  const name = isDraft && !session ? t("studio_session_new") : session?.title || t("studio_session_untitled");
   const drawerVars = drawer
     ? ({ "--studio-drawer-left": `${layout.sidebarPx + 2 * layout.gap}px`, "--studio-drawer-w": `${layout.agentDrawerPx}px` } as CSSProperties)
     : undefined;
-
-  // 打开面板时焦点进入标题；深链审批时由审批卡自己取得焦点。只看打开那一刻的地址。
-  const [openedWithApproval] = useState(location.approvalId !== null);
-  useEffect(() => {
-    if (!openedWithApproval) headingRef.current?.focus({ preventScroll: true });
-  }, [openedWithApproval]);
 
   // 审批处理完后从地址上去掉它，刷新或后退不会再定位到已失效的卡片。
   const seenApproval = useRef<string | null>(null);
@@ -83,7 +64,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     }
   }, [approvalPending, location, go]);
 
-  // 子会话：父会话里的 Agent/Task 调用，列在顶部，点开后只读查看，可随时回到父会话。
+  // 子会话：父会话里的 Agent/Task 调用，显示在消息流，点开后只读查看，可随时回到父会话。
   const subagents = useMemo(() => collectSubagents(turns, draftTurn), [turns, draftTurn]);
   const [subagentId, setSubagentId] = useState<string | null>(null);
   const [subagentSession, setSubagentSession] = useState(currentSessionId);
@@ -92,167 +73,73 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
     setSubagentId(null);
   }
   const openSubagent = subagents.find((block) => block.id === subagentId) ?? null;
-  const sessionDone = sessionStatus !== "running";
-
-  // 草稿引用：输入框为空时跟随画布选中项；首次输入时冻结，之后选中项变化只提示，可一键改绑或移除。
   const currentRef = useMemo(() => refFromLocation(location), [location]);
-  // 路由切换先于会话加载。挂载时就按目标地址接收预填，位置返回也不回滚草稿。
   const draftKey = composerDraftKey(location.project, location.session === NEW_SESSION ? null : location.session);
-  const hasText = useAssistantStore((s) => Boolean(s.composerDrafts[draftKey]?.text.trim()));
-  const frozenRef = useAssistantStore((s) => s.composerDrafts[draftKey]?.reference);
-  const setReference = useAssistantStore((s) => s.setComposerReference);
+  const opener = useRef<HTMLElement | null>(null);
+  const enter = useCallback((id: string) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSubagentId(id);
+  }, []);
+  const back = useCallback(() => {
+    setSubagentId(null);
+    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  }, []);
+  const panel = useRef<HTMLElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  const previousSession = useRef(location.session);
+  useLayoutEffect(() => {
+    if (previousSession.current === location.session) return;
+    previousSession.current = location.session;
+    if (reducedAgentMotion()) return;
+    const settle = messages.current?.animate?.(
+      [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+      { duration: 160, easing: getComputedStyle(document.documentElement).getPropertyValue("--sg-ease-out") },
+    );
+    return () => settle?.cancel();
+  }, [location.session]);
+  const inChild = Boolean(openSubagent);
   useEffect(() => {
-    if (hasText && frozenRef === undefined) setReference(draftKey, currentRef);
-  }, [currentRef, draftKey, frozenRef, hasText, setReference]);
-  const draftRef = frozenRef === "dismissed" ? null : frozenRef === undefined ? currentRef : frozenRef;
-  const stale = frozenRef !== "dismissed" && frozenRef !== undefined && currentRef !== null && !sameRef(frozenRef, currentRef);
-
-  const refLabel = useCallback(
-    (ref: DraftRef) => {
-      if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode: ref.episode_id, id: ref.shot_id });
-      if (ref.kind === "asset") return t("studio_agent_ref_asset", { type: t(`studio_agent_ref_type_${ref.asset_type}`), id: ref.asset_id });
-      return t("studio_episode_number", { episode: ref.episode_id });
-    },
-    [t],
-  );
-  const prepareMessage = useCallback(
-    // 引用附在正文之后：会话标题取自首条消息开头，不能被引用占满。
-    (text: string) => ({
-      content: draftRef ? `${text}\n\n${t("studio_agent_ref_note", { ref: refLabel(draftRef) })}` : text,
-      episodeId: draftRef && draftRef.kind !== "asset" ? draftRef.episode_id : undefined,
-    }),
-    [draftRef, refLabel, t],
-  );
-
-  const composerTop = draftRef || stale ? (
-    <div data-testid="studio-agent-draft-ref" className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-      {draftRef && (
-        <span className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md bg-muted pr-0.5 pl-1.5 text-foreground">
-          <AtSign aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{stale ? t("studio_agent_ref_still", { ref: refLabel(draftRef) }) : refLabel(draftRef)}</span>
-          <button
-            type="button"
-            aria-label={t("studio_agent_ref_remove", { ref: refLabel(draftRef) })}
-            onClick={() => setReference(draftKey, "dismissed")}
-            className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <X aria-hidden className="size-3" />
-          </button>
-        </span>
-      )}
-      {stale && currentRef && (
-        <Button type="button" variant="link" size="xs" onClick={() => setReference(draftKey, currentRef)}>
-          {t("studio_agent_ref_rebind", { ref: refLabel(currentRef) })}
-        </Button>
-      )}
-    </div>
-  ) : null;
-
-  // Esc 先退出只读子会话；抽屉形态的关闭由壳层统一处理（与检查器抽屉按最近打开的先关）。
-  const asideRef = useRef<HTMLElement>(null);
-  const backRef = useRef<HTMLButtonElement>(null);
-  const inSubagent = openSubagent !== null;
-  // 进入子会话时焦点落到返回按钮，键盘用户可直接 Enter 或 Esc 回到父会话。
-  useEffect(() => {
-    if (inSubagent) backRef.current?.focus();
-  }, [inSubagent]);
-  useEffect(() => {
-    const aside = asideRef.current;
-    if (!aside || !inSubagent) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+    const node = panel.current;
+    if (!node || !inChild) return;
+    function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
-      setSubagentId(null);
-    };
-    aside.addEventListener("keydown", onKeyDown);
-    return () => aside.removeEventListener("keydown", onKeyDown);
-  }, [inSubagent]);
+      back();
+    }
+    node.addEventListener("keydown", onKey);
+    return () => node.removeEventListener("keydown", onKey);
+  }, [back, inChild]);
 
   return (
     <aside
       aria-label={t("studio_agent_panel")}
       data-testid="studio-agent"
-      data-agent-morph=""
       data-studio-drawer={drawer ? "agent" : undefined}
       data-overlay={drawer ? "true" : undefined}
-      ref={asideRef}
+      ref={panel}
       style={drawerVars}
       className={cn(
-        "glass-surface flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl",
+        "surface-island @container/agent flex min-h-0 min-w-0 flex-col overflow-hidden",
         drawer && "absolute inset-y-(--studio-gap) left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w)",
       )}
     >
-      <div className="flex h-12 shrink-0 items-center gap-1 px-3">
-        {openSubagent ? (
-          <Button ref={backRef} variant="ghost" size="icon-sm" aria-label={t("studio_agent_subagent_back")} title={t("studio_agent_subagent_back")} onClick={() => setSubagentId(null)}>
-            <ArrowLeft aria-hidden />
-          </Button>
-        ) : null}
-        <h2 ref={headingRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none" title={name}>
-          {openSubagent ? deriveDescription(openSubagent) || t("subagent_card_label") : name}
-        </h2>
-        <Button variant="ghost" size="icon-sm" aria-label={t("studio_agent_close")} title={t("studio_agent_close")} onClick={closeAgent}>
-          <X aria-hidden />
-        </Button>
-      </div>
-
-      {subagents.length > 0 && !openSubagent && (
-        <nav aria-label={t("studio_agent_subagents")} className="relative flex shrink-0 gap-1 overflow-x-auto px-3 pb-2" data-testid="studio-agent-subagents">
-          {subagents.map((block) => {
-            const status = deriveStatus(block, sessionDone);
-            return (
-              <button
-                key={block.id}
-                type="button"
-                data-status={status}
-                onClick={() => setSubagentId(block.id ?? null)}
-                className="inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-md border border-border px-2 text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <Bot
-                  aria-hidden
-                  className={cn(
-                    "size-3.5 shrink-0",
-                    status === "running" ? "animate-pulse text-primary" : status === "error" ? "text-destructive" : "text-muted-foreground",
-                  )}
-                />
-                <span className="min-w-0 truncate">{deriveDescription(block) || t("subagent_card_label")}</span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
-
       <div className="flex min-h-0 flex-1 flex-col">
-        <SubagentNavContext.Provider value={setSubagentId}>
-          <AgentConversation
-            api={agent}
-            draftKey={draftKey}
-            onNewSession={() => openSession(NEW_SESSION)}
-            approvalId={location.approvalId}
-            readonly={openSubagent !== null}
-            replaceFlow={openSubagent ? <SubagentView block={openSubagent} /> : undefined}
-            composerTop={composerTop}
-            prepareMessage={prepareMessage}
-            onLocate={(target) => openFocus(target)}
-          />
+        <AgentHeader child={openSubagent} onClose={closeAgent} />
+        {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
+        <SubagentNavContext.Provider value={enter}>
+          <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
+            <AgentMessageList
+              key={currentSessionId ?? NEW_SESSION}
+              ref={list}
+              onSubmitEdit={archived ? undefined : (id, text, images) => voidCall(agent.rewriteMessage(id, text, images))}
+              onRetryStartup={retry ? () => composer.current?.send() : undefined}
+            />
+          </div>
         </SubagentNavContext.Provider>
+        <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
+          follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
+          readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />
       </div>
     </aside>
-  );
-}
-
-function SubagentView({ block }: { block: ContentBlock }) {
-  const { t } = useTranslation("dashboard");
-  const subBlocks = (block.sub_turns ?? []).flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
-  const conclusion = subagentConclusion(block);
-  return (
-    <div data-testid="studio-agent-subagent" className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3">
-      <p role="note" className="text-xs text-muted-foreground">{t("studio_agent_subagent_readonly")}</p>
-      {subBlocks.length > 0 || conclusion ? (
-        <SubagentBody subBlocks={subBlocks} announced={new Set()} conclusion={conclusion} />
-      ) : (
-        <p className="text-xs text-muted-foreground">{t("studio_agent_subagent_empty")}</p>
-      )}
-    </div>
   );
 }

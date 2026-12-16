@@ -8,8 +8,8 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useItemLocations } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { findEpisodeItem } from "@/utils/episode-item";
-import { TERMINAL_SESSION_STATUSES } from "./utils";
-import { extractToolItemIds, toolLabel, type EpisodeRefs, type WorkLabel, type WorkStatus } from "./work-label";
+import { TERMINAL_SESSION_STATUSES } from "./model/utils";
+import { extractToolItemIds, toolLabel, type EpisodeRefs, type WorkLabel, type WorkStatus } from "./model/work-label";
 
 
 const NO_EPISODES: EpisodeRefs = [];
@@ -61,7 +61,7 @@ export function WorkRow({ icon: Icon, name, summary, status, children, onOpen }:
 
   if (onOpen) {
     return (
-      <Button variant="ghost" size="xs" className="-ml-2 max-w-full" onClick={onOpen}>
+      <Button variant="ghost" size="xs" className="max-w-full justify-start self-start text-muted-foreground" onClick={onOpen}>
         {head}
         <ChevronRight data-icon="inline-end" aria-hidden />
       </Button>

@@ -1,6 +1,6 @@
 import type { ContentBlock } from "@/types";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
-import { renderSubagent } from "./SubagentCard";
+import { renderSubagent } from "./AgentSubagentView";
 
 interface ContentBlockRendererProps {
   block: ContentBlock;

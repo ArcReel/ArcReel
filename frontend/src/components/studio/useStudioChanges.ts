@@ -143,16 +143,6 @@ export function useStudioChanges(location: StudioLocation) {
     if (pending.current.size) paint();
   }, [location, scripts, project, view, drawerOpen, paint]);
   useLayoutEffect(() => {
-    // Agent 抽屉通过 View Transition 收回，截图层结束时不会触发元素的 transitionend。
-    const transition = document.activeViewTransition;
-    if (!transition) return;
-    let disposed = false;
-    void transition.finished.then(() => {
-      if (!disposed && pending.current.size) paint();
-    }, () => {});
-    return () => { disposed = true; };
-  }, [location, paint]);
-  useLayoutEffect(() => {
     const timers = pulses.current;
     const changes = pending.current;
     return () => {

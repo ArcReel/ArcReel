@@ -1,3 +1,5 @@
+import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
+import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, Film, LayoutGrid, Plus } from "lucide-react";
@@ -107,15 +109,15 @@ export function taskPercent(shot: ShotFacts) {
   return typeof percentage === "number" ? Math.min(100, Math.max(0, Math.round(percentage))) : undefined;
 }
 
-export function ShotMarks({ shot }: { shot: ShotFacts }) {
+export function ShotMarks({ shot, marker }: { shot: ShotFacts; marker?: AgentMarker }) {
   const task = shot.task;
   const dot = task?.status === "failed" ? "bg-destructive" : shot.status?.storyboard_status === "stale" ? "bg-amber-400"
     : task?.status === "queued" ? "border border-white" : "";
   const agentActive = task?.source === "agent" && (task.status === "queued" || task.status === "running");
   return <>
     {dot && <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-1 ring-black/30", dot)} />}
-    {(agentActive || shot.video) && <span className="absolute top-1 left-1 flex items-center gap-0.5">
-      {agentActive && <Bot className="glass-media size-4 rounded p-0.5" />}
+    {(marker || agentActive || shot.video) && <span className="absolute top-1 left-1 flex items-center gap-0.5">
+      <CanvasAgentMarker status={marker ?? (agentActive ? "active" : undefined)} />
       {shot.video && <Film className="glass-media size-3.5 rounded p-0.5" />}
     </span>}
     {task?.status === "running" && <progress max={100} value={taskPercent(shot)} className="absolute inset-x-0 bottom-0 h-1 w-full accent-primary" />}
@@ -125,6 +127,7 @@ export function ShotMarks({ shot }: { shot: ShotFacts }) {
 export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
   const { t } = useTranslation("dashboard");
   const { location, layout, go } = useStudio();
+  const agentMarkers = useCanvasAgentMarkers();
   const project = useStudioProject();
   const [view, update] = useShotsView();
   const density = useStripSize();
@@ -210,7 +213,7 @@ export function ShotFilmstripDock({ read }: { read: EpisodeScriptRead }) {
                     alt="" className="object-cover" loading="lazy"
                     fallback={<span className="line-clamp-2 px-1 text-xs text-muted-foreground wrap-anywhere">{shot.excerpt}</span>} />
                   <span className="glass-media absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded px-1 font-mono text-[10px] tracking-tight">{shot.id}</span>
-                  <ShotMarks shot={shot} />
+                  <ShotMarks shot={shot} marker={agentMarkers.get(shot.id)} />
                 </button>
                 {!sortDisabled && <span className="glass-media absolute top-0 left-0 rounded-md opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                   <SortableHandle label={t("shots_reorder", { id: shot.id })} />

@@ -140,13 +140,6 @@ class ApprovalRequest(BaseModel):
     estimate_request: dict[str, Any] | None = None
     """付费生成审批用来报价的生成请求，与 POST generation/estimate 同形；无法对应时为空，价格显示未知。"""
 
-    @property
-    def grant_key(self) -> str:
-        # Only declared ArcReel risks can span tools. Never group unrelated host requests.
-        if self.category in ("read_only", "edit", "generate", "destructive"):
-            return self.category
-        return f"{self.category}:{self.tool_name}"
-
 
 class ApprovalResolution(BaseModel):
     """User's resolution for a pending approval request."""

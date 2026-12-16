@@ -76,18 +76,97 @@ it("只通知当前项目新增的失败", async () => {
 });
 
 it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组按钮（折叠 %s）", async (collapsed) => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1600);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "拟稿", status: "idle", created_at: "", updated_at: "" }],
   });
   await openWorkbench("live");
   const group = screen.getByRole("button", { name: "Agent 会话" });
-  const row = screen.getByRole("button", { name: /拟稿/ });
+  const row = screen.getByRole("button", { name: "拟稿 · 空闲" });
   fireEvent.click(row);
   if (collapsed) fireEvent.click(group);
   const close = screen.getByRole("button", { name: "关闭 Agent 面板" });
   close.focus();
   fireEvent.click(close);
   expect(collapsed ? group : row).toHaveFocus();
+});
+
+it("窄侧栏没有会话时仅保留一个新会话入口，关闭面板后焦点回到该入口", async () => {
+  useStudioStore.setState({ sidebarPreference: "rail" });
+  await openWorkbench("live");
+  const sessions = within(screen.getByTestId("studio-sessions"));
+  const create = sessions.getByRole("button", { name: "新会话" });
+  expect(sessions.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(create);
+  const close = await screen.findByRole("button", { name: "关闭 Agent 面板" });
+  close.focus();
+  fireEvent.click(close);
+  expect(create).toHaveFocus();
+});
+
+it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新会话", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  await openWorkbench("live/episodes/1/shots");
+  vi.useFakeTimers();
+  // jsdom 没有布局。为面板及其锚点提供可见尺寸，让真实的动画走完。
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.testid === "studio-sidebar") {
+      return new DOMRect(8, 8, this.parentElement?.dataset.sidebar === "rail" ? 56 : 240, 884);
+    }
+    return this.dataset.testid === "studio-agent" ? new DOMRect(72, 8, 380, 884) : new DOMRect(18, 400, 36, 36);
+  });
+  const toggle = () => fireEvent.keyDown(window, { key: "/" });
+  const lenses = () => document.querySelectorAll("[data-agent-morph-lens]");
+  toggle();
+  expect(lenses()).toHaveLength(1);
+  act(() => vi.advanceTimersByTime(120));
+  expect(screen.getByTestId("studio-shell")).toHaveAttribute("data-sidebar", "rail");
+  toggle();
+  expect(screen.getByTestId("studio-session-new")).toHaveFocus();
+  expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
+  expect(lenses()).toHaveLength(1);
+  act(() => vi.advanceTimersByTime(90));
+  const inner = screen.getByTestId("studio-sidebar").querySelector("[data-sidebar-inner]");
+  expect(inner).toHaveStyle({ opacity: "0" });
+  toggle();
+  expect(inner).not.toHaveStyle({ opacity: "0" });
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.getByTestId("studio-agent")).toBeVisible();
+  expect(lenses()).toHaveLength(0);
+  expect(document.querySelector("aside[inert]")).toBeNull();
+  expect(screen.getByTestId("studio-shell")).not.toHaveAttribute("data-agent-morphing");
+  toggle();
+  fireEvent.resize(window);
+  expect(lenses()).toHaveLength(0);
+  expect(document.querySelector("aside[inert]")).toBeNull();
+});
+
+it("减弱动态时立即开合面板，不挂载形变层", async () => {
+  localStorage.setItem("arcreel_reduce_motion", "reduce");
+  await openWorkbench("live/assets");
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(18, 400, 36, 36));
+  fireEvent.click(screen.getByTestId("studio-session-new"));
+  expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
+  expect(document.querySelector("[data-agent-morph-lens]")).toBeNull();
+  fireEvent.keyDown(window, { key: "/" });
+  expect(screen.getByTestId("studio-session-new")).toHaveFocus();
+  expect(document.querySelector("aside[inert]")).toBeNull();
+});
+
+it("宽侧栏折叠会话后，窄侧栏仍能直接打开运行中的会话或新建会话", async () => {
+  useStudioStore.setState({ sidebarPreference: "rail", sessionsCollapsed: true });
+  vi.mocked(API.listAssistantSessions).mockResolvedValue({
+    sessions: [{ id: "s1", project_name: "live", title: "拟稿", status: "running", created_at: "", updated_at: "" }],
+  });
+  await openWorkbench("live");
+  const sessions = within(screen.getByTestId("studio-sessions"));
+  const session = sessions.getByRole("button", { name: "拟稿 · 运行中" });
+  expect(session).toHaveAttribute("title", "拟稿 · 运行中");
+  expect(sessions.getAllByRole("button")).toHaveLength(2);
+  fireEvent.click(session);
+  expect(session).toHaveAttribute("aria-current", "true");
+  fireEvent.click(sessions.getByRole("button", { name: "新会话" }));
+  expect(session).not.toHaveAttribute("aria-current");
 });
 
 function mockEpisodes() {
@@ -207,7 +286,7 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   expect(bar.queryByRole("button", { name: "编辑分集标题" })).not.toBeInTheDocument();
 });
 
-it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏保留会话短标题", async () => {
+it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏用提示显示会话全名", async () => {
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
@@ -216,7 +295,9 @@ it("待处理项与下一步合并为单一入口，选中后跳转并提供返�
     { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "write_script", shot_number: null },
   ] });
   const router = await openWorkbench("live/episodes/1/script");
-  expect(screen.getByRole("button", { name: /修正夜景灯光/ })).toHaveTextContent("修正夜景");
+  const session = screen.getByRole("button", { name: /修正夜景灯光/ });
+  expect(session).toHaveAttribute("title", "修正夜景灯光 · 空闲");
+  expect(session).not.toHaveTextContent("修正夜景");
   fireEvent.click(screen.getByTestId("studio-next-step"));
   const panel = await screen.findByRole("dialog", { name: "待处理清单" });
   fireEvent.click(within(panel).getByRole("button", { name: /第 2 集/ }));

@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE, SESSION_ALLOWABLE_CATEGORIES, PermissionMode
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.db.models.session import SessionInput
 from lib.i18n import DEFAULT_LOCALE
@@ -315,7 +315,10 @@ class SessionQueueOps:
         if pending.decision_future.done():
             raise FileNotFoundError(f"approval {approval_id} was already resolved")
         if resolution.decision == "allow_session":
-            managed.session_allowed_rules.add(pending.request.grant_key)
+            category = pending.request.category
+            if category not in SESSION_ALLOWABLE_CATEGORIES:
+                raise ValueError(f"allow_session is unavailable for {category}")
+            managed.session_allowed_rules.add(category)
         pending.decision_future.set_result(resolution)
         managed.channel.broadcast(
             {

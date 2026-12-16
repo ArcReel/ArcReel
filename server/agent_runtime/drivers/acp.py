@@ -1053,8 +1053,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 if category_hint in {"execute", "command", "terminal"}
                 else "file_read"
                 if category_hint in {"read", "search"}
+                else "destructive"
+                if category_hint == "delete"
                 else "file_write"
-                if category_hint in {"edit", "write", "delete", "move"}
+                if category_hint in {"edit", "write", "move"}
                 else classify_tool_approval_category(tool_name)
             )
             approval = ApprovalRequest(

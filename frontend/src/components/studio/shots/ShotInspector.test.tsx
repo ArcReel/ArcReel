@@ -47,6 +47,13 @@ it("protects a filtered-out shot until the editor explicitly resumes", () => {
   expect(screen.queryByTestId("shot-filtered-out")).not.toBeInTheDocument();
 });
 
+it("counts narration as speech even without a dialogue row", async () => {
+  vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
+  inspector();
+  expect(await screen.findByText(/旁白约 8s/)).toBeVisible();
+  expect(screen.queryByText(/纯画面/)).not.toBeInTheDocument();
+});
+
 it("rebases the edited prompt on the remote revision and retries only the local change", async () => {
   useShotDrafts.getState().put(shotDraftKey(target), {
     base: 3, original, patch: { image_prompt: "我的画面" }, notice: "conflict",
@@ -81,14 +88,11 @@ it("offers model setup alongside a missing reference without probing an empty vi
     targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0,
   });
   inspector();
-  expect(await screen.findByText("需要视频模型")).toBeVisible();
-  expect(await screen.findByText("需要图像模型")).toBeVisible();
+  expect(await screen.findByText("需要图像和视频模型")).toBeVisible();
   expect(capabilities).not.toHaveBeenCalled();
   expect(screen.queryByTestId("shot-inspector-footer")).not.toBeInTheDocument();
   expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
-  const configureButtons = screen.getAllByRole("button", { name: "去配置" });
-  expect(configureButtons).toHaveLength(2);
-  fireEvent.click(configureButtons[1]);
+  fireEvent.click(screen.getByRole("button", { name: "去配置" }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
 });
 

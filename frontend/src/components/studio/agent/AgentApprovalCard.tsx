@@ -1,11 +1,11 @@
-import { useState, type Ref } from "react";
+import type { Ref } from "react";
 import { Crosshair, FileEdit, FileSearch, Loader2, ShieldAlert, Sparkles, Terminal, Trash2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
-import { estimateTotalText, quotedCostText, shotSkipReasonText, skipReasonText } from "@/components/shared/generation/generation-text";
+import { shotSkipReasonText, skipReasonText } from "@/components/shared/generation/generation-text";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { costEntries, formatCost } from "@/utils/providers/cost-format";
 import { GENERATION_ASSET_TYPES } from "@/types";
 import type {
   ApprovalCategory,
@@ -14,7 +14,7 @@ import type {
   GenerationEstimateRequest,
   PendingApproval,
 } from "@/types";
-import { useToolLabel } from "./chat/WorkRow";
+import { useToolLabel } from "./WorkRow";
 
 interface AgentApprovalCardProps {
   ref?: Ref<HTMLElement>;
@@ -25,7 +25,7 @@ interface AgentApprovalCardProps {
   queued?: number;
   responding: boolean;
   error?: string | null;
-  onRespond: (approvalId: string, decision: ApprovalDecision, feedback?: string | null) => void;
+  onRespond: (approvalId: string, decision: ApprovalDecision) => void;
   onLocate?: (target: FocusTarget) => void;
 }
 
@@ -74,7 +74,8 @@ function GenerationScope({
 }) {
   const { t } = useTranslation(["dashboard", "workflow", "assets"]);
   const estimate = state?.status === "ready" ? state.estimate : null;
-  const price = estimateTotalText(state);
+  const cost = estimate?.estimated_cost;
+  const price = cost && costEntries(cost).length ? formatCost(cost) : null;
   const units = estimate
     ? [
         ...estimate.targets.map((item) => ({ id: item.unit_id, reason: null as string | null })),
@@ -93,7 +94,11 @@ function GenerationScope({
     const { unit_id: id, reason } = item;
     if (reason.endsWith("_not_found")) return [];
     if (item.request_duration_seconds) {
-      const text = t("agent_approval_confirm_duration", { seconds: item.request_duration_seconds, cost: quotedCostText(item) });
+      const quote = item.estimated_cost;
+      const seconds = item.request_duration_seconds;
+      const text = quote && costEntries(quote).length
+        ? t("agent_approval_confirm_duration", { seconds, cost: formatCost(quote) })
+        : t("agent_approval_confirm_duration_only", { seconds });
       return [{ id: label(id), text }];
     }
     const text = request.action === "storyboard"
@@ -110,7 +115,11 @@ function GenerationScope({
             ? t("agent_approval_estimate_targets", { count: estimate.targets.length })
             : t(`agent_approval_scope_${request.scope}`)}
         </span>
-        <span className="font-medium text-foreground tabular-nums">{price}</span>
+        {price ? <span className="font-medium text-foreground tabular-nums">
+          {estimate?.unpriced_count ? t("agent_approval_priced_only", { cost: price }) : price}
+        </span> : (
+          <span>{t(state?.status === "loading" ? "agent_approval_estimate_loading" : "agent_approval_estimate_unknown")}</span>
+        )}
       </div>
       {units.length > 0 && (
         // 全项目批量可能有几十个对象：明细在卡内滚动，金额与审批按钮始终留在可见处。
@@ -159,7 +168,7 @@ function GenerationScope({
           )}
         </div>
       )}
-      <span className="text-muted-foreground">{t("agent_approval_estimate_note")}</span>
+      {price && <span className="text-muted-foreground">{t("agent_approval_estimate_note")}</span>}
     </div>
   );
 }
@@ -175,28 +184,15 @@ export function AgentApprovalCard({
   onLocate,
 }: AgentApprovalCardProps) {
   const { t } = useTranslation("dashboard");
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedback, setFeedback] = useState("");
   const label = useToolLabel(pendingApproval.tool_name, pendingApproval.tool_input);
   const estimateRequest = pendingApproval.category === "generate" ? pendingApproval.estimate_request : null;
   const estimate = useGenerationEstimate(estimateRequest);
 
-  const previewText = (() => {
-    const input = pendingApproval.tool_input;
-    if (!input || Object.keys(input).length === 0) return null;
-    if (typeof input.command === "string" && input.command.trim()) return input.command.trim();
-    if (typeof input.file_path === "string" && input.file_path.trim()) return input.file_path.trim();
-    if (typeof input.path === "string" && input.path.trim()) return input.path.trim();
-    try {
-      return JSON.stringify(input, null, 2);
-    } catch {
-      return null;
-    }
-  })();
-
-  const submit = (decision: ApprovalDecision, text?: string) => {
-    if (responding) return;
-    onRespond(pendingApproval.approval_id, decision, text);
+  const input = pendingApproval.tool_input ?? {};
+  const summary = [input.command, input.file_path, input.path, label.summary, pendingApproval.description, input.message]
+    .find((value): value is string => typeof value === "string" && !!value.trim());
+  const submit = (decision: ApprovalDecision) => {
+    if (!responding) onRespond(pendingApproval.approval_id, decision);
   };
 
   return (
@@ -208,19 +204,20 @@ export function AgentApprovalCard({
       data-approval-id={pendingApproval.approval_id}
       data-located={located ? "true" : undefined}
       className={cn(
-        "flex shrink-0 flex-col gap-3 border-t border-warn/40 bg-card p-3 outline-none",
+        "surface-raised mx-[12px] mb-1 flex max-h-[45%] min-h-0 flex-col gap-2 rounded-xl border border-warn/40 p-3 outline-none",
         located && "ring-2 ring-inset ring-primary",
       )}
     >
-      <div className="flex items-start gap-2.5">
+      <div className="flex min-h-0 items-start gap-2 overflow-y-auto overscroll-contain">
         <CategoryIcon category={pendingApproval.category} />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-xs font-semibold text-foreground">
-              {t(`agent_approval_category_${pendingApproval.category}`)}
-            </span>
-            <span className="text-xs text-foreground">{label.name}</span>
-            {label.summary && <span className="min-w-0 truncate text-xs text-muted-foreground">{label.summary}</span>}
+            <h3 className="text-sm font-semibold wrap-anywhere">
+              {label.name || t(`agent_approval_category_${pendingApproval.category}`)}
+              {summary && summary !== pendingApproval.blocked_path && (
+                <span className="font-normal text-muted-foreground"> · {summary}</span>
+              )}
+            </h3>
             {queued > 0 && (
               <span className="ml-auto text-xs text-muted-foreground">{t("agent_approval_queued", { count: queued })}</span>
             )}
@@ -234,20 +231,16 @@ export function AgentApprovalCard({
           {pendingApproval.blocked_path && (
             <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{pendingApproval.blocked_path}</p>
           )}
-          {pendingApproval.category === "generate" && !estimateRequest && (
-            <span data-testid="agent-approval-estimate" className="text-xs font-medium">{t("agent_approval_estimate_unknown")}</span>
+          {!summary && Object.keys(input).length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer">{t("tool_call_input_label")}</summary>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{JSON.stringify(input, null, 2)}</pre>
+            </details>
           )}
           {estimateRequest ? (
             <GenerationScope request={estimateRequest} state={estimate} onLocate={onLocate} />
-          ) : (
-            previewText && (
-              <details className="text-xs">
-                <summary className="cursor-pointer text-muted-foreground">{t("agent_approval_details")}</summary>
-                <pre className="relative mt-1 max-h-32 overflow-y-auto rounded-md border border-border bg-muted/50 p-2 font-mono whitespace-pre-wrap wrap-anywhere text-foreground">
-                  {previewText}
-                </pre>
-              </details>
-            )
+          ) : pendingApproval.category === "generate" && (
+            <p className="text-xs">{t("agent_approval_estimate_unknown")}</p>
           )}
         </div>
       </div>
@@ -258,69 +251,18 @@ export function AgentApprovalCard({
         </p>
       )}
 
-      {feedbackOpen && (
-        <div className="flex items-center gap-2">
-          <Input
-            value={feedback}
-            onChange={(event) => setFeedback(event.target.value)}
-            placeholder={t("agent_approval_feedback_placeholder")}
-            disabled={responding}
-            aria-label={t("agent_approval_feedback_placeholder")}
-            className="h-8 flex-1"
-          />
-          <Button
-            type="button"
-            size="xs"
-            variant="destructive"
-            disabled={responding || !feedback.trim()}
-            onClick={() => submit("deny_with_feedback", feedback.trim())}
-            data-testid="agent-approval-deny-feedback-submit"
-          >
-            {t("agent_approval_send_feedback")}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <Button variant="ghost" size="sm" disabled={responding} onClick={() => submit("deny")} data-testid="agent-approval-deny">
+          {t("agent_approval_deny")}
+        </Button>
+        {(pendingApproval.category === "edit" || pendingApproval.category === "file_write") && (
+          <Button size="sm" variant="outline" disabled={responding} onClick={() => submit("allow_session")} data-testid="agent-approval-allow-session">
+            {t("agent_approval_allow_session")}
           </Button>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          disabled={responding}
-          onClick={() => submit("allow_once")}
-          data-testid="agent-approval-allow-once"
-        >
+        )}
+        <Button size="sm" disabled={responding} onClick={() => submit("allow_once")} data-testid="agent-approval-allow-once">
           {responding && <Loader2 className="animate-spin" aria-hidden />}
           {t("agent_approval_allow_once")}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="secondary"
-          disabled={responding}
-          onClick={() => submit("allow_session")}
-          data-testid="agent-approval-allow-session"
-        >
-          {t("agent_approval_allow_session")}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={responding}
-          onClick={() => setFeedbackOpen((open) => !open)}
-          data-testid="agent-approval-deny-feedback-toggle"
-        >
-          {t("agent_approval_deny_with_feedback")}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="destructive"
-          disabled={responding}
-          onClick={() => submit("deny")}
-          data-testid="agent-approval-deny"
-        >
-          {t("agent_approval_deny")}
         </Button>
       </div>
     </section>

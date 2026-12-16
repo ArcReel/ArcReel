@@ -505,12 +505,15 @@ export default async function arcreelPiExtension(pi) {
       tool_call_id: event.toolCallId || null,
       tool_input: event.input && typeof event.input === "object" ? event.input : {},
     };
+    // ArcReel tools are authorized by the loopback server. Pi handles native file writes here.
+    const fileWrite = ["write", "edit", "multiedit", "notebookedit", "write_file", "edit_file", "apply_patch"]
+      .includes(toolName.trim().toLowerCase());
     const decision = await ctx.ui.select(
       `${APPROVAL_PREFIX}${JSON.stringify(payload)}`,
-      ["allow_once", "allow_session", "deny"],
+      fileWrite ? ["allow_once", "allow_session", "deny"] : ["allow_once", "deny"],
       { signal: ctx.signal },
     );
-    if (decision === "allow_once" || decision === "allow_session") {
+    if (decision === "allow_once" || (fileWrite && decision === "allow_session")) {
       return undefined;
     }
     const feedback = typeof decision === "string" && decision.startsWith("deny:") ? decision.slice(5) : "";

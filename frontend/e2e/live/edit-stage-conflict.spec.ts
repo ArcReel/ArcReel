@@ -185,12 +185,15 @@ test("切点按钮不遮挡两侧裁剪手柄，点击只修改前一段的转�
 test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", async ({ page, request }) => {
   const name = "live-edit-bin";
   const { created } = await seed(request, name);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&session=new`);
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
   await bin.getByRole("button", { name: "音频", exact: true }).click();
   await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(bin).toHaveAttribute("data-state", "narrow");
+  await expect(page.getByTestId("studio-shell")).toHaveAttribute("data-sidebar", "full");
   await page.setViewportSize({ width: 1180, height: 800 });
   await expect(page.getByTestId("studio-inspector")).toBeVisible();
   await expect(bin).toHaveAttribute("data-state", "narrow");

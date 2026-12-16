@@ -1,4 +1,4 @@
-import { StreamMarkdown } from "../StreamMarkdown";
+import { StreamMarkdown } from "./model/StreamMarkdown";
 
 
 interface TextBlockProps {

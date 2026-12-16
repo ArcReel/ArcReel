@@ -4,7 +4,7 @@ import type { GenerationEstimate, GenerationMember } from "@/types";
 import { formatCost } from "@/utils/providers/cost-format";
 
 /**
- * 付费按钮、批量栏与审批卡共用的估算文案。金额只取响应的合计（联合图按调用计价，不能逐行相加）；
+ * 付费按钮和批量栏共用的估算文案。金额只取响应的合计（联合图按调用计价，不能逐行相加）；
  * 未知价照常显示，不阻止操作。
  */
 export function estimateTotalText(state: EstimateState | null): string {

@@ -8,7 +8,7 @@ import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioPendingProvider } from "./StudioPendingItems";
-import { InspectorSkeleton, SourceDeskSkeleton, StageSkeleton } from "./shared/StudioSkeleton";
+import { InspectorSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { StudioTopBar } from "./StudioTopBar";
 import { ScriptContext, useScriptManuscript } from "./script/useScriptManuscript";
 import { ScriptOutlineInspector, ScriptOutlineTitle } from "./script/ScriptOutlineInspector";
@@ -50,8 +50,8 @@ export function warmProjectSource() {
   void loadSource().then(module => { prefetchedSource = module; }).catch(() => undefined);
 }
 
-function SourceLoading() {
-  return <StageColumns stage={<SourceDeskSkeleton />} title={<div className="h-4 w-20 rounded-lg bg-foreground/10" />}
+function StageLoading({ source = false }: { source?: boolean }) {
+  return <StageColumns stage={source ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="h-4 w-20 rounded-lg bg-foreground/10" />}
     inspector={<InspectorScroll><InspectorSkeleton /></InspectorScroll>} />;
 }
 
@@ -125,10 +125,12 @@ export function StudioWorkArea() {
         {location.view === "settings" ? (
           <StudioProjectSettings key={location.project} />
         ) : location.view === "source" ? (
-          <Suspense fallback={<SourceLoading />}><SourceWorkspace /></Suspense>
+          <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
+        ) : location.view === "workbench" && location.episode === null ? (
+          <StageLoading />
         ) : (
           <StageScope>
-            <StageColumns stage={location.episode !== null ? mount.stage() : <StageSkeleton stage={location.stage} />} bin={mount.bin?.()}
+            <StageColumns stage={mount.stage()} bin={mount.bin?.()}
               title={mount.title?.()} inspector={mount.inspector()} />
           </StageScope>
         )}

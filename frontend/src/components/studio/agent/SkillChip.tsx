@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { WorkDetail, WorkRow, useSessionDone } from "./WorkRow";
-import { SKILL_ICON } from "./work-label";
+import { SKILL_ICON } from "./model/work-label";
 
 
 interface SkillChipProps {

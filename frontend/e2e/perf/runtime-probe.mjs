@@ -29,7 +29,7 @@ async function fixture(request) {
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
   }
-  if (["filmstrip", "manuscript", "timeline"].includes(values.scenario)) {
+  if (["filmstrip", "manuscript", "timeline", "agent-stream"].includes(values.scenario)) {
     const count = values.scenario === "timeline" ? 20 : 32;
     const base = `${path}/${name}`;
     await post("/api/v1/onboarding/seen", {});
@@ -259,10 +259,64 @@ async function timeline(page) {
   return { zoomDrag, scrub };
 }
 
-const scenarios = new Map([["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline]]);
+// Feed the production SSE decoder a frame-paced stream. No engine credentials or generation needed.
+async function agentStream(page) {
+  const project = await fixture(page.request);
+  const session = { id: "probe", title: "分镜检查", project_name: project, status: "running" };
+  await page.route("**/assistant/sessions/probe", route => route.fulfill({ json: { session } }));
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).includes("/assistant/sessions/probe/entries/stream")) return fetchOriginal(url, options);
+      const body = new ReadableStream({
+        start(controller) {
+          const encoder = new TextEncoder();
+          window.emitAgentEvent = (event, data) =>
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          window.emitAgentEvent("status", { status: "running" });
+          window.emitAgentEvent("entry", { seq: 0, type: "user", uuid: "q", content: [{ type: "text", text: "检查镜头衔接" }] });
+          window.emitAgentEvent("draft", {
+            draft: { message_id: "stream", content: [{ type: "text", text: "正在检查" }] }, rev: 1,
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+    };
+  });
+  await page.goto(`/app/studio/${project}/episodes/1/shots?session=probe`);
+  const panel = page.getByTestId("studio-agent");
+  await panel.getByText("正在检查", { exact: false }).first().waitFor();
+  await settle(page);
+  const stream = await measure(page, async () => {
+    await page.evaluate(async () => {
+      let seq = 0;
+      for (let i = 1; i <= 100; i++) {
+        await new Promise(requestAnimationFrame);
+        if (i % 8 === 0) {
+          const id = `read-${i}`;
+          window.emitAgentEvent("entry", { seq: ++seq, uuid: id, type: "assistant", content: [
+            { type: "tool_use", id, name: "Read", input: { file_path: `shot-${i}.json` } },
+          ] });
+          window.emitAgentEvent("entry", { seq: ++seq, uuid: `result-${id}`, type: "tool_result", tool_use_id: id, content: "OK" });
+        }
+        window.emitAgentEvent("delta", { message_id: "stream", delta_type: "text_delta", block_index: 0, rev: i + 1, text: ` 镜头${i}。` });
+      }
+    });
+    await panel.getByText("镜头100。", { exact: false }).first().waitFor();
+  });
+  await panel.getByRole("button", { name: /工作记录.*12/ }).click();
+  const rows = await panel.getByText(/shot-\d+\.json/).count();
+  if (rows !== 12 || !await panel.getByText(Array.from({ length: 100 }, (_, i) => `镜头${i + 1}。`).join(" "), { exact: false }).count()) {
+    throw new Error(`Incomplete stream, found ${rows} tool rows`);
+  }
+  if (stream.longTasks.maxMs > 50) throw new Error(`Agent stream exceeded 50 ms: ${JSON.stringify(stream)}`);
+  return { chunks: 100, rows, stream };
+}
+
+const scenarios = new Map([["agent-stream", agentStream], ["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline [--project <name>]");
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline|agent-stream [--project <name>]");
 if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }

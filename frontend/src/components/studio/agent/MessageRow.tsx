@@ -1,3 +1,4 @@
+import { AgentWorkGroup } from "./AgentWorkGroup";
 import { Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock, ImagePayload, Turn } from "@/types";
@@ -11,8 +12,8 @@ import { ChatImage } from "./ChatImage";
 import { ContentBlockRenderer } from "./ContentBlockRenderer";
 import { MessageEditor } from "./MessageEditor";
 import { TextBlock } from "./TextBlock";
-import { turnImageAttachments, turnPlainText } from "./utils";
-import { segmentWorkBlocks } from "./work-label";
+import { turnImageAttachments, turnPlainText } from "./model/utils";
+import { segmentWorkBlocks } from "./model/work-label";
 
 
 interface MessageRowProps {
@@ -85,8 +86,8 @@ function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: s
 
   return (
     <Message align="end">
-      <MessageContent>
-        <Bubble variant="tinted" align="end" className="max-w-[85%]">
+      <MessageContent className="flex-row-reverse flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <Bubble variant="tinted" align="end" className="surface-well max-w-[88%] rounded-2xl rounded-br-md text-foreground">
           <BubbleContent>
             <div className="flex flex-col gap-2">
               {images.length > 0 && (
@@ -150,26 +151,13 @@ function AgentMessage({ turn, streaming }: { turn: Turn; streaming: boolean }) {
     <Message align="start">
       <MessageContent>
         {segmentWorkBlocks(blocks).map(({ work, items }) => {
-          const renderBlock = ({ block, index }: { block: ContentBlock; index: number }) =>
-            block.type === "text" ? (
-              <div key={block.id ?? index} className="max-w-[40em]">
-                <TextBlock text={block.text} />
-              </div>
-            ) : (
-              <ContentBlockRenderer
-                key={block.id ?? index}
-                block={block}
-                index={index}
-                streaming={streaming && index === blocks.length - 1}
-              />
-            );
-          return work ? (
-            <div key={items[0].block.id ?? items[0].index} className="flex min-w-0 flex-col">
-              {items.map(renderBlock)}
-            </div>
-          ) : (
-            renderBlock(items[0])
+          const { block, index } = items[0];
+          const key = block.id ?? index;
+          if (work) return (
+            <AgentWorkGroup key={key} items={items} streaming={streaming && items.at(-1)?.index === blocks.length - 1} />
           );
+          if (block.type === "text") return <div key={key} className="max-w-[40em]"><TextBlock text={block.text} /></div>;
+          return <ContentBlockRenderer key={key} block={block} index={index} streaming={streaming && index === blocks.length - 1} />;
         })}
         {!streaming && Boolean(text.trim()) && (
           <ActionRow align="start">
@@ -198,7 +186,7 @@ function ActionRow({ align, children }: { align: "start" | "end"; children: Reac
     <div
       className={
         align === "end"
-          ? "flex h-7 items-center gap-0.5 self-end opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+          ? "flex h-7 items-center gap-0.5 opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
           : "flex h-7 items-center gap-0.5 self-start opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100"
       }
     >

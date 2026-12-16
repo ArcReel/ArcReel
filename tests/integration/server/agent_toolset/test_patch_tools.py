@@ -114,6 +114,20 @@ async def _patch(
     )
 
 
+@pytest.mark.parametrize("media", [["broken"], {"storyboard_image": 42}])
+async def test_remove_returns_preview_without_malformed_thumbnail(ctx, media):
+    script = _load(ctx)
+    script["segments"][1]["generated_assets"] = media
+    path = ctx.pm.projects_dir / "demo" / "scripts" / "episode_1.json"
+    path.write_text(json.dumps(script), encoding="utf-8")
+
+    outcome = await _patch(ctx, [{"op": "remove", "id": "E1S02"}])
+    assert outcome.value
+    assert outcome.value.success
+    assert outcome.value.preview
+    assert outcome.value.preview.thumbnail is None
+
+
 def _updates(edits: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """按条目 id 给出的字段修改，逐条展开成 update 操作。"""
     return [{"op": "update", "id": item_id, "fields": fields} for item_id, fields in edits.items()]

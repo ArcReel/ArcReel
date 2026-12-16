@@ -4,6 +4,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { episodesApi } from "@/api/episodes";
 import { makeNarrationSegment } from "@/test/factories";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EpisodeScript } from "@/types";
@@ -267,6 +268,21 @@ describe("工作台抽屉", () => {
     expect(screen.queryByTestId("studio-inspector")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
     expect(router.history.at(-1)).toMatch(/session=s1&approval=a1$/);
+  });
+
+  it("Escape 从子 Agent 返回父会话，保留抽屉和草稿", () => {
+    renderWorkbench("episodes/1/shots?session=new");
+    const input = () => screen.getByRole("combobox", { name: "Agent 输入" });
+    fireEvent.change(input(), { target: { value: "留在这里" } });
+    act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
+      { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
+    ] }] }));
+    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
+    expect(screen.getByText("光线一致")).toBeVisible();
+    expect(screen.getByRole("button", { name: "返回主会话" })).toBeVisible();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByText("光线一致")).not.toBeInTheDocument();
+    expect(input()).toHaveValue("留在这里");
   });
 
   it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {

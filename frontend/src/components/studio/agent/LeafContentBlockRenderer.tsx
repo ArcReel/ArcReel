@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
-import { isPlanBlock } from "./display-items";
-import { PlanCard } from "../PlanCard";
+import { isPlanBlock } from "./model/display-items";
+import { AgentPlanCard } from "./AgentPlanCard";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { ChatImage } from "./ChatImage";
 import { TextBlock } from "./TextBlock";
 import { ToolCallWithResult } from "./ToolCallWithResult";
-import { stringifyResult } from "./utils";
+import { stringifyResult } from "./model/utils";
 import { WorkDetail, WorkRow } from "./WorkRow";
-import { TOOL_RESULT_ICON } from "./work-label";
+import { TOOL_RESULT_ICON } from "./model/work-label";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { SkillChip } from "./SkillChip";
 import { TaskProgressBlock } from "./TaskProgressBlock";
@@ -35,7 +35,7 @@ function renderToolUseBlock(
     return renderSubagent(block, index);
   }
   if (isPlanBlock(block)) {
-    return <PlanCard key={key} todos={block.input.todos} />;
+    return <AgentPlanCard key={key} todos={block.input.todos} />;
   }
   if (block.name === "Skill") {
     return (

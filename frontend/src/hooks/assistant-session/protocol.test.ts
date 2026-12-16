@@ -7,7 +7,6 @@ import {
   configErrorDetail,
   createConfigRevisionTracker,
   defaultsResponseToConfig,
-  getLastSessionId,
   getPendingApprovalFromEvent,
   getPendingQuestionFromEvent,
   isQueuedMessage,
@@ -15,7 +14,6 @@ import {
   mergeSessionMetaWithConfig,
   parseContextUsage,
   parseSessionStatus,
-  saveLastSessionId,
   sessionMetaToConfig,
 } from "./protocol";
 
@@ -270,14 +268,5 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     for (const invalid of [{ unit_ids: [] }, { revision: 0 }, { force: true }]) {
       expect(getPendingApprovalFromEvent({ ...event, estimate_request: { ...estimate_request, ...invalid } })?.estimate_request).toBeNull();
     }
-  });
-
-  it("persists last session id per project and recovers cleanly from corrupt storage", () => {
-    window.localStorage.setItem("arcreel:lastSessionByProject", "{not-json");
-    expect(getLastSessionId("demo")).toBeNull();
-
-    saveLastSessionId("demo", "session-9");
-    expect(getLastSessionId("demo")).toBe("session-9");
-    expect(getLastSessionId("other")).toBeNull();
   });
 });
