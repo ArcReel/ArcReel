@@ -210,6 +210,20 @@ describe("trackStall", () => {
 });
 
 describe("preview player", () => {
+  it("切点恰好落在定格尾端时显示下一片段", () => {
+    const source = {
+      unit_id: "U1", video_path: "a.mp4", video_version: 1, content_version_id: null, is_image: false,
+      media_duration_us: 1e6, missing_us: 0, source_duration_us: 100000, volume: 1, source_in_us: 0,
+      fade_in_us: 0, fade_out_us: 0, transition_to_next: null,
+    };
+    const preview = renderPreview([], [
+      { ...source, clip_id: "c1", start_us: 0, hold_us: 200000 },
+      { ...source, clip_id: "c2", start_us: 300000, hold_us: 0 },
+    ]);
+    preview.seek(0.3);
+    expect(preview.result.current.active?.clipId).toBe("c2");
+  });
+
   function voice(clip: number, start: number, source = clip) {
     return {
       clip_id: `c${clip}`, audio_path: `versions/audio/U${source}_v1_orig.wav`,

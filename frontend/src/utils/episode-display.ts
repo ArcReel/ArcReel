@@ -33,7 +33,7 @@ export function episodePosition(episodes: EpisodeLedger, episodeId: number): num
 export function episodeDisplayName(episodes: EpisodeLedger, episodeId: number, t: TFunction, numbered = false): string {
   const position = episodePosition(episodes, episodeId);
   const title = episodes.find((entry) => entry.episode === episodeId)?.title?.trim()
-    .replace(/^(?:(?:第\s*\d+\s*集|Episode\s*\d+)[·:：、\-–\s]*)+/i, "");
+    .replace(/^(?:(?:第\s*\d+\s*集|Episode\s*\d+(?=[·:：、\-–\s]|$))[·:：、\-–\s]*)+/i, "");
   if (title) return numbered ? t("dashboard:studio_episode_full", { episode: position, title }) : title;
   return position === null
     ? t("common:episode_unlisted_name")

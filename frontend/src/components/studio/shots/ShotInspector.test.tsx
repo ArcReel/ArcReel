@@ -202,3 +202,27 @@ it("uses a compact select dropdown when a video model exposes 5 or more discrete
   expect(trigger).toBeVisible();
   expect(screen.queryByRole("spinbutton", { name: "时长（秒）" })).not.toBeInTheDocument();
 });
+
+it("分镜图过期时，行内编辑器禁止重新生成视频并提示处理方式", async () => {
+  useProjectsStore.setState({ currentProjectName: target.project });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: null, unpriced_count: 0,
+  });
+  const shot = { ...read.shots[0], image: "a.png", video: "a.mp4", status: {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 1,
+    kept_from_older_prompt: false, storyboard_stale_diff: null,
+  } } as const;
+  const editor = (storyboard_status: "current" | "stale") => (
+    <StudioContext.Provider value={context}>
+      <ShotReadContext.Provider value={{ ...read, shots: [{ ...shot, status: { ...shot.status, storyboard_status } }] }}>
+        <ShotInspector inlineId={target.id} />
+      </ShotReadContext.Provider>
+    </StudioContext.Provider>
+  );
+  const { rerender } = render(editor("current"));
+  const button = screen.getByRole("button", { name: /重新生成视频/ });
+  await waitFor(() => expect(button).toBeEnabled());
+  rerender(editor("stale"));
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("title", "需先更新或保留分镜图");
+});

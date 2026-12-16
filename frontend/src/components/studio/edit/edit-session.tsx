@@ -91,7 +91,7 @@ export interface EditSession {
   /** 列表、读回与预览安排已刷新到同一修订。 */
   settled: boolean;
   selection: EditSelection | null;
-  select: (selection: EditSelection | null) => void;
+  select: (selection: EditSelection | null, onSelected?: () => void) => void;
   saving: boolean;
   draft: EditDraft | null;
   /** 最近一次被拒的非冲突提交（入参不合法等），仅作提示。 */
@@ -444,8 +444,9 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     title: t(numericInput ? "edit_draft_leave_title" : "edit_subtitle_leave_title"),
   });
   const select = useCallback(
-    (next: EditSelection | null) => {
-      if (!timelineId || JSON.stringify(next) === JSON.stringify(selection)) return;
+    (next: EditSelection | null, onSelected?: () => void) => {
+      if (!timelineId) return;
+      if (JSON.stringify(next) === JSON.stringify(selection)) return onSelected?.();
       // 检查器有未保存输入时先询问保存或放弃，再换选中项
       confirmLeave(() => {
         setSubtitle(next?.kind === "subtitle" ? { key: viewKey, selection: next } : null);
@@ -454,6 +455,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
           { ...location, selection: clip ? { kind: "clip", timeline_id: timelineId, clip_id: clip } : { kind: "timeline", timeline_id: timelineId } },
           { replace: true },
         );
+        onSelected?.();
       }, { scope: INSPECTOR_SCOPE });
     },
     [confirmLeave, go, location, selection, timelineId, viewKey],

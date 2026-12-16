@@ -110,6 +110,7 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  if (playing && !(narrow ? open : visible)) setPlaying(undefined);
   // 离开拦截放行后，由目标地址的音乐库消费这一次请求。后退、刷新不会再次打开。
   if (returning && open !== narrow) setOpen(narrow);
   useEffect(() => {
@@ -202,10 +203,13 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
               aria-pressed={playing === track.id} onClick={() => {
                 const player = audio.current;
                 if (!player) return;
-                if (playing === track.id) return player.pause();
+                if (playing === track.id && !player.paused) return player.pause();
                 player.src = API.getFileUrl(session.project, track.path, null);
-                void player.play().then(() => setPlaying(track.id), (error: unknown) => {
-                  if ((error as DOMException).name !== "AbortError") setMessage(errMsg(error));
+                const src = player.src;
+                void player.play().then(() => {
+                  if (audio.current === player && player.src === src && !player.paused) setPlaying(track.id);
+                }, (error: unknown) => {
+                  if (audio.current === player && player.src === src && (error as DOMException).name !== "AbortError") setMessage(errMsg(error));
                 });
               }}>
               {playing === track.id ? <Pause /> : <Play />}

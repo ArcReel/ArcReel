@@ -659,10 +659,12 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   const existing = action === "storyboard" ? !!shot.image : !!shot.video;
   const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
+  const stale = shot.status?.storyboard_status === "stale";
+  const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
-    () => (episode === null || disabled || dirty ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
-    [action, disabled, dirty, episode, existing, shot.id],
+    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
+    [action, disabled, dirty, episode, existing, needsFreshImage, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
   const estimate = state?.status === "ready" ? state.estimate : null;
@@ -671,7 +673,6 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
     action === "video"
       ? !!skipped && NEEDS_VIDEO_MODEL.has(skipped.reason)
       : skipped?.reason === "image_default_model_not_set";
-  const stale = shot.status?.storyboard_status === "stale";
   const label = retry ? t("common:retry") : action === "storyboard" && stale ? t("shots_storyboard_update") : t(`shots_${action}_${existing ? "redo" : "new"}`);
 
   if (needsModel || (noImageModel && skipped && !running)) {
@@ -698,8 +699,9 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
       setBusy(false);
     }
   };
-  const blocked = disabled || dirty || running || busy || !estimate?.targets.length;
+  const blocked = needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
   const hints = <>
+    {needsFreshImage && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
     {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
     {skipped && !running && !skipped.request_duration_seconds ? (
@@ -713,6 +715,7 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
         variant={secondary ? "outline" : "default"}
         className={cn("h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
         disabled={blocked}
+        title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
         onClick={() => void submit()}
       >
         <span>{running ? t("shots_generating") : label}</span>

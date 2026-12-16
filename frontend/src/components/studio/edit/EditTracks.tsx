@@ -181,9 +181,11 @@ export function EditTracks({ view, player }: {
     if (operations.length) await session.commit(summary, operations, readout);
   };
 
-  const activate = (clip: EditClip) => {
-    player.seek(clip.start, "clip");
-    session.select({ kind: "clip", id: clip.id });
+  const activate = (clip: EditClip, scroll = false) => {
+    session.select({ kind: "clip", id: clip.id }, () => {
+      player.seek(clip.start, "clip");
+      if (scroll && scroller.current) scroller.current.scrollLeft = Math.max(0, clip.start * pps - 24);
+    });
   };
   const begin = (kind: GestureKind, id: string) => (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current) return;
@@ -300,10 +302,7 @@ export function EditTracks({ view, player }: {
   return (
     <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1">
       <TimelineToolbar zoom={zoom} setZoom={setManualZoom} snap={snap} toggleSnap={() => setSnap(!snap)} split={split} remove={remove}
-        locate={(clip) => {
-          activate(clip);
-          if (scroller.current) scroller.current.scrollLeft = Math.max(0, clip.start * pps - 24);
-        }} />
+        locate={(clip) => activate(clip, true)} />
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，工具栏里有同名按钮 */}
       <div
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦

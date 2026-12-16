@@ -50,7 +50,7 @@ export function previewClips(
       start,
       pictureEnd: clip.is_image ? holdStart : (clip.start_us + clip.source_duration_us - clip.missing_us) / 1e6,
       holdStart,
-      end: holdStart + clip.hold_us / 1e6,
+      end: (clip.start_us + clip.source_duration_us + clip.hold_us) / 1e6,
       sourceIn: clip.source_in_us / 1e6,
       volume: clip.volume,
       fadeIn: clip.fade_in_us / 1e6,
