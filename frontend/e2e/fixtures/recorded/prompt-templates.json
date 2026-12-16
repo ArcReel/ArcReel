@@ -837,6 +837,32 @@
         "output_schema": "lib.script.script_models:AdEpisodeScript"
       },
       {
+        "id": "text/director_blocking",
+        "category": "text",
+        "title": "3D 导演台摆位",
+        "description": "按本镜的画面、动作和运镜生成待确认的片场提案，可参考上一镜已应用的构图。",
+        "stage": "storyboard_image",
+        "invoked_by": {
+          "kind": "user_action",
+          "name": "director_blocking"
+        },
+        "applies_to": {
+          "content_mode": [
+            "narration",
+            "drama"
+          ],
+          "generation_mode": [
+            "storyboard"
+          ]
+        },
+        "slots": {
+          "shot": "当前分镜的画面、角色、动作、运镜、时长和画幅",
+          "previous": "上一镜已应用的静态片场，未提供时为 null"
+        },
+        "protected": true,
+        "output_schema": null
+      },
+      {
         "id": "text/drama_prompt_authoring",
         "category": "text",
         "title": "剧情演绎 · 提示词编写",

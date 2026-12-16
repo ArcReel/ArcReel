@@ -36,7 +36,7 @@ it("分镜时长与预演不一致时允许保留旧轨道或明确按新时长�
     <MotionTimeline scene={scene} edit={edit} timeMs={1250} seek={seek} shotDurationMs={shotDurationMs} />
   );
   const { rerender } = render(timeline(5000));
-  expect(screen.queryByRole("button", { name: label("scale_motion") })).toBeNull();
+  expect(screen.queryByRole("button", { name: label("scale_motion") })).not.toBeInTheDocument();
   rerender(timeline(8000));
   click("keep_duration");
   expect(edit).not.toHaveBeenCalled();
