@@ -89,6 +89,10 @@ class ImageGenerationRequest:
     seed: int | None = None
     task_id: str | None = None
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None = None
+    # 仅显式绑定的 ComfyUI 图像工作流使用。各为单张 PNG 原始字节，不参与参考图编号。
+    control_depth: bytes | None = field(default=None, repr=False)
+    control_pose: bytes | None = field(default=None, repr=False)
+    control_masks: bytes | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

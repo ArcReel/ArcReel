@@ -9,6 +9,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from .graph import ancestors
 from .workflow import node_inputs
 
 logger = logging.getLogger(__name__)
@@ -29,10 +30,13 @@ VIDEO_BINDING_KEYS = (
     "output",
 )
 
+CONTROL_BINDING_KEYS = ("control_depth", "control_pose", "control_masks")
+
 IMAGE_BINDING_KEYS = (
     "prompt",
     "negative_prompt",
     "reference_images",
+    *CONTROL_BINDING_KEYS,
     "aspect_ratio",
     "width",
     "height",
@@ -71,6 +75,14 @@ def literal_of(workflow: Mapping[str, Any], target: Mapping[str, Any]) -> object
     if not isinstance(node, Mapping) or not isinstance(name, str):
         return None
     return node_inputs(node).get(name)
+
+
+def control_feeds_output(workflow: Mapping[str, Any], loader: str, output: str) -> bool:
+    """只有 LoadImage 的 0 号输出携带 RGB 图像；1 号输出是透明度蒙版。"""
+    chain = ancestors(workflow, output) | {output}
+    return loader in workflow and any(
+        [loader, 0] in node_inputs(workflow[node_id]).values() for node_id in chain if node_id in workflow
+    )
 
 
 def int_literal_of(workflow: Mapping[str, Any], target: Mapping[str, Any]) -> int | None:

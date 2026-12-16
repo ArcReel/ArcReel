@@ -92,6 +92,22 @@ MiniMax H3 的 `ref_audios.ref_audio_*` 多输入按节点绑定顺序重新接�
 
 画幅枚举与像素分辨率分别驱动。只有画幅绑定时，比例可以变化，分辨率仍由 workflow 决定；宽高与画幅都绑定时，使用同一个项目比例。不同语义不能写入同一个输入。
 
+### 3.4 专用图像工作流的控制图 {#director-controls}
+
+只在已验证兼容的 ComfyUI 图像端点上使用控制图。先在 ComfyUI 中确认模型和节点能处理所需的深度范围、姿态骨架和分区颜色，再在端点定义的 `bindings` 中显式声明需要的项。例如：
+
+```json
+{
+  "control_depth": [{ "node": "20", "class_type": "LoadImage", "input": "image" }],
+  "control_pose": [{ "node": "21", "class_type": "LoadImage", "input": "image" }],
+  "control_masks": [{ "node": "22", "class_type": "LoadImage", "input": "image" }]
+}
+```
+
+将示例编号换成实际节点 ID，保留原有的 `prompt` 和 `output` 绑定。每项使用独立的 `LoadImage.image` 文件名输入，节点的 `IMAGE` 输出（序号 0）必须连到最终产物链路。控制图不从标题或原始 API workflow 自动推断；重导入时若节点编号改变或连线断开，请重新核对绑定。
+
+后端调用方须为每个已绑定项提供一张静态 PNG，所有控制图宽高一致。`control_depth` 是深度图，`control_pose` 是姿态图，`control_masks` 是**一张 RGB 实例分区图**，不是多张人物蒙版或透明度通道。控制图独立上传，不占 `reference_images` 的名额或编号。缺图、多传未绑定的图、格式不符或绑定失效时，ArcReel 会在上传前拒绝请求，不使用底稿文件，也不自动切换模型。普通参考图输入不能代替这些专用字段。
+
 ## 4. 尺寸、时长与种子 {#parameters}
 
 ### 4.1 固定尺寸 {#fixed-size}

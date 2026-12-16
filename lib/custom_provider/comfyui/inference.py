@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from arcreel_market_core.comfyui.bindings import BINDING_KEYS_BY_MEDIA_TYPE, REQUIRED_BINDING_KEYS
+from arcreel_market_core.comfyui.bindings import (
+    BINDING_KEYS_BY_MEDIA_TYPE,
+    CONTROL_BINDING_KEYS,
+    REQUIRED_BINDING_KEYS,
+    control_feeds_output,
+    literal_of,
+    targets_of,
+)
 from arcreel_market_core.comfyui.graph import (
     Consumer,
     ancestors,
@@ -270,7 +277,33 @@ def infer_bindings(definition: Mapping[str, Any]) -> BindingInference:
         else:
             results[key] = engine.infer_key(key)
     _resolve_target_collisions(results)
+    if media_type == "image":
+        # 先让显式目标占住落点，即使断链待确认，也不能把它重新分给普通参考图。
+        _check_explicit_controls(results, existing, workflow)
     return BindingInference(media_type, results, engine.workflow_notes())
+
+
+def _check_explicit_controls(
+    results: dict[str, KeyInference], existing: Mapping[str, Any], workflow: Mapping[str, Any]
+) -> None:
+    """重导入不能按同名 LoadImage 猜测哪个节点仍然接收哪种控制图。"""
+    outputs = results["output"].selected_targets
+    for key in CONTROL_BINDING_KEYS:
+        saved = targets_of(existing.get(key))
+        if not saved:
+            continue
+        node = str(saved[0]["node"])
+        selected = results[key].selected_targets
+        if (
+            selected
+            and selected[0]["node"] == node
+            and isinstance(literal_of(workflow, selected[0]), str)
+            and outputs
+            and control_feeds_output(workflow, node, outputs[0]["node"])
+        ):
+            continue
+        note = Note(InferenceNote.BINDING_LOST, {"binding_key": key, "nodes": node})
+        results[key] = KeyInference(BindingState.NEEDS_CONFIRMATION, (), (note,))
 
 
 def _target_landing(target: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -485,6 +518,8 @@ class _Engine:
         self.output_chain = self._output_chain()
 
     def infer_key(self, key: str) -> KeyInference:
+        if key in CONTROL_BINDING_KEYS:
+            return _MISSING
         if key == "output":
             return self._select("output", self._output_candidates(), ())
         collected, notes = self._candidates_for(key)

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from arcreel_market_core.comfyui.bindings import (
+    CONTROL_BINDING_KEYS,
     align_frames,
     bound_fps,
     int_literal_of,
@@ -115,6 +116,13 @@ def _audio_carrier(
     if not isinstance(upstream, Mapping) or class_type_of(upstream) not in source.through_class_types:
         return None
     return upstream
+
+
+def director_control_keys(definition: Mapping[str, Any]) -> frozenset[str]:
+    """显式绑定的控制图均为必需输入，不参与普通参考图计数或分桶。"""
+    if definition.get("media_type") != "image":
+        return frozenset()
+    return frozenset(key for key in CONTROL_BINDING_KEYS if targets_of(definition["bindings"].get(key)))
 
 
 def takes_reference_images(definition: Mapping[str, Any]) -> bool:
@@ -255,6 +263,7 @@ def comfyui_description(definition: Mapping[str, Any], media: str) -> Endpoint:
     if media == "image":
         count = len(targets_of(bindings.get("reference_images")))
         slots = {"image_to_image", "reference_images"} if count else {"text_to_image"}
+        slots.update(director_control_keys(definition))
         return Endpoint("image", frozenset(slots), limits={"max_reference_images": count}, binding_owned=True)
     if media != "video":
         raise ValueError(media)

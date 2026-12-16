@@ -28,7 +28,7 @@ from arcreel_market_core.aspect_size import (
     aspect_size,
 )
 from arcreel_market_core.aspect_size import resolution_to_short_edge as short_edge_of_resolution
-from arcreel_market_core.comfyui.bindings import align_frames, step_of
+from arcreel_market_core.comfyui.bindings import CONTROL_BINDING_KEYS, align_frames, control_feeds_output, step_of
 from arcreel_market_core.comfyui.bindings import bound_fps as _bound_fps
 from arcreel_market_core.comfyui.bindings import int_literal_of as _int_literal
 from arcreel_market_core.comfyui.bindings import literal_of as _literal
@@ -39,7 +39,8 @@ from lib.prompts.prompt_utils import append_avoid_text, split_avoid_lines
 
 from .audio_inputs import apply_reference_audio
 from .capabilities import native_duration, size_is_fixed
-from .failures import IMAGE_DROP_UNSUPPORTED, ComfyuiError
+from .director_controls import require_control_bindings
+from .failures import IMAGE_DROP_UNSUPPORTED, UPLOAD_FAILED, ComfyuiError
 from .inference_rules import InferenceRules, MergeNode, load_inference_rules
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,9 @@ class MediaInputs:
     end_image: str | None = None
     reference_images: Sequence[str] = ()
     reference_audio_files: Sequence[str] = ()
+    control_depth: str | None = None
+    control_pose: str | None = None
+    control_masks: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,8 +114,19 @@ def build_workflow(
     media_type = "image" if definition.get("media_type") == "image" else "video"
 
     media = media or MediaInputs()
+    controls = {key: name for key in CONTROL_BINDING_KEYS if (name := getattr(media, key)) is not None}
+    require_control_bindings(definition, controls)
     audio_dropped = apply_reference_audio(workflow, bindings, media.reference_audio_files)
     dropped = audio_dropped + _apply_media(workflow, bindings, media, load_inference_rules(media_type))
+    for key, name in controls.items():
+        target = bindings[key][0]
+        if not isinstance(name, str) or not name.strip():
+            raise ComfyuiError(UPLOAD_FAILED, detail=f"{key}: empty upload reference")
+        if name in media.reference_images or any(other != key and value == name for other, value in controls.items()):
+            raise ComfyuiError(UPLOAD_FAILED, detail=f"{key}: duplicate upload reference")
+        if dropped and not control_feeds_output(workflow, target["node"], bindings["output"][0]["node"]):
+            raise ComfyuiError(UPLOAD_FAILED, detail=f"{key}: disconnected after removing unused inputs")
+        _write_one(workflow, target, name)
     for target in _targets(bindings.get("aspect_ratio")):
         value = target["values"].get(aspect_ratio)
         if value is None:

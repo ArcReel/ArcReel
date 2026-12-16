@@ -25,7 +25,16 @@ from arcreel_market_core.definition_diagnostics import (
 )
 from arcreel_market_core.definition_schema_errors import most_specific, translate_schema_error
 
-from .bindings import BINDING_KEYS_BY_MEDIA_TYPE, REQUIRED_BINDING_KEYS, fps_literals, positive_number, targets_of
+from .bindings import (
+    BINDING_KEYS_BY_MEDIA_TYPE,
+    CONTROL_BINDING_KEYS,
+    REQUIRED_BINDING_KEYS,
+    control_feeds_output,
+    fps_literals,
+    literal_of,
+    positive_number,
+    targets_of,
+)
 from .graph import ancestors, link_of
 from .workflow import is_link, node_inputs
 
@@ -110,6 +119,8 @@ def _semantic_issues(document: Mapping[str, Any]) -> Iterator[DefinitionIssue]:
     yield from _required_binding_issues(bindings)
     yield from _media_type_issues(bindings, media_type)
     yield from _target_issues(bindings, workflow, media_type)
+    if media_type == "image":
+        yield from _control_issues(bindings, workflow)
     yield from _collision_issues(bindings, media_type)
     yield from _fps_issues(bindings, workflow, media_type)
     yield from _api_key_outside_auth_issues(document)
@@ -150,6 +161,27 @@ def _target_issues(
             continue
         for index, target in enumerate(targets):
             yield from _one_target_issues(join_path(join_path("bindings", key), index), target, workflow)
+
+
+def _control_issues(bindings: Mapping[str, Any], workflow: Mapping[str, Any]) -> Iterator[DefinitionIssue]:
+    outputs = targets_of(bindings.get("output"))
+    for key in CONTROL_BINDING_KEYS:
+        for target in targets_of(bindings.get(key)):
+            node = target["node"]
+            if node not in workflow or "image" not in node_inputs(workflow[node]):
+                continue  # 目标缺失由通用校验报告。
+            value = literal_of(workflow, target)
+            path = join_path(join_path("bindings", key), 0)
+            if not isinstance(value, str) and not is_link(value):
+                yield DefinitionIssue(
+                    join_path(path, "input"), DefinitionErrorCode.INVALID_TYPE, {"expected": "string"}
+                )
+            if outputs and not control_feeds_output(workflow, node, outputs[0]["node"]):
+                yield DefinitionIssue(
+                    join_path(path, "node"),
+                    DefinitionErrorCode.INVALID_VALUE,
+                    {"detail": f"LoadImage {node}[0] → output {outputs[0]['node']}"},
+                )
 
 
 def _one_target_issues(path: str, target: Mapping[str, Any], workflow: Mapping[str, Any]) -> Iterator[DefinitionIssue]:

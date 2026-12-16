@@ -18,15 +18,16 @@
 import asyncio
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, ClassVar
 from uuid import uuid4
 
 import httpx2
 
-from arcreel_market_core.comfyui.bindings import targets_of
+from arcreel_market_core.comfyui.bindings import CONTROL_BINDING_KEYS, targets_of
 from arcreel_market_core.video_backend_contract import ProviderResponseStage
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import notify_provider_response_to, read_reference_images
+from lib.backends.backend_runtime import ReferenceImageData, notify_provider_response_to, read_reference_images
 from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_backends.base import (
     ImageCapability,
@@ -38,6 +39,7 @@ from lib.backends.input_limits import excess_image_names
 from lib.custom_provider.comfyui.capabilities import takes_reference_images
 from lib.custom_provider.comfyui.comfyui_client import ComfyuiClient, client_id_for, upload_filename
 from lib.custom_provider.comfyui.comfyui_execution import HTTP_TIMEOUT_SECONDS, ComfyuiExecution
+from lib.custom_provider.comfyui.director_controls import FrozenDirectorControls, freeze_director_controls
 from lib.custom_provider.comfyui.request_builder import MediaInputs, build_workflow
 
 logger = logging.getLogger(__name__)
@@ -115,19 +117,26 @@ class ComfyuiImageBackend(UrlImageInputMixin):
                 limit=self._reference_slots,
                 count=count,
             )
-        if self._definition["bindings"].get("aspect_ratio"):
+        bindings = self._definition["bindings"]
+        controls = FrozenDirectorControls(())
+        if any(key in bindings or getattr(request, key) is not None for key in CONTROL_BINDING_KEYS):
+            controls = await asyncio.to_thread(freeze_director_controls, self._definition, request)
+        if controls.images or bindings.get("aspect_ratio"):
             await asyncio.to_thread(
                 build_workflow,
                 self._definition,
                 prompt=request.prompt,
                 aspect_ratio=request.aspect_ratio,
                 resolution=request.image_size,
-                media=MediaInputs(reference_images=tuple(str(path) for path in request.reference_images)),
+                media=MediaInputs(
+                    reference_images=tuple(str(path) for path in request.reference_images),
+                    **{image.key: f"{image.key}.png" for image in controls.images},
+                ),
                 seed=request.seed,
             )
         job_label = self._job_label or uuid4().hex
         async with artifact_http_client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=True) as http:
-            media = await self._upload_media(http, request, job_label=job_label)
+            media = await self._upload_media(http, request, controls, job_label=job_label)
             built = await asyncio.to_thread(
                 build_workflow,
                 self._definition,
@@ -163,9 +172,14 @@ class ComfyuiImageBackend(UrlImageInputMixin):
             )
 
     async def _upload_media(
-        self, http: httpx2.AsyncClient, request: ImageGenerationRequest, *, job_label: str
+        self,
+        http: httpx2.AsyncClient,
+        request: ImageGenerationRequest,
+        controls: FrozenDirectorControls,
+        *,
+        job_label: str,
     ) -> MediaInputs:
-        """把已通过槽位容量校验的参考图全部上传。"""
+        """按编号上传外观参考图，按语义键分别上传冻结控制图。"""
         references: list[str] = []
         images = await asyncio.to_thread(
             read_reference_images, [ref.path for ref in request.reference_images], self.model
@@ -177,7 +191,16 @@ class ComfyuiImageBackend(UrlImageInputMixin):
                     http, path, image=image, filename=upload_filename(job_label, "reference_images", path, index)
                 )
             )
-        return MediaInputs(reference_images=tuple(references))
+        control_names: dict[str, str] = {}
+        for control in controls.images:
+            path = Path(f"{control.key}.png")
+            control_names[control.key] = await self._client.upload_media(
+                http,
+                path,
+                image=ReferenceImageData(path, control.content, "image/png"),
+                filename=upload_filename(job_label, f"{control.key}-{control.sha256}", path),
+            )
+        return MediaInputs(reference_images=tuple(references), **control_names)
 
 
 def binding_reference_limit(definition: Mapping[str, Any]) -> int | None:

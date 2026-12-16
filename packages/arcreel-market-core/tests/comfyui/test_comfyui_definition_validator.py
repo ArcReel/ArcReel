@@ -42,8 +42,58 @@ class TestAcceptedDefinitions:
 
         assert validate_definition(definition).valid
 
-    def test_an_image_endpoint_keeps_the_seven_keys_it_is_allowed(self):
+    def test_an_image_endpoint_accepts_ordinary_bindings(self):
         assert validate_definition(_image_endpoint()).valid
+
+
+class TestDirectorControls:
+    @pytest.mark.parametrize("key", ["control_depth", "control_pose", "control_masks"])
+    def test_only_image_endpoints_can_bind_a_control(self, key: str):
+        definition = _control_endpoint(key)
+        assert validate_definition(definition).valid
+        definition["media_type"] = "video"
+        assert _codes(validate_definition(definition)) == [(f"bindings.{key}", "comfyui_binding_key_not_allowed")]
+
+    def test_masks_are_a_single_partition_image_not_a_list_of_loaders(self):
+        definition = _control_endpoint("control_masks")
+        definition["workflow"]["21"] = {"class_type": "LoadImage", "inputs": {"image": "other.png"}}
+        definition["workflow"]["10"]["inputs"]["second"] = ["21", 0]
+        definition["bindings"]["control_masks"].append({"node": "21", "class_type": "LoadImage", "input": "image"})
+        assert not validate_definition(definition).valid
+
+    def test_reference_images_cannot_claim_a_control_loader(self):
+        definition = _control_endpoint("control_depth")
+        definition["bindings"]["reference_images"] = definition["bindings"]["control_depth"]
+        assert _codes(validate_definition(definition)) == [
+            ("bindings.reference_images[0].input", "comfyui_target_collision")
+        ]
+
+    @pytest.mark.parametrize("invalid", ["text", "number", "disconnected", "alpha"])
+    def test_controls_require_a_filename_loader_feeding_image_output_zero(self, invalid: str):
+        definition = _control_endpoint("control_pose")
+        if invalid == "text":
+            definition["bindings"]["control_pose"] = [
+                {"node": "4", "class_type": "CheckpointLoaderSimple", "input": "ckpt_name"}
+            ]
+        elif invalid == "number":
+            definition["workflow"]["20"]["inputs"]["image"] = 42
+        elif invalid == "disconnected":
+            definition["workflow"]["3"]["inputs"]["positive"] = ["6", 0]
+        else:
+            definition["workflow"]["10"]["inputs"]["image"] = ["20", 1]
+        assert not validate_definition(definition).valid
+
+
+def _control_endpoint(key: str) -> dict[str, Any]:
+    definition = _image_endpoint()
+    workflow = definition["workflow"]
+    workflow["9"] = {"class_type": "SaveImage", "inputs": {"images": ["8", 0]}}
+    workflow["20"] = {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}}
+    workflow["10"] = {"class_type": "ControlNetApply", "inputs": {"conditioning": ["6", 0], "image": ["20", 0]}}
+    workflow["3"]["inputs"]["positive"] = ["10", 0]
+    definition["bindings"]["output"] = [{"node": "9", "class_type": "SaveImage"}]
+    definition["bindings"][key] = [{"node": "20", "class_type": "LoadImage", "input": "image"}]
+    return definition
 
 
 class TestRequiredBindings:
@@ -367,7 +417,7 @@ def _reference_endpoint() -> dict[str, Any]:
     return definition
 
 
-def _image_endpoint(**bindings: object) -> dict[str, object]:
+def _image_endpoint(**bindings: object) -> dict[str, Any]:
     """一份图像端点定义：视频专属的语义键先摘干净，再按用例补上要试的那个键。"""
     definition = comfyui_endpoint_definition(media_type="image")
     for key in ("start_image", "end_image", "frames", "fps"):

@@ -480,6 +480,18 @@
         }
       }
     },
+    "controlBinding": {
+      "description": "图像工作流显式声明的单张 PNG 控制图，不占参考图序号。空列表表示不支持。",
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "$ref": "#/$defs/writeTarget",
+        "properties": {
+          "class_type": { "const": "LoadImage" },
+          "input": { "const": "image" }
+        }
+      }
+    },
     "bindings": {
       "description": "语义键 → 目标列表。三态：非空列表是已绑定，空列表是显式不支持，键缺失是从未推断。键集在此封闭，哪些键能用于哪种 media_type 由校验器的白名单判定。",
       "type": "object",
@@ -514,6 +526,16 @@
           "items": {
             "$ref": "#/$defs/orderedMediaTarget"
           }
+        },
+        "control_depth": {
+          "$ref": "#/$defs/controlBinding"
+        },
+        "control_pose": {
+          "$ref": "#/$defs/controlBinding"
+        },
+        "control_masks": {
+          "description": "单张 RGB 实例分区图，不是逐人物蒙版列表。",
+          "$ref": "#/$defs/controlBinding"
         },
         "width": {
           "type": "array",

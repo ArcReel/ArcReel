@@ -92,6 +92,22 @@ Bind `aspect_ratio` to an enum input such as `ResolutionSelector.aspect_ratio`. 
 
 Aspect-ratio bindings do not enable pixel-resolution control. Width and height must both be bound for that; when enum and pixel bindings coexist, they use the same project ratio. Different semantics cannot write the same input.
 
+### 3.4 Control Images for Dedicated Image Workflows {#director-controls}
+
+Use control images only with a compatible ComfyUI image endpoint. First verify in ComfyUI that the model and nodes accept your depth range, pose skeleton, and instance colors. Then explicitly declare the inputs you need in the endpoint definition's `bindings`. For example:
+
+```json
+{
+  "control_depth": [{ "node": "20", "class_type": "LoadImage", "input": "image" }],
+  "control_pose": [{ "node": "21", "class_type": "LoadImage", "input": "image" }],
+  "control_masks": [{ "node": "22", "class_type": "LoadImage", "input": "image" }]
+}
+```
+
+Replace the example IDs with your node IDs and keep the existing `prompt` and `output` bindings. Use a separate `LoadImage.image` filename input for each control. Its `IMAGE` output (slot 0) must feed the final artifact chain. ArcReel does not infer control bindings from titles or raw API workflows. Check bindings again if a node ID changes or a connection breaks on reimport.
+
+Backend callers must supply one static PNG per bound control, all with the same dimensions. `control_depth` is a depth map, `control_pose` is a pose image, and `control_masks` is **one RGB instance map**, not a list of per-person masks or an alpha channel. Controls upload separately and do not count toward the `reference_images` limit or numbering. Missing controls, extra unbound controls, invalid formats, or broken bindings stop the request before upload. ArcReel does not reuse draft files or switch models automatically. Ordinary reference images cannot substitute for these fields.
+
 ## 4. Size, Duration, and Seed {#parameters}
 
 ### 4.1 Fixed Size {#fixed-size}
