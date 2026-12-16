@@ -35,7 +35,7 @@ test("剪辑舞台：另一处先保存时整批留作草稿且不能导出，�
 
   await stream;
   const hold = page.getByTestId("studio-inspector").getByRole("spinbutton", { name: "定格" });
-  const clip = page.getByTestId("edit-tracks").getByRole("button", { name: "c1" });
+  const clip = page.getByTestId("edit-tracks").getByRole("button", { name: /^片段 E1S01 · 0:00/ });
   await hold.fill("0.5");
   await post(request, `${timeline}/edit`, {
     base_revision: created.revision, summary: "外部修改定格与音量",
@@ -79,7 +79,7 @@ test("剪辑舞台：字幕改字未保存时不能导出，换选中先询问�
   const text = page.getByTestId("studio-inspector").getByRole("textbox", { name: "显示文字" });
   await text.fill("雨终于停了。");
   await expect(exportButton).toBeDisabled();
-  await page.getByTestId("edit-tracks").getByRole("button", { name: "c1" }).click();
+  await page.getByTestId("edit-tracks").getByRole("button", { name: /^片段 E1S01 · 0:00/ }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("字幕改字尚未保存");
   await dialog.getByRole("button", { name: "继续编辑" }).click();
@@ -135,9 +135,14 @@ test("剪辑舞台：系统组合键和 Tab 移焦不误删，激活片段后可
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
   const tracks = page.getByTestId("edit-tracks");
-  const first = tracks.getByRole("button", { name: /^片段 c1/ });
-  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  const first = tracks.getByRole("button", { name: /^片段 E1S01 · 0:00/ });
+  const second = tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ });
   await expect(second).toBeVisible();
+  const box = (await second.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(page.getByTestId("edit-playback-clock")).toHaveText("00:01.0");
+  await page.mouse.up();
   await first.click();
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Meta+Backspace");
@@ -180,14 +185,14 @@ test("切点按钮不遮挡两侧裁剪手柄，点击只修改前一段的转�
 test("剪辑舞台：助手展开时可从窄素材库打开音乐并返回", async ({ page, request }) => {
   const name = "live-edit-bin";
   const { created } = await seed(request, name);
-  await page.setViewportSize({ width: 1180, height: 720 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}&session=new`);
-  // 1180px 时检查器让入抽屉，回收余量后素材库恢复全宽。1280px 时检查器占列，素材库才收窄。
   const bin = page.getByTestId("studio-bin");
   await expect(bin).toHaveAttribute("data-state", "full");
   await bin.getByRole("button", { name: "音频", exact: true }).click();
   await expect(bin.getByRole("button", { name: "上传 BGM" })).toBeEnabled();
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await expect(page.getByTestId("studio-inspector")).toBeVisible();
   await expect(bin).toHaveAttribute("data-state", "narrow");
   const music = bin.getByRole("button", { name: "音乐" });
   await expect(music).toBeVisible();
@@ -203,19 +208,30 @@ test("字幕选择随导出缺口定位到另一个片段而失效", async ({ pa
   await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   await page.getByTestId("studio-bin").getByRole("button", { name: /剪入时间线/ }).click();
   const tracks = page.getByTestId("edit-tracks");
-  const second = tracks.getByRole("button", { name: /^片段 c2/ });
+  const second = tracks.getByRole("button", { name: /^片段 E1S01 · 0:01/ });
   await expect(second).toBeVisible();
   await tracks.getByRole("button", { name: "雨停了。" }).first().click();
   const inspector = page.getByTestId("studio-inspector");
   await expect(inspector.getByRole("textbox", { name: "显示文字" })).toBeVisible();
   await page.locator('[data-studio-mount="export"] button').click();
-  await page.getByRole("dialog").getByRole("button", { name: /^c2 ·/ }).click();
+  const delivery = page.getByRole("dialog");
+  await expect(delivery.getByRole("button", { name: "去补分镜图" })).toBeEnabled();
+  await expect(delivery.getByRole("button", { name: "生成视频" })).toHaveCount(0);
+  await delivery.getByRole("button", { name: /定位片段 · E1S01 · 0:01/ }).click();
   await expect(page).toHaveURL(/clip=c2/);
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:01");
   await page.goBack();
   await expect(page).toHaveURL(/clip=c1/);
-  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("c1");
+  await expect(inspector.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:00");
+  await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "缺 2 段视频" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /E1S01 · 0:01/ }).click();
+  await expect(page.getByTestId("edit-playback-clock")).toHaveText("00:01.0");
+  const inline = inspector.getByRole("textbox", { name: "显示文字 · 0:01" });
+  await inline.fill("路面还湿着。");
+  await inspector.getByRole("button", { name: "保存" }).click();
+  await expect(tracks.getByRole("button", { name: "路面还湿着。" })).toBeVisible();
 });
 
 test("预览安排重试成功后才允许导出，并恢复旧审片链接的片段位置", async ({ page, request }) => {
@@ -237,7 +253,7 @@ test("预览安排重试成功后才允许导出，并恢复旧审片链接的�
   await retry.click();
   await expect(exportButton).toBeEnabled();
   const clock = page.getByTestId("edit-playback-clock");
-  await expect(page.getByTestId("edit-clip-inspector")).toContainText("c2");
+  await expect(page.getByTestId("edit-clip-inspector")).toContainText("E1S01 · 0:01");
   await expect(clock).toHaveText("00:01.0");
   await page.goto(link + "&t=0");
   await expect(clock).toHaveText("00:01.0");

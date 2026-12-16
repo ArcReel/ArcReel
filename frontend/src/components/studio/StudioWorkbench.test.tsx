@@ -94,8 +94,8 @@ function mockEpisodes() {
   vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
     title: "故事", content_mode: "narration", style: "", characters: {},
     episodes: [
-      { episode: 1, title: "开篇", script_file: "scripts/custom.json", script_status: "generated" },
-      { episode: 2, title: "后续", script_file: "", script_status: "none" },
+      { episode: 1, title: "第1集 · 开篇", script_file: "scripts/custom.json", script_status: "generated" },
+      { episode: 2, title: "Episode 2 – 后续", script_file: "", script_status: "none" },
     ],
   }));
   return vi.spyOn(API, "getScript");
@@ -183,6 +183,8 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
   const router = await openWorkbench("live/episodes/1/script");
   const refresh = vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   const bar = within(screen.getByTestId("studio-topbar"));
+  expect(bar.getByRole("heading")).toHaveTextContent(/^第 1 集 · 开篇$/);
+  expect(screen.getByRole("button", { name: "第 2 集 · 后续" })).toBeInTheDocument();
   const edit = () => {
     fireEvent.click(bar.getByRole("button", { name: "编辑分集标题" }));
     const input = bar.getByRole("textbox");

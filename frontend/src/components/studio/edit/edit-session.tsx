@@ -16,6 +16,7 @@ import { errMsg } from "@/utils/async";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { useStudio, useStudioProject } from "../studio-context";
 import { completeTimeline, parseStudioLocation } from "../studio-location";
+import { clipLabel } from "./timeline-format";
 
 /**
  * 剪辑阶段唯一的编辑状态：本集时间线列表、地址选中的时间线、它的正式修订与按同一修订排好的预览安排，
@@ -75,16 +76,9 @@ interface History {
   redo: number[];
 }
 type Direction = "undo" | "redo";
-export interface PreviewSettings {
-  speed: number;
-  zoom: number;
-}
-
 export interface EditSession {
   undo: (() => void) | null;
   redo: (() => void) | null;
-  preview: Record<string, PreviewSettings>;
-  setPreview: (id: string, settings: PreviewSettings) => void;
   prompt: string | null;
   setPrompt: (id: string | null) => void;
   project: string;
@@ -119,7 +113,7 @@ export interface EditSession {
   setNumericInput: (input: NumericInput | null) => void;
   saveNumeric: () => Promise<boolean>;
   subtitleInput: SubtitleInput | null;
-  typeSubtitle: (source: string, text: string | null) => void;
+  typeSubtitle: (clipId: string, index: number, source: string, text: string | null) => void;
   saveSubtitle: () => Promise<boolean>;
   /** 可交给导出与补片的正式修订：已读回、预览安排同修订、无试排、未保存输入、在途提交与草稿时才有值。 */
   exportRevision: number | null;
@@ -304,11 +298,6 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
 
   const [history, setHistory] = useState<History>();
   const [prompt, setPrompt] = useState<string | null>(null);
-  const [previewScope, setPreviewScope] = useState<{ key: string; clips: Record<string, PreviewSettings> }>();
-  const preview = useMemo(() => previewScope?.key === viewKey ? previewScope.clips : {}, [viewKey, previewScope]);
-  const setPreview = useCallback((id: string, settings: PreviewSettings) => {
-    setPreviewScope({ key: viewKey, clips: { ...preview, [id]: settings } });
-  }, [preview, viewKey]);
   const confirmLeave = useConfirmLeave();
   const submit = useCallback(
     async (base: number, summary: string, operations: TimelineOperation[], restore?: { direction: Direction; revision: number }): Promise<boolean> => {
@@ -416,23 +405,23 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     () => subtitle?.selection ?? (routedClip ? { kind: routedClip.startsWith("b") ? "bgm" : "clip", id: routedClip } : null),
     [routedClip, subtitle],
   );
-  const typeSubtitle = useCallback((source: string, text: string | null) => {
-    if (selection?.kind !== "subtitle" || !current) return;
-    const { clipId, index } = selection;
+  const typeSubtitle = useCallback((clipId: string, index: number, source: string, text: string | null) => {
+    if (!current || numericInput || (subtitleInput && (subtitleInput.clip !== clipId || subtitleInput.index !== index))) return;
     setInput(text === null ? null : {
       key: viewKey, base: subtitleInput?.base ?? current.readout.revision, clip: clipId, index, source, text,
     });
-  }, [current, selection, subtitleInput, viewKey]);
+  }, [current, numericInput, subtitleInput, viewKey]);
   const saveSubtitle = useCallback(() => {
     const text = subtitleInput?.text.trim();
     if (!subtitleInput || !text || draft || readOnly) return Promise.resolve(false);
     const { base, clip, index, source } = subtitleInput;
-    const line = current?.readout.clips.find((item) => item.id === clip)?.subtitles?.find((item) => item.index === index);
+    const target = current?.readout.clips.find((item) => item.id === clip);
+    const line = target?.subtitles?.find((item) => item.index === index);
     if (base === current?.readout.revision && text === line?.text) {
       setInput(null);
       return Promise.resolve(true);
     }
-    return submit(base, t("edit_summary_subtitle", { clip, n: index + 1 }), [
+    return submit(base, t("edit_summary_subtitle", { clip: target ? clipLabel(target) : t("common:deleted"), n: index + 1 }), [
       { op: "set_subtitle", clip, index, source, text },
     ]);
   }, [current, draft, readOnly, submit, subtitleInput, t]);
@@ -519,7 +508,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     return {
       undo: restore("undo"),
       redo: restore("redo"),
-      preview, setPreview, prompt, setPrompt,
+      prompt, setPrompt,
       project,
       episode,
       timelines,
@@ -554,7 +543,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       saveSubtitle,
     };
   },
-    [history, viewKey, preview, setPreview, prompt, submit, canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
+    [history, viewKey, prompt, submit, canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
 }

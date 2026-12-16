@@ -90,7 +90,7 @@ it("仅提交报价放行的镜头，回执计入预检跳过、提交时复用�
   expect(submit).toHaveBeenCalledWith("proj", { action: "video", scope: "batch", episode_id: 1,
     unit_ids: ["E1U3", "E1U1"], force: false, confirmed_request_durations: { E1U3: 8 } });
   expect(shown).toHaveTextContent("本次新建 0 个任务，回执 3 镜");
-  expect(shown).toHaveTextContent(/E1U3 · 这个单元没能入队.*E1U2 · 已有其他任务.*E1U1 · 已有结果/);
+  expect(shown).toHaveTextContent(/E1U3 · 这个镜头没能入队.*E1U2 · 已有其他任务.*E1U1 · 已有结果/);
   expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
 });
 
@@ -109,7 +109,7 @@ it.each(["退出选择", "改选"])("%s后收到的批量回执留在通知中�
   await act(async () => response.resolve(receipt));
   expect(screen.queryByTestId("shot-batch-receipt")).not.toBeInTheDocument();
   expect(useAppStore.getState().workspaceNotifications).toMatchObject([{
-    text: expect.stringMatching(/E1U3 · 这个单元没能入队.*E1U2 · 已有其他任务.*E1U1 · 已有结果/s),
+    text: expect.stringMatching(/E1U3 · 这个镜头没能入队.*E1U2 · 已有其他任务.*E1U1 · 已有结果/s),
     target: { kind: "shot", episode_id: 1, shot_id: "E1U3" },
   }]);
 });

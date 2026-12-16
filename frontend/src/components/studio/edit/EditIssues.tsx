@@ -23,13 +23,11 @@ export const ISSUE_LIST_HEADING_ID = "edit-view-issues-title";
 
 interface IssueListProps {
   issues: readonly EditTimelineIssue[];
-  clipIds: ReadonlySet<string>;
-  /** 问题文案里镜头的显示名；镜头已删除时返回 null。 */
-  unitLabel: (unitId: string) => string | number | null;
+  labels: ReadonlyMap<string, string>;
   onSelectClip: (clipId: string) => void;
 }
 
-export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueListProps) {
+export function IssueList({ issues, labels, onSelectClip }: IssueListProps) {
   const { t, i18n } = useTranslation("dashboard");
   return (
     <section aria-labelledby={ISSUE_LIST_HEADING_ID}>
@@ -45,12 +43,11 @@ export function IssueList({ issues, clipIds, unitLabel, onSelectClip }: IssueLis
       ) : (
         <ul className="space-y-1">
           {issues.map((issue) => {
-            const clipId = issue.clip_ids.find((id) => clipIds.has(id));
+            const clipId = issue.clip_ids.find((id) => labels.has(id));
             const params = {
               ...issue.params,
-              clip: formatNameList(issue.clip_ids, i18n.language),
-              unit: issue.unit_id ? (unitLabel(issue.unit_id) ?? t("common:deleted")) : "",
-              code: issue.code,
+              clip: formatNameList(issue.clip_ids.map((id) => labels.get(id) ?? t("common:deleted")), i18n.language),
+              unit: issue.unit_id ?? "",
             };
             const cause = typeof issue.params.cause === "string" ? `_${issue.params.cause}` : "";
             const text = t(`edit_view_issue_${issue.code}${cause}`, {

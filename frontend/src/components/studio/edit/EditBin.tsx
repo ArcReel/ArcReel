@@ -17,7 +17,7 @@ import { useStudio } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { useEditSession } from "./edit-session";
-import { formatSeconds } from "./timeline-format";
+import { formatSeconds, timecode } from "./timeline-format";
 
 /**
  * 剪辑素材库：本集镜头与项目 BGM。新增镜头只出现在这里，由作者插入；插到选中片段之后，未选中时接在末尾。
@@ -64,28 +64,27 @@ function ShotList({ narrow }: { narrow: boolean }) {
           const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: 160 }) : null;
           const label = t("edit_bin_insert", { unit: shot.id });
           return (
-            <li key={shot.id}>
-              <button
-                type="button"
-                disabled={disabled}
-                title={narrow ? `${shot.id} · ${shot.excerpt}` : label}
-                aria-label={label}
-                data-bin-shot={shot.id}
-                onClick={() => insert(shot.id)}
-                className="focus-ring sg-tile group block w-full cursor-pointer overflow-hidden rounded-lg bg-muted/50 text-left disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <span className={cn("relative block overflow-hidden rounded-lg bg-muted", narrow ? "aspect-square" : "aspect-video")}>
-                  {thumb ? <img src={thumb} loading="lazy" alt="" className="size-full object-cover" /> :
-                    <span className="edit-strip absolute inset-0 grid place-items-center truncate pb-3 text-xs text-white">{shot.id}</span>}
-                  {!!shot.row.duration_seconds && <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-xs text-white tabular-nums">
-                    {formatSeconds(shot.row.duration_seconds)}s
-                  </span>}
-                  {!narrow && <Plus aria-hidden className="absolute top-1 left-1 size-4 rounded bg-black/60 text-white opacity-0 group-hover:opacity-100" />}
-                </span>
-                {!narrow && <span className="block p-1 text-xs">
-                  <span className="block truncate font-medium">{shot.id} {!used.has(shot.id) && <span className="text-primary">{t("edit_view_unused")}</span>}</span>
-                  <span className="block truncate text-muted-foreground">{shot.excerpt}</span>
+            <li key={shot.id} title={shot.excerpt} draggable={!disabled}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData("application/x-arcreel-shot", shot.id);
+              }}
+              className={cn("group relative overflow-hidden rounded-lg bg-muted/50", disabled ? "opacity-60" : "cursor-grab active:cursor-grabbing")}>
+              <span className={cn("relative block overflow-hidden rounded-lg bg-muted", narrow ? "aspect-square" : "aspect-video")}>
+                {thumb ? <img src={thumb} draggable={false} loading="lazy" alt="" className="size-full object-cover" /> :
+                  <span className="edit-strip absolute inset-0 grid place-items-center truncate pb-3 text-xs text-white">{shot.id}</span>}
+                {!!shot.row.duration_seconds && <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-xs text-white tabular-nums">
+                  {formatSeconds(shot.row.duration_seconds)}s
                 </span>}
+              </span>
+              {!narrow && <span className="block p-1 text-xs">
+                <span className="block truncate font-medium">{shot.id} {!used.has(shot.id) && <span className="text-primary">{t("edit_view_unused")}</span>}</span>
+                <span className="block truncate text-muted-foreground">{shot.excerpt}</span>
+              </span>}
+              <button type="button" disabled={disabled} title={label} aria-label={label} data-bin-shot={shot.id}
+                onClick={() => insert(shot.id)}
+                className="edit-insert focus-ring absolute top-1 left-1 grid size-7 cursor-pointer place-items-center rounded-md bg-black/70 text-white hover:bg-black/90 disabled:cursor-not-allowed">
+                <Plus aria-hidden className="size-4" />
               </button>
             </li>
           );
@@ -196,10 +195,10 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
       {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_bin_no_music")}</p> : null}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 仅用于试听用户上传的背景音乐，没有字幕轨。 */}
       <audio ref={audio} onPause={() => setPlaying(undefined)} onEnded={() => setPlaying(undefined)} />
-      <ul className="grid grid-cols-2 gap-2">
+      <ul className="divide-y divide-border/50">
         {tracks?.map((track) => (
-          <li key={track.id} className="min-w-0 rounded-lg bg-muted/60 p-1">
-            <Button variant="ghost" size="sm" className="w-full px-1" aria-label={t("edit_audition", { name: track.name })}
+          <li key={track.id} className="group flex min-w-0 items-center gap-1 rounded-lg py-1.5 hover:bg-muted/50">
+            <Button variant="ghost" size="icon-sm" aria-label={t("edit_audition", { name: track.name })}
               aria-pressed={playing === track.id} onClick={() => {
                 const player = audio.current;
                 if (!player) return;
@@ -210,8 +209,9 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
                 });
               }}>
               {playing === track.id ? <Pause /> : <Play />}
-              <span className="rounded bg-card px-1 text-xs tabular-nums">{formatSeconds(track.duration)}s</span>
             </Button>
+            <span title={track.name} className="min-w-0 flex-1 truncate text-xs font-medium">{track.name}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{timecode(Math.round(track.duration))}</span>
             <button
               type="button"
               disabled={disabled}
@@ -219,10 +219,9 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
               title={t("edit_bin_place_music", { name: track.name })}
               data-bin-bgm={track.id}
               onClick={() => place(track)}
-              className="focus-ring flex w-full cursor-pointer items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+              className="edit-insert focus-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted disabled:cursor-not-allowed"
             >
-              <Plus aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">{track.name}</span>
+              <Plus aria-hidden className="size-4" />
             </button>
           </li>
         ))}

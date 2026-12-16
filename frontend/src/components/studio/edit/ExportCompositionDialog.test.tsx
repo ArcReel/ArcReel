@@ -167,7 +167,8 @@ describe("ExportCompositionDialog", () => {
     vi.spyOn(API, "getTask").mockResolvedValue(task("running"));
 
     renderDialog();
-    expect(await screen.findByText("尚未生成")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled());
+    expect(screen.queryByText("尚未生成")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: /烧入字幕/ }));
 
     expect(await screen.findByText("已是最新")).toBeInTheDocument();
@@ -276,6 +277,9 @@ describe("Studio 导出", () => {
     expect(summary).toHaveTextContent(/占位\s*1/);
     expect(await screen.findByText(/缺口 3 段 · 缺视频 1 镜 · 可生成 1 镜/)).toBeVisible();
     expect(within(screen.getByRole("radiogroup", { name: "交付物" })).getAllByRole("radio")).toHaveLength(5);
+    const deleted = screen.getByText("E1S03 · 0:03").closest("li")!;
+    expect(deleted).toHaveTextContent("镜头已删除");
+    expect(within(deleted).getAllByRole("button")).toHaveLength(1);
     const quotes = screen.getAllByRole("listitem").filter((row) => row.textContent?.includes("1.25"));
     expect(quotes).toHaveLength(1);
     expect(quotes[0]).toHaveTextContent("E1S01");
@@ -355,7 +359,7 @@ describe("Studio 导出", () => {
     await waitFor(() => expect(button).toBeDisabled());
     expect(await screen.findByText(/正在导出这条剪辑的其他修订/)).toBeInTheDocument();
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 2 } }));
-    expect(await screen.findByText("尚未生成")).toBeInTheDocument();
+    await waitFor(() => expect(API.getFinalCutStatus).toHaveBeenCalledTimes(2));
     expect(button).toBeDisabled();
     vi.mocked(API.getFinalCutStatus).mockResolvedValue(finalCut({ status: "stale", version: 2 }));
     poll.resolve({ ...running, status: "succeeded" });
@@ -373,8 +377,7 @@ describe("Studio 导出", () => {
     expect(await screen.findByText(/任务不可读/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "渲染成片" })).toBeDisabled();
     act(() => useProjectsStore.setState({ projectSnapshotRevisions: { demo: 3 } }));
-    expect(await screen.findByText("尚未生成")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "渲染成片" })).toBeEnabled());
   });
 
   it("取令牌时项目刷新仍下载所选旧分镜的修订和版本，换版后在弹窗提示失败", async () => {

@@ -246,6 +246,25 @@ describe("preview audio", () => {
     };
   }
 
+  it("seeks both sides of a dissolve even when the same footage is reused, without playing the other side's audio", () => {
+    const source = {
+      unit_id: "U1", video_path: "U1.mp4", video_version: 1, content_version_id: null,
+      is_image: false, media_duration_us: 10e6, missing_us: 0, source_duration_us: 4e6, volume: 1, hold_us: 0,
+    };
+    const preview = renderPreview([], [
+      { ...source, clip_id: "c1", start_us: 0, source_in_us: 2e6, fade_in_us: 0, fade_out_us: 0.25e6,
+        transition_to_next: { type: "dissolve", duration_us: 0.5e6 } },
+      { ...source, clip_id: "c2", start_us: 4e6, source_in_us: 1e6, fade_in_us: 0.25e6, fade_out_us: 0, transition_to_next: null },
+    ]);
+    const stage = document.createElement("div");
+    preview.result.current.attachStage(stage);
+    preview.seek(4);
+    const videos = [...stage.querySelectorAll("video")];
+    expect(videos.map((video) => video.currentTime).sort()).toEqual([1, 6]);
+    expect(videos.every((video) => video.muted)).toBe(true);
+    preview.unmount();
+  });
+
   function playingPreview() {
     vi.useFakeTimers();
     const preview = renderPreview([voice(1, 0)], [{

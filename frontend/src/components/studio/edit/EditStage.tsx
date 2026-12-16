@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { AlertTriangle, Loader2, Pause, Play, Plus, SkipBack, SkipForward, Pencil, Scan } from "lucide-react";
+import { Loader2, Pause, Play, Plus, SkipBack, SkipForward } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,8 +17,7 @@ import { EditTracks } from "./EditTracks";
 import { useEditSession, type EditView } from "./edit-session";
 import { subtitleLayout } from "./subtitle-layout";
 import { formatClock } from "./timeline-format";
-import { fadeOpacity, usePreviewPlayer, type PreviewPlayer } from "./usePreviewPlayer";
-import type { LaneState } from "./TimelineToolbar";
+import { usePreviewPlayer, type PreviewPlayer } from "./usePreviewPlayer";
 
 const InlinePromptOverlay = lazy(() => import("./InlinePromptOverlay"));
 const NAME_MAX_LENGTH = 40;
@@ -185,11 +184,9 @@ function ReadyStage({ view }: { view: EditView }) {
       API.getFileUrl(session.project, clip.video_path, clip.content_version_id ?? clip.video_version),
     [session.project],
   );
-  const [off, setOff] = useState<LaneState>({});
-  const [motion, setMotion] = useState(false);
-  const audio = useMemo(() => audioPlacements(view.media).filter((item) => !off[item.kind]), [view.media, off]);
+  const audio = useMemo(() => audioPlacements(view.media), [view.media]);
   const audioUrl = useCallback((placement: { sourceId: string }) => API.getFileUrl(session.project, placement.sourceId, null), [session.project]);
-  const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl, session.preview);
+  const player = usePreviewPlayer(view.media, urlFor, audio, audioUrl);
   const { setPlayhead, settled, prompt } = session;
   const [mountedPrompt, setMountedPrompt] = useState<string | null>(null);
   if (prompt && mountedPrompt !== prompt) setMountedPrompt(prompt);
@@ -238,11 +235,11 @@ function ReadyStage({ view }: { view: EditView }) {
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
     <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap) surface-canvas" onKeyDown={onKeyDown}>
       <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
-        <Preview player={player} view={view} aspect={aspect} off={off} motion={motion} />
-        <Transport player={player} motion={motion} toggleMotion={() => setMotion(!motion)} />
+        <Preview player={player} view={view} aspect={aspect} />
+        <Transport player={player} />
       </div>
       <DraftBanner />
-      <EditTracks view={view} player={player} off={off} toggle={(id) => setOff({ ...off, [id]: !off[id] })} />
+      <EditTracks view={view} player={player} />
       {activePrompt && (
         <Suspense fallback={null}>
           <InlinePromptOverlay
@@ -256,21 +253,14 @@ function ReadyStage({ view }: { view: EditView }) {
   );
 }
 
-function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion: boolean; player: PreviewPlayer; view: EditView; aspect: "9:16" | "16:9" }) {
+function Preview({ player, view, aspect }: { player: PreviewPlayer; view: EditView; aspect: "9:16" | "16:9" }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   // 先解构：attachStage 交给 ref，其余字段才是渲染用的状态。
   const { active, attachStage, buffering } = player;
-  // 硬切前先把下一张分镜挂在视频下方，切换时沿用已解码的同一张图。
-  const next = active?.key && !active.isImage ? player.clips[player.clips.indexOf(active) + 1] : null;
-  const still = active?.isImage ? active : next?.isImage && !next.fadeIn ? next : null;
-  const opacity = active?.isImage ? fadeOpacity(active, player.t) : 1;
-  const zoom = active ? session.preview[active.clipId]?.zoom ?? 1 : 1;
-  const push = motion && active?.isImage && active.end > active.start ? 1 + 0.08 * (player.t - active.start) / (active.end - active.start) : 1;
   const gap = active && !active.isImage && (!active.key || player.t >= active.pictureEnd) && player.t < active.holdStart;
   const subtitle = view.media.schedule.subtitles.find((item) => player.t >= item.start_us / 1e6 && player.t < (item.start_us + item.duration_us) / 1e6);
   const layout = subtitleLayout(aspect);
-  const clip = active ? view.readout.clips.find((item) => item.id === active.clipId) : null;
   return (
     <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/60 dark:bg-black/20">
       <div
@@ -282,22 +272,15 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
           aspect === "9:16" ? "aspect-[9/16] w-[min(100cqw,calc(100cqh*9/16))]" : "aspect-video w-[min(100cqw,calc(100cqh*16/9))]",
         )}
       >
-        <div className={cn("absolute inset-0 scale-(--zoom)", off.video && "opacity-0")} style={{ "--zoom": zoom } as CSSProperties}>
-          {still?.url ? (
-            <img
-              src={still.url}
-              alt=""
-              decoding="sync"
-              className="edit-still absolute inset-0 size-full object-contain opacity-(--o)"
-              style={{ "--o": opacity, "--push": push } as CSSProperties}
-            />
-          ) : null}
-          <div ref={attachStage} className="edit-video-stage absolute inset-0" />
+        <div className="absolute inset-0 isolate">
+          <div ref={attachStage} className="absolute inset-0 isolate" />
+          {player.flash && <div className={cn("absolute inset-0", player.flash.white ? "bg-white" : "bg-black")}
+            style={{ opacity: player.flash.opacity }} />}
           {gap ? (
             <div className="absolute inset-0 flex items-center justify-center text-sm">{t("edit_view_stage_gap")}</div>
           ) : null}
         </div>
-        {subtitle && !off.subtitles ? (
+        {subtitle ? (
           <p
             data-testid="edit-player-subtitle"
             className="pointer-events-none absolute top-(--subtitle-top) left-1/2 m-0 w-(--subtitle-width) -translate-x-1/2 -translate-y-1/2 text-center burned-subtitle"
@@ -311,19 +294,6 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
           >
             {subtitle.text}
           </p>
-        ) : null}
-        {clip ? (
-          <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-1 text-[11px]">
-            <span className="min-w-0 truncate rounded-md glass-media px-1.5 py-0.5 tabular-nums">
-              {clip.id} · {clip.unit_id}
-            </span>
-            {clip.status !== "ready" ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-md glass-media px-1.5 py-0.5">
-                <AlertTriangle aria-hidden className="size-3" />
-                {t(`edit_clip_status_${clip.status}`)}
-              </span>
-            ) : null}
-          </div>
         ) : null}
         {buffering ? (
           <span role="status" className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md glass-media px-1.5 py-0.5 text-xs">
@@ -341,7 +311,7 @@ function Preview({ player, view, aspect, off, motion }: { off: LaneState; motion
   );
 }
 
-function Transport({ player, motion, toggleMotion }: { player: PreviewPlayer; motion: boolean; toggleMotion: () => void }) {
+function Transport({ player }: { player: PreviewPlayer }) {
   const session = useEditSession();
   const { active, clips } = player;
   const index = active ? clips.indexOf(active) : clips.length;
@@ -363,12 +333,6 @@ function Transport({ player, motion, toggleMotion }: { player: PreviewPlayer; mo
         <span data-testid="edit-playback-clock">{formatClock(player.t)}</span>{" "}
         <span className="text-muted-foreground">/ {formatClock(player.duration)}</span>
       </span>
-      <div className="ml-auto flex shrink-0 gap-1">
-        {active?.isImage && <Button className="edit-motion" variant="ghost" size="icon-sm" title={t("edit_motion")} aria-label={t("edit_motion")} aria-pressed={motion} onClick={toggleMotion}><Scan /></Button>}
-        <Button size="sm" variant="secondary" title={t("edit_prompt")} aria-label={t("edit_prompt")}
-          disabled={!active || session.exportRevision === null || session.view?.readout.clips.find((c) => c.id === active.clipId)?.status === "unit_deleted"}
-          onClick={() => active && session.setPrompt(active.unitId)}><Pencil /><span className="hidden @min-[390px]:inline">{t("edit_prompt")}</span></Button>
-      </div>
       {player.blocked ? <span role="status" className="text-xs text-warn">{t("edit_view_playback_blocked")}</span> : null}
     </div>
   );

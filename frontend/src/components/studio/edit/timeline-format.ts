@@ -1,3 +1,16 @@
+import type { EditClip } from "@/types/edit-timeline";
+
+export function timecode(seconds: number): string {
+  const ms = Math.round(seconds * 1000);
+  const rest = (ms % 60000) / 1000;
+  return Math.floor(ms / 60000) + ":" + (rest < 10 ? "0" : "") + rest;
+}
+
+export function clipLabel(clip: EditClip, index?: number): string {
+  const shot = clip.unit_id?.trim() || (index !== undefined ? `#${index + 1}` : "");
+  return [shot, timecode(clip.start)].filter(Boolean).join(" · ");
+}
+
 /** 剪辑界面的时间读数与片段身份色。读数用秒，最多两位小数。 */
 export function formatClock(seconds: number): string {
   const tenths = Math.round(Math.max(0, seconds) * 10);

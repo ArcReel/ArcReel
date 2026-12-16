@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useStudio } from "./studio-context";
 import type { StudioStage } from "./studio-location";
 import { useStudioStore } from "./studio-store";
-import { StudioFailureCanvas, StudioPendingProvider } from "./StudioPendingItems";
+import { StudioPendingProvider } from "./StudioPendingItems";
 import { InspectorSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
 import { StudioTopBar } from "./StudioTopBar";
 import { StageHeader } from "./StageHeader";
@@ -244,9 +244,6 @@ function EditStage() {
         <StudioExport />
       </StageHeader>
       <EditStageBody />
-      <div className="flex max-h-44 shrink-0 flex-col px-3 pb-3 empty:hidden">
-        <StudioFailureCanvas />
-      </div>
     </>
   );
 }

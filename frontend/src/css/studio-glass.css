@@ -442,6 +442,10 @@ html[data-studio-glass] [data-change-dot]::after {
     transform-origin: var(--transform-origin, center);
     transition: opacity 160ms var(--sg-ease-out), scale 160ms var(--sg-ease-out);
 }
+.sg-popup[data-ending-style] {
+    transition-duration: 135ms;
+    transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+}
 .sg-popup[data-instant]:not([data-instant="dismiss"]) { transition-duration: 0ms; }
 .sg-popup:is([data-starting-style], [data-ending-style]) { opacity: 0; scale: .96; }
 @starting-style {
@@ -772,20 +776,24 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .edit-ruler {
     background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 12px) left bottom / 100% 5px no-repeat;
 }
-/* Cover the queued still during video fades and in the letterbox bars. */
-.edit-video-stage:has(video[data-active="true"]) { background: var(--sg-media-bg); }
-[data-sg-motion="full"] .edit-still { transform: scale(var(--push)); }
-[data-sg-motion="reduce"] .edit-motion { display: none; }
-@media (prefers-reduced-motion: reduce) {
-    [data-sg-motion] .edit-still { transform: none; }
-    .edit-motion { display: none; }
-}
 @media (hover: hover) and (pointer: fine) {
+    .group:not(:hover, :focus-within) > .edit-insert,
+    .edit-cut[data-reveal="false"]:not(:hover, :focus-visible) { opacity: 0; }
     .edit-strip { transition: opacity 140ms var(--ease-out); }
     button:hover:not(:disabled) > .edit-strip { opacity: .88; }
 }
 @container (width < 72px) {
     .edit-strip [data-edit-kind] { font-size: 0; }
+    .edit-duration { font-size: 11px; }
+}
+@container (width < 42px) {
+    .edit-strip > span:last-child { flex-direction: column; gap: 1px; }
+    .edit-duration { margin: auto; }
+}
+@container (width < 18px) {
+    .edit-strip > span:first-child { display: none; }
+    .edit-strip > span:last-child { height: 100%; }
+    .edit-duration { writing-mode: vertical-rl; line-height: 1; }
 }
 [data-clip-id][aria-pressed="true"] [data-handle] {
     background: linear-gradient(white, white) center / 2px 45% no-repeat;

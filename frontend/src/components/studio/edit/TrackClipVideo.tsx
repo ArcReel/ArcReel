@@ -8,7 +8,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { EDIT_TRANSITIONS, type EditClip } from "@/types/edit-timeline";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { useEditSession } from "./edit-session";
-import { formatSeconds } from "./timeline-format";
+import { clipLabel, formatSeconds } from "./timeline-format";
 
 export function useThumbnails() {
   const { shots } = useEpisodeScript();
@@ -24,7 +24,7 @@ export function useThumbnails() {
 const CUT_HEIGHT = 18;
 export const TRIM_TOP = CUT_HEIGHT + 2;
 
-export const CutTransition = memo(function CutTransition({ clip, left, width, disabled }: { clip: EditClip; left: number; width: number; disabled: boolean }) {
+export const CutTransition = memo(function CutTransition({ clip, left, width, disabled, adjacent }: { adjacent: boolean; clip: EditClip; left: number; width: number; disabled: boolean }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const [open, setOpen] = useState(false);
@@ -33,8 +33,9 @@ export const CutTransition = memo(function CutTransition({ clip, left, width, di
   const title = t("edit_view_field_transition") + " · " + label(current?.type);
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger disabled={disabled} title={title} aria-label={title}
-      className="tr focus-ring absolute top-0 left-(--x) grid h-(--h) w-(--w) -translate-x-1/2 cursor-pointer place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary disabled:cursor-not-allowed data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
+      className="edit-cut tr focus-ring absolute top-0 left-(--x) grid h-(--h) w-(--w) -translate-x-1/2 cursor-pointer place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary disabled:cursor-not-allowed data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
       data-active={!!current}
+      data-reveal={!!current || adjacent || open}
       style={{ "--x": `${left}px`, "--h": `${CUT_HEIGHT}px`, "--w": `${width}px` } as CSSProperties}>
       {current ? <Blend className="size-3.5" /> : <Plus className="size-3" />}
     </PopoverTrigger>
@@ -45,7 +46,7 @@ export const CutTransition = memo(function CutTransition({ clip, left, width, di
           onClick={() => {
             setOpen(false);
             if ((current?.type ?? null) === type) return;
-            void session.commit(t("edit_summary_transition", { clip: clip.id }), [{
+            void session.commit(t("edit_summary_transition", { clip: clipLabel(clip) }), [{
               op: "set_transition", clip: clip.id, transition: type ? { type, duration: current?.duration ?? 0.5 } : null,
             }]);
           }}>{label(type ?? undefined)}</Button>)}
@@ -68,7 +69,7 @@ export const TrackClipVideo = memo(function TrackClipVideo({ clip, thumbnail, im
       <span data-edit-kind={kind} className="size-2.5 shrink-0 overflow-hidden rounded-full text-transparent @min-[72px]:size-auto @min-[72px]:truncate @min-[72px]:rounded @min-[72px]:px-1 @min-[72px]:text-xs">
         {clip.status !== "ready" && !image ? t(`edit_clip_status_${clip.status}`) : t(`edit_kind_${kind}`)}
       </span>
-      <span className="ml-auto shrink-0 tabular-nums">{formatSeconds(clip.duration)}s</span>
+      <span className="edit-duration ml-auto shrink-0 tabular-nums">{formatSeconds(clip.duration)}s</span>
     </span>
   </span>;
 });

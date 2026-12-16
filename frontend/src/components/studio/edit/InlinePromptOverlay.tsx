@@ -18,9 +18,9 @@ export default function InlinePromptOverlay({ id, open = true, onClosed }: { id:
   }} onOpenChangeComplete={(next) => {
     if (!next) onClosed?.();
   }}>
-    <DialogContent size="lg" className="glass-surface h-[min(82dvh,680px)]">
+    <DialogContent size="lg" className="surface-island max-h-[82dvh]">
       <DialogHeader><DialogTitle>{t("edit_prompt")} · {id}</DialogTitle></DialogHeader>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-col overflow-hidden">
         {read.status === "ready"
           ? <ShotReadContext.Provider value={read}><ShotInspector inlineId={id} /></ShotReadContext.Provider>
           : <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />}

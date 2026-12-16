@@ -168,6 +168,22 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
   };
   const fields = { kind: read.kind, value, patch, caps };
+  const needsBoard = !reference && !shot.video && (!shot.image || shot.status?.storyboard_status === "stale");
+  const prompt = needsBoard ? "image_prompt" : "video_prompt";
+  const referenceEditor = (
+    <ShotReferencePromptEditor
+      key={shotDraftKey(target)}
+      unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
+      projectName={target.project}
+      episode={target.episode}
+      value={value.text ?? ""}
+      onChange={(text) => patch({ text })}
+      label={t("reference_editor_view_script")}
+      dirty={dirty}
+      saving={pending}
+      beforePreview={() => saveShotDraft(target)}
+    />
+  );
   const modelMeta: ModelProps = {
     options,
     settings,
@@ -224,24 +240,29 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             {t("shots_only_this")}
           </p>
         )}
-        {reference ? (
+        {inlineId ? (
+          <div className="space-y-3 px-2 py-1">
+            <fieldset disabled={readOnly || pending} className="min-w-0">
+              {reference ? (
+                referenceEditor
+              ) : (
+                <label className="grid gap-2 text-sm font-medium">
+                  {t(needsBoard ? "script_image_prompt" : "script_video_prompt")}
+                  <Textarea className="min-h-36 leading-relaxed" value={value[prompt] ?? ""}
+                    onChange={(event) => patch({ [prompt]: event.target.value || null })} />
+                </label>
+              )}
+            </fieldset>
+            <GenerateButton resource={needsBoard ? "storyboard" : reference ? "reference_video" : "video"}
+              shot={shot} dirty={dirty} disabled={readOnly || pending} noImageModel={needsBoard && noImageModel} />
+          </div>
+        ) : reference ? (
           <section className={cardClass} aria-label={t("shots_preview_video")}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
               <Film aria-hidden className="size-4" />{t("shots_preview_video")}
             </h3>
             <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
-              <ShotReferencePromptEditor
-                key={shotDraftKey(target)}
-                unit={{ unit_id: shot.id, source_text: value.source_text, pending_authoring: value.pending_authoring === true }}
-                projectName={target.project}
-                episode={target.episode}
-                value={value.text ?? ""}
-                onChange={(text) => patch({ text })}
-                label={t("reference_editor_view_script")}
-                dirty={dirty}
-                saving={pending}
-                beforePreview={() => saveShotDraft(target)}
-              />
+              {referenceEditor}
             </fieldset>
             <fieldset disabled={readOnly || pending} className="min-w-0">
               <Duration {...fields} />

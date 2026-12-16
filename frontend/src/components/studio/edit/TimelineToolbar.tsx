@@ -1,24 +1,38 @@
-import { Eye, EyeOff, Magnet, Minus, Plus, Redo2, Scissors, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Magnet, Minus, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useEditSession } from "./edit-session";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { EditClip } from "@/types/edit-timeline";
+import { clipLabel } from "./timeline-format";
 
-export type LaneId = "video" | "narration" | "subtitles" | "bgm";
-export type LaneState = Partial<Record<LaneId, boolean>>;
 export const ZOOMS = [12, 24, 48, 96, 192];
 
-export function LaneToggle({ lane, label, off, toggle }: { lane: LaneId; label: string; off: boolean; toggle: () => void }) {
+function GapMenu({ locate }: { locate: (clip: EditClip) => void }) {
   const { t } = useTranslation("dashboard");
-  const audio = lane === "bgm" || lane === "narration";
-  const Icon = audio ? off ? VolumeX : Volume2 : off ? EyeOff : Eye;
-  const title = t(audio ? "edit_mute" : "edit_hide", { label });
-  return <button type="button" onClick={toggle} aria-pressed={off} title={title} aria-label={title}
-    className="focus-ring flex size-full min-w-0 cursor-pointer items-center justify-between gap-1 rounded-md px-2 text-xs hover:bg-muted aria-pressed:text-warn">
-    <span className="truncate">{label}</span><Icon className="size-4 shrink-0" />
-  </button>;
+  const { view } = useEditSession();
+  const [open, setOpen] = useState(false);
+  const gaps = view?.readout.clips.filter((clip) => clip.status !== "ready");
+  if (!gaps?.length) return null;
+  const label = t("edit_gaps", { count: gaps.length });
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger title={label} aria-label={label}
+      className="glass-surface focus-ring ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-warn hover:bg-warn/10">
+      <span className="truncate">{label}</span><ChevronDown className="size-3 shrink-0" />
+    </PopoverTrigger>
+    <PopoverContent side="top" aria-label={label} className="glass-surface max-h-64 gap-0.5 p-1.5">
+      {gaps.map((clip, index) => <button type="button" key={clip.id}
+        className="focus-ring flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs tabular-nums hover:bg-muted"
+        onClick={() => { setOpen(false); locate(clip); }}>
+        <span>{clipLabel(clip, index)}</span><span className="text-warn">{t(`edit_clip_status_${clip.status}`)}</span>
+      </button>)}
+    </PopoverContent>
+  </Popover>;
 }
 
-export function TimelineToolbar({ zoom, setZoom, snap, toggleSnap, split, remove }: {
+export function TimelineToolbar({ zoom, setZoom, snap, toggleSnap, split, remove, locate }: {
+  locate: (clip: EditClip) => void;
   zoom: number; setZoom: (zoom: number) => void; snap: boolean; toggleSnap: () => void;
   split: (() => void) | null; remove: (() => void) | null;
 }) {
@@ -37,15 +51,11 @@ export function TimelineToolbar({ zoom, setZoom, snap, toggleSnap, split, remove
     <span className="mx-1 h-4 border-l" />
     <Button size="icon-sm" variant={snap ? "secondary" : "ghost"} aria-pressed={snap}
       aria-label={t("edit_snap")} title={t("edit_snap")} onClick={toggleSnap}><Magnet /></Button>
-    <div className="ml-auto hidden items-center gap-2 px-2 text-xs text-muted-foreground @min-[355px]:flex">
-      {(["video", "image", "placeholder"] as const).map((kind) => <span key={kind} title={t(`edit_kind_${kind}`)} className="flex items-center gap-1">
-        <i className="size-2 rounded-xs" data-edit-kind={kind} /><span className="sr-only @min-[440px]:not-sr-only">{t(`edit_kind_${kind}`)}</span>
-      </span>)}
-    </div>
+    <GapMenu locate={locate} />
     <div className="ml-auto flex min-w-0 items-center">
       <Button variant="ghost" size="icon-sm" aria-label={t("edit_zoom_out")} disabled={zoom === 0} onClick={() => setZoom(Math.ceil(zoom) - 1)}><Minus /></Button>
       <input type="range" data-testid="edit-zoom" step={0.05} aria-label={t("edit_zoom")} min={0} max={ZOOMS.length - 1}
-        value={zoom} onChange={(event) => setZoom(event.target.valueAsNumber)} className="w-24 min-w-0 cursor-pointer accent-primary" />
+        value={zoom} onChange={(event) => setZoom(event.target.valueAsNumber)} className="hidden w-24 min-w-0 @min-[440px]:block cursor-pointer accent-primary" />
       <Button variant="ghost" size="icon-sm" aria-label={t("edit_zoom_in")} disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom(Math.floor(zoom) + 1)}><Plus /></Button>
     </div>
   </div>;

@@ -44,9 +44,9 @@ const STATUS_DOT: Record<RenderArtifactStatus, string> = {
 const formats = {
   final_cut: Film,
   jianying_draft: Clapperboard,
+  animatic: GalleryHorizontalEnd,
   images: Images,
   pdf: FileText,
-  animatic: GalleryHorizontalEnd,
 } as const;
 
 interface ExportOptions {
@@ -315,15 +315,19 @@ function RenderPanel({
               </span>)}
             </div>
           </section>
-          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="grid grid-cols-6 gap-2">
-            {(Object.keys(formats) as RenderKind[]).map((value) => {
-              const Icon = formats[value];
-              return (
-                <KindOption key={value} name={kindGroupName} value={value} selected={kind === value}
-                  disabled={busy} onSelect={onKindChange} icon={<Icon aria-hidden className="size-4" />}
-                  title={t(`edit_render_kind_${value}`)} hint={t(`edit_render_kind_${value}_hint`)} />
-              );
-            })}
+          <div role="radiogroup" aria-label={t("edit_render_kind_label")} className="space-y-2">
+            {([["final_cut", "jianying_draft"], ["animatic", "images", "pdf"]] as const).map((row) => (
+              <div key={row[0]} className={cn("grid gap-2", row.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
+                {row.map((value) => {
+                  const Icon = formats[value];
+                  return (
+                    <KindOption key={value} name={kindGroupName} value={value} selected={kind === value}
+                      disabled={busy} onSelect={onKindChange} icon={<Icon aria-hidden className="size-4" />}
+                      title={t(`edit_render_kind_${value}`)} hint={t(`edit_render_kind_${value}_hint`)} />
+                  );
+                })}
+              </div>
+            ))}
           </div>
 
           {!boards && narration !== null && (
@@ -435,8 +439,7 @@ function KindOption({
   return (
     <label
       className={cn(
-        value === "final_cut" || value === "jianying_draft" ? "col-span-3" : "col-span-3 @md:col-span-2",
-        "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+        "flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
         selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
       )}
     >
@@ -513,6 +516,7 @@ function ArtifactStatusRow({
   if (artifact === null) {
     return loading ? <p className="text-xs text-muted-foreground">{t("edit_render_status_loading")}</p> : null;
   }
+  if (artifact.version === null && artifact.status === "missing") return null;
   const status = artifact.status;
   const otherFile = "revision" in artifact && artifact.version !== null && artifact.revision !== revision;
   const when = formatRelativeTime(artifact.rendered_at, language);

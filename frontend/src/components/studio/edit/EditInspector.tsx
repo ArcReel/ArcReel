@@ -1,19 +1,19 @@
-import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Scissors, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
-import { canSplit, roundMs, splitOperations } from "./edit-operations";
+import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
 import { IssueList } from "./EditIssues";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "../shots/shot-draft";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { GenerateButton } from "../shots/ShotInspector";
 import { useThumbnails } from "./TrackClipVideo";
-import { formatSeconds } from "./timeline-format";
+import { clipLabel, formatSeconds, timecode } from "./timeline-format";
 
 /**
  * 剪辑检查器：按选中对象编辑片段、BGM 或一句字幕；每次改动单独提交一次。
@@ -37,19 +37,16 @@ function GenerationFooter({ clip }: { clip: EditClip }) {
   const draft = useShotDrafts((s) => s.drafts[shotDraftKey({ project: session.project, episode: session.episode, id: clip.unit_id })]);
   const dirty = isDirty(draft) || isShotDraftPending(draft);
   const needsImage = shot && !shot.reference && !shot.image;
-  const reason = t(`edit_view_issue_${clip.status}`, { clip: clip.id, unit: clip.unit_id, missing: clip.missing });
+  const reason = t(`edit_view_issue_${clip.status}`, { clip: clipLabel(clip), missing: clip.missing });
   const blocked = session.exportRevision === null || read.revision === null || clip.status === "unit_deleted";
   return <footer className="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t p-3 text-xs">
     <p className="text-warn">{reason}</p>
     {needsImage && <p>{t("shots_video_needs_image")}</p>}
     {dirty && <p>{t("shots_unsaved")}</p>}
     {session.exportRevision === null && <p>{t("edit_draft_leave_title")}</p>}
-    {shot && !blocked ?
+    {shot && !blocked &&
       <GenerateButton resource={needsImage ? "storyboard" : shot.reference ? "reference_video" : "video"}
-        shot={shot} disabled={!!session.prompt} dirty={dirty} /> :
-      <Button className="w-full" disabled>{t("shots_video_new")}</Button>}
-    <Button size="sm" variant="outline" className="w-full" disabled={!shot || blocked}
-      onClick={() => session.setPrompt(clip.unit_id)}>{t("edit_prompt")}</Button>
+        shot={shot} disabled={!!session.prompt} dirty={dirty} />}
   </footer>;
 }
 
@@ -59,6 +56,10 @@ function InspectorContent() {
   const { view, selection } = session;
   if (!view) return <p className="text-sm text-muted-foreground">{t("edit_view_loading")}</p>;
   const readout = session.numericInput?.readout ?? view.readout;
+  const input = session.subtitleInput;
+  if (input && !readout.clips.find((item) => item.id === input.clip)?.subtitles?.some((line) => line.index === input.index)) {
+    return <SubtitleFields clipId={input.clip} index={input.index} source={input.source} session={session} />;
+  }
   const clip = selection?.kind === "clip" ? readout.clips.find((item) => item.id === selection.id) : undefined;
   const bgm = selection?.kind === "bgm" ? readout.bgm.find((item) => item.id === selection.id) : undefined;
   if (clip) return <ClipFields key={clip.id} clip={clip} session={session} />;
@@ -67,7 +68,8 @@ function InspectorContent() {
     const { clipId, index, source } = selection;
     return <SubtitleFields key={`${clipId}:${index}`} clipId={clipId} index={index} source={source} session={session} />;
   }
-  const clipIds = new Set(view.readout.clips.map((item) => item.id));
+  const labels = new Map(view.readout.clips.map((clip, index) => [clip.id, clipLabel(clip, index)]));
+  for (const track of view.readout.bgm) labels.set(track.id, track.name || t("edit_track_music"));
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">
@@ -75,9 +77,8 @@ function InspectorContent() {
       </p>
       <IssueList
         issues={view.readout.issues}
-        clipIds={clipIds}
-        unitLabel={(unit) => unit}
-        onSelectClip={(id) => session.select({ kind: "clip", id })}
+        labels={labels}
+        onSelectClip={(id) => session.select({ kind: view.readout.bgm.some((item) => item.id === id) ? "bgm" : "clip", id })}
       />
     </div>
   );
@@ -150,7 +151,7 @@ function SecondsInput(props: NumericField & { min?: number; max?: number }) {
       onChange={(event) => input.change(event.target.value)}
       onBlur={input.onBlur}
       onKeyDown={input.onKeyDown}
-      className="h-7 w-20 min-w-0 text-xs tabular-nums"
+      className="h-7 w-20 min-w-0 max-w-full px-1.5 text-xs text-foreground tabular-nums"
     />
   );
 }
@@ -185,191 +186,156 @@ function PercentSlider(props: NumericField) {
 
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
   const thumb = useThumbnails().get(clip.unit_id);
-  const preview = session.preview[clip.id] ?? { speed: 1, zoom: 1 };
   const { t } = useTranslation("dashboard");
-  const canEdit = editable(session);
+  const canEdit = editable(session) && !session.subtitleInput;
   const readout = session.numericInput?.readout ?? session.view!.readout;
   const commit = (summary: string, operations: TimelineOperation[]) => void session.commit(summary, operations);
   const trim = clip.trim;
   const deleted = clip.status === "unit_deleted";
   const limit = clip.source_duration ?? undefined;
-  const range = limit ?? trim?.source_out ?? 0;
   const index = readout.clips.findIndex((item) => item.id === clip.id);
+  const name = clipLabel(clip, index);
   const last = index === readout.clips.length - 1;
   const transition = clip.transition_to_next;
   const legacy = transition && !(EDIT_TRANSITIONS as readonly string[]).includes(transition.type) ? transition.type : null;
   const choices = ["none", ...EDIT_TRANSITIONS, ...(legacy ? [legacy] : [])];
   const carrier = readout.clips.find((item) => item.unit_id === clip.unit_id && item.carries_narration);
   const setTrim = (source_in: number, source_out: number) => ({
-    summary: t("edit_summary_trim", { clip: clip.id, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
+    summary: t("edit_summary_trim", { clip: name, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
     operation: { op: "set_trim" as const, clip: clip.id, trim: { source_in, source_out } },
   });
   return (
     <div className="flex flex-col gap-3" data-testid="edit-clip-inspector">
       <div className="flex items-center gap-2">
-        {thumb ? <img className="aspect-video w-20 rounded-md object-cover" src={thumb} alt="" /> :
-          <span className="edit-strip grid aspect-video w-20 shrink-0 place-items-center rounded-md font-mono text-xs text-white">{clip.id}</span>}
-        <div className="min-w-0 wrap-anywhere">
-        <p className="text-sm font-medium">{clip.id} · {clip.unit_id}</p>
-        <p className="text-xs text-muted-foreground">
-          {t(`edit_clip_status_${clip.status}`)} · {formatSeconds(clip.start)}–{formatSeconds(clip.start + clip.duration)}s
-          {clip.missing ? ` · ${t("edit_clip_missing", { seconds: formatSeconds(clip.missing) })}` : ""}
-        </p>
+        {thumb && <img className="aspect-video w-14 shrink-0 rounded-md object-cover" src={thumb} alt="" />}
+        <div className="min-w-0 flex-1 wrap-anywhere">
+          <p className="text-sm font-medium tabular-nums">{name}</p>
+          <p className="text-xs text-muted-foreground">
+            {t("edit_view_source_length", { duration: formatSeconds(clip.duration) })}
+            {clip.status !== "ready" && <span className="text-warn"> · {t(`edit_clip_status_${clip.status}`)}</span>}
+          </p>
+        </div>
+        {!deleted && <Button size="xs" variant="ghost" disabled={session.exportRevision === null}
+          onClick={() => session.setPrompt(clip.unit_id)}><Pencil aria-hidden />{t("edit_prompt")}</Button>}
       </div>
-      </div>
-      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
-      {trim && range > 0 ? <div className="relative h-2.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden>
-        <div className="absolute inset-y-0 left-(--start) w-(--length) rounded-full border-x-2 border-foreground bg-primary/60"
-          style={{ "--start": `${trim.source_in / range * 100}%`, "--length": `${(trim.source_out - trim.source_in) / range * 100}%` } as CSSProperties} />
-      </div> : null}
-      {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
-      {deleted ? null : (
-        <>
-          <Field label={t("edit_field_in")}>
+      <section className="space-y-3 rounded-xl bg-muted/45 p-2.5">
+        {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
+        <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+          {!deleted && <>
+            <label className="grid min-w-0 gap-1">{t("edit_field_in")}
+              <SecondsInput
+                field="in"
+                label={t("edit_field_in")}
+                value={trim?.source_in ?? 0}
+                min={0}
+                disabled={!canEdit}
+                prepare={(next) => setTrim(next, trim?.source_out ?? Math.max(next + 1, limit ?? next + 1))}
+              />
+            </label>
+            <label className="grid min-w-0 gap-1">{t("edit_field_out")}
+              <SecondsInput
+                field="out"
+                label={t("edit_field_out")}
+                value={trim?.source_out ?? limit ?? 0}
+                max={limit}
+                disabled={!canEdit}
+                prepare={(next) => setTrim(trim?.source_in ?? 0, next)}
+              />
+            </label>
+          </>}
+          <label className="grid min-w-0 gap-1">{t("edit_view_field_hold")}
             <SecondsInput
-              field="in"
-              label={t("edit_field_in")}
-              value={trim?.source_in ?? 0}
+              field="hold"
+              label={t("edit_view_field_hold")}
+              value={clip.hold}
               min={0}
+              max={10}
               disabled={!canEdit}
-              prepare={(next) => setTrim(next, trim?.source_out ?? Math.max(next + 1, limit ?? next + 1))}
-            />
-          </Field>
-          <Field label={t("edit_field_out")}>
-            <SecondsInput
-              field="out"
-              label={t("edit_field_out")}
-              value={trim?.source_out ?? limit ?? 0}
-              max={limit}
-              disabled={!canEdit}
-              prepare={(next) => setTrim(trim?.source_in ?? 0, next)}
-            />
-            {limit !== undefined ? <span className="text-xs text-muted-foreground">{t("edit_view_source_length", { duration: formatSeconds(limit) })}</span> : null}
-          </Field>
-        </>
-      )}
-      <Field label={t("edit_view_field_hold")}>
-        <SecondsInput
-          field="hold"
-          label={t("edit_view_field_hold")}
-          value={clip.hold}
-          min={0}
-          max={10}
-          disabled={!canEdit}
-          prepare={(hold) => ({
-            summary: t("edit_summary_hold", { clip: clip.id, hold: formatSeconds(hold) }),
-            operation: { op: "set_hold", clip: clip.id, hold },
-          })}
-        />
-      </Field>
-      </section>
-      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
-      <Field label={t("edit_field_volume")}>
-        <PercentSlider
-          field="volume"
-          label={t("edit_field_volume")}
-          value={clip.source_volume}
-          disabled={!canEdit}
-          prepare={(volume) => ({
-            summary: t("edit_volume_summary", { clip: clip.id, volume: Math.round(volume * 100) }),
-            operation: { op: "set_volume", clip: clip.id, volume },
-          })}
-        />
-      </Field>
-      {last ? null : (
-        <Field label={t("edit_view_field_transition")}>
-          <Select<string>
-            value={transition?.type ?? "none"}
-            disabled={!canEdit}
-            onValueChange={(type) => {
-              if (!type || type === (transition?.type ?? "none") || type === legacy) return;
-              commit(t("edit_summary_transition", { clip: clip.id }), [
-                {
-                  op: "set_transition",
-                  clip: clip.id,
-                  transition: type === "none" ? null : { type: type as (typeof EDIT_TRANSITIONS)[number], duration: transition?.duration ?? 0.5 },
-                },
-              ]);
-            }}
-            items={choices.map((value) => ({ value, label: value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value }) }))}
-          >
-            <SelectTrigger size="sm" aria-label={t("edit_view_field_transition")} className="w-auto min-w-0 flex-1">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {choices.map((value) => (
-                <SelectItem key={value} value={value} disabled={value === legacy}>
-                  {value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value })}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {transition && !legacy ? (
-            <SecondsInput
-              field="transition_duration"
-              label={t("edit_field_transition_duration")}
-              value={transition.duration}
-              min={0.1}
-              max={2}
-              disabled={!canEdit}
-              prepare={(duration) => ({
-                summary: t("edit_summary_transition", { clip: clip.id }),
-                operation: { op: "set_transition", clip: clip.id, transition: { type: transition.type as (typeof EDIT_TRANSITIONS)[number], duration } },
+              prepare={(hold) => ({
+                summary: t("edit_summary_hold", { clip: name, hold: formatSeconds(hold) }),
+                operation: { op: "set_hold", clip: clip.id, hold },
               })}
             />
-          ) : null}
+          </label>
+        </div>
+        <Field label={t("edit_field_volume")}>
+          <PercentSlider
+            field="volume"
+            label={t("edit_field_volume")}
+            value={clip.source_volume}
+            disabled={!canEdit}
+            prepare={(volume) => ({
+              summary: t("edit_volume_summary", { clip: name, volume: Math.round(volume * 100) }),
+              operation: { op: "set_volume", clip: clip.id, volume },
+            })}
+          />
         </Field>
-      )}
-      {legacy ? <p className="text-xs text-muted-foreground">{t("edit_transition_legacy")}</p> : null}
+        {last ? null : (
+          <Field label={t("edit_view_field_transition")}>
+            <Select<string>
+              value={transition?.type ?? "none"}
+              disabled={!canEdit}
+              onValueChange={(type) => {
+                if (!type || type === (transition?.type ?? "none") || type === legacy) return;
+                commit(t("edit_summary_transition", { clip: name }), [
+                  {
+                    op: "set_transition",
+                    clip: clip.id,
+                    transition: type === "none" ? null : { type: type as (typeof EDIT_TRANSITIONS)[number], duration: transition?.duration ?? 0.5 },
+                  },
+                ]);
+              }}
+              items={choices.map((value) => ({ value, label: value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value }) }))}
+            >
+              <SelectTrigger size="sm" aria-label={t("edit_view_field_transition")} className="w-auto min-w-0 flex-1">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {choices.map((value) => (
+                  <SelectItem key={value} value={value} disabled={value === legacy}>
+                    {value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {transition && !legacy ? (
+              <SecondsInput
+                field="transition_duration"
+                label={t("edit_field_transition_duration")}
+                value={transition.duration}
+                min={0.1}
+                max={2}
+                disabled={!canEdit}
+                prepare={(duration) => ({
+                  summary: t("edit_summary_transition", { clip: name }),
+                  operation: { op: "set_transition", clip: clip.id, transition: { type: transition.type as (typeof EDIT_TRANSITIONS)[number], duration } },
+                })}
+              />
+            ) : null}
+          </Field>
+        )}
+        {legacy ? <p className="text-xs text-muted-foreground">{t("edit_transition_legacy")}</p> : null}
       </section>
-      <section className="space-y-2 rounded-xl bg-muted/45 p-3 ring-1 ring-border/60">
-        <h3 className="text-xs font-medium text-muted-foreground">{t("edit_preview_only")}</h3>
-        {(["speed", "zoom"] as const).map((name) => <Field key={name} label={t(`edit_${name}`)}>
-          <input type="range" className="min-w-0 flex-1 accent-primary" aria-label={t(`edit_${name}`)}
-            min={name === "zoom" ? 1 : 0.5} max={2} step={name === "zoom" ? 0.05 : 0.25}
-            value={preview[name]} onChange={(event) => session.setPreview(clip.id, { ...preview, [name]: event.target.valueAsNumber })} />
-          <span className="w-10 text-right text-xs tabular-nums">{preview[name]}×</span>
-        </Field>)}
-      </section>
-      {clip.subtitles?.map((line) => <button key={line.index} className="focus-ring cursor-pointer truncate rounded-lg bg-muted p-2 text-left text-xs hover:bg-muted/80"
-        onClick={() => session.select({ kind: "subtitle", clipId: clip.id, index: line.index, source: line.source })}>
-        {t("edit_subtitle_text")} · {line.text}
-      </button>)}
+      {!!clip.subtitles?.length && <section className="space-y-1.5">
+        <h3 className="text-xs font-medium text-muted-foreground">{t("edit_view_track_subtitles")}</h3>
+        <div className="max-h-52 space-y-2 overflow-y-auto p-0.5">
+          {clip.subtitles.map((line) => {
+            const cue = session.view?.media.schedule.subtitles.find((item) => item.clip_id === clip.id && item.sentence === line.index);
+            return <SubtitleFields key={line.index} clipId={clip.id} index={line.index} source={line.source}
+              timestamp={timecode(cue ? cue.start_us / 1e6 : clip.start)} session={session} />;
+          })}
+        </div>
+      </section>}
       {carrier && carrier.id !== clip.id ? (
         <Button
           size="sm"
           variant="outline"
           disabled={!canEdit}
-          onClick={() => commit(t("edit_summary_narration", { clip: clip.id }), [{ op: "place_narration", clip: clip.id }])}
+          onClick={() => commit(t("edit_summary_narration", { clip: name }), [{ op: "place_narration", clip: clip.id }])}
         >
-          {t("edit_place_narration", { from: carrier.id })}
+          {t("edit_place_narration", { from: clipLabel(carrier) })}
         </Button>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canEdit || !trim || clip.status !== "ready"}
-          title={t("edit_split_hint")}
-          onClick={() => {
-            const at = session.playhead();
-            if (!canSplit(clip, at)) return session.select({ kind: "clip", id: clip.id });
-            commit(t("edit_summary_split", { clip: clip.id }), splitOperations(clip, at));
-          }}
-        >
-          <Scissors aria-hidden />
-          {t("edit_split")}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canEdit}
-          onClick={() => commit(t("edit_summary_delete", { clip: clip.id }), [{ op: "delete", clip: clip.id }])}
-        >
-          <Trash2 aria-hidden />
-          {t("edit_view_menu_delete")}
-        </Button>
-      </div>
     </div>
   );
 }
@@ -377,13 +343,14 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
 function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession }) {
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session);
+  const name = item.name || t("edit_track_music");
   const set = (patch: Omit<Extract<TimelineOperation, { op: "set_bgm" }>, "op" | "clip">) => ({
-    summary: t("edit_summary_bgm", { clip: item.id }),
+    summary: t("edit_summary_bgm", { clip: name }),
     operation: { op: "set_bgm" as const, clip: item.id, ...patch },
   });
   return (
     <div className="flex flex-col gap-3" data-testid="edit-bgm-inspector">
-      <p className="text-sm font-medium">{item.id} · {item.name ?? item.bgm_id}</p>
+      <p className="text-sm font-medium">{name} · {timecode(item.start)}</p>
       <Field label={t("edit_field_start")}>
         <SecondsInput field="start" label={t("edit_field_start")} value={item.start} min={0} disabled={!canEdit} prepare={(start) => set({ start })} />
       </Field>
@@ -407,7 +374,7 @@ function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession 
         variant="outline"
         className="self-start"
         disabled={!canEdit}
-        onClick={() => void session.commit(t("edit_summary_delete", { clip: item.id }), [{ op: "delete_bgm", clip: item.id }])}
+        onClick={() => void session.commit(t("edit_summary_delete", { clip: name }), [{ op: "delete_bgm", clip: item.id }])}
       >
         <Trash2 aria-hidden />
         {t("edit_view_menu_delete")}
@@ -416,9 +383,11 @@ function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession 
   );
 }
 
-function SubtitleFields({ clipId, index, source: original, session }: { clipId: string; index: number; source: string; session: EditSession }) {
+function SubtitleFields({ clipId, index, source: original, session, timestamp }: { timestamp?: string; clipId: string; index: number; source: string; session: EditSession }) {
   const { t } = useTranslation("dashboard");
-  const { draft, subtitleInput, typeSubtitle, saveSubtitle } = session;
+  const { draft, typeSubtitle, saveSubtitle } = session;
+  const input = session.subtitleInput;
+  const subtitleInput = input?.clip === clipId && input.index === index ? input : null;
   const clip = session.view?.readout.clips.find((item) => item.id === clipId);
   const line = clip?.subtitles?.find((item) => item.index === index);
   const drafted = draft?.operations.find(
@@ -427,30 +396,39 @@ function SubtitleFields({ clipId, index, source: original, session }: { clipId: 
   );
   const source = drafted?.source ?? subtitleInput?.source ?? line?.source ?? original;
   const text = drafted ? drafted.text ?? source : subtitleInput?.text ?? line?.text ?? source;
-  const canEdit = editable(session) && (!!line || !!subtitleInput);
-  const revert = () => session.commit(t("edit_summary_subtitle", { clip: clipId, n: index + 1 }), [
+  const name = clip ? clipLabel(clip) : t("common:deleted");
+  const canEdit = editable(session) && !session.numericInput && (!input || !!subtitleInput) && (!!line || !!subtitleInput);
+  const change = (next: string) => typeSubtitle(clipId, index, source, next === line?.text ? null : next);
+  const revert = () => session.commit(t("edit_summary_subtitle", { clip: name, n: index + 1 }), [
     { op: "set_subtitle", clip: clipId, index, source, text: null },
   ]);
 
+  const save = <Button size="sm" disabled={!canEdit || !subtitleInput?.text.trim()} onClick={() => void saveSubtitle()}>
+    {t("common:save")}
+  </Button>;
+  const editor = <Textarea className={timestamp ? "min-h-8 py-1 text-xs leading-relaxed" : undefined}
+    aria-label={timestamp ? t("edit_subtitle_text") + " · " + timestamp : t("edit_subtitle_text")}
+    value={text} disabled={!canEdit} maxLength={200} rows={timestamp ? 1 : 2}
+    onChange={(event) => change(event.target.value)} />;
+  if (timestamp) return <div className="flex items-start gap-2">
+    <span className="pt-1.5 text-xs text-muted-foreground tabular-nums">{timestamp}</span>
+    <div className="min-w-0 flex-1">{editor}</div>
+    {subtitleInput && save}
+  </div>;
   return (
     <div className="flex flex-col gap-3" data-testid="edit-subtitle-inspector">
-      <p className="text-sm font-medium">{t("edit_subtitle_title", { clip: clipId, n: index + 1, unit: clip?.unit_id ?? "" })}</p>
+      <p className="text-sm font-medium">{t("edit_subtitle_title", { clip: name, n: index + 1 })}</p>
       <div className="grid gap-1 text-sm">
         <span className="text-muted-foreground">{t("edit_subtitle_source")}</span>
         <p className="rounded-md bg-muted px-2 py-1">{source}</p>
       </div>
       <label className="grid gap-1 text-sm">
         <span className="text-muted-foreground">{t("edit_subtitle_text")}</span>
-        <Textarea value={text} disabled={!canEdit} maxLength={200} rows={2} onChange={(event) => {
-          const next = event.target.value;
-          typeSubtitle(source, next === line?.text ? null : next);
-        }} />
+        {editor}
       </label>
       <p className="text-xs text-muted-foreground">{t("edit_subtitle_hint")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={!canEdit || !subtitleInput?.text.trim()} onClick={() => void saveSubtitle()}>
-          {t("common:save")}
-        </Button>
+        {save}
         {line && line.text !== source ? (
           <Button size="sm" variant="outline" disabled={!canEdit || !!subtitleInput} onClick={() => void revert()}>
             {t("edit_subtitle_revert")}

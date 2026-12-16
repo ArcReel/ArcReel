@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { TimelineToolbar, LaneToggle, ZOOMS, type LaneId, type LaneState } from "./TimelineToolbar";
+import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
 import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
 import { TrackClipAudio } from "./TrackClipAudio";
 import type { EditBgmClip, EditClip, TimelineOperation } from "@/types/edit-timeline";
 import { MIN_PICTURE, canSplit, roundMs, sourceLimit, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
-import { formatSeconds, rulerStep, unitHue } from "./timeline-format";
+import { clipLabel, formatSeconds, rulerStep, timecode, unitHue } from "./timeline-format";
 import type { PreviewPlayer } from "./usePreviewPlayer";
 
 /**
@@ -93,12 +93,11 @@ function moveDestination(gesture: Gesture) {
   return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
 }
 
-export function EditTracks({ view, player, off, toggle }: {
-  view: EditView; player: PreviewPlayer; off: LaneState; toggle: (lane: LaneId) => void;
+export function EditTracks({ view, player }: {
+  view: EditView; player: PreviewPlayer;
 }) {
   const thumbs = useThumbnails();
   const [snap, setSnap] = useState(true);
-  const lane = (id: LaneId) => ({ id, off: !!off[id], toggle: () => toggle(id) });
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   // 首次挂载时按轨道区宽度自适应；作者手动缩放后以手动档为准。
@@ -148,7 +147,7 @@ export function EditTracks({ view, player, off, toggle }: {
     : 0;
   const totalWidth = Math.max(duration + Math.max(trimShift, 0) + 4, 10) * pps;
 
-  const moveTarget = gesture && moveDestination(gesture);
+  const moveTarget = gesture && Math.abs(gesture.dx) >= CLICK_SLOP && moveDestination(gesture);
 
   const finish = async (done: Gesture) => {
     const { readout } = done.view;
@@ -161,30 +160,37 @@ export function EditTracks({ view, player, off, toggle }: {
       const before = index > 0 ? readout.clips[index - 1].id : null;
       if (moveTarget.after !== before) {
         operations = [{ op: "move", clip: done.id, after: moveTarget.after }];
-        summary = t("edit_summary_move", { clip: done.id });
+        summary = t("edit_summary_move", { clip: clipLabel(readout.clips[index], index) });
       }
     } else if (done.kind === "trim-in" || done.kind === "trim-out") {
       const clip = readout.clips.find((item) => item.id === done.id);
       const trim = clip && trimmed(clip, done.kind, delta);
       if (clip?.trim && trim && (trim.source_in !== clip.trim.source_in || trim.source_out !== clip.trim.source_out)) {
         operations = [{ op: "set_trim", clip: clip.id, trim }];
-        summary = t("edit_summary_trim", { clip: clip.id, in: formatSeconds(trim.source_in), out: formatSeconds(trim.source_out) });
+        summary = t("edit_summary_trim", { clip: clipLabel(clip), in: formatSeconds(trim.source_in), out: formatSeconds(trim.source_out) });
       }
     } else {
       const item = readout.bgm.find((bgm) => bgm.id === done.id);
       const patch = item && bgmMoved(item, done.kind, delta, readout.duration);
       if (item && patch) {
         operations = [{ op: "set_bgm", clip: item.id, ...patch }];
-        summary = t("edit_summary_bgm", { clip: item.id });
+        summary = t("edit_summary_bgm", { clip: item.name || t("edit_track_music") });
       }
     }
     if (operations.length) await session.commit(summary, operations, readout);
   };
 
+  const activate = (clip: EditClip) => {
+    player.seek(clip.start);
+    session.select({ kind: "clip", id: clip.id });
+  };
   const begin = (kind: GestureKind, id: string) => (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current) return;
     event.stopPropagation();
-    if (kind === "move") session.select({ kind: "clip", id });
+    if (kind === "move") {
+      const clip = readout.clips.find((item) => item.id === id);
+      if (clip) activate(clip);
+    }
     if (kind.startsWith("bgm")) session.select({ kind: "bgm", id });
     if (!editable) return;
     // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
@@ -223,10 +229,6 @@ export function EditTracks({ view, player, off, toggle }: {
     setGesture(null);
     session.setTrial(false);
     if (Math.abs(current.dx) >= CLICK_SLOP) void finish(current);
-    else if (current.kind === "move") {
-      const clip = readout.clips.find((item) => item.id === current.id);
-      if (clip) player.seek(clip.start);
-    }
   };
   const cancel = (event?: PointerEvent<HTMLElement>) => {
     if (event && event.pointerId !== gestureRef.current?.pointer) return;
@@ -256,10 +258,11 @@ export function EditTracks({ view, player, off, toggle }: {
 
   const selectedClip = selected?.kind === "clip" ? readout.clips.find((clip) => clip.id === selected.id) : undefined;
   const split = editable && selectedClip && canSplit(selectedClip, player.t)
-    ? () => void session.commit(t("edit_summary_split", { clip: selectedClip.id }), splitOperations(selectedClip, player.t)) : null;
+    ? () => void session.commit(t("edit_summary_split", { clip: clipLabel(selectedClip) }), splitOperations(selectedClip, player.t)) : null;
+  const selectedMusic = selected?.kind === "bgm" ? readout.bgm.find((item) => item.id === selected.id) : undefined;
   const remove = editable && selected && selected.kind !== "subtitle" &&
-    (selectedClip || readout.bgm.some((item) => item.id === selected.id))
-    ? () => void session.commit(t("edit_summary_delete", { clip: selected.id }), [
+    (selectedClip || selectedMusic)
+    ? () => void session.commit(t("edit_summary_delete", { clip: selectedClip ? clipLabel(selectedClip) : selectedMusic?.name || t("edit_track_music") }), [
       { op: selected.kind === "clip" ? "delete" : "delete_bgm", clip: selected.id },
     ]) : null;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -293,9 +296,13 @@ export function EditTracks({ view, player, off, toggle }: {
   }, [duration, pps]);
 
   return (
-    <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden">
-      <TimelineToolbar zoom={zoom} setZoom={setManualZoom} snap={snap} toggleSnap={() => setSnap(!snap)} split={split} remove={remove} />
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，检查器里有同名按钮 */}
+    <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1">
+      <TimelineToolbar zoom={zoom} setZoom={setManualZoom} snap={snap} toggleSnap={() => setSnap(!snap)} split={split} remove={remove}
+        locate={(clip) => {
+          activate(clip);
+          if (scroller.current) scroller.current.scrollLeft = Math.max(0, clip.start * pps - 24);
+        }} />
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，工具栏里有同名按钮 */}
       <div
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
         tabIndex={0}
@@ -309,6 +316,17 @@ export function EditTracks({ view, player, off, toggle }: {
         {/* 标签列是外层左内边距；各轨内容与播放头共用内层原点，时间 t 落在 t × pps 处。 */}
         <div className="w-max min-w-full pl-24">
         <div ref={measure} className="relative w-(--tracks-w) min-w-full touch-none" style={{ "--tracks-w": `${totalWidth}px` } as CSSProperties}
+          onDragOver={(event) => {
+            if (editable && event.dataTransfer.types.includes("application/x-arcreel-shot")) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            const unit = event.dataTransfer.getData("application/x-arcreel-shot");
+            if (!editable || !thumbs.has(unit)) return;
+            event.preventDefault();
+            const at = (event.clientX - event.currentTarget.getBoundingClientRect().left) / pps;
+            const after = [...readout.clips].reverse().find((clip) => clip.start + clip.duration / 2 <= at)?.id ?? null;
+            void session.commit(t("edit_summary_insert", { unit }), [{ op: "insert", unit_id: unit, after }]);
+          }}
           onPointerDown={startScrub} onPointerMove={seekFrom} onLostPointerCapture={(event) => {
             if (scrub.current?.pointer === event.pointerId) scrub.current = null;
           }}>
@@ -321,11 +339,11 @@ export function EditTracks({ view, player, off, toggle }: {
               ))}
             </div>
           </Lane>
-          <Lane {...lane("video")} label={t("edit_view_track_video")} className="h-[76px]">
+          <Lane label={t("edit_view_track_video")} className="h-[76px]">
             {readout.clips.map((clip, index) => {
               const shift = draggedClip && readout.clips.indexOf(draggedClip) < index ? trimShift : 0;
               const width = clip.id === draggedClip?.id && trimPreview ? (trimPreview.source_out - trimPreview.source_in + clip.hold) * pps : clip.duration * pps;
-              const moving = gesture?.kind === "move" && gesture.id === clip.id;
+              const moving = gesture?.kind === "move" && gesture.id === clip.id && Math.abs(gesture.dx) >= CLICK_SLOP;
               return (
                 <ClipBlock
                   key={clip.id}
@@ -339,7 +357,7 @@ export function EditTracks({ view, player, off, toggle }: {
                   selected={selected?.kind === "clip" && selected.id === clip.id}
                   moving={moving}
                   editable={editable}
-                  onActivate={() => session.select({ kind: "clip", id: clip.id })}
+                  onActivate={() => activate(clip)}
                   onBody={begin("move", clip.id)}
                   onTrimIn={begin("trim-in", clip.id)}
                   onTrimOut={begin("trim-out", clip.id)}
@@ -347,21 +365,22 @@ export function EditTracks({ view, player, off, toggle }: {
                 />
               );
             })}
-            {!gesture && readout.clips.slice(1).map((next, index) => {
+            {(!gesture || Math.abs(gesture.dx) < CLICK_SLOP) && readout.clips.slice(1).map((next, index) => {
               const clip = readout.clips[index];
               const width = Math.min(24, Math.min(clip.duration, next.duration) * pps - 2);
-              return width >= 12 && <CutTransition key={clip.id} clip={clip} disabled={!editable} left={next.start * pps} width={width} />;
+              return (width >= 12 || clip.transition_to_next) && <CutTransition key={clip.id} clip={clip} disabled={!editable} left={next.start * pps} width={Math.max(14, width)}
+                adjacent={selected?.kind === "clip" && (selected.id === clip.id || selected.id === next.id)} />;
             })}
             {moveTarget ? <span aria-hidden className="absolute inset-y-0 left-(--x) w-0.5 bg-primary" style={{ "--x": `${moveTarget.x}px` } as CSSProperties} /> : null}
           </Lane>
-          <Lane {...lane("narration")} label={t("edit_view_track_narration")} className="h-10">
+          <Lane label={t("edit_view_track_narration")} className="h-10">
             {media.schedule.narrations.map((item) => (
               <TrackItem
                 key={`n-${item.clip_id}`}
                 left={(item.start_us / 1e6) * pps}
                 width={(item.duration_us / 1e6) * pps}
                 selected={selected?.kind === "clip" && selected.id === item.clip_id}
-                label={t("edit_narration_item", { clip: item.clip_id })}
+                label={t("edit_narration_item", { clip: timecode(item.start_us / 1e6) })}
                 onSelect={() => session.select({ kind: "clip", id: item.clip_id })}
                 className="bg-sky-500/20 text-sky-800 dark:text-sky-200"
               >
@@ -369,7 +388,7 @@ export function EditTracks({ view, player, off, toggle }: {
               </TrackItem>
             ))}
           </Lane>
-          <Lane {...lane("subtitles")} label={t("edit_view_track_subtitles")} className="h-9">
+          <Lane label={t("edit_view_track_subtitles")} className="h-9">
             {media.schedule.subtitles.map((item) => {
               const source = item.source_text ?? item.text;
               const isSelected = selected?.kind === "subtitle" && selected.clipId === item.clip_id && selected.index === item.sentence;
@@ -388,7 +407,7 @@ export function EditTracks({ view, player, off, toggle }: {
               );
             })}
           </Lane>
-          <Lane {...lane("bgm")} label={t("edit_track_music")} className="h-11">
+          <Lane label={t("edit_track_music")} className="h-11">
             {readout.bgm.map((item) => {
               const active = gesture && gesture.id === item.id ? bgmMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
@@ -430,14 +449,14 @@ export function EditTracks({ view, player, off, toggle }: {
 }
 
 /** 一条轨道：左侧固定标签单行截断，完整名称见悬停提示。 */
-function Lane({ label, className, children, id, off, toggle }: {
-  label?: string; className: string; children: ReactNode; id?: LaneId; off?: boolean; toggle?: () => void;
+function Lane({ label, className, children }: {
+  label?: string; className: string; children: ReactNode;
 }) {
   return <div className={cn("relative -ml-24 border-b border-border", className)}>
-    <div className="sticky left-0 z-sticky h-full w-24 border-r bg-card text-muted-foreground">
-      {id && label && toggle && <LaneToggle lane={id} label={label} off={!!off} toggle={toggle} />}
+    <div className="sticky left-0 z-sticky flex h-full w-24 items-center border-r bg-card px-2 text-xs text-muted-foreground">
+      <span className="truncate" title={label}>{label}</span>
     </div>
-    <div className={cn("absolute inset-y-0 right-0 left-24", off && "opacity-40")}>{children}</div>
+    <div className="absolute inset-y-0 right-0 left-24">{children}</div>
   </div>;
 }
 
@@ -475,6 +494,10 @@ function ClipBlock({
 }) {
   const { t } = useTranslation("dashboard");
   const problem = clip.status !== "ready";
+  const label = t("edit_clip_item", {
+    clip: clipLabel(clip), duration: formatSeconds(clip.duration),
+    status: problem ? t(`edit_clip_status_${clip.status}`) : t("edit_kind_video"),
+  });
   const trimmable = editable && width >= HANDLE_THRESHOLD && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
 
   return (
@@ -482,7 +505,8 @@ function ClipBlock({
       type="button"
       onClick={(event) => { if (event.detail === 0) onActivate(); }}
       aria-pressed={selected}
-      aria-label={t("edit_clip_item", { clip: clip.id, unit: clip.unit_id, duration: formatSeconds(clip.duration), status: t(`edit_clip_status_${clip.status}`) })}
+      aria-label={label}
+      title={label}
       data-clip-id={clip.id}
       data-status={clip.status}
       onPointerDown={onBody}
@@ -558,7 +582,7 @@ function BgmBlock({
       type="button"
       onClick={(event) => { if (event.detail === 0) onActivate(); }}
       aria-pressed={selected}
-      aria-label={t("edit_bgm_item", { clip: item.id, name: item.name ?? item.bgm_id })}
+      aria-label={t("edit_bgm_item", { clip: timecode(item.start), name: item.name || t("edit_track_music") })}
       data-bgm-id={item.id}
       onPointerDown={onBody}
       {...handlers}
@@ -571,7 +595,7 @@ function BgmBlock({
       style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
     >
       <TrackClipAudio seed={item.bgm_id} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
-      <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5">{item.name ?? item.bgm_id}</span>
+      <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5">{item.name || t("edit_track_music")}</span>
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
         <>
           <span aria-hidden onPointerDown={onTrimIn} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
