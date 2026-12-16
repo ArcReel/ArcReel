@@ -110,12 +110,12 @@ export function ShotsStage() {
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
-  if (read.status === "loading") return <ShotsStageSkeleton portrait={portrait} />;
-  if (!ready || !read.shots.length) return <>
-    <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />
-    <StudioFailureCanvas scriptOnly />
-  </>;
-  return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
+  if (!ready || !read.shots.length) {
+    const status = <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />;
+    if (read.status === "loading") return <ShotsStageSkeleton status={status} />;
+    return <>{status}<StudioFailureCanvas scriptOnly /></>;
+  }
+  return <div className="sg-content-enter relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
       <ShotPreview read={read} videoRef={videoRef} portrait={portrait} />
       <ShotFilmstripDock read={read} />

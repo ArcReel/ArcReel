@@ -93,9 +93,9 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
 
   return (
     <article className="surface-island group relative flex min-w-0 flex-1 flex-col overflow-hidden transition-shadow hover:ring-1 hover:ring-primary/40 has-focus-visible:ring-2 has-focus-visible:ring-ring">
-      <Link href={href} className={cn("flex flex-1 flex-col text-foreground no-underline outline-none", resume && "sm:flex-row")}>
-        <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} wide={!!resume} name={project.name} />
-        <div className={cn("flex min-w-0 flex-1 flex-col gap-3 p-4", resume && "justify-center gap-4 sm:px-8 sm:py-6")}>
+      <Link href={href} className={cn("flex flex-1 flex-col text-foreground no-underline outline-none", resume && "grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]")}>
+        <Poster thumbnail={project.thumbnail} refreshEpoch={refreshEpoch} name={project.name} />
+        <div className={cn("flex min-w-0 flex-1 flex-col gap-3 p-4", resume && "justify-evenly gap-4 sm:px-8 sm:py-6")}>
           <div className={cn("space-y-1", resume && "sm:pr-7")}>
             <h2 className={cn("min-w-0 font-semibold tracking-tight", resume ? "text-3xl" : "text-base")}>
               <span className="block truncate" title={title}>{title}</span>
@@ -108,7 +108,7 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
             </div>
           </div>
           {progress && <Pipeline progress={progress} />}
-          <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
+          <div className={cn("flex flex-wrap items-end justify-between gap-3", !resume && "mt-auto")}>
             <div className="min-w-0 space-y-1">
               <p className="flex items-center gap-1.5 text-sm font-medium">
                 <ChevronRight className="size-4 shrink-0 text-primary" aria-hidden />
@@ -239,13 +239,12 @@ function posterSrc(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}w=640`;
 }
 
-function Poster({ thumbnail, refreshEpoch, wide, name }: { thumbnail: string | null; refreshEpoch: number; wide: boolean; name: string }) {
+function Poster({ thumbnail, refreshEpoch, name }: { thumbnail: string | null; refreshEpoch: number; name: string }) {
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const src = thumbnail ? posterSrc(thumbnail) : null;
   const coverKey = `${refreshEpoch}:${src}`;
   return (
-    <div className={cn("relative grid aspect-2/1 place-items-center overflow-hidden bg-linear-to-br from-primary/20 via-muted to-primary/5",
-      wide && "sm:aspect-auto sm:min-h-64 sm:w-2/5")}>
+    <div className="relative grid aspect-video w-full place-items-center overflow-hidden bg-linear-to-br from-primary/20 via-muted to-primary/5">
       {src && failedKey !== coverKey ? (
         <img
           key={src}

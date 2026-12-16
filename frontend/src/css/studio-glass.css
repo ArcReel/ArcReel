@@ -488,6 +488,14 @@ html[data-studio-glass] [data-change-dot]::after {
     pointer-events: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+    [data-sg-motion="full"] .sg-content-enter {
+        opacity: 1;
+        transition: opacity 160ms var(--sg-ease-out);
+        @starting-style { opacity: 0; }
+    }
+}
+
 .sg-popup {
     transform-origin: var(--transform-origin, center);
     transition: opacity 180ms var(--sg-ease-out), scale 180ms var(--sg-ease-out);

@@ -298,7 +298,7 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   );
   await lobby.close();
 
-  // 3. Soft-delete the whole project from the lobby, reload to verify removal, then restore from deleted-projects dialog.
+  // 3. Soft-delete the whole project from the lobby, reload to verify removal, then restore from General settings.
   await page.goto("/app/studio");
   await page.getByRole("button", { name: `「${projectTitle}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "删除" }).click();
@@ -314,7 +314,7 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await expect(page.getByRole("link", { name: new RegExp(sentinelProjectTitle) })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "已删除项目" }).click();
+  await page.getByRole("link", { name: "全局设置" }).click();
   const restoreProjectReply = page.waitForResponse(
     (resp) =>
       resp.request().method() === "POST" &&

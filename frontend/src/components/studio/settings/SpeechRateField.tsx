@@ -10,10 +10,6 @@ function readingUnitKey(sourceLanguage?: string | null): string {
   return "reading_unit_generic";
 }
 
-function isLanguagePending(sourceLanguage?: string | null): boolean {
-  return readingUnitKey(sourceLanguage) === "reading_unit_generic";
-}
-
 export interface SpeechRateFieldProps {
   value: number | null;
   onChange: (next: number | null) => void;
@@ -29,9 +25,7 @@ export function SpeechRateField({ value, onChange, sourceLanguage }: SpeechRateF
       value={value}
       onChange={onChange}
       unit={t(`${readingUnitKey(sourceLanguage)}_per_second`)}
-      hint={`${t("speech_rate_hint")}${
-        isLanguagePending(sourceLanguage) ? ` ${t("speech_rate_hint_language_pending")}` : ""
-      }`}
+      hint={t("speech_rate_hint")}
       errorMessage={t("speech_rate_out_of_range", { min: SPEECH_RATE_MIN, max: SPEECH_RATE_MAX })}
       invalid={!isValidSpeechRate(value)}
       idSuffix="speech-rate"

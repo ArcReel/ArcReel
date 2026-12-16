@@ -17,9 +17,9 @@ function Bar({ className = "h-3 w-full" }: { className?: string }) {
   return <div aria-hidden className={`rounded-lg bg-foreground/10 motion-safe:in-data-[sg-motion=full]:animate-pulse ${className}`} />;
 }
 
-function Toolbar({ height, children }: { height: string; children?: ReactNode }) {
+function Toolbar({ height }: { height: string }) {
   return <div className={`flex shrink-0 items-center justify-between gap-4 border-b px-4 ${height}`}>
-    {children ?? <Bar className="h-4 w-32" />}<Bar className="h-8 w-24" />
+    <Bar className="h-4 w-32" /><Bar className="h-8 w-24" />
   </div>;
 }
 
@@ -42,9 +42,9 @@ export function EpisodeSourceSkeleton() {
   </Skeleton>;
 }
 
-function Desk({ status }: { status?: ReactNode }) {
+function Desk() {
   return <>
-    <Toolbar height="h-[48px]">{status}</Toolbar>
+    <Toolbar height="h-[48px]" />
     <div className="min-h-0 flex-1 overflow-hidden px-8 py-7"><Paragraphs /></div>
     <div className="flex shrink-0 items-center gap-3 border-t px-4 py-3">
       <Bar className="mr-auto h-3 w-1/3" /><Bar className="h-8 w-24" /><Bar className="h-8 w-32" />
@@ -52,8 +52,8 @@ function Desk({ status }: { status?: ReactNode }) {
   </>;
 }
 
-export function SourceDeskSkeleton({ status }: { status?: ReactNode }) {
-  return <Skeleton className="flex min-h-0 flex-1 flex-col"><Desk status={status} /></Skeleton>;
+export function SourceDeskSkeleton() {
+  return <Skeleton className="flex min-h-0 flex-1 flex-col"><Desk /></Skeleton>;
 }
 
 export function InspectorSkeleton() {
@@ -154,29 +154,8 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
   </div>;
 }
 
-export function ProjectSettingsSkeleton() {
-  return <Skeleton className="flex min-h-0 flex-1 gap-2 overflow-hidden">
-    <aside className="surface-island hidden w-52 space-y-4 p-4 lg:block">
-      {[1,2,3,4,5,6].map(id => <Bar key={id} className="h-6 w-3/4" />)}
-    </aside>
-    <div className="min-w-0 flex-1 space-y-3">
-      <Bar className="h-7 w-32" />
-      <div className="surface-island space-y-4 p-5"><Bar className="h-4 w-24" /><Bar className="h-10 w-64" /></div>
-      <div className="surface-island p-5"><Paragraphs /></div>
-    </div>
-  </Skeleton>;
-}
-
-export function FileRowsSkeleton() {
-  return <Skeleton className="space-y-3 p-3">
-    <Bar className="h-4 w-2/3" /><Bar className="h-4 w-1/2" /><Bar className="h-4 w-3/4" />
-  </Skeleton>;
-}
-
 export function LobbyCardsSkeleton() {
-  return <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
-    <Bar className="col-span-full h-9 w-72" />
-    <Bar className="col-span-full h-64 w-full rounded-2xl" />
+  return <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
     {[1, 2, 3, 4].map(card => <div key={card} className="space-y-3">
       <Bar className="aspect-video w-full rounded-xl" /><Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
     </div>)}

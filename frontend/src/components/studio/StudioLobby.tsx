@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
-import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
-import { settingsSectionPath } from "@/app-routes";
+import { Clapperboard, Plus, Search } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
-import { lobbyProjects, type LobbyFilter, type LobbySort } from "./lobby/model/lobby-projects";
+import { lobbyProjects, projectIndex, type LobbyFilter, type LobbySort } from "./lobby/model/lobby-projects";
 import { LobbyProjectCard } from "./lobby/LobbyProjectCard";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
 import { useProjectImport } from "./lobby/useProjectImport";
 import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "./lobby/model/list-refresh";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
-import { LobbyCardsSkeleton } from "./shared/StudioSkeleton";
+import { GlobalBodySkeleton } from "./shared/StudioSkeleton";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
 
@@ -94,11 +92,13 @@ export function StudioLobby() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
-  const { labels, hero, cards, episodeOrders } = useMemo(() => lobbyProjects(
-    projects ?? [], query, filter, sort,
+  const { labels, titles } = useMemo(() => projectIndex(
+    projects ?? [],
     project => getProjectDisplayName(project.title, t("untitled_project")),
     (title, name) => t("studio_lobby_project_with_id", { title, name }),
-  ), [projects, query, filter, sort, t]);
+  ), [projects, t]);
+  const { hero, cards } = useMemo(() => lobbyProjects(projects ?? [], titles, query, filter, sort),
+    [projects, titles, query, filter, sort]);
   const cardProps = (project: ProjectSummary) => ({
     project, href: studioProjectPath(project.name), displayName: labels.get(project.name),
     actions: cardActions.actions, operation: cardActions.operations.get(project.name),
@@ -107,10 +107,10 @@ export function StudioLobby() {
   const sortOptions = (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) }));
   const hasProjects = !!projects?.length;
 
+  if (state === null) return <GlobalBodySkeleton />;
+
   let content;
-  if (state === null) {
-    content = <div role="status" aria-label={t("loading_projects")}><LobbyCardsSkeleton /></div>;
-  } else if ("error" in state) {
+  if ("error" in state) {
     content = (
       <div className="flex flex-col items-start gap-2">
         <p role="alert" className="text-sm wrap-break-word text-destructive">{t("lobby_load_failed", { message: state.error })}</p>
@@ -159,19 +159,11 @@ export function StudioLobby() {
   }
 
   return (
-    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-      <GlobalTopBar labels={labels} episodeOrders={episodeOrders} />
-      <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+    <>
+      <main className="sg-content-enter min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
-            <Link
-              href={settingsSectionPath("general", { focus: "deleted-projects" })}
-              className={buttonVariants({ variant: "ghost", size: "sm", className: "text-muted-foreground" })}
-            >
-              <Trash2 aria-hidden data-icon="inline-start" />
-              {t("lobby_deleted_projects")}
-            </Link>
             {hasProjects ? (
               <>
                 <InputGroup className="w-72 max-w-full">

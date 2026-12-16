@@ -27,9 +27,9 @@ export function useSegmentThumb<T extends HTMLElement>(value: string, count: num
     const root = group.current;
     const indicator = thumb.current;
     if (!root || !indicator) return;
-    const items = root.querySelectorAll("button, a");
+    const items = root.querySelectorAll(":scope > button, :scope > a");
     const measure = () => {
-      const active = root.querySelector('[data-selected], a[aria-current="page"]');
+      const active = root.querySelector(':scope > [data-selected], :scope > a[aria-current="page"]');
       if (!(active instanceof HTMLElement)) {
         indicator.style.width = "0";
         return;
