@@ -43,6 +43,7 @@ interface Gesture {
   id: string;
   originX: number;
   dx: number;
+  dragging: boolean;
   pointer: number;
 }
 
@@ -198,16 +199,17 @@ export function EditTracks({ view, player }: {
     if (!block) return;
     block.focus({ preventScroll: true });
     block.setPointerCapture(event.pointerId);
-    const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, pointer: event.pointerId };
+    const next = { view, zoom, kind, id, originX: event.clientX, dx: 0, dragging: false, pointer: event.pointerId };
     gestureRef.current = next;
     setGesture(next);
-    session.setTrial(true);
   };
   const onMove = (event: PointerEvent<HTMLElement>) => {
     const current = gestureRef.current;
     if (!current || current.pointer !== event.pointerId) return;
     let dx = event.clientX - current.originX;
-    if (snap && !event.altKey && Math.abs(dx) >= CLICK_SLOP && current.kind !== "move") {
+    const reachedSlop = Math.abs(dx) >= CLICK_SLOP;
+    if (reachedSlop && !current.dragging) session.setTrial(true);
+    if (snap && !event.altKey && reachedSlop && current.kind !== "move") {
       const clip = readout.clips.find((item) => item.id === current.id);
       const item = readout.bgm.find((item) => item.id === current.id);
       const edge = clip ? clip.start + (current.kind === "trim-out" ? clip.duration - clip.hold : 0)
@@ -218,7 +220,7 @@ export function EditTracks({ view, player }: {
         if (Math.abs(closest - dx) < 5) dx = closest;
       }
     }
-    const next = { ...current, dx };
+    const next = { ...current, dx, dragging: current.dragging || reachedSlop };
     gestureRef.current = next;
     setGesture(next);
   };
