@@ -227,6 +227,19 @@ Uses a single storyboard image as the video input.
 - Projects where each shot is relatively independent;
 - Projects that need to switch providers quickly.
 
+#### Compose a Shot with 3D Director (Experimental) {#director}
+
+In a Narration/Commentary or Drama project, use Storyboard to Video with multi-grid storyboards off. Open the shot details and select **3D Director**. Editing requires WebGL 2. Without it, you can still view or remove an applied composition in the shot details.
+
+1. **Block the scene.** Bind each mannequin to a character or variant in this shot. Adjust its position, facing, and joints. If you copy the previous set, rebind or remove unmatched mannequins. Presets under **Blocking proposals** are free. Confirming a text model proposal may incur charges. Continuity checks flag framing, occlusion, and axis crossings without changing the shot.
+2. **Frame the shot.** Dragging the view changes only your viewing angle. Use the camera preview at the top right to check the field of view, position, and target, or create a camera from your current view. **Save draft** stores only the editable set. The embedded assistant and MCP can propose layouts and save drafts, but cannot apply a composition for you.
+3. **Capture and apply.** Select **Capture composition**, check the candidate and character assignments, then select **Apply to shot**. Applying does not generate an image, incur charges, or replace the storyboard image. After editing the set, capture again or restore the captured set. Leaving discards unapplied candidates.
+4. **Generate.** Return to the shot and confirm generation. The composition uses one reference slot after the asset images and any previous storyboard image. Choose a model with sufficient reference capacity. Ordinary reference images cannot guarantee exact blocking. **Export control maps (ZIP)** is for separate use with a [dedicated ComfyUI workflow](./comfyui.md#director-controls). Applying a composition does not send those channels automatically.
+
+Import a self-contained GLB or a 2:1 equirectangular panorama up to 32 MiB per file. The panorama is a distant background without parallax. Use **Motion preview** to set keyframes, paths, and following for actors and cameras. Return to **Static layout** to capture a composition. Export a preview of up to 30 seconds at 24 FPS as MP4, GLB, and camera JSON. If the browser cannot encode the video, it sends the frames to FFmpeg on this instance. Previews do not replace final videos, enter Jianying drafts, or drive motion in a video model.
+
+**Recovery and disabling.** Changing a composition or character mapping can make existing results outdated. **Restore as draft** retrieves the applied set. **Remove composition** stops using it for generation. If the aspect ratio changes, a character binding breaks, or a file is missing, recapture and apply or remove the composition. On a concurrent edit conflict, export your local draft before reopening. Set `ARCREEL_DIRECTOR_ENABLED=0` on the server to disable editing and `VITE_DIRECTOR_ENABLED=0` at frontend build time to hide the entry point. Applied compositions remain active. Before downgrading, back up the full project, remove compositions on a copy, and verify recovery. Older versions may discard Director data.
+
 ### 4.2 Multi-grid Storyboard Images in Storyboard to Video {#grid-storyboard-route}
 
 Multi-grid storyboards are not a separate generation mode but an image-generation method within storyboard to video. It generates multiple shots from the same passage together on one or more multi-grid storyboards; after review, each grid is split into an individual storyboard image for each shot, and each video is then generated separately. The video model still receives the individual storyboard image after splitting.
