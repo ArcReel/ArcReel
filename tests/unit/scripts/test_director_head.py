@@ -16,18 +16,19 @@ def controls():
     return ids, depth
 
 
-@pytest.mark.parametrize("shoulders", [(456, 562), (457, 553)])
-def test_middle_actor_face_moves_toward_screen_left_without_touching_the_body(shoulders):
+@pytest.mark.parametrize("bounds", [(456, 204, 563, 502), (457, 204, 554, 502), (466, 207, 551, 506)])
+def test_middle_actor_face_moves_toward_screen_left_without_touching_the_body(bounds):
+    left, top, right, bottom = bounds
     ids = Image.new("RGB", (1024, 576))
     draw = ImageDraw.Draw(ids)
-    draw.ellipse((489, 204, 534, 259), fill="lime")
-    draw.rectangle((shoulders[0], 257, shoulders[1], 501), fill="lime")
+    draw.ellipse((489, top, 534, top + 55), fill="lime")
+    draw.rectangle((left, top + 53, right - 1, bottom - 1), fill="lime")
     depth = Image.new("L", ids.size)
     depth.paste(176, mask=ids.getchannel("G"))
     turned = turn_gu_face(ids, depth)
-    assert turned.getpixel((492, 232)) > turned.getpixel((530, 232)) + 40
+    assert turned.getpixel((492, top + 28)) > turned.getpixel((530, top + 28)) + 40
     assert turned.getpixel((511, 400)) == 176
-    assert turned.crop((0, 0, 1024, 208)) == depth.crop((0, 0, 1024, 208))
+    assert turned.crop((0, 0, 1024, top + 4)) == depth.crop((0, 0, 1024, top + 4))
     assert turn_gu_face(ImageOps.mirror(ids), ImageOps.mirror(depth)) == ImageOps.mirror(turned)
     ids.putpixel((400, 230), (0, 255, 0))
     with pytest.raises(ValueError, match="bounds"):

@@ -13,6 +13,7 @@ from PIL import Image
 from lib.generation.generation_queue import get_generation_queue
 from lib.material.project_media import get_unversioned_media_locator
 from lib.project.data_validator import DataValidator
+from lib.project.project_manager import ProjectManager, bind_project_manager
 from lib.script.script_structure_validator import validate_script_structure
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.app import app
@@ -201,9 +202,9 @@ async def test_commit_failure_preserves_old_input(tmp_path: Path, monkeypatch: p
         def fail(_path, _script):
             raise OSError("injected")
 
-        monkeypatch.setattr(pm, "_script_writer", fail)
         image = png(color="red")
-        assert (await apply(client, state, image)).status_code == 500
+        with bind_project_manager(ProjectManager(pm.data_root, script_writer=fail)):
+            assert (await apply(client, state, image)).status_code == 500
         assert (root / "scripts/episode_1.json").read_bytes() == before
         assert (await client.get(URL)).json() == state
         new_path = f"director/snapshots/{hashlib.sha256(image).hexdigest()}.png"

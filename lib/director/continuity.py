@@ -7,7 +7,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from lib.director.scene import DirectorActor, DirectorScene, ObjectTarget, Vec3, _focus_point
+from lib.director.scene import DirectorActor, DirectorScene, ObjectTarget, Vec3, focus_point
 
 type WarningCode = Literal["out_of_frame", "occluded", "identity_changed", "axis_crossed", "direction_changed"]
 
@@ -41,7 +41,7 @@ class _View:
         camera = next(c for c in scene.cameras if c.id == scene.active_camera_id)
         target = camera.look_at
         point = (
-            _focus_point(next(o for o in scene.objects if o.id == target.object_id))
+            focus_point(next(o for o in scene.objects if o.id == target.object_id))
             if isinstance(target, ObjectTarget)
             else target.point
         )
@@ -96,7 +96,7 @@ def check_continuity(scene: DirectorScene, previous: DirectorScene | None = None
     old_ids = {o.id: _name(o) for o in old}
     old_cast = {o.asset.name: o for o in old if o.asset}
     old_view = _View.for_scene(previous) if previous else None
-    points = {o.id: view.project(_focus_point(o)) for o in scene.objects if not o.hidden}
+    points = {o.id: view.project(focus_point(o)) for o in scene.objects if not o.hidden}
     warnings: list[ContinuityWarning] = []
 
     def warn(code: WarningCode, *names: str) -> None:

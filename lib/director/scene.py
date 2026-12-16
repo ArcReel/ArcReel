@@ -113,7 +113,7 @@ type DirectorObject = Annotated[
 ]
 
 
-def _focus_point(obj: DirectorObject) -> Vec3:
+def focus_point(obj: DirectorObject) -> Vec3:
     """与前端 scene-model.ts 的 focusPoint 一致：对象原点在底部，注视点随姿势、缩放变化。"""
     x, y, z = obj.position
     height = 0.5
@@ -176,7 +176,7 @@ class DirectorScene(_SceneModel):
                 subject = objects[target.object_id]
                 if subject.position == camera.position:
                     raise ValueError("camera cannot occupy the target object's origin")
-                point = _focus_point(subject)
+                point = focus_point(subject)
             else:
                 point = target.point
             if point == camera.position:
