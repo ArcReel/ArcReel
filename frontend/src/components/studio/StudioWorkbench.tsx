@@ -76,9 +76,13 @@ function StudioProject({
   const agent = useAssistantSession(project);
 
   const enterProject = useStudioStore((s) => s.enterProject);
-  useEffect(() => {
+  const previousAsset = useRef<string | null>(null);
+  useLayoutEffect(() => {
     enterProject(project);
-    return () => enterProject(null);
+    return () => {
+      previousAsset.current = null;
+      enterProject(null);
+    };
   }, [enterProject, project]);
 
   const projectData = useProjectsStore((s) => (s.currentProjectName === project ? s.currentProjectData : null));
@@ -154,7 +158,6 @@ function StudioProject({
   // 新选择自动打开窄屏抽屉，手动关闭时保留选择与草稿。
   const assetId = location.view === "assets" && location.selection?.kind === "asset"
     ? `${location.selection.asset_type}/${location.selection.asset_id}` : null;
-  const previousAsset = useRef<string | null>(null);
   useLayoutEffect(() => {
     const store = useStudioStore.getState();
     if (assetId !== previousAsset.current) {

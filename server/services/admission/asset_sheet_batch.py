@@ -565,11 +565,13 @@ class AssetAppearance(TypedDict):
 
 
 def _index_appearances(
-    project: Mapping[str, Any], script: dict[str, Any], episode_id: int, index: dict[str, list[AssetAppearance]]
+    project: Mapping[str, Any],
+    script: dict[str, Any],
+    episode_id: int,
+    index: dict[str, list[AssetAppearance]],
+    items: list[Any],
+    id_field: str,
 ) -> None:
-    items, id_field, _ = resolve_kind_items(script)
-    if not isinstance(items, list):
-        return
     images = {
         item[id_field]: get_generated_assets(item).get("storyboard_image")
         for item in items
@@ -632,8 +634,12 @@ def collect_asset_sheet_statuses(
                 try:
                     payload = projects.load_script_readonly(project_name, filename)
                     ref_names.update(payload_reference_names(payload))
+                    items, id_field, _ = resolve_kind_items(payload)
+                    if not isinstance(items, list):
+                        complete = False
+                        continue
                     if include_appearances:
-                        _index_appearances(project, payload, entry["episode"], appearances)
+                        _index_appearances(project, payload, entry["episode"], appearances, items, id_field)
                 except OSError, ValueError:
                     complete = False
         for row in rows:

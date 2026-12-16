@@ -96,7 +96,7 @@ export function GlobalTopBar({ labels: suppliedLabels }: { labels?: ReadonlyMap<
         ))}
       </nav>
       <span className="flex-1" />
-      <ActiveAgents sessions={sessions.filter((s) => !labels || labels.has(s.project_name))} label={label} />
+      <ActiveAgents sessions={sessions} label={label} />
       <TaskCenterPopover labels={labels} />
       <Link
         href={ROUTE_APP_SETTINGS}

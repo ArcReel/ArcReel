@@ -115,17 +115,22 @@ export function AssetLibraryPage() {
   const { add, update, remove } = pages;
   const grid = useLibraryGrid(activeTab, searchTerm, pages);
 
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Asset | null>(null);
   const [creatingType, setCreatingType] = useState<Category | null>(null);
   const [applyTarget, setApplyTarget] = useState<Asset | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
-  const detailAsset = detail && grid.type === activeTab ? (grid.items?.find((asset) => asset.id === detail) ?? null) : null;
+  // 后台刷新只返回首页，未出现在该页的资产仍可能有未保存的编辑。
+  const detailAsset = detail && (grid.items?.find((asset) => asset.id === detail.id) ?? detail);
+  if (detailAsset !== detail) setDetail(detailAsset);
   const { panel, shown, closing } = useInspectorPresence<Asset, HTMLDivElement>(detailAsset);
-  if (detail && detailAsset === null) setDetail(null);
+  const handleChanged = useCallback((saved: Asset) => {
+    update(saved);
+    setDetail(current => current?.id === saved.id ? saved : current);
+  }, [update]);
 
   const handleCardAction = useCallback((action: AssetCardAction, asset: Asset) => {
     confirmLeave(() => {
-      if (action === "open" || action === "edit") setDetail(asset.id);
+      if (action === "open" || action === "edit") setDetail(asset);
       else if (action === "apply") setApplyTarget(asset);
       else setDeleteTarget(asset);
     });
@@ -176,12 +181,15 @@ export function AssetLibraryPage() {
           onClose={() => setDetail(null)}
           onApply={setApplyTarget}
           onDelete={setDeleteTarget}
-          onChanged={update}
+          onChanged={handleChanged}
         />
       </div>}
       <AssetCreateDialog type={creatingType} onClose={() => setCreatingType(null)} onCreated={add} />
       <ApplyToProjectDialog asset={applyTarget} onClose={() => setApplyTarget(null)} />
-      <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={remove} />
+      <DeleteAssetDialog asset={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={asset => {
+        remove(asset);
+        setDetail(current => current?.id === asset.id ? null : current);
+      }} />
     </div>
   );
 }

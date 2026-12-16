@@ -153,9 +153,12 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "角色" }));
     expect(screen.getByText("王小明")).toBeInTheDocument();
     expect(screen.queryByText("山谷")).not.toBeInTheDocument();
-    await act(async () => refresh.resolve(page([makeAsset({ name: "王明" })])));
+    fireEvent.click(screen.getByRole("button", { name: "王小明" }));
+    fireEvent.change(screen.getByLabelText("描述"), { target: { value: "未保存" } });
+    await act(async () => refresh.resolve(page([makeAsset({ id: "a2", name: "王明" })])));
     expect(await screen.findByText("王明")).toBeInTheDocument();
-    expect(screen.queryByText("王小明")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "王小明" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("未保存");
   });
 
   it("keeps an external search navigation instead of rewriting it with stale input", async () => {

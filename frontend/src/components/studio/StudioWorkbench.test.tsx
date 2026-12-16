@@ -40,7 +40,7 @@ afterEach(() => {
 async function openWorkbench(path: string) {
   const router = memoryLocation({ path: `/app/studio/${path}`, record: true });
   await act(async () => {
-    render(<Router hook={router.hook}><StudioWorkbench /></Router>);
+    render(<Router hook={router.hook} searchHook={router.searchHook}><StudioWorkbench /></Router>);
   });
   return router;
 }
@@ -399,4 +399,22 @@ it("广告项目只显示项目资产，能从资产页回到单集脚本", asyn
   expect(sidebar.getByRole("button", { name: "项目资产" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(sidebar.getByRole("button", { name: "返回工作台" }));
   expect(router.history.at(-1)).toBe("/app/studio/live/episodes/1/script");
+});
+
+it("窄屏资产深链打开检查器，手动关闭后保持关闭，复用已有设定图时显示就绪", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1000);
+  vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
+    title: "故事", content_mode: "narration", style: "", episodes: [],
+    characters: { Alice: { description: "主角", character_sheet: "characters/Alice.png" } },
+  }));
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "Alice", versions: [], current_version: 0 });
+  vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: [] });
+  vi.spyOn(API, "estimateGeneration").mockResolvedValue({
+    targets: [], skipped: [{ unit_id: "character/Alice", reason: "reuse" }], estimated_cost: null, unpriced_count: 0,
+  });
+  await openWorkbench("live/assets?asset=character:Alice");
+  expect(screen.getByRole("complementary", { name: "检查器" })).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
+  expect(await screen.findByText("已全部就绪")).toBeInTheDocument();
 });

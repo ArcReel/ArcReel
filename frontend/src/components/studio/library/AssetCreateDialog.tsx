@@ -150,7 +150,16 @@ function AssetCreateForm({
               accept=".png,.jpg,.jpeg,.webp"
               hidden
               aria-label={t("upload_image_action")}
-              onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file && !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+                  event.currentTarget.value = "";
+                  setError(t("templates:supported_formats"));
+                  return;
+                }
+                setError(null);
+                setImage(file ?? null);
+              }}
             />
           </div>
           <div className="flex flex-col gap-1.5">

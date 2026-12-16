@@ -301,3 +301,12 @@ async def test_keep_acknowledges_only_seen_description_for_selected_version(shee
     assert "keep_token" not in restored
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="绿裙"))
     assert (await status())["keep_token"]
+
+
+async def test_malformed_script_leaves_appearances_unknown(sheet_client, sheet_projects):
+    _seed_pending_cast(sheet_projects)
+    sheet_projects.add_episode(PROJECT, 1, "雨", "scripts/episode_1.json")
+    script = sheet_projects.get_project_path(PROJECT) / "scripts" / "episode_1.json"
+    script.write_text('{"video_units": null}', encoding="utf-8")
+    status = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status?include=appearances")
+    assert status.json()["assets"][0]["appearances"] is None

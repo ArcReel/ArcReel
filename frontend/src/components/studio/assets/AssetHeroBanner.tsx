@@ -34,7 +34,7 @@ export function AssetHeroBanner({ project, episode, onEpisode, rows, loaded, quo
   const all = episode === null;
   const relevant = all ? rows : rows.filter(row => row.appearances?.some(a => a.episode_id === episode));
   const missing = relevant.filter(row => row.status === "missing").length;
-  const hasBatch = estimate && (estimate.targets.length > 0 || estimate.skipped.length > 0);
+  const hasBatch = estimate && (estimate.targets.length > 0 || estimate.skipped.some(item => item.reason !== "reuse"));
   const complete = loaded && !loading && estimate && !hasBatch && !missing;
   const subtitle = missing ? t(all ? "project_missing" : "episode_missing", { n: missing })
     : complete ? t(all ? "sheets_ready" : relevant.length ? "sheet_batch_nothing" : "sheet_no_refs") : null;
