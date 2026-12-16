@@ -16,6 +16,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
+from lib.director.composition import CompositionRef
 from lib.script.script_skeleton import resolve_declared_kind
 
 _STRICT_CONFIG = ConfigDict(extra="forbid")
@@ -253,6 +254,7 @@ class NarrationSegment(BaseModel):
     video_prompt: VideoPrompt | PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
     end_frame_image: SkipJsonSchema[str | None] = Field(default=None, description="尾帧快照路径（项目内相对路径）")
+    composition_ref: SkipJsonSchema[CompositionRef | None] = Field(default=None, exclude_if=lambda value: value is None)
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
         default_factory=GeneratedAssets, description="生成资源状态"
     )
@@ -525,6 +527,7 @@ class DramaScene(BaseModel):
     scene_description: SkipJsonSchema[str] = Field(default="", description="视觉改编描述")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
     end_frame_image: SkipJsonSchema[str | None] = Field(default=None, description="尾帧快照路径（项目内相对路径）")
+    composition_ref: SkipJsonSchema[CompositionRef | None] = Field(default=None, exclude_if=lambda value: value is None)
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
         default_factory=GeneratedAssets, description="生成资源状态"
     )

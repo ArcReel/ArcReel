@@ -222,6 +222,13 @@ def _project_patch_operations(
         if isinstance(operation, PatchUpdateOperation):
             item_id = operation.id
             for field, value in operation.fields.items():
+                if field.split(".", 1)[0] == "composition_ref":
+                    raise ScriptEditError(
+                        "构图只能通过导演台应用或移除",
+                        operation_index=index,
+                        location=("fields", field),
+                        unit_id=item_id,
+                    )
                 apply(
                     lambda field=field, value=value, item_id=item_id: patch_field(preview, item_id, field, value),
                     location=("fields", *field.split(".")),
@@ -233,6 +240,8 @@ def _project_patch_operations(
         if isinstance(operation, PatchInsertOperation):
             insert_after_id = operation.after_id
             new_item = operation.item
+            if "composition_ref" in new_item:
+                raise ScriptEditError("不能插入构图引用", operation_index=index, location=("item", "composition_ref"))
             apply(
                 lambda insert_after_id=insert_after_id, new_item=new_item: insert_segment(
                     preview, insert_after_id, new_item
@@ -277,6 +286,8 @@ def _project_patch_operations(
 
         item_id = operation.id
         parts = operation.parts
+        if any("composition_ref" in part for part in parts):
+            raise ScriptEditError("不能写入构图引用", operation_index=index, location=("parts",), unit_id=item_id)
         items, id_field, _kind = resolve_items(preview)
         original_index = next(
             (i for i, item in enumerate(items) if str(item.get(id_field)) == item_id),
@@ -290,6 +301,7 @@ def _project_patch_operations(
                 unit_id=item_id,
             )
         previous_id = str(items[original_index - 1].get(id_field)) if original_index else None
+        anchor_ref = items[original_index].get("composition_ref")
         apply(
             lambda item_id=item_id, parts=parts: split_segment(preview, item_id, parts),
             location=("parts",),
@@ -298,6 +310,8 @@ def _project_patch_operations(
         items, id_field, _kind = resolve_items(preview)
         anchor = next(i for i, item in enumerate(items) if str(item.get(id_field)) == item_id)
         generated = items[anchor : anchor + len(parts)]
+        if anchor_ref is not None:
+            generated[0]["composition_ref"] = anchor_ref
         append({"op": "remove", "id": item_id}, index)
         split_after_id = previous_id
         for part_index, item in enumerate(generated):

@@ -161,6 +161,37 @@ class EpisodeScriptReboundError(RuntimeError):
     """加锁前后 episode→script_file 绑定发生变化（并发 PATCH 改绑），调用方应重试。"""
 
 
+def _composition_owners(script: dict | None) -> dict[str, Any]:
+    if not script:
+        return {}
+    try:
+        items, field, _ = resolve_items(script)
+    except ScriptEditError:
+        return {}
+    owners: dict[str, Any] = {}
+    for item in items:
+        if not isinstance(item, dict) or field not in item:
+            continue
+        key = str(item[field])
+        if key in owners and (owners[key] is not None or "composition_ref" in item):
+            raise EpisodeScriptReboundError("ambiguous composition owner")
+        owners[key] = item.get("composition_ref")
+    return owners
+
+
+def _check_director_bindings(root: Path, before: dict | None, after: dict, *, composition_write: bool) -> None:
+    """按分镜身份守住受管字段；旧条目离开时让同名草稿失效，不删除历史内容。"""
+    previous = _composition_owners(before)
+    current = _composition_owners(after)
+    if not composition_write and any(previous.get(key) != value for key, value in current.items()):
+        raise EpisodeScriptReboundError("composition_ref is managed by the director")
+    removed = previous.keys() - current.keys()
+    if removed and before and is_episode_number(episode := before.get("episode")):
+        from lib.director.store import DirectorStore
+
+        DirectorStore.invalidate_drafts(root, episode, removed)
+
+
 class ProjectScriptStore(ProjectStore):
     """分集账本同步、剧本加锁读写与场景资产回写。"""
 
@@ -304,6 +335,7 @@ class ProjectScriptStore(ProjectStore):
         on_commit: Callable[[Path], None] | None = None,
         prepare_on_commit: Callable[[], Callable[[Path], None] | None] | None = None,
         project_update: Callable[[dict[str, Any]], None] | None = None,
+        composition_write: bool = False,
     ) -> Path:
         """Commit a script, its project index, and an optional sidecar hook together.
 
@@ -338,6 +370,7 @@ class ProjectScriptStore(ProjectStore):
                         validate=validate,
                         before=before,
                         emit_change=False,
+                        composition_write=composition_write,
                     )
                     if sync_project:
                         project = self._read_project_raw_unlocked(project_name)
@@ -373,6 +406,24 @@ class ProjectScriptStore(ProjectStore):
         emit_project_change_hint(project_name, changed_paths=changed_paths)
         return output
 
+    def commit_composition_locked(
+        self, project_name: str, filename: str, script: dict, item: dict, reference: dict | None
+    ) -> None:
+        """在 locked_project_script_snapshot 内提交已校验的受管构图；不允许通用编辑设置该字段。"""
+        before = copy.deepcopy(script)
+        if reference is None:
+            item.pop("composition_ref", None)
+        else:
+            item["composition_ref"] = reference
+        self._commit_script_unlocked(
+            project_name,
+            script,
+            self.normalize_script_filename(filename),
+            validate=True,
+            before=before,
+            composition_write=True,
+        )
+
     def _write_script_unlocked(
         self,
         project_name: str,
@@ -383,6 +434,7 @@ class ProjectScriptStore(ProjectStore):
         validate: bool = True,
         before: dict | _Unset | None = _UNSET,
         emit_change: bool = True,
+        composition_write: bool = False,
     ) -> Path:
         """剧本写盘主体：校验 + 更新元数据 + 原子写 + 同步 project.json。
 
@@ -405,20 +457,50 @@ class ProjectScriptStore(ProjectStore):
         real = self._safe_subpath(scripts_dir, filename)
         output_path = Path(real)
 
+        before_script = self._load_script_or_none(output_path) if isinstance(before, _Unset) else before
         if validate:
-            before_script = self._load_script_or_none(output_path) if isinstance(before, _Unset) else before
             self._guard_no_worse(before_script, script)
 
         self.require_filename_episode_consistency(script, filename)
+        if validate or before_script is not None:
+            _check_director_bindings(scripts_dir.parent, before_script, script, composition_write=composition_write)
 
         now = datetime.now(UTC).isoformat()
         metadata = script.get("metadata")
         if not isinstance(metadata, dict):
             metadata = {}
             script["metadata"] = metadata
+        adding_timestamp = "created_at" not in metadata
         metadata.setdefault("created_at", now)
         metadata.setdefault("status", "draft")
         metadata["updated_at"] = now
+
+        # 旧剧本首次补创建时间不是换绑。仅迁移仍属于旧剧本的草稿，不能唤回同名的历史条目。
+        if (
+            adding_timestamp
+            and before_script
+            and "created_at" not in (before_script.get("metadata") or {})
+            and is_episode_number(episode := script.get("episode"))
+            and (scripts_dir.parent / "director" / "drafts" / str(episode)).is_dir()
+        ):
+            from lib.director.lifecycle import binding_token, bound_drafts
+
+            root = scripts_dir.parent
+            project = self._read_project_raw_unlocked(project_name)
+            _, id_field, _ = resolve_items(script)
+            for store, draft in bound_drafts(root, project_name):
+                if store.episode == episode:
+                    draft.binding_token = binding_token(
+                        project_name,
+                        project,
+                        episode,
+                        filename,
+                        script,
+                        id_field,
+                        store.resource_id,
+                        store.binding_epoch(),
+                    )
+                    store.write(draft)
 
         self._persist_script_json(output_path, script)
 
@@ -1301,6 +1383,10 @@ class ProjectScriptStore(ProjectStore):
 
         def _reconcile_claims(project_file: Path) -> None:
             if changed_episodes:
+                from lib.director.store import DirectorStore
+
+                for episode in changed_episodes:
+                    DirectorStore.invalidate_drafts(project_dir, episode)
                 adapter = ProjectArtifactManifestAdapter(project_dir)
                 claimed_keys = tuple(
                     key for key in adapter.snapshot_entries() if key.episode_number in changed_episodes

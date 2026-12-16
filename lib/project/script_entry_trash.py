@@ -9,6 +9,7 @@
 派生产物，不加回。所属的集也在项目回收站里时只能随集恢复。
 """
 
+import copy
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -108,7 +109,26 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
 
         script_path = project_dir / "scripts" / script_file
         with formal_write_transaction(script_path, project_dir / ProjectManager.PROJECT_FILE, versions.versions_file):
-            projects.update_script_locked(project_dir.name, script_file, insert)
+            if "composition_ref" in entry:
+                # 仅从回收站结构快照恢复受管构图，不能让通用剧本编辑写入此字段。
+                # 当前已持剧本锁和项目锁，不可再次取锁。新编号不继承同名草稿。
+                before = projects.load_script_readonly(project_dir.name, script_file)
+                script = copy.deepcopy(before)
+                insert(script)
+                projects._write_script_unlocked(
+                    project_dir.name,
+                    script,
+                    script_file,
+                    sync_project=False,
+                    before=before,
+                    emit_change=False,
+                    composition_write=True,
+                )
+                projects.update_project_locked(
+                    project_dir.name, lambda project: projects._apply_episode_sync(project, script, script_file)
+                )
+            else:
+                projects.update_script_locked(project_dir.name, script_file, insert)
             if claims:
                 renamed_keys = dict(
                     zip(media_keys, ArtifactKey.episode_resource_artifacts(episode, landed["id"]), strict=False)

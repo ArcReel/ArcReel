@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from arcreel_market_core.validation_messages import MessageJoin, MessagePart, MessageRef, ValidationMessage
 from lib.agent.profile_manifest import VALID_CONTENT_MODES as _VALID_CONTENT_MODES
+from lib.director.composition import CompositionRef
 from lib.episode.episode_ledger import (
     LEDGER_STATUSES,
     EpisodeOutline,
@@ -163,6 +164,7 @@ class DataValidator:
         "source",
         "scripts",
         "drafts",
+        "director",
         "edit_timelines",
         "characters",
         "scenes",
@@ -885,6 +887,7 @@ class DataValidator:
                 errors.append(_m("val_item_must_be_object", prefix=prefix))
                 continue
 
+            self._validate_composition(segment, prefix, errors)
             segment_id = segment.get("segment_id")
             if not segment_id:
                 errors.append(_m("val_missing_field_at", prefix=prefix, field="segment_id"))
@@ -972,6 +975,7 @@ class DataValidator:
                 errors.append(_m("val_item_must_be_object", prefix=prefix))
                 continue
 
+            self._validate_composition(scene, prefix, errors)
             scene_id = scene.get("scene_id")
             if not scene_id:
                 errors.append(_m("val_missing_field_at", prefix=prefix, field="scene_id"))
@@ -1410,6 +1414,16 @@ class DataValidator:
                 )
             else:  # pragma: no cover - resolve_declared_kind 只回四种骨架；第五种未处置即报错
                 raise ValueError(f"未处置的骨架种类: {kind!r}")
+
+    @staticmethod
+    def _validate_composition(item: dict, prefix: str, errors: list[ValidationMessage]) -> None:
+        if "composition_ref" in item:
+            try:
+                CompositionRef.model_validate(item["composition_ref"])
+            except ValidationError as exc:
+                errors.append(
+                    _m("val_field_invalid", field=f"{prefix}.composition_ref", detail=_pydantic_error_summary(exc))
+                )
 
     def validate_episode(self, project_name: str, episode_file: str) -> ValidationResult:
         """验证 episode JSON"""
