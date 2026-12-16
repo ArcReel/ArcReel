@@ -132,12 +132,15 @@ async def duplicate_project(name: str, _t: Translator, archive_service: ArchiveS
     """在服务端复制完整备份，沿用导入校验和重名分配，不在浏览器中暂存大文件。"""
 
     def _copy():
-        path, filename = archive_service.export_project(name, scope="full")
+        path, filename, exported = archive_service.export_project_with_diagnostics(name, scope="full")
         try:
             result = archive_service.import_project_archive(
                 path, uploaded_filename=filename, conflict_policy="rename", translate=_t
             )
-            return {"name": result.project_name, "diagnostics": result.diagnostics}
+            diagnostics = exported.to_export_payload(_t)
+            for bucket, items in result.diagnostics.items():
+                diagnostics[bucket].extend(item for item in items if item not in diagnostics[bucket])
+            return {"name": result.project_name, "diagnostics": diagnostics}
         finally:
             _cleanup_temp_file(str(path))
 

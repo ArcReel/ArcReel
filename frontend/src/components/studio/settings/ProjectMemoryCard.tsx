@@ -29,9 +29,9 @@ export function ProjectMemoryCard({ projectName, pageHref }: { projectName: stri
     <>
       <TabHeader title={t("agent_memory_project_title")} description={t("agent_memory_project_desc")} />
       <AgentProfileStatusRow projectName={projectName} />
-      {workspace.overview === null ? (
-        workspace.error ? <MemoryLoadState workspace={workspace} /> : <FileRowsSkeleton />
-      ) : (
+      {workspace.error !== null && <MemoryLoadState workspace={workspace} />}
+      {workspace.overview === null && workspace.error === null && <FileRowsSkeleton />}
+      {workspace.overview !== null && (
         <div className="surface-island flex flex-wrap items-start gap-5 p-5">
           <nav aria-label={t("agent_memory_files")} className="w-52 shrink-0">
             <SecondaryRailList group={workspace.group} activeId={workspace.activeId} replace />

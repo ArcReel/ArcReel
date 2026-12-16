@@ -100,7 +100,7 @@ export function AgentProfileStatusRow({ projectName }: { projectName: string }) 
     );
   } else if (!status) {
     summary = (
-      <span role="status" aria-label={t("common:loading")} className="h-4 w-36 rounded-lg bg-foreground/10" />
+      <span role="status" aria-label={t("common:loading")} className="inline-block h-4 w-36 rounded-lg bg-foreground/10" />
     );
   } else {
     summary = (

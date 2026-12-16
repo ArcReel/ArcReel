@@ -78,6 +78,12 @@ class ProjectArchiveService(ProjectArchiveExporter):
         *,
         scope: str = "full",
     ) -> tuple[Path, str]:
+        path, filename, _ = self.export_project_with_diagnostics(project_name, scope=scope)
+        return path, filename
+
+    def export_project_with_diagnostics(
+        self, project_name: str, *, scope: str = "full"
+    ) -> tuple[Path, str, ArchiveDiagnostics]:
         self._validate_scope(scope)
         if not self.project_manager.project_exists(project_name):
             raise FileNotFoundError(f"项目 '{project_name}' 不存在或未初始化")
@@ -91,7 +97,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
 
         temp_dir: tempfile.TemporaryDirectory[str] | None = None
         try:
-            temp_dir, snapshot_dir, manifest, _ = self._prepare_export_snapshot(project_name, scope=scope)
+            temp_dir, snapshot_dir, manifest, diagnostics = self._prepare_export_snapshot(project_name, scope=scope)
             archived_links = self._archived_links(project_name, snapshot_dir, scope)
             if archived_links:
                 manifest[ARCHIVED_LINKS_KEY] = [link.to_payload() for link in archived_links]
@@ -123,7 +129,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                 temp_dir.cleanup()
 
         download_name = f"{project_name}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
-        return archive_path, download_name
+        return archive_path, download_name, diagnostics
 
     def import_project_archive(
         self,

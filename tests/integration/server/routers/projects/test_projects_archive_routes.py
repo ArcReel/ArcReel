@@ -101,9 +101,14 @@ class TestProjectArchiveRoutes:
     def test_duplicate_retains_materials_under_an_independent_project_id(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_demo_project(pm)
+        (pm.get_project_path("demo") / "notes.txt").write_text("custom")
         with _client(monkeypatch, pm) as client:
             response = client.post("/api/v1/projects/demo/duplicate")
             assert response.status_code == 200, response.text
+            warnings = response.json()["diagnostics"]["warnings"]
+            assert any(
+                item["code"] == "non_standard_entry_excluded" and item["location"] == "notes.txt" for item in warnings
+            )
             copy = response.json()["name"]
             assert copy != "demo"
             assert pm.load_project(copy)["title"] == "Demo"

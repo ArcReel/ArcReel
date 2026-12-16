@@ -218,7 +218,9 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[13px] font-medium text-foreground">
-                        {position > 0 && <>{t("common:episode_position_name", { position })} · </>}
+                        {session.episode_id != null && <>{position > 0
+                          ? t("common:episode_position_name", { position })
+                          : t("studio_episode_number", { episode: session.episode_id })} · </>}
                         {name}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">

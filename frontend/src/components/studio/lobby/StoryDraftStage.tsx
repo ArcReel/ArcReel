@@ -32,7 +32,8 @@ export function StoryDraftStage() {
     </div>
     <div className="flex flex-wrap gap-2 border-t pt-4">
       <Button onClick={() => {
-        if (location.session) document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus();
+        if (useAssistantStore.getState().sessionConfig?.archived_readonly) openSession(NEW_SESSION);
+        else if (location.session) document.querySelector<HTMLTextAreaElement>("[data-agent-composer]")?.focus();
         else openSession(session ?? NEW_SESSION);
       }}>
         <Sparkles aria-hidden />{t("story_draft_polish")}
