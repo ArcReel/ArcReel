@@ -1,16 +1,17 @@
-import { type ReactNode, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Upload } from "lucide-react";
+import { ArrowDown, Upload } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { SourceKind } from "@/types/projects/episodes-view";
 import { SOURCE_FILE_ACCEPT, SOURCE_FILE_EXTENSIONS } from "@/utils/projects/source-files";
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
+import { NewEpisode } from "./EpisodeActions";
 import { SourceKindSelect } from "./script/SourceKindSelect";
 
-export function SourceIntake({ adding, headerAction, draft, setDraft, kind, setKind, dragging, receive }: {
+export function SourceIntake({ adding, first, draft, setDraft, kind, setKind, dragging, receive }: {
   adding: boolean;
-  headerAction?: ReactNode;
+  first: boolean;
   draft: string;
   setDraft: (text: string) => void;
   kind: SourceKind;
@@ -25,15 +26,23 @@ export function SourceIntake({ adding, headerAction, draft, setDraft, kind, setK
   return (
     <div className="sb-source-page flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5 @min-[38rem]/desk:px-8">
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-1 flex-col gap-4">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex-[1_1_18rem] space-y-1">
-            <h3 className="text-lg font-semibold">{t(adding ? "source_import_more" : "source_import_project")}</h3>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {t(adding ? "source_book_impact" : "source_intro")}
-            </p>
-          </div>
-          {headerAction}
+        <header className="space-y-1">
+          <h3 className="text-lg font-semibold">{t(adding ? "source_import_more" : "source_import_project")}</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {t(adding ? "source_book_impact" : first ? "source_workflow" : "source_intro")}
+          </p>
         </header>
+        {first && !adding && (
+          <div className="grid grid-cols-1 gap-3 @xl/desk:grid-cols-2">
+            <div className="space-y-1 rounded-2xl bg-primary/[0.04] p-4 ring-2 ring-primary">
+              <p className="flex items-center justify-between gap-2 text-sm font-semibold">
+                {t("source_split_path")}<ArrowDown aria-hidden className="size-4 shrink-0 text-primary" />
+              </p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("source_split_hint")}</p>
+            </div>
+            <NewEpisode variant="card" />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <SourceKindSelect value={kind} onChange={setKind} />
           <p className="flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">{t(`source_kind_${kind}_desc`)}</p>

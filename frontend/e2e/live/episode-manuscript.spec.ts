@@ -75,7 +75,7 @@ test("项目页管理分集，旧资产书签能返回原集", async ({ page, re
   const stage = page.getByTestId("studio-stage");
   const stages = page.getByRole("navigation", { name: "阶段", exact: true });
   await expect(stages).toHaveCount(0);
-  await expect(stage.getByRole("button", { name: "直接新建第 1 集" })).toBeVisible();
+  await expect(stage.getByRole("button", { name: "跳过切分，直接建第 1 集" })).toBeVisible();
   await sidebar.getByRole("button", { name: "项目资产" }).click();
   await expect(page).toHaveURL(root + "/assets");
   await sidebar.getByRole("button", { name: "新建一集" }).click();
@@ -83,7 +83,7 @@ test("项目页管理分集，旧资产书签能返回原集", async ({ page, re
   await expect(stages.getByRole("button")).toHaveCount(3);
   await expect(stage.getByRole("button", { name: "直接手写第一镜" })).toBeEnabled();
   await sidebar.getByRole("button", { name: "原文与分集" }).click();
-  await expect(stage.getByRole("button", { name: "直接新建第 1 集" })).toHaveCount(0);
+  await expect(stage.getByRole("button", { name: "跳过切分，直接建第 1 集" })).toHaveCount(0);
   await page.getByRole("button", { name: "新建一集" }).click();
   await expect(page).toHaveURL(root + "/episodes/2/script");
   await page.goto(root + "/episodes/2/assets?asset=character%3AAlice");

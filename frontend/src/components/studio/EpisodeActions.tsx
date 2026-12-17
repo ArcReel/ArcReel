@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
@@ -16,7 +16,7 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "./studio-context";
 import { switchEpisode } from "./studio-location";
 
-export function NewEpisode({ first = false }: { first?: boolean }) {
+export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "card" }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const confirmLeave = useConfirmLeave();
@@ -33,10 +33,19 @@ export function NewEpisode({ first = false }: { first?: boolean }) {
       useAppStore.getState().pushToast(t("episode_create_failed", { message: errMsg(error) }), "error");
     } finally { setBusy(false); }
   }
-  const label = t(first ? "source_first" : "source_new");
-  return <Button variant={first ? "outline" : "ghost"} size={first ? "sm" : "icon-xs"}
-    aria-label={label} title={label} disabled={busy} onClick={() => confirmLeave(() => void create())}>
-    {first ? label : <Plus />}
+  const onClick = () => confirmLeave(() => void create());
+  if (variant === "card") {
+    return <button type="button" disabled={busy} onClick={onClick} aria-label={t("source_first")}
+      className="sg-card-interactive flex cursor-pointer flex-col gap-1 rounded-2xl border bg-card p-4 text-left shadow-2xs hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50">
+      <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold">
+        {t("source_first")}<ArrowRight aria-hidden className="size-4 shrink-0" />
+      </span>
+      <span className="text-xs leading-relaxed text-muted-foreground">{t("source_first_hint")}</span>
+    </button>;
+  }
+  const label = t("source_new");
+  return <Button variant="ghost" size="icon-xs" aria-label={label} title={label} disabled={busy} onClick={onClick}>
+    <Plus />
   </Button>;
 }
 

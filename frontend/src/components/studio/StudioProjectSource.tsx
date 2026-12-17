@@ -23,7 +23,7 @@ import { SourceIntake } from "./SourceIntake";
 import { SourceDeskSkeleton, InspectorSkeleton } from "./shared/StudioSkeleton";
 import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
-import { EpisodeActions, NewEpisode } from "./EpisodeActions";
+import { EpisodeActions } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
 import { STORY_FIELDS, storySetting } from "./settings/model/project-settings-form";
 
@@ -199,7 +199,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
         <>
-          <SourceIntake adding={!!files} headerAction={first && <NewEpisode first />}
+          <SourceIntake adding={!!files} first={first}
             draft={draft} setDraft={setDraft}
             kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
           <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
