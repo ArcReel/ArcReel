@@ -335,3 +335,7 @@ body {
         border-radius: 0.375rem;
     }
 }
+
+@keyframes login-drift {
+    to { transform: scale(1.065) translate(-1%, 1%); }
+}

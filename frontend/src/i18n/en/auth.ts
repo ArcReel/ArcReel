@@ -5,6 +5,6 @@ export default {
   'login_failed': 'Login failed',
   'username': 'Username',
   'password': 'Password',
-  'login_subtitle': 'Sign in with your account',
+  'logging_in': 'Logging in…',
   'first_login_help': 'How to find default credentials',
 };

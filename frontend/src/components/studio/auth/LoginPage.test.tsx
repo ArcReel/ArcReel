@@ -5,7 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { BRAND } from "@/branding";
 import { LoginPage } from "@/components/studio/auth/LoginPage";
-import i18n from "@/i18n";
+import i18n, { LANGUAGE_DISPLAY_LABELS } from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
 
 function renderLoginAt(path: string) {
@@ -45,6 +45,15 @@ describe("LoginPage returnTo consumption", () => {
     );
   });
 
+  it("disables the pending login and restores the action after an inline error", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ detail: "登录失败" }, { status: 401 }));
+    const { container } = renderLoginAt("/login");
+    submitLogin(container);
+    expect(screen.getByRole("button", { name: "登录中…" })).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("登录失败");
+    expect(screen.getByRole("button", { name: "登录" })).toBeEnabled();
+  });
+
   it("navigates to a valid internal ?from path after successful login", async () => {
     const { container, history } = renderLoginAt("/login?from=%2Fapp%2Fprojects%2Fdemo%3Ftab%3Dscene");
     submitLogin(container);
@@ -81,6 +90,25 @@ describe("LoginPage returnTo consumption", () => {
 describe("LoginPage first-login guidance", () => {
   afterEach(async () => {
     if (i18n.language !== "zh") await i18n.changeLanguage("zh");
+  });
+
+  it("switches language without losing entered credentials", async () => {
+    const user = userEvent.setup();
+    renderLoginAt("/login");
+    const selector = screen.getByRole("combobox", { name: "界面语言" });
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(
+      Object.values(LANGUAGE_DISPLAY_LABELS),
+    );
+    await user.type(screen.getByLabelText("用户名"), "alice");
+    for (const lang of ["en", "vi", "ru", "zh"] as const) {
+      await user.selectOptions(selector, lang);
+      await waitFor(() => expect(selector).toHaveValue(lang));
+      expect(screen.getByLabelText(i18n.t("auth:username", { lng: lang }))).toHaveValue("alice");
+      expect(screen.getByRole("link")).toHaveAttribute(
+        "href",
+        `${BRAND.docsUrl}${lang === "zh" ? "" : "/en"}/guide/faq#default-login`,
+      );
+    }
   });
 
   it("offers a single docs link explaining where the default credentials come from", () => {
@@ -161,6 +189,30 @@ describe("LoginPage controls", () => {
     }
   });
 
+  it("frosts the login card by default", () => {
+    renderLoginAt("/login");
+    const form = screen.getByLabelText<HTMLInputElement>("用户名").form!;
+    expect(form).not.toHaveClass("surface-island");
+  });
+
+  it("uses opaque surfaces with reduced transparency", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-transparency: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      renderLoginAt("/login");
+      const form = screen.getByLabelText<HTMLInputElement>("用户名").form!;
+      for (const surface of [form, screen.getByRole("combobox"), screen.getByRole("button", { name: "主题" })]) {
+        expect(surface).toHaveClass("surface-island");
+        expect(surface.style.backdropFilter).toBeFalsy();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([false, true])("chooses both logo variants with reduced motion set to %s", (reduced) => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: reduced && query === "(prefers-reduced-motion: reduce)",
@@ -169,6 +221,8 @@ describe("LoginPage controls", () => {
     }));
     try {
       const { container } = renderLoginAt("/login");
+      const scene = container.querySelector<HTMLElement>("[style*='animation:']")!;
+      expect(scene.style.animation).toContain(reduced ? "none" : "login-drift");
       expect(Array.from(container.querySelectorAll("img"), (img) => img.getAttribute("src"))).toEqual(
         reduced ? ["/logo-light.svg", "/logo.svg"] : ["/logo-animated-light.svg", "/logo-animated.svg"],
       );

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ExternalLink, Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, Globe, Lock, Moon, Sun, User } from "lucide-react";
 import { useStudioGlassReduced } from "@/studio-glass";
 import { setThemePreference } from "@/theme";
 import { useAutoFocus } from "@/hooks/useAutoFocus";
@@ -13,11 +13,32 @@ import { BRAND, getDocsPageUrl } from "@/branding";
 import type { LoginResponse, ErrorResponse } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES } from "@/i18n";
+
+const secondary = "light-dark(#425e64, #b5cdd3)";
+const edge = "light-dark(#ffffffba, #ceffff33)";
+const line = "light-dark(#23475125, #c0f5ff30)";
+const shadow = "light-dark(#1c555f26, #0005)";
+const glass = {
+  background: "light-dark(#ffffff60, #162c3866)",
+  backdropFilter: "blur(28px) saturate(160%)",
+  border: `1px solid ${edge}`,
+  borderTopColor: "light-dark(white, #f1ffff77)",
+  boxShadow: `0 5px 16px -6px ${shadow}, inset 0 1px 1px ${edge}`,
+};
+const field = {
+  height: 50,
+  fontSize: 16,
+  paddingInline: 44,
+  borderRadius: 15,
+  background: "light-dark(#ffffff8a, #03141e66)",
+  borderColor: line,
+};
 
 export function LoginPage() {
   const { t, i18n } = useTranslation(["common", "auth", "dashboard"]);
   const reduced = useStudioGlassReduced("motion");
+  const opaque = useStudioGlassReduced("transparency");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
@@ -66,102 +87,154 @@ export function LoginPage() {
     }
   };
 
+  const surface = opaque ? "surface-island" : "";
+  const surfaceStyle = opaque ? undefined : glass;
+
   return (
-    <main data-testid="login-page" className="surface-canvas relative flex min-h-dvh items-center justify-center overflow-y-auto p-4 sm:p-6">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="absolute top-2 right-3 z-10 rounded-full text-muted-foreground"
-        aria-label={t("dashboard:settings_theme")}
-        onClick={() => setThemePreference(document.documentElement.classList.contains("dark") ? "light" : "dark")}
-      >
-        <Moon className="dark:hidden" aria-hidden />
-        <Sun className="hidden dark:block" aria-hidden />
-      </Button>
-
-      <div className="surface-island my-6 grid w-full max-w-[880px] overflow-hidden md:grid-cols-[1.08fr_1fr]">
-        <div className="m-2 flex flex-col items-center justify-center gap-6 overflow-hidden rounded-xl bg-muted/45 p-8 text-center ring-1 ring-border/50 sm:p-10 dark:bg-muted/30">
-          <div className="relative size-[128px] sm:size-[160px]">
-            <div className="absolute inset-0 rounded-full bg-primary/12 blur-3xl" />
-            <img src={reduced ? "/logo-light.svg" : "/logo-animated-light.svg"} alt="" className="relative size-full dark:hidden" />
-            <img src={reduced ? "/logo.svg" : "/logo-animated.svg"} alt="" className="relative hidden size-full dark:block" />
-          </div>
-          <div className="space-y-1.5">
-            <div className="font-editorial text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{BRAND.name}</div>
-            <p className="text-sm text-muted-foreground">{t("auth:login_brand_tagline")}</p>
-          </div>
+    <main
+      data-testid="login-page"
+      className="relative isolate flex min-h-dvh flex-col items-center justify-center"
+      style={{ padding: "78px 18px clamp(30px, 6vh, 58px)", color: "light-dark(#112f37, #eefbfc)" }}
+    >
+      <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden" style={{ zIndex: -1 }}>
+        <div
+          className="absolute inset-0"
+          style={{ animation: reduced ? "none" : "login-drift 19s ease-in-out infinite alternate" }}
+        >
+          <div className="size-full dark:hidden" style={{ background: "url(/login-light.webp) center / 100% 100%" }} />
+          <div className="hidden size-full dark:block" style={{ background: "url(/login-dark.webp) center / 100% 100%" }} />
         </div>
+        <div className="absolute inset-0" style={{ background: "url(/login-grain.webp) 0 0 / 80px", opacity: 0.055 }} />
+      </div>
 
-        <form onSubmit={voidPromise(handleSubmit)} className="flex flex-col justify-center gap-6 p-6 sm:p-10">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-tight">{t("auth:login")}</h1>
-            <p className="text-sm text-muted-foreground">{t("auth:login_subtitle")}</p>
-          </div>
+      <div className="absolute flex gap-3" style={{ top: "min(4vw, 26px)", right: "min(4vw, 32px)" }}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={`${surface} rounded-full`}
+          style={{ ...surfaceStyle, width: 38, height: 38 }}
+          aria-label={t("dashboard:settings_theme")}
+          onClick={() => setThemePreference(document.documentElement.classList.contains("dark") ? "light" : "dark")}
+        >
+          <Moon className="size-5 dark:hidden" aria-hidden />
+          <Sun className="hidden size-5 dark:block" aria-hidden />
+        </Button>
+        <div className="relative flex items-center">
+          <Globe aria-hidden size={18} className="pointer-events-none absolute left-4 z-10" />
+          <select
+            aria-label={t("dashboard:settings_interface_language")}
+            className={`${surface} focus-ring h-full cursor-pointer appearance-none rounded-full pr-4`}
+            style={{ ...surfaceStyle, fontSize: 13, paddingLeft: 41, fieldSizing: "content" }}
+            value={i18n.resolvedLanguage}
+            onChange={(e) => void i18n.changeLanguage(e.target.value)}
+          >
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang} value={lang}>{LANGUAGE_DISPLAY_LABELS[lang]}</option>
+            ))}
+          </select>
+        </div>
+      </div>
 
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="login-username">{t("auth:username")}</Label>
+      <div style={{ width: "clamp(110px, min(25vw, 18dvh), 140px)", aspectRatio: 1 }}>
+        <img src={reduced ? "/logo-light.svg" : "/logo-animated-light.svg"} alt="" className="w-full dark:hidden" />
+        <img src={reduced ? "/logo.svg" : "/logo-animated.svg"} alt="" className="hidden w-full dark:block" />
+      </div>
+      <h1
+        className="font-editorial text-center"
+        style={{ fontSize: "clamp(46px, 6.3dvh, 56px)", letterSpacing: "-0.035em", lineHeight: 1.06, margin: "7px 0 10px" }}
+      >
+        {BRAND.name}
+      </h1>
+      <p className="text-center" style={{ color: secondary, fontSize: 16, letterSpacing: "1.3px" }}>
+        {t("auth:login_brand_tagline")}
+      </p>
+
+      <form
+        onSubmit={voidPromise(handleSubmit)}
+        className={`${surface} flex w-full flex-col gap-6`}
+        style={{
+          ...surfaceStyle,
+          boxShadow: opaque ? undefined : `0 26px 65px -14px ${shadow}, ${glass.boxShadow}, inset 0 -1px 1px ${line}`,
+          borderRadius: 32,
+          color: "inherit",
+          maxWidth: 400,
+          marginTop: "min(4dvh, 34px)",
+          padding: "min(6vw, 30px) min(6vw, 32px) 26px",
+        }}
+      >
+        <div className="flex flex-col gap-2">
+          <label className="px-1 font-medium" htmlFor="login-username">{t("auth:username")}</label>
+          <div className="relative flex items-center">
+            <User aria-hidden size={18} color={secondary} className="pointer-events-none absolute left-4 z-10" />
             <Input
               id="login-username"
               type="text"
-              className="h-10"
-              autoComplete="username"
-              spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              style={field}
+              autoComplete="username"
+              spellCheck={false}
               ref={usernameRef}
               required
             />
           </div>
+        </div>
 
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="login-password">{t("auth:password")}</Label>
-            <div className="relative">
-              <Input
-                id="login-password"
-                type={visible ? "text" : "password"}
-                className="h-10 pr-12"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="absolute top-1 right-1 text-muted-foreground"
-                aria-label={t(visible ? "hide" : "show")}
-                aria-controls="login-password"
-                onClick={() => setVisible(!visible)}
-              >
-                {visible ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-              </Button>
-            </div>
+        <div className="flex flex-col gap-2">
+          <label className="px-1 font-medium" htmlFor="login-password">{t("auth:password")}</label>
+          <div className="relative flex items-center">
+            <Lock aria-hidden size={18} color={secondary} className="pointer-events-none absolute left-4 z-10" />
+            <Input
+              id="login-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              type={visible ? "text" : "password"}
+              style={field}
+              autoComplete="current-password"
+              required
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute right-1 size-12 rounded-full"
+              style={{ color: secondary }}
+              aria-label={t(visible ? "hide" : "show")}
+              aria-controls="login-password"
+              onClick={() => setVisible(!visible)}
+            >
+              {visible ? <EyeOff aria-hidden className="size-5" /> : <Eye aria-hidden className="size-5" />}
+            </Button>
           </div>
+        </div>
 
-          {error && (
-            <p role="alert" aria-live="polite" className="rounded-xl bg-(--sg-err-soft) p-3 text-sm text-destructive">
-              {error}
-            </p>
-          )}
+        {error && (
+          <p role="alert" className="rounded-xl bg-(--sg-err-soft) p-3 text-sm text-destructive">
+            {error}
+          </p>
+        )}
 
-          <Button type="submit" size="lg" className="mt-1 h-10 w-full rounded-full sg-press" disabled={loading}>
-            {loading && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {t("auth:login")}
-          </Button>
+        <Button
+          type="submit"
+          className="mt-1 w-full rounded-full font-semibold"
+          style={{ height: 49, fontSize: 16, boxShadow: "inset 0 1px 2px #fff6, 0 5px 15px #06505d20" }}
+          disabled={loading}
+        >
+          {t(loading ? "auth:logging_in" : "auth:login")}
+        </Button>
 
-          <a
-            href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="focus-ring -mt-2 inline-flex items-center gap-1 self-center rounded-sm text-center text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-          >
-            {t("auth:first_login_help")}
-            <ExternalLink className="size-3" aria-hidden />
-          </a>
-        </form>
-      </div>
+        <a
+          href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="focus-ring inline-flex items-center gap-1 self-center rounded-sm text-center underline-offset-4 hover:underline"
+          style={{ color: secondary, fontSize: 13 }}
+        >
+          {t("auth:first_login_help")}
+          <ExternalLink className="size-4 shrink-0" aria-hidden />
+        </a>
+      </form>
     </main>
   );
 }

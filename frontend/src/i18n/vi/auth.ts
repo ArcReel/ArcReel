@@ -6,6 +6,6 @@ export default {
   'login_failed': 'Đăng nhập thất bại',
   'username': 'Tên đăng nhập',
   'password': 'Mật khẩu',
-  'login_subtitle': 'Đăng nhập bằng tài khoản của bạn',
+  'logging_in': 'Đang đăng nhập…',
   'first_login_help': 'Cách lấy tài khoản và mật khẩu mặc định',
 } satisfies Record<keyof typeof enAuth, string>;
