@@ -241,7 +241,6 @@ export default {
   source_import_file: "导入文件",
   source_import_project: "导入项目原文",
   source_import_more: "导入新的原文",
-  source_intro_first: "放入整本小说或剧本，按集切分后再逐集创作脚本；如果只做单集，也可直接新建第 1 集。",
   source_intro: "放入整本小说或剧本，按集切分后再逐集创作脚本。",
   source_pick_hint: "拖放文件到这里，或点击选择",
   source_paste: "直接粘贴或输入原文",

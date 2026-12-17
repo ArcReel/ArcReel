@@ -240,7 +240,6 @@ export default {
   source_import_file: "Choose file",
   source_import_project: "Import project source",
   source_import_more: "Import more source text",
-  source_intro_first: "Import a novel or screenplay, split it into episodes, then write each script. For a single episode, you can create Episode 1 directly.",
   source_intro: "Import a novel or screenplay, split it into episodes, then write each script.",
   source_pick_hint: "Drop a file here or click to select",
   source_paste: "Paste or type your source text",

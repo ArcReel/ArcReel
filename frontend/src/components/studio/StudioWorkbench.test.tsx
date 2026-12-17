@@ -52,6 +52,8 @@ it("导入原文解释改编方式，按字符计数并保护未提交的稿件"
   await openWorkbench("live/source");
   const draft = await screen.findByRole("textbox", { name: "导入原文" });
   const stage = within(screen.getByTestId("studio-stage"));
+  const start = stage.getByRole("button", { name: "直接新建第 1 集" });
+  expect(start.closest("header")).toContainElement(stage.getByRole("heading", { name: "导入项目原文" }));
   expect(stage.getByText("首次导入时，AI 会根据原文生成故事设定 · 价格未知")).toBeVisible();
   expect(stage.getByText(/由 AI 改编为脚本/)).toBeVisible();
   fireEvent.click(stage.getByRole("button", { name: "剧本" }));

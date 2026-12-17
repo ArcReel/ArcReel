@@ -241,7 +241,6 @@ export default {
   source_import_file: "Chọn tệp",
   source_import_project: "Nhập bản gốc của dự án",
   source_import_more: "Nhập thêm bản gốc",
-  source_intro_first: "Nhập tiểu thuyết hoặc kịch bản, chia thành các tập rồi viết kịch bản cho từng tập. Nếu chỉ làm một tập, bạn có thể tạo ngay tập 1.",
   source_intro: "Nhập tiểu thuyết hoặc kịch bản, chia thành các tập rồi viết kịch bản cho từng tập.",
   source_pick_hint: "Thả tệp vào đây hoặc nhấp để chọn",
   source_paste: "Dán hoặc nhập văn bản gốc",

@@ -199,14 +199,14 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
         <>
-          <SourceIntake adding={!!files} first={first} draft={draft} setDraft={setDraft}
+          <SourceIntake adding={!!files} headerAction={first && <NewEpisode first />}
+            draft={draft} setDraft={setDraft}
             kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
           <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
             {storyPrice && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
               {t("source_story")}{storyPrice}
             </p>}
             <div className="ml-auto flex flex-wrap justify-end gap-2">
-              {first && <NewEpisode first />}
               {!!files && <Button variant="ghost" onClick={() => {
                 setDraft("");
                 setShowImport(false);

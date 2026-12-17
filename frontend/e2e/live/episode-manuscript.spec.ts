@@ -143,7 +143,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   const manuscript = stage.getByRole("textbox", { name: "导入原文" });
   const footer = stage.locator("footer");
   await expect(manuscript).toBeVisible();
-  await expect(stage.locator("header")).toHaveCSS("height", "48px");
+  await expect(stage.locator("header").filter({ hasText: "原文与分集" })).toHaveCSS("height", "48px");
   const dock = await footer.boundingBox();
   await manuscript.fill("雨声渐远。\n".repeat(500));
   expect(await manuscript.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);

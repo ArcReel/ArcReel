@@ -34,7 +34,7 @@ export function NewEpisode({ first = false }: { first?: boolean }) {
     } finally { setBusy(false); }
   }
   const label = t(first ? "source_first" : "source_new");
-  return <Button variant={first ? "outline" : "ghost"} size={first ? "default" : "icon-xs"}
+  return <Button variant={first ? "outline" : "ghost"} size={first ? "sm" : "icon-xs"}
     aria-label={label} title={label} disabled={busy} onClick={() => confirmLeave(() => void create())}>
     {first ? label : <Plus />}
   </Button>;

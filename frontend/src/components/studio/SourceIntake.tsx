@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Upload } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -8,9 +8,9 @@ import { SOURCE_FILE_ACCEPT, SOURCE_FILE_EXTENSIONS } from "@/utils/projects/sou
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 import { SourceKindSelect } from "./script/SourceKindSelect";
 
-export function SourceIntake({ adding, first, draft, setDraft, kind, setKind, dragging, receive }: {
+export function SourceIntake({ adding, headerAction, draft, setDraft, kind, setKind, dragging, receive }: {
   adding: boolean;
-  first: boolean;
+  headerAction?: ReactNode;
   draft: string;
   setDraft: (text: string) => void;
   kind: SourceKind;
@@ -25,12 +25,15 @@ export function SourceIntake({ adding, first, draft, setDraft, kind, setKind, dr
   return (
     <div className="sb-source-page flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5 @min-[38rem]/desk:px-8">
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-1 flex-col gap-4">
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold">{t(adding ? "source_import_more" : "source_import_project")}</h3>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {t(adding ? "source_book_impact" : first ? "source_intro_first" : "source_intro")}
-          </p>
-        </div>
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex-[1_1_18rem] space-y-1">
+            <h3 className="text-lg font-semibold">{t(adding ? "source_import_more" : "source_import_project")}</h3>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {t(adding ? "source_book_impact" : "source_intro")}
+            </p>
+          </div>
+          {headerAction}
+        </header>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <SourceKindSelect value={kind} onChange={setKind} />
           <p className="flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">{t(`source_kind_${kind}_desc`)}</p>
