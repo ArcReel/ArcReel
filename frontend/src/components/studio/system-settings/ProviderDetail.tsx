@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { API } from "@/api";
@@ -14,7 +14,8 @@ import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/use
 import { FieldHint } from "@/components/studio/system-settings/CustomProviderFieldRow";
 import { ProviderModelList } from "@/components/studio/system-settings/ProviderModelList";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import type { ProviderConfigDetail, ProviderField, ProviderMultiplierInfo } from "@/types";
 import { parseMultiplier } from "@/utils/providers/multiplier";
@@ -89,39 +90,37 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
   const mediaTypes = [...(detail.media_types ?? [])].sort((a, b) => mediaTypeRank(a) - mediaTypeRank(b));
   const policyNotice = PROVIDER_POLICY_NOTICES[providerId];
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-3">
-        <ProviderIcon providerId={providerId} className="mt-0.5 size-7 shrink-0" />
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">{detail.display_name}</h2>
-            <Badge variant={detail.status === "ready" ? "secondary" : "outline"}>
-              {t(STATUS_LABEL_KEY[detail.status])}
-            </Badge>
-            {detail.sponsor && <>
-              <Badge variant="outline">{t("provider_sponsors")}</Badge>
-              <a className="text-sm text-primary hover:underline" href={detail.sponsor.url} target="_blank" rel="noopener noreferrer">
-                {t("provider_get_key")} ↗
-              </a>
-            </>}
-          </div>
-          {detail.sponsor?.benefit && <p className="text-sm text-subtle-foreground">{detail.sponsor.benefit}</p>}
-          {detail.description && (
-            <p className="max-w-[40em] text-sm text-muted-foreground">{detail.description}</p>
-          )}
-          {policyNotice && (
-            <ProviderPolicyNotice notice={policyNotice} className="max-w-[40em] text-xs text-muted-foreground" />
-          )}
-          {mediaTypes.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {mediaTypes.map((kind) => (
-                <Badge key={kind} variant="outline">
-                  {MEDIA_TYPE_LABEL_KEY[kind] ? t(MEDIA_TYPE_LABEL_KEY[kind]) : kind}
-                </Badge>
-              ))}
-            </div>
+    <div className="flex items-start gap-3">
+      <div className="surface-well grid size-12 shrink-0 place-items-center rounded-xl">
+        <ProviderIcon providerId={providerId} className="size-9" />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">{detail.display_name}</h2>
+          <Badge variant={detail.status === "ready" ? "secondary" : "outline"}>
+            {t(STATUS_LABEL_KEY[detail.status])}
+          </Badge>
+          {detail.sponsor && (
+            <a className={buttonVariants({ variant: "outline", size: "sm", className: "ml-auto" })}
+              href={detail.sponsor.url} target="_blank" rel="noopener noreferrer">
+              {t("provider_get_key")} ↗
+            </a>
           )}
         </div>
+        {detail.description && (
+          <p className="truncate text-sm text-muted-foreground" title={detail.description}>{detail.description}</p>
+        )}
+        {detail.sponsor?.benefit && <p className="text-sm text-subtle-foreground">{detail.sponsor.benefit}</p>}
+        {policyNotice && <ProviderPolicyNotice notice={policyNotice} className="text-xs text-muted-foreground" />}
+        {mediaTypes.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {mediaTypes.map((kind) => (
+              <Badge key={kind} variant="outline">
+                {MEDIA_TYPE_LABEL_KEY[kind] ? t(MEDIA_TYPE_LABEL_KEY[kind]) : kind}
+              </Badge>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -143,7 +142,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const detailRef = useRef<ProviderConfigDetail | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
-  const advancedHeadingId = useId();
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [subscription, setSubscription] = useState<boolean>();
   const [connectionVersion, setConnectionVersion] = useState(0);
   const multiplierInputId = useId();
@@ -282,12 +281,12 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
   }
 
   const multiplierValid = isMultiplierValid(unit.value.multiplier);
+  const overrides = [unit.value.multiplier, ...Object.values(unit.value.advanced)].filter((v) => v.trim()).length;
+  const showSaveBar = unit.dirty || unit.status === "saving" || unit.status === "error";
 
   return (
-    <DetailPane
-      footer={<SaveBar unit={unit} className="max-w-178" />}
-    >
-      <div className="flex max-w-190 flex-col gap-6 px-6 py-5">
+    <DetailPane footer={showSaveBar && <SaveBar unit={unit} />}>
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8">
         <ProviderDetailHeader providerId={providerId} detail={detail} />
         <CredentialList
           providerId={providerId}
@@ -312,67 +311,82 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
           mediaTypes={detail.media_types}
         />
 
-        <section aria-labelledby={advancedHeadingId} className="flex flex-col gap-3 border-t border-border pt-5">
-          <h3 id={advancedHeadingId} className="text-base font-medium">{t("advanced_config")}</h3>
-          <label htmlFor={multiplierInputId} className="text-sm font-medium">
-            {t("pm_multiplier_label")}
-          </label>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Input
-              id={multiplierInputId}
-              inputMode="decimal"
-              autoComplete="off"
-              className="w-24"
-              value={unit.value.multiplier}
-              onChange={(e) => {
-                const next = e.target.value;
-                unit.setValue((prev) => ({ ...prev, multiplier: next }));
-              }}
-              placeholder={t("cp_provider_multiplier_placeholder", { value: multiplier.default })}
-              disabled={subscription && multiplierValid}
-              aria-invalid={!multiplierValid}
-              aria-describedby={`${multiplierInputId}-help`}
-            />
-            <p id={`${multiplierInputId}-help`} className="text-sm text-muted-foreground">
-              {subscription ? t("provider_included") : t("pm_multiplier_help")}
-            </p>
-          </div>
-          {!multiplierValid && <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>}
-          {detail.fields.length > 0 && (
-            <p className="text-sm text-muted-foreground">{t("advanced_config_hint")}</p>
-          )}
-          {detail.fields.map((field) => {
-            const id = `provider-field-${field.key}`;
-            const hintKey = FIELD_HINT_KEY[field.key];
-            const hintId = hintKey ? `${id}-hint` : undefined;
-            return (
-              <div key={field.key} className="flex flex-col gap-1.5">
-                <label htmlFor={id} className="text-sm font-medium">
-                  {fieldLabel(t, field)}
-                </label>
-                <Input
-                  id={id}
-                  name={field.key}
-                  autoComplete="off"
-                  type={field.type === "number" ? "number" : field.type === "url" ? "url" : "text"}
-                  className={field.type === "number" ? "w-32" : undefined}
-                  value={unit.value.advanced[field.key] ?? ""}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    unit.setValue((prev) => ({ ...prev, advanced: { ...prev.advanced, [field.key]: next } }));
-                  }}
-                  placeholder={fieldPlaceholder(t, field)}
-                  aria-describedby={hintId}
-                />
-                {hintKey && (
-                  <p id={hintId} className="text-sm text-muted-foreground">
-                    {t(hintKey)}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </section>
+        <Collapsible
+          className="surface-raised ring-1 ring-border/60"
+          open={advancedOpen ?? (unit.dirty || overrides > 0)}
+          onOpenChange={setAdvancedOpen}
+        >
+          <h3>
+            <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-xl px-4 py-3.5 text-left focus-ring">
+              <ChevronRight aria-hidden className="size-4 shrink-0 transition-transform in-data-panel-open:rotate-90" />
+              <span className="text-base font-semibold">{t("advanced_config")}</span>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {overrides ? t("advanced_overrides", { total: overrides })
+                  : t("advanced_default_multiplier", { value: multiplier.default })}
+              </span>
+            </CollapsibleTrigger>
+          </h3>
+          <CollapsibleContent className="flex flex-col gap-3 border-t border-border/60 p-4">
+            <label htmlFor={multiplierInputId} className="text-sm font-medium">
+              {t("pm_multiplier_label")}
+            </label>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Input
+                id={multiplierInputId}
+                inputMode="decimal"
+                autoComplete="off"
+                className="w-24"
+                value={unit.value.multiplier}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  unit.setValue((prev) => ({ ...prev, multiplier: next }));
+                }}
+                placeholder={t("cp_provider_multiplier_placeholder", { value: multiplier.default })}
+                disabled={subscription && multiplierValid}
+                aria-invalid={!multiplierValid}
+                aria-describedby={`${multiplierInputId}-help`}
+              />
+              <p id={`${multiplierInputId}-help`} className="text-sm text-muted-foreground">
+                {subscription ? t("provider_included") : t("pm_multiplier_help")}
+              </p>
+            </div>
+            {!multiplierValid && <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>}
+            {detail.fields.length > 0 && (
+              <p className="text-sm text-muted-foreground">{t("advanced_config_hint")}</p>
+            )}
+            {detail.fields.map((field) => {
+              const id = `provider-field-${field.key}`;
+              const hintKey = FIELD_HINT_KEY[field.key];
+              const hintId = hintKey ? `${id}-hint` : undefined;
+              return (
+                <div key={field.key} className="flex flex-col gap-1.5">
+                  <label htmlFor={id} className="text-sm font-medium">
+                    {fieldLabel(t, field)}
+                  </label>
+                  <Input
+                    id={id}
+                    name={field.key}
+                    autoComplete="off"
+                    type={field.type === "number" ? "number" : field.type === "url" ? "url" : "text"}
+                    className={field.type === "number" ? "w-32" : undefined}
+                    value={unit.value.advanced[field.key] ?? ""}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      unit.setValue((prev) => ({ ...prev, advanced: { ...prev.advanced, [field.key]: next } }));
+                    }}
+                    placeholder={fieldPlaceholder(t, field)}
+                    aria-describedby={hintId}
+                  />
+                  {hintKey && (
+                    <p id={hintId} className="text-sm text-muted-foreground">
+                      {t(hintKey)}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </CollapsibleContent>
+        </Collapsible>
       </div>
     </DetailPane>
   );

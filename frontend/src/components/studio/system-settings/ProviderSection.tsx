@@ -117,29 +117,28 @@ export function ProviderSection() {
   ) : <p className="p-6 text-sm text-muted-foreground">{t("select_provider")}</p>;
 
   return (
-    <div className="sg-settings-enter flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
-        <Link className={buttonVariants({ variant: "ghost", size: "sm" })} href={hub} replace>
-          <ArrowLeft aria-hidden />{t("provider_back")}
-        </Link>
-        <Select items={choices} value={vendor ? choices[vendors.indexOf(vendor)].value : null}
-          onValueChange={(href) => { if (href) navigate(href, { replace: true }); }}>
-          <SelectTrigger aria-label={t("provider_list")} className="min-w-0 max-w-64">
-            <SelectValue placeholder={t("provider_list")} />
-          </SelectTrigger>
-          <SelectContent>
-            {choices.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      <Tabs className="min-h-0 min-w-0 flex-1" value={active} onValueChange={(id) => {
-        const plan = vendor?.plans.find((p) => p.id === id);
-        if (plan) navigate(cap ? plan.href + "&cap=" + encodeURIComponent(cap) : plan.href, { replace: true });
-      }}>
-        {showPlans && (
-          <div className="relative flex shrink-0 items-center gap-4 overflow-x-auto px-6 pt-4">
-            <span className="shrink-0 text-lg font-semibold tracking-tight">{vendor.label}</span>
-            <TabsList aria-label={t("provider_channels_aria")} className="shrink-0">
+    <Tabs className="sg-settings-enter min-h-0 min-w-0 flex-1 gap-0" value={active} onValueChange={(id) => {
+      const plan = vendor?.plans.find((p) => p.id === id);
+      if (plan) navigate(cap ? plan.href + "&cap=" + encodeURIComponent(cap) : plan.href, { replace: true });
+    }}>
+      <div className="shrink-0 border-b">
+        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 xl:px-8">
+          <div className="flex min-w-0 items-center gap-2">
+            <Link className={buttonVariants({ variant: "ghost", size: "sm" })} href={hub} replace>
+              <ArrowLeft aria-hidden />{t("provider_back")}
+            </Link>
+            <Select items={choices} value={vendor ? choices[vendors.indexOf(vendor)].value : null}
+              onValueChange={(href) => { if (href) navigate(href, { replace: true }); }}>
+              <SelectTrigger aria-label={t("provider_list")} className="min-w-0 max-w-64">
+                <SelectValue placeholder={t("provider_list")} />
+              </SelectTrigger>
+              <SelectContent>
+                {choices.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          {showPlans && (
+            <TabsList aria-label={t("provider_channels_aria")} className="max-w-full overflow-x-auto">
               {vendor.plans.map((plan) => (
                 <TabsTrigger key={plan.id} value={plan.id}>
                   {plan.configured && <span aria-hidden className="size-1.5 rounded-full bg-good" />}
@@ -147,13 +146,13 @@ export function ProviderSection() {
                 </TabsTrigger>
               ))}
             </TabsList>
-          </div>
-        )}
-        <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col"
-          role={showPlans ? "tabpanel" : "group"} tabIndex={showPlans ? 0 : -1}>
-          {detail}
-        </TabsContent>
-      </Tabs>
-    </div>
+          )}
+        </div>
+      </div>
+      <TabsContent value={active} className="flex min-h-0 min-w-0 flex-col"
+        role={showPlans ? "tabpanel" : "group"} tabIndex={showPlans ? 0 : -1}>
+        {detail}
+      </TabsContent>
+    </Tabs>
   );
 }

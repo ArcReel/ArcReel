@@ -535,7 +535,7 @@ export function CustomProviderForm({
   const protocolName = t(DISCOVERY_FORMAT_OPTIONS.find((o) => o.value === discoveryFormat)?.labelKey ?? "");
 
   const header = (
-    <div className="flex flex-wrap items-start gap-3">
+    <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start gap-3">
       <span
         aria-hidden
         className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-sm text-subtle-foreground"
@@ -583,9 +583,9 @@ export function CustomProviderForm({
   );
 
   return (
-    <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} className="max-w-6xl" />}>
-      <div className="flex flex-col gap-6 px-6 py-5">
-        <section aria-labelledby={connectionHeadingId} className="flex max-w-178 flex-col gap-4">
+    <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} />}>
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8">
+        <section aria-labelledby={connectionHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
           <h3 id={connectionHeadingId} className="text-base font-medium">
             {t("cp_connection_heading")}
           </h3>
@@ -700,7 +700,7 @@ export function CustomProviderForm({
           )}
         </section>
 
-        <section aria-labelledby={billingHeadingId} className="flex max-w-178 flex-col gap-4">
+        <section aria-labelledby={billingHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
           <h3 id={billingHeadingId} className="text-base font-medium">{t("cp_billing_heading")}</h3>
           <FieldRow
             label={t("billing_mode_label")}
@@ -737,20 +737,18 @@ export function CustomProviderForm({
         </section>
 
         {existing ? (
-          <div className="max-w-178">
-            <ProviderModelList
-              connectionVersion={connectionVersion}
-              providerId={customProviderKey(existing.id)}
-              providerName={existing.display_name}
-              custom={{ id: existing.id, baseUrl: existing.base_url, protocol: existing.discovery_format }}
-              initialModelId={focusModelId}
-              onModelsChanged={refreshAfterModelChange}
-              subscription={existing.billing_mode === "subscription"}
-              providerMultiplier={savedMultiplier.multiplier}
-            />
-          </div>
+          <ProviderModelList
+            connectionVersion={connectionVersion}
+            providerId={customProviderKey(existing.id)}
+            providerName={existing.display_name}
+            custom={{ id: existing.id, baseUrl: existing.base_url, protocol: existing.discovery_format }}
+            initialModelId={focusModelId}
+            onModelsChanged={refreshAfterModelChange}
+            subscription={existing.billing_mode === "subscription"}
+            providerMultiplier={savedMultiplier.multiplier}
+          />
         ) : (
-          <section aria-labelledby={modelsHeadingId} className="flex max-w-6xl flex-col gap-3">
+          <section aria-labelledby={modelsHeadingId} className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <h3 id={modelsHeadingId} className="mr-auto text-base font-medium">
                 {t("model_list")}
@@ -811,7 +809,7 @@ export function CustomProviderForm({
           </section>
         )}
 
-        <section aria-labelledby={concurrencyHeadingId} className="flex max-w-178 flex-col gap-4">
+        <section aria-labelledby={concurrencyHeadingId} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <h3 id={concurrencyHeadingId} className="text-base font-medium">
               {t("cp_concurrency_label")}

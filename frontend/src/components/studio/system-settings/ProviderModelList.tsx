@@ -6,6 +6,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
@@ -26,7 +27,7 @@ import { ManualEntryDialog } from "./ManualEntryDialog";
 import { ModelTestConfirmDialog } from "./ModelTestConfirmDialog";
 import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderModelFlags } from "./ProviderModelFlags";
-import { MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
+import { MEDIA_COLOR, MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
 import { needsBillingConfirmation, useModelConnectionTests } from "./useModelConnectionTests";
 
@@ -79,6 +80,8 @@ export function ProviderModelList({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
+  const [mediaFilter, setMediaFilter] = useState<ProviderModelItem["media_type"] | "all">("all");
+  const [query, setQuery] = useState("");
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [connection, setConnection] = useState({ providerId, connectionVersion });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -91,6 +94,9 @@ export function ProviderModelList({
     setConnection({ providerId, connectionVersion });
     if (connection.providerId !== providerId) {
       setModels(null);
+      setFilter("all");
+      setMediaFilter("all");
+      setQuery("");
       setLoadError(null);
       setSelectedIds(new Set());
     }
@@ -373,7 +379,7 @@ export function ProviderModelList({
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 id={headingId} className="text-base font-medium">
+      <h3 id={headingId} className="text-base font-semibold">
         {t("pm_heading")}
       </h3>
       <div className="flex flex-wrap items-center gap-2">
@@ -457,7 +463,16 @@ export function ProviderModelList({
   }
 
   const enabledCount = models.filter((m) => m.enabled).length;
-  const visible = filter === "enabled" ? models.filter((m) => m.enabled) : models;
+  const mediaOptions = MEDIA_ORDER.filter((type) => models.some((m) => m.media_type === type));
+  const showSearch = models.length >= 6;
+  const needle = showSearch ? query.trim().toLowerCase() : "";
+  const media = mediaOptions.length > 1 && mediaFilter !== "all" && mediaOptions.includes(mediaFilter)
+    ? mediaFilter : "all";
+  const visible = models.filter((m) =>
+    (filter === "all" || m.enabled) &&
+    (media === "all" || m.media_type === media) &&
+    (!needle || m.model_id.toLowerCase().includes(needle) || m.display_name?.toLowerCase().includes(needle)),
+  );
   const visibleIds = new Set(visible.map((m) => m.model_id));
   const hiddenSelectedCount = selectedModels.filter((m) => !visibleIds.has(m.model_id)).length;
 
@@ -479,22 +494,7 @@ export function ProviderModelList({
           />
 
           <div className="flex flex-wrap items-center gap-2">
-            {testRunner.running ? (
-              <>
-                {testRunner.batchProgress && (
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {t("pm_test_batch_progress", {
-                      completed: testRunner.batchProgress.completed,
-                      total: testRunner.batchProgress.total,
-                    })}
-                  </span>
-                )}
-                <Button size="sm" variant="outline" onClick={testRunner.stop}>
-                  <Square aria-hidden data-icon="inline-start" />
-                  {t("pm_test_stop")}
-                </Button>
-              </>
-            ) : (
+            {runningControls ?? (
               <>
                 {hiddenSelectedCount > 0 && (
                   <span className="text-xs text-muted-foreground tabular-nums">
@@ -525,9 +525,34 @@ export function ProviderModelList({
         </div>
       )}
 
+      {(mediaOptions.length > 1 || showSearch) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {mediaOptions.length > 1 && (
+            <SegmentedControl
+              className="max-w-full overflow-x-auto"
+              label={t("pm_fetch_media_filter_label")}
+              value={media}
+              options={[
+                { value: "all", label: t("pm_filter_all") },
+                ...mediaOptions.map((type) => ({
+                  value: type,
+                  label: t(MEDIA_LABEL_KEY[type]),
+                  badge: <span aria-hidden className={cn("size-1.5 rounded-full", MEDIA_COLOR[type])} />,
+                })),
+              ]}
+              onChange={setMediaFilter}
+            />
+          )}
+          {showSearch && (
+            <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
+              className="ml-auto max-w-64 min-w-36 flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+          )}
+        </div>
+      )}
+
       {visible.length === 0 && (
         <p className="rounded-lg border border-dashed border-input px-4 py-6 text-center text-sm text-muted-foreground">
-          {models.length === 0 ? t("pm_empty") : t("pm_empty_enabled")}
+          {models.length === 0 ? t("pm_empty") : needle || media !== "all" ? t("no_models_match") : t("pm_empty_enabled")}
         </p>
       )}
 
@@ -541,7 +566,7 @@ export function ProviderModelList({
               {t(MEDIA_LABEL_KEY[media])}
               <span className="ml-1.5 tabular-nums">{group.length}</span>
             </h4>
-            <ul aria-labelledby={groupHeadingId} className="flex flex-col divide-y divide-border/60 rounded-lg border border-border">
+            <ul aria-labelledby={groupHeadingId} className="surface-raised flex flex-col divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
               {group.map((model) => {
                 const name = model.display_name ?? model.model_id;
                 const price = !subscription && model.price ? priceSummaryText(t, model.price) : "";
@@ -581,10 +606,11 @@ export function ProviderModelList({
                 const rowTestState = testRunner.rowStates[model.model_id];
                 const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
                 return (
-                  <li key={model.model_id} className="flex flex-col gap-1.5 py-1 pr-2 pl-3">
+                  <li key={model.model_id} className="flex flex-col gap-1.5 py-2 pr-3 pl-3.5 transition-colors hover:bg-muted/45">
                     <div className="flex items-center gap-2.5">
                       {!versionUnmet && (
                         <Checkbox
+                          className="pointer-fine:opacity-60 hover:opacity-100 focus-visible:opacity-100 data-checked:opacity-100"
                           checked={selectedIds.has(model.model_id)}
                           disabled={testRunner.running}
                           aria-label={t("pm_select_model", { name })}
@@ -606,21 +632,21 @@ export function ProviderModelList({
                             type="button"
                             aria-haspopup="dialog"
                             onClick={() => openSheet(model.model_id)}
-                            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring hover:bg-muted/60"
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring"
                           >
                             {details}
                             <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                           </button>
                           <Button
                             size="xs"
-                            variant="outline"
-                            className="shrink-0"
+                            variant="ghost"
+                            className="text-muted-foreground hover:text-foreground"
                             disabled={testRunner.running || rowBusy}
                             onClick={() => requestTest([model], { isBatch: false })}
                           >
                             {rowBusy ? (
                               <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                            ) : null}
+                            ) : <Play aria-hidden data-icon="inline-start" />}
                             {t("pm_test_row_button")}
                           </Button>
                         </>

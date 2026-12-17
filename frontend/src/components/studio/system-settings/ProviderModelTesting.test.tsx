@@ -99,6 +99,30 @@ describe("Unified model connection testing", () => {
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
   });
 
+  it("combines media, name or ID search and enabled filters without losing batch selections", async () => {
+    const user = userEvent.setup();
+    const models = [
+      ...ALL_MODALITY_MODELS,
+      item({ model_id: "img-2", display_name: "Studio", media_type: "image", enabled: false }),
+      item({ model_id: "text-2", display_name: "Studio Chat" }),
+    ];
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const search = await screen.findByRole("searchbox");
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Image One」" }));
+    await user.click(screen.getByRole("button", { name: "图片" }));
+    await user.type(search, "STUDIO");
+    expect(screen.getByText("Studio")).toBeInTheDocument();
+    expect(screen.queryByText("Studio Chat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Image One")).not.toBeInTheDocument();
+    expect(screen.getByText(/另有 1 个已勾选模型/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "已启用" }));
+    expect(screen.getByText("未找到匹配模型")).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "IMG-1");
+    expect(screen.getByRole("checkbox", { name: "勾选「Image One」" })).toBeChecked();
+  });
+
   it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: ALL_MODALITY_MODELS, discoverable: false });

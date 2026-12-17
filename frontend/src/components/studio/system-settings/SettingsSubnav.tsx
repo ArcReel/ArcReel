@@ -75,7 +75,7 @@ export function SubnavPage({
           })}
         </nav>
       </div>
-      {current.tier === "bleed" && activeIssues.length > 0 && (
+      {current.tier === "bleed" && current.section !== "providers" && activeIssues.length > 0 && (
         <div className="shrink-0 px-6 pt-4">
           <ConfigIssueNotice issues={activeIssues} />
         </div>

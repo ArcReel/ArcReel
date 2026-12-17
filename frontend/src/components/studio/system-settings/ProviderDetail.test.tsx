@@ -101,20 +101,27 @@ describe("ProviderDetail", () => {
     await act(async () => i18n.changeLanguage("en"));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
     expect(screen.getByRole("spinbutton", { name: "Max Workers" })).toHaveValue(7);
   });
 
-  it("blocks saving an invalid multiplier", async () => {
-    vi.spyOn(API, "getProviderConfig").mockImplementation(() => Promise.resolve(detailFor(i18n.language)));
+  it("starts collapsed at defaults and blocks saving an invalid multiplier", async () => {
+    vi.spyOn(API, "getProviderConfig").mockResolvedValue({ ...detailFor("zh"), fields: [] });
     const setMultiplier = vi.spyOn(API, "setProviderMultiplier");
 
     render(<ProviderDetail providerId="gemini-aistudio" />);
+    const advanced = await screen.findByRole("button", { name: /高级配置.*默认倍率 1×/ });
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+    fireEvent.click(advanced);
     const input = await screen.findByRole("textbox", { name: "倍率" });
     fireEvent.change(input, { target: { value: "-1" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
     expect(setMultiplier).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(input).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 });

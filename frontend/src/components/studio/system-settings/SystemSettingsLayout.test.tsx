@@ -122,10 +122,11 @@ describe("SystemSettingsLayout", () => {
     const user = userEvent.setup();
     const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
     vi.mocked(API.getProviders).mockResolvedValue({ providers: [
-      ...makeProviders({ sponsor }).providers,
+      ...makeProviders({ sponsor, media_types: ["image", "video"] }).providers,
       ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
+    expect(await screen.findByRole("note", { name: "未配置支持文本生成的供应商" })).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "全部" }));
@@ -142,6 +143,7 @@ describe("SystemSettingsLayout", () => {
     expect(screen.queryByText("赞助商")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /Google Gemini/ }));
     expect(await screen.findByRole("link", { name: "返回供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=video");
+    expect(screen.queryByText("未配置支持文本生成的供应商")).not.toBeInTheDocument();
   });
 
   it.each([

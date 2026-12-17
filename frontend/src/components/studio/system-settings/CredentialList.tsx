@@ -262,36 +262,35 @@ export function CredentialList({
   );
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <h3 id={headingId} className="text-base font-medium">
-          {t("provider_credentials_title")}
-        </h3>
-        <Button variant="outline" size="sm" className="ml-auto" onClick={() => setDialog({ mode: "add" })}>
-          <Plus data-icon="inline-start" />
+    <section aria-labelledby={headingId} className="surface-raised overflow-hidden ring-1 ring-border/60">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3.5">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h3 id={headingId} className="text-base font-semibold">{t("provider_credentials_title")}</h3>
+          <p className="text-xs text-muted-foreground">{t("provider_shared_credential")}</p>
+        </div>
+        <Button variant={credentials.length === 0 ? "default" : "outline"} size="sm" onClick={() => setDialog({ mode: "add" })}>
+          <Plus aria-hidden data-icon="inline-start" />
           {t("add_key")}
         </Button>
       </div>
-
-      <p className="text-sm text-muted-foreground">{t("provider_shared_credential")}</p>
       {loading ? (
-        <p className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
+        <p className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
           {t("common:loading")}
         </p>
       ) : loadError ? (
-        <div role="alert" className="flex items-center gap-3 text-sm text-warn">
+        <div role="alert" className="flex items-center gap-3 px-4 py-3 text-sm text-warn">
           <span className="min-w-0 flex-1 wrap-break-word">{loadError}</span>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             {t("common:retry")}
           </Button>
         </div>
       ) : credentials.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+        <p className="px-4 py-6 text-center text-sm text-muted-foreground">
           {t("no_credentials")}
         </p>
       ) : (
-        <ul className="surface-raised divide-y ring-1 ring-border/60">
+        <ul className="divide-y divide-border/60">
           {credentials.map((cred) => (
             <CredentialRow
               key={cred.id}
@@ -361,7 +360,7 @@ function CredentialRow({ cred, secretFields, testState, onTest, onActivate, onEd
     .filter((entry): entry is { field: CredentialSecretField; value: string } => Boolean(entry.value));
 
   return (
-    <li className="flex flex-col gap-2 px-3 py-2.5">
+    <li className="flex flex-col gap-2 px-4 py-3">
       <div className="flex items-center gap-2">
         <button
           type="button"

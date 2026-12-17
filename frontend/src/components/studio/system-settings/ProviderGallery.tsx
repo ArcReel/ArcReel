@@ -7,13 +7,16 @@ import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { useSegmentThumb } from "@/components/ui/segmented-control";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useSectionConfigIssues } from "@/stores/config-status-store";
+import { ConfigIssueNotice } from "./ConfigIssueNotice";
+import { MEDIA_COLOR } from "./providerModelDisplay";
 import type { Vendor } from "./providerGroups";
 
 const capabilities = [
-  ["video", "media_type_video", "bg-primary"],
-  ["image", "tool_summary_media_type_image", "bg-good"],
-  ["text", "media_type_text", "bg-warn"],
-  ["audio", "endpoint_audio_group", "bg-destructive"],
+  ["video", "media_type_video", MEDIA_COLOR.video],
+  ["image", "tool_summary_media_type_image", MEDIA_COLOR.image],
+  ["text", "media_type_text", MEDIA_COLOR.text],
+  ["audio", "endpoint_audio_group", MEDIA_COLOR.audio],
 ];
 
 function Capabilities({ media }: { media: string[] }) {
@@ -42,6 +45,7 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
   setQuery: (value: string) => void;
 }) {
   const { t } = useTranslation("dashboard");
+  const issues = useSectionConfigIssues("providers");
   const filter = capabilities.find(([id]) => id === cap)?.[0] ?? "";
   const { group, thumb } = useSegmentThumb<HTMLDivElement>(filter, filters.length);
   const needle = query.trim().toLowerCase();
@@ -63,6 +67,7 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6 xl:p-8">
+      <ConfigIssueNotice issues={issues} />
       <div className="flex flex-wrap items-center gap-2">
         <div ref={group} className="sg-seg relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-accent p-[3px]">
           <span ref={thumb} aria-hidden className="sg-seg-thumb" />
