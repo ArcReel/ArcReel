@@ -2,7 +2,7 @@ FROM node:26-slim AS frontend-builder
 
 WORKDIR /build/frontend
 
-RUN npm install -g pnpm@12.27.0
+RUN npm install -g pnpm@12.29.0
 
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
