@@ -9,15 +9,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSectionConfigIssues } from "@/stores/config-status-store";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
-import { MEDIA_COLOR } from "./providerModelDisplay";
+import { capabilities } from "./providerModelDisplay";
 import type { Vendor } from "./providerGroups";
-
-const capabilities = [
-  ["video", "media_type_video", MEDIA_COLOR.video],
-  ["image", "tool_summary_media_type_image", MEDIA_COLOR.image],
-  ["text", "media_type_text", MEDIA_COLOR.text],
-  ["audio", "endpoint_audio_group", MEDIA_COLOR.audio],
-];
 
 function Capabilities({ media }: { media: string[] }) {
   const { t } = useTranslation("dashboard");

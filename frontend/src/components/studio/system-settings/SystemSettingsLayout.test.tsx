@@ -118,6 +118,16 @@ describe("SystemSettingsLayout", () => {
     await user.click(screen.getByRole("radio", { name: /跟随系统/ }));
   });
 
+  it("缺少多种能力时，提示分别链接到对应的供应商筛选", async () => {
+    vi.mocked(API.getProviders).mockResolvedValue({ providers: [] });
+    renderPage("/app/settings", "section=providers");
+    const notice = within(await screen.findByRole("note", { name: "配置不完整" }));
+    for (const [label, cap] of [["视频", "video"], ["图片", "image"], ["文本", "text"]]) {
+      expect(notice.getByRole("link", { name: `未配置支持${label}生成的供应商` }))
+        .toHaveAttribute("href", `/app/settings?section=providers&cap=${cap}`);
+    }
+  });
+
   it("按能力筛选厂商，进入详情后返回原筛选，并显示独立赞助入口", async () => {
     const user = userEvent.setup();
     const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
@@ -126,9 +136,11 @@ describe("SystemSettingsLayout", () => {
       ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
-    expect(await screen.findByRole("note", { name: "未配置支持文本生成的供应商" })).toBeInTheDocument();
+    const notice = await screen.findByRole("note", { name: "配置不完整" });
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
+    await user.click(within(notice).getByRole("link", { name: "未配置支持文本生成的供应商" }));
+    expect(screen.getByRole("link", { name: "文本" })).toHaveAttribute("aria-current", "page");
     await user.click(screen.getByRole("link", { name: "全部" }));
     expect(screen.getByRole("link", { name: /成为赞助商/ })).toHaveAttribute("href", "mailto:support@arc-reel.com");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent).filter((text) =>
@@ -143,7 +155,7 @@ describe("SystemSettingsLayout", () => {
     expect(screen.queryByText("赞助商")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /Google Gemini/ }));
     expect(await screen.findByRole("link", { name: "返回供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=video");
-    expect(screen.queryByText("未配置支持文本生成的供应商")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "未配置支持文本生成的供应商" })).not.toBeInTheDocument();
   });
 
   it.each([

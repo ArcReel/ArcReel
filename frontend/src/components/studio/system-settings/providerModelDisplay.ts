@@ -9,6 +9,13 @@ export const MEDIA_COLOR = {
   audio: "bg-destructive",
 };
 
+export const capabilities = [
+  ["video", "media_type_video", MEDIA_COLOR.video],
+  ["image", "tool_summary_media_type_image", MEDIA_COLOR.image],
+  ["text", "media_type_text", MEDIA_COLOR.text],
+  ["audio", "endpoint_audio_group", MEDIA_COLOR.audio],
+];
+
 export const MEDIA_LABEL_KEY: Record<ProviderModelItem["media_type"], string> = {
   text: "media_type_text",
   image: "media_type_image",
