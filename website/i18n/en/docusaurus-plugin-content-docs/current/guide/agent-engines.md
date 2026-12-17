@@ -50,7 +50,7 @@ Open **Settings → Agent → Harness** to check installation, version, path sou
 
 1. Open **My Agents** and select **Add Agent**. For **Provider models**, enter a name and choose a provider and Harness. Use all compatible models or select a subset. New sessions use the first available model if you leave the default unset.
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
-3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged.
+3. Click **Set as default** on a card. Click **Edit** to adjust that Agent’s reasoning effort. **Default permission for new sessions** at the top applies to all Agents. Existing sessions and production models stay unchanged.
 
 Agents using a subscription or a local ACP program keep their original Harness so existing sessions can resume. Add a new Agent to use another Harness. You can change the Harness for a provider-backed Agent. Existing sessions keep their original configuration.
 

@@ -48,7 +48,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
     health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
     plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
   };
-  const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false,
+  const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false, reasoning_effort: "high",
     model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce({ agents: [first], provider_groups: groups }).mockResolvedValue({ agents: [first, second], provider_groups: groups });
@@ -58,7 +58,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   render(<CredentialsSection />);
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
-  expect(screen.queryByRole("heading", { name: "新会话默认设置" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "新会话默认权限" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
@@ -72,19 +72,20 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(screen.getByRole("button", { name: "添加" }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", models: ["model-y"], source_kind: "provider" }));
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
-  expect(screen.getByText("#37 Twin · model-x")).toBeVisible();
-  const effort = within(screen.getByRole("group", { name: "推理强度" }));
+  expect(screen.queryByText("#37 Twin · model-x")).not.toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "推理强度" })).not.toBeInTheDocument();
+  const permissions = within(screen.getByRole("group", { name: "新会话默认权限" }));
   const patch = vi.spyOn(API, "updateAgentSessionDefaults")
-    .mockResolvedValueOnce({ ...defaults, reasoning_effort: "high" }).mockResolvedValue(defaults);
-  await user.click(effort.getByRole("button", { name: "高" }));
-  expect(patch).toHaveBeenCalledWith({ reasoning_effort: "high" });
-  expect(effort.getByRole("button", { name: "高", pressed: true })).toBeVisible();
-  await user.click(effort.getByRole("button", { name: "由 Harness 决定" }));
-  expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: null });
+    .mockResolvedValue({ ...defaults, permission_mode: "approval-required" });
+  await user.click(permissions.getByRole("button", { name: "每次审批" }));
+  expect(patch).toHaveBeenCalledWith({ permission_mode: "approval-required" });
+  expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   const firstRow = screen.getByRole("article", { name: "#37 Twin" });
+  expect(selected).toHaveTextContent("推理强度 高");
+  expect(firstRow).not.toHaveTextContent("推理强度");
   expect(firstRow.nextElementSibling).toBe(selected);
-  expect(screen.getByRole("heading", { name: "新会话默认设置" }).compareDocumentPosition(firstRow))
+  expect(screen.getByRole("heading", { name: "新会话默认权限" }).compareDocumentPosition(firstRow))
     .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   await user.click(within(selected).getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));

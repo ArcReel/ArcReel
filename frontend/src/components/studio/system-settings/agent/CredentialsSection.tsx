@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
-import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
+import { ALL_PERMISSION_MODES, type CliEngineStatus, type PermissionMode, type AgentSessionDefaultsResponse } from "@/types";
 import type {
   AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, TestConnectionResponse,
 } from "@/types/agent/agent-connection";
@@ -136,12 +136,10 @@ export function CredentialsSection() {
   ) : <Loader2 aria-label={t("common:loading")} className="size-4 animate-spin" />;
 
   const { agents, groups } = data;
-  async function save(patch: AgentSessionConfigPatch) {
+  async function save(mode: PermissionMode) {
     return run(async () => {
-      const updated = await API.updateAgentSessionDefaults(patch);
-      setData(old => old && { ...old, defaults: updated,
-        agents: old.agents.map(a => a.id === updated.agent_id ? { ...a, reasoning_effort: updated.reasoning_effort } : a) });
-
+      const updated = await API.updateAgentSessionDefaults({ permission_mode: mode });
+      setData(old => old && { ...old, defaults: updated });
       voidCall(useConfigStatusStore.getState().refresh());
     });
   }
@@ -189,7 +187,7 @@ export function CredentialsSection() {
             <Link className="text-primary underline" href={settingsSectionPath("providers", { cap: "text" })}>{t("provider_enable")} →</Link>
           </p>)}
       {!editor && <>
-        <SessionDefaults data={data} busy={busy} save={save} />
+        <SessionDefaults defaults={data.defaults} busy={busy} save={save} />
         {!agents.length ? <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p> : (
           <div className="surface-raised divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
             {agents.map((item) => {
@@ -205,7 +203,7 @@ export function CredentialsSection() {
                   status={<>{harness(item.engine_kind)}
                     <Badge variant={ready ? "outline" : "destructive"}>{t(`agent_health_${item.health_status}`)}</Badge>
                     {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
-                  model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models}
+                  model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models} effort={item.reasoning_effort}
                   actions={<>
                     {!item.is_default && <Button size="sm" variant="outline" disabled={busy || !ready}
                       onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
@@ -355,18 +353,19 @@ function AcpQuickStart({ onConnect }: Pick<SourceProps, "onConnect">) {
   );
 }
 
-type SaveDefaults = (patch: AgentSessionConfigPatch) => Promise<boolean>;
+type SaveDefaults = (mode: PermissionMode) => Promise<boolean>;
 
 function defaultModel(agent: Agent) {
   return agent.model && agent.eligible_models.includes(agent.model) ? agent.model : agent.eligible_models[0];
 }
 
-function AgentCard({ title, active, source, model, models, status, actions, children }: {
+function AgentCard({ title, active, source, model, models, effort, status, actions, children }: {
   title: string;
   active: boolean;
   source: string;
   model: string | null;
   models: string[];
+  effort: Agent["reasoning_effort"];
   status: React.ReactNode;
   actions: React.ReactNode;
   children: React.ReactNode;
@@ -385,6 +384,7 @@ function AgentCard({ title, active, source, model, models, status, actions, chil
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {status}
             <span translate="no" className="max-w-full truncate" title={model ?? undefined}>{model || t("agent_cli_default")}</span>
+            {effort != null && <span>{t("agent_reasoning_effort_label")} {t(`pm_cap_reasoning_effort_${effort}`)}</span>}
             {count > 0 && <span title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
           </div>
         </div>
@@ -477,44 +477,17 @@ function ProviderTarget({ groups, agent, busy, save }: {
   );
 }
 
-function SessionDefaults({ data, busy, save }: { data: Sources; busy: boolean; save: SaveDefaults }) {
+function SessionDefaults({ defaults, busy, save }: { defaults: AgentSessionDefaultsResponse; busy: boolean; save: SaveDefaults }) {
   const { t } = useTranslation("dashboard");
-  const { defaults } = data;
-  const source = data.agents.find(item => item.id === defaults.agent_id)?.display_name;
   const current = defaults.permission_mode;
-  const effort = defaults.reasoning_effort ?? "default";
   const caps = defaults.capabilities;
-  const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
   return (
-    <section className="surface-raised flex min-w-0 flex-col gap-3 p-4 ring-1 ring-border/60">
-      <div className="flex min-w-0 items-center gap-2">
-        <h3 className="shrink-0 text-base font-medium">{t("agent_default_session_settings")}</h3>
-        {source && <span className="truncate text-xs text-muted-foreground">{[source, defaults.model].filter(Boolean).join(" · ")}</span>}
-      </div>
-      {source && (defaults.hide_reasoning_effort ? (
-        <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_hidden")}</p>
-      ) : (
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-muted-foreground">{t("agent_reasoning_effort_label")}</p>
-          <div className="relative min-w-0 overflow-x-auto py-1">
-            <SegmentedControl
-              label={t("agent_reasoning_effort_label")}
-              value={effort}
-              options={[
-                { value: "default" as const, label: t("agent_reasoning_effort_engine"), disabled: busy || !efforts.length },
-                ...efforts.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`), disabled: busy })),
-              ]}
-              onChange={value => { if (value !== effort) void save({ reasoning_effort: value === "default" ? null : value }); }}
-            />
-          </div>
-          {!defaults.reasoning_efforts_known && <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_unknown")}</p>}
-        </div>
-      ))}
+    <section className="surface-raised flex min-w-0 flex-col gap-2 p-4 ring-1 ring-border/60">
+      <h3 className="text-base font-medium">{t("agent_default_session_permission")}</h3>
       <div className="min-w-0">
-        <p className="text-xs font-medium text-muted-foreground">{t("agent_permission_title")}</p>
         <div className="relative min-w-0 overflow-x-auto py-1">
           <SegmentedControl
-            label={t("agent_permission_title")}
+            label={t("agent_default_session_permission")}
             value={current}
             options={ALL_PERMISSION_MODES.map((mode) => ({
               value: mode,
@@ -522,7 +495,7 @@ function SessionDefaults({ data, busy, save }: { data: Sources; busy: boolean; s
               disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
                 (mode === "approval-required" && !caps.enforces_approval_required))),
             }))}
-            onChange={(mode) => { if (mode !== current) void save({ permission_mode: mode }); }}
+            onChange={(mode) => { if (mode !== current) void save(mode); }}
           />
         </div>
         <p className="text-xs text-muted-foreground">
