@@ -23,6 +23,7 @@ import type {
 } from "@/types/agent/agent-connection";
 import { errMsg } from "@/utils/async";
 
+import { AgentChoice } from "./AgentChoice";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
 const ANTIGRAVITY_PRESET_ID = "antigravity";
@@ -455,15 +456,8 @@ export function AddCredentialModal({
                 />
               </Field>
 
-              <Field label={t("default_model")} htmlFor="cred-model">
-                <Input
-                  id="cred-model"
-                  mono
-                  value={form.model}
-                  onChange={(e) => form.setModel(e.target.value)}
-                  placeholder={t("agent_switch_model_placeholder")}
-                />
-              </Field>
+              <ModelChoices form={form} probe={oauthProbe} />
+
             </div>
 
             {submitError && (
@@ -503,5 +497,55 @@ function Field({
       </label>
       {children}
     </div>
+  );
+}
+
+function ModelChoices({ form, probe }: {
+  form: ReturnType<typeof useCredentialForm>;
+  probe: EngineAuthProbe | null;
+}) {
+  const { t } = useTranslation("dashboard");
+  const [draft, setDraft] = useState("");
+  const suggested = (probe?.available_models ?? []).flatMap((item) => {
+    const id = item.model_id ?? item.modelId ?? item.id ?? item.model;
+    return typeof id === "string" && id.trim() ? [id.trim()] : [];
+  });
+  const choices = [...new Set([...form.models, ...suggested])];
+  const defaults = [...new Set(["", form.model, ...form.models])];
+  const add = () => {
+    const id = draft.trim();
+    if (!id) return;
+    if (!form.models.includes(id)) form.setModels([...form.models, id]);
+    setDraft("");
+  };
+  return (
+    <>
+      <Field label={t("agent_candidates")} htmlFor="candidate-id">
+        <div className="flex items-center gap-2">
+          <Input id="candidate-id" mono placeholder="Model ID" maxLength={128} value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(); }
+            }} />
+          <Button variant="outline" disabled={!draft.trim()} onClick={add}>{t("agent_add_model")}</Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {choices.map((id) => {
+            const selected = form.models.includes(id);
+            return (
+              <Button key={id} size="sm" variant={selected ? "secondary" : "outline"} aria-pressed={selected}
+                onClick={() => {
+                  form.setModels(selected ? form.models.filter((item) => item !== id) : [...form.models, id]);
+                  if (selected && form.model === id) form.setModel("");
+                }}>
+                {selected && <CheckCircle aria-hidden />}<span className="truncate">{id}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </Field>
+      <AgentChoice label={t("default_model")} value={form.model} onChange={form.setModel}
+        items={defaults.map((value) => ({ value, label: value || t("agent_cli_default") }))} />
+    </>
   );
 }

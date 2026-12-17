@@ -13,11 +13,14 @@ export function useCredentialForm(
   const [displayName, setDisplayName] = useState<string>(initial?.display_name ?? "");
   const [model, setModel] = useState<string>(initial?.model ?? "");
 
+  const [models, setModels] = useState<string[]>(initial?.models ?? []);
+
   const isDirty = (init: Partial<CreateAgentConnectionRequest> | undefined): boolean =>
     presetId !== (init?.preset_id ?? "") ||
     cliPath !== (init?.cli_path ?? "") ||
     JSON.stringify(cliArgs) !== JSON.stringify(init?.cli_args ?? []) ||
     displayName !== (init?.display_name ?? "") ||
+    JSON.stringify(models) !== JSON.stringify(init?.models ?? []) ||
     model !== (init?.model ?? "");
 
   const buildRequest = (): CreateAgentConnectionRequest => ({
@@ -28,6 +31,7 @@ export function useCredentialForm(
     display_name: displayName.trim() || undefined,
     cli_path: authMode === "local_acp" && cliPath.trim() ? cliPath.trim() : undefined,
     cli_args: authMode === "local_acp" ? cliArgs : undefined,
+    models,
     model: model.trim() || undefined,
   });
 
@@ -39,6 +43,8 @@ export function useCredentialForm(
     cliArgs,
     displayName,
     model,
+    models,
+    setModels,
     setPresetId,
     setCliPath,
     setCliArgs,

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setStudioGlassPreference, useStudioGlassReduced, useStudioGlassScope } from "@/studio-glass";
+import { useStudioGlassReduced, useStudioGlassScope } from "@/studio-glass";
 
 const root = document.documentElement;
 
@@ -39,9 +39,11 @@ describe("Studio Glass 作用域", () => {
     expect(root).not.toHaveAttribute("data-sg-motion");
   });
 
-  it("手动选择优先于系统设置，恢复跟随系统时立即同步", () => {
+  it("跟随系统实时改变动效和透明度，忽略旧版本的本地覆盖", () => {
+    localStorage.setItem("arcreel_reduce_motion", "full");
+    let transparency = false;
     let systemReducesMotion = false;
-    const system = stubSystem((query) => query.includes("reduced-motion") && systemReducesMotion);
+    const system = stubSystem((query) => query.includes("reduced-motion") ? systemReducesMotion : transparency);
     const scope = renderHook(() => useStudioGlassScope());
     const motion = renderHook(() => useStudioGlassReduced("motion"));
     expect(motion.result.current).toBe(false);
@@ -54,15 +56,12 @@ describe("Studio Glass 作用域", () => {
     expect(root).toHaveAttribute("data-sg-motion", "reduce");
     expect(root).toHaveAttribute("data-sg-transparency", "full");
 
-    act(() => setStudioGlassPreference("motion", "full"));
-    expect(motion.result.current).toBe(false);
-    expect(root).toHaveAttribute("data-sg-motion", "full");
-    act(() => setStudioGlassPreference("motion", "system"));
-    expect(motion.result.current).toBe(true);
-
-    act(() => setStudioGlassPreference("transparency", "reduce"));
+    act(() => {
+      transparency = true;
+      system.fire();
+    });
     expect(root).toHaveAttribute("data-sg-transparency", "reduce");
-    expect(window.localStorage.getItem("arcreel_reduce_transparency")).toBe("reduce");
+    expect(motion.result.current).toBe(true);
 
     motion.unmount();
     scope.unmount();

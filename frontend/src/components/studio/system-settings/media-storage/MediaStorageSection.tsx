@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ObjectStorageBlock } from "./ObjectStorageBlock";
 import { PublicBaseUrlBlock } from "./PublicBaseUrlBlock";
 
-/** 通用页的媒体存储分组：对象存储连接与迁移、外部取图用的实例公网地址。 */
+/** 媒体存储分组：对象存储连接与迁移、外部取图用的实例公网地址。 */
 export function MediaStorageSection() {
   const { t } = useTranslation("dashboard");
   const [publicBaseUrlRefreshNonce, setPublicBaseUrlRefreshNonce] = useState(0);

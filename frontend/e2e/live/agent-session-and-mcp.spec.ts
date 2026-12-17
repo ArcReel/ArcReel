@@ -158,6 +158,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
 
   // 2. Mint an API key via the real Access Tokens settings UI.
   await page.goto("/app/settings?section=access-tokens");
+  await expect(page.getByRole("heading", { name: "复制提示词让外部 Agent 自动配置" })).toBeVisible();
   await page.getByRole("button", { name: "创建访问令牌" }).click();
   const createDialog = page.getByRole("dialog", { name: "创建访问令牌" });
   await createDialog.getByRole("textbox", { name: "名称" }).fill("Live MCP Client");

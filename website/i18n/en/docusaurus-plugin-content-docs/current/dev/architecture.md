@@ -91,14 +91,14 @@ Forms place the save bar at the bottom of the page shell or detail pane. Canvas 
 
 ## Agent Runtime {#agent-runtime}
 
-Embedded Agents run through a shared driver interface in `server/agent_runtime/`. The engine handles the conversation. ArcReel coordinates delegation and read-only reviews. See [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md) and [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md).
+Embedded Agents run through a shared driver interface in `server/agent_runtime/`. The Harness handles the conversation. ArcReel coordinates delegation and read-only reviews. See [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md) and [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md).
 
 | Responsibility | Entry point |
 | --- | --- |
 | Read and write projects, submit tasks, search memory, and export | `server/agent_toolset/` declares tool contracts and self-explaining errors once. The session-scoped loopback MCP (`server/mcp/session_mcp.py`) and external `/mcp` register tools from the same declarations, and long tasks always submit asynchronously and return a batch handle on both hosts. [ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md) and [ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md) |
 | Project state and next steps | The workbench and Agent use the same project facts to determine what needs attention. See [ADR 0009](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0009-action-admission.md). |
 | Creative skills | `agent_runtime_profile/.agents/skills/` holds the shared creative guidance published to `ArcReel/skills` for external Agents. |
-| Cross-engine single-layer orchestration and read-only visual review | Loopback MCP exposes `delegate_task` (`server/agent_runtime/delegation.py`). `role="review"` issues a server-enforced read-only MCP token subset without third-party MCP servers, isolating bulky images and contact sheets in a child context. |
+| Cross-Harness single-layer orchestration and read-only visual review | Loopback MCP exposes `delegate_task` (`server/agent_runtime/delegation.py`). `role="review"` issues a server-enforced read-only MCP token subset without third-party MCP servers, isolating bulky images and contact sheets in a child context. |
 | Session serialization and persistent completion wakeups | Per-session locks (`keyed_locks.py`) serialize user messages, config switches, branching, and autonomous wakeups; async batches reconcile via `submission_state` and `wakeup_delivery`. [ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
 | Dual-scope LLM Wiki memory | Project memory (`.arcreel/memory/`) and user memory (`users/<user_id>/memory/`) store pure Markdown (`index.md`, `log.md`, topic pages) as the source of truth, with portable search via `agent_memory_search_docs` across SQLite and PostgreSQL. [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
@@ -176,7 +176,7 @@ Timeouts or process termination past the grace period can interrupt in-flight ge
 
 The read-only tool `get_project_cost` summarizes finished generation and Agent calls in the current project by default. Pass `view="usage"` to page through individual calls.
 
-Backends and Agent engines report usage for individual requests. The 1.0 usage view estimates costs from API prices in the catalog. Subscription usage does not count toward the amount. An unknown price does not block generation. See [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md).
+Backends and Harnesses report usage for individual requests. The 1.0 usage view estimates costs from API prices in the catalog. Subscription usage does not count toward the amount. An unknown price does not block generation. See [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md).
 
 ## Editing, rendering, and export {#video-composition-and-export}
 
@@ -200,7 +200,7 @@ The Agent can use `inspect_images` and `inspect_video_units` to review selected 
 
 The workspace uses username and password sign-in to obtain a JWT. External agents call tools at `/mcp` using revocable `arc-` access tokens. The server returns the full token at creation and stores its hash. Settings links to the instance's `/agent-installation-guide.md` for connection steps. See [ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md).
 
-Embedded sessions use four ordered permission modes. The 1.0 permission model assigns risk categories to tools and leaves intent to the engine when native automatic review is available. Review sessions have read-only access to ArcReel tools. See [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md) and [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md). See the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md) and [deployment guide](../ops/deployment.md) for deployment limits.
+Embedded sessions use four ordered permission modes. The 1.0 permission model assigns risk categories to tools and leaves intent to the Harness when native automatic review is available. Review sessions have read-only access to ArcReel tools. See [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md) and [ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md). See the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md) and [deployment guide](../ops/deployment.md) for deployment limits.
 
 ## Extension points {#related-docs}
 

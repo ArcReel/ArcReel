@@ -98,7 +98,14 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
             <Badge variant={detail.status === "ready" ? "secondary" : "outline"}>
               {t(STATUS_LABEL_KEY[detail.status])}
             </Badge>
+            {detail.sponsor && <>
+              <Badge variant="outline">{t("provider_sponsors")}</Badge>
+              <a className="text-sm text-primary hover:underline" href={detail.sponsor.url} target="_blank" rel="noopener noreferrer">
+                {t("provider_get_key")} ↗
+              </a>
+            </>}
           </div>
+          {detail.sponsor?.benefit && <p className="text-sm text-subtle-foreground">{detail.sponsor.benefit}</p>}
           {detail.description && (
             <p className="max-w-[40em] text-sm text-muted-foreground">{detail.description}</p>
           )}

@@ -35,6 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   FakeSseStream.reset();
 });
 
@@ -163,7 +164,9 @@ it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新�
 });
 
 it("减弱动态时立即开合面板，不挂载形变层", async () => {
-  localStorage.setItem("arcreel_reduce_motion", "reduce");
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("prefers-reduced-motion"), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
   await openWorkbench("live/assets");
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(18, 400, 36, 36));
   fireEvent.click(screen.getByTestId("studio-session-new"));

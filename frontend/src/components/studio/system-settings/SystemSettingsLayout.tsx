@@ -5,7 +5,7 @@ import {
   BarChart3,
   ChevronLeft,
   Info,
-  Palette,
+  HardDrive,
   Plug,
   SlidersHorizontal,
   Sparkles,
@@ -27,8 +27,7 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { FileRowsSkeleton } from "../shared/StudioSkeleton";
 import { AboutSettingsView } from "./AboutSettingsView";
 import { AgentSettingsView } from "./AgentSettingsView";
-import { AppearanceSettingsView } from "./AppearanceSettingsView";
-import { GeneralSettingsView } from "./GeneralSettingsView";
+import { GeneralSettingsView, StorageSettingsView } from "./GeneralSettingsView";
 import { ProvidersSettingsView } from "./ProvidersSettingsView";
 
 const UsageSettingsView = lazyNamed(() => import("./UsageSettingsView"), "UsageSettingsView");
@@ -42,7 +41,7 @@ interface PageDef {
 
 const PAGES: Record<SettingsPage, PageDef> = {
   general: { labelKey: "settings_nav_general", icon: SlidersHorizontal, section: "general" },
-  appearance: { labelKey: "settings_nav_appearance", icon: Palette, section: "appearance" },
+  storage: { labelKey: "settings_nav_storage", icon: HardDrive, section: "storage" },
   providers: {
     labelKey: "settings_nav_providers",
     icon: Plug,
@@ -89,7 +88,12 @@ export function SystemSettingsLayout() {
             const active = id === page;
             const Icon = def.icon;
             return (
-              <li key={id}>
+              <li key={id} className={id === "usage" ? "my-2 border-y border-border py-2" : undefined}>
+                {(id === "providers" || id === "general") && (
+                  <h2 className="hidden px-2 py-1.5 text-xs font-medium text-muted-foreground min-[1180px]:block">
+                    {t(id === "providers" ? "dashboard:settings_ai" : "dashboard:settings_system")}
+                  </h2>
+                )}
                 <Link
                   href={settingsSectionPath(def.section)}
                   onClick={active ? (event) => event.preventDefault() : undefined}
@@ -132,13 +136,13 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
     case "general":
       return (
         <SettingsBody tier="constrained">
-          <GeneralSettingsView anchor={section} />
+          <GeneralSettingsView />
         </SettingsBody>
       );
-    case "appearance":
+    case "storage":
       return (
         <SettingsBody tier="constrained">
-          <AppearanceSettingsView />
+          <StorageSettingsView anchor={section} />
         </SettingsBody>
       );
     case "providers":

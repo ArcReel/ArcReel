@@ -14,30 +14,30 @@ ArcReel 1.0.0 unifies all HTTP API channels under a single **Provider** system (
 
 ### 1.1 Unified Providers (Media, Text, and Agent API Models) {#media-and-text-providers}
 
-Under Settings → Providers, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers → Default models. Enabled text models on supported API protocols with an available engine driver appear automatically in the ArcReel Agent composer (excluding service-account channels such as Vertex AI) without duplicating keys in Agent settings.
+Under Settings → Providers & Models, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers & Models → Default models. Enabled text models on supported API protocols with an available Harness driver appear automatically in the ArcReel Agent composer (excluding service-account channels such as Vertex AI) without duplicating keys in Agent settings.
 
 Every built-in credential and custom provider declares an explicit **Billing method (`billing_mode`)**: **Pay-as-you-go** (`metered`) calls roll into estimated costs, while **Plan / Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls show as "Included in subscription". ArcReel records their usage and excludes them from estimated costs. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
 
 ### 1.2 Direct Agent Connections and Four-Protocol Auto-Routing {#assistant-providers}
 
-Settings → Agent manages only non-API-provider direct connections, CLI lifecycle, and new-session defaults:
+Settings → Agent → My Agents lists enabled provider models and two types of direct connection. Choose a default source for new sessions.
 
 - **Official subscription OAuth sign-in**: reuse your Claude Code, Codex, or Antigravity subscription account with isolated state directories and account quota windows.
 - **Custom local ACP**: connect a local command-line ACP agent.
 
 One direct connection can offer multiple models. Select the connection in the chat composer to switch between models or star them individually. When creating or updating a connection through the API, set `models` to a list of model IDs and `model` to the default model. If you leave the default unset, new sessions use the CLI default.
 
-See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup. In the chat composer, OAuth subscriptions and local ACP connections display their engine explicitly, whereas unified provider text models auto-route by wire protocol and hide the underlying engine by default (multi-engine models offer a secondary engine override when needed).
+See [Harnesses, MCP, and Memory](./agent-engines.md) for Harness selection, OAuth sign-in, MCP registry, and memory setup. In the chat composer, OAuth subscriptions and local ACP connections display their Harness explicitly, whereas unified provider text models auto-route by wire protocol and hide the underlying Harness by default (multi-Harness models offer a secondary Harness override when needed).
 
-Session source, main chat model, reasoning effort, and permission mode are persisted per session: while idle, you can switch among provider models or direct connections on the same engine, main models, reasoning effort, or permission mode; to use a different underlying engine, start a new session. Switching a provider's active credential affects only new sessions without altering existing sessions bound to the previous credential. Updating a credential's key, base URL, or billing mode in place seamlessly reconnects resumable idle sessions on the next send. Messages sent during a turn normally join the queue. During approval, sending text [declines the current request and gives the Agent feedback](./agent-engines.md#queued-messages). If a session's bound credential or direct connection is deleted, sending, non-source edits, and auto-wakeup are blocked until you select another source.
+Session source, main chat model, reasoning effort, and permission mode are persisted per session: while idle, you can switch among provider models or direct connections on the same Harness, main models, reasoning effort, or permission mode; to use a different underlying Harness, start a new session. Switching a provider's active credential affects only new sessions without altering existing sessions bound to the previous credential. Updating a credential's key, base URL, or billing mode in place seamlessly reconnects resumable idle sessions on the next send. Messages sent during a turn normally join the queue. During approval, sending text [declines the current request and gives the Agent feedback](./agent-engines.md#queued-messages). If a session's bound credential or direct connection is deleted, sending, non-source edits, and auto-wakeup are blocked until you select another source.
 
-#### Wire Protocols and Automatic Engine Routing {#agent-protocol}
+#### Wire Protocols and Automatic Harness Routing {#agent-protocol}
 
 A model, a provider, and an API protocol are three different things: a model is a generation capability released by a model maker, a provider serves calls to that model, and an API protocol is the request-and-response convention between the two sides.
 
-When selecting an enabled text model from a unified provider for ArcReel Agent, ArcReel automatically routes it to the matching engine based on its declared wire protocols (multi-protocol models allow an optional secondary engine override in the composer):
+When selecting an enabled text model from a unified provider for ArcReel Agent, ArcReel automatically routes it to the matching Harness based on its declared wire protocols (multi-protocol models allow an optional secondary Harness override in the composer):
 
-| Upstream Wire Protocol | Default Engine | Optional Override | Typical Services |
+| Upstream Wire Protocol | Default Harness | Optional Override | Typical Services |
 | --- | --- | --- | --- |
 | Anthropic Messages | Claude Code | Pi | Anthropic official, Zhipu GLM, DeepSeek, Kimi Code, MiniMax, Xiaomi MiMo, Volcengine Ark Coding Plan / Agent Plan, Anthropic-compatible custom providers, etc. |
 | OpenAI Responses | Codex | Pi | OpenAI official and Responses-compatible channels or gateways |
@@ -47,7 +47,7 @@ When selecting an enabled text model from a unified provider for ArcReel Agent, 
 
 #### Connecting Custom API Gateways {#agent-gateway}
 
-For third-party gateways or aggregators outside the built-in catalog, add a [Custom Provider](#custom-providers) under Settings → Providers to serve both media pipelines and ArcReel Agent:
+For third-party gateways or aggregators outside the built-in catalog, add a [Custom Provider](#custom-providers) under Settings → Providers & Models to serve both media pipelines and ArcReel Agent:
 
 - **API Base URL**: an absolute `http(s)` protocol root URL without query parameters, fragments, or user info.
 - **Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
@@ -56,11 +56,11 @@ For third-party gateways or aggregators outside the built-in catalog, add a [Cus
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 
-Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Gemini wire protocols through its multi-engine drivers, an external protocol-conversion gateway is usually unnecessary. If you still route a custom protocol through a proxy such as LiteLLM, add it as a Custom Provider using an address reachable from the ArcReel container or host, and verify it with "Send Test Message" and a real conversation before production use.
+Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Gemini wire protocols through its multi-Harness drivers, an external protocol-conversion gateway is usually unnecessary. If you still route a custom protocol through a proxy such as LiteLLM, add it as a Custom Provider using an address reachable from the ArcReel container or host, and verify it with "Send Test Message" and a real conversation before production use.
 
 ## 2. Find Available Providers and Models {#capability-matrix}
 
-Under Settings → Providers → Vendors and plans, search for a vendor or plan and switch plans using the tabs on the right. Each plan has its own credentials, billing method, multiplier and model list, even when two plans offer models with the same name. Some plans let you select a regional site to fill in the base URL when adding a key. For private gateways or local servers, [add a custom provider](#custom-providers).
+Under Settings → Providers & Models → Providers, filter by capability or search for a vendor. Open a card and use the dropdown to switch vendors or the tabs to switch plans. Each plan has its own credentials, billing method, multiplier and model list, even when two plans offer models with the same name. Some plans let you select a regional site to fill in the base URL when adding a key. For private gateways or local servers, [add a custom provider](#custom-providers).
 
 To use ModelGo, select it from the built-in providers and add one API key. ArcReel uses that key for text, image, video and speech generation and chooses the endpoint for each model automatically.
 
@@ -68,7 +68,7 @@ Subscription plans such as Ark Agent Plan default to **Plan / Subscription** (`s
 
 ## 3. Configuration Layers {#configuration-layers}
 
-ArcReel selects generation models by use. The project setting takes precedence, followed by the choice under Settings → Providers → Default models. When no default is configured, a compatible custom provider model marked as default can be used as a fallback. If no model is available, configure a provider and fill in the missing settings.
+ArcReel selects generation models by use. The project setting takes precedence, followed by the choice under Settings → Providers & Models → Default models. When no default is configured, a compatible custom provider model marked as default can be used as a fallback. If no model is available, configure a provider and fill in the missing settings.
 
 The Recommended badge identifies a built-in provider's suggested model. When you configure the first credential for a built-in provider, ArcReel fills any unset global defaults with its recommended models. Existing global defaults change when you update them. Default Models can prompt you to switch or keep your choice when a recommendation changes.
 
@@ -286,7 +286,7 @@ Before generating in batches, audition a segment of text that contains represent
 
 ## 9. Custom Providers {#custom-providers}
 
-Under Settings → Providers, add a custom provider and enter its base URL, credential, and model discovery protocol. Fetch models or add them by hand, then check the media type, model ID, and call endpoint in [Model Settings](#model-settings). The discovery protocol lists models and checks connectivity. Each model's call endpoint handles generation.
+Under Settings → Providers & Models, add a custom provider and enter its base URL, credential, and model discovery protocol. Fetch models or add them by hand, then check the media type, model ID, and call endpoint in [Model Settings](#model-settings). The discovery protocol lists models and checks connectivity. Each model's call endpoint handles generation.
 
 Choose a call endpoint that the provider supports. If a private gateway implements only part of the protocol, use [Request Preview and Trial Run](#custom-endpoint-tests) to check the inputs you need, such as reference images, start or end frames, and reference audio. Trial Run generates real output and may incur a charge or consume compute.
 
@@ -296,7 +296,7 @@ Choose a call endpoint that the provider supports. If a private gateway implemen
 - **Ark**. Choose Seedream (1K) or Seedream (2K) by generation. For Seedance, choose the endpoint for 1.x, 2.0, or 2.5. Confirm the endpoint if the model ID omits the generation, for example with an Ark inference endpoint ID.
 - **Gemini Video**. Gemini Omni uses the Interactions API and has a separate endpoint from Veo. For compatible Interactions API services, select Gemini Video (Omni) and override the submission and polling paths as needed. Vertex AI endpoints are reserved for built-in providers.
 - **Kling Image and Video**. Choose the endpoint for the model's API version. The new API uses Kling Image (new API) and Kling Video (new API, always with audio); both require an API key.
-- **Alibaba Model Studio PixVerse and Vidu**. Choose Alibaba Model Studio (PixVerse Video) for PixVerse V6 Max text-to-video and first-frame image-to-video, and Alibaba Model Studio (Vidu Async Image) for asynchronous Vidu image generation. Configuring only a regular DashScope API key routes requests to the general domain; for built-in Alibaba Model Studio, set **Workspace base URL (Wan 3.0 / PixVerse / Vidu)** (`wan3_base_url`) under Settings → Providers → Alibaba Model Studio → Advanced configuration to your Beijing workspace URL (for example, `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`). First-frame and reference-image inputs on these endpoints require HTTP/HTTPS URLs, so configure object storage or an instance public URL under Settings → General → Media storage before sending image inputs (text-only generation does not require it).
+- **Alibaba Model Studio PixVerse and Vidu**. Choose Alibaba Model Studio (PixVerse Video) for PixVerse V6 Max text-to-video and first-frame image-to-video, and Alibaba Model Studio (Vidu Async Image) for asynchronous Vidu image generation. Configuring only a regular DashScope API key routes requests to the general domain; for built-in Alibaba Model Studio, set **Workspace base URL (Wan 3.0 / PixVerse / Vidu)** (`wan3_base_url`) under Settings → Providers & Models → Alibaba Model Studio → Advanced configuration to your Beijing workspace URL (for example, `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`). First-frame and reference-image inputs on these endpoints require HTTP/HTTPS URLs, so configure object storage or an instance public URL under Settings → Storage & Trash → Media storage before sending image inputs (text-only generation does not require it).
 - **ComfyUI**. Import an API-format workflow and select its endpoint for the provider model. See [Connect a ComfyUI Workflow](./comfyui.md). Node bindings determine which inputs are supported.
 - **Other APIs**. Look in the [Market](./market.md) for an endpoint first. If the provider uses JSON requests and responses, you can start from an example template to create a declarative image or video definition under Call Endpoints.
 
@@ -359,12 +359,12 @@ To keep existing sessions on the same credential, edit its key in place. To repl
 
 1. Add the new credential and check the connection test result.
 2. Activate the new credential, run a small task, and monitor the error rate.
-3. Check which sessions still use the old credential. Finish those conversations or, while a session is idle, use the composer to switch to another available connection on the same engine. To change engines, start a new session. Deleting the old credential prevents sessions still bound to it from sending messages.
+3. Check which sessions still use the old credential. Finish those conversations or, while a session is idle, use the composer to switch to another available connection on the same Harness. To change Harnesses, start a new session. Deleting the old credential prevents sessions still bound to it from sending messages.
 4. Once nothing uses the old credential, delete it and update your key management records.
 
 ## 11. Object Storage and Provider Asset Libraries {#object-storage-and-asset-library}
 
-Under Settings → General → Media storage and Settings → Providers → Provider asset library, you can configure your own S3-compatible object storage bucket or link images reviewed by the provider. See [Asset Libraries and Object Storage](./asset-storage.md).
+Under Settings → Storage & Trash → Media storage and Settings → Providers & Models → Asset Library Accounts, you can configure your own S3-compatible object storage bucket or link images reviewed by the provider. See [Asset Libraries and Object Storage](./asset-storage.md).
 
 - <span id="upload-to-asset-library"></span>[Upload Images to an Asset Library](./asset-storage.md#upload-to-asset-library)
 - <span id="select-from-asset-library"></span>[Select an Existing Image from an Asset Library](./asset-storage.md#select-from-asset-library)

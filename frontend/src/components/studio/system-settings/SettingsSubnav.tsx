@@ -46,9 +46,7 @@ export function SubnavPage({
           return (
             <span key={item.section} className="flex shrink-0 items-center gap-1">
               {index === firstAdvanced && (
-                <span className="ml-2 border-l border-border pl-3 text-xs text-muted-foreground">
-                  {t("settings_subnav_advanced")}
-                </span>
+                <span aria-hidden className="mx-2 h-4 border-l border-border" />
               )}
               <Link
                 href={settingsSectionPath(item.section)}

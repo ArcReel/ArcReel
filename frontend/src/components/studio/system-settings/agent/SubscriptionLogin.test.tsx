@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -71,6 +72,23 @@ describe("subscription login", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("combines probed and custom candidates with an independent new-session default", async () => {
+    probe.mockResolvedValue({ ...loggedIn, available_models: [{ id: "fast" }, { modelId: "large" }] });
+    const { props } = openSubscription();
+    fireEvent.click(await screen.findByRole("button", { name: "fast" }));
+    fireEvent.change(screen.getByLabelText("可用模型"), { target: { value: " custom " } });
+    fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+    const user = userEvent.setup();
+    const choice = screen.getByRole("combobox", { name: "默认模型" });
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "custom" }));
+    expect(choice).toHaveTextContent("custom");
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      model: "custom", models: ["fast", "custom"],
+    })));
   });
 
   it("cancels pending polls on login replacement and dialog close", async () => {

@@ -7,10 +7,11 @@ export const MEMORY_FILE_PARAM = "file";
 
 /**
  * 设置深链的目的地（`?section=`）。全局设置只有六页（SETTINGS_PAGES），供应商与 Agent 两页内含多个分区，
- * 通用页内的 media-storage 保留原链接，focus=deleted-projects 定位到已删除项目；旧链接按 settingsPageOf() 落到所属页。
+ * 存储页内的 media-storage 保留原链接，focus=deleted-projects 定位到已删除项目；旧链接按 settingsPageOf() 落到所属页。
  */
 export const SETTINGS_SECTIONS = [
   "general",
+  "storage",
   "media-storage",
   "appearance",
   "providers",
@@ -19,6 +20,8 @@ export const SETTINGS_SECTIONS = [
   "endpoints",
   "market",
   "arcreel-agent",
+  "agent-harness",
+  "agent-tools-memory",
   "mcp-servers",
   "agent-memory",
   "external-agent",
@@ -28,19 +31,22 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-export const SETTINGS_PAGES = ["general", "appearance", "providers", "agent", "usage", "about"] as const;
+export const SETTINGS_PAGES = ["providers", "agent", "usage", "general", "storage", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   general: "general",
-  "media-storage": "general",
-  appearance: "appearance",
+  "media-storage": "storage",
+  storage: "storage",
+  appearance: "general",
   providers: "providers",
   "default-models": "providers",
   "asset-library": "providers",
   endpoints: "providers",
   market: "providers",
   "arcreel-agent": "agent",
+  "agent-harness": "agent",
+  "agent-tools-memory": "agent",
   "mcp-servers": "agent",
   "agent-memory": "agent",
   "external-agent": "agent",
@@ -54,7 +60,9 @@ export function settingsPageOf(section: SettingsSection): SettingsPage {
 }
 
 export function parseSettingsSection(search: string): SettingsSection {
-  const value = new URLSearchParams(search).get("section");
+  const params = new URLSearchParams(search);
+  const value = params.get("section");
+  if (value === "general" && params.get("focus") === "deleted-projects") return "storage";
   return SETTINGS_SECTIONS.find((section) => section === value) ?? "general";
 }
 

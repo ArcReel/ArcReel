@@ -1,22 +1,13 @@
 import { useInsertionEffect, useSyncExternalStore } from "react";
 
-/**
- * Studio Glass 作用域与无障碍偏好（本机偏好，不经后端保存）。
- *
- * 仅跟随系统时读取媒体查询。显式选择同时用于 CSS 属性和 JS 动效。
- */
-export const STUDIO_GLASS_PREFERENCES = ["system", "reduce", "full"] as const;
-export type StudioGlassPreference = (typeof STUDIO_GLASS_PREFERENCES)[number];
-export type StudioGlassAspect = "transparency" | "motion";
+type StudioGlassAspect = "transparency" | "motion";
 
-const ASPECTS: Record<StudioGlassAspect, { storageKey: string; query: string; attribute: string }> = {
+const ASPECTS: Record<StudioGlassAspect, { query: string; attribute: string }> = {
   transparency: {
-    storageKey: "arcreel_reduce_transparency",
     query: "(prefers-reduced-transparency: reduce)",
     attribute: "data-sg-transparency",
   },
   motion: {
-    storageKey: "arcreel_reduce_motion",
     query: "(prefers-reduced-motion: reduce)",
     attribute: "data-sg-motion",
   },
@@ -28,22 +19,8 @@ const listeners = new Set<() => void>();
 let scopeCount = 0;
 let detachSources: (() => void) | null = null;
 
-export function isStudioGlassPreference(value: unknown): value is StudioGlassPreference {
-  return STUDIO_GLASS_PREFERENCES.includes(value as StudioGlassPreference);
-}
-
-export function getStudioGlassPreference(aspect: StudioGlassAspect): StudioGlassPreference {
-  const stored = window.localStorage.getItem(ASPECTS[aspect].storageKey);
-  return isStudioGlassPreference(stored) ? stored : "system";
-}
-
-function systemPrefersReduced(aspect: StudioGlassAspect): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia(ASPECTS[aspect].query).matches;
-}
-
 export function isStudioGlassReduced(aspect: StudioGlassAspect): boolean {
-  const preference = getStudioGlassPreference(aspect);
-  return preference === "reduce" || (preference === "system" && systemPrefersReduced(aspect));
+  return typeof window.matchMedia === "function" && window.matchMedia(ASPECTS[aspect].query).matches;
 }
 
 function applyAttributes() {
@@ -59,24 +36,13 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
-export function setStudioGlassPreference(aspect: StudioGlassAspect, preference: StudioGlassPreference) {
-  window.localStorage.setItem(ASPECTS[aspect].storageKey, preference);
-  notify();
-}
-
-/** 系统设置与其他标签页的改动：有订阅者或作用域在场时才监听。 */
 function ensureSources() {
   if (detachSources) return;
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || ASPECT_NAMES.some((aspect) => ASPECTS[aspect].storageKey === event.key)) notify();
-  };
-  window.addEventListener("storage", onStorage);
   const queries = typeof window.matchMedia === "function"
     ? ASPECT_NAMES.map((aspect) => window.matchMedia(ASPECTS[aspect].query))
     : [];
   for (const query of queries) query.addEventListener("change", notify);
   detachSources = () => {
-    window.removeEventListener("storage", onStorage);
     for (const query of queries) query.removeEventListener("change", notify);
     detachSources = null;
   };
@@ -93,10 +59,6 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
     releaseSources();
   };
-}
-
-export function useStudioGlassPreference(aspect: StudioGlassAspect): StudioGlassPreference {
-  return useSyncExternalStore(subscribe, () => getStudioGlassPreference(aspect));
 }
 
 /** 生效值：JS 驱动的动效（如面板形变）据此决定是否直接切换。 */

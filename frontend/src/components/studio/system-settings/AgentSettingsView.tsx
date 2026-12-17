@@ -6,43 +6,46 @@ import { AgentChoice } from "@/components/studio/system-settings/agent/AgentChoi
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import type { ProjectSummary } from "@/types";
 import { errMsg } from "@/utils/async";
-import type { SettingsSection } from "@/app-routes";
+import { useLocation } from "wouter";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { CredentialsSection } from "./agent/CredentialsSection";
+import { settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { AgentMemorySection } from "@/components/studio/system-settings/AgentMemorySection";
 import { McpServersSection } from "@/components/studio/system-settings/agent/McpServersSection";
 import { AgentConfigTab } from "./agent/AgentConfigTab";
-import { AccessTokensSection } from "./agent-access/AccessTokensSection";
 import { ExternalAgentSection } from "./agent-access/ExternalAgentSection";
 import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
 
 export function AgentSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
+  const tools = section === "mcp-servers" || section === "agent-memory" || section === "agent-tools-memory";
+  const active = tools ? "agent-tools-memory" : section === "access-tokens" ? "external-agent" : section;
+  const [, navigate] = useLocation();
   const items: SubnavItem[] = [
     { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "full" },
-    { section: "mcp-servers", label: t("settings_mcp_servers"), tier: "constrained" },
-    { section: "agent-memory", label: t("settings_agent_memory"), tier: "bleed" },
+    { section: "agent-harness", label: "Harness", tier: "constrained" },
+    { section: "agent-tools-memory", label: t("agent_tools_memory"), tier: "bleed" },
     { section: "external-agent", label: t("settings_external_agent"), tier: "constrained" },
-    { section: "access-tokens", label: t("settings_access_tokens"), tier: "constrained" },
   ];
   return (
-    <SubnavPage label={t("settings_nav_agent")} items={items} active={section}>
-      <AgentSectionContent section={section} />
+    <SubnavPage label={t("settings_nav_agent")} items={items} active={active}>
+      {tools ? <>
+        <div className="shrink-0 overflow-x-auto p-3">
+          <SegmentedControl label={t("agent_tools_memory")} options={[
+            { value: "mcp-servers", label: t("settings_mcp_servers") },
+            { value: "agent-memory", label: t("settings_agent_memory") },
+          ] as const} value={section === "agent-memory" ? section : "mcp-servers"}
+            onChange={(value) => navigate(settingsSectionPath(value), { replace: true })} />
+        </div>
+        {section === "agent-memory" ? <AgentMemorySection /> : (
+          <div className="relative min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="mx-auto max-w-3xl"><McpSettings /></div>
+          </div>
+        )}
+      </> : active === "external-agent" ? <ExternalAgentSection focusTokens={section === "access-tokens"} />
+        : active === "agent-harness" ? <AgentConfigTab /> : <CredentialsSection />}
     </SubnavPage>
   );
-}
-
-function AgentSectionContent({ section }: { section: SettingsSection }) {
-  switch (section) {
-    case "mcp-servers":
-      return <McpSettings />;
-    case "agent-memory":
-      return <AgentMemorySection />;
-    case "external-agent":
-      return <ExternalAgentSection />;
-    case "access-tokens":
-      return <AccessTokensSection />;
-    default:
-      return <AgentConfigTab />;
-  }
 }
 
 function McpSettings() {

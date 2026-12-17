@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, Loader2, Pencil, Play, Plus, Terminal, Trash2, UserCheck } from "lucide-react";
+import { Bot, Star, Loader2, Pencil, Play, Plus, Terminal, Trash2, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
+import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
 
 import { API } from "@/api";
@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
-import { ALL_PERMISSION_MODES, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
+import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
 import type {
   AgentConnection, AgentProviderGroup, CreateAgentConnectionRequest, TestConnectionResponse,
 } from "@/types/agent/agent-connection";
@@ -25,26 +25,24 @@ import { createProviderLabel } from "@/utils/providers/provider-models";
 
 import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
-import { AgentCliSection } from "./AgentCliSection";
 import { TestResultPanel } from "./TestResultPanel";
 
 interface Sources {
   direct: AgentConnection[];
+  favorites: string[];
   groups: AgentProviderGroup[];
   defaults: AgentSessionDefaultsResponse;
 }
 
 const engines: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", pi: "Pi", acp: "Antigravity / ACP" };
-const directKey = (id: number) => `direct:${id}`;
-const providerKey = (group: AgentProviderGroup) => `provider:${group.provider_id}`;
-
 export function CredentialsSection() {
   const { t } = useTranslation("dashboard");
   const issues = useSectionConfigIssues("arcreel-agent");
   const [data, setData] = useState<Sources | null>(null);
-  const [selection, setSelection] = useState<string | null>(null);
-  const [creating, setCreating] = useState<string | null>(null);
-  const [providerChosen, setProviderChosen] = useState(false);
+  const [editor, setEditor] = useState<"choose" | "oauth" | "provider" | AgentProviderGroup | null>(null);
+  const [statuses, setStatuses] = useState<CliEngineStatus[]>([]);
+  const [testGroup, setTestGroup] = useState<AgentProviderGroup | null>(null);
+  const [testMessage, setTestMessage] = useState<{ id: string; message: string; success: boolean } | null>(null);
   const [dialog, setDialog] = useState<{ edit?: AgentConnection; initial: CreateAgentConnectionRequest } | null>(null);
   const [remove, setRemove] = useState<AgentConnection | null>(null);
   const [result, setResult] = useState<{ id: number; response: TestConnectionResponse } | null>(null);
@@ -59,13 +57,13 @@ export function CredentialsSection() {
     const { signal } = controller;
     await Promise.all([
       API.listAgentConnections({ signal }), API.getAgentModelOptions({ signal }), API.getAgentSessionDefaults({ signal }),
-    ]).then(([{ connections }, { provider_groups }, defaults]) => {
+    ]).then(([{ connections }, { provider_groups, favorites = [] }, defaults]) => {
       if (!signal.aborted) {
         const label = createProviderLabel(provider_groups.map((group) => group.provider_name));
         const groups = provider_groups.map((group) => ({
           ...group, provider_name: label(group.provider_id, group.provider_name),
         }));
-        setData({ direct: connections, groups, defaults });
+        setData({ direct: connections, groups, favorites, defaults });
         setError("");
       }
     }, (err: unknown) => {
@@ -80,13 +78,13 @@ export function CredentialsSection() {
     return () => request.current?.abort();
   }, [load]);
 
-  function select(key: string | null) {
-    setSelection(key);
-    setCreating(null);
-    setProviderChosen(false);
-    setResult(null);
-    setError("");
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    API.listAgentCliStatuses({ signal: controller.signal }).then(({ engines }) => {
+      if (!controller.signal.aborted) setStatuses(engines);
+    }, () => { /* Harness 管理页提供重新探测和错误详情。 */ });
+    return () => controller.abort();
+  }, []);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -102,21 +100,25 @@ export function CredentialsSection() {
     }
   }
 
-  async function afterChange(key: string | null) {
-    select(key);
+  async function afterChange() {
+    setEditor(null);
+    setResult(null);
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }
 
   async function saveDirect(req: CreateAgentConnectionRequest) {
     const edit = dialog?.edit;
-    const connection = edit
-      ? await API.updateAgentConnection(edit.id, {
-          display_name: req.display_name, model: req.model ?? null, cli_path: req.cli_path, cli_args: req.cli_args,
-          account_ref: req.account_ref, account_label: req.account_label, plan_tier: req.plan_tier,
-        })
-      : await API.createAgentConnection(req);
-    await afterChange(directKey(connection.id));
+    if (edit) {
+      await API.updateAgentConnection(edit.id, {
+        display_name: req.display_name, models: req.models, model: req.model ?? null,
+        cli_path: req.cli_path, cli_args: req.cli_args,
+        account_ref: req.account_ref, account_label: req.account_label, plan_tier: req.plan_tier,
+      });
+    } else {
+      await API.createAgentConnection(req);
+    }
+    await afterChange();
   }
 
   if (!data) return error ? (
@@ -124,134 +126,160 @@ export function CredentialsSection() {
   ) : <Loader2 aria-label={t("common:loading")} className="size-4 animate-spin" />;
 
   const { direct, groups, defaults } = data;
-  const current = defaults.provider_id ? `provider:${defaults.provider_id}`
-    : defaults.connection_id != null ? directKey(defaults.connection_id) : null;
-  const selected = creating ? null : selection ?? current ?? (direct[0] && directKey(direct[0].id));
-  const connection = direct.find((row) => directKey(row.id) === selected);
-  const group = groups.find((row) => providerKey(row) === selected);
-  const compatible = groups.filter((item) => item.models.some((model) =>
-    model.engine_options.some((route) => route.engine_kind === creating)));
-  const editingProvider = creating && providerChosen ? compatible[0] : group;
-
   async function save(patch: AgentSessionConfigPatch) {
     return run(async () => {
       const updated = await API.updateAgentSessionDefaults(patch);
       setData((old) => old && { ...old, defaults: updated });
-      if (patch.provider_id) select(`provider:${patch.provider_id}`);
+      if (patch.provider_id) setEditor(null);
       voidCall(useConfigStatusStore.getState().refresh());
     });
   }
 
-  function entry(key: string, label: string, icon: typeof Bot) {
-    const Icon = icon;
+  const changeEditor = (next: typeof editor) => confirmLeave(() => {
+    setEditor(next);
+    setError("");
+  }, { scope: "agent-target" });
+
+  const toggleFavorite = (key: string) => run(async () => {
+    const favorites = data.favorites.includes(key)
+      ? data.favorites.filter((item) => item !== key) : [...data.favorites, key];
+    const updated = await API.updateAgentModelFavorites(favorites);
+    setData((old) => old && { ...old, favorites: updated.favorites });
+  });
+
+  function harness(kind: string) {
+    const status = statuses.find((item) => item.engine_kind === kind);
     return (
-      <li key={key} aria-label={label} className="min-w-0">
-        <button
-          type="button" disabled={busy} aria-current={selected === key ? "true" : undefined}
-          onClick={() => { if (key !== selected) confirmLeave(() => select(key), { scope: "agent-target" }); }}
-          className={cn("flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            selected === key ? "bg-card font-medium text-primary shadow-sm" : "hover:bg-muted")}
-        >
-          <Icon className="size-4 shrink-0" aria-hidden />
-          <span title={label} className="min-w-0 flex-1 truncate">{label}</span>
-          {current === key && <Check className="size-4 shrink-0" aria-label={t("agent_is_default")} />}
-        </button>
-      </li>
+      <Link href={settingsSectionPath("agent-harness")}
+        className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs hover:text-primary">
+        {engines[kind] ?? kind}
+        {status && <> · {status.installed ? t("agent_cli_installed") : t("agent_install_link")}</>}
+      </Link>
     );
   }
 
+  const editing = typeof editor === "object" ? editor : null;
+  const candidates = editing ? [editing] : groups;
   return (
-    <>
-      {!creating && <ConfigIssueNotice issues={issues} />}
-      <div className="grid min-w-0 gap-6 @3xl/page:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
-        <aside className="flex min-w-0 flex-col gap-4 self-start rounded-xl bg-muted/50 p-3">
-          {!creating && <Button disabled={busy} onClick={() => confirmLeave(() => {
-            select(null);
-            setCreating("claude_code");
-          }, { scope: "agent-target" })}><Plus aria-hidden />{t("add_credential")}</Button>}
-          <div>
-            <h3 className="mb-1 text-sm font-medium text-muted-foreground">{t("agent_direct_group")}</h3>
-            <ul className="flex flex-col gap-1">
-              {direct.map((item) => entry(directKey(item.id), item.display_name, item.auth_mode === "oauth" ? UserCheck : Terminal))}
-            </ul>
-            {!direct.length && <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p>}
-          </div>
-          <div>
-            <h3 className="mb-1 text-sm font-medium text-muted-foreground">{t("agent_provider_group")}</h3>
-            <ul className="flex flex-col gap-1">
-              {groups.map((item) => entry(providerKey(item), item.provider_name, Bot))}
-            </ul>
-            {!groups.length && <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p>}
-          </div>
-        </aside>
-        <div className="flex min-w-0 flex-col gap-5">
-          {creating && (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xl font-semibold tracking-tight">{t("add_credential")}</h2>
-                <Button variant="ghost" onClick={() => confirmLeave(() => select(null), { scope: "agent-target" })}>{t("common:cancel")}</Button>
-              </div>
-              <AgentChoice label={t("agent_engine_override_label")} value={creating}
-                items={Object.entries(engines).map(([value, label]) => ({ value, label }))}
-                onChange={(kind) => confirmLeave(() => { setCreating(kind); setProviderChosen(false); }, { scope: "agent-target" })} />
-              <AgentCliSection key={creating} engineKind={creating} />
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">{t("agent_auth_mode_label")}</h3>
-                <div className="flex flex-wrap gap-2">
-                  {creating !== "pi" && <Button variant="outline" onClick={() => confirmLeave(() => {
-                    setProviderChosen(false);
-                    setDialog({ initial: { engine_kind: creating, auth_mode: "oauth" } });
-                  }, { scope: "agent-target" })}>
-                    <UserCheck aria-hidden />{t("agent_auth_mode_subscription")}
-                  </Button>}
-                  {creating === "acp" ? <Button variant="outline" onClick={() => setDialog({ initial: { engine_kind: "acp", auth_mode: "local_acp" } })}>
-                    <Terminal aria-hidden />{t("agent_auth_mode_local_acp")}
-                  </Button> : <Button variant={providerChosen ? "secondary" : "outline"} aria-pressed={providerChosen} onClick={() => setProviderChosen(true)}>
-                    <Bot aria-hidden />{t("agent_provider_group")}
-                  </Button>}
-                </div>
-              </div>
-              {providerChosen && !compatible.length && <div className="text-sm">
-                {t("agent_no_compatible")} <Link className="text-primary underline" href={settingsSectionPath("providers")}>{t("onboarding:settings_providers_title")}</Link>
-              </div>}
-            </>
-          )}
-          {connection && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="min-w-0 text-xl font-semibold tracking-tight wrap-anywhere">{connection.display_name}</h2>
-                <div className="flex flex-wrap gap-1">
-                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(async () => {
-                    setResult(null);
-                    setResult({ id: connection.id, response: await API.testAgentConnection(connection.id) });
-                  })}><Play aria-hidden />{t("cred_test_label")}</Button>
-                  <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
-                    onClick={() => setDialog({ edit: connection, initial: connection })}><Pencil aria-hidden /></Button>
-                  <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_delete_label")}
-                    onClick={() => setRemove(connection)}><Trash2 aria-hidden /></Button>
-                </div>
-              </div>
-              <p className="text-sm wrap-anywhere text-muted-foreground" translate="no">
-                {connection.auth_mode === "local_acp" ? [connection.cli_path, ...(connection.cli_args ?? [])].join(" ")
-                  : [connection.account_label, connection.plan_tier].filter(Boolean).join(" · ")}
-              </p>
-              {result?.id === connection.id && <TestResultPanel result={result.response} />}
-              {connection.auth_mode !== "local_acp" && <AgentCliSection key={connection.engine_kind} engineKind={connection.engine_kind} />}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm wrap-anywhere">
-                {connection.model || t("agent_switch_model_cli_default")}
-                {(current !== selected || defaults.model !== connection.model) && <Button disabled={busy} onClick={() => void run(async () => {
-                  await API.activateAgentConnection(connection.id);
-                  await afterChange(directKey(connection.id));
-                })}>{t("agent_set_default")}</Button>}
-              </div>
-            </>
-          )}
-          {editingProvider && <ProviderTarget key={creating ?? providerKey(editingProvider)} groups={creating ? compatible : [editingProvider]}
-            engine={creating} defaults={defaults} save={save} busy={busy} />}
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <SessionDefaults data={data} busy={busy} save={save} />
-        </div>
+    <section className="mx-auto flex max-w-280 flex-col gap-5">
+      <ConfigIssueNotice issues={issues} />
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold tracking-tight">
+          {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}
+        </h2>
+        {editor ? <Button variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
+          : <Button disabled={busy} onClick={() => changeEditor("choose")}><Plus aria-hidden />{t("add_credential")}</Button>}
       </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {editor && !editing && (
+        <div className="flex flex-col items-start gap-2">
+          <div className="grid w-full gap-3 @xl/page:grid-cols-2">
+            <Button className="h-16" variant={editor === "provider" ? "secondary" : "outline"}
+              aria-pressed={editor === "provider"} onClick={() => changeEditor("provider")}>
+              <Bot aria-hidden />{t("agent_provider_group")}
+            </Button>
+            <Button className="h-16" variant={editor === "oauth" ? "secondary" : "outline"}
+              aria-pressed={editor === "oauth"} onClick={() => changeEditor("oauth")}>
+              <UserCheck aria-hidden />{t("agent_auth_mode_subscription")}
+            </Button>
+          </div>
+          <Button variant="ghost" onClick={() => confirmLeave(() => {
+            setEditor("choose");
+            setDialog({ initial: { engine_kind: "acp", auth_mode: "local_acp" } });
+          }, { scope: "agent-target" })}>
+            <Terminal aria-hidden />{t("agent_auth_mode_local_acp")}
+          </Button>
+        </div>
+      )}
+      {editor === "oauth" && <div className="flex flex-wrap gap-2">
+        {["claude_code", "codex", "acp"].map((kind) => (
+          <Button key={kind} variant="outline" onClick={() => setDialog({ initial: { engine_kind: kind, auth_mode: "oauth" } })}>
+            {kind === "acp" ? "Antigravity" : engines[kind]}
+          </Button>
+        ))}
+      </div>}
+      {(editor === "provider" || editing) && (candidates.length
+        ? <ProviderTarget groups={candidates} defaults={defaults} save={save} busy={busy}
+            favorites={data.favorites} toggleFavorite={toggleFavorite} />
+        : <p className="text-sm">{t("agent_no_compatible")}{" "}
+            <Link className="text-primary underline" href={settingsSectionPath("providers", { cap: "text" })}>{t("provider_enable")} →</Link>
+          </p>)}
+      {!editor && <>
+        {!direct.length && !groups.length && <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p>}
+        {direct.map((item) => {
+          const active = defaults.connection_id === item.id && !defaults.provider_id;
+          const local = item.auth_mode === "local_acp";
+          const account = [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
+          return (
+            <AgentCard key={item.id} title={item.display_name} active={active}
+              source={local ? t("agent_local") : t("agent_subscription")}
+              status={local
+                ? <span className="text-xs text-muted-foreground" translate="no">ACP · {[item.cli_path, ...(item.cli_args ?? [])].join(" ")}</span>
+                : <>{harness(item.engine_kind)}{account && <span className="text-xs">{account}</span>}</>}
+              model={item.model} models={item.models ?? []}
+              actions={<>
+                {(!active || defaults.model !== item.model) && <Button size="sm" variant="outline" disabled={busy}
+                  onClick={() => void run(async () => { await API.activateAgentConnection(item.id); await afterChange(); })}>
+                  {t("agent_set_default")}
+                </Button>}
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => {
+                  setResult(null);
+                  setResult({ id: item.id, response: await API.testAgentConnection(item.id) });
+                })}><Play aria-hidden />{t("cred_test_label")}</Button>
+                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
+                  onClick={() => setDialog({ edit: item, initial: item })}><Pencil aria-hidden /></Button>
+                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_delete_label")}
+                  onClick={() => setRemove(item)}><Trash2 aria-hidden /></Button>
+              </>}>
+              {result?.id === item.id && <TestResultPanel result={result.response} />}
+            </AgentCard>
+          );
+        })}
+        {groups.map((group) => {
+          const active = defaults.provider_id === group.provider_id;
+          const model = defaultModel(group, defaults);
+          return (
+            <AgentCard key={group.provider_id} title={group.provider_name} active={active}
+              source={t("providers")} model={model.model_id} models={group.models.map((m) => m.model_id)}
+              status={harness((active && defaults.engine_kind) || model.default_engine_kind)}
+              actions={<>
+                {!active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void save({
+                  source_kind: "provider", provider_id: group.provider_id, model: model.model_id,
+                  engine_kind: model.default_engine_kind, wire_protocol: model.default_wire_protocol, reasoning_effort: null,
+                })}>{t("agent_set_default")}</Button>}
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setTestGroup(group)}>
+                  <Play aria-hidden />{t("cred_test_label")}
+                </Button>
+                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
+                  onClick={() => changeEditor(group)}><Pencil aria-hidden /></Button>
+              </>}>
+              {testMessage?.id === group.provider_id && <p role="status" className={testMessage.success ? "text-sm text-good" : "text-sm text-destructive"}>{testMessage.message}</p>}
+            </AgentCard>
+          );
+        })}
+        <SessionDefaults data={data} busy={busy} save={save} />
+      </>}
+      <AlertDialog open={!!testGroup} onOpenChange={(open) => { if (!open) setTestGroup(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("pm_test_confirm_title")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {testGroup && defaultModel(testGroup, defaults).model_id} · {t("pm_test_confirm_billing_note")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void run(async () => {
+              if (!testGroup) return;
+              const id = testGroup.provider_id;
+              const model = defaultModel(testGroup, defaults);
+              setTestMessage(null);
+              const response = await API.testTextModel({ backend: id + "/" + model.model_id });
+              setTestMessage({ id, message: response.message, success: response.success });
+            })}>{t("pm_test_confirm_action")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial}
         onSubmit={saveDirect} onClose={() => setDialog(null)} />}
       <AlertDialog open={!!remove} onOpenChange={(open) => { if (!open && !busy) setRemove(null); }}>
@@ -266,74 +294,121 @@ export function CredentialsSection() {
               if (!remove) return;
               await API.deleteAgentConnection(remove.id);
               setRemove(null);
-              await afterChange(null);
+              await afterChange();
             })}>{t("cred_delete_action")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </section>
   );
 }
 
 type SaveDefaults = (patch: AgentSessionConfigPatch) => Promise<boolean>;
 
-function ProviderTarget({ groups, engine, defaults, busy, save }: {
+function defaultModel(group: AgentProviderGroup, defaults: AgentSessionDefaultsResponse) {
+  return group.models.find((m) => group.provider_id === defaults.provider_id && m.model_id === defaults.model) ?? group.models[0];
+}
+
+function AgentCard({ title, active, source, model, models, status, actions, children }: {
+  title: string;
+  active: boolean;
+  source: string;
+  model: string | null;
+  models: string[];
+  status: React.ReactNode;
+  actions: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation("dashboard");
+  const count = models.filter((id) => id !== model).length;
+  return (
+    <article aria-label={title} className="surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-medium">{title}</h3>
+            {active && <Badge>{t("agent_is_default")}</Badge>}
+            <Badge variant="outline">{source}</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {status}
+            <span translate="no">{model || t("agent_cli_default")}</span>
+            {count > 0 && <span title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">{actions}</div>
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function ProviderTarget({ groups, defaults, busy, save, favorites, toggleFavorite }: {
   groups: AgentProviderGroup[];
-  engine: string | null;
   defaults: AgentSessionDefaultsResponse;
   busy: boolean;
   save: SaveDefaults;
+  favorites: string[];
+  toggleFavorite: (key: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation("dashboard");
-  const [changed, setChanged] = useState(false);
-  const initial = groups.find((item) => item.provider_id === defaults.provider_id);
-  const [provider, setProvider] = useState(initial?.provider_id);
-  const [modelId, setModelId] = useState(initial ? defaults.model : null);
-  const [routeId, setRouteId] = useState(initial ? `${defaults.engine_kind}:${defaults.wire_protocol}` : "");
+  const [provider, setProvider] = useState(defaults.provider_id);
+  const [modelId, setModelId] = useState<string | null>(null);
+  const [routeId, setRouteId] = useState("");
   const group = groups.find((item) => item.provider_id === provider) ?? groups[0];
-  const models = group.models.filter((item) => !engine || item.engine_options.some((route) => route.engine_kind === engine));
-  const model = models.find((item) => item.model_id === modelId) ?? models[0];
-  const routes = model.engine_options.filter((item) => !engine || item.engine_kind === engine)
-    .map((item) => ({ ...item, value: `${item.engine_kind}:${item.wire_protocol}`,
-      label: `${engines[item.engine_kind] ?? item.engine_kind} · ${t(`agent_protocol_${item.wire_protocol}`)}` }));
-  const route = routes.find((item) => item.value === routeId) ?? routes[0];
-  const isDefault = group.provider_id === defaults.provider_id && model.model_id === defaults.model &&
-    route.engine_kind === defaults.engine_kind && route.wire_protocol === defaults.wire_protocol;
-  const apply = async () => {
-    const saved = await save({
-      source_kind: "provider", provider_id: group.provider_id, model: model.model_id, engine_kind: route.engine_kind,
-      wire_protocol: route.wire_protocol, reasoning_effort: isDefault ? defaults.reasoning_effort : null,
-    });
-    if (saved) setChanged(false);
-    return saved;
-  };
-  useLeaveGuard({ scope: "agent-target", dirty: changed && !isDefault, saving: busy, save: apply });
+  const model = group.models.find((item) => item.model_id === modelId) ?? defaultModel(group, defaults);
+  const routes = model.engine_options.map((item) => ({
+    ...item, value: item.engine_kind + ":" + item.wire_protocol,
+    label: (engines[item.engine_kind] ?? item.engine_kind) + " · " + t("agent_protocol_" + item.wire_protocol),
+  }));
+  const current = group.provider_id === defaults.provider_id && model.model_id === defaults.model;
+  const route = routes.find((item) => item.value === routeId)
+    ?? routes.find((item) => current && item.engine_kind === defaults.engine_kind && item.wire_protocol === defaults.wire_protocol)
+    ?? routes.find((item) => item.engine_kind === model.default_engine_kind && item.wire_protocol === model.default_wire_protocol)
+    ?? routes[0];
+  const isDefault = current && route.engine_kind === defaults.engine_kind && route.wire_protocol === defaults.wire_protocol;
+  const apply = () => save({
+    source_kind: "provider", provider_id: group.provider_id, model: model.model_id, engine_kind: route.engine_kind,
+    wire_protocol: route.wire_protocol, reasoning_effort: isDefault ? defaults.reasoning_effort : null,
+  });
+  useLeaveGuard({ scope: "agent-target", dirty: !isDefault && !!(modelId || routeId || provider !== defaults.provider_id), saving: busy, save: apply });
   const link = providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id, model: model.model_id } : { preset: group.provider_id, model: model.model_id });
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {engine ? <AgentChoice label={t("providers")} value={group.provider_id}
+    <div className="surface-raised flex min-w-0 flex-col gap-4 p-4 ring-1 ring-border/60">
+      <AgentChoice label={t("providers")} value={group.provider_id} disabled={busy || groups.length === 1}
         items={groups.map((item) => ({ value: item.provider_id, label: item.provider_name }))}
-        onChange={(id) => { setChanged(true); setProvider(id); setModelId(null); setRouteId(""); }} disabled={busy} />
-        : <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">{group.provider_name}</h2>}
+        onChange={(id) => { setProvider(id); setModelId(null); setRouteId(""); }} />
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="text-muted-foreground wrap-anywhere">
-          {[group.plan_label, group.credential_label, t(`agent_billing_mode_${group.billing_mode}`)].filter(Boolean).join(" · ")}
+          {[group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")}
         </span>
         <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
       </div>
-      <div className="grid min-w-0 gap-3 @4xl/page:grid-cols-2">
-        <AgentChoice label={t("default_model")} value={model.model_id} disabled={busy}
-          items={models.map((item) => ({ value: item.model_id, label: item.display_name || item.model_id }))}
-          onChange={(id) => { setChanged(true); setModelId(id); setRouteId(""); }} />
-        <AgentChoice label={t("agent_wire_protocol_label")} value={route.value} items={routes} disabled={busy || routes.length === 1} onChange={(id) => { setChanged(true); setRouteId(id); }} />
+      <p className="text-sm text-muted-foreground">{t("agent_all_models")}</p>
+      <div className="flex flex-wrap gap-2">
+        {group.models.map((item) => {
+          const key = "provider:" + group.provider_id + ":" + item.model_id;
+          const starred = favorites.includes(key);
+          const name = item.display_name || item.model_id;
+          return <Button key={key} disabled={busy} size="sm" variant={starred ? "secondary" : "outline"}
+            aria-pressed={starred} aria-label={t(starred ? "agent_picker_unfavorite" : "agent_picker_favorite", { name })}
+            onClick={() => void toggleFavorite(key)}>
+            <Star aria-hidden className={starred ? "fill-current text-warn" : undefined} />{name}
+          </Button>;
+        })}
       </div>
-      {!engine && <AgentCliSection key={route.engine_kind} engineKind={route.engine_kind} />}
+      <AgentChoice label={t("default_model")} value={model.model_id} disabled={busy}
+        items={group.models.map((item) => ({ value: item.model_id, label: item.display_name || item.model_id }))}
+        onChange={(id) => { setModelId(id); setRouteId(""); }} />
+      <details className="text-sm">
+        <summary className="mb-2 cursor-pointer">{t("arcreel_agent_advanced")} · {route.label}</summary>
+        <AgentChoice label={"Harness · " + t("agent_wire_protocol_label")} value={route.value}
+          items={routes} disabled={busy || routes.length === 1} onChange={setRouteId} />
+      </details>
       <div className="flex flex-wrap items-center gap-2">
-        {isDefault && !engine
-          ? <span className="inline-flex items-center gap-1 text-sm font-medium text-primary"><Check aria-hidden className="size-4" />{t("agent_is_default")}</span>
-          : <Button disabled={busy} onClick={() => void apply()}>{t("agent_set_default")}</Button>}
+        <Button disabled={busy || isDefault} onClick={() => void apply()}>{t("agent_set_default")}</Button>
         <p className="text-xs text-muted-foreground">{t("agent_defaults_hint")}</p>
       </div>
     </div>

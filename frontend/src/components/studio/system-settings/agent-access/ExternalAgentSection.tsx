@@ -1,22 +1,22 @@
-import { useId, useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
-
-import { settingsSectionPath } from "@/app-routes";
-import { Button, buttonVariants } from "@/components/ui/button";
-
+import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
+import { AccessTokensSection } from "./AccessTokensSection";
 import { CopyableValue } from "./CopyableValue";
-import { CreateAccessTokenDialog } from "./CreateAccessTokenDialog";
 
 const MCP_ENDPOINT = `${window.location.origin}/mcp`;
 const INSTALL_COMMAND = "npx skills add ArcReel/skills";
 const SETUP_SKILL = "setup-arcreel-skills";
 const INSTALL_GUIDE_URL = `${window.location.origin}/agent-installation-guide.md`;
 
-export function ExternalAgentSection() {
+export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) {
   const { t } = useTranslation("dashboard");
-  const [createOpen, setCreateOpen] = useState(false);
+  const tokens = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusTokens || !tokens.current) return;
+    tokens.current.focus({ preventScroll: true });
+    return scrollIntoViewUntilSettled(tokens.current, { block: "start" }, "blur");
+  }, [focusTokens]);
   const stepsLabelId = useId();
   const agentPrompt = t("ext_agent_prompt", { guideUrl: INSTALL_GUIDE_URL });
 
@@ -26,6 +26,14 @@ export function ExternalAgentSection() {
         <h2 className="text-xl font-semibold tracking-tight">{t("settings_external_agent")}</h2>
         <p className="max-w-[40em] text-sm text-muted-foreground">{t("ext_agent_desc")}</p>
       </div>
+
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium">{t("ext_agent_prompt_title")}</h3>
+          <p className="max-w-[40em] text-sm text-muted-foreground">{t("ext_agent_prompt_desc")}</p>
+        </div>
+        <CopyableValue value={agentPrompt} copyLabel={t("ext_agent_copy_prompt")} multiline />
+      </section>
 
       <section aria-labelledby={stepsLabelId} className="flex flex-col gap-3">
         <h3 id={stepsLabelId} className="sr-only">
@@ -51,29 +59,10 @@ export function ExternalAgentSection() {
               copyLabel={t("ext_agent_copy_mcp_endpoint")}
             />
           </Step>
-          <Step index={3} title={t("ext_agent_step_token_title")} description={t("ext_agent_step_token_desc")}>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus aria-hidden data-icon="inline-start" />
-                {t("access_token_create")}
-              </Button>
-              <Link href={settingsSectionPath("access-tokens")} className={buttonVariants({ variant: "ghost" })}>
-                {t("ext_agent_manage_tokens")}
-              </Link>
-            </div>
-          </Step>
         </ol>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-sm font-medium">{t("ext_agent_prompt_title")}</h3>
-          <p className="max-w-[40em] text-sm text-muted-foreground">{t("ext_agent_prompt_desc")}</p>
-        </div>
-        <CopyableValue value={agentPrompt} copyLabel={t("ext_agent_copy_prompt")} multiline />
-      </section>
-
-      <CreateAccessTokenDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <div ref={tokens} tabIndex={-1}><AccessTokensSection /></div>
     </div>
   );
 }

@@ -7,6 +7,9 @@ interface Plan {
   label: string;
   href: string;
   configured: boolean;
+  media: string[];
+  models: number;
+  sponsor?: ProviderInfo["sponsor"];
 }
 
 export interface Vendor {
@@ -22,6 +25,7 @@ export function providerGroups(
   providers: ProviderInfo[],
   custom: CustomProviderInfo[],
   newPlanLabel: string,
+  endpointMedia: Record<string, string>,
 ) {
   const builtin = new Map<string, Vendor>();
   for (const provider of providers) {
@@ -40,6 +44,9 @@ export function providerGroups(
       id: provider.id,
       label: provider.plan_label || provider.display_name,
       href: providerSettingsPath({ preset: provider.id }),
+      media: provider.media_types,
+      models: Object.keys(provider.models).length,
+      sponsor: provider.sponsor,
       configured: provider.status === "ready",
     });
   }
@@ -54,6 +61,8 @@ export function providerGroups(
       label: label(id, provider.display_name),
       href: providerSettingsPath({ custom: provider.id }),
       configured: true,
+      media: provider.models.map((model) => endpointMedia[model.endpoint]),
+      models: provider.models.length,
     };
     if (provider.discovery_format === "comfyui") comfy.plans.push(plan);
     else connections.push({ id, label: plan.label, initial: Array.from(provider.display_name)[0], plans: [plan] });
@@ -63,6 +72,8 @@ export function providerGroups(
     label: newPlanLabel,
     href: settingsSectionPath("providers", { custom: "new", provider: "comfyui" }),
     configured: false,
+    media: ["image", "video"],
+    models: 0,
   });
-  return { builtin: Array.from(builtin.values()), connections };
+  return [...builtin.values(), ...connections];
 }

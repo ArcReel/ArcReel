@@ -339,7 +339,7 @@ html[data-studio-glass][data-sg-transparency="reduce"] .glass-media {
     html[data-studio-glass] .glass-media { background: rgb(18 19 23 / .9); }
 }
 
-/* ---------- 减弱动态：显式开关与系统设置走同一个属性 ----------
+/* ---------- 减弱动态：跟随系统设置 ----------
    保留淡入淡出与颜色过渡，去掉位移、缩放与持续动画。 */
 html[data-studio-glass][data-sg-motion="reduce"] {
     --duration-fast: 0ms;

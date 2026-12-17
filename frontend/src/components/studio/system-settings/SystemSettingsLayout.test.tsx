@@ -109,17 +109,46 @@ describe("SystemSettingsLayout", () => {
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
   });
 
-  it("从外观页更改动效时立即更新有效状态，不影响透明度", async () => {
+  it("旧外观链接打开通用页，在主题预览卡中切换主题", async () => {
     const user = userEvent.setup();
     renderPage("/app/settings", "section=appearance");
-    const motion = screen.getByRole("group", { name: "减弱动态" });
-    const transparency = screen.getByRole("group", { name: "减少透明度" });
-    await user.click(within(motion).getByRole("button", { name: "始终开启" }));
-    expect(screen.getByText("当前已开启")).toBeVisible();
-    await user.click(within(motion).getByRole("button", { name: "始终关闭" }));
-    expect(screen.queryByText("当前已开启")).not.toBeInTheDocument();
-    expect(within(transparency).getByRole("button", { name: "跟随系统" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(within(motion).getByRole("button", { name: "跟随系统" }));
+    expect(screen.getByRole("link", { name: "通用" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("radio", { name: /深色/ }));
+    expect(document.documentElement).toHaveClass("dark");
+    await user.click(screen.getByRole("radio", { name: /跟随系统/ }));
+  });
+
+  it("按能力筛选厂商，进入详情后返回原筛选，并显示独立赞助入口", async () => {
+    const user = userEvent.setup();
+    const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
+    vi.mocked(API.getProviders).mockResolvedValue({ providers: [
+      ...makeProviders().providers,
+      ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
+    ] });
+    renderPage("/app/settings", "section=providers&cap=audio");
+    expect(await screen.findByRole("link", { name: /获取 API Key/ })).toHaveAttribute("href", sponsor.url);
+    expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "全部" }));
+    await user.click(screen.getByRole("link", { name: "视频" }));
+    await user.click(screen.getByRole("link", { name: /Google Gemini/ }));
+    expect(await screen.findByRole("link", { name: "返回供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=video");
+  });
+
+  it.each([
+    ["section=general&focus=deleted-projects", "已删除项目"],
+    ["section=media-storage", "媒体存储"],
+  ])("旧地址 %s 打开存储页并聚焦目标", (search, title) => {
+    renderPage("/app/settings", search);
+    expect(screen.getByRole("link", { name: "存储与回收站" })).toHaveAttribute("aria-current", "page");
+    expect(document.activeElement).toContainElement(screen.getByRole("heading", { name: title }));
+  });
+
+  it("通过旧的令牌地址同时访问自动配置提示词与令牌管理", async () => {
+    vi.spyOn(API, "listApiKeys").mockResolvedValue([]);
+    renderPage("/app/settings", "section=access-tokens");
+    expect(screen.getByRole("link", { name: "外部接入" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText(/agent-installation-guide.md/)).toBeVisible();
+    expect(await screen.findByRole("button", { name: "创建访问令牌" })).toBeVisible();
   });
 
   it("厂商列表刚出现时切到默认模型，默认选中的厂商不会把用户带回详情", async () => {

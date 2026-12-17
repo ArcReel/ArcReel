@@ -13,9 +13,9 @@ export function ProvidersSettingsView({ section }: { section: SettingsSection })
   const items: SubnavItem[] = [
     { section: "providers", label: t("provider_plans"), tier: "bleed" },
     { section: "default-models", label: t("settings_default_models"), tier: "constrained" },
+    { section: "endpoints", label: t("provider_endpoints"), tier: "bleed", advanced: true },
+    { section: "market", label: t("provider_market"), tier: "full", advanced: true },
     { section: "asset-library", label: t("settings_asset_library"), tier: "constrained", advanced: true },
-    { section: "endpoints", label: t("ce_section_title"), tier: "bleed", advanced: true },
-    { section: "market", label: t("market_section_title"), tier: "full", advanced: true },
   ];
   return (
     <SubnavPage label={t("settings_nav_providers")} items={items} active={section}>

@@ -24,7 +24,7 @@ For a first installation, follow the [Docker steps in Getting Started](./getting
 
 ### What should I do if ArcReel does not open after Docker starts, or the container keeps restarting? {#docker-wont-start}
 
-From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). See [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) for permission modes and per-engine state volumes.
+From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). See [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) for permission modes and per-Harness state volumes.
 
 ### What are the default login credentials? What should I do if I forget the password? {#default-login}
 
@@ -48,20 +48,20 @@ Back up first, then follow [Upgrades](../ops/deployment.md#upgrade) to pull the 
 
 ### Where are projects and configuration stored? How do I back them up or migrate them? {#where-is-data}
 
-The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`). If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
+The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and per-Harness state directories (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`). If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
 
 ## Initial configuration and the Agent {#setup-and-assistant}
 
 ### Which credentials do I need to configure before starting production? {#required-credentials}
 
-Configure API keys under Settings → Providers ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → Agent. If generation fails, first check which model Project Settings actually selects.
+Configure API keys under Settings → Providers & Models ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → Agent. If generation fails, first check which model Project Settings actually selects.
 
 ### Can I use ArcReel Agent with only an OpenAI-compatible endpoint? {#openai-compatible-agent}
 
 Yes. Check whether your provider supports Chat Completions or Responses. A service that only offers `/chat/completions` works without an Anthropic endpoint.
 
-1. Under Settings → Providers, [connect your custom API gateway](./providers.md#agent-gateway) and enable a text model. Check its primary call endpoint in Model Settings. Model discovery alone does not confirm protocol compatibility.
-2. Check the [engine CLI](./agent-engines.md#cli-lifecycle) under Settings → Agent. Chat Completions uses Pi. Responses defaults to Codex.
+1. Under Settings → Providers & Models, [connect your custom API gateway](./providers.md#agent-gateway) and enable a text model. Check its primary call endpoint in Model Settings. Model discovery alone does not confirm protocol compatibility.
+2. Check the [Harness CLI](./agent-engines.md#cli-lifecycle) under Settings → Agent. Chat Completions uses Pi. Responses defaults to Codex.
 3. Start a new conversation, select the model, and send a message. “Send Test Message” on the provider page only checks text generation. A real conversation verifies that the Agent can start and reply.
 
 ### How do I make the Agent start or resume production? {#start-or-resume-assistant}
@@ -70,7 +70,7 @@ Open the Agent on the right side of the project and simply ask it to “start pr
 
 If the Agent reports that you are not logged in, cannot start, or have no available model, check:
 
-- For unified provider models: confirm that a valid credential and at least one supported text model are enabled under Settings → Providers, and that the corresponding engine CLI is installed under Settings → Agent.
+- For unified provider models: confirm that a valid credential and at least one supported text model are enabled under Settings → Providers & Models, and that the corresponding Harness CLI is installed under Settings → Agent.
 - For OAuth subscription direct connections: confirm under Settings → Agent that the connection is saved, OAuth is signed in, and the corresponding CLI is installed.
 - For local ACP direct connections: confirm under Settings → Agent that the connection is saved and the local ACP command is configured and executable.
 
@@ -82,8 +82,8 @@ These messages mean that the underlying agent CLI process did not start normally
 
 1. Confirm that the provider credential and text model are enabled, the subscription is signed in or the local ACP command works. Check that the model ID matches one available on the server. You can [install managed releases](./agent-engines.md#cli-lifecycle) of Claude Code, Codex, Pi and Antigravity under **Settings → Agent**.
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
-3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
-4. Download the diagnostic bundle from Settings → General and inspect the specific upstream status code near the time of the error.
+3. For OAuth connections in Docker, confirm that the Harness state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
+4. Download the diagnostic bundle from Settings → Storage & Trash and inspect the specific upstream status code near the time of the error.
 
 A successful connectivity check proves only that a minimal request succeeded. Long sessions may still be affected by quotas, context limits, rate limits, or proxy timeouts.
 
@@ -258,7 +258,7 @@ There is no fixed “price per minute” that applies to every project. Evaluate
 
 Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Project Settings → Files & backup**, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
 
-Deleting a whole project moves it to **Deleted projects** in Settings → General. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
+Deleting a whole project moves it to **Deleted projects** in Settings → Storage & Trash. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
 
 ### What is the difference between a project ZIP and a full-instance backup? {#project-zip-vs-full-backup}
 
@@ -275,7 +275,7 @@ A current-version-only ZIP keeps the selected upload record and snapshot for a m
 
 The project trash is not included in a project ZIP, while a full data-root backup keeps its deletion records. For how to use the project trash, see [File View and Project Trash](./files-and-trash.md).
 
-A deleted project goes to **Deleted projects** in Settings → General, together with its project trash, and is kept for 30 days. You can restore it as a whole or delete it permanently; see [Deleted projects](./files-and-trash.md#deleted-projects).
+A deleted project goes to **Deleted projects** in Settings → Storage & Trash, together with its project trash, and is kept for 30 days. You can restore it as a whole or delete it permanently; see [Deleted projects](./files-and-trash.md#deleted-projects).
 
 When an imported project has the same name as an existing one, choosing **Overwrite Existing Project** is the same as deleting the existing project and then importing: the existing project's queued tasks are cancelled; its tasks, usage records, and Agent sessions stay with the deleted project instead of carrying over to the imported one; and the existing project, including its Agent memory, goes to **Deleted projects**. To keep both projects, choose **Auto Rename and Import**.
 
@@ -311,7 +311,7 @@ A generic frontend error cannot identify the root cause. First expand the task e
 docker compose logs arcreel
 ```
 
-You can also download the diagnostic bundle from Settings → General. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
+You can also download the diagnostic bundle from Settings → Storage & Trash. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
 
 ### How do I submit an actionable issue? {#how-to-report-issue}
 

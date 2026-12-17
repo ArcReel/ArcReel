@@ -1,3 +1,5 @@
+import { Link } from "wouter";
+import { settingsSectionPath } from "@/app-routes";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -111,8 +113,12 @@ function ChannelCard({
   );
 }
 
-function NoProviders({ message }: { message: string }) {
-  return <p className="text-sm text-muted-foreground">{message}</p>;
+function NoProviders({ cap }: { cap: string }) {
+  const { t } = useTranslation("dashboard");
+  return <p className="text-sm text-muted-foreground">
+    {t(`no_${cap}_providers_hint`)}{" "}
+    <Link className="text-primary hover:underline" href={settingsSectionPath("providers", { cap })}>{t("provider_enable")} →</Link>
+  </p>;
 }
 
 function FieldHint({ id, children }: { id?: string; children: React.ReactNode }) {
@@ -423,7 +429,7 @@ export function MediaModelSection() {
             )}
           </LayeredModelFields>
         ) : (
-          <NoProviders message={t("no_video_providers_hint")} />
+          <NoProviders cap="video" />
         )}
         {recommendationNotice("video")}
 
@@ -507,7 +513,7 @@ export function MediaModelSection() {
             lifecycle={lifecycle}
           />
         ) : (
-          <NoProviders message={t("no_image_providers_hint")} />
+          <NoProviders cap="image" />
         )}
         {recommendationNotice("image")}
       </ChannelCard>
@@ -541,7 +547,7 @@ export function MediaModelSection() {
             planRiskProviders={planRiskProviders}
           />
         ) : (
-          <NoProviders message={t("no_text_providers_hint")} />
+          <NoProviders cap="text" />
         )}
         {recommendationNotice("text")}
       </ChannelCard>
@@ -569,7 +575,7 @@ export function MediaModelSection() {
             {recommendationNotice("audio")}
           </div>
         ) : (
-          <NoProviders message={t("no_audio_providers_hint")} />
+          <NoProviders cap="audio" />
         )}
 
         <div className="flex flex-col gap-1.5">

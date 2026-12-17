@@ -24,7 +24,7 @@ sidebar_position: 11
 
 ### Docker 启动后打不开，或者容器反复重启怎么办？ {#docker-wont-start}
 
-在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)；容器权限与多引擎状态卷配置见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
+在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)；容器权限与多 Harness 状态卷配置见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
 
 ### 默认登录账号是什么？忘记密码怎么办？ {#default-login}
 
@@ -48,20 +48,20 @@ docker compose up -d --force-recreate
 
 ### 项目和配置存在哪里？怎样备份或迁移？ {#where-is-data}
 
-默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 与各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
+默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 与各 Harness 状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
 
 ## 首次配置与 Agent {#setup-and-assistant}
 
 ### 开始制作前需要配置哪些凭据？ {#required-credentials}
 
-在「设置 → 供应商」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → Agent」单独配置[智能体直连](./providers.md#assistant-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
+在「设置 → 供应商与模型」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → Agent」单独配置[智能体直连](./providers.md#assistant-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
 
 ### 只有 OpenAI 兼容接口，能用 ArcReel Agent 吗？ {#openai-compatible-agent}
 
 可以。先确认供应商支持的是 Chat Completions 还是 Responses。只提供 `/chat/completions` 的服务也能用，无需另配 Anthropic 接口。
 
-1. 在「设置 → 供应商」[接入自定义 API 网关](./providers.md#agent-gateway)，启用文本模型。在「模型设置」核对主调用端点，仅通过模型发现还不能确认协议匹配。
-2. 在「设置 → Agent」检查[引擎 CLI](./agent-engines.md#cli-lifecycle)。Chat Completions 使用 Pi，Responses 默认使用 Codex。
+1. 在「设置 → 供应商与模型」[接入自定义 API 网关](./providers.md#agent-gateway)，启用文本模型。在「模型设置」核对主调用端点，仅通过模型发现还不能确认协议匹配。
+2. 在「设置 → Agent」检查[Harness CLI](./agent-engines.md#cli-lifecycle)。Chat Completions 使用 Pi，Responses 默认使用 Codex。
 3. 新建会话，选中该模型并发送一条消息。供应商页的「发送测试消息」只验证文本调用，实际对话才能验证 Agent 是否能启动并回复。
 
 ### 怎样让 Agent 开始或继续制作？ {#start-or-resume-assistant}
@@ -70,7 +70,7 @@ docker compose up -d --force-recreate
 
 如果 Agent 提示未登录、无法启动或没有可用模型，先确认：
 
-- 使用统一供应商模型时，在「设置 → 供应商」已配置有效凭证并启用至少一个受支持的文本模型，且在「设置 → Agent」已安装对应承载引擎的 CLI；
+- 使用统一供应商模型时，在「设置 → 供应商与模型」已配置有效凭证并启用至少一个受支持的文本模型，且在「设置 → Agent」已安装对应承载 Harness 的 CLI；
 - 使用 OAuth 订阅直连时，在「设置 → Agent」确认直连已保存、OAuth 已登录且对应 CLI 已安装就绪；
 - 使用本地 ACP 直连时，在「设置 → Agent」确认直连已保存且本地 ACP 命令配置正确、可执行。
 
@@ -82,8 +82,8 @@ docker compose up -d --force-recreate
 
 1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。Claude Code、Codex、Pi 和 Antigravity 均可在「设置 → Agent」[安装托管版本](./agent-engines.md#cli-lifecycle)。
 2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
-3. OAuth 接入在容器重建后是否挂载了对应引擎的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
-4. 在「设置 → 通用」下载诊断包，查看报错时间点附近的具体上游状态码。
+3. OAuth 接入在容器重建后是否挂载了对应 Harness 的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
+4. 在「设置 → 存储与回收站」下载诊断包，查看报错时间点附近的具体上游状态码。
 
 连通性检查只代表最小请求成功；长会话仍可能受到额度、上下文长度、限流或代理超时影响。
 
@@ -258,7 +258,7 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 
 能。项目内的删除，无论由你还是 Agent 发起，都会成为项目回收站里的一条删除记录，保留 30 天。在「项目设置 → 文件与备份」里打开「项目回收站」分区，选择记录点「恢复」。恢复只新增，不覆盖现有内容；原名或原编号已被占用时，恢复的对象会换名或换编号，提示里会写明新名。
 
-删除整个项目则进入「设置 → 通用」的「已删除项目」。各类对象怎样删除和恢复、合并资产后的恢复，以及 Agent 的删除与恢复能力，见[文件视图与项目回收站](./files-and-trash.md)。
+删除整个项目则进入「设置 → 存储与回收站」的「已删除项目」。各类对象怎样删除和恢复、合并资产后的恢复，以及 Agent 的删除与恢复能力，见[文件视图与项目回收站](./files-and-trash.md)。
 
 ### 项目 ZIP 与全站备份有什么区别？ {#project-zip-vs-full-backup}
 
@@ -275,7 +275,7 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 
 项目回收站不包含在项目 ZIP 中，完整数据根备份会保留其中的删除记录。项目回收站的用法见[文件视图与项目回收站](./files-and-trash.md)。
 
-删除的项目会进入「设置 → 通用」的「已删除项目」，连同它的项目回收站保留 30 天，可以整体恢复或彻底删除，详见[已删除项目](./files-and-trash.md#deleted-projects)。
+删除的项目会进入「设置 → 存储与回收站」的「已删除项目」，连同它的项目回收站保留 30 天，可以整体恢复或彻底删除，详见[已删除项目](./files-and-trash.md#deleted-projects)。
 
 导入的项目与现有项目同名时，选择「覆盖现有项目」等同于删除现有项目后再导入：现有项目排队中的任务取消，任务、使用记录与 Agent 会话按已删除项目保留，不带入导入的项目；现有项目连同 Agent 记忆进入「已删除项目」。需要同时保留两个项目时，选择「自动重命名导入」。
 
@@ -311,7 +311,7 @@ ArcReel 按 [AGPL-3.0](https://github.com/ArcReel/ArcReel/blob/main/LICENSE) 发
 docker compose logs arcreel
 ```
 
-也可以在「设置 → 通用」下载诊断包。诊断包会尝试遮蔽系统摘要中的已知凭据，但不会在下载时对已有日志再次全文脱敏；分享前必须人工检查整个诊断包，并删除 API Key、Token、密码、完整 `.env`、私人接口地址和项目内容。
+也可以在「设置 → 存储与回收站」下载诊断包。诊断包会尝试遮蔽系统摘要中的已知凭据，但不会在下载时对已有日志再次全文脱敏；分享前必须人工检查整个诊断包，并删除 API Key、Token、密码、完整 `.env`、私人接口地址和项目内容。
 
 ### 怎样提交一个可以有效排查的问题？ {#how-to-report-issue}
 

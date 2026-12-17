@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, Loader2, RotateCw } from "lucide-react";
+import { Loader2, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
-import { CredentialsSection } from "@/components/studio/system-settings/agent/CredentialsSection";
+import { AgentCliSection } from "./AgentCliSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { SettingsFooter } from "@/components/studio/system-settings/SettingsBody";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import type { GetSystemConfigResponse, SystemConfigPatch } from "@/types";
 import { useConfigStatusStore } from "@/stores/config-status-store";
@@ -44,7 +43,7 @@ function buildPatch(fields: AgentRuntimeFields, saved: AgentRuntimeFields): Syst
 export function AgentConfigTab() {
   return (
     <section className="mx-auto flex max-w-280 flex-col gap-6">
-      <CredentialsSection />
+      <AgentCliSection />
       <RuntimeSettings />
     </section>
   );
@@ -82,57 +81,45 @@ function RuntimeSettings() {
     unit.setValue((prev) => ({ ...prev, [key]: value }));
 
   return (
-    <div className="rounded-xl bg-muted/50 p-1">
-      <Collapsible>
-        <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-start" />}>
-          <ChevronRight
-            aria-hidden
-            data-icon="inline-start"
-            className="text-muted-foreground transition-transform duration-fast in-data-panel-open:rotate-90"
-          />
-          {t("arcreel_agent_advanced")}
-          {unit.dirty && <span className="sr-only">{t("common:unsaved_changes")}</span>}
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="flex flex-col gap-5 px-3 pt-2 pb-3">
-            {loadError ? (
-              <div className="flex flex-col items-start gap-3">
-                <p role="alert" className="text-sm text-destructive">
-                  {t("load_failed", { message: loadError })}
-                </p>
-                <Button variant="outline" size="sm" onClick={() => void load()}>
-                  <RotateCw aria-hidden data-icon="inline-start" />
-                  {t("common:retry")}
-                </Button>
-              </div>
-            ) : (
-              <>
-                {!remoteData && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
-                <NumberField
-                  id="agent-cleanup-delay"
-                  label={t("session_cleanup_delay_label")}
-                  description={t("session_cleanup_delay_desc")}
-                  min={10}
-                  max={3600}
-                  value={unit.value.cleanupDelaySeconds}
-                  onChange={(v) => updateField("cleanupDelaySeconds", v)}
-                  disabled={disabled}
-                />
-                <NumberField
-                  id="agent-max-sessions"
-                  label={t("max_concurrent_sessions_label")}
-                  description={t("max_concurrent_sessions_desc")}
-                  min={1}
-                  max={20}
-                  value={unit.value.maxConcurrentSessions}
-                  onChange={(v) => updateField("maxConcurrentSessions", v)}
-                  disabled={disabled}
-                />
-              </>
-            )}
+    <div className="surface-raised p-4 ring-1 ring-border/60">
+      <h3 className="text-base font-medium">{t("agent_runtime_settings")}</h3>
+      <div className="flex flex-col gap-5 px-3 pt-2 pb-3">
+        {loadError ? (
+          <div className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-sm text-destructive">
+              {t("load_failed", { message: loadError })}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <RotateCw aria-hidden data-icon="inline-start" />
+              {t("common:retry")}
+            </Button>
           </div>
-        </CollapsibleContent>
-      </Collapsible>
+        ) : (
+          <>
+            {!remoteData && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
+            <NumberField
+              id="agent-cleanup-delay"
+              label={t("session_cleanup_delay_label")}
+              description={t("session_cleanup_delay_desc")}
+              min={10}
+              max={3600}
+              value={unit.value.cleanupDelaySeconds}
+              onChange={(v) => updateField("cleanupDelaySeconds", v)}
+              disabled={disabled}
+            />
+            <NumberField
+              id="agent-max-sessions"
+              label={t("max_concurrent_sessions_label")}
+              description={t("max_concurrent_sessions_desc")}
+              min={1}
+              max={20}
+              value={unit.value.maxConcurrentSessions}
+              onChange={(v) => updateField("maxConcurrentSessions", v)}
+              disabled={disabled}
+            />
+          </>
+        )}
+      </div>
       {(unit.dirty || unit.status === "saving") && <SettingsFooter><SaveBar unit={unit} /></SettingsFooter>}
     </div>
   );

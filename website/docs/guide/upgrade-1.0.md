@@ -56,7 +56,7 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 1. 完整备份数据根（`ARCREEL_DATA_DIR` 指向的整个目录）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
 2. 确认当前实例已运行过 `v0.40.0`，数据库处于 `v0.40.0`（`e9a1c3f4d812`）或更新的已知版本，且所有存量项目处于项目结构 `v22`（无待迁移失败记录）。
 3. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
-4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多 Harness 状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
 
 ### 1.4 项目内容与升级报告 {#project-upgrade}
 
@@ -109,8 +109,8 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 
 - **保留的配置与记忆**：内置与自定义供应商凭证、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
 - **统一供应商收敛与 `ArcReel API` 退场**：原 Agent 侧的 API 密钥配置（含旧版 `agent_anthropic_credentials` 与 `1.0.0-rc` 阶段的 `api_key` 智能体接入）会自动迁入对应的内置供应商通道或自定义供应商（与已有生效凭证存在密钥、地址或计费模式冲突时，自动物化为独立自定义供应商，不覆盖既有生效凭证）；已退场的 `ArcReel API` 预设会干净退化为普通自定义供应商，完整保留原显示名、地址、密钥、模型、倍率与计费模式。
-- **订阅用量与历史账单**：方舟 Agent Plan 等套餐通道的已有内置凭证会自动设为套餐 / 订阅（`subscription`）（新配置的套餐通道默认倍率为 `1.0`；调用标为「订阅内」，不计入估算费用，也不折算金额；迁移不会改写旧版本已显式保存的供应商倍率，如旧实例曾将倍率设为 `0` 且后续在该通道改用按量付费凭证，请在「设置 → 供应商」检查并调回倍率；另若旧版 `ark-agent-plan` 的 Agent API 密钥接入曾保存为 `metered` 且倍率为 `0`，迁移会将其物化为自定义供应商并保留原计费模式与倍率，升级后请同样在「设置 → 供应商」按需改为「套餐 / 订阅」并核对倍率；如在供应商控制台开启超额后付费，超额部分仍由供应商另行出账，见[方舟 Agent Plan 计费说明](./providers.md#capability-matrix)）；迁移在移除旧 API 密钥连接行前会为历史 `agent-<id>` 账单回填非敏感显示名，并将历史裸 `anthropic` 会话调用重标为 `legacy-anthropic` 以区分新内置 `anthropic` 供应商。
-- **直连保留与非默认用户隔离**：既有官方订阅 OAuth 登录与自定义本地 ACP 连接及其 `billing_mode` 均保留在「设置 → Agent」；若多用户历史库中存在非默认用户的旧 `api_key` 连接，迁移会跳过跨用户合并并记录告警，随后随 `api_key` 模式退场删除对应旧行（历史账单显示名仍会回填保留，关联会话保持阻断防串用）。请在升级前先行备份数据库与相关密钥，升级后由受影响用户在「设置 → 供应商」重新配置。
+- **订阅用量与历史账单**：方舟 Agent Plan 等套餐通道的已有内置凭证会自动设为套餐 / 订阅（`subscription`）（新配置的套餐通道默认倍率为 `1.0`；调用标为「订阅内」，不计入估算费用，也不折算金额；迁移不会改写旧版本已显式保存的供应商倍率，如旧实例曾将倍率设为 `0` 且后续在该通道改用按量付费凭证，请在「设置 → 供应商与模型」检查并调回倍率；另若旧版 `ark-agent-plan` 的 Agent API 密钥接入曾保存为 `metered` 且倍率为 `0`，迁移会将其物化为自定义供应商并保留原计费模式与倍率，升级后请同样在「设置 → 供应商与模型」按需改为「套餐 / 订阅」并核对倍率；如在供应商控制台开启超额后付费，超额部分仍由供应商另行出账，见[方舟 Agent Plan 计费说明](./providers.md#capability-matrix)）；迁移在移除旧 API 密钥连接行前会为历史 `agent-<id>` 账单回填非敏感显示名，并将历史裸 `anthropic` 会话调用重标为 `legacy-anthropic` 以区分新内置 `anthropic` 供应商。
+- **直连保留与非默认用户隔离**：既有官方订阅 OAuth 登录与自定义本地 ACP 连接及其 `billing_mode` 均保留在「设置 → Agent」；若多用户历史库中存在非默认用户的旧 `api_key` 连接，迁移会跳过跨用户合并并记录告警，随后随 `api_key` 模式退场删除对应旧行（历史账单显示名仍会回填保留，关联会话保持阻断防串用）。请在升级前先行备份数据库与相关密钥，升级后由受影响用户在「设置 → 供应商与模型」重新配置。
 - **LLM Wiki 记忆检索索引自动建立**：已有项目记忆与用户记忆文件保持原位置不变，首次访问或同步时自动刷新 `agent_memory_search_docs` 检索索引（兼容 SQLite 与 PostgreSQL）。
 - **数据库类型统一与回退说明**：1.0.0 移除了数据库中的短 `VARCHAR(N)` 长度上限，并将 JSON 与时间戳列统一为原生 `JSON` 与 UTC `TIMESTAMP WITH TIME ZONE`。升级后若已写入超出旧版 `VARCHAR(N)` 长度的数据，需要回退至 `v0.40.0` 时应直接恢复升级前的数据库备份，不要执行 `alembic downgrade`。
 
@@ -124,14 +124,14 @@ ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alemb
 
 ## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
 
-1.0.0 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
+1.0.0 将项目内置技能与创作指令的单一真相源迁至 Harness 无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
 
 升级打开存量老项目时：
 
 - **未修改的内置 `.claude/` 文件**会按旧基线自动清理并切换至 `.agents/skills/` + `AGENTS.md`。
 - **你手工新增或定制在 `.claude/skills/<name>` 的自定义技能**会被完整保留，不会被自动删除或覆盖。
 
-如果你希望自己编写或手工修改过的技能同时被 **Codex、Pi、Antigravity 与其他 ACP 引擎**读取，请手动将其迁移到 `.agents/skills/<name>`。**注意同名冲突**：如果你修改的是某个内置技能，升级后 `.agents/skills/<name>` 目录可能已经存在；此时直接执行 `cp -R .claude/skills/<name> .agents/skills/<name>` 会把旧目录嵌套到 `.agents/skills/<name>/<name>`，删除旧目录后生效的仍是未定制的内置 `SKILL.md`。请先检查目标目录是否存在，合并或替换顶层内容后再删除旧目录：
+如果你希望自己编写或手工修改过的技能同时被 **Codex、Pi、Antigravity 与其他 ACP Harness**读取，请手动将其迁移到 `.agents/skills/<name>`。**注意同名冲突**：如果你修改的是某个内置技能，升级后 `.agents/skills/<name>` 目录可能已经存在；此时直接执行 `cp -R .claude/skills/<name> .agents/skills/<name>` 会把旧目录嵌套到 `.agents/skills/<name>/<name>`，删除旧目录后生效的仍是未定制的内置 `SKILL.md`。请先检查目标目录是否存在，合并或替换顶层内容后再删除旧目录：
 
 ```bash
 # 在目标项目目录下执行（将 <name> 替换为你的技能目录名）
