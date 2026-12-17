@@ -393,6 +393,36 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     assert (await client.get(defaults)).json()["agent_id"] is None
 
 
+async def test_provider_probe_drops_unsupported_reasoning_effort(agent_config_app, agent_config_client, monkeypatch):
+    from lib.agent import session_config
+    from server.routers.providers import providers
+
+    agent_config_app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    driver = FakeEngineDriver()
+    registry = DriverRegistry({"claude_code": driver})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    client = agent_config_client
+    await client.post("/api/v1/providers/anthropic/credentials", json={"name": "Primary", "api_key": "fixture"})
+    (starter,) = (await client.get("/api/v1/agent/agents")).json()["agents"]
+    url = f"/api/v1/agent/agents/{starter['id']}"
+    patched = await client.patch(url, json={"reasoning_effort": "max"})
+    assert patched.json()["reasoning_effort"] == "max"
+
+    def capability(*, model, **kwargs):
+        return session_config.AgentModelCapability(
+            effective_model=model,
+            entry_display_name=None,
+            reasoning_efforts_known=True,
+            allowed_reasoning_efforts=("high",),
+        )
+
+    monkeypatch.setattr(session_config, "evaluate_agent_model_capability", capability)
+    assert (await client.post(f"{url}/test")).json()["overall"] == "ok"
+    (spec,) = driver.opened_specs
+    assert spec.reasoning_effort is None
+    assert spec.connection is None
+
+
 async def test_provider_health_and_deleted_agent_usage_label(
     agent_config_app, agent_config_client, db_factory, monkeypatch
 ):
@@ -564,13 +594,17 @@ async def _direct_test_url(app, client, driver):
 
 async def _check_isolation(handle):
     spec = handle.spec
-    assert inspect(spec.connection).detached
+    if spec.connection is not None:
+        assert inspect(spec.connection).detached
     assert spec.project_cwd.name.startswith("arcreel-probe-")
     assert await asyncio.to_thread(lambda: list(spec.project_cwd.iterdir())) == []
 
 
 async def _assert_probe_spec(spec, source, model):
-    assert spec.connection.source_kind == source
+    if source == "provider":
+        assert spec.connection is None
+    else:
+        assert spec.connection.source_kind == source
     assert spec.model == model
     assert spec.reasoning_effort == "high"
     assert spec.explicit_cli_path == sys.executable

@@ -232,6 +232,7 @@ class EngineSessionSpec:
     on_question: Callable[[dict[str, Any]], Awaitable[dict[str, str]]] | None = None
     on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None
     # Review drivers can approve read-only requests without consulting on_approval.
+    # Codex enforces its read-only sandbox without consulting this flag.
     allow_review_tools: bool = True
 
 
