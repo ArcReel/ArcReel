@@ -24,7 +24,7 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     engine_kind: Mapped[str] = mapped_column(
         String, nullable=False, default="claude_code", server_default="claude_code"
     )
-    connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    agent_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     provider_id: Mapped[str | None] = mapped_column(String, nullable=True)
     credential_type: Mapped[str | None] = mapped_column(String, nullable=True)
     credential_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

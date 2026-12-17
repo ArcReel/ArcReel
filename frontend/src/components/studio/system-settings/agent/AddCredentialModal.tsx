@@ -18,12 +18,13 @@ import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/Le
 import { useCredentialForm } from "@/hooks/useCredentialForm";
 import type {
   AcpRegistryEntry,
-  CreateAgentConnectionRequest,
+  CreateAgentRequest,
   EngineAuthProbe,
   OAuthLoginStart,
 } from "@/types/agent/agent-connection";
 import { errMsg } from "@/utils/async";
 
+import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { AgentChoice } from "./AgentChoice";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
@@ -32,8 +33,8 @@ interface Props {
   open: boolean;
   registry?: AcpRegistryEntry[];
   mode?: "create" | "edit";
-  initial?: Partial<CreateAgentConnectionRequest>;
-  onSubmit: (req: CreateAgentConnectionRequest) => Promise<void>;
+  initial?: Partial<CreateAgentRequest>;
+  onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
 }
 
@@ -210,7 +211,7 @@ export function AddCredentialModal({
       if (isLocalAcp) {
         await onSubmit({
           ...req,
-          auth_mode: "local_acp",
+          source_kind: "local_acp",
           engine_kind: "acp",
           preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
           cli_path: form.cliPath.trim(),
@@ -219,7 +220,7 @@ export function AddCredentialModal({
       } else {
         await onSubmit({
           ...req,
-          auth_mode: "oauth",
+          source_kind: "oauth",
           engine_kind: activeOAuthEngine,
           preset_id: isAntigravity ? ANTIGRAVITY_PRESET_ID : undefined,
           cli_path: undefined,
@@ -437,6 +438,14 @@ export function AddCredentialModal({
                 </>
               )}
 
+              {mode === "edit" && (
+                <p className="text-sm text-muted-foreground">
+                  {t("agent_engine_override_label")} · {isLocalAcp ? "ACP" : isAntigravity ? "Antigravity" : isCodexOAuth ? "Codex" : "Claude Code"}
+                </p>
+              )}
+              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? "default"}
+                items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
+                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
               <Field label={t("display_name")} htmlFor="cred-name">
                 <Input
                   id="cred-name"

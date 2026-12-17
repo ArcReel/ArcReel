@@ -5,7 +5,7 @@ import pytest
 
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.project_records import retire_project_records
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry
 from server.agent_runtime.event_log import EventLogStore
@@ -46,9 +46,9 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     service, driver = runtime
     meta = await service.meta_store.create("demo", "existing", permission_mode="approval-required")
     async with file_db_factory() as db:
-        repo = AgentConnectionRepository(db)
-        conn = await repo.create(display_name="New connection", auth_mode="oauth", engine_kind="claude_code")
-        await repo.set_active(conn.id)
+        repo = AgentRepository(db)
+        conn = await repo.create(display_name="New connection", source_kind="oauth", engine_kind="claude_code")
+        await repo.set_default(conn.id)
         await save_agent_session_defaults(db, AgentSessionConfig(permission_mode="full-access"))
         await db.commit()
 
@@ -56,7 +56,7 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     assert result["status"] == "accepted"
     assert driver.opened_specs[-1].permission_mode == "approval-required"
     persisted = await service.meta_store.get(meta.id)
-    assert persisted.connection_id == conn.id
+    assert persisted.agent_id == conn.id
     assert persisted.permission_mode == "approval-required"
 
 

@@ -1,16 +1,24 @@
-"""Multi-engine Agent Direct Connection, Unified Model Options, OAuth, Limits, and Session Defaults API.
+"""Agent management, model options, OAuth, Limits, and Session Defaults API.
 
 Route prefix: /api/v1/agent
 """
 
 import asyncio
+import json
 import logging
-from collections.abc import Generator
-from contextlib import contextmanager
+import os
+import tempfile
+import time
+import uuid
+from collections.abc import AsyncGenerator, Generator
+from contextlib import aclosing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,39 +57,51 @@ from lib.agent.protocols import (
     resolve_engine_for_direct_connection,
 )
 from lib.agent.session_config import (
-    DEFAULT_PROVIDER_SETTING_KEY,
-    DEFAULT_SOURCE_KIND_SETTING_KEY,
-    InvalidAgentConnectionSelectionError,
+    AgentOption,
+    AgentSessionConfig,
     InvalidAgentReasoningEffortError,
-    MissingAgentConnectionError,
+    InvalidAgentSelectionError,
+    MissingAgentError,
+    ResolvedAgentSwitch,
     UnsupportedAgentReasoningEffortError,
-    clear_agent_session_defaults,
+    eligible_models,
     evaluate_agent_model_capability,
     list_agent_model_options,
     resolve_agent_session_defaults,
     resolve_switch_target,
     save_agent_session_defaults,
 )
+from lib.backends.connectivity import safe_error_summary
+from lib.backends.http_status_errors import TextWaitTimeout
 from lib.config.repository import SystemSettingRepository
 from lib.custom_provider import is_custom_provider, parse_provider_id
-from lib.db import get_async_session
+from lib.db import async_session_factory, get_async_session
 from lib.db.base import dt_to_iso
-from lib.db.models.agent_connection import AgentConnection
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.models.agent import Agent
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.video_runtime.model_test import classify_model_test_exception
 from server.agent_runtime.cli_manager import get_cli_lifecycle_manager, get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
+    AgentEngineDriver,
+    ApprovalRequest,
+    ApprovalResolution,
     DriverRegistry,
     EngineAuthProbe,
     EngineCapabilities,
+    EngineCLINotFoundError,
     EngineError,
+    EngineSessionHandle,
+    EngineSessionSpec,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
+from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator
 
@@ -169,33 +189,48 @@ class AgentProviderGroupResponse(BaseModel):
     models: list[AgentModelOptionResponse]
 
 
-class AgentDirectConnectionOptionResponse(BaseModel):
+class AgentResponse(BaseModel):
     id: int
     display_name: str
-    auth_mode: AuthMode
-    engine_kind: str
+    source_kind: Literal["provider", "oauth", "local_acp"]
+    provider_id: str | None
+    provider_display_name: str | None
+    wire_protocol: str | None
+    reasoning_effort: str | None
+    health_status: str
+    eligible_models: list[str]
     billing_mode: BillingMode
-    preset_id: str | None = None
-    account_label: str | None = None
-    plan_tier: str | None = None
-    model: str | None = None
-    models: list[str] | None = None
-    cli_path: str | None = None
-    is_active: bool = False
+    engine_kind: str
+    preset_id: str | None
+    icon_key: str | None
+    account_ref: str | None
+    account_label: str | None
+    plan_tier: str | None
+    cli_path: str | None
+    cli_args: list[str] | None = None
+    state_dir: str | None
+    model: str | None
+    models: list[str] | None
+    is_default: bool
+    created_at: str | None
+
+
+class AgentListResponse(BaseModel):
+    agents: list[AgentResponse]
 
 
 class AgentModelOptionsResponse(BaseModel):
-    direct_connections: list[AgentDirectConnectionOptionResponse]
+    agents: list[AgentResponse]
     provider_groups: list[AgentProviderGroupResponse]
     favorites: list[str] = Field(default_factory=list)
 
 
 MODEL_FAVORITES_SETTING_KEY = "agent_model_favorites"
-ModelFavoriteKey = Annotated[str, Field(min_length=1, max_length=300)]
+ModelFavoriteKey = Annotated[str, Field(min_length=1, max_length=300, pattern=r"^agent:[1-9][0-9]*(:.+)?$")]
 
 
 class AgentModelFavorites(BaseModel):
-    """模型选择器的收藏，键为 direct:<连接 ID>[:<模型>] 或 provider:<供应商>:<模型>，按收藏顺序保存。"""
+    """模型选择器的收藏，键为 agent:<ID>[:<模型>]，按收藏顺序保存。"""
 
     model_config = ConfigDict(extra="forbid")
     favorites: list[ModelFavoriteKey] = Field(default_factory=list, max_length=100)
@@ -222,23 +257,7 @@ async def get_agent_model_options(
         locale=locale,
     )
     return AgentModelOptionsResponse(
-        direct_connections=[
-            AgentDirectConnectionOptionResponse(
-                id=item.id,
-                display_name=item.display_name,
-                auth_mode=normalize_auth_mode(item.auth_mode),
-                engine_kind=item.engine_kind,
-                billing_mode=item.billing_mode,
-                preset_id=item.preset_id,
-                account_label=item.account_label,
-                plan_tier=item.plan_tier,
-                model=item.model,
-                models=list(item.models) if item.models else None,
-                cli_path=item.cli_path,
-                is_active=item.is_active,
-            )
-            for item in options.direct_connections
-        ],
+        agents=[_agent_response(item) for item in options.agents],
         provider_groups=[
             AgentProviderGroupResponse(
                 vendor_id=group.vendor_id,
@@ -261,7 +280,7 @@ async def get_agent_model_options(
                                 engine_kind=opt.engine_kind,
                                 wire_protocol=opt.wire_protocol,
                             )
-                            for opt in model.engine_options
+                            for opt in model.all_routes
                         ],
                     )
                     for model in group.models
@@ -422,30 +441,6 @@ async def install_acp_registry_entry(
     )
 
 
-class ConnectionResponse(BaseModel):
-    id: int
-    display_name: str
-    auth_mode: AuthMode
-    billing_mode: BillingMode
-    engine_kind: str
-    preset_id: str | None
-    icon_key: str | None
-    account_ref: str | None
-    account_label: str | None
-    plan_tier: str | None
-    cli_path: str | None
-    cli_args: list[str] | None = None
-    state_dir: str | None
-    model: str | None
-    models: list[str] | None
-    is_active: bool
-    created_at: str | None
-
-
-class ConnectionListResponse(BaseModel):
-    connections: list[ConnectionResponse]
-
-
 _LEGACY_API_KEY_CONNECTION_FIELDS: frozenset[str] = frozenset(
     {
         "api_key",
@@ -461,9 +456,15 @@ _LEGACY_API_KEY_CONNECTION_FIELDS: frozenset[str] = frozenset(
 )
 
 
-class ConnectionModels(BaseModel):
-    """The default remains independent of the optional picker choices."""
+class AgentModels(BaseModel):
+    """Direct CLI defaults can be independent of the optional picker choices."""
 
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str | None = None
+    wire_protocol: WireProtocol | None = None
+    reasoning_effort: ReasoningEffort | None = None
+    engine_kind: str | None = None
     model: str | None = None
     models: list[Annotated[str, Field(max_length=128)]] | None = None
 
@@ -473,13 +474,12 @@ class ConnectionModels(BaseModel):
         return list(dict.fromkeys(item.strip() for item in models or () if item.strip())) or None
 
 
-class CreateConnectionRequest(ConnectionModels):
+class CreateAgentRequest(AgentModels):
     model_config = ConfigDict(extra="allow")
 
     display_name: str | None = None
-    auth_mode: AuthMode = "oauth"
+    source_kind: Literal["provider", "oauth", "local_acp"] = "oauth"
     billing_mode: BillingMode | None = None
-    engine_kind: str | None = None
     preset_id: str | None = None
     account_ref: str | None = None
     account_label: str | None = None
@@ -487,10 +487,10 @@ class CreateConnectionRequest(ConnectionModels):
     cli_path: str | None = None
     cli_args: list[str] | None = None
     state_dir: str | None = None
-    activate: bool | None = None
+    is_default: bool | None = None
 
 
-class UpdateConnectionRequest(ConnectionModels):
+class UpdateAgentRequest(AgentModels):
     display_name: str | None = None
     billing_mode: BillingMode | None = None
     account_ref: str | None = None
@@ -513,24 +513,30 @@ _ENGINE_SUBSCRIPTION_LABELS: dict[str, str] = {
 }
 
 
-def _connection_icon_key(conn: AgentConnection) -> str | None:
+def _connection_icon_key(conn: Agent) -> str | None:
     if conn.engine_kind == "acp":
         entry = get_acp_registry_entry(conn.preset_id)
         if entry is not None:
             return entry.icon_key
-        if conn.auth_mode == "oauth":
+        if conn.source_kind == "oauth":
             return "Google"
         return None
     return _ENGINE_ICON_KEYS.get(conn.engine_kind)
 
 
-def _conn_to_response(conn: AgentConnection) -> ConnectionResponse:
-    auth_mode = normalize_auth_mode(conn.auth_mode)
-    return ConnectionResponse(
+def _agent_response(option: AgentOption) -> AgentResponse:
+    conn = option.agent
+    return AgentResponse(
         id=conn.id,
         display_name=conn.display_name,
-        auth_mode=auth_mode,
-        billing_mode=normalize_billing_mode(conn.billing_mode, auth_mode=auth_mode),
+        source_kind="provider" if conn.provider_id else normalize_auth_mode(conn.source_kind),
+        provider_id=conn.provider_id,
+        provider_display_name=option.provider_display_name,
+        wire_protocol=conn.wire_protocol,
+        reasoning_effort=conn.reasoning_effort,
+        health_status=option.health_status,
+        eligible_models=list(option.eligible_models),
+        billing_mode=normalize_billing_mode(conn.billing_mode),
         engine_kind=conn.engine_kind,
         preset_id=conn.preset_id,
         icon_key=_connection_icon_key(conn),
@@ -542,7 +548,7 @@ def _conn_to_response(conn: AgentConnection) -> ConnectionResponse:
         state_dir=conn.state_dir,
         model=conn.model,
         models=conn.models,
-        is_active=conn.is_active,
+        is_default=conn.is_default,
         created_at=dt_to_iso(conn.created_at),
     )
 
@@ -562,11 +568,8 @@ def _direct_engine(
 def _validated_state_dir(state_dir: str | None, _t: Translator) -> str | None:
     path = (state_dir or "").strip()
     if path:
-        try:
-            if Path(path).expanduser().is_absolute():
-                return path
-        except RuntimeError:
-            pass
+        if "\0" not in path and (os.path.isabs(path) or path.startswith("~/")):
+            return path
         raise HTTPException(status_code=422, detail=_t("agent_state_dir_absolute"))
     return None
 
@@ -591,7 +594,7 @@ def _validate_cli_path_sync(
     allow_bare_command: bool,
     data_root: Path | None = None,
 ) -> None:
-    if not allow_bare_command and not Path(cleaned).expanduser().is_absolute():
+    if not allow_bare_command and not (os.path.isabs(cleaned) or cleaned.startswith("~/")):
         raise CliPathInvalidError(f"CLI path must be absolute: {cleaned!r}", message_key="cli_path_absolute")
     resolved_root = data_root if data_root is not None else DataRootLayout.current().root
     validate_literal_argv(
@@ -635,147 +638,195 @@ async def _validated_connection_cli_path(
     return cleaned
 
 
-@router.get("/connections", response_model=ConnectionListResponse)
-async def list_connections(
-    session: AsyncSession = Depends(get_async_session),
-) -> ConnectionListResponse:
-    conns = await AgentConnectionRepository(session).list_for_user()
-    return ConnectionListResponse(connections=[_conn_to_response(c) for c in conns])
+async def _options(session: AsyncSession, registry: DriverRegistry) -> tuple[AgentOption, ...]:
+    return (await list_agent_model_options(session, enabled_drivers=registry.engine_kinds)).agents
 
 
-@router.post(
-    "/connections", response_model=ConnectionResponse, status_code=201, dependencies=[Depends(reject_embedded_agent)]
-)
-async def create_connection(
+async def _response(session: AsyncSession, registry: DriverRegistry, agent_id: int) -> AgentResponse:
+    return _agent_response(next(o for o in await _options(session, registry) if o.agent.id == agent_id))
+
+
+async def _provider_fields(
+    session: AsyncSession, registry: DriverRegistry, body: AgentModels, existing: Agent | None = None
+):
+    def value(name):
+        return getattr(body, name) if name in body.model_fields_set else getattr(existing, name, None)
+
+    options = await list_agent_model_options(session, enabled_drivers=registry.engine_kinds)
+    pid = value("provider_id")
+    group = next((g for g in options.provider_groups if g.provider_id == pid), None)
+    if not group:
+        raise UnprocessableError("request_invalid")
+    engine = value("engine_kind") or group.models[0].default_engine_kind
+    candidate = Agent(engine_kind=engine, wire_protocol=value("wire_protocol"), models=value("models"))
+    choices = eligible_models(candidate, group)
+    model = (value("model") or "").strip() or None
+    if not choices or (model and model not in choices) or set(candidate.models or ()) - set(choices):
+        raise UnprocessableError("request_invalid")
+    return {
+        "provider_id": pid,
+        "display_name": (value("display_name") or "").strip() or group.provider_name,
+        "engine_kind": engine,
+        "billing_mode": group.billing_mode,
+        "model": model,
+        "models": candidate.models,
+        "wire_protocol": candidate.wire_protocol,
+        "reasoning_effort": value("reasoning_effort"),
+    }
+
+
+@router.get("/agents", response_model=AgentListResponse)
+async def list_agents(registry: RegistryDep, session: AsyncSession = Depends(get_async_session)) -> AgentListResponse:
+    return AgentListResponse(agents=[_agent_response(item) for item in await _options(session, registry)])
+
+
+@router.post("/agents", response_model=AgentResponse, status_code=201, dependencies=[Depends(reject_embedded_agent)])
+async def create_agent(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
-    body: CreateConnectionRequest,
+    body: CreateAgentRequest,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-) -> ConnectionResponse:
+) -> AgentResponse:
     legacy_fields = sorted(set((body.model_extra or {}).keys()) & _LEGACY_API_KEY_CONNECTION_FIELDS)
     if legacy_fields:
         raise HTTPException(
             status_code=422,
             detail=(
-                "Legacy API-key connection fields are no longer supported on /agent/connections "
+                "Legacy API-key connection fields are no longer supported on /agent/agents "
                 f"({', '.join(legacy_fields)}); configure unified API providers instead."
             ),
         )
-    try:
-        auth_mode = normalize_auth_mode(body.auth_mode)
-        billing_mode = normalize_billing_mode(body.billing_mode, auth_mode=auth_mode)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    engine_kind = _direct_engine(auth_mode, body.engine_kind, _t, registry)
-    state_dir = _validated_state_dir(body.state_dir, _t)
-    cli_args = _validated_cli_args(body.cli_args, _t)
-    preset_id: str | None = body.preset_id
-    requested_cli_path = body.cli_path
-    account_ref: str | None = body.account_ref
-    account_label: str | None = body.account_label
-    plan_tier: str | None = body.plan_tier
-
-    if auth_mode == "local_acp":
-        registry_entry = get_acp_registry_entry(preset_id)
-        if registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
-            if not (requested_cli_path or "").strip():
-                requested_cli_path = registry_entry.command
-            if cli_args is None:
-                cli_args = list(registry_entry.args)
-        elif not preset_id:
-            preset_id = ACP_CUSTOM_PRESET_ID
-        cli_path = await _validated_connection_cli_path(
-            requested_cli_path,
-            _t,
-            cli_args=cli_args,
-            allow_bare_command=True,
-        )
-        if not cli_path:
-            raise HTTPException(status_code=422, detail=_t("acp_command_required"))
-        if (body.display_name or "").strip():
-            display_name = (body.display_name or "").strip()
-        elif registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
-            display_name = registry_entry.display_name
-        else:
-            display_name = f"ACP ({Path(cli_path).name})"
+    if body.model_extra:
+        raise UnprocessableError("request_invalid")
+    repo = AgentRepository(session)
+    if body.source_kind == "provider":
+        fields = await _provider_fields(session, registry, body)
+        conn = await repo.create(source_kind="provider", **fields)
     else:
-        if engine_kind == "acp" and not preset_id:
-            preset_id = ANTIGRAVITY_PRESET_ID
-        cli_path = await _validated_connection_cli_path(
-            requested_cli_path,
-            _t,
-            cli_args=cli_args,
-            allow_bare_command=(engine_kind == "acp"),
-        )
-        if not account_ref or not account_label:
-            driver = registry.get(engine_kind)
-            if driver is not None:
-                with _cli_path_errors_as_422(_t):
-                    probe = await driver.probe_auth(
-                        cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir
-                    )
-                account_ref = account_ref or probe.account_ref
-                account_label = account_label or probe.account_label
-                plan_tier = plan_tier or probe.plan_tier
+        if body.provider_id is not None or body.wire_protocol:
+            raise UnprocessableError("request_invalid")
+        try:
+            auth_mode = normalize_auth_mode(body.source_kind)
+            billing_mode = normalize_billing_mode(body.billing_mode, auth_mode=auth_mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        if (body.display_name or "").strip():
-            display_name = (body.display_name or "").strip()
-        elif engine_kind == "acp":
-            display_name = f"Antigravity ({account_label})" if account_label else "Antigravity"
+        engine_kind = _direct_engine(auth_mode, body.engine_kind, _t, registry)
+        state_dir = _validated_state_dir(body.state_dir, _t)
+        cli_args = _validated_cli_args(body.cli_args, _t)
+        preset_id: str | None = body.preset_id
+        requested_cli_path = body.cli_path
+        account_ref: str | None = body.account_ref
+        account_label: str | None = body.account_label
+        plan_tier: str | None = body.plan_tier
+
+        if auth_mode == "local_acp":
+            registry_entry = get_acp_registry_entry(preset_id)
+            if registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
+                if not (requested_cli_path or "").strip():
+                    requested_cli_path = registry_entry.command
+                if cli_args is None:
+                    cli_args = list(registry_entry.args)
+            elif not preset_id:
+                preset_id = ACP_CUSTOM_PRESET_ID
+            cli_path = await _validated_connection_cli_path(
+                requested_cli_path,
+                _t,
+                cli_args=cli_args,
+                allow_bare_command=True,
+            )
+            if not cli_path:
+                raise HTTPException(status_code=422, detail=_t("acp_command_required"))
+            if (body.display_name or "").strip():
+                display_name = (body.display_name or "").strip()
+            elif registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
+                display_name = registry_entry.display_name
+            else:
+                display_name = f"ACP ({Path(cli_path).name})"
         else:
-            engine_label = _ENGINE_SUBSCRIPTION_LABELS.get(engine_kind, engine_kind)
-            display_name = f"{engine_label} ({account_label})" if account_label else f"{engine_label} Subscription"
+            if engine_kind == "acp" and not preset_id:
+                preset_id = ANTIGRAVITY_PRESET_ID
+            cli_path = await _validated_connection_cli_path(
+                requested_cli_path,
+                _t,
+                cli_args=cli_args,
+                allow_bare_command=(engine_kind == "acp"),
+            )
+            if not account_ref or not account_label:
+                driver = registry.get(engine_kind)
+                if driver is not None:
+                    with _cli_path_errors_as_422(_t):
+                        probe = await driver.probe_auth(
+                            cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir
+                        )
+                    account_ref = account_ref or probe.account_ref
+                    account_label = account_label or probe.account_label
+                    plan_tier = plan_tier or probe.plan_tier
 
-    repo = AgentConnectionRepository(session)
-    conn = await repo.create(
-        display_name=display_name,
-        auth_mode=auth_mode,
-        billing_mode=billing_mode,
-        engine_kind=engine_kind,
-        preset_id=preset_id,
-        account_ref=account_ref,
-        account_label=account_label,
-        plan_tier=plan_tier,
-        cli_path=cli_path,
-        cli_args=cli_args,
-        state_dir=state_dir,
-        model=(body.model or "").strip() or None,
-        models=body.models,
-    )
-    should_activate = body.activate is True or (body.activate is None and await repo.get_active() is None)
-    if should_activate:
-        await repo.set_active(conn.id)
-        settings = await SystemSettingRepository(session).get_prefixed("agent_default_")
-        if (
-            body.activate is True
-            or settings.get(DEFAULT_SOURCE_KIND_SETTING_KEY) != "provider"
-            or not settings.get(DEFAULT_PROVIDER_SETTING_KEY, "").strip()
-        ):
-            await clear_agent_session_defaults(session)
+            if (body.display_name or "").strip():
+                display_name = (body.display_name or "").strip()
+            elif engine_kind == "acp":
+                display_name = f"Antigravity ({account_label})" if account_label else "Antigravity"
+            else:
+                engine_label = _ENGINE_SUBSCRIPTION_LABELS.get(engine_kind, engine_kind)
+                display_name = f"{engine_label} ({account_label})" if account_label else f"{engine_label} Subscription"
+
+        conn = await repo.create(
+            display_name=display_name,
+            source_kind=auth_mode,
+            reasoning_effort=body.reasoning_effort,
+            billing_mode=billing_mode,
+            engine_kind=engine_kind,
+            preset_id=preset_id,
+            account_ref=account_ref,
+            account_label=account_label,
+            plan_tier=plan_tier,
+            cli_path=cli_path,
+            cli_args=cli_args,
+            state_dir=state_dir,
+            model=(body.model or "").strip() or None,
+            models=body.models,
+        )
+    if body.is_default is True or (body.is_default is None and await repo.get_default() is None):
+        await repo.set_default(conn.id)
+    result = await _response(session, registry, conn.id)
     await session.commit()
-    await session.refresh(conn)
-    return _conn_to_response(conn)
+    return result
 
 
-@router.patch(
-    "/connections/{conn_id}", response_model=ConnectionResponse, dependencies=[Depends(reject_embedded_agent)]
-)
-async def update_connection(
+@router.patch("/agents/{agent_id}", response_model=AgentResponse, dependencies=[Depends(reject_embedded_agent)])
+async def update_agent(
     registry: RegistryDep,
-    conn_id: int,
-    body: UpdateConnectionRequest,
+    agent_id: int,
+    body: UpdateAgentRequest,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-) -> ConnectionResponse:
-    repo = AgentConnectionRepository(session)
-    existing = await repo.get(conn_id)
+) -> AgentResponse:
+    repo = AgentRepository(session)
+    existing = await repo.get(agent_id)
     if existing is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
 
-    _direct_engine(normalize_auth_mode(existing.auth_mode), existing.engine_kind, _t, registry)
     fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        raise BadRequestError("agent_no_fields_to_update")
+    if "display_name" in fields and not (body.display_name or "").strip():
+        raise UnprocessableError("request_invalid")
+    if existing.provider_id:
+        if fields.keys() <= {"display_name"} and body.display_name and body.display_name.strip():
+            fields = {"display_name": body.display_name.strip()}
+        else:
+            fields = await _provider_fields(session, registry, body, existing)
+        await repo.update(agent_id, **fields)
+        result = await _response(session, registry, agent_id)
+        await session.commit()
+        return result
+    if body.provider_id is not None or body.wire_protocol:
+        raise UnprocessableError("request_invalid")
+    # Direct sessions resume through this Agent's account and native thread.
+    if "engine_kind" in fields and body.engine_kind != existing.engine_kind:
+        raise BadRequestError("agent_direct_harness_fixed")
     if "state_dir" in fields:
         fields["state_dir"] = _validated_state_dir(body.state_dir, _t)
     if "cli_args" in fields:
@@ -787,37 +838,86 @@ async def update_connection(
             cli_args=fields.get("cli_args", existing.cli_args),
             allow_bare_command=(existing.engine_kind == "acp"),
         )
-        if existing.auth_mode == "local_acp" and not fields["cli_path"]:
+        if existing.source_kind == "local_acp" and not fields["cli_path"]:
             raise HTTPException(status_code=422, detail=_t("acp_command_required"))
     for required in ("display_name", "billing_mode"):
         if fields.get(required) is None:
             fields.pop(required, None)
     if "model" in fields:
         fields["model"] = (body.model or "").strip() or None
-    if not fields:
-        raise HTTPException(status_code=400, detail=_t("agent_no_fields_to_update"))
 
-    conn = await repo.update(conn_id, **fields)
+    conn = await repo.update(agent_id, **fields)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+    result = await _response(session, registry, agent_id)
     await session.commit()
-    return _conn_to_response(conn)
+    return result
 
 
-@router.delete("/connections/{conn_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
-async def delete_connection(
-    conn_id: int,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
+@router.post("/agents/{agent_id}/clone", status_code=201, dependencies=[Depends(reject_embedded_agent)])
+async def clone_agent(
+    registry: RegistryDep, agent_id: int, session: AsyncSession = Depends(get_async_session)
+) -> AgentResponse:
+    repo = AgentRepository(session)
+    original = await repo.get(agent_id)
+    if not original:
+        raise NotFoundError("agent_connection_not_found")
+    names = {a.display_name for a in await repo.list_for_user()}
+    i = 2
+    while f"{original.display_name} ({i})" in names:
+        i += 1
+    fields = {
+        key: getattr(original, key)
+        for key in (
+            "source_kind",
+            "provider_id",
+            "wire_protocol",
+            "model",
+            "models",
+            "reasoning_effort",
+            "engine_kind",
+            "billing_mode",
+            "preset_id",
+            "account_ref",
+            "account_label",
+            "plan_tier",
+            "state_dir",
+            "cli_path",
+            "cli_args",
+        )
+    }
+    copy = await repo.create(display_name=f"{original.display_name} ({i})", **fields)
+    result = await _response(session, registry, copy.id)
+    await session.commit()
+    return result
+
+
+@router.delete("/agents/{agent_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
+async def delete_agent(
+    registry: RegistryDep, agent_id: int, session: AsyncSession = Depends(get_async_session)
 ) -> None:
-    deleted = await AgentConnectionRepository(session).delete(conn_id)
-    if not deleted:
-        raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+    repo = AgentRepository(session)
+    agent = await repo.get(agent_id)
+    if not agent:
+        raise NotFoundError("agent_connection_not_found")
+    was_default = agent.is_default
+    await repo.delete(agent_id)
+    favorites = await _load_model_favorites(session)
+    kept = [key for key in favorites if key.split(":", 2)[1] != str(agent_id)]
+    if len(kept) != len(favorites):
+        await SystemSettingRepository(session).upsert(
+            MODEL_FAVORITES_SETTING_KEY, AgentModelFavorites(favorites=kept).model_dump_json()
+        )
+    if was_default:
+        for option in await _options(session, registry):
+            if option.health_status == "ready":
+                await repo.set_default(option.agent.id)
+                break
     await session.commit()
 
 
-class ActivateResponse(BaseModel):
-    active_id: int
+class SetDefaultResponse(BaseModel):
+    agent_id: int
 
 
 def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> NoReturn:
@@ -836,23 +936,23 @@ def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) ->
 
 
 @router.post(
-    "/connections/{conn_id}/activate", response_model=ActivateResponse, dependencies=[Depends(reject_embedded_agent)]
+    "/agents/{agent_id}/default", response_model=SetDefaultResponse, dependencies=[Depends(reject_embedded_agent)]
 )
-async def activate_connection(
+async def set_default_agent(
     registry: RegistryDep,
-    conn_id: int,
+    agent_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
-) -> ActivateResponse:
-    repo = AgentConnectionRepository(session)
-    conn = await repo.get(conn_id)
+) -> SetDefaultResponse:
+    repo = AgentRepository(session)
+    conn = await repo.get(agent_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    _direct_engine(normalize_auth_mode(conn.auth_mode), conn.engine_kind, _t, registry)
-    await repo.set_active(conn_id)
-    await clear_agent_session_defaults(session)
+    if (await _response(session, registry, agent_id)).health_status != "ready":
+        raise UnprocessableError("request_invalid")
+    await repo.set_default(agent_id)
     await session.commit()
-    return ActivateResponse(active_id=conn_id)
+    return SetDefaultResponse(agent_id=agent_id)
 
 
 class StartOAuthLoginRequest(BaseModel):
@@ -940,7 +1040,7 @@ async def complete_oauth_callback(
 
 
 class ConnectionLimitsEntry(BaseModel):
-    connection_id: int
+    agent_id: int
     display_name: str
     engine_kind: str
     account_ref: str | None = None
@@ -954,9 +1054,9 @@ class AccountLimitsResponse(BaseModel):
 
 
 async def _connection_account_limits(
-    conn: AgentConnection, registry: DriverRegistry, cli_paths: dict[str, str]
+    conn: Agent, registry: DriverRegistry, cli_paths: dict[str, str]
 ) -> list[AccountLimitWindow]:
-    if conn.auth_mode != "oauth" and not conn.account_ref:
+    if conn.source_kind != "oauth" and not conn.account_ref:
         return []
     driver = registry.get(conn.engine_kind)
     if driver is None:
@@ -974,19 +1074,19 @@ async def get_all_account_limits(
     cli_paths: InstanceCliPaths,
     session: AsyncSession = Depends(get_async_session),
 ) -> AccountLimitsResponse:
-    conns = await AgentConnectionRepository(session).list_for_user()
+    conns = await AgentRepository(session).list_for_user()
     accounts: list[ConnectionLimitsEntry] = []
     for conn in conns:
-        if conn.auth_mode != "oauth":
+        if conn.source_kind != "oauth":
             continue
         try:
             windows = await _connection_account_limits(conn, registry, cli_paths)
         except Exception:
-            logger.debug("获取账号额度窗口失败 connection_id=%s", conn.id, exc_info=True)
+            logger.debug("获取账号额度窗口失败 agent_id=%s", conn.id, exc_info=True)
             windows = []
         accounts.append(
             ConnectionLimitsEntry(
-                connection_id=conn.id,
+                agent_id=conn.id,
                 display_name=conn.display_name,
                 engine_kind=conn.engine_kind,
                 account_ref=conn.account_ref,
@@ -999,21 +1099,21 @@ async def get_all_account_limits(
 
 
 @router.get(
-    "/connections/{conn_id}/limits", response_model=ConnectionLimitsEntry, dependencies=[Depends(reject_embedded_agent)]
+    "/agents/{agent_id}/limits", response_model=ConnectionLimitsEntry, dependencies=[Depends(reject_embedded_agent)]
 )
 async def get_connection_limits(
     registry: RegistryDep,
     cli_paths: InstanceCliPaths,
-    conn_id: int,
+    agent_id: int,
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
 ) -> ConnectionLimitsEntry:
-    conn = await AgentConnectionRepository(session).get(conn_id)
+    conn = await AgentRepository(session).get(agent_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
     windows = await _connection_account_limits(conn, registry, cli_paths)
     return ConnectionLimitsEntry(
-        connection_id=conn.id,
+        agent_id=conn.id,
         display_name=conn.display_name,
         engine_kind=conn.engine_kind,
         account_ref=conn.account_ref,
@@ -1025,7 +1125,7 @@ async def get_connection_limits(
 
 class AgentSessionDefaultsResponse(BaseModel):
     source_kind: AgentSourceKind = "direct"
-    connection_id: int | None = None
+    agent_id: int | None = None
     provider_id: str | None = None
     credential_type: AgentCredentialType | None = None
     credential_id: int | None = None
@@ -1044,18 +1144,15 @@ class AgentSessionDefaultsResponse(BaseModel):
 
 
 class UpdateAgentSessionDefaultsRequest(BaseModel):
-    source_kind: AgentSourceKind | None = None
-    connection_id: int | None = None
-    provider_id: str | None = Field(default=None, max_length=128)
-    wire_protocol: WireProtocol | None = None
-    engine_kind: str | None = Field(default=None, max_length=64)
+    model_config = ConfigDict(extra="forbid")
+    agent_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
 
 
 class AgentModelCapabilitiesResponse(BaseModel):
-    connection_id: int | None = None
+    agent_id: int | None = None
     provider_id: str | None = None
     model: str | None = None
     effective_model: str | None = None
@@ -1077,7 +1174,7 @@ async def get_agent_session_defaults(
     mode = capabilities.display_permission_mode(config.permission_mode) if capabilities else config.permission_mode
     return AgentSessionDefaultsResponse(
         source_kind=config.source_kind,
-        connection_id=config.connection_id,
+        agent_id=config.agent_id,
         provider_id=config.provider_id,
         credential_type=config.credential_type,
         credential_id=config.credential_id,
@@ -1109,16 +1206,9 @@ async def update_agent_session_defaults(
             session,
             current,
             enabled_drivers=registry.engine_kinds,
-            source_kind_provided="source_kind" in body.model_fields_set,
-            source_kind=body.source_kind,
-            connection_id_provided="connection_id" in body.model_fields_set,
-            connection_id=body.connection_id,
-            provider_id_provided="provider_id" in body.model_fields_set,
-            provider_id=body.provider_id,
-            wire_protocol_provided="wire_protocol" in body.model_fields_set,
-            wire_protocol=body.wire_protocol,
-            engine_kind_provided="engine_kind" in body.model_fields_set,
-            engine_kind=body.engine_kind,
+            from_defaults=True,
+            agent_id_provided="agent_id" in body.model_fields_set,
+            agent_id=body.agent_id,
             model_provided="model" in body.model_fields_set,
             model=body.model,
             reasoning_effort_provided="reasoning_effort" in body.model_fields_set,
@@ -1126,9 +1216,9 @@ async def update_agent_session_defaults(
             permission_mode_provided="permission_mode" in body.model_fields_set,
             permission_mode=body.permission_mode,
         )
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found")) from exc
-    except InvalidAgentConnectionSelectionError as exc:
+    except InvalidAgentSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidPermissionModeError as exc:
         raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
@@ -1137,7 +1227,12 @@ async def update_agent_session_defaults(
     except UnsupportedAgentReasoningEffortError as exc:
         raise_unsupported_agent_effort(exc)
 
-    await save_agent_session_defaults(session, resolved.config)
+    await save_agent_session_defaults(
+        session,
+        resolved.config,
+        save_agent=bool(body.model_fields_set & {"agent_id", "model", "reasoning_effort"}),
+        save_model="model" in body.model_fields_set,
+    )
     await session.commit()
     engine_kind = resolved.config.engine_kind or (
         resolved.connection.engine_kind if resolved.connection is not None else "claude_code"
@@ -1151,7 +1246,7 @@ async def update_agent_session_defaults(
     )
     return AgentSessionDefaultsResponse(
         source_kind=resolved.config.source_kind,
-        connection_id=resolved.config.connection_id,
+        agent_id=resolved.config.agent_id,
         provider_id=resolved.config.provider_id,
         credential_type=resolved.config.credential_type,
         credential_id=resolved.config.credential_id,
@@ -1173,19 +1268,20 @@ async def update_agent_session_defaults(
 @router.get("/model-capabilities", response_model=AgentModelCapabilitiesResponse)
 async def get_agent_model_capabilities(
     _t: Translator,
-    connection_id: int | None = None,
-    provider_id: str | None = None,
+    agent_id: int | None = None,
     model: str | None = None,
     session: AsyncSession = Depends(get_async_session),
 ) -> AgentModelCapabilitiesResponse:
+    provider_id: str | None = None
     entry_binding: str | None = None
     effective_model = (model or "").strip() or None
-    if connection_id is not None:
-        conn = await AgentConnectionRepository(session).get(connection_id)
+    if agent_id is not None:
+        conn = await AgentRepository(session).get(agent_id)
         if conn is None:
             raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
         effective_model = effective_model or conn.model
-    elif provider_id and is_custom_provider(provider_id) and effective_model:
+        provider_id = conn.provider_id
+    if provider_id and is_custom_provider(provider_id) and effective_model:
         row = await CustomProviderRepository(session).get_model_by_ids(
             parse_provider_id(provider_id), effective_model, media_type="text"
         )
@@ -1197,7 +1293,7 @@ async def get_agent_model_capabilities(
         entry_binding=entry_binding,
     )
     return AgentModelCapabilitiesResponse(
-        connection_id=connection_id,
+        agent_id=agent_id,
         provider_id=provider_id,
         model=effective_model,
         effective_model=cap.effective_model,
@@ -1215,72 +1311,288 @@ class ProbeResultModel(BaseModel):
     error: str | None
 
 
-class TestConnectionResponseModel(BaseModel):
+class TestAgentResponseModel(BaseModel):
     overall: Literal["ok", "fail"]
     messages_probe: ProbeResultModel | None
     diagnosis: str | None
     messages_url: str
+    reply: str
+
+
+_PROBE_TIMEOUT_SECONDS = 45
+_PROBE_CLEANUP_SECONDS = 10
+_TEST_MESSAGE = "Reply briefly to confirm the connection is working. Do not use tools."
+
+
+class _ProbeFailure(Exception):
+    def __init__(self, diagnosis: str, message: str):
+        super().__init__(message)
+        self.diagnosis = diagnosis
+
+
+class _ProbeDone(BaseModel):
+    overall: Literal["ok", "fail"]
+    reply: str
+    latency_ms: int
+    diagnosis: str | None
+    error: str | None
+    messages_url: str = Field(exclude=True)
+
+
+type _ProbeEvent = tuple[str, dict[str, str]] | _ProbeDone
+
+
+@dataclass(frozen=True)
+class _ProbeTarget:
+    connection: Agent
+    source: ResolvedAgentSwitch
+    driver: AgentEngineDriver
+    cli_path: str | None
+
+
+async def _resolve_probe(session: AsyncSession, registry: DriverRegistry, conn: Agent) -> _ProbeTarget | _ProbeFailure:
+    model = conn.model
+    if conn.source_kind == "provider":
+        agent = await _response(session, registry, conn.id)
+        if agent.health_status != "ready":
+            return _ProbeFailure(agent.health_status, agent.health_status)
+        if not agent.provider_id or not agent.eligible_models:
+            return _ProbeFailure("no_eligible_models", "No eligible text model")
+        model = agent.model if agent.model in agent.eligible_models else agent.eligible_models[0]
+
+    # Select the Agent as Studio does for a new session, including its active credential and protocol.
+    source = await resolve_switch_target(
+        session,
+        AgentSessionConfig(),
+        agent_id_provided=True,
+        agent_id=conn.id,
+        model_provided=True,
+        model=model,
+        enabled_drivers=registry.engine_kinds if conn.source_kind == "provider" else None,
+    )
+    engine = source.config.engine_kind or conn.engine_kind
+    driver = registry.get(engine)
+    if driver is None:
+        return _ProbeFailure("cli_missing", f"Engine {engine!r} unavailable")
+    path = conn.cli_path or (await _instance_cli_paths(session)).get(engine)
+    # Agent has only eagerly loaded scalar columns. Drivers receive a detached snapshot.
+    session.expunge(conn)
+    return _ProbeTarget(conn, source, driver, path)
+
+
+async def _deny_probe_approval(_: ApprovalRequest) -> ApprovalResolution:
+    return ApprovalResolution(decision="deny")
+
+
+async def _decline_probe_question(_: dict) -> dict[str, str]:
+    return {}
+
+
+class _MessageProbe:
+    def __init__(self) -> None:
+        self.queue = asyncio.Queue[_ProbeEvent | None]()
+        self.reply = ""
+        self.messages_url = ""
+
+    async def delta(self, text: str) -> None:
+        if text:
+            self.reply += text
+            self.queue.put_nowait(("delta", {"text": text}))
+
+    async def verify_login(self, target: _ProbeTarget) -> str | None:
+        conn, driver, path = target.connection, target.driver, target.cli_path
+        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
+            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir, cli_args=conn.cli_args)
+        else:
+            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir)
+        self.messages_url = auth.cli_path or ""
+        if not auth.cli_installed:
+            raise _ProbeFailure("cli_missing", "CLI executable not found")
+        if not auth.logged_in:
+            if conn.source_kind == "local_acp":
+                raise _ProbeFailure("acp_handshake_failed", "Local ACP session handshake failed")
+            raise _ProbeFailure("oauth_not_logged_in", "CLI not logged in")
+        if conn.account_ref and conn.account_ref != auth.account_ref:
+            raise _ProbeFailure("oauth_not_logged_in", "CLI account differs from the configured account")
+
+        return auth.account_ref
+
+    async def send(self, target: _ProbeTarget) -> None:
+        conn, source = target.connection, target.source
+        tmp = handle = None
+        finished = False
+        try:
+            async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+                account = None if conn.source_kind == "provider" else await self.verify_login(target)
+                model = source.config.model
+                tmp = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="arcreel-probe-")
+                spec = EngineSessionSpec(
+                    session_id=str(uuid.uuid4()),
+                    project_name="connection-test",
+                    project_cwd=Path(tmp.name),
+                    data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
+                    user_id=conn.user_id,
+                    role="review",
+                    permission_mode="approval-required",
+                    max_turns=1,
+                    connection=source.connection,
+                    api_binding=source.api_binding,
+                    model=model,
+                    reasoning_effort=source.config.reasoning_effort,
+                    explicit_cli_path=target.cli_path,
+                    verified_account_ref=account,
+                    pricing=source.pricing,
+                    env_overrides=build_process_env_overrides(
+                        api_binding=source.api_binding, model=model, role="review"
+                    ),
+                    allow_review_tools=False,
+                    on_approval=_deny_probe_approval,
+                    on_question=_decline_probe_question,
+                )
+                handle = await target.driver.open_session(spec)
+                await handle.start()
+                self.queue.put_nowait(("status", {"phase": "sending"}))
+                await handle.send_message(_TEST_MESSAGE, message_uuid=str(uuid.uuid4()))
+                async for frame in handle.events():
+                    if frame.get("parent_tool_use_id"):
+                        continue
+                    match frame:
+                        case {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": str(text)},
+                            },
+                        }:
+                            await self.delta(text)
+                        case {"type": "assistant", "content": content} if not self.reply and not frame.get("error"):
+                            await self.delta(content_text(content))
+                        case {"type": "result"}:
+                            finished = True
+                            if frame.get("is_error") or frame.get("subtype", "success") != "success":
+                                raise EngineError(frame.get("result") or "Test message failed")
+                            if not self.reply and isinstance(frame.get("result"), str):
+                                await self.delta(frame["result"])
+                            return
+                raise EngineError("Session ended before the test completed")
+        finally:
+            await settle_transaction(self.cleanup(handle, tmp, interrupt=not finished))
+
+    @staticmethod
+    async def cleanup(handle: EngineSessionHandle | None, tmp: tempfile.TemporaryDirectory | None, *, interrupt: bool):
+        try:
+            if handle is not None:
+                async with asyncio.timeout(_PROBE_CLEANUP_SECONDS):
+                    await handle.close(interrupt_first=interrupt)
+        except TimeoutError:
+            logger.warning("Agent 测试会话关闭超时")
+        finally:
+            if tmp is not None:
+                try:
+                    async with asyncio.timeout(_PROBE_CLEANUP_SECONDS):
+                        await asyncio.to_thread(tmp.cleanup)
+                except TimeoutError:
+                    logger.warning("Agent 测试临时目录清理超时")
+
+    async def run(self, target: _ProbeTarget | _ProbeFailure, _t: Translator) -> None:
+        started = time.monotonic()
+        diagnosis = error = None
+        try:
+            if isinstance(target, _ProbeFailure):
+                raise target
+            await self.send(target)
+            if not self.reply.strip():
+                raise _ProbeFailure("empty_reply", "No assistant text returned")
+        except _ProbeFailure as exc:
+            diagnosis, error = exc.diagnosis, str(exc)
+        except TimeoutError, TextWaitTimeout:
+            diagnosis, error = "timeout", _t("text_model_test_timeout")
+        except (EngineCLINotFoundError, CliPathInvalidError, CliPathUnsafeError) as exc:
+            diagnosis, error = "cli_missing", safe_error_summary(exc)
+        except Exception as exc:
+            if isinstance(target, _ProbeTarget) and target.source.api_binding is not None:
+                diagnosis, error = classify_model_test_exception(exc, media_type="text", _t=_t)
+            else:
+                diagnosis, error = "unknown", safe_error_summary(exc)
+        self.queue.put_nowait(
+            _ProbeDone(
+                overall="fail" if diagnosis else "ok",
+                reply=self.reply,
+                latency_ms=round((time.monotonic() - started) * 1000),
+                diagnosis=diagnosis,
+                error=error,
+                messages_url=self.messages_url,
+            )
+        )
+
+
+async def _probe_events(target: _ProbeTarget | _ProbeFailure, _t: Translator) -> AsyncGenerator[_ProbeEvent]:
+    yield "status", {"phase": "probing"}
+    probe = _MessageProbe()
+    task = asyncio.create_task(probe.run(target, _t))
+    task.add_done_callback(lambda _: probe.queue.put_nowait(None))
+    try:
+        while (event := await probe.queue.get()) is not None:
+            yield event
+        task.result()
+    finally:
+        # Starlette cancels the stream task on disconnect. Drain driver teardown under cancellation.
+        with CancelScope(shield=True):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def _agent_probe(
+    registry: RegistryDep, agent_id: int, _t: Translator
+) -> AsyncGenerator[AsyncGenerator[_ProbeEvent]]:
+    # End the read transaction before sending headers, probing the CLI or waiting for model output.
+    async with async_session_factory() as session:
+        conn = await AgentRepository(session).get(agent_id)
+        if conn is None:
+            raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+        try:
+            target = await _resolve_probe(session, registry, conn)
+        except Exception as exc:
+            target = _ProbeFailure("unknown", safe_error_summary(exc))
+    # A disconnect can also occur during ASGI send, while the generator is suspended at yield.
+    async with aclosing(_probe_events(target, _t)) as events:
+        yield events
+
+
+ProbeEvents = Annotated[AsyncGenerator[_ProbeEvent], Depends(_agent_probe)]
+
+
+@router.post("/agents/{agent_id}/test/stream", dependencies=[Depends(reject_embedded_agent)])
+async def stream_connection_test(events: ProbeEvents) -> StreamingResponse:
+    async def stream() -> AsyncGenerator[str]:
+        async for event in events:
+            if isinstance(event, _ProbeDone):
+                yield f"event: done\ndata: {event.model_dump_json()}\n\n"
+            else:
+                name, payload = event
+                yield f"event: {name}\ndata: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 
 @router.post(
-    "/connections/{conn_id}/test",
-    response_model=TestConnectionResponseModel,
+    "/agents/{agent_id}/test",
+    response_model=TestAgentResponseModel,
     dependencies=[Depends(reject_embedded_agent)],
 )
-async def run_connection_test(
-    registry: RegistryDep,
-    cli_paths: InstanceCliPaths,
-    conn_id: int,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
-) -> TestConnectionResponseModel:
-    conn = await AgentConnectionRepository(session).get(conn_id)
-    if conn is None:
-        raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    driver = registry.get(conn.engine_kind)
-    if driver is None:
-        return TestConnectionResponseModel(
-            overall="fail",
-            messages_probe=ProbeResultModel(
-                success=False,
-                status_code=None,
-                latency_ms=None,
-                error=f"engine {conn.engine_kind!r} unavailable",
-            ),
-            diagnosis="cli_missing",
-            messages_url="",
-        )
-    effective_cli_path = conn.cli_path or cli_paths.get(conn.engine_kind)
-    with _cli_path_errors_as_422(_t):
-        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
-            probe = await driver.probe_auth(
-                cli_path=effective_cli_path,
-                state_dir=conn.state_dir,
-                cli_args=conn.cli_args,
+async def run_connection_test(events: ProbeEvents) -> TestAgentResponseModel:
+    async for event in events:
+        if isinstance(event, _ProbeDone):
+            ok = event.overall == "ok"
+            return TestAgentResponseModel(
+                overall=event.overall,
+                reply=event.reply,
+                messages_url=event.messages_url,
+                diagnosis=event.diagnosis,
+                messages_probe=ProbeResultModel(
+                    success=ok, status_code=200 if ok else None, latency_ms=event.latency_ms, error=event.error
+                ),
             )
-        else:
-            probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
-    ok = probe.cli_installed and probe.logged_in
-    diagnosis: str | None = None
-    error_msg: str | None = None
-    if not probe.cli_installed:
-        diagnosis = "cli_missing"
-        error_msg = "CLI executable not found"
-    elif not ok:
-        if conn.auth_mode == "local_acp":
-            diagnosis = "acp_handshake_failed"
-            error_msg = "Local ACP session handshake failed; check CLI arguments or configuration"
-        else:
-            diagnosis = "oauth_not_logged_in"
-            error_msg = "CLI not logged in"
-    return TestConnectionResponseModel(
-        overall="ok" if ok else "fail",
-        messages_probe=ProbeResultModel(
-            success=ok,
-            status_code=200 if ok else None,
-            latency_ms=None,
-            error=error_msg,
-        ),
-        diagnosis=diagnosis,
-        messages_url=probe.cli_path or "",
-    )
+    raise RuntimeError("Agent test ended without a result")

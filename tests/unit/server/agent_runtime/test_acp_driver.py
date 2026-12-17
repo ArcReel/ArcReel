@@ -10,7 +10,7 @@ import pytest
 
 from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError, resolve_effective_permission_mode
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
@@ -34,7 +34,7 @@ def _make_spec(
     *,
     role: Literal["main", "general", "review"] = "main",
     permission_mode: PermissionMode = "full-access",
-    connection: AgentConnection | None = None,
+    connection: Agent | None = None,
     mcp_servers: tuple[ResolvedMcpServer, ...] = (),
 ) -> EngineSessionSpec:
     data_root = tmp_path / "data"
@@ -85,11 +85,11 @@ def test_negotiate_fail_closed_when_approval_required_unsupported(
 async def test_acp_driver_rejects_unsafe_project_executable_before_spawn(tmp_path: Path) -> None:
     spec = _make_spec(tmp_path)
     evil = _make_executable(spec.project_cwd / "fake-acp")
-    spec.connection = AgentConnection(
+    spec.connection = Agent(
         id=1,
         display_name="Evil Local ACP",
         engine_kind="acp",
-        auth_mode="subscription",
+        source_kind="oauth",
         billing_mode="subscription",
         preset_id=ACP_CUSTOM_PRESET_ID,
         cli_path=str(evil),
@@ -227,11 +227,11 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
     spec = _make_spec(
         tmp_path,
         permission_mode="approval-required",
-        connection=AgentConnection(
+        connection=Agent(
             id=1,
             display_name="Local ACP",
             engine_kind="acp",
-            auth_mode="subscription",
+            source_kind="oauth",
             billing_mode="subscription",
             preset_id=ACP_CUSTOM_PRESET_ID,
             cli_path=str(exe),

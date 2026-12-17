@@ -1,7 +1,7 @@
 """ArcReel Agent unified model catalog, typed source resolution, capability evaluation, and defaults."""
 
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,52 +37,43 @@ from lib.config.repository import SystemSettingRepository
 from lib.config.url_utils import normalize_anthropic_base_url
 from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
 from lib.custom_provider.default_models import model_lifecycle
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.db.models.credential import ProviderCredential
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE, translate_or
 
-DEFAULT_SOURCE_KIND_SETTING_KEY = "agent_default_source_kind"
-DEFAULT_CONNECTION_SETTING_KEY = "agent_default_connection_id"
-DEFAULT_PROVIDER_SETTING_KEY = "agent_default_provider_id"
-DEFAULT_MODEL_SETTING_KEY = "agent_default_model"
-DEFAULT_WIRE_PROTOCOL_SETTING_KEY = "agent_default_wire_protocol"
-DEFAULT_ENGINE_KIND_SETTING_KEY = "agent_default_engine_kind"
-DEFAULT_REASONING_EFFORT_SETTING_KEY = "agent_default_reasoning_effort"
 DEFAULT_PERMISSION_MODE_SETTING_KEY = "agent_default_permission_mode"
 
 AgentEffortArg = Literal["low", "medium", "high", "xhigh", "max"]
 
 
-class MissingAgentConnectionError(RuntimeError):
+class MissingAgentError(RuntimeError):
     """Session references a direct connection, builtin credential, or custom provider that was deleted."""
 
     def __init__(
         self,
-        connection_id: int | str | None = None,
+        agent_id: int | str | None = None,
         *,
         provider_id: str | None = None,
         credential_type: str | None = None,
         credential_id: int | None = None,
     ) -> None:
-        self.connection_id = connection_id
+        self.agent_id = agent_id
         self.provider_id = provider_id
         self.credential_type = credential_type
         self.credential_id = credential_id
         if provider_id is not None:
             detail = f"agent provider source {provider_id} ({credential_type}:{credential_id}) not found"
         else:
-            detail = f"agent connection {connection_id} not found"
+            detail = f"agent connection {agent_id} not found"
         super().__init__(detail)
 
 
-class InvalidAgentConnectionSelectionError(ValueError):
+class InvalidAgentSelectionError(ValueError):
     """Requested agent source or model selection is invalid or unsupported."""
 
 
@@ -154,28 +145,18 @@ class AgentProviderGroup:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentDirectConnectionOption:
-    """One configured ``oauth`` or ``local_acp`` direct connection."""
-
-    id: int
-    display_name: str
-    auth_mode: str
-    engine_kind: str
-    billing_mode: BillingMode
-    preset_id: str | None
-    account_label: str | None
-    plan_tier: str | None
-    model: str | None
-    cli_path: str | None
-    is_active: bool
-    models: tuple[str, ...] | None = None
+class AgentOption:
+    agent: Agent
+    health_status: Literal[
+        "ready", "provider_deleted", "credential_missing", "no_eligible_models", "engine_unavailable"
+    ]
+    eligible_models: tuple[str, ...] = ()
+    provider_display_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class AgentModelOptions:
-    """All selectable Agent targets across direct connections and unified API providers."""
-
-    direct_connections: tuple[AgentDirectConnectionOption, ...]
+    agents: tuple[AgentOption, ...]
     provider_groups: tuple[AgentProviderGroup, ...]
 
 
@@ -198,7 +179,7 @@ class AgentSessionConfig:
     """Typed runtime source & configuration tuple for an agent session."""
 
     source_kind: AgentSourceKind = "direct"
-    connection_id: int | None = None
+    agent_id: int | None = None
     provider_id: str | None = None
     credential_type: AgentCredentialType | None = None
     credential_id: int | None = None
@@ -212,10 +193,7 @@ class AgentSessionConfig:
     @property
     def is_uninitialized(self) -> bool:
         return (
-            self.connection_id is None
-            and self.provider_id is None
-            and self.model is None
-            and self.reasoning_effort is None
+            self.agent_id is None and self.provider_id is None and self.model is None and self.reasoning_effort is None
         )
 
 
@@ -228,7 +206,8 @@ class ResolvedRuntimeSource:
     model: str | None
     billing_mode: BillingMode
     pricing: AgentPricing
-    connection: AgentConnection | None = None
+    agent_id: int | None = None
+    connection: Agent | None = None
     api_binding: UpstreamApiBinding | None = None
 
 
@@ -238,7 +217,7 @@ class ResolvedAgentSwitch:
 
     config: AgentSessionConfig
     capability: AgentModelCapability
-    connection: AgentConnection | None
+    connection: Agent | None
     api_binding: UpstreamApiBinding | None = None
     pricing: AgentPricing = field(default_factory=AgentPricing)
     reasoning_effort_reset: bool = False
@@ -312,7 +291,7 @@ def _builtin_credential_api_key(cred: ProviderCredential) -> str:
     return (cred.api_key or "").strip()
 
 
-async def _builtin_model_options_for_channel(
+def builtin_model_options_for_channel(
     provider_id: str,
     cred: ProviderCredential,
     disabled_models: frozenset[str],
@@ -391,25 +370,17 @@ async def _builtin_model_options_for_channel(
     )
 
 
-async def _custom_model_options_for_provider(
-    session: AsyncSession,
+def custom_model_options_for_provider(
     provider: CustomProvider,
     provider_models: list[CustomProviderModel],
     *,
     enabled_drivers: Collection[str] | None,
 ) -> AgentProviderGroup | None:
-    if not (provider.base_url or "").strip():
+    if not (provider.base_url or "").strip() or not provider.api_key.strip():
         return None
-    endpoint_repo = CustomEndpointRepository(session)
     models: list[AgentModelOption] = []
     for row in provider_models:
         if not row.is_enabled:
-            continue
-        try:
-            spec = await resolve_endpoint_spec(row.endpoint, endpoint_repo.get)
-        except ValueError:
-            continue
-        if spec.media_type != "text":
             continue
         if model_lifecycle(row, "text").discontinued:
             continue
@@ -458,27 +429,6 @@ async def list_agent_model_options(
     locale: str = DEFAULT_LOCALE,
     user_id: str = DEFAULT_USER_ID,
 ) -> AgentModelOptions:
-    """Enumerate all direct connections and unified API provider text models eligible for Agent sessions."""
-    conns = await AgentConnectionRepository(session).list_for_user(user_id=user_id)
-    direct = tuple(
-        AgentDirectConnectionOption(
-            id=conn.id,
-            display_name=conn.display_name,
-            auth_mode=conn.auth_mode,
-            engine_kind=conn.engine_kind,
-            billing_mode=_normalize_billing(conn.billing_mode, default="subscription"),
-            preset_id=conn.preset_id,
-            account_label=conn.account_label,
-            plan_tier=conn.plan_tier,
-            model=conn.model,
-            models=tuple(conn.models) if conn.models else None,
-            cli_path=conn.cli_path,
-            is_active=bool(conn.is_active),
-        )
-        for conn in conns
-        if enabled_drivers is None or conn.engine_kind in enabled_drivers
-    )
-
     active_creds = await CredentialRepository(session).get_active_credentials_bulk()
     disabled_map = await disabled_builtin_models(session)
     groups: list[AgentProviderGroup] = []
@@ -486,7 +436,7 @@ async def list_agent_model_options(
         cred = active_creds.get(provider_id)
         if cred is None:
             continue
-        group = await _builtin_model_options_for_channel(
+        group = builtin_model_options_for_channel(
             provider_id,
             cred,
             disabled_map.get(provider_id, frozenset()),
@@ -496,9 +446,9 @@ async def list_agent_model_options(
         if group is not None:
             groups.append(group)
 
-    for provider, provider_models in await CustomProviderRepository(session).list_providers_with_models():
-        group = await _custom_model_options_for_provider(
-            session,
+    custom = await CustomProviderRepository(session).list_providers_with_models()
+    for provider, provider_models in custom:
+        group = custom_model_options_for_provider(
             provider,
             provider_models,
             enabled_drivers=enabled_drivers,
@@ -506,7 +456,66 @@ async def list_agent_model_options(
         if group is not None:
             groups.append(group)
 
-    return AgentModelOptions(direct_connections=direct, provider_groups=tuple(groups))
+    known = {p.provider_id: p for p, _ in custom}
+    by_provider = {g.provider_id: g for g in groups}
+    options: list[AgentOption] = []
+    for agent in await AgentRepository(session).list_for_user(user_id):
+        pid = agent.provider_id
+        if pid and pid not in PROVIDER_REGISTRY and pid not in known:
+            option = AgentOption(agent, "provider_deleted")
+        elif pid and (
+            (pid in known and not known[pid].api_key.strip())
+            or (pid not in known and (pid not in active_creds or not _builtin_credential_api_key(active_creds[pid])))
+        ):
+            option = AgentOption(agent, "credential_missing")
+        elif enabled_drivers is not None and agent.engine_kind not in enabled_drivers:
+            option = AgentOption(agent, "engine_unavailable")
+        elif pid:
+            models = eligible_models(agent, by_provider.get(pid))
+            option = AgentOption(agent, "ready" if models else "no_eligible_models", models)
+        else:
+            option = AgentOption(agent, "ready", tuple(agent.models or ()))
+        if pid:
+            if pid in known:
+                name = known[pid].display_name
+            elif pid in PROVIDER_REGISTRY:
+                name = translate_or(f"provider_name_{pid}", PROVIDER_REGISTRY[pid].display_name, locale)
+            else:
+                name = translate_or("deleted_provider_display_name", "Deleted provider", locale)
+            option = replace(option, provider_display_name=name)
+        options.append(option)
+    return AgentModelOptions(tuple(options), tuple(groups))
+
+
+def eligible_models(agent: Agent, group: AgentProviderGroup | None) -> tuple[str, ...]:
+    if not group:
+        return ()
+    return tuple(
+        m.model_id
+        for m in group.models
+        if (agent.models is None or m.model_id in agent.models)
+        and any(
+            r.engine_kind == agent.engine_kind and (not agent.wire_protocol or r.wire_protocol == agent.wire_protocol)
+            for r in m.all_routes
+        )
+    )
+
+
+async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
+    repo = AgentRepository(session)
+    if await repo.list_for_user():
+        return
+    options = await list_agent_model_options(session)
+    group = next((g for g in options.provider_groups if g.provider_id == provider_id), None)
+    if group:
+        agent = await repo.create(
+            display_name=group.provider_name,
+            provider_id=provider_id,
+            source_kind="provider",
+            billing_mode=group.billing_mode,
+            engine_kind=group.models[0].default_engine_kind,
+        )
+        await repo.set_default(agent.id)
 
 
 async def has_any_agent_source(
@@ -517,7 +526,7 @@ async def has_any_agent_source(
 ) -> bool:
     """Return True when at least one direct connection or unified API text model can drive Agent."""
     options = await list_agent_model_options(session, enabled_drivers=enabled_drivers, user_id=user_id)
-    return bool(options.direct_connections or options.provider_groups)
+    return any(item.health_status == "ready" for item in options.agents)
 
 
 def evaluate_agent_model_capability(
@@ -575,13 +584,13 @@ async def _resolve_builtin_binding_from_credential(
 ) -> tuple[UpstreamApiBinding, AgentPricing]:
     meta = PROVIDER_REGISTRY.get(provider_id)
     if meta is None or not meta.agent_protocols or "api_key" not in meta.secret_keys:
-        raise InvalidAgentConnectionSelectionError(f"provider {provider_id!r} does not support Agent API sessions")
+        raise InvalidAgentSelectionError(f"provider {provider_id!r} does not support Agent API sessions")
     api_key = _builtin_credential_api_key(cred)
     if not api_key:
-        raise InvalidAgentConnectionSelectionError(f"provider {provider_id!r} credential {cred.id} has no api_key")
+        raise InvalidAgentSelectionError(f"provider {provider_id!r} credential {cred.id} has no api_key")
     base_url = resolve_builtin_protocol_base_url(provider_id, wire_protocol, cred.base_url)
     if not base_url:
-        raise InvalidAgentConnectionSelectionError(
+        raise InvalidAgentSelectionError(
             f"provider {provider_id!r} does not support protocol {wire_protocol!r} with configured base_url"
         )
     billing_mode = _normalize_billing(cred.billing_mode, default=meta.default_billing_mode)
@@ -621,7 +630,7 @@ async def _resolve_custom_binding_from_provider(
     pid = make_provider_id(provider.id)
     base_url = _normalize_custom_protocol_base_url(provider.base_url or "", wire_protocol)
     if not base_url:
-        raise InvalidAgentConnectionSelectionError(f"custom provider {pid!r} has no base_url")
+        raise InvalidAgentSelectionError(f"custom provider {pid!r} has no base_url")
     billing_mode = _normalize_billing(provider.billing_mode, default="metered")
     provider_multiplier = await get_provider_multiplier(session, pid)
     model_multiplier = float(model_row.multiplier) if model_row is not None else 1.0
@@ -652,7 +661,7 @@ async def resolve_session_runtime_source(
     session: AsyncSession,
     *,
     source_kind: str,
-    connection_id: int | None = None,
+    agent_id: int | None = None,
     provider_id: str | None = None,
     credential_type: str | None = None,
     credential_id: int | None = None,
@@ -662,9 +671,9 @@ async def resolve_session_runtime_source(
     model: str | None = None,
 ) -> ResolvedRuntimeSource:
     """Resolve an existing session's exact bound source by primary key (strict isolation on cred switches/deletes)."""
-    if source_kind == "provider" or (provider_id is not None and connection_id is None):
+    if source_kind == "provider" or (provider_id is not None and agent_id is None):
         if not provider_id or credential_id is None or credential_type not in ("builtin", "custom"):
-            raise MissingAgentConnectionError(
+            raise MissingAgentError(
                 provider_id=provider_id,
                 credential_type=credential_type,
                 credential_id=credential_id,
@@ -675,7 +684,7 @@ async def resolve_session_runtime_source(
         if credential_type == "builtin":
             cred = await CredentialRepository(session).get_by_id(credential_id)
             if cred is None or cred.provider != provider_id:
-                raise MissingAgentConnectionError(
+                raise MissingAgentError(
                     provider_id=provider_id,
                     credential_type="builtin",
                     credential_id=credential_id,
@@ -689,6 +698,7 @@ async def resolve_session_runtime_source(
                 state_namespace=state_namespace,
             )
             return ResolvedRuntimeSource(
+                agent_id=agent_id,
                 source_kind="provider",
                 engine_kind=resolved_engine,
                 model=model,
@@ -701,7 +711,7 @@ async def resolve_session_runtime_source(
         cp_repo = CustomProviderRepository(session)
         cp = await cp_repo.get_provider(credential_id)
         if cp is None:
-            raise MissingAgentConnectionError(
+            raise MissingAgentError(
                 provider_id=provider_id,
                 credential_type="custom",
                 credential_id=credential_id,
@@ -715,6 +725,7 @@ async def resolve_session_runtime_source(
             state_namespace=state_namespace,
         )
         return ResolvedRuntimeSource(
+            agent_id=agent_id,
             source_kind="provider",
             engine_kind=resolved_engine,
             model=model,
@@ -724,27 +735,27 @@ async def resolve_session_runtime_source(
             api_binding=binding,
         )
 
-    conn: AgentConnection | None = None
-    if connection_id is not None:
-        conn = await AgentConnectionRepository(session).get(connection_id)
+    conn: Agent | None = None
+    if agent_id is not None:
+        conn = await AgentRepository(session).get(agent_id)
         if conn is None:
-            raise MissingAgentConnectionError(connection_id)
+            raise MissingAgentError(agent_id)
     resolved_engine = conn.engine_kind if conn is not None else (engine_kind or "claude_code")
     billing_mode = _normalize_billing(conn.billing_mode, default="subscription") if conn is not None else "metered"
-    resolved_model = model or (conn.model if conn is not None else None)
     pricing = AgentPricing(
         provider_id=None,
         source_kind="direct",
-        model=resolved_model,
+        model=model,
         multiplier=1.0,
         model_multiplier=1.0,
         entry_binding=None,
         billing_mode=billing_mode,
     )
     return ResolvedRuntimeSource(
+        agent_id=agent_id,
         source_kind="direct",
         engine_kind=resolved_engine,
-        model=resolved_model,
+        model=model,
         billing_mode=billing_mode,
         pricing=pricing,
         connection=conn,
@@ -756,13 +767,13 @@ async def is_session_source_missing(
     session: AsyncSession,
     *,
     source_kind: str,
-    connection_id: int | None,
+    agent_id: int | None,
     provider_id: str | None,
     credential_type: str | None,
     credential_id: int | None,
 ) -> bool:
     """Return True if the session's bound direct connection or unified credential no longer exists."""
-    if source_kind == "provider" or (provider_id is not None and connection_id is None):
+    if source_kind == "provider" or (provider_id is not None and agent_id is None):
         if credential_id is None or credential_type not in ("builtin", "custom"):
             return True
         if credential_type == "builtin":
@@ -770,9 +781,9 @@ async def is_session_source_missing(
             return cred is None or (provider_id is not None and cred.provider != provider_id)
         cp = await CustomProviderRepository(session).get_provider(credential_id)
         return cp is None
-    if connection_id is None:
+    if agent_id is None:
         return False
-    conn = await AgentConnectionRepository(session).get(connection_id)
+    conn = await AgentRepository(session).get(agent_id)
     return conn is None
 
 
@@ -795,11 +806,11 @@ async def _resolve_provider_target_for_channel(
         cp_repo = CustomProviderRepository(session)
         cp = await cp_repo.get_provider(db_id)
         if cp is None:
-            raise MissingAgentConnectionError(provider_id=provider_id, credential_type="custom", credential_id=db_id)
+            raise MissingAgentError(provider_id=provider_id, credential_type="custom", credential_id=db_id)
         models = await cp_repo.list_models(db_id)
-        group = await _custom_model_options_for_provider(session, cp, models, enabled_drivers=enabled_drivers)
+        group = custom_model_options_for_provider(cp, models, enabled_drivers=enabled_drivers)
         if group is None or not group.models:
-            raise InvalidAgentConnectionSelectionError(f"custom provider {provider_id!r} has no Agent-eligible models")
+            raise InvalidAgentSelectionError(f"custom provider {provider_id!r} has no Agent-eligible models")
         chosen_model = _pick_model_option(group, model)
         route = _pick_route_option(chosen_model, wire_protocol=wire_protocol, engine_kind=engine_kind)
         model_row = next((m for m in models if m.model_id == chosen_model.model_id), None)
@@ -822,7 +833,7 @@ async def _resolve_provider_target_for_channel(
         )
         cfg = AgentSessionConfig(
             source_kind="provider",
-            connection_id=None,
+            agent_id=None,
             provider_id=provider_id,
             credential_type="custom",
             credential_id=cp.id,
@@ -834,7 +845,7 @@ async def _resolve_provider_target_for_channel(
         return cfg, binding, pricing, cap
 
     if provider_id not in PROVIDER_REGISTRY:
-        raise InvalidAgentConnectionSelectionError(f"unknown provider_id: {provider_id!r}")
+        raise InvalidAgentSelectionError(f"unknown provider_id: {provider_id!r}")
 
     cred_repo = CredentialRepository(session)
     cred: ProviderCredential | None = None
@@ -843,20 +854,20 @@ async def _resolve_provider_target_for_channel(
         if candidate is not None and candidate.provider == provider_id:
             cred = candidate
         elif strict_preserve_credential:
-            raise MissingAgentConnectionError(
+            raise MissingAgentError(
                 provider_id=provider_id, credential_type="builtin", credential_id=preserve_credential_id
             )
     if cred is None:
         cred = await cred_repo.get_active(provider_id)
     if cred is None:
-        raise MissingAgentConnectionError(
+        raise MissingAgentError(
             provider_id=provider_id,
             credential_type="builtin",
             credential_id=preserve_credential_id,
         )
 
     disabled = (await disabled_builtin_models(session)).get(provider_id, frozenset())
-    group = await _builtin_model_options_for_channel(
+    group = builtin_model_options_for_channel(
         provider_id,
         cred,
         disabled,
@@ -864,7 +875,7 @@ async def _resolve_provider_target_for_channel(
         locale=DEFAULT_LOCALE,
     )
     if group is None or not group.models:
-        raise InvalidAgentConnectionSelectionError(
+        raise InvalidAgentSelectionError(
             f"provider {provider_id!r} has no Agent-eligible text models (e.g. Vertex AI is excluded)"
         )
     chosen_model = _pick_model_option(group, model)
@@ -889,7 +900,7 @@ async def _resolve_provider_target_for_channel(
     )
     cfg = AgentSessionConfig(
         source_kind="provider",
-        connection_id=None,
+        agent_id=None,
         provider_id=provider_id,
         credential_type="builtin",
         credential_id=cred.id,
@@ -908,7 +919,7 @@ def _pick_model_option(group: AgentProviderGroup, requested_model: str | None) -
     for item in group.models:
         if item.model_id == cleaned:
             return item
-    raise InvalidAgentConnectionSelectionError(
+    raise InvalidAgentSelectionError(
         f"model {cleaned!r} is not an enabled Agent-eligible text model on provider {group.provider_id!r}"
     )
 
@@ -932,26 +943,9 @@ def _pick_route_option(
             continue
         return route
 
-    raise InvalidAgentConnectionSelectionError(
+    raise InvalidAgentSelectionError(
         f"model {model_option.model_id!r} does not support route (protocol={req_proto!r}, engine={req_engine!r})"
     )
-
-
-def _parse_int_setting(raw: str) -> int | None:
-    text = raw.strip()
-    if not text:
-        return None
-    try:
-        return int(text)
-    except ValueError:
-        return None
-
-
-def _safe_reasoning_effort(raw: str) -> ReasoningEffort | None:
-    text = raw.strip()
-    if text in REASONING_EFFORTS:
-        return cast(ReasoningEffort, text)
-    return None
 
 
 def _safe_permission_mode(raw: str) -> PermissionMode:
@@ -965,186 +959,46 @@ async def resolve_agent_session_defaults(
     session: AsyncSession,
     *,
     enabled_drivers: Collection[str] | None = None,
-) -> tuple[AgentSessionConfig, AgentModelCapability, AgentConnection | None]:
-    """Resolve new-session defaults across unified API providers and direct connections."""
-    settings = await SystemSettingRepository(session).get_all()
-    conn_repo = AgentConnectionRepository(session)
-
-    saved_source_kind = settings.get(DEFAULT_SOURCE_KIND_SETTING_KEY, "").strip()
-    saved_conn_id = _parse_int_setting(settings.get(DEFAULT_CONNECTION_SETTING_KEY, ""))
-    saved_provider_id = settings.get(DEFAULT_PROVIDER_SETTING_KEY, "").strip() or None
-    saved_model = settings.get(DEFAULT_MODEL_SETTING_KEY, "").strip() or None
-    saved_proto = settings.get(DEFAULT_WIRE_PROTOCOL_SETTING_KEY, "").strip() or None
-    saved_engine = settings.get(DEFAULT_ENGINE_KIND_SETTING_KEY, "").strip() or None
-    saved_effort = _safe_reasoning_effort(settings.get(DEFAULT_REASONING_EFFORT_SETTING_KEY, ""))
-    saved_permission = _safe_permission_mode(settings.get(DEFAULT_PERMISSION_MODE_SETTING_KEY, ""))
-
-    if (saved_source_kind == "provider" or (saved_provider_id and saved_conn_id is None)) and saved_provider_id:
-        try:
-            cfg, _binding, _pricing, cap = await _resolve_provider_target_for_channel(
-                session,
-                provider_id=saved_provider_id,
-                model=saved_model,
-                wire_protocol=saved_proto,
-                engine_kind=saved_engine,
-                enabled_drivers=enabled_drivers,
-            )
-            effort = saved_effort
-            if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
-                effort = None
-            return (
-                AgentSessionConfig(
-                    source_kind="provider",
-                    connection_id=None,
-                    provider_id=cfg.provider_id,
-                    credential_type=cfg.credential_type,
-                    credential_id=cfg.credential_id,
-                    wire_protocol=cfg.wire_protocol,
-                    engine_kind=cfg.engine_kind,
-                    state_namespace=cfg.state_namespace,
-                    model=cfg.model,
-                    reasoning_effort=effort,
-                    permission_mode=saved_permission,
-                ),
-                cap,
-                None,
-            )
-        except MissingAgentConnectionError, InvalidAgentConnectionSelectionError:
-            pass
-
-    conn: AgentConnection | None = None
-    if saved_conn_id is not None:
-        candidate = await conn_repo.get(saved_conn_id)
-        if candidate is not None and (enabled_drivers is None or candidate.engine_kind in enabled_drivers):
-            conn = candidate
-
-    if conn is not None:
-        model = saved_model or conn.model
-        cap = evaluate_agent_model_capability(model=model)
-        effort = saved_effort
-        if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
-            effort = None
-        return (
-            AgentSessionConfig(
-                source_kind="direct",
-                connection_id=conn.id,
-                engine_kind=conn.engine_kind,
-                model=model,
-                reasoning_effort=effort,
-                permission_mode=saved_permission,
-            ),
-            cap,
-            conn,
-        )
-
-    active = await conn_repo.get_active()
-    if active is not None and (enabled_drivers is None or active.engine_kind in enabled_drivers):
-        conn = active
-    else:
-        for item in await conn_repo.list_for_user():
-            if enabled_drivers is None or item.engine_kind in enabled_drivers:
-                conn = item
-                break
-
-    if conn is not None:
-        model = conn.model
-        cap = evaluate_agent_model_capability(model=model)
-        effort = saved_effort
-        if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
-            effort = None
-        return (
-            AgentSessionConfig(
-                source_kind="direct",
-                connection_id=conn.id,
-                engine_kind=conn.engine_kind,
-                model=model,
-                reasoning_effort=effort,
-                permission_mode=saved_permission,
-            ),
-            cap,
-            conn,
-        )
-
+) -> tuple[AgentSessionConfig, AgentModelCapability, Agent | None]:
+    permission = _safe_permission_mode(
+        await SystemSettingRepository(session).get(DEFAULT_PERMISSION_MODE_SETTING_KEY) or ""
+    )
+    empty = AgentSessionConfig(permission_mode=permission)
     options = await list_agent_model_options(session, enabled_drivers=enabled_drivers)
-    if options.provider_groups:
-        first_group = options.provider_groups[0]
-        first_model = first_group.models[0]
-        cfg, _binding, _pricing, cap = await _resolve_provider_target_for_channel(
+    for option in sorted(options.agents, key=lambda o: not o.agent.is_default):
+        if option.health_status != "ready":
+            continue
+        agent = option.agent
+        model = agent.model
+        if agent.provider_id and model not in option.eligible_models:
+            model = option.eligible_models[0]
+        resolved = await resolve_switch_target(
             session,
-            provider_id=first_group.provider_id,
-            model=first_model.model_id,
-            wire_protocol=first_model.default_wire_protocol,
-            engine_kind=first_model.default_engine_kind,
+            empty,
             enabled_drivers=enabled_drivers,
+            agent_id_provided=True,
+            agent_id=agent.id,
+            model_provided=True,
+            model=model,
         )
-        effort = saved_effort
-        if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
-            effort = None
-        return (
-            AgentSessionConfig(
-                source_kind="provider",
-                connection_id=None,
-                provider_id=cfg.provider_id,
-                credential_type=cfg.credential_type,
-                credential_id=cfg.credential_id,
-                wire_protocol=cfg.wire_protocol,
-                engine_kind=cfg.engine_kind,
-                state_namespace=cfg.state_namespace,
-                model=cfg.model,
-                reasoning_effort=effort,
-                permission_mode=saved_permission,
-            ),
-            cap,
-            None,
-        )
-
-    cap = evaluate_agent_model_capability(model=None)
-    return (
-        AgentSessionConfig(
-            source_kind="direct",
-            connection_id=None,
-            model=None,
-            reasoning_effort=None,
-            permission_mode=saved_permission,
-        ),
-        cap,
-        None,
-    )
+        return resolved.config, resolved.capability, agent
+    return empty, evaluate_agent_model_capability(model=None), None
 
 
-async def save_agent_session_defaults(session: AsyncSession, config: AgentSessionConfig) -> None:
-    repo = SystemSettingRepository(session)
-    await repo.upsert(DEFAULT_SOURCE_KIND_SETTING_KEY, config.source_kind)
-    await repo.upsert(
-        DEFAULT_CONNECTION_SETTING_KEY,
-        str(config.connection_id) if config.source_kind == "direct" and config.connection_id is not None else "",
-    )
-    await repo.upsert(
-        DEFAULT_PROVIDER_SETTING_KEY,
-        (config.provider_id or "").strip() if config.source_kind == "provider" else "",
-    )
-    await repo.upsert(DEFAULT_MODEL_SETTING_KEY, (config.model or "").strip())
-    await repo.upsert(
-        DEFAULT_WIRE_PROTOCOL_SETTING_KEY,
-        (config.wire_protocol or "").strip() if config.source_kind == "provider" else "",
-    )
-    await repo.upsert(
-        DEFAULT_ENGINE_KIND_SETTING_KEY,
-        (config.engine_kind or "").strip() if config.source_kind == "provider" else "",
-    )
-    await repo.upsert(DEFAULT_REASONING_EFFORT_SETTING_KEY, config.reasoning_effort or "")
-    await repo.upsert(DEFAULT_PERMISSION_MODE_SETTING_KEY, config.permission_mode)
-
-
-async def clear_agent_session_defaults(session: AsyncSession) -> None:
-    repo = SystemSettingRepository(session)
-    await repo.upsert(DEFAULT_SOURCE_KIND_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_CONNECTION_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_PROVIDER_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_MODEL_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_WIRE_PROTOCOL_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_ENGINE_KIND_SETTING_KEY, "")
-    await repo.upsert(DEFAULT_REASONING_EFFORT_SETTING_KEY, "")
+async def save_agent_session_defaults(
+    session: AsyncSession, config: AgentSessionConfig, *, save_agent: bool = True, save_model: bool = True
+) -> None:
+    if save_agent and config.agent_id is not None:
+        repo = AgentRepository(session)
+        agent = await repo.get(config.agent_id)
+        if not agent or config.provider_id != agent.provider_id or agent.engine_kind != config.engine_kind:
+            return
+        await repo.set_default(config.agent_id)
+        # A resolved first available model is not an explicit model preference.
+        if save_model:
+            agent.model = config.model
+        agent.reasoning_effort = config.reasoning_effort
+    await SystemSettingRepository(session).upsert(DEFAULT_PERMISSION_MODE_SETTING_KEY, config.permission_mode)
 
 
 async def resolve_switch_target(
@@ -1152,17 +1006,10 @@ async def resolve_switch_target(
     current: AgentSessionConfig,
     *,
     current_engine_kind: str | None = None,
+    from_defaults: bool = False,
     enabled_drivers: Collection[str] | None = None,
-    source_kind_provided: bool = False,
-    source_kind: str | None = None,
-    connection_id_provided: bool = False,
-    connection_id: int | None = None,
-    provider_id_provided: bool = False,
-    provider_id: str | None = None,
-    wire_protocol_provided: bool = False,
-    wire_protocol: str | None = None,
-    engine_kind_provided: bool = False,
-    engine_kind: str | None = None,
+    agent_id_provided: bool = False,
+    agent_id: int | None = None,
     model_provided: bool = False,
     model: str | None = None,
     reasoning_effort_provided: bool = False,
@@ -1170,245 +1017,94 @@ async def resolve_switch_target(
     permission_mode_provided: bool = False,
     permission_mode: str | None = None,
 ) -> ResolvedAgentSwitch:
-    """Resolve and validate a session config switch (or new-session override) across direct & unified API sources."""
-    conn_repo = AgentConnectionRepository(session)
-
-    if provider_id_provided and provider_id:
-        target_source_kind: AgentSourceKind = "provider"
-    elif connection_id_provided and connection_id is not None:
-        target_source_kind = "direct"
-    elif source_kind_provided and source_kind in ("provider", "direct"):
-        target_source_kind = cast(AgentSourceKind, source_kind)
-    else:
-        target_source_kind = current.source_kind
-
-    if target_source_kind == "provider":
-        target_provider_id = (provider_id or "").strip() or None if provider_id_provided else current.provider_id
-        if not target_provider_id:
-            raise InvalidAgentConnectionSelectionError("provider_id is required when source_kind='provider'")
-
-        source_changed = current.source_kind != "provider" or target_provider_id != current.provider_id
-        if model_provided:
-            target_model_req = (model or "").strip() or None
-        elif source_changed:
-            target_model_req = None
-        else:
-            target_model_req = current.model
-
-        req_proto = wire_protocol if wire_protocol_provided else (None if source_changed else current.wire_protocol)
-        req_engine = engine_kind if engine_kind_provided else (None if source_changed else current.engine_kind)
-        if model_provided and not wire_protocol_provided and not engine_kind_provided and not source_changed:
-            req_proto = None
-
-        preserve_cred_id = None if source_changed else current.credential_id
-        preserve_cred_type = None if source_changed else current.credential_type
-        preserve_ns = None if source_changed else current.state_namespace
-
-        if (
-            not source_changed
-            and model_provided
-            and not engine_kind_provided
-            and not wire_protocol_provided
-            and current.engine_kind
-        ):
-            try:
-                resolved_cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
-                    session,
-                    provider_id=target_provider_id,
-                    model=target_model_req,
-                    wire_protocol=None,
-                    engine_kind=current.engine_kind,
-                    enabled_drivers=enabled_drivers,
-                    preserve_credential_id=preserve_cred_id,
-                    preserve_credential_type=preserve_cred_type,
-                    preserve_state_namespace=preserve_ns,
-                    strict_preserve_credential=not source_changed and not provider_id_provided,
-                )
-            except InvalidAgentConnectionSelectionError:
-                resolved_cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
-                    session,
-                    provider_id=target_provider_id,
-                    model=target_model_req,
-                    wire_protocol=None,
-                    engine_kind=None,
-                    enabled_drivers=enabled_drivers,
-                    preserve_credential_id=preserve_cred_id,
-                    preserve_credential_type=preserve_cred_type,
-                    preserve_state_namespace=preserve_ns,
-                    strict_preserve_credential=not source_changed and not provider_id_provided,
-                )
-        else:
-            resolved_cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
-                session,
-                provider_id=target_provider_id,
-                model=target_model_req,
-                wire_protocol=req_proto,
-                engine_kind=req_engine,
-                enabled_drivers=enabled_drivers,
-                preserve_credential_id=preserve_cred_id,
-                preserve_credential_type=preserve_cred_type,
-                preserve_state_namespace=preserve_ns,
-                strict_preserve_credential=not source_changed and not provider_id_provided,
-            )
-
-        target_engine = resolved_cfg.engine_kind
-        if (
-            current_engine_kind is not None
-            and target_engine is not None
-            and current_engine_kind != "legacy_sdk"
-            and target_engine != current_engine_kind
-        ):
-            raise CrossEngineSwitchUnsupportedError(
-                current_engine=current_engine_kind,
-                target_engine=target_engine,
-            )
-
-        target_effort = (
-            normalize_agent_reasoning_effort(reasoning_effort)
-            if reasoning_effort_provided
-            else current.reasoning_effort
-        )
-        target_permission = (
-            normalize_permission_mode(permission_mode, default=current.permission_mode)
-            if permission_mode_provided
-            else current.permission_mode
-        )
-        model_changed = resolved_cfg.model != current.model
-        reset = False
-        reset_from: ReasoningEffort | None = None
-        if (
-            target_effort is not None
-            and cap.reasoning_efforts_known
-            and target_effort not in cap.allowed_reasoning_efforts
-        ):
-            if source_changed or model_changed or not reasoning_effort_provided:
-                reset = True
-                reset_from = target_effort
-                target_effort = None
-            else:
-                raise UnsupportedAgentReasoningEffortError(
-                    effort=target_effort,
-                    model=cap.effective_model or "",
-                    allowed=cap.allowed_reasoning_efforts,
-                )
-
-        return ResolvedAgentSwitch(
-            config=AgentSessionConfig(
-                source_kind="provider",
-                connection_id=None,
-                provider_id=resolved_cfg.provider_id,
-                credential_type=resolved_cfg.credential_type,
-                credential_id=resolved_cfg.credential_id,
-                wire_protocol=resolved_cfg.wire_protocol,
-                engine_kind=resolved_cfg.engine_kind,
-                state_namespace=resolved_cfg.state_namespace,
-                model=resolved_cfg.model,
-                reasoning_effort=target_effort,
-                permission_mode=target_permission,
-            ),
-            capability=cap,
-            connection=None,
-            api_binding=binding,
-            pricing=pricing,
-            reasoning_effort_reset=reset,
-            reasoning_effort_reset_from=reset_from,
-        )
-
-    if connection_id_provided:
-        if connection_id is None:
-            if current.connection_id is not None or await has_any_agent_source(
-                session, enabled_drivers=enabled_drivers
-            ):
-                raise InvalidAgentConnectionSelectionError("connection_id cannot be null when agent sources exist")
-            target_conn_id = None
-        else:
-            target_conn_id = connection_id
-    else:
-        target_conn_id = current.connection_id
-        if target_conn_id is None:
-            active = await conn_repo.get_active()
-            if active is not None:
-                target_conn_id = active.id
-
-    conn: AgentConnection | None = None
-    if target_conn_id is not None:
-        conn = await conn_repo.get(target_conn_id)
-        if conn is None:
-            raise MissingAgentConnectionError(target_conn_id)
-
+    """Explicit selection reads the Agent, otherwise keep the session's pinned route and credential."""
+    target_id = agent_id if agent_id_provided else current.agent_id
+    agent = await AgentRepository(session).get(target_id) if target_id is not None else None
+    if target_id is not None and not agent and (agent_id_provided or current.source_kind != "provider"):
+        raise MissingAgentError(target_id)
     if (
-        current_engine_kind is not None
-        and conn is not None
-        and current_engine_kind != "legacy_sdk"
-        and conn.engine_kind != current_engine_kind
+        agent_id_provided
+        and agent_id is None
+        and (current.agent_id or await has_any_agent_source(session, enabled_drivers=enabled_drivers))
     ):
-        raise CrossEngineSwitchUnsupportedError(
-            current_engine=current_engine_kind,
-            target_engine=conn.engine_kind,
+        raise InvalidAgentSelectionError("agent_id is required")
+    changed = target_id != current.agent_id
+    # Before a session exists only the Agent's explicit protocol is pinned.
+    # An existing session keeps its actual route, even if its Agent was edited.
+    selecting = agent if agent_id_provided or (from_defaults and model_provided) else None
+    if selecting and enabled_drivers is not None and selecting.engine_kind not in enabled_drivers:
+        raise InvalidAgentSelectionError("engine unavailable")
+    requested = (model or "").strip() or None
+    target_model = requested if model_provided else current.model
+    if changed or (model_provided and not requested):
+        target_model = requested or (agent.model if agent else None)
+    provider_id = selecting.provider_id if selecting else current.provider_id
+    binding = None
+    if provider_id:
+        if agent and agent.provider_id == provider_id and (agent_id_provided or model_provided):
+            if not requested:
+                options = await list_agent_model_options(session, enabled_drivers=enabled_drivers)
+                choices = next(o.eligible_models for o in options.agents if o.agent.id == agent.id)
+                if not choices:
+                    raise InvalidAgentSelectionError("no eligible models")
+                target_model = agent.model if agent.model in choices else choices[0]
+            elif agent.models is not None and requested not in agent.models:
+                raise InvalidAgentSelectionError("model outside selected Agent")
+        same = not changed and current.provider_id == provider_id
+        cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
+            session,
+            provider_id=provider_id,
+            model=target_model,
+            wire_protocol=selecting.wire_protocol if selecting else current.wire_protocol,
+            engine_kind=selecting.engine_kind if selecting else current.engine_kind,
+            enabled_drivers=enabled_drivers,
+            preserve_credential_id=current.credential_id if same else None,
+            preserve_credential_type=current.credential_type if same else None,
+            preserve_state_namespace=current.state_namespace if same else None,
+            strict_preserve_credential=same and not agent_id_provided,
         )
-
-    conn_changed = current.source_kind != "direct" or target_conn_id != current.connection_id
-    if model_provided:
-        cleaned_model = (model or "").strip() or None
-        target_model = cleaned_model if cleaned_model is not None else (conn.model if conn is not None else None)
-    elif conn_changed:
-        target_model = conn.model if conn is not None else None
     else:
-        target_model = current.model
-
-    model_changed = target_model != current.model
-    target_effort = (
-        normalize_agent_reasoning_effort(reasoning_effort) if reasoning_effort_provided else current.reasoning_effort
-    )
-    target_permission = (
+        cfg = AgentSessionConfig(engine_kind=agent.engine_kind if agent else current_engine_kind, model=target_model)
+        cap = evaluate_agent_model_capability(model=target_model)
+        pricing = AgentPricing(
+            provider_id=None,
+            source_kind="direct",
+            model=target_model,
+            multiplier=1.0,
+            model_multiplier=1.0,
+            entry_binding=None,
+            billing_mode=_normalize_billing(agent.billing_mode, default="subscription") if agent else "metered",
+        )
+    if (
+        current_engine_kind
+        and current_engine_kind != "legacy_sdk"
+        and cfg.engine_kind
+        and cfg.engine_kind != current_engine_kind
+    ):
+        raise CrossEngineSwitchUnsupportedError(current_engine=current_engine_kind, target_engine=cfg.engine_kind)
+    effort = current.reasoning_effort
+    if reasoning_effort_provided:
+        effort = normalize_agent_reasoning_effort(reasoning_effort)
+    elif changed and agent:
+        effort = normalize_agent_reasoning_effort(agent.reasoning_effort)
+    reset_from = None
+    if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
+        if not changed and cfg.model == current.model and reasoning_effort_provided:
+            raise UnsupportedAgentReasoningEffortError(
+                effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
+            )
+        reset_from, effort = effort, None
+    permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)
         if permission_mode_provided
         else current.permission_mode
     )
-
-    cap = evaluate_agent_model_capability(model=target_model)
-    reset = False
-    reset_from = None
-    if target_effort is not None and cap.reasoning_efforts_known and target_effort not in cap.allowed_reasoning_efforts:
-        if conn_changed or model_changed or not reasoning_effort_provided:
-            reset = True
-            reset_from = target_effort
-            target_effort = None
-        else:
-            raise UnsupportedAgentReasoningEffortError(
-                effort=target_effort,
-                model=cap.effective_model or "",
-                allowed=cap.allowed_reasoning_efforts,
-            )
-
-    billing_mode = _normalize_billing(conn.billing_mode, default="subscription") if conn is not None else "metered"
-    pricing = AgentPricing(
-        provider_id=None,
-        source_kind="direct",
-        model=target_model,
-        multiplier=1.0,
-        model_multiplier=1.0,
-        entry_binding=None,
-        billing_mode=billing_mode,
-    )
     return ResolvedAgentSwitch(
-        config=AgentSessionConfig(
-            source_kind="direct",
-            connection_id=target_conn_id,
-            provider_id=None,
-            credential_type=None,
-            credential_id=None,
-            wire_protocol=None,
-            engine_kind=conn.engine_kind if conn is not None else current_engine_kind,
-            state_namespace=None,
-            model=target_model,
-            reasoning_effort=target_effort,
-            permission_mode=target_permission,
-        ),
+        config=replace(cfg, agent_id=target_id, reasoning_effort=effort, permission_mode=permission),
         capability=cap,
-        connection=conn,
-        api_binding=None,
+        connection=None if provider_id else agent,
+        api_binding=binding,
         pricing=pricing,
-        reasoning_effort_reset=reset,
+        reasoning_effort_reset=reset_from is not None,
         reasoning_effort_reset_from=reset_from,
     )

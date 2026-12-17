@@ -100,7 +100,7 @@ export function sessionMetaToConfig(meta: Record<string, unknown>): AgentSession
   return {
     source_kind: meta.source_kind === "provider" || meta.source_kind === "direct" ? meta.source_kind : undefined,
     engine_kind: typeof meta.engine_kind === "string" ? meta.engine_kind : undefined,
-    connection_id: typeof meta.connection_id === "number" ? meta.connection_id : null,
+    agent_id: typeof meta.agent_id === "number" ? meta.agent_id : null,
     provider_id: typeof meta.provider_id === "string" && meta.provider_id.trim() ? meta.provider_id : null,
     credential_type:
       meta.credential_type === "builtin" || meta.credential_type === "custom" ? meta.credential_type : null,
@@ -136,7 +136,7 @@ export function defaultsResponseToConfig(res: AgentSessionDefaultsResponse): Age
   return {
     source_kind: res.source_kind,
     engine_kind: res.engine_kind ?? undefined,
-    connection_id: res.connection_id,
+    agent_id: res.agent_id,
     provider_id: res.provider_id ?? null,
     credential_type: res.credential_type ?? null,
     credential_id: res.credential_id ?? null,
@@ -165,7 +165,7 @@ export function mergeSessionMetaWithConfig(
     ...existing,
     source_kind: next.source_kind ?? existing.source_kind,
     engine_kind: next.engine_kind ?? existing.engine_kind,
-    connection_id: next.connection_id,
+    agent_id: next.agent_id,
     provider_id: next.provider_id,
     credential_type: next.credential_type,
     credential_id: next.credential_id,
@@ -188,9 +188,7 @@ export function mergeSessionMetaWithConfig(
 export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | null) {
   if (
     !draftConfig ||
-    (draftConfig.source_kind === undefined &&
-      draftConfig.connection_id === null &&
-      !draftConfig.provider_id &&
+    (draftConfig.agent_id === null &&
       draftConfig.model === null &&
       draftConfig.reasoning_effort === null &&
       draftConfig.permission_mode === "auto")
@@ -198,11 +196,7 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
     return undefined;
   }
   return {
-    ...(draftConfig.source_kind ? { source_kind: draftConfig.source_kind } : {}),
-    ...(draftConfig.connection_id !== null ? { connection_id: draftConfig.connection_id } : {}),
-    ...(draftConfig.provider_id ? { provider_id: draftConfig.provider_id } : {}),
-    ...(draftConfig.wire_protocol ? { wire_protocol: draftConfig.wire_protocol } : {}),
-    ...(draftConfig.engine_kind ? { engine_kind: draftConfig.engine_kind } : {}),
+    ...(draftConfig.agent_id !== null ? { agent_id: draftConfig.agent_id } : {}),
     model: draftConfig.model,
     reasoning_effort: draftConfig.reasoning_effort,
     ...(draftConfig.permission_fallback_reason ? {} : { permission_mode: draftConfig.permission_mode }),
@@ -231,7 +225,7 @@ export function buildOptimisticNewSession(
     status: "running",
     source_kind: draftConfig?.source_kind,
     engine_kind: draftConfig?.engine_kind,
-    connection_id: draftConfig?.connection_id ?? null,
+    agent_id: draftConfig?.agent_id ?? null,
     provider_id: draftConfig?.provider_id ?? null,
     credential_type: draftConfig?.credential_type ?? null,
     credential_id: draftConfig?.credential_id ?? null,
@@ -262,7 +256,7 @@ export function buildOptimisticBranchSession(
     status: "running",
     source_kind: origin?.source_kind ?? sessionConfig?.source_kind,
     engine_kind: origin?.engine_kind ?? sessionConfig?.engine_kind,
-    connection_id: origin?.connection_id ?? sessionConfig?.connection_id ?? null,
+    agent_id: origin?.agent_id ?? sessionConfig?.agent_id ?? null,
     provider_id: origin?.provider_id ?? sessionConfig?.provider_id ?? null,
     credential_type: origin?.credential_type ?? sessionConfig?.credential_type ?? null,
     credential_id: origin?.credential_id ?? sessionConfig?.credential_id ?? null,

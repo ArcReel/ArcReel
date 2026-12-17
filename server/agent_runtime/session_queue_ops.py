@@ -71,7 +71,7 @@ class SessionQueueOps:
         episode_id: int | None = None,
         client_key: str | None = None,
         source_kind: AgentSourceKind = "direct",
-        connection_id: int | None = None,
+        agent_id: int | None = None,
         provider_id: str | None = None,
         credential_type: AgentCredentialType | None = None,
         credential_id: int | None = None,
@@ -89,7 +89,7 @@ class SessionQueueOps:
         await self._host._lifecycle.evict_if_at_capacity()
         runtime_source, settings = await self._host._lifecycle.load_runtime_source_and_settings(
             source_kind=source_kind,
-            connection_id=connection_id,
+            agent_id=agent_id,
             provider_id=provider_id,
             credential_type=credential_type,
             credential_id=credential_id,
@@ -126,7 +126,7 @@ class SessionQueueOps:
                 fork_anchor_uuid=fork_anchor_uuid,
                 source_kind=managed.source_kind,
                 engine_kind=managed.engine_kind,
-                connection_id=managed.connection_id,
+                agent_id=managed.agent_id,
                 provider_id=managed.provider_id,
                 credential_type=managed.credential_type,
                 credential_id=managed.credential_id,

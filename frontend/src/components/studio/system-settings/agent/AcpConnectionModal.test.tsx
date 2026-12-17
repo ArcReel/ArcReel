@@ -107,8 +107,7 @@ describe("ACP & Antigravity connection modal", () => {
 
   it("没有供应商时直接展示订阅接入，切换 ACP 后用预置命令和参数打开表单", async () => {
     const user = userEvent.setup();
-    respondAt("GET", "/agent/connections", () => ({ connections: [] }));
-    respondAt("GET", "/agent/model-options", () => ({ provider_groups: [] }));
+    respondAt("GET", "/agent/model-options", () => ({ agents: [], provider_groups: [] }));
     respondAt("GET", "/agent/session-defaults", () => ({ permission_mode: "auto" }));
     respondAt("GET", "/agent/cli/status", () => ({ engines: [
       { engine_kind: "codex", installed: true, version: "codex-cli 1.2.3" },
@@ -139,7 +138,7 @@ describe("ACP & Antigravity connection modal", () => {
 
   it("builds a custom local ACP connection with literal argv array", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
-    render(<AddCredentialModal open initial={{ auth_mode: "local_acp" }} onSubmit={onSubmit} onClose={vi.fn()} />);
+    render(<AddCredentialModal open initial={{ source_kind: "local_acp" }} onSubmit={onSubmit} onClose={vi.fn()} />);
 
     fireEvent.change(screen.getByTestId("acp-command-input"), { target: { value: "/usr/local/bin/my-acp" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
@@ -152,7 +151,7 @@ describe("ACP & Antigravity connection modal", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        auth_mode: "local_acp",
+        source_kind: "local_acp",
         engine_kind: "acp",
         preset_id: "acp-custom",
         display_name: "My Local ACP",
@@ -171,7 +170,7 @@ describe("ACP & Antigravity connection modal", () => {
       allow_silent_auto_update: false,
     }));
 
-    render(<AddCredentialModal open initial={{ auth_mode: "local_acp" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
+    render(<AddCredentialModal open initial={{ source_kind: "local_acp" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
 
     fireEvent.click(await screen.findByTestId("acp-registry-entry-gemini-cli-acp"));
     const installBtn = screen.getByTestId("acp-install-registry-entry");

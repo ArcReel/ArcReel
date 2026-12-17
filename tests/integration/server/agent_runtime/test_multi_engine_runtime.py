@@ -8,11 +8,11 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
+from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
 from lib.db.base import DEFAULT_USER_ID, Base
 from lib.db.models.api_call import ApiCall
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.usage_repo import UsageRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
@@ -95,18 +95,18 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
     try:
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            conn = await AgentRepository(db).create(
                 display_name="Primary OAuth",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 model="claude-sonnet-4-6",
             )
-            await AgentConnectionRepository(db).set_active(conn.id)
+            await AgentRepository(db).set_default(conn.id)
             await db.commit()
             conn_id = conn.id
 
-        res = await service.send_or_create("demo", "hello", connection_id_provided=True, connection_id=conn_id)
+        res = await service.send_or_create("demo", "hello", agent_id_provided=True, agent_id=conn_id)
         session_id = res["session_id"]
         await _wait_idle(service, session_id)
 
@@ -217,16 +217,16 @@ async def test_summary_branch_retry_with_same_client_key_replays_accepted_sessio
                     }
                 ],
             )
+            gateway = await AgentRepository(db).create(
+                display_name="Gateway", source_kind="provider", provider_id=cp.provider_id, engine_kind="pi"
+            )
             await db.commit()
-            provider_id = f"custom-{cp.id}"
 
         res = await service.send_or_create(
             "demo",
             "start",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id=provider_id,
+            agent_id_provided=True,
+            agent_id=gateway.id,
             model_provided=True,
             model="gpt-4o-mini",
         )
@@ -290,15 +290,15 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
                     }
                 ],
             )
+            gateway = await AgentRepository(db).create(
+                display_name="Gateway", source_kind="provider", provider_id=cp.provider_id, engine_kind="pi"
+            )
             await db.commit()
-            provider_id = f"custom-{cp.id}"
         res = await service.send_or_create(
             "demo",
             "start",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id=provider_id,
+            agent_id_provided=True,
+            agent_id=gateway.id,
             model_provided=True,
             model="gpt-4o-mini",
         )
@@ -353,22 +353,22 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
     service.session_manager.drivers.register(pi)
     try:
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            conn = await AgentRepository(db).create(
                 display_name="Codex OAuth",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="codex",
             )
             await db.commit()
             conn_id = conn.id
 
-        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        res = await service.send_or_create("demo", "start", agent_id_provided=True, agent_id=conn_id)
         session_id = res["session_id"]
         await _wait_idle(service, session_id)
         await service.session_manager.close_session(session_id, reason="force cold resume")
 
         async with factory() as db:
-            await AgentConnectionRepository(db).update(conn_id, engine_kind="pi")
+            await AgentRepository(db).update(conn_id, engine_kind="pi")
             await db.commit()
 
         with pytest.raises(CrossEngineSwitchUnsupportedError):
@@ -403,10 +403,10 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
     try:
         async with factory() as db:
-            repo = AgentConnectionRepository(db)
+            repo = AgentRepository(db)
             c1 = await repo.create(
                 display_name="Sub 1",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-1:acct-a",
@@ -414,16 +414,16 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
             )
             c2 = await repo.create(
                 display_name="Backup Sub",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-9:acct-z",
             )
-            await repo.set_active(c2.id)
+            await repo.set_default(c2.id)
             await db.commit()
             c1_id = c1.id
 
-        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=c1_id)
+        res = await service.send_or_create("demo", "start", agent_id_provided=True, agent_id=c1_id)
         session_id = res["session_id"]
         await _wait_idle(service, session_id)
         await service.session_manager.close_session(session_id, reason="force cold resume")
@@ -453,10 +453,10 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
 
         driver.current_account_ref = "claude.ai:org-1:acct-a"
         async with factory() as db:
-            await AgentConnectionRepository(db).delete(c1_id)
+            await AgentRepository(db).delete(c1_id)
             await db.commit()
 
-        with pytest.raises(MissingAgentConnectionError):
+        with pytest.raises(MissingAgentError):
             await service.send_or_create("demo", "after delete", session_id=session_id)
 
         async with factory() as db:
@@ -493,10 +493,10 @@ async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_pat
         from lib.db.repositories.credential_repository import CredentialRepository
 
         async with factory() as db:
-            repo = AgentConnectionRepository(db)
+            repo = AgentRepository(db)
             sub_conn = await repo.create(
                 display_name="Claude Sub",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-test:acct1",
@@ -507,18 +507,17 @@ async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_pat
                 api_key="sk-ant-metered",
                 billing_mode="metered",
             )
+            anthropic = await repo.create(display_name="API", source_kind="provider", provider_id="anthropic")
             await db.commit()
             sub_id = sub_conn.id
 
-        r1 = await service.send_or_create("demo", "sub turn", connection_id_provided=True, connection_id=sub_id)
+        r1 = await service.send_or_create("demo", "sub turn", agent_id_provided=True, agent_id=sub_id)
         await _wait_idle(service, r1["session_id"])
         r2 = await service.send_or_create(
             "demo",
             "metered turn",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id="anthropic",
+            agent_id_provided=True,
+            agent_id=anthropic.id,
             model_provided=True,
             model="claude-sonnet-4-6",
         )
@@ -559,17 +558,17 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
     engine, factory, service, queue, _data_root = await _make_env(tmp_path, driver)
     try:
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            conn = await AgentRepository(db).create(
                 display_name="OAuth",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
             )
-            await AgentConnectionRepository(db).set_active(conn.id)
+            await AgentRepository(db).set_default(conn.id)
             await db.commit()
             conn_id = conn.id
 
-        r = await service.send_or_create("demo", "init", connection_id_provided=True, connection_id=conn_id)
+        r = await service.send_or_create("demo", "init", agent_id_provided=True, agent_id=conn_id)
         session_id = r["session_id"]
         await _wait_idle(service, session_id)
 

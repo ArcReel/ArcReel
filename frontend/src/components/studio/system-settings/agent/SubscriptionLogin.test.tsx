@@ -138,7 +138,7 @@ describe("subscription login", () => {
         open
         mode="edit"
         initial={{
-          auth_mode: "oauth",
+          source_kind: "oauth",
           account_ref: "account-A",
           account_label: "Creator A",
           plan_tier: "old",

@@ -18,6 +18,7 @@ from arcreel_market_core.endpoint_definition import COMFYUI_KIND
 from arcreel_market_core.video_backend_contract import (
     VideoAudioMode,
 )
+from lib.agent.session_config import seed_starter_agent
 from lib.backends.connectivity import run_custom_connectivity_check
 from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_capabilities import custom_image_quality_options
@@ -1300,6 +1301,7 @@ async def create_provider(
         video_max_workers=body.video_max_workers,
         audio_max_workers=body.audio_max_workers,
     )
+    await seed_starter_agent(session, provider.provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
     await session.refresh(provider)
@@ -1357,6 +1359,7 @@ async def update_provider(
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
 
+    await seed_starter_agent(session, provider.provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
     await session.refresh(provider)
@@ -1422,6 +1425,7 @@ async def full_update_provider(
         await repo.replace_models(provider_id, [m.to_db_dict(specs[m.endpoint]) for m in models])
         removed_model_ids = stored_models.keys() - {m.model_id for m in models}
         await _clear_global_provider_refs(session, provider_id, removed_model_ids)
+    await seed_starter_agent(session, provider.provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
     await cleanup_project_model_refs(provider_id, removed_model_ids)

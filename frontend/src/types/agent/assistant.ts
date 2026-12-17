@@ -102,7 +102,7 @@ export interface SessionMeta {
   status: SessionStatus;
   source_kind?: AgentSourceKind;
   engine_kind?: string;
-  connection_id?: number | null;
+  agent_id?: number | null;
   provider_id?: string | null;
   credential_type?: AgentCredentialType | null;
   credential_id?: number | null;
@@ -130,7 +130,7 @@ export interface SessionMeta {
 export interface AgentSessionConfig {
   source_kind?: AgentSourceKind;
   engine_kind?: string;
-  connection_id: number | null;
+  agent_id: number | null;
   provider_id?: string | null;
   credential_type?: AgentCredentialType | null;
   credential_id?: number | null;
@@ -149,11 +149,7 @@ export interface AgentSessionConfig {
 }
 
 export interface AgentSessionConfigPatch {
-  source_kind?: AgentSourceKind | null;
-  connection_id?: number | null;
-  provider_id?: string | null;
-  wire_protocol?: AgentWireProtocol | null;
-  engine_kind?: string | null;
+  agent_id?: number | null;
   model?: string | null;
   reasoning_effort?: ReasoningEffort | null;
   permission_mode?: PermissionMode;
@@ -173,7 +169,7 @@ export interface AgentSessionConfigSwitchResponse {
 
 export interface AgentSessionDefaultsResponse {
   source_kind?: AgentSourceKind;
-  connection_id: number | null;
+  agent_id: number | null;
   provider_id?: string | null;
   credential_type?: AgentCredentialType | null;
   credential_id?: number | null;
@@ -193,7 +189,7 @@ export interface AgentSessionDefaultsResponse {
 
 export interface AgentModelCapabilitiesResponse {
   source_kind?: AgentSourceKind | null;
-  connection_id: number | null;
+  agent_id: number | null;
   provider_id?: string | null;
   model: string | null;
   effective_model: string | null;

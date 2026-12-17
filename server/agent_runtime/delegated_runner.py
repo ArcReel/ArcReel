@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from lib.agent.session_config import (
     AgentSessionConfig,
-    InvalidAgentConnectionSelectionError,
+    InvalidAgentSelectionError,
     ResolvedRuntimeSource,
     resolve_agent_session_defaults,
     resolve_session_runtime_source,
@@ -27,7 +27,6 @@ from server.agent_runtime.delegation import (
 )
 from server.agent_runtime.driver import (
     DriverRegistry,
-    EngineConnectionError,
     EngineSessionSpec,
 )
 from server.agent_runtime.event_log import (
@@ -227,24 +226,19 @@ class DriverDelegatedSessionRunner:
         self,
         spec: DelegatedSessionSpec,
     ) -> tuple[ResolvedRuntimeSource, dict[str, str], str | None]:
-        if spec.role == "general" and (spec.provider_id is not None or spec.connection_id is not None):
-            raise InvalidAgentConnectionSelectionError(
-                "Delegated general child sessions must inherit parent credentials and cannot switch provider_id or connection_id"
+        if spec.role == "general" and spec.agent_id is not None:
+            raise InvalidAgentSelectionError(
+                "Delegated general child sessions must inherit parent credentials and cannot switch Agent"
             )
         parent_meta = await self._meta_store.get(spec.parent_session_id)
         async with self._session_factory() as db:
             settings = await SystemSettingRepository(db).get_all()
-            if spec.provider_id is not None:
-                cfg = AgentSessionConfig(source_kind="provider", provider_id=spec.provider_id)
-            elif spec.connection_id is not None:
-                try:
-                    cfg = AgentSessionConfig(connection_id=int(spec.connection_id))
-                except ValueError as exc:
-                    raise EngineConnectionError(f"invalid delegated connection_id: {spec.connection_id!r}") from exc
+            if spec.agent_id is not None:
+                cfg = AgentSessionConfig()
             elif parent_meta is not None:
                 cfg = AgentSessionConfig(
                     source_kind=parent_meta.source_kind,
-                    connection_id=parent_meta.connection_id,
+                    agent_id=parent_meta.agent_id,
                     provider_id=parent_meta.provider_id,
                     credential_type=parent_meta.credential_type,
                     credential_id=parent_meta.credential_id,
@@ -256,52 +250,30 @@ class DriverDelegatedSessionRunner:
             else:
                 cfg, _, _ = await resolve_agent_session_defaults(db, enabled_drivers=self._drivers.engine_kinds)
 
-            if cfg.source_kind == "provider" and any(
-                value is not None for value in (spec.provider_id, spec.model, spec.wire_protocol, spec.engine_kind)
-            ):
+            if spec.agent_id is not None or spec.model is not None:
                 resolved = await resolve_switch_target(
                     db,
                     cfg,
+                    from_defaults=parent_meta is None,
                     enabled_drivers=self._drivers.engine_kinds,
-                    provider_id_provided=spec.provider_id is not None,
-                    provider_id=spec.provider_id,
+                    agent_id_provided=spec.agent_id is not None,
+                    agent_id=spec.agent_id,
                     model_provided=spec.model is not None,
                     model=spec.model,
-                    wire_protocol_provided=spec.wire_protocol is not None,
-                    wire_protocol=spec.wire_protocol,
-                    engine_kind_provided=spec.engine_kind is not None,
-                    engine_kind=spec.engine_kind,
                 )
-                assert resolved.api_binding is not None
-                source = ResolvedRuntimeSource(
-                    source_kind="provider",
-                    engine_kind=resolved.config.engine_kind or "claude_code",
-                    model=resolved.config.model,
-                    billing_mode=resolved.api_binding.billing_mode,
-                    pricing=resolved.pricing,
-                    connection=None,
-                    api_binding=resolved.api_binding,
-                )
-                return source, settings, resolved.config.model
-
-            effective_model = spec.model or cfg.model
+                cfg = resolved.config
             source = await resolve_session_runtime_source(
                 db,
                 source_kind=cfg.source_kind,
-                connection_id=cfg.connection_id,
+                agent_id=cfg.agent_id,
                 provider_id=cfg.provider_id,
                 credential_type=cfg.credential_type,
                 credential_id=cfg.credential_id,
                 wire_protocol=cfg.wire_protocol,
                 engine_kind=cfg.engine_kind,
                 state_namespace=cfg.state_namespace,
-                model=effective_model,
+                model=cfg.model,
             )
-            if source.source_kind == "direct" and (
-                source.engine_kind not in self._drivers.engine_kinds
-                or (spec.engine_kind is not None and spec.engine_kind != source.engine_kind)
-            ):
-                raise InvalidAgentConnectionSelectionError(
-                    f"direct connection requires enabled engine {source.engine_kind!r}"
-                )
-            return source, settings, effective_model or source.model
+            if source.source_kind == "direct" and source.engine_kind not in self._drivers.engine_kinds:
+                raise InvalidAgentSelectionError(f"direct connection requires enabled engine {source.engine_kind!r}")
+            return source, settings, cfg.model or source.model

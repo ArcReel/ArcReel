@@ -9,11 +9,11 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.agent.session_config import AgentSessionConfig, MissingAgentConnectionError, resolve_switch_target
+from lib.agent.session_config import AgentSessionConfig, MissingAgentError, resolve_switch_target
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db import get_async_session
 from lib.db.base import Base
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -108,17 +108,18 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     {
                         "model_id": "relay-resp-model",
                         "display_name": "Relay Resp",
+                        "multiplier": 1.75,
                         "endpoint": "openai-responses",
                         "is_default": True,
                         "is_enabled": True,
                     }
                 ],
             )
-            oauth_conn = await AgentConnectionRepository(db).create(
-                display_name="Claude OAuth", auth_mode="oauth", billing_mode="subscription", engine_kind="claude_code"
+            oauth_conn = await AgentRepository(db).create(
+                display_name="Claude OAuth", source_kind="oauth", billing_mode="subscription", engine_kind="claude_code"
             )
-            local = await AgentConnectionRepository(db).create(
-                display_name="Local ACP", auth_mode="local_acp", engine_kind="acp", cli_path="fixture-acp"
+            local = await AgentRepository(db).create(
+                display_name="Local ACP", source_kind="local_acp", engine_kind="acp", cli_path="fixture-acp"
             )
             await db.commit()
             ant_cred_a_id = ant_cred_a.id
@@ -146,7 +147,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             send_url = "/api/v1/projects/demo/assistant/sessions/send"
             rejected = await client.post(send_url, json={"content": "hello", "provider_id": "gemini-vertex"})
             assert rejected.status_code == 422, rejected.text
-            local_send = await client.post(send_url, json={"content": "hello", "connection_id": local.id})
+            local_send = await client.post(send_url, json={"content": "hello", "agent_id": local.id})
             assert local_send.status_code == 200, local_send.text
             await _wait_idle(service, local_send.json()["session_id"])
             assert acp.opened_specs[-1].connection is not None
@@ -159,7 +160,19 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         assert {"anthropic", "deepseek", "ark", "ark-coding-plan", "gemini-aistudio", cp_provider_id}.issubset(
             set(pids)
         )
-        assert {c["id"] for c in opts["direct_connections"]} == {oauth_id, local.id}
+        assert {c["id"] for c in opts["agents"]} == {oauth_id, local.id}
+
+        async with factory() as db:
+            repo = AgentRepository(db)
+            anthropic = await repo.create(display_name="Anthropic", source_kind="provider", provider_id="anthropic")
+            deepseek = await repo.create(display_name="DS", source_kind="provider", provider_id="deepseek")
+            review = await repo.create(
+                display_name="Review", source_kind="provider", provider_id=cp_provider_id, engine_kind="codex"
+            )
+            gateway = await repo.create(
+                display_name="Gateway", source_kind="provider", provider_id=cp_provider_id, engine_kind="pi"
+            )
+            await db.commit()
 
         ark_coding_group = next(g for g in opts["provider_groups"] if g["provider_id"] == "ark-coding-plan")
         assert ark_coding_group["billing_mode"] == "subscription"
@@ -169,16 +182,10 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         r_ds = await service.send_or_create(
             "demo",
             "hello deepseek",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id="deepseek",
+            agent_id_provided=True,
+            agent_id=deepseek.id,
             model_provided=True,
             model="deepseek-v4-pro",
-            wire_protocol_provided=True,
-            wire_protocol="anthropic",
-            engine_kind_provided=True,
-            engine_kind="claude_code",
         )
         await _wait_idle(service, r_ds["session_id"])
         ds_spec = claude.opened_specs[-1]
@@ -207,16 +214,10 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         r_pi = await service.send_or_create(
             "demo",
             "hello pi override",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id=cp_provider_id,
+            agent_id_provided=True,
+            agent_id=gateway.id,
             model_provided=True,
             model="relay-resp-model",
-            wire_protocol_provided=True,
-            wire_protocol="openai_responses",
-            engine_kind_provided=True,
-            engine_kind="pi",
         )
         await _wait_idle(service, r_pi["session_id"])
         assert len(pi.opened_specs) == 1
@@ -226,16 +227,10 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         r_ant = await service.send_or_create(
             "demo",
             "hello anthropic A",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id="anthropic",
+            agent_id_provided=True,
+            agent_id=anthropic.id,
             model_provided=True,
             model="claude-sonnet-4-6",
-            wire_protocol_provided=True,
-            wire_protocol="anthropic",
-            engine_kind_provided=True,
-            engine_kind="claude_code",
         )
         ant_sid = r_ant["session_id"]
         await _wait_idle(service, ant_sid)
@@ -260,10 +255,8 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         r_ant_b = await service.send_or_create(
             "demo",
             "new session on B",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id="anthropic",
+            agent_id_provided=True,
+            agent_id=anthropic.id,
             model_provided=True,
             model="claude-sonnet-4-6",
         )
@@ -325,7 +318,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         )
         scope = ProjectScope(project_name="demo", data_root=data_root)
         async with loopback.run():
-            for i, overrides in enumerate(({"model": "missing-model"}, {"engine_kind": "codex"})):
+            for i, overrides in enumerate(({"model": "missing-model"}, {"agent_id": 99999})):
                 invalid = await orchestrator.delegate(
                     DelegateTaskRequest(role="review", task="check", mode="wait", **overrides),
                     scope=scope,
@@ -339,7 +332,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                 )
                 assert invalid.value is not None
                 assert invalid.value.status == "failed"
-                assert next(iter(overrides.values())) in (invalid.value.error or "")
+                assert str(next(iter(overrides.values()))) in (invalid.value.error or "")
             delegated_default = await orchestrator.delegate(
                 DelegateTaskRequest(role="review", task="check script", mode="async", title="Default review"),
                 scope=scope,
@@ -351,7 +344,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     role="general",
                     task="attempt cross-provider credential pivot",
                     mode="async",
-                    provider_id=cp_provider_id,
+                    agent_id=review.id,
                     model="relay-resp-model",
                 )
             delegated_codex = await orchestrator.delegate(
@@ -360,10 +353,8 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     task="check via codex",
                     mode="async",
                     title="Codex review",
-                    provider_id=cp_provider_id,
-                    model="relay-resp-model",
-                    wire_protocol="openai_responses",
-                    engine_kind="codex",
+                    agent_id=review.id,
+                    model="  relay-resp-model  ",
                 ),
                 scope=scope,
                 caller=CallerContext(
@@ -404,7 +395,11 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             for spec in claude.opened_specs
         )
         assert any(
-            spec.role == "review" and spec.api_binding is not None and spec.api_binding.provider_id == cp_provider_id
+            spec.role == "review"
+            and spec.api_binding is not None
+            and spec.api_binding.provider_id == cp_provider_id
+            and spec.model == "relay-resp-model"
+            and spec.pricing.model_multiplier == 1.75
             for spec in codex.opened_specs
         )
         for spec in [*claude.opened_specs, *codex.opened_specs]:
@@ -440,9 +435,9 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             await db.commit()
             assert ant_cred_c.id > ant_cred_b_id > ant_cred_a_id
 
-        with pytest.raises(MissingAgentConnectionError):
+        with pytest.raises(MissingAgentError):
             await service.update_session_config("demo", ant_sid, permission_mode_provided=True, permission_mode="auto")
-        with pytest.raises(MissingAgentConnectionError):
+        with pytest.raises(MissingAgentError):
             await service.send_or_create("demo", "must fail after delete", session_id=ant_sid)
 
         assert ant_sid not in service.session_manager.sessions
@@ -480,8 +475,8 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     state_namespace=meta.state_namespace,
                     engine_kind=meta.engine_kind,
                 ),
-                provider_id_provided=True,
-                provider_id="anthropic",
+                agent_id_provided=True,
+                agent_id=anthropic.id,
             )
         assert rebound.config.credential_id == ant_cred_b_id
     finally:

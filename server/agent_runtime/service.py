@@ -19,13 +19,13 @@ from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
     AgentSessionConfig,
     CrossEngineSwitchUnsupportedError,
-    MissingAgentConnectionError,
+    MissingAgentError,
     evaluate_agent_model_capability,
     is_session_source_missing,
     resolve_agent_session_defaults,
     resolve_switch_target,
 )
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
@@ -74,7 +74,7 @@ from server.agent_runtime.wakeup_delivery import (
 )
 
 if TYPE_CHECKING:
-    from lib.db.models.agent_connection import AgentConnection
+    from lib.db.models.agent import Agent
     from server.routers.agent.assistant import ImageAttachment
 
 logger = logging.getLogger(__name__)
@@ -187,7 +187,7 @@ class AssistantService:
                     user_entry=self._service._build_user_log_entry(envelope.summary_text),
                     client_key=wakeup_client_key(envelope.delivery_id),
                 )
-            except MissingAgentConnectionError as exc:
+            except MissingAgentError as exc:
                 raise WakeupBlockedError("connection_deleted", str(exc)) from exc
             except EngineAccountMismatchError as exc:
                 raise WakeupBlockedError("account_changed", str(exc)) from exc
@@ -227,7 +227,7 @@ class AssistantService:
         if meta.archived_readonly or meta.superseded_by:
             return meta
         if (
-            meta.connection_id is not None
+            meta.agent_id is not None
             or meta.provider_id is not None
             or meta.model is not None
             or meta.reasoning_effort is not None
@@ -254,7 +254,7 @@ class AssistantService:
         updated = await self.meta_store.update_config(
             meta.id,
             source_kind=defaults.source_kind,
-            connection_id=defaults.connection_id,
+            agent_id=defaults.agent_id,
             provider_id=defaults.provider_id,
             credential_type=defaults.credential_type,
             credential_id=defaults.credential_id,
@@ -271,7 +271,7 @@ class AssistantService:
         return meta.model_copy(
             update={
                 "source_kind": defaults.source_kind,
-                "connection_id": defaults.connection_id,
+                "agent_id": defaults.agent_id,
                 "provider_id": defaults.provider_id,
                 "credential_type": defaults.credential_type,
                 "credential_id": defaults.credential_id,
@@ -287,7 +287,7 @@ class AssistantService:
     async def _require_session_connection_exists(self, meta: SessionMeta) -> None:
         if meta.archived_readonly:
             raise SessionArchivedError(meta.id)
-        if meta.source_kind != "provider" and meta.connection_id is None and meta.provider_id is None:
+        if meta.source_kind != "provider" and meta.agent_id is None and meta.provider_id is None:
             return
         factory = self._db_session_factory()
         if factory is None:
@@ -296,26 +296,26 @@ class AssistantService:
             missing = await is_session_source_missing(
                 db,
                 source_kind=meta.source_kind,
-                connection_id=meta.connection_id,
+                agent_id=meta.agent_id,
                 provider_id=meta.provider_id,
                 credential_type=meta.credential_type,
                 credential_id=meta.credential_id,
             )
         if missing:
-            raise MissingAgentConnectionError(
-                meta.connection_id,
+            raise MissingAgentError(
+                meta.agent_id,
                 provider_id=meta.provider_id,
                 credential_type=meta.credential_type,
                 credential_id=meta.credential_id,
             )
 
     @staticmethod
-    def _account_changed(meta: SessionMeta, conn: AgentConnection | None) -> bool:
+    def _account_changed(meta: SessionMeta, conn: Agent | None) -> bool:
         return (
             not meta.archived_readonly
             and bool(meta.account_ref)
             and conn is not None
-            and conn.auth_mode == "oauth"
+            and conn.source_kind == "oauth"
             and bool(conn.account_ref)
             and conn.account_ref != meta.account_ref
         )
@@ -327,7 +327,7 @@ class AssistantService:
         if factory is None:
             return sessions
         async with factory() as db:
-            conns = {c.id: c for c in await AgentConnectionRepository(db).list_for_user()}
+            conns = {c.id: c for c in await AgentRepository(db).list_for_user()}
             missing_map: dict[str, bool] = {}
             entry_binding_map: dict[str, str | None] = {}
             cp_repo = CustomProviderRepository(db)
@@ -339,7 +339,7 @@ class AssistantService:
                 missing = await is_session_source_missing(
                     db,
                     source_kind=meta.source_kind,
-                    connection_id=meta.connection_id,
+                    agent_id=meta.agent_id,
                     provider_id=meta.provider_id,
                     credential_type=meta.credential_type,
                     credential_id=meta.credential_id,
@@ -359,10 +359,10 @@ class AssistantService:
 
         enriched: list[SessionMeta] = []
         for meta in sessions:
-            conn = conns.get(meta.connection_id) if meta.connection_id is not None else None
+            conn = conns.get(meta.agent_id) if meta.agent_id is not None else None
             missing = missing_map.get(meta.id, False)
             account_changed = self._account_changed(meta, conn)
-            driver = self.session_manager.drivers.get(conn.engine_kind if conn is not None else meta.engine_kind)
+            driver = self.session_manager.drivers.get(meta.engine_kind)
             resident = self.session_manager.sessions.get(meta.id)
             capabilities = resident.handle.capabilities if resident else driver.capabilities if driver else None
             mode = (
@@ -464,7 +464,7 @@ class AssistantService:
             return None
         if (
             not meta.archived_readonly
-            and meta.connection_id is None
+            and meta.agent_id is None
             and meta.provider_id is None
             and meta.model is None
             and meta.reasoning_effort is None
@@ -534,16 +534,8 @@ class AssistantService:
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
         episode_id: int | None = None,
-        source_kind_provided: bool = False,
-        source_kind: str | None = None,
-        connection_id_provided: bool = False,
-        connection_id: int | None = None,
-        provider_id_provided: bool = False,
-        provider_id: str | None = None,
-        wire_protocol_provided: bool = False,
-        wire_protocol: str | None = None,
-        engine_kind_provided: bool = False,
-        engine_kind: str | None = None,
+        agent_id_provided: bool = False,
+        agent_id: int | None = None,
         model_provided: bool = False,
         model: str | None = None,
         reasoning_effort_provided: bool = False,
@@ -583,16 +575,8 @@ class AssistantService:
 
         new_session_kwargs: dict[str, Any] = {
             "episode_id": episode_id,
-            "source_kind_provided": source_kind_provided,
-            "source_kind": source_kind,
-            "connection_id_provided": connection_id_provided,
-            "connection_id": connection_id,
-            "provider_id_provided": provider_id_provided,
-            "provider_id": provider_id,
-            "wire_protocol_provided": wire_protocol_provided,
-            "wire_protocol": wire_protocol,
-            "engine_kind_provided": engine_kind_provided,
-            "engine_kind": engine_kind,
+            "agent_id_provided": agent_id_provided,
+            "agent_id": agent_id,
             "model_provided": model_provided,
             "model": model,
             "reasoning_effort_provided": reasoning_effort_provided,
@@ -664,16 +648,8 @@ class AssistantService:
     async def _resolve_new_session_config(
         self,
         *,
-        source_kind_provided: bool = False,
-        source_kind: str | None = None,
-        connection_id_provided: bool = False,
-        connection_id: int | None = None,
-        provider_id_provided: bool = False,
-        provider_id: str | None = None,
-        wire_protocol_provided: bool = False,
-        wire_protocol: str | None = None,
-        engine_kind_provided: bool = False,
-        engine_kind: str | None = None,
+        agent_id_provided: bool = False,
+        agent_id: int | None = None,
         model_provided: bool = False,
         model: str | None = None,
         reasoning_effort_provided: bool = False,
@@ -684,8 +660,7 @@ class AssistantService:
         factory = self._db_session_factory()
         if factory is None:
             return AgentSessionConfig(
-                connection_id=connection_id,
-                provider_id=provider_id,
+                agent_id=agent_id,
                 model=model,
                 permission_mode=DEFAULT_PERMISSION_MODE,
             )
@@ -693,31 +668,15 @@ class AssistantService:
             defaults, _cap, _conn = await resolve_agent_session_defaults(
                 db, enabled_drivers=self.session_manager.drivers.engine_kinds
             )
-            if not (
-                source_kind_provided
-                or connection_id_provided
-                or provider_id_provided
-                or wire_protocol_provided
-                or engine_kind_provided
-                or model_provided
-                or reasoning_effort_provided
-                or permission_mode_provided
-            ):
+            if not (agent_id_provided or model_provided or reasoning_effort_provided or permission_mode_provided):
                 return defaults
             resolved = await resolve_switch_target(
                 db,
                 defaults,
+                from_defaults=True,
                 enabled_drivers=self.session_manager.drivers.engine_kinds,
-                source_kind_provided=source_kind_provided,
-                source_kind=source_kind,
-                connection_id_provided=connection_id_provided,
-                connection_id=connection_id,
-                provider_id_provided=provider_id_provided,
-                provider_id=provider_id,
-                wire_protocol_provided=wire_protocol_provided,
-                wire_protocol=wire_protocol,
-                engine_kind_provided=engine_kind_provided,
-                engine_kind=engine_kind,
+                agent_id_provided=agent_id_provided,
+                agent_id=agent_id,
                 model_provided=model_provided,
                 model=model,
                 reasoning_effort_provided=reasoning_effort_provided,
@@ -736,16 +695,8 @@ class AssistantService:
         client_key: str | None,
         *,
         episode_id: int | None = None,
-        source_kind_provided: bool = False,
-        source_kind: str | None = None,
-        connection_id_provided: bool = False,
-        connection_id: int | None = None,
-        provider_id_provided: bool = False,
-        provider_id: str | None = None,
-        wire_protocol_provided: bool = False,
-        wire_protocol: str | None = None,
-        engine_kind_provided: bool = False,
-        engine_kind: str | None = None,
+        agent_id_provided: bool = False,
+        agent_id: int | None = None,
         model_provided: bool = False,
         model: str | None = None,
         reasoning_effort_provided: bool = False,
@@ -755,16 +706,8 @@ class AssistantService:
     ) -> dict[str, Any]:
         prompt = self._prepare_content(content, images)
         config = await self._resolve_new_session_config(
-            source_kind_provided=source_kind_provided,
-            source_kind=source_kind,
-            connection_id_provided=connection_id_provided,
-            connection_id=connection_id,
-            provider_id_provided=provider_id_provided,
-            provider_id=provider_id,
-            wire_protocol_provided=wire_protocol_provided,
-            wire_protocol=wire_protocol,
-            engine_kind_provided=engine_kind_provided,
-            engine_kind=engine_kind,
+            agent_id_provided=agent_id_provided,
+            agent_id=agent_id,
             model_provided=model_provided,
             model=model,
             reasoning_effort_provided=reasoning_effort_provided,
@@ -780,7 +723,7 @@ class AssistantService:
             episode_id=episode_id,
             client_key=client_key,
             source_kind=config.source_kind,
-            connection_id=config.connection_id,
+            agent_id=config.agent_id,
             provider_id=config.provider_id,
             credential_type=config.credential_type,
             credential_id=config.credential_id,
@@ -1053,7 +996,7 @@ class AssistantService:
             user_entry=self._build_user_log_entry(prompt),
             client_key=client_key,
             source_kind=meta.source_kind,
-            connection_id=meta.connection_id,
+            agent_id=meta.agent_id,
             provider_id=meta.provider_id,
             credential_type=meta.credential_type,
             credential_id=meta.credential_id,
@@ -1219,16 +1162,8 @@ class AssistantService:
         project_name: str,
         session_id: str,
         *,
-        source_kind_provided: bool = False,
-        source_kind: str | None = None,
-        connection_id_provided: bool = False,
-        connection_id: int | None = None,
-        provider_id_provided: bool = False,
-        provider_id: str | None = None,
-        wire_protocol_provided: bool = False,
-        wire_protocol: str | None = None,
-        engine_kind_provided: bool = False,
-        engine_kind: str | None = None,
+        agent_id_provided: bool = False,
+        agent_id: int | None = None,
         model_provided: bool = False,
         model: str | None = None,
         reasoning_effort_provided: bool = False,
@@ -1266,7 +1201,7 @@ class AssistantService:
                     db,
                     AgentSessionConfig(
                         source_kind=meta.source_kind,
-                        connection_id=meta.connection_id,
+                        agent_id=meta.agent_id,
                         provider_id=meta.provider_id,
                         credential_type=meta.credential_type,
                         credential_id=meta.credential_id,
@@ -1279,16 +1214,8 @@ class AssistantService:
                     ),
                     current_engine_kind=meta.engine_kind,
                     enabled_drivers=self.session_manager.drivers.engine_kinds,
-                    source_kind_provided=source_kind_provided,
-                    source_kind=source_kind,
-                    connection_id_provided=connection_id_provided,
-                    connection_id=connection_id,
-                    provider_id_provided=provider_id_provided,
-                    provider_id=provider_id,
-                    wire_protocol_provided=wire_protocol_provided,
-                    wire_protocol=wire_protocol,
-                    engine_kind_provided=engine_kind_provided,
-                    engine_kind=engine_kind,
+                    agent_id_provided=agent_id_provided,
+                    agent_id=agent_id,
                     model_provided=model_provided,
                     model=model,
                     reasoning_effort_provided=reasoning_effort_provided,
@@ -1309,7 +1236,7 @@ class AssistantService:
                 session_id,
                 meta,
                 target_source_kind=resolved.config.source_kind,
-                target_connection_id=resolved.config.connection_id,
+                target_agent_id=resolved.config.agent_id,
                 target_provider_id=resolved.config.provider_id,
                 target_credential_type=resolved.config.credential_type,
                 target_credential_id=resolved.config.credential_id,
@@ -1339,7 +1266,7 @@ class AssistantService:
             if updated is None:
                 same_source = (
                     meta.source_kind == resolved.config.source_kind
-                    and meta.connection_id == resolved.config.connection_id
+                    and meta.agent_id == resolved.config.agent_id
                     and meta.provider_id == resolved.config.provider_id
                     and meta.credential_id == resolved.config.credential_id
                 )
@@ -1349,7 +1276,7 @@ class AssistantService:
                 updated = meta.model_copy(
                     update={
                         "source_kind": resolved.config.source_kind,
-                        "connection_id": resolved.config.connection_id,
+                        "agent_id": resolved.config.agent_id,
                         "provider_id": resolved.config.provider_id,
                         "credential_type": resolved.config.credential_type,
                         "credential_id": resolved.config.credential_id,

@@ -1,3 +1,4 @@
+import { createParser } from "eventsource-parser";
 import type {
   ActiveAgentSession,
   ActiveAgentSessionsResponse,
@@ -33,17 +34,15 @@ import type {
   AccountLimitsResponse,
   AcpRegistryInstallResponse,
   AcpRegistryResponse,
-  AgentConnection,
+  Agent,
   AgentModelOptionsResponse,
-  AgentSourceKind,
-  AgentWireProtocol,
   ConnectionLimitsEntry,
-  CreateAgentConnectionRequest,
+  CreateAgentRequest,
   EngineAuthProbe,
   OAuthLoginStart,
   ProtocolsResponse,
-  TestConnectionResponse,
-  UpdateAgentConnectionRequest,
+  AgentTestResult,
+  UpdateAgentRequest,
 } from "@/types/agent/agent-connection";
 import type {
   ApprovalDecision,
@@ -52,6 +51,7 @@ import type {
 import { isSessionAttention, isSessionStatus } from "@/types/agent/assistant";
 import i18n from "@/i18n";
 import {
+  consumeSseBody,
   openSseStream,
   type SseStreamHandle,
 } from "@/utils/sse-stream";
@@ -225,11 +225,7 @@ export const agentApi = {
       client_key: clientKey || undefined,
     };
     if (!sessionId && sessionConfig) {
-      if (sessionConfig.source_kind !== undefined) body.source_kind = sessionConfig.source_kind;
-      if (sessionConfig.connection_id !== undefined) body.connection_id = sessionConfig.connection_id;
-      if (sessionConfig.provider_id !== undefined) body.provider_id = sessionConfig.provider_id;
-      if (sessionConfig.wire_protocol !== undefined) body.wire_protocol = sessionConfig.wire_protocol;
-      if (sessionConfig.engine_kind !== undefined) body.engine_kind = sessionConfig.engine_kind;
+      if (sessionConfig.agent_id !== undefined) body.agent_id = sessionConfig.agent_id;
       if (sessionConfig.model !== undefined) body.model = sessionConfig.model;
       if (sessionConfig.reasoning_effort !== undefined) body.reasoning_effort = sessionConfig.reasoning_effort;
       if (sessionConfig.permission_mode !== undefined) body.permission_mode = sessionConfig.permission_mode;
@@ -428,8 +424,8 @@ export const agentApi = {
     return apiTransport.request("/agent/engines", { signal: options.signal });
   },
 
-  async listAgentConnections(options: { signal?: AbortSignal } = {}): Promise<{ connections: AgentConnection[] }> {
-    return apiTransport.request("/agent/connections", { signal: options.signal });
+  async listAgents(options: { signal?: AbortSignal } = {}): Promise<{ agents: Agent[] }> {
+    return apiTransport.request("/agent/agents", { signal: options.signal });
   },
 
   async getAgentSessionDefaults(
@@ -449,59 +445,89 @@ export const agentApi = {
 
   async getAgentModelCapabilities(
     params: {
-      source_kind?: AgentSourceKind | null;
-      provider_id?: string | null;
-      connection_id?: number | null;
+      agent_id?: number | null;
       model?: string | null;
-      wire_protocol?: AgentWireProtocol | null;
-      engine_kind?: string | null;
     },
     options: { signal?: AbortSignal } = {}
   ): Promise<AgentModelCapabilitiesResponse> {
     const query = new URLSearchParams();
-    if (params.source_kind) query.set("source_kind", params.source_kind);
-    if (params.provider_id) query.set("provider_id", params.provider_id);
-    if (params.connection_id !== undefined && params.connection_id !== null) {
-      query.set("connection_id", String(params.connection_id));
+    if (params.agent_id !== undefined && params.agent_id !== null) {
+      query.set("agent_id", String(params.agent_id));
     }
     if (params.model !== undefined && params.model !== null && params.model.trim()) {
       query.set("model", params.model.trim());
     }
-    if (params.wire_protocol) query.set("wire_protocol", params.wire_protocol);
-    if (params.engine_kind) query.set("engine_kind", params.engine_kind);
     const qs = query.toString();
     return apiTransport.request(`/agent/model-capabilities${qs ? `?${qs}` : ""}`, { signal: options.signal });
   },
 
-  async createAgentConnection(
-    data: CreateAgentConnectionRequest,
-  ): Promise<AgentConnection> {
-    return apiTransport.request("/agent/connections", {
+  async createAgent(
+    data: CreateAgentRequest,
+  ): Promise<Agent> {
+    return apiTransport.request("/agent/agents", {
       method: "POST",
       body: JSON.stringify(data),
     });
   },
 
-  async updateAgentConnection(
+  async updateAgent(
     id: number,
-    data: UpdateAgentConnectionRequest,
-  ): Promise<AgentConnection> {
-    return apiTransport.request(`/agent/connections/${id}`, {
+    data: UpdateAgentRequest,
+  ): Promise<Agent> {
+    return apiTransport.request(`/agent/agents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
   },
 
-  async deleteAgentConnection(id: number): Promise<void> {
-    return apiTransport.request(`/agent/connections/${id}`, { method: "DELETE" });
+  async cloneAgent(id: number): Promise<Agent> {
+    return apiTransport.request(`/agent/agents/${id}/clone`, { method: "POST" });
   },
 
-  async activateAgentConnection(id: number): Promise<{ active_id: number }> {
-    return apiTransport.request(`/agent/connections/${id}/activate`, { method: "POST" });
+  async deleteAgent(id: number): Promise<void> {
+    return apiTransport.request(`/agent/agents/${id}`, { method: "DELETE" });
   },
 
-  async testAgentConnection(id: number): Promise<TestConnectionResponse> {
-    return apiTransport.request(`/agent/connections/${id}/test`, { method: "POST" });
+  async setDefaultAgent(id: number): Promise<{ agent_id: number }> {
+    return apiTransport.request(`/agent/agents/${id}/default`, { method: "POST" });
+  },
+
+  // This POST starts a real request. Reconnecting would submit a second test.
+  async streamTestAgent(id: number, options: {
+    signal: AbortSignal;
+    onStatus: (phase: "probing" | "sending") => void;
+    onDelta: (text: string) => void;
+    onDone: (result: AgentTestResult) => void;
+  }): Promise<void> {
+    const { signal, onStatus, onDelta, onDone } = options;
+    const response = await fetch(`${API_BASE}/agent/agents/${id}/test/stream`, withAuth({
+      method: "POST", signal, headers: { Accept: "text/event-stream" },
+    }));
+    await throwIfNotOk(response, i18n.t("errors:event_stream_connect_failed"));
+    if (!response.body) throw new Error(i18n.t("errors:event_stream_ended"));
+    let finished = false;
+    const parser = createParser({
+      onEvent({ event, data }) {
+        if (finished || signal.aborted) return;
+        const payload = parseSseJson(data, "agent test");
+        if (!payload) return;
+        if (event === "status" && (payload.phase === "probing" || payload.phase === "sending")) {
+          onStatus(payload.phase);
+        } else if (event === "delta" && typeof payload.text === "string") {
+          onDelta(payload.text);
+        } else if (event === "done" && (payload.overall === "ok" || payload.overall === "fail")
+          && typeof payload.reply === "string" && typeof payload.latency_ms === "number") {
+          finished = true;
+          onDone({
+            overall: payload.overall, reply: payload.reply, latency_ms: payload.latency_ms,
+            diagnosis: payload.diagnosis as AgentTestResult["diagnosis"],
+            error: typeof payload.error === "string" ? payload.error : null,
+          });
+        }
+      },
+    });
+    await consumeSseBody(response.body, parser, () => signal.aborted || finished);
+    if (!signal.aborted && !finished) throw new Error(i18n.t("errors:event_stream_ended"));
   },
 
   async probeAgentOAuth(
@@ -546,11 +572,11 @@ export const agentApi = {
     return apiTransport.request("/agent/limits", { signal: options.signal });
   },
 
-  async getAgentConnectionLimits(
+  async getAgentAccountLimits(
     id: number,
     options: { signal?: AbortSignal } = {},
   ): Promise<ConnectionLimitsEntry> {
-    return apiTransport.request(`/agent/connections/${id}/limits`, { signal: options.signal });
+    return apiTransport.request(`/agent/agents/${id}/limits`, { signal: options.signal });
   },
 
   async listAgentCliStatuses(options: { signal?: AbortSignal } = {}): Promise<CliStatusListResponse> {

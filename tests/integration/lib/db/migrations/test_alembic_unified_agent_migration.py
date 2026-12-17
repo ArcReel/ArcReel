@@ -207,13 +207,15 @@ async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             }
             assert "anthropic_api_key" not in settings
             assert "agent_default_connection_id" not in settings
-            assert settings["agent_default_source_kind"] == "provider"
-            assert settings["agent_default_provider_id"] == f"custom-{arcreel_cp['id']}"
+            assert "agent_default_source_kind" not in settings
+            assert (
+                conn.scalar(sa.text("SELECT provider_id FROM agents WHERE is_default")) == f"custom-{arcreel_cp['id']}"
+            )
 
             new_id = conn.execute(
                 sa.text(
-                    "INSERT INTO agent_connections (user_id, engine_kind, auth_mode, billing_mode, display_name, is_active, created_at, updated_at) "
-                    "VALUES ('default', 'claude_code', 'oauth', 'subscription', 'New OAuth', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                    "INSERT INTO agents (user_id, engine_kind, source_kind, billing_mode, display_name, is_default, created_at, updated_at) "
+                    "VALUES ('default', 'claude_code', 'oauth', 'subscription', 'New OAuth', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
                 ),
             ).scalar_one()
             assert int(new_id) > 5
@@ -321,11 +323,8 @@ def test_migration_preserves_saved_default_model_dangling_default_and_builtin_mu
             )
             is None
         )
-        assert (
-            conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
-            == f"custom-{cp_id}"
-        )
-        assert conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_model'")) == "relay-b"
+        assert conn.scalar(sa.text("SELECT provider_id FROM agents WHERE is_default")) == f"custom-{cp_id}"
+        assert conn.scalar(sa.text("SELECT model FROM agents WHERE is_default")) == "relay-b"
     engine.dispose()
 
 
@@ -363,8 +362,126 @@ def test_default_connection_claims_inactive_matching_credential_before_active_co
             "Active",
             "fixture-active",
         )
-        assert (
-            conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
-            == "anthropic"
-        )
+        assert conn.scalar(sa.text("SELECT provider_id FROM agents WHERE is_default")) == "anthropic"
     engine.dispose()
+
+
+async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migration_revisions):
+    import json
+
+    revision, parent = migration_revisions("*_unified_agents.py")
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO agent_connections(id,user_id,display_name,is_active,created_at,updated_at) VALUES (17,'default','Login',true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO provider_credential(id,provider,name,api_key,is_active,created_at,updated_at) VALUES (45,'anthropic','API','fixture',true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO agent_sessions(id,user_id,sdk_session_id,project_name,source_kind,connection_id,provider_id,credential_id,state_namespace,created_at,updated_at) VALUES ('a','default','a','demo','direct',17,NULL,NULL,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('b','default','b','demo','provider',NULL,'anthropic',42,'cred-b42',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO api_calls(user_id,project_name,call_type,model,status,started_at,provider,created_at,updated_at) VALUES ('default','demo','text','test','success',CURRENT_TIMESTAMP,'agent-93',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            data = json.loads(await asyncio.to_thread((Path("tests/fixtures/catalog.json")).read_bytes))
+            data["dataset_version"] = "2099-01-01T00:00:00Z"
+            models = data["builtin_providers"]["anthropic"]["models"]
+            models.append({**models[0], "api_model_name": "synced-only"})
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO catalog_official_sync(id,catalog,created_at,updated_at) "
+                    "VALUES (1,:catalog,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                ),
+                {"catalog": json.dumps(data).encode()},
+            )
+            favorites = ["direct:17", "provider:anthropic:foo:bar"]
+            await conn.execute(
+                sa.text("INSERT INTO system_setting(key,value,updated_at) VALUES (:key,:val,CURRENT_TIMESTAMP)"),
+                [
+                    {"key": k, "val": v}
+                    for k, v in {
+                        "agent_default_source_kind": "provider",
+                        "agent_default_provider_id": "anthropic",
+                        "agent_default_model": "synced-only",
+                        "agent_default_connection_id": "17",
+                        "agent_default_permission_mode": "auto",
+                        "agent_model_favorites": json.dumps({"favorites": favorites}),
+                    }.items()
+                ],
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        query = sa.text("SELECT value FROM system_setting WHERE key='agent_model_favorites'")
+        async with engine.begin() as conn:
+            aid = await conn.scalar(sa.text("SELECT id FROM agents WHERE is_default AND provider_id='anthropic'"))
+            assert aid > 93
+            assert await conn.scalar(sa.text("SELECT model FROM agents WHERE is_default")) == "synced-only"
+            assert (
+                await conn.execute(
+                    sa.text("SELECT agent_id,credential_id,state_namespace FROM agent_sessions ORDER BY id")
+                )
+            ).all() == [(17, None, None), (aid, 42, "cred-b42")]
+            assert json.loads(await conn.scalar(query))["favorites"] == ["agent:17", f"agent:{aid}:foo:bar"]
+            assert (
+                await conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_default_permission_mode'"))
+                == "auto"
+            )
+        await asyncio.to_thread(command.downgrade, cfg, parent)
+        async with engine.begin() as conn:
+            assert json.loads(await conn.scalar(query))["favorites"] == favorites
+            assert (await conn.execute(sa.text("SELECT connection_id FROM agent_sessions ORDER BY id"))).all() == [
+                (17,),
+                (None,),
+            ]
+            assert (
+                await conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_default_provider_id'"))
+                == "anthropic"
+            )
+            assert (
+                await conn.scalar(
+                    sa.text(
+                        "INSERT INTO agent_connections(user_id,display_name,created_at,updated_at) VALUES ('default','New',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id"
+                    )
+                )
+                > aid
+            )
+
+
+async def test_disabled_favorite_keeps_agent_without_becoming_default(alembic_at, migration_revisions):
+    import json
+
+    revision, parent = migration_revisions("*_unified_agents.py")
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO custom_provider(id,display_name,discovery_format,base_url,api_key,created_at,updated_at) "
+                    "VALUES(9,'Relay','openai','https://example.invalid','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO custom_provider_model(provider_id,model_id,display_name,endpoint,is_enabled,is_default,created_at,updated_at) "
+                    "VALUES(9,'paused','Paused','openai-chat',false,false,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting(key,value,updated_at) VALUES ('agent_model_favorites',:value,CURRENT_TIMESTAMP)"
+                ),
+                {"value": json.dumps({"favorites": ["provider:custom-9:paused"]})},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        async with engine.begin() as conn:
+            aid = await conn.scalar(sa.text("SELECT id FROM agents WHERE provider_id='custom-9' AND NOT is_default"))
+            assert aid is not None
+            saved = await conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_model_favorites'"))
+            assert json.loads(saved)["favorites"] == [f"agent:{aid}:paused"]

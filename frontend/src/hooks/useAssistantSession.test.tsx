@@ -101,7 +101,7 @@ describe("useAssistantSession", () => {
       .mockImplementation((options) => new FakeSseStream(options.onEvent));
     vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
     vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
-      connection_id: null,
+      agent_id: null,
       model: null,
       reasoning_effort: null,
       permission_mode: "auto",
@@ -261,7 +261,7 @@ describe("useAssistantSession", () => {
       ["demo:draft", true, "后来追加", "后来追加"],
     ] as const)("发送期间重开 %s，接纳=%s，追加=%s", async (key, accepted, extra, expected) => {
       mockIdleSession();
-      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [], favorites: [] });
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
       const pending = createDeferred<AcceptedMessageResponse>();
       vi.spyOn(API, "sendAssistantMessage").mockReturnValue(pending.promise);
       const { result } = await openSession();

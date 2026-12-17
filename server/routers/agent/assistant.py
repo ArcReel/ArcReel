@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
@@ -15,12 +15,11 @@ from lib.agent.permissions import (
     InvalidPermissionModeError,
     PermissionModeUnsupportedError,
 )
-from lib.agent.protocols import AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
-    InvalidAgentConnectionSelectionError,
     InvalidAgentReasoningEffortError,
-    MissingAgentConnectionError,
+    InvalidAgentSelectionError,
+    MissingAgentError,
     UnsupportedAgentReasoningEffortError,
 )
 from lib.infra.api_errors import (
@@ -164,26 +163,20 @@ class ImageRequest(BaseModel):
 
 
 class SendRequest(ImageRequest):
+    model_config = ConfigDict(extra="forbid")
     episode_id: int | None = Field(default=None, gt=0)
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
-    source_kind: AgentSourceKind | None = None
-    connection_id: int | None = None
-    provider_id: str | None = Field(default=None, max_length=128)
-    wire_protocol: WireProtocol | None = None
-    engine_kind: str | None = Field(default=None, max_length=64)
+    agent_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
 
 
 class UpdateSessionConfigRequest(BaseModel):
-    source_kind: AgentSourceKind | None = None
-    connection_id: int | None = None
-    provider_id: str | None = Field(default=None, max_length=128)
-    wire_protocol: WireProtocol | None = None
-    engine_kind: str | None = Field(default=None, max_length=64)
+    model_config = ConfigDict(extra="forbid")
+    agent_id: int | None = None
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
@@ -227,21 +220,9 @@ async def send_message(
         }
         if req.episode_id is not None:
             kwargs["episode_id"] = req.episode_id
-        if "source_kind" in req.model_fields_set:
-            kwargs["source_kind_provided"] = True
-            kwargs["source_kind"] = req.source_kind
-        if "connection_id" in req.model_fields_set:
-            kwargs["connection_id_provided"] = True
-            kwargs["connection_id"] = req.connection_id
-        if "provider_id" in req.model_fields_set:
-            kwargs["provider_id_provided"] = True
-            kwargs["provider_id"] = req.provider_id
-        if "wire_protocol" in req.model_fields_set:
-            kwargs["wire_protocol_provided"] = True
-            kwargs["wire_protocol"] = req.wire_protocol
-        if "engine_kind" in req.model_fields_set:
-            kwargs["engine_kind_provided"] = True
-            kwargs["engine_kind"] = req.engine_kind
+        if "agent_id" in req.model_fields_set:
+            kwargs["agent_id_provided"] = True
+            kwargs["agent_id"] = req.agent_id
         if "model" in req.model_fields_set:
             kwargs["model_provided"] = True
             kwargs["model"] = req.model
@@ -256,7 +237,7 @@ async def send_message(
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
@@ -266,7 +247,7 @@ async def send_message(
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
-    except InvalidAgentConnectionSelectionError as exc:
+    except InvalidAgentSelectionError as exc:
         raise UnprocessableError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
@@ -312,16 +293,8 @@ async def update_session_config(
         return await service.update_session_config(
             project_name,
             session_id,
-            source_kind_provided="source_kind" in req.model_fields_set,
-            source_kind=req.source_kind,
-            connection_id_provided="connection_id" in req.model_fields_set,
-            connection_id=req.connection_id,
-            provider_id_provided="provider_id" in req.model_fields_set,
-            provider_id=req.provider_id,
-            wire_protocol_provided="wire_protocol" in req.model_fields_set,
-            wire_protocol=req.wire_protocol,
-            engine_kind_provided="engine_kind" in req.model_fields_set,
-            engine_kind=req.engine_kind,
+            agent_id_provided="agent_id" in req.model_fields_set,
+            agent_id=req.agent_id,
             model_provided="model" in req.model_fields_set,
             model=req.model,
             reasoning_effort_provided="reasoning_effort" in req.model_fields_set,
@@ -334,7 +307,7 @@ async def update_session_config(
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_switch_blocked") from exc
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise NotFoundError("agent_connection_not_found") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
@@ -346,7 +319,7 @@ async def update_session_config(
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
-    except InvalidAgentConnectionSelectionError as exc:
+    except InvalidAgentSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
@@ -401,7 +374,7 @@ async def rewrite_message(
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
@@ -468,7 +441,7 @@ async def branch_from_summary(
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc
@@ -617,7 +590,7 @@ async def _act_on_queued_message(
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
         raise ConflictError("agent_session_busy_credential_rotated") from exc
-    except MissingAgentConnectionError as exc:
+    except MissingAgentError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
         raise _account_conflict(exc) from exc

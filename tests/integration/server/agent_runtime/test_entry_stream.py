@@ -343,13 +343,13 @@ class TestStreamEntryEvents:
         stale_meta = make_session_meta(
             id=SESSION_ID,
             status="idle",
-            connection_id=1,
+            agent_id=1,
             model="old-model",
             reasoning_effort="high",
         )
         await service.meta_store.update_config(
             SESSION_ID,
-            connection_id=2,
+            agent_id=2,
             model="new-model",
             reasoning_effort=None,
             clear_context_usage=True,
@@ -359,7 +359,7 @@ class TestStreamEntryEvents:
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
 
         cfg_event = next(data for name, data, _ in events if name == "session_config")
-        assert cfg_event["connection_id"] == 2
+        assert cfg_event["agent_id"] == 2
         assert cfg_event["model"] == "new-model"
         assert cfg_event["reasoning_effort"] is None
         usage_event = next(data for name, data, _ in events if name == "context_usage")

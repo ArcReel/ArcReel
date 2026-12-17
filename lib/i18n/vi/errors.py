@@ -639,6 +639,7 @@ MESSAGES = {
     "video_request_conflicts_with_active_task": "Đơn vị '{resource_id}' đã có tác vụ video đang xử lý với thời lượng yêu cầu đã xác nhận khác; hãy đợi tác vụ hoàn tất rồi thử lại (tác vụ còn đang xếp hàng có thể hủy trước).",
     "audio_restore_conflicts_with_active_task": "Đơn vị '{resource_id}' đang tạo âm thanh thuyết minh; hãy đợi hoàn tất trước khi chuyển phiên bản âm thanh (tác vụ còn đang xếp hàng có thể hủy trước).",
     "agent_preset_unknown": "Nhà cung cấp đặt sẵn không xác định: {preset_id}",
+    "agent_direct_harness_fixed": "Để giữ các phiên hiện có, bạn không thể đổi Harness của Agent kết nối trực tiếp. Hãy tạo Agent mới để dùng Harness khác.",
     "agent_engine_incompatible": "Kiểu kết nối đã chọn không hỗ trợ engine này. Hãy chọn engine tương thích.",
     "agent_engine_unavailable": "Engine {engine} không khả dụng trong môi trường này. Hãy chọn engine khả dụng.",
     "agent_base_url_required_custom": "Cấu hình tuỳ chỉnh yêu cầu base_url",

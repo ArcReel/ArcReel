@@ -42,6 +42,25 @@ const DEFAULT_MAX_RETRY_DELAY_MS = 30_000;
 
 const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 410]);
 
+export async function consumeSseBody(
+  body: ReadableStream<Uint8Array>,
+  parser: ReturnType<typeof createParser>,
+  stopped: () => boolean,
+) {
+  const decoder = new TextDecoder();
+  const reader = body.getReader();
+  try {
+    while (!stopped()) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      parser.feed(decoder.decode(value, { stream: true }));
+    }
+    await reader.cancel().catch(() => {});
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export function openSseStream(options: SseStreamOptions): SseStreamHandle {
   const initialRetryDelayMs = options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS;
   const maxRetryDelayMs = options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
@@ -113,18 +132,7 @@ export function openSseStream(options: SseStreamOptions): SseStreamHandle {
         retryDelayMs = retry;
       },
     });
-    const decoder = new TextDecoder();
-    const reader = body.getReader();
-    try {
-      while (!signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        parser.feed(decoder.decode(value, { stream: true }));
-        if (closed) break;
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    await consumeSseBody(body, parser, () => signal.aborted || closed);
   };
 
   const connect = async () => {

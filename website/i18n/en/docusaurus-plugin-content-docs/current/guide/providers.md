@@ -14,20 +14,20 @@ ArcReel 1.0.0 unifies all HTTP API channels under a single **Provider** system (
 
 ### 1.1 Unified Providers (Media, Text, and Agent API Models) {#media-and-text-providers}
 
-Under Settings → Providers & Models, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers & Models → Default models. Enabled text models on supported API protocols with an available Harness driver appear automatically in the ArcReel Agent composer (excluding service-account channels such as Vertex AI) without duplicating keys in Agent settings.
+Under Settings → Providers & Models, configure keys and enabled models for built-in providers (organized by vendor with independent connection profiles) or custom providers, then choose global defaults under Settings → Providers & Models → Default models. If you have no Agents, saving or activating your first eligible text provider creates a default Agent.
 
 Every built-in credential and custom provider declares an explicit **Billing method (`billing_mode`)**: **Pay-as-you-go** (`metered`) calls roll into estimated costs, while **Plan / Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls show as "Included in subscription". ArcReel records their usage and excludes them from estimated costs. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
 
 ### 1.2 Direct Agent Connections and Four-Protocol Auto-Routing {#assistant-providers}
 
-Settings → Agent → My Agents lists enabled provider models and two types of direct connection. Choose a default source for new sessions.
+Create and manage Agents under Settings → Agent → My Agents. Provider Agents reuse configured keys. Removing a provider or key keeps the Agent and shows its status on the card. Two direct options are also available.
 
 - **Official subscription OAuth sign-in**: reuse your Claude Code, Codex, or Antigravity subscription account with isolated state directories and account quota windows.
 - **Custom local ACP**: connect a local command-line ACP agent.
 
-One direct connection can offer multiple models. Select the connection in the chat composer to switch between models or star them individually. When creating or updating a connection through the API, set `models` to a list of model IDs and `model` to the default model. If you leave the default unset, new sessions use the CLI default.
+When creating an Agent at `/api/v1/agent/agents`, set `source_kind` to `provider`, `oauth` or `local_acp`. Use `model` for the default and `models` for a list of model IDs. Provider Agents require `provider_id` and use all compatible enabled text models when `models` is null. Sessions select an Agent by `agent_id`.
 
-See [Harnesses, MCP, and Memory](./agent-engines.md) for Harness selection, OAuth sign-in, MCP registry, and memory setup. In the chat composer, OAuth subscriptions and local ACP connections display their Harness explicitly, whereas unified provider text models auto-route by wire protocol and hide the underlying Harness by default (multi-Harness models offer a secondary Harness override when needed).
+See [Harnesses, MCP, and Memory](./agent-engines.md) for Harness selection, OAuth sign-in, MCP registry, and memory setup.
 
 Session source, main chat model, reasoning effort, and permission mode are persisted per session: while idle, you can switch among provider models or direct connections on the same Harness, main models, reasoning effort, or permission mode; to use a different underlying Harness, start a new session. Switching a provider's active credential affects only new sessions without altering existing sessions bound to the previous credential. Updating a credential's key, base URL, or billing mode in place seamlessly reconnects resumable idle sessions on the next send. Messages sent during a turn normally join the queue. During approval, sending text [declines the current request and gives the Agent feedback](./agent-engines.md#queued-messages). If a session's bound credential or direct connection is deleted, sending, non-source edits, and auto-wakeup are blocked until you select another source.
 
@@ -35,7 +35,7 @@ Session source, main chat model, reasoning effort, and permission mode are persi
 
 A model, a provider, and an API protocol are three different things: a model is a generation capability released by a model maker, a provider serves calls to that model, and an API protocol is the request-and-response convention between the two sides.
 
-When selecting an enabled text model from a unified provider for ArcReel Agent, ArcReel automatically routes it to the matching Harness based on its declared wire protocols (multi-protocol models allow an optional secondary Harness override in the composer):
+Use this table to select a compatible Harness in My Agents.
 
 | Upstream Wire Protocol | Default Harness | Optional Override | Typical Services |
 | --- | --- | --- | --- |
