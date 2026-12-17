@@ -88,9 +88,12 @@ export function SystemSettingsLayout() {
             const active = id === page;
             const Icon = def.icon;
             return (
-              <li key={id} className={id === "usage" ? "my-2 border-y border-border py-2" : undefined}>
+              <li key={id} className={cn(
+                id === "providers" && "min-[1180px]:mt-3",
+                (id === "usage" || id === "general") && "mt-2 min-[1180px]:mt-3",
+              )}>
                 {(id === "providers" || id === "general") && (
-                  <h2 className="hidden px-2 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-subtle-foreground min-[1180px]:block">
+                  <h2 className="hidden px-2 pb-1.5 text-xs font-semibold tracking-wide text-subtle-foreground min-[1180px]:block">
                     {t(id === "providers" ? "dashboard:settings_ai" : "dashboard:settings_system")}
                   </h2>
                 )}

@@ -280,7 +280,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
 
   return (
     <DetailPane footer={showSaveBar && <SaveBar unit={unit} />}>
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-3 pb-6 sm:px-6 xl:px-8">
         <ProviderDetailHeader providerId={providerId} detail={detail} />
         <CredentialList
           getKeyUrl={detail.sponsor?.url}

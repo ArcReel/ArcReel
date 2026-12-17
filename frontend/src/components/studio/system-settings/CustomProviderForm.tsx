@@ -584,7 +584,7 @@ export function CustomProviderForm({
 
   return (
     <DetailPane header={header} footer={<SaveBar unit={{ ...unit, save: saveHere }} />}>
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 pt-3 pb-6 sm:px-6 xl:px-8">
         <section aria-labelledby={connectionHeadingId} className="surface-raised flex flex-col gap-4 p-4 ring-1 ring-border/60">
           <h3 id={connectionHeadingId} className="text-base font-medium">
             {t("cp_connection_heading")}
