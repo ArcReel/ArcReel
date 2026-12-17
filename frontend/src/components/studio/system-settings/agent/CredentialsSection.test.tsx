@@ -58,6 +58,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   render(<CredentialsSection />);
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
+  expect(screen.queryByRole("heading", { name: "新会话默认设置" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
@@ -73,6 +74,10 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
   expect(screen.getByText("#37 Twin · model-x")).toBeVisible();
   const selected = screen.getByRole("article", { name: "#8 Twin" });
+  const firstRow = screen.getByRole("article", { name: "#37 Twin" });
+  expect(firstRow.nextElementSibling).toBe(selected);
+  expect(screen.getByRole("heading", { name: "新会话默认设置" }).compareDocumentPosition(firstRow))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   await user.click(within(selected).getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);

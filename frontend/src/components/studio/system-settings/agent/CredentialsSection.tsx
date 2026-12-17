@@ -189,43 +189,46 @@ export function CredentialsSection() {
             <Link className="text-primary underline" href={settingsSectionPath("providers", { cap: "text" })}>{t("provider_enable")} →</Link>
           </p>)}
       {!editor && <>
-        {!agents.length && <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p>}
-        {agents.map((item) => {
-          const local = item.source_kind === "local_acp";
-          const provider = item.source_kind === "provider";
-          const ready = item.health_status === "ready";
-          const metadata = local ? [item.cli_path, ...(item.cli_args ?? [])].join(" ")
-            : [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
-          return (
-            <AgentCard key={item.id} title={item.display_name} active={item.is_default}
-              source={provider ? groups.find(g => g.provider_id === item.provider_id)?.provider_name ?? item.provider_display_name ?? t("providers")
-                : local ? t("agent_local") : t("agent_subscription")}
-              status={<>{harness(item.engine_kind)}
-                <Badge variant={ready ? "outline" : "destructive"}>{t(`agent_health_${item.health_status}`)}</Badge>
-                {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
-              model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models}
-              actions={<>
-                {!item.is_default && <Button size="sm" variant="outline" disabled={busy || !ready}
-                  onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
-                  {t("agent_set_default")}
-                </Button>}
-                <Button size="sm" variant="ghost" disabled={busy || !ready} onClick={() => provider ? setTestAgent(item) : void run(async () => {
-                  setResult(null);
-                  setResult({ id: item.id, response: await API.testAgent(item.id) });
-                })}><Play aria-hidden />{t("cred_test_label")}</Button>
-                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
-                  onClick={() => provider ? changeEditor(item) : setDialog({ edit: item, initial: item })}><Pencil aria-hidden /></Button>
-                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("agent_clone")}
-                  onClick={() => void run(async () => { await API.cloneAgent(item.id); await afterChange(); })}><Copy aria-hidden /></Button>
-                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_delete_label")}
-                  onClick={() => setRemove(item)}><Trash2 aria-hidden /></Button>
-              </>}>
-              {result?.id === item.id && <TestResultPanel result={result.response} />}
-              {testMessage?.id === item.id && <p role="status" className={testMessage.success ? "text-sm text-good" : "text-sm text-destructive"}>{testMessage.message}</p>}
-            </AgentCard>
-          );
-        })}
         <SessionDefaults data={data} busy={busy} save={save} />
+        {!agents.length ? <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p> : (
+          <div className="surface-raised divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
+            {agents.map((item) => {
+              const local = item.source_kind === "local_acp";
+              const provider = item.source_kind === "provider";
+              const ready = item.health_status === "ready";
+              const metadata = local ? [item.cli_path, ...(item.cli_args ?? [])].join(" ")
+                : [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
+              return (
+                <AgentCard key={item.id} title={item.display_name} active={item.is_default}
+                  source={provider ? groups.find(g => g.provider_id === item.provider_id)?.provider_name ?? item.provider_display_name ?? t("providers")
+                    : local ? t("agent_local") : t("agent_subscription")}
+                  status={<>{harness(item.engine_kind)}
+                    <Badge variant={ready ? "outline" : "destructive"}>{t(`agent_health_${item.health_status}`)}</Badge>
+                    {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
+                  model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models}
+                  actions={<>
+                    {!item.is_default && <Button size="sm" variant="outline" disabled={busy || !ready}
+                      onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
+                      {t("agent_set_default")}
+                    </Button>}
+                    <Button size="sm" variant="ghost" disabled={busy || !ready} onClick={() => provider ? setTestAgent(item) : void run(async () => {
+                      setResult(null);
+                      setResult({ id: item.id, response: await API.testAgent(item.id) });
+                    })}><Play aria-hidden />{t("cred_test_label")}</Button>
+                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
+                      onClick={() => provider ? changeEditor(item) : setDialog({ edit: item, initial: item })}><Pencil aria-hidden /></Button>
+                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("agent_clone")}
+                      onClick={() => void run(async () => { await API.cloneAgent(item.id); await afterChange(); })}><Copy aria-hidden /></Button>
+                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_delete_label")}
+                      onClick={() => setRemove(item)}><Trash2 aria-hidden /></Button>
+                  </>}>
+                  {result?.id === item.id && <TestResultPanel result={result.response} />}
+                  {testMessage?.id === item.id && <p role="status" className={testMessage.success ? "text-sm text-good" : "text-sm text-destructive"}>{testMessage.message}</p>}
+                </AgentCard>
+              );
+            })}
+          </div>
+        )}
       </>}
       <AlertDialog open={!!testAgent} onOpenChange={(open) => { if (!open) setTestAgent(null); }}>
         <AlertDialogContent>
@@ -371,9 +374,9 @@ function AgentCard({ title, active, source, model, models, status, actions, chil
   const { t } = useTranslation("dashboard");
   const count = models.filter((id) => id !== model).length;
   return (
-    <article aria-label={title} className="surface-raised flex min-w-0 flex-col gap-3 p-4 ring-1 ring-border/60">
+    <article aria-label={title} className="flex min-w-0 flex-col gap-3 px-4 py-3">
       <div className="flex flex-col gap-3 @2xl/page:flex-row @2xl/page:items-center">
-        <div className="flex min-w-0 flex-1 flex-col gap-2 wrap-anywhere">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 wrap-anywhere">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-medium">{title}</h3>
             {active && <Badge>{t("agent_is_default")}</Badge>}
@@ -483,37 +486,42 @@ function SessionDefaults({ data, busy, save }: { data: Sources; busy: boolean; s
   const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
   return (
     <section className="surface-raised flex min-w-0 flex-col gap-3 p-4 ring-1 ring-border/60">
-      <h3 className="text-base font-medium">{t("agent_default_session_settings")}</h3>
-      {source && (
-        <>
-          <p className="text-sm wrap-anywhere">{[source, defaults.model].filter(Boolean).join(" · ")}</p>
-          {defaults.hide_reasoning_effort ? <p className="text-sm text-muted-foreground">{t("agent_reasoning_effort_hidden")}</p>
-            : <div className="sm:max-w-xs"><AgentChoice label={t("agent_reasoning_effort_label")} value={defaults.reasoning_effort ?? "default"}
-                disabled={busy || !efforts.length}
-                items={[{ value: "default", label: t("agent_reasoning_effort_engine") },
-                  ...efforts.map((value) => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-                onChange={(value) => void save({ reasoning_effort: efforts.find((effort) => effort === value) ?? null })} /></div>}
-          {!defaults.hide_reasoning_effort && !defaults.reasoning_efforts_known &&
-            <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_unknown")}</p>}
-        </>
-      )}
-      <div className="relative min-w-0 overflow-x-auto py-1">
-        <SegmentedControl
-          label={t("agent_permission_title")}
-          value={current}
-          options={ALL_PERMISSION_MODES.map((mode) => ({
-            value: mode,
-            label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
-            disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
-              (mode === "approval-required" && !caps.enforces_approval_required))),
-          }))}
-          onChange={(mode) => { if (mode !== current) void save({ permission_mode: mode }); }}
-        />
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="text-base font-medium">{t("agent_default_session_settings")}</h3>
+            {source && <span className="text-xs text-muted-foreground wrap-anywhere">{[source, defaults.model].filter(Boolean).join(" · ")}</span>}
+          </div>
+          {source && !defaults.hide_reasoning_effort && (
+            <AgentChoice inline label={t("agent_reasoning_effort_label")} value={defaults.reasoning_effort ?? "default"}
+              disabled={busy || !efforts.length}
+              items={[{ value: "default", label: t("agent_reasoning_effort_engine") },
+                ...efforts.map((value) => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
+              onChange={(value) => void save({ reasoning_effort: efforts.find((effort) => effort === value) ?? null })} />
+          )}
+        </div>
+        {source && (defaults.hide_reasoning_effort || !defaults.reasoning_efforts_known) &&
+          <p className="mt-1 text-xs text-muted-foreground">{t(defaults.hide_reasoning_effort ? "agent_reasoning_effort_hidden" : "agent_reasoning_effort_unknown")}</p>}
       </div>
-      <p className="text-sm text-muted-foreground">
-        {defaults.permission_fallback_reason && t("agent_permission_fallback")}{" "}
-        {current === "auto" && caps?.native_auto ? t("agent_auto_native") : t(`agent_permission_desc_${current.replaceAll("-", "_")}`)}
-      </p>
+      <div className="min-w-0">
+        <div className="relative min-w-0 overflow-x-auto py-1">
+          <SegmentedControl
+            label={t("agent_permission_title")}
+            value={current}
+            options={ALL_PERMISSION_MODES.map((mode) => ({
+              value: mode,
+              label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
+              disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
+                (mode === "approval-required" && !caps.enforces_approval_required))),
+            }))}
+            onChange={(mode) => { if (mode !== current) void save({ permission_mode: mode }); }}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {defaults.permission_fallback_reason && t("agent_permission_fallback")}{" "}
+          {current === "auto" && caps?.native_auto ? t("agent_auto_native") : t(`agent_permission_desc_${current.replaceAll("-", "_")}`)}
+        </p>
+      </div>
     </section>
   );
 }
