@@ -1,11 +1,11 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { SecondaryRailList } from "@/components/shared/master-detail/SecondaryRail";
+import { SecondaryRailList } from "@/components/studio/shared/SecondaryRail";
 import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 
-import { MemorySearchPanel } from "@/components/agent-memory/MemorySearchPanel";
-import { MemoryDetail, MemoryLoadState, useMemoryWorkspace } from "@/components/agent-memory/MemoryWorkspace";
+import { MemorySearchPanel } from "@/components/studio/shared/memory/MemorySearchPanel";
+import { MemoryDetail, MemoryLoadState, useMemoryWorkspace } from "@/components/studio/shared/memory/MemoryWorkspace";
 import { FileRowsSkeleton } from "../shared/StudioSkeleton";
 import { AgentProfileStatusRow } from "./AgentProfileStatusRow";
 import { TabHeader } from "./SettingsBlock";

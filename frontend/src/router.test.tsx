@@ -53,7 +53,7 @@ describe("AppRoutes", () => {
     vi.useRealTimers();
   });
 
-  it("大厅与资产库来回切换时保留导航和活跃会话轮询", async () => {
+  it("大厅、资产库与设置来回切换时保留导航和活跃会话轮询", async () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     vi.spyOn(API, "listAssets").mockResolvedValue({ items: [], total: 0, counts: { character: 0, scene: 0, prop: 0 } });
     const sessions = vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
@@ -64,6 +64,11 @@ describe("AppRoutes", () => {
     await screen.findByRole("heading", { name: "资产库" });
     expect(library).toBeVisible();
     expect(library).toHaveAttribute("aria-current", "page");
+    const settings = screen.getByRole("link", { name: "全局设置" });
+    fireEvent.click(settings);
+    await screen.findByRole("combobox", { name: "界面语言" }, { timeout: 4000 });
+    expect(settings).toHaveAttribute("aria-current", "page");
+    expect(library).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("link", { name: "项目" }));
     await screen.findByRole("heading", { name: "所有项目" });
     expect(sessions).toHaveBeenCalledOnce();

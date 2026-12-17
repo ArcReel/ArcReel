@@ -11,8 +11,8 @@ import { settingsSectionPath } from "@/app-routes";
 import {
   PROVIDER_ASSET_LOCAL_FAILURES,
   siteLabelKey,
-} from "@/components/pages/settings/asset-library/asset-library-labels";
-import { RequestErrorNotice } from "@/components/shared/RequestErrorNotice";
+} from "@/components/studio/shared/asset-library-labels";
+import { StudioErrorBanner } from "@/components/studio/shared/StudioErrorBanner";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -136,7 +136,7 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
   if (state.status === "error") {
     return (
       <DialogBody>
-        <RequestErrorNotice error={state.error} action={{ label: t("common:retry"), onClick: () => void fetchPanel(true) }} />
+        <StudioErrorBanner error={state.error} action={{ label: t("common:retry"), onClick: () => void fetchPanel(true) }} />
       </DialogBody>
     );
   }

@@ -420,6 +420,7 @@ export default {
   'studio_glass_motion': '减弱动态',
   'studio_glass_pref_system': '跟随系统',
   'studio_glass_pref_reduce': '始终开启',
+  'studio_glass_pref_full': '始终关闭',
   'studio_glass_effective_reduce': '当前已开启',
   'studio_glass_effective_full': '当前未开启',
   'studio_glass_dock_prev': '上一镜',

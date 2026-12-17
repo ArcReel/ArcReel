@@ -10,7 +10,7 @@ import { useStudio, useStudioAgent, useStudioProject } from "../studio-context";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 
 const ConnectionForm = lazy(async () => ({
-  default: (await import("@/components/agent-settings/AddCredentialModal")).AddCredentialModal,
+  default: (await import("@/components/studio/system-settings/agent/AddCredentialModal")).AddCredentialModal,
 }));
 
 export function AgentEmptyState() {

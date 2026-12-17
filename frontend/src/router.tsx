@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
-import { LoginPage } from "@/components/pages/LoginPage";
-import { NotFoundPage } from "@/components/pages/NotFoundPage";
+import { LoginPage } from "@/components/studio/auth/LoginPage";
+import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
 import { parseStudioLocation } from "@/components/studio/studio-location";
 import { GlobalShell } from "@/components/studio/shared/GlobalShell";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
@@ -10,7 +10,7 @@ import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverla
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
-import { useTrackReturnTo } from "@/components/shared/page-shell/return-to";
+import { useTrackReturnTo } from "@/components/studio/shared/return-to";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useStudioGlassScope } from "@/studio-glass";
@@ -23,7 +23,7 @@ import {
   ROUTE_APP_STUDIO,
 } from "@/app-routes";
 
-const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfigPage"), "SystemConfigPage");
+const SystemSettingsLayout = lazyNamed(() => import("@/components/studio/system-settings/SystemSettingsLayout"), "SystemSettingsLayout");
 const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
 const AssetLibraryPage = lazyNamed(() => import("@/components/studio/library/AssetLibraryPage"), "AssetLibraryPage");
@@ -64,6 +64,7 @@ function RouteLoading({ initializing = false }: { initializing?: boolean }) {
   const [pathname] = useLocation();
   if (pathname === ROUTE_APP_STUDIO || pathname === ROUTE_APP_STUDIO + "/") return <StudioLobbySkeleton />;
   if (pathname === ROUTE_APP_ASSETS || pathname === ROUTE_APP_ASSETS + "/") return <StudioLobbySkeleton assets />;
+  if (pathname === ROUTE_APP_SETTINGS || pathname === ROUTE_APP_SETTINGS + "/") return <StudioLobbySkeleton settings />;
   const location = parseStudioLocation(pathname, window.location.search);
   if (location) return <StudioWorkbenchSkeleton location={location} />;
   return initializing ? null : <LoadingState variant="screen" />;
@@ -111,16 +112,11 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
           </Route>
           <Route path={`${ROUTE_APP_PROJECTS}/*?`} component={LegacyProjectRedirect} />
 
-          <Route path={ROUTE_APP_SETTINGS}>
-            <AuthGuard>
-              <SystemConfigPage />
-            </AuthGuard>
-          </Route>
-
-          <Route path={/^\/app\/(?:studio|assets)\/?$/}>
+          <Route path={/^\/app\/(?:studio|assets|settings)\/?$/}>
             <AuthGuard>
               <GlobalShell>
                 <Switch>
+                  <Route path={ROUTE_APP_SETTINGS} component={SystemSettingsLayout} />
                   <Route path={ROUTE_APP_ASSETS} component={AssetLibraryPage} />
                   <Route path={ROUTE_APP_STUDIO} component={StudioLobby} />
                 </Switch>

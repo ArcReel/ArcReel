@@ -39,7 +39,7 @@ describe("Studio Glass 作用域", () => {
     expect(root).not.toHaveAttribute("data-sg-motion");
   });
 
-  it("系统设置或显式开关任一命中即减少，系统设置变化时同步", () => {
+  it("手动选择优先于系统设置，恢复跟随系统时立即同步", () => {
     let systemReducesMotion = false;
     const system = stubSystem((query) => query.includes("reduced-motion") && systemReducesMotion);
     const scope = renderHook(() => useStudioGlassScope());
@@ -53,6 +53,12 @@ describe("Studio Glass 作用域", () => {
     expect(motion.result.current).toBe(true);
     expect(root).toHaveAttribute("data-sg-motion", "reduce");
     expect(root).toHaveAttribute("data-sg-transparency", "full");
+
+    act(() => setStudioGlassPreference("motion", "full"));
+    expect(motion.result.current).toBe(false);
+    expect(root).toHaveAttribute("data-sg-motion", "full");
+    act(() => setStudioGlassPreference("motion", "system"));
+    expect(motion.result.current).toBe(true);
 
     act(() => setStudioGlassPreference("transparency", "reduce"));
     expect(root).toHaveAttribute("data-sg-transparency", "reduce");

@@ -1,0 +1,72 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { API } from "@/api";
+import { StudioErrorBanner } from "@/components/studio/shared/StudioErrorBanner";
+import { Separator } from "@/components/ui/separator";
+import type { AssetLibraryAccountList } from "@/types";
+
+import { AssetLibraryAccountsBlock } from "./AssetLibraryAccountsBlock";
+import { AssetLibraryBindingsBlock } from "./AssetLibraryBindingsBlock";
+
+type LoadState = { status: "loading" } | { status: "error"; error: unknown } | { status: "ready"; data: AssetLibraryAccountList };
+
+export function AssetLibrarySection() {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const [accounts, setAccounts] = useState<LoadState>({ status: "loading" });
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const loadController = useRef<AbortController | null>(null);
+  const fetchAccounts = useCallback(async () => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    try {
+      const data = await API.listAssetLibraryAccounts({ signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setAccounts({ status: "ready", data });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setAccounts({ status: "error", error });
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取素材库账号后回写，属于受控的初始化加载
+    void fetchAccounts();
+    return () => loadController.current?.abort();
+  }, [fetchAccounts]);
+
+  const handleAccountsChanged = useCallback(() => {
+    void fetchAccounts();
+    setReloadToken((n) => n + 1);
+  }, [fetchAccounts]);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 className="text-xl font-semibold tracking-tight">{t("settings_asset_library")}</h2>
+        <p className="max-w-[40em] text-sm text-muted-foreground">{t("asset_library_section_desc")}</p>
+      </div>
+
+      {accounts.status === "loading" ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
+          {t("common:loading")}
+        </p>
+      ) : accounts.status === "error" ? (
+        <StudioErrorBanner
+          error={accounts.error}
+          action={{ label: t("common:retry"), onClick: () => void fetchAccounts() }}
+        />
+      ) : (
+        <>
+          <AssetLibraryAccountsBlock data={accounts.data} onChanged={handleAccountsChanged} />
+          <Separator />
+          <AssetLibraryBindingsBlock accounts={accounts.data.accounts} reloadToken={reloadToken} />
+        </>
+      )}
+    </div>
+  );
+}

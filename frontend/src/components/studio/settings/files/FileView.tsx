@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronRight, Download, File, Folder, FolderOpen, Loader2, RefreshCw, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
-import { DetailPane } from "@/components/shared/master-detail/DetailPane";
+import { DetailPane } from "@/components/studio/shared/DetailPane";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

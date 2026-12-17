@@ -20,7 +20,7 @@ export function StudioErrorBanner({
   error,
   summary,
   action,
-  className = "rounded-xl bg-(--sg-err-soft) p-3 text-destructive",
+  className,
 }: {
   error: unknown;
   summary?: string;
@@ -31,7 +31,7 @@ export function StudioErrorBanner({
   const message = errMsg(error);
   const detail = diagnosticText(error) ?? (summary && summary !== message ? message : null);
   return (
-    <div role="alert" className={cn("flex flex-col gap-1 text-sm", className)}>
+    <div role="alert" className={cn("flex flex-col gap-1 rounded-xl bg-(--sg-err-soft) p-3 text-sm text-destructive", className)}>
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1 wrap-break-word">{summary ?? message}</span>
         {action && (

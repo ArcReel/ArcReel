@@ -198,14 +198,6 @@ html[data-studio-glass].dark {
     --border: var(--sg-line-2);
     --input: var(--sg-input);
     --ring: var(--sg-brand);
-    --sidebar: var(--sg-canvas);
-    --sidebar-foreground: var(--sg-ink);
-    --sidebar-primary: var(--sg-brand);
-    --sidebar-primary-foreground: var(--sg-brand-ink);
-    --sidebar-accent: var(--sg-well-2);
-    --sidebar-accent-foreground: var(--sg-ink);
-    --sidebar-border: var(--sg-line);
-    --sidebar-ring: var(--sg-brand);
 }
 
 html[data-studio-glass] body {
@@ -348,7 +340,7 @@ html[data-studio-glass][data-sg-transparency="reduce"] .glass-media {
 }
 
 /* ---------- 减弱动态：显式开关与系统设置走同一个属性 ----------
-   与 index.css 的 prefers-reduced-motion 全局规则一致：保留淡入淡出与颜色过渡，去掉位移、缩放与持续动画。 */
+   保留淡入淡出与颜色过渡，去掉位移、缩放与持续动画。 */
 html[data-studio-glass][data-sg-motion="reduce"] {
     --duration-fast: 0ms;
     --duration-base: 0ms;
@@ -429,35 +421,26 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
 /* Base UI 在收起过渡结束后卸载工作记录和计划内容。 */
 .sg-agent-fold { display: grid; grid-template-rows: 1fr; }
 .sg-agent-fold:is([data-starting-style], [data-ending-style]) { grid-template-rows: 0fr; opacity: 0; }
-@media (prefers-reduced-motion: no-preference) {
-    html:not([data-sg-motion="reduce"]) .sg-agent-fold {
-        transition-property: grid-template-rows, opacity;
-        transition-duration: 180ms;
-        transition-timing-function: cubic-bezier(.22, 1, .36, 1);
-    }
-    html:not([data-sg-motion="reduce"]) .sg-agent-fold[data-ending-style] { transition-duration: 140ms; }
+html:not([data-sg-motion="reduce"]) .sg-agent-fold {
+    transition-property: grid-template-rows, opacity;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(.22, 1, .36, 1);
 }
+html:not([data-sg-motion="reduce"]) .sg-agent-fold[data-ending-style] { transition-duration: 140ms; }
 
-/* 工作台内容就绪后淡入。检查器操作区退出时由 ShotPresence 保留最后一帧。 */
-.sg-content-enter { opacity: 1; }
+/* 检查器操作区退出时由 ShotPresence 保留最后一帧。 */
 .shot-action-fold { display: grid; grid-template-rows: 1fr; }
 .shot-action-fold[inert] { grid-template-rows: 0fr; opacity: 0; }
-@media (prefers-reduced-motion: no-preference) {
-    html[data-sg-motion="full"] .sg-content-enter {
-        transition: opacity 160ms var(--ease-out);
-        @starting-style { opacity: 0; }
-    }
-    html[data-sg-motion="full"] .shot-action-fold {
-        transition-property: grid-template-rows, opacity, transform;
-        transition-duration: 180ms;
-        transition-timing-function: var(--sg-ease-out);
-        @starting-style { grid-template-rows: 0fr; opacity: 0; transform: translateY(6px); }
-    }
-    html[data-sg-motion="full"] .shot-action-fold[inert] {
-        transform: translateY(6px);
-        transition-duration: 140ms;
-        transition-timing-function: cubic-bezier(.4, 0, 1, 1);
-    }
+html[data-sg-motion="full"] .shot-action-fold {
+    transition-property: grid-template-rows, opacity, transform;
+    transition-duration: 180ms;
+    transition-timing-function: var(--sg-ease-out);
+    @starting-style { grid-template-rows: 0fr; opacity: 0; transform: translateY(6px); }
+}
+html[data-sg-motion="full"] .shot-action-fold[inert] {
+    transform: translateY(6px);
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(.4, 0, 1, 1);
 }
 
 /* 外来改动沿对象内缘高亮，不改布局或占用焦点环。 */
@@ -800,9 +783,7 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .sb-fold > div { min-height: 0; overflow: hidden; }
 .sb-fold > .sb-field { margin-block: 0; }
 .sb-fold[inert] { grid-template-rows: 0fr; }
-@media (prefers-reduced-motion: no-preference) {
-    html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 160ms var(--sg-ease-out); }
-}
+html:not([data-sg-motion="reduce"]) .sb-fold { transition: grid-template-rows 160ms var(--sg-ease-out); }
 .sb-lines { margin-top: .48rem; color: var(--sg-ink-2); }
 .sb-lines .sb-line, .paper [data-par] { font-size: 1.12rem; line-height: 1.95; }
 .sb-lines .sb-line, .paper [data-par], .sb-source-page textarea { font-family: "Songti SC", STSong, "Noto Serif SC", Georgia, serif; }
@@ -846,10 +827,6 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     .sb-chip:hover, .sb-insert button:hover { background: var(--sg-brand-soft-2); }
     .sb-chart button:hover i { outline: 1px solid var(--sg-ink); outline-offset: -1px; }
 }
-@media (prefers-reduced-motion: reduce) {
-    .sb-caret { animation: none; }
-    .sg-drawer, [data-slot="sheet-overlay"] { transition: none !important; }
-}
 [data-sg-motion="reduce"] .sb-caret { animation: none; }
 [data-sg-motion="reduce"] :is(.sg-drawer, [data-slot="sheet-overlay"], .sb-card) { transition: none !important; }
 
@@ -860,18 +837,16 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 .edit-generation { grid-template-rows: 1fr; opacity: 1; }
 .edit-generation[inert] { grid-template-rows: 0fr; opacity: 0; }
 
-@media (prefers-reduced-motion: no-preference) {
-    html:not([data-sg-motion="reduce"], [data-sg-motion="reduced"]) {
-        .edit-generation {
-            transition: grid-template-rows 180ms var(--sg-ease-out), opacity 180ms var(--sg-ease-out);
-        }
-        .edit-generation > div { transition: transform 180ms var(--sg-ease-out); }
-        .edit-generation[inert], .edit-generation[inert] > div {
-            transition-duration: 140ms;
-            transition-timing-function: cubic-bezier(.4, 0, 1, 1);
-        }
-        .edit-generation[inert] > div { transform: translateY(6px); }
+html:not([data-sg-motion="reduce"], [data-sg-motion="reduced"]) {
+    .edit-generation {
+        transition: grid-template-rows 180ms var(--sg-ease-out), opacity 180ms var(--sg-ease-out);
     }
+    .edit-generation > div { transition: transform 180ms var(--sg-ease-out); }
+    .edit-generation[inert], .edit-generation[inert] > div {
+        transition-duration: 140ms;
+        transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+    }
+    .edit-generation[inert] > div { transform: translateY(6px); }
 }
 
 .edit-strip {
@@ -953,4 +928,4 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
 @starting-style {
     .sg-inspector-slide { opacity: 0; transform: translateX(16px); }
 }
-[data-sg-motion="reduce"] :is(.sg-inspector-slide, .sg-content-enter) { transition: none !important; }
+[data-sg-motion="reduce"] .sg-inspector-slide { transition: none !important; }

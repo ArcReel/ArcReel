@@ -52,7 +52,7 @@ export function ProviderIcon({ providerId, className }: { providerId: string; cl
   const Icon = ICON_REGISTRY[resolveIconKey(providerId)];
   if (Icon) return <Icon className={cls} />;
   return (
-    <span className={`inline-flex items-center justify-center rounded-sm border border-border/50 bg-sidebar/70 text-xs font-bold uppercase text-subtle-foreground ${cls}`}>
+    <span className={`inline-flex items-center justify-center rounded-sm border border-border/50 bg-muted text-xs font-bold uppercase text-subtle-foreground ${cls}`}>
       {Array.from(providerId)[0] ?? "?"}
     </span>
   );

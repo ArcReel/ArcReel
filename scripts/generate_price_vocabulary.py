@@ -26,7 +26,7 @@ from arcreel_catalog_core import (
 
 OUTPUT_PATH = (
     Path(__file__).resolve().parents[1]
-    / "frontend/src/components/pages/settings/price-editor/priceVocabulary.generated.ts"
+    / "frontend/src/components/studio/system-settings/price-editor/priceVocabulary.generated.ts"
 )
 
 

@@ -3,10 +3,9 @@ import { useInsertionEffect, useSyncExternalStore } from "react";
 /**
  * Studio Glass 作用域与无障碍偏好（本机偏好，不经后端保存）。
  *
- * - 偏好：减少透明度与减弱动态各有「跟随系统 / 始终减少」两档。生效值 = 偏好为 reduce 或系统媒体查询命中，
- *   作用域内写成 data-sg-transparency / data-sg-motion（reduce 或 full），CSS 与 useStudioGlassReduced() 读同一结果。
+ * 仅跟随系统时读取媒体查询。显式选择同时用于 CSS 属性和 JS 动效。
  */
-export const STUDIO_GLASS_PREFERENCES = ["system", "reduce"] as const;
+export const STUDIO_GLASS_PREFERENCES = ["system", "reduce", "full"] as const;
 export type StudioGlassPreference = (typeof STUDIO_GLASS_PREFERENCES)[number];
 export type StudioGlassAspect = "transparency" | "motion";
 
@@ -43,7 +42,8 @@ function systemPrefersReduced(aspect: StudioGlassAspect): boolean {
 }
 
 export function isStudioGlassReduced(aspect: StudioGlassAspect): boolean {
-  return getStudioGlassPreference(aspect) === "reduce" || systemPrefersReduced(aspect);
+  const preference = getStudioGlassPreference(aspect);
+  return preference === "reduce" || (preference === "system" && systemPrefersReduced(aspect));
 }
 
 function applyAttributes() {

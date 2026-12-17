@@ -419,6 +419,7 @@ export default {
   'studio_glass_motion': 'Reduce motion',
   'studio_glass_pref_system': 'System',
   'studio_glass_pref_reduce': 'Always on',
+  'studio_glass_pref_full': 'Always off',
   'studio_glass_effective_reduce': 'Currently on',
   'studio_glass_effective_full': 'Currently off',
   'studio_glass_dock_prev': 'Previous shot',

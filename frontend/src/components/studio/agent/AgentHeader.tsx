@@ -5,7 +5,7 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatUsageAmount } from "@/components/usage/usage-cost";
+import { formatUsageAmount } from "@/components/studio/shared/usage-cost";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { ContentBlock } from "@/types";
 import { useStudio } from "../studio-context";

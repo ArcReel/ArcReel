@@ -41,7 +41,9 @@ The default workflow uses remote model APIs and normally does not require a loca
 
 ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separate **Direct Agent Connections** for personal subscriptions and local ACP tools.
 
-Open **Global settings** from the project lobby. Inside a project, click the account at the bottom of the sidebar and choose **Global settings**. Under General you can change the language, configure storage, check sign-in status, download diagnostics, and recover deleted projects. Open Appearance to adjust the theme, transparency, and motion.
+Open **Global settings** from the project lobby. Inside a project, click the account at the bottom of the sidebar and choose **Global settings**. Under General you can change the language, configure storage, check sign-in status, download diagnostics, and recover deleted projects. Select **Default models** to choose the generation models projects use by default.
+
+In **Appearance**, select a preview card for Light, Dark, or System. You can set **Reduce transparency** and **Reduce motion** independently to System, Always on, or Always off. Each control shows its current state. These preferences are saved in this browser only.
 
 #### Unified Provider Credentials {#media-and-text-credentials}
 

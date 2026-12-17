@@ -424,6 +424,7 @@ export default {
   'studio_glass_motion': 'Уменьшить движение',
   'studio_glass_pref_system': 'Как в системе',
   'studio_glass_pref_reduce': 'Всегда включено',
+  'studio_glass_pref_full': 'Всегда выключено',
   'studio_glass_effective_reduce': 'Сейчас включено',
   'studio_glass_effective_full': 'Сейчас выключено',
   'studio_glass_dock_prev': 'Предыдущий кадр',

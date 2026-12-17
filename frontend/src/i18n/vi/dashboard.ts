@@ -420,6 +420,7 @@ export default {
   'studio_glass_motion': 'Giảm chuyển động',
   'studio_glass_pref_system': 'Theo hệ thống',
   'studio_glass_pref_reduce': 'Luôn bật',
+  'studio_glass_pref_full': 'Luôn tắt',
   'studio_glass_effective_reduce': 'Đang bật',
   'studio_glass_effective_full': 'Đang tắt',
   'studio_glass_dock_prev': 'Cảnh quay trước',
