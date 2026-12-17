@@ -153,7 +153,7 @@ function StudioProject({
   const dismissReturn = useStudioStore((s) => s.clearReturnPoints);
 
   const inspectorDrawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
-  const layout = useStudioLayout(location, projectData?.aspect_ratio, inspectorDrawerOpen);
+  const layout = useStudioLayout(location, projectData, inspectorDrawerOpen);
 
   // 新选择自动打开窄屏抽屉，手动关闭时保留选择与草稿。
   const assetId = location.view === "assets" && location.selection?.kind === "asset"

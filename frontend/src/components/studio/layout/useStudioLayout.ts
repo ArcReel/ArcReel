@@ -1,4 +1,5 @@
 import type { ProjectData } from "@/types";
+import { isSourceWelcome } from "../studio-context";
 import type { StudioLocation } from "../studio-location";
 import { useStudioStore } from "../studio-store";
 import { useLayoutEffect, useState } from "react";
@@ -17,9 +18,12 @@ function measure(): Viewport {
 /** 当前位置需要的列：阶段声明的检查器与素材库，以及分镜阶段 16:9 画幅想要的更宽舞台。 */
 function stageColumns(
   location: StudioLocation,
-  aspectRatio: ProjectData["aspect_ratio"],
+  project?: ProjectData | null,
 ): Pick<StudioLayoutInput, "stage" | "inspectorKind" | "wideStage"> {
-  if (location.view === "source") return { stage: "source", inspectorKind: "outline", wideStage: false };
+  if (location.view === "source") {
+    return { stage: "source", inspectorKind: project && isSourceWelcome(project) ? "none" : "outline", wideStage: false };
+  }
+  const aspectRatio = project?.aspect_ratio;
   // 项目根地址在确定落地分集前显示分镜占位，预留相同的检查器宽度。
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   const visible = stage !== "settings";
@@ -33,7 +37,7 @@ function stageColumns(
 /**
  * 读取视口宽度与根字号后计算列宽方案。
  */
-export function useStudioLayout(location: StudioLocation, aspectRatio?: ProjectData["aspect_ratio"], inspectorDrawerOpen = false): StudioLayoutPlan {
+export function useStudioLayout(location: StudioLocation, project?: ProjectData | null, inspectorDrawerOpen = false): StudioLayoutPlan {
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);
   const agentWidth = useStudioStore((s) => s.agentWidth);
   const inspectorWidth = useStudioStore((s) => s.inspectorWidth);
@@ -56,7 +60,7 @@ export function useStudioLayout(location: StudioLocation, aspectRatio?: ProjectD
     };
   }, []);
   return planStudioLayout({
-    ...stageColumns(location, aspectRatio),
+    ...stageColumns(location, project),
     agentOpen: location.session !== null,
     sidebarPreference,
     inspectorDrawerOpen,

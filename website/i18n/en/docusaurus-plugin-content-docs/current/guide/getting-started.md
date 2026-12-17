@@ -173,7 +173,9 @@ You can adjust the visual style, models, and voiceover in project settings. If s
 
 Open an Agent session from the project sidebar. Send a short message and check that the Agent responds.
 
-**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can import the full text. Use **Project Overview** on the right to edit story settings, track episode progress and see imported files. When space is tight, select **Open project overview** in the top bar. Select **+** (**New episode**) beside **Episodes** in the sidebar to open a new episode. Use the menu on a sidebar episode to rename, move or delete it. Review the impact list before confirming deletion.
+**Project assets** in the sidebar is shared across episodes. You can add characters and scenes before creating an episode. Narration and drama projects also have **Source & episodes**, where you can import the full text. If the project has no source files or episodes, import a novel or screenplay or select **Start Episode 1 directly**. The first import automatically analyzes the story setting. To provide your own details first, select **Fill in manually** and save. Importing preserves your saved details.
+
+After you import a file or create an episode, use **Story setting & episodes** on the right to edit the story setting, track episode progress and see imported files. When space is tight, select **Open story setting & episodes** in the top bar. Select **+** (**New episode**) beside **Episodes** in the sidebar to open a new episode. Use the menu on a sidebar episode to rename, move or delete it. Review the impact list before confirming deletion.
 
 Inside an episode, the top bar switches between **Script**, **Storyboard** and **Edit**.
 
@@ -187,7 +189,7 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 ### 5.2 Episodes and Script {#episodes-and-script}
 
-For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode N up to here**. You can also select **Split with AI** and review the scope and cost before confirming. Both options append episodes. Select **Import source** to add chapters after any text still waiting to be split. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
+For a long work, open **Source & episodes** and import the book. Click where you want an episode to end, check the marker and character count, then choose **Create episode N up to here**. You can also select **Split with AI** and review the scope and cost before confirming. Both options append episodes. Select **Import** to add chapters after any text still waiting to be split. Editing, moving or deleting an episode leaves the split position unchanged. Writing and splitting work without a video model.
 
 In **Compare**, select the paragraph number on a shot card to find its source passage. If the excerpt is missing, the shot shows **Not linked yet**. Use a selection to create a shot or append it to your Agent draft for review before sending.
 

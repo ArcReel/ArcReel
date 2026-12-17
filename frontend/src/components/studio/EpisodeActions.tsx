@@ -16,7 +16,7 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "./studio-context";
 import { switchEpisode } from "./studio-location";
 
-export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "card" }) {
+export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "first" }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const confirmLeave = useConfirmLeave();
@@ -34,14 +34,11 @@ export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "card" }) 
     } finally { setBusy(false); }
   }
   const onClick = () => confirmLeave(() => void create());
-  if (variant === "card") {
-    return <button type="button" disabled={busy} onClick={onClick} aria-label={t("source_first")}
-      className="sg-card-interactive flex cursor-pointer flex-col gap-1 rounded-2xl border bg-card p-4 text-left shadow-2xs hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50">
-      <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold">
-        {t("source_first")}<ArrowRight aria-hidden className="size-4 shrink-0" />
-      </span>
-      <span className="text-xs leading-relaxed text-muted-foreground">{t("source_first_hint")}</span>
-    </button>;
+  if (variant === "first") {
+    return <Button variant="outline" size="lg" className="h-auto w-full justify-center py-2 whitespace-normal"
+      disabled={busy} onClick={onClick}>
+      {t("source_first")}<ArrowRight aria-hidden />
+    </Button>;
   }
   const label = t("source_new");
   return <Button variant="ghost" size="icon-xs" aria-label={label} title={label} disabled={busy} onClick={onClick}>
