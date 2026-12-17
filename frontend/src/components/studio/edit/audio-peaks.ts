@@ -23,24 +23,29 @@ async function envelope(buffer: AudioBuffer): Promise<Envelope> {
   return { peaks, rate: buffer.sampleRate / stride };
 }
 
-const cache = new Map<string, Envelope>();
+const cache = new Map<string, Envelope | undefined>();
 const pending = new Map<string, Promise<Envelope | undefined>>();
 const queue: (() => void)[] = [];
 let available = 2;
 let decoder: OfflineAudioContext | undefined;
+
+function createDecoder() {
+  try {
+    return new OfflineAudioContext(1, 1, 8000);
+  } catch {
+    return new OfflineAudioContext(1, 1, 44100);
+  }
+}
 
 async function decode(url: string) {
   if (available) available--;
   else await new Promise<void>(resolve => queue.push(resolve));
   try {
     // No playback device or user gesture required.
-    decoder ??= new OfflineAudioContext(1, 1, 44100);
+    decoder ??= createDecoder();
     const response = await fetch(url);
     if (!response.ok) return;
-    const result = await envelope(await decoder.decodeAudioData(await response.arrayBuffer()));
-    cache.set(url, result);
-    if (cache.size > 48) cache.delete(cache.keys().next().value!);
-    return result;
+    return await envelope(await decoder.decodeAudioData(await response.arrayBuffer()));
   } catch {
     // Preview playback may still work for a format the decoder cannot read.
     return;
@@ -53,14 +58,19 @@ async function decode(url: string) {
 
 export function audioPeaks(url: string) {
   const hit = cache.get(url);
-  if (hit) {
+  if (cache.has(url)) {
     cache.delete(url);
     cache.set(url, hit);
     return Promise.resolve(hit);
   }
   let job = pending.get(url);
   if (!job) {
-    job = decode(url).finally(() => pending.delete(url));
+    job = decode(url).then(result => {
+      // Cache failures too, so remounting a clip does not retry a broken URL.
+      cache.set(url, result);
+      if (cache.size > 48) cache.delete(cache.keys().next().value!);
+      return result;
+    }).finally(() => pending.delete(url));
     pending.set(url, job);
   }
   return job;

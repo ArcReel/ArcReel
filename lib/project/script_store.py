@@ -518,10 +518,19 @@ class ProjectScriptStore(ProjectStore):
         if not path.is_file():
             return False
         raw = path.read_bytes()
-        script = json.loads(raw)
-        original = copy.deepcopy(script)
-        for old, new in edits:
-            remap_source(script, old, new)
+        try:
+            script = json.loads(raw)
+            if not isinstance(script, dict):
+                raise ValueError("剧本必须是对象")
+            items, _, _ = resolve_items(script)
+            if any(not isinstance(item, dict) for item in items):
+                raise ValueError("镜头必须是对象")
+            original = copy.deepcopy(script)
+            for old, new in edits:
+                remap_source(script, old, new)
+        except (ValueError, TypeError, LookupError, AttributeError, RecursionError) as exc:
+            logger.warning("剧本 %s 损坏，跳过原文坐标更新: %s", path.name, exc)
+            return False
         if original == script:
             return False
         undo.callback(atomic_write_bytes, path, raw, journal=False)

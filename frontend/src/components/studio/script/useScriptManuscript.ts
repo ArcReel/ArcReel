@@ -122,7 +122,8 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     setView("body");
     setActive("new");
     const shot = blank(kind, selection);
-    if (selection) {
+    if (selection && selectionEnd >= selection.length && selectionEnd <= sourceText.length
+      && sourceText.slice(selectionEnd - selection.length, selectionEnd) === selection) {
       const end = Array.from(sourceText.slice(0, selectionEnd)).length;
       shot.source_anchor = { start: end - Array.from(selection).length, end };
     }

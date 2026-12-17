@@ -25,6 +25,7 @@ it("shares one decode across clips, takes absolute stereo peaks and resamples th
   await waitFor(() => expect(paths()).toEqual(["M1 5v10M4 9.5v1", "M1 0v20M4 8v4"]));
   rerender(<TrackClipAudio url="/music" sourceIn={.002} duration={.006} width={3} />);
   await waitFor(() => expect(paths()).toEqual(["M1 0v20"]));
+  rerender(<TrackClipAudio url="/broken" duration={1} width={6} />);
   expect(fetchAudio).toHaveBeenCalledTimes(2);
   expect(decode).toHaveBeenCalledTimes(2);
 });

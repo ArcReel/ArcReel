@@ -304,7 +304,7 @@ In **Episode source**, press Cmd+F or Ctrl+F in the reader to search and use the
 
 After you create a shot from a selection or generate a script, click a shot ID beside the source to open that shot. Repeated passages keep their own links. Editing earlier text moves the links with their passages. Deleting an entire selection removes its link.
 
-Select a shot ID beside a paragraph to open it in **Compare**. Select the paragraph number on the shot to return to the passage. **Compare** shows **Not linked yet** when a passage is missing or occurs more than once. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
+Select a shot ID beside a paragraph to open it in **Compare**. Select the paragraph number on the shot to return to the passage. **Compare** shows **Not linked yet** when a passage is missing. For repeated passages, only older shots without a saved source position show **Not linked yet**. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
 
 - **Stop writing** stops the stream on this instance and keeps committed shots. The model provider may still charge for requests already sent.
 - After an interruption, if the episode source is unchanged, select **Continue writing** to fill gaps from the last saved position. ArcReel discards partial shots. If an edited excerpt occurs more than once, check which passage it covers before continuing. If you fill the gaps by hand, select **Continue writing** and wait for the task to succeed before appending text. If no gaps remain, ArcReel skips the text model call.

@@ -135,7 +135,7 @@ export function UsageTrendChart({ buckets, metric, name, formatValue, bucketLabe
   return (
     <div>
       <div role="img" aria-label={name} className="relative h-52 text-xs" data-slot="chart">
-        <svg ref={plot} className="size-full" fill="#666" onPointerLeave={() => setHover(undefined)}
+        <svg ref={plot} className="size-full fill-muted-foreground" onPointerLeave={() => setHover(undefined)}
           onPointerCancel={() => setHover(undefined)} onPointerUp={e => { if (e.pointerType === "touch") setHover(undefined); }}>
           {ticks.map(tick => (
             <g key={tick}>
@@ -172,7 +172,9 @@ export function UsageTrendChart({ buckets, metric, name, formatValue, bucketLabe
         </svg>
         {hover !== undefined && buckets[hover] && (
           <div role="tooltip" className="pointer-events-none absolute top-2 z-10"
-            style={{ left: `clamp(0px, ${center(hover) + 10}px, 100% - 12rem)` }}>
+            style={center(hover) > size.width / 2
+              ? { right: `clamp(0px, ${size.width - center(hover) + width / 2 + 10}px, 100% - 12rem)` }
+              : { left: `clamp(0px, ${center(hover) + width / 2 + 10}px, 100% - 12rem)` }}>
             <TrendTooltip bucket={buckets[hover]} {...{ metric, series, formatValue, bucketLabel }} />
           </div>
         )}
