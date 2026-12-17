@@ -81,18 +81,21 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
   for (const conn of options.direct_connections) {
     const source = `direct:${conn.id}`;
     sources.push({ key: source, label: conn.display_name, icon: conn.auth_mode === "local_acp" ? Terminal : UserCheck });
-    candidates.push({
-      key: source,
-      source,
-      sourceLabel: conn.display_name,
-      label: conn.model?.trim() || `${engineLabel(conn.engine_kind, conn.preset_id, t)} · ${t("dashboard:agent_switch_model_cli_default")}`,
-      engineKind: conn.engine_kind,
-      patch: { source_kind: "direct", connection_id: conn.id, model: conn.model ?? null },
-      engines: [],
-      providerId: null,
-      connectionId: conn.id,
-      model: conn.model ?? null,
-    });
+    const choices = new Set([conn.model ?? null, ...(conn.models ?? [])]);
+    for (const model of choices) {
+      candidates.push({
+        key: model && conn.models?.length ? `${source}:${model}` : source,
+        source,
+        sourceLabel: conn.display_name,
+        label: model || `${engineLabel(conn.engine_kind, conn.preset_id, t)} · ${t("dashboard:agent_switch_model_cli_default")}`,
+        engineKind: conn.engine_kind,
+        patch: { source_kind: "direct", connection_id: conn.id, model },
+        engines: [],
+        providerId: null,
+        connectionId: conn.id,
+        model,
+      });
+    }
   }
   for (const group of options.provider_groups) {
     const source = `provider:${group.provider_id}`;
@@ -121,10 +124,12 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
   return { sources, candidates };
 }
 
-function currentKey(config: AgentSessionConfig | null): string | null {
-  if (!config || config.connection_missing) return null;
-  if (config.source_kind === "provider" && config.provider_id) return `provider:${config.provider_id}:${config.model ?? ""}`;
-  return config.connection_id != null ? `direct:${config.connection_id}` : null;
+function favoriteKeys(options: AgentModelOptionsResponse) {
+  // 为已有单模型连接添加候选时，将旧收藏指向该连接的默认模型。
+  const legacy = new Map(options.direct_connections
+    .filter((conn) => conn.models?.length && conn.model)
+    .map((conn) => [`direct:${conn.id}`, `direct:${conn.id}:${conn.model}`]));
+  return [...new Set((options.favorites ?? []).map((key) => legacy.get(key) ?? key))];
 }
 
 function useAgentModelOptions(pickerOpen: boolean) {
@@ -143,7 +148,7 @@ function useAgentModelOptions(pickerOpen: boolean) {
       .then((res) => {
         if (controller.signal.aborted) return;
         setOptions({ direct_connections: res.direct_connections ?? [], provider_groups: res.provider_groups ?? [] });
-        setFavorites(res.favorites ?? []);
+        setFavorites(favoriteKeys(res));
         setLoadState("ready");
       })
       .catch((err: unknown) => {
@@ -239,10 +244,13 @@ function ModelPicker({
   const measurePanel = useCallback((node: HTMLButtonElement | null) => setPanel(node?.closest("aside") ?? null), []);
   const { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
-  const selectedKey = currentKey(sessionConfig);
-  // 直连收藏键只标识连接，设置中可以单独更换这个连接的模型。
-  const sourceCandidate = candidates.find((c) => c.key === selectedKey) ?? null;
-  const selected = sourceCandidate?.model === sessionConfig?.model ? sourceCandidate : null;
+  const currentSource = sessionConfig?.source_kind === "provider"
+    ? `provider:${sessionConfig.provider_id}`
+    : `direct:${sessionConfig?.connection_id}`;
+  const selected = sessionConfig?.connection_missing ? null
+    : candidates.find((c) => c.source === currentSource && c.model === sessionConfig?.model) ?? null;
+  const selectedKey = selected?.key ?? null;
+  const sourceCandidate = selected ?? candidates.find((c) => c.source === currentSource);
   const [source, setSource] = useState<string>(FAVORITES);
   const [query, setQuery] = useState("");
   const [highlightKey, setHighlightKey] = useState<string | null>(null);

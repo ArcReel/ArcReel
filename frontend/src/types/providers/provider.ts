@@ -35,7 +35,15 @@ export interface ModelInfoResponse {
   voice_consistency: VoiceConsistencyTier;
 }
 
+interface SponsorInfo {
+  url: string;
+  order: number;
+  tagline: string | null;
+  benefit: string | null;
+}
+
 export interface ProviderInfo {
+  sponsor?: SponsorInfo | null;
   id: string;
   display_name: string;
   description: string;
@@ -73,6 +81,7 @@ export interface CredentialSecretField {
 }
 
 export interface ProviderConfigDetail {
+  sponsor?: SponsorInfo | null;
   id: string;
   display_name: string;
   description: string;

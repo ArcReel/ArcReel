@@ -1,7 +1,6 @@
 """内置供应商的「获取模型」：调用供应商的模型列表接口，只取模型 ID，按清单中的 API 模型名精确匹配（ADR 0013）。
 
-7 家内置供应商有可用的列表接口：gemini-aistudio、gemini-vertex 用 google 形态，openai、grok、dashscope、minimax、
-agnes 用 OpenAI 兼容形态。列表接口返回的其他元信息不读取；获取结果也不用来判断模型是否可用，它会因账号、地域而不同。
+内置供应商按各自的列表协议（Google、OpenAI 或 Anthropic）发现模型。列表接口返回的其他元信息不读取；获取结果也不用来判断模型是否可用，它会因账号、地域而不同。
 """
 
 import threading
@@ -67,6 +66,7 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "zhipu-coding-plan": "openai",
     "moonshot": "openai",
     "kimi-code": "anthropic",
+    "modelgo": "openai",
     "agnes": "openai",
 }
 

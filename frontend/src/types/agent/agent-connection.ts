@@ -51,6 +51,7 @@ export interface AgentDirectConnectionOption {
   account_label: string | null;
   plan_tier: string | null;
   model: string | null;
+  models?: string[] | null;
   cli_path: string | null;
   is_active: boolean;
 }
@@ -58,7 +59,7 @@ export interface AgentDirectConnectionOption {
 export interface AgentModelOptionsResponse {
   direct_connections: AgentDirectConnectionOption[];
   provider_groups: AgentProviderGroup[];
-  /** 收藏键：direct:<连接 ID> 或 provider:<供应商>:<模型>。 */
+  /** 收藏键：direct:<连接 ID>[:<模型>] 或 provider:<供应商>:<模型>。 */
   favorites?: string[];
 }
 
@@ -76,6 +77,7 @@ export interface AgentConnection {
   cli_args?: string[] | null;
   state_dir: string | null;
   model: string | null;
+  models?: string[] | null;
   is_active: boolean;
   created_at: string | null;
 }
@@ -93,6 +95,7 @@ export interface CreateAgentConnectionRequest {
   cli_args?: string[] | null;
   state_dir?: string | null;
   model?: string | null;
+  models?: string[] | null;
   activate?: boolean | null;
 }
 

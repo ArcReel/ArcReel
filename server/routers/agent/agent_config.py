@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import ReasoningEffort
@@ -179,6 +179,7 @@ class AgentDirectConnectionOptionResponse(BaseModel):
     account_label: str | None = None
     plan_tier: str | None = None
     model: str | None = None
+    models: list[str] | None = None
     cli_path: str | None = None
     is_active: bool = False
 
@@ -194,7 +195,7 @@ ModelFavoriteKey = Annotated[str, Field(min_length=1, max_length=300)]
 
 
 class AgentModelFavorites(BaseModel):
-    """模型选择器的收藏，键为 direct:<连接 ID> 或 provider:<供应商>:<模型>，按收藏顺序保存。"""
+    """模型选择器的收藏，键为 direct:<连接 ID>[:<模型>] 或 provider:<供应商>:<模型>，按收藏顺序保存。"""
 
     model_config = ConfigDict(extra="forbid")
     favorites: list[ModelFavoriteKey] = Field(default_factory=list, max_length=100)
@@ -232,6 +233,7 @@ async def get_agent_model_options(
                 account_label=item.account_label,
                 plan_tier=item.plan_tier,
                 model=item.model,
+                models=list(item.models) if item.models else None,
                 cli_path=item.cli_path,
                 is_active=item.is_active,
             )
@@ -435,6 +437,7 @@ class ConnectionResponse(BaseModel):
     cli_args: list[str] | None = None
     state_dir: str | None
     model: str | None
+    models: list[str] | None
     is_active: bool
     created_at: str | None
 
@@ -458,7 +461,19 @@ _LEGACY_API_KEY_CONNECTION_FIELDS: frozenset[str] = frozenset(
 )
 
 
-class CreateConnectionRequest(BaseModel):
+class ConnectionModels(BaseModel):
+    """The default remains independent of the optional picker choices."""
+
+    model: str | None = None
+    models: list[Annotated[str, Field(max_length=128)]] | None = None
+
+    @field_validator("models")
+    @classmethod
+    def normalize_models(cls, models: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(item.strip() for item in models or () if item.strip())) or None
+
+
+class CreateConnectionRequest(ConnectionModels):
     model_config = ConfigDict(extra="allow")
 
     display_name: str | None = None
@@ -472,11 +487,10 @@ class CreateConnectionRequest(BaseModel):
     cli_path: str | None = None
     cli_args: list[str] | None = None
     state_dir: str | None = None
-    model: str | None = None
     activate: bool | None = None
 
 
-class UpdateConnectionRequest(BaseModel):
+class UpdateConnectionRequest(ConnectionModels):
     display_name: str | None = None
     billing_mode: BillingMode | None = None
     account_ref: str | None = None
@@ -485,7 +499,6 @@ class UpdateConnectionRequest(BaseModel):
     cli_path: str | None = None
     cli_args: list[str] | None = None
     state_dir: str | None = None
-    model: str | None = None
 
 
 _ENGINE_ICON_KEYS: dict[str, str] = {
@@ -528,6 +541,7 @@ def _conn_to_response(conn: AgentConnection) -> ConnectionResponse:
         cli_args=list(conn.cli_args) if conn.cli_args is not None else None,
         state_dir=conn.state_dir,
         model=conn.model,
+        models=conn.models,
         is_active=conn.is_active,
         created_at=dt_to_iso(conn.created_at),
     )
@@ -728,6 +742,7 @@ async def create_connection(
         cli_args=cli_args,
         state_dir=state_dir,
         model=(body.model or "").strip() or None,
+        models=body.models,
     )
     should_activate = body.activate is True or (body.activate is None and await repo.get_active() is None)
     if should_activate:

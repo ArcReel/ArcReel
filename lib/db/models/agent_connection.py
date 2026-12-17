@@ -39,6 +39,7 @@ class AgentConnection(TimestampMixin, Base):
     preset_id: Mapped[str | None] = mapped_column(String, nullable=True)
     display_name: Mapped[str] = mapped_column(String, nullable=False)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
+    models: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     cli_args: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
