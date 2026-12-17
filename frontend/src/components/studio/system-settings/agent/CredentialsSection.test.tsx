@@ -40,7 +40,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   });
   const defaults: AgentSessionDefaultsResponse = {
     agent_id: 11, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
-    permission_mode: "auto", reasoning_effort: null, reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
+    permission_mode: "auto", reasoning_effort: null, reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
   };
   const first: Agent = {
     id: 11, display_name: "#37 Twin", source_kind: "provider", provider_id: "custom-37", engine_kind: "claude_code",
@@ -73,6 +73,14 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", models: ["model-y"], source_kind: "provider" }));
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
   expect(screen.getByText("#37 Twin · model-x")).toBeVisible();
+  const effort = within(screen.getByRole("group", { name: "推理强度" }));
+  const patch = vi.spyOn(API, "updateAgentSessionDefaults")
+    .mockResolvedValueOnce({ ...defaults, reasoning_effort: "high" }).mockResolvedValue(defaults);
+  await user.click(effort.getByRole("button", { name: "高" }));
+  expect(patch).toHaveBeenCalledWith({ reasoning_effort: "high" });
+  expect(effort.getByRole("button", { name: "高", pressed: true })).toBeVisible();
+  await user.click(effort.getByRole("button", { name: "由 Harness 决定" }));
+  expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: null });
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   const firstRow = screen.getByRole("article", { name: "#37 Twin" });
   expect(firstRow.nextElementSibling).toBe(selected);

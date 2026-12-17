@@ -482,28 +482,36 @@ function SessionDefaults({ data, busy, save }: { data: Sources; busy: boolean; s
   const { defaults } = data;
   const source = data.agents.find(item => item.id === defaults.agent_id)?.display_name;
   const current = defaults.permission_mode;
+  const effort = defaults.reasoning_effort ?? "default";
   const caps = defaults.capabilities;
   const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
   return (
     <section className="surface-raised flex min-w-0 flex-col gap-3 p-4 ring-1 ring-border/60">
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h3 className="text-base font-medium">{t("agent_default_session_settings")}</h3>
-            {source && <span className="text-xs text-muted-foreground wrap-anywhere">{[source, defaults.model].filter(Boolean).join(" · ")}</span>}
-          </div>
-          {source && !defaults.hide_reasoning_effort && (
-            <AgentChoice inline label={t("agent_reasoning_effort_label")} value={defaults.reasoning_effort ?? "default"}
-              disabled={busy || !efforts.length}
-              items={[{ value: "default", label: t("agent_reasoning_effort_engine") },
-                ...efforts.map((value) => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-              onChange={(value) => void save({ reasoning_effort: efforts.find((effort) => effort === value) ?? null })} />
-          )}
-        </div>
-        {source && (defaults.hide_reasoning_effort || !defaults.reasoning_efforts_known) &&
-          <p className="mt-1 text-xs text-muted-foreground">{t(defaults.hide_reasoning_effort ? "agent_reasoning_effort_hidden" : "agent_reasoning_effort_unknown")}</p>}
+      <div className="flex min-w-0 items-center gap-2">
+        <h3 className="shrink-0 text-base font-medium">{t("agent_default_session_settings")}</h3>
+        {source && <span className="truncate text-xs text-muted-foreground">{[source, defaults.model].filter(Boolean).join(" · ")}</span>}
       </div>
+      {source && (defaults.hide_reasoning_effort ? (
+        <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_hidden")}</p>
+      ) : (
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-muted-foreground">{t("agent_reasoning_effort_label")}</p>
+          <div className="relative min-w-0 overflow-x-auto py-1">
+            <SegmentedControl
+              label={t("agent_reasoning_effort_label")}
+              value={effort}
+              options={[
+                { value: "default" as const, label: t("agent_reasoning_effort_engine"), disabled: busy || !efforts.length },
+                ...efforts.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`), disabled: busy })),
+              ]}
+              onChange={value => { if (value !== effort) void save({ reasoning_effort: value === "default" ? null : value }); }}
+            />
+          </div>
+          {!defaults.reasoning_efforts_known && <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_unknown")}</p>}
+        </div>
+      ))}
       <div className="min-w-0">
+        <p className="text-xs font-medium text-muted-foreground">{t("agent_permission_title")}</p>
         <div className="relative min-w-0 overflow-x-auto py-1">
           <SegmentedControl
             label={t("agent_permission_title")}
