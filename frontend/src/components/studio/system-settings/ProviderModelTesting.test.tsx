@@ -99,6 +99,21 @@ describe("Unified model connection testing", () => {
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
   });
 
+  it("keeps model actions available without the filter toolbar", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listProviderModels")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ models: [], discoverable: true });
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    const add = () => screen.getByRole("button", { name: "添加模型" });
+    expect(add()).toBeEnabled();
+    await screen.findByRole("alert");
+    expect(add()).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("button", { name: "获取模型" })).toBeEnabled();
+    expect(add()).toBeEnabled();
+  });
+
   it("combines media, name or ID search and enabled filters without losing batch selections", async () => {
     const user = userEvent.setup();
     const models = [

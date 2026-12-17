@@ -94,6 +94,7 @@ export function ProviderModelList({
     setConnection({ providerId, connectionVersion });
     if (connection.providerId !== providerId) {
       setModels(null);
+      setDiscoverable(false);
       setFilter("all");
       setMediaFilter("all");
       setQuery("");
@@ -377,6 +378,29 @@ export function ProviderModelList({
     return endpoint.display_name ?? t(endpoint.display_name_key);
   };
 
+  const showToolbar = !loadError && !!models?.length;
+  const showSearch = showToolbar && models.length >= 6;
+  const actions = (
+    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      {comfyui && (
+        <ComfyuiWorkflowImport onImported={(record) => {
+          setWorkflow(record);
+          setAddOpen(true);
+        }} />
+      )}
+      {discoverable && !comfyui && (
+        <Button size="sm" variant="outline" onClick={() => setFetchOpen(true)}>
+          <CloudDownload aria-hidden data-icon="inline-start" />
+          {t("pm_fetch_models")}
+        </Button>
+      )}
+      <Button size="sm" variant="outline" disabled={comfyui && !endpoints.some((e) => e.kind === "comfyui")} onClick={() => setAddOpen(true)}>
+        <Plus aria-hidden data-icon="inline-start" />
+        {t(comfyui ? "provider_choose_workflow" : "pm_add_model")}
+      </Button>
+    </div>
+  );
+
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -385,24 +409,11 @@ export function ProviderModelList({
         </h3>
         <p className="text-xs text-muted-foreground">{t(subscription ? "provider_included" : "provider_estimate")}</p>
       </div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        {comfyui && (
-          <ComfyuiWorkflowImport onImported={(record) => {
-            setWorkflow(record);
-            setAddOpen(true);
-          }} />
-        )}
-        {discoverable && !comfyui && (
-          <Button size="sm" variant="outline" disabled={!models} onClick={() => setFetchOpen(true)}>
-            <CloudDownload aria-hidden data-icon="inline-start" />
-            {t("pm_fetch_models")}
-          </Button>
-        )}
-        <Button size="sm" variant="outline" disabled={!models || (comfyui && !endpoints.some((e) => e.kind === "comfyui"))} onClick={() => setAddOpen(true)}>
-          <Plus aria-hidden data-icon="inline-start" />
-          {t(comfyui ? "provider_choose_workflow" : "pm_add_model")}
-        </Button>
-      </div>
+      {!showToolbar && actions}
+      {showSearch && (
+        <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
+          className="ml-auto w-48 sm:w-56" value={query} onChange={(e) => setQuery(e.target.value)} />
+      )}
     </div>
   );
 
@@ -468,7 +479,6 @@ export function ProviderModelList({
 
   const enabledCount = models.filter((m) => m.enabled).length;
   const mediaOptions = MEDIA_ORDER.filter((type) => models.some((m) => m.media_type === type));
-  const showSearch = models.length >= 6;
   const needle = showSearch ? query.trim().toLowerCase() : "";
   const media = mediaOptions.length > 1 && mediaFilter !== "all" && mediaOptions.includes(mediaFilter)
     ? mediaFilter : "all";
@@ -483,7 +493,7 @@ export function ProviderModelList({
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
-      {models.length > 0 && (
+      {showToolbar && (
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl<Filter>
             label={t("pm_filter_label")}
@@ -510,10 +520,7 @@ export function ProviderModelList({
               onChange={setMediaFilter}
             />
           )}
-          {showSearch && (
-            <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
-              className="ml-auto w-48 sm:w-56" value={query} onChange={(e) => setQuery(e.target.value)} />
-          )}
+          {actions}
         </div>
       )}
 
