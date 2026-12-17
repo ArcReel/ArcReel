@@ -95,7 +95,7 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
-在「设置 → Agent → MCP 服务」先选择服务生效范围。选择「整个实例」会影响所有项目。只想修改某个项目时，先核对项目名，再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
+打开「设置 → Agent → MCP 服务」时，默认选中「整个实例（所有项目）」，在此范围内的修改会影响所有项目。只想修改某个项目时，先在「服务生效范围」中选中该项目，核对项目名后再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。

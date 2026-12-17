@@ -3,6 +3,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { EndpointPathItem } from "@/types";
@@ -75,7 +76,7 @@ export function VariableChips({
   const { t } = useTranslation("dashboard");
   const insertion = useInsertion();
   return (
-    <div className="mt-3 flex flex-col gap-2 rounded-lg border border-border px-3 py-2.5">
+    <div className="mt-3 flex flex-col gap-2 surface-well px-3 py-2.5">
       <span className="text-xs text-muted-foreground">{t("ce_variables_hint")}</span>
       <div className="flex flex-wrap gap-1.5">
         {variables.map((v) => (
@@ -125,7 +126,7 @@ export function FormSection({
         {title}
       </h3>
       <p className="mt-0.5 mb-3 max-w-[40em] text-sm text-muted-foreground">{desc}</p>
-      <div className="mb-6 rounded-lg border border-border p-4">{children}</div>
+      <div className="mb-6 surface-raised ring-1 ring-border/60 p-4">{children}</div>
     </section>
   );
 }
@@ -193,13 +194,7 @@ export function CheckboxField({
 }) {
   return (
     <label className="flex items-center gap-2 text-sm text-subtle-foreground">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        className="size-4 accent-primary"
-      />
+      <Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} />
       {label}
     </label>
   );

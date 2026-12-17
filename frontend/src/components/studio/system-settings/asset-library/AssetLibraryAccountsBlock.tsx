@@ -81,7 +81,7 @@ export function AssetLibraryAccountsBlock({
           {t("asset_library_accounts_empty")}
         </p>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border">
+        <ul className="divide-y divide-border surface-raised ring-1 ring-border/60 overflow-hidden">
           {data.accounts.map((account) => (
             <li key={account.id} className="flex items-center gap-2 px-3 py-2.5">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">

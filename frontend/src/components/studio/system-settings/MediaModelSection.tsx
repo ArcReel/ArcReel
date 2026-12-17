@@ -621,9 +621,11 @@ export function MediaModelSection() {
         </div>
       </ChannelCard>
 
-      <SettingsFooter>
-        <SaveBar unit={unit} />
-      </SettingsFooter>
+      {(unit.dirty || unit.status === "saving" || unit.status === "error") && (
+        <SettingsFooter>
+          <SaveBar unit={unit} />
+        </SettingsFooter>
+      )}
     </div>
   );
 }

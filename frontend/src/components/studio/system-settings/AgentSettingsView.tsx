@@ -38,7 +38,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
 function McpSettings() {
   const { t } = useTranslation("dashboard");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [scope, setScope] = useState("");
+  const [scope, setScope] = useState("instance");
   const [error, setError] = useState("");
   const confirmLeave = useConfirmLeave();
   useEffect(() => {
@@ -52,10 +52,10 @@ function McpSettings() {
   const project = projects.find((item) => `project:${item.name}` === scope);
   return (
     <div className="flex flex-col gap-5">
+      <h2 className="text-xl font-semibold tracking-tight">{t("settings_mcp_servers")}</h2>
       <AgentChoice label={t("agent_mcp_scope")} value={scope}
         onChange={(next) => confirmLeave(() => setScope(next))}
         items={[
-          { value: "", label: t("agent_mcp_choose") },
           { value: "instance", label: t("agent_mcp_instance") },
           ...projects.map(({ name, title }) => ({ value: `project:${name}`, label: title && title !== name ? `${title} · ${name}` : name })),
         ]} />

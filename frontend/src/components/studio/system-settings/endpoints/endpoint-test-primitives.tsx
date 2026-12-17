@@ -8,16 +8,18 @@ import type { PreviewedRequest } from "@/types";
 export function TestCard({
   title,
   badge,
+  nested,
   desc,
   children,
 }: {
   title: string;
   badge?: string;
+  nested?: boolean;
   desc: string;
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <section className={cn("flex flex-col gap-3 p-4", nested ? "surface-well" : "surface-raised ring-1 ring-border/60")}>
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-sm font-medium">{title}</h4>

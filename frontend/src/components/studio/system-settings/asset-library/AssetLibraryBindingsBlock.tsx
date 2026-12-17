@@ -101,7 +101,7 @@ export function AssetLibraryBindingsBlock({
           {t("asset_library_bindings_empty")}
         </p>
       ) : (
-        <div className="rounded-lg border border-border">
+        <div className="surface-raised ring-1 ring-border/60 overflow-hidden">
           <Table className="table-fixed">
             <TableHeader>
               <TableRow>

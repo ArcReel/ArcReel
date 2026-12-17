@@ -95,7 +95,7 @@ Both hosts show the same risk information for shared tools. MCP annotations iden
 
 If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
 
-Under **Settings → Agent → MCP servers**, select the service scope first. **Entire instance** affects all projects. To change one project, verify the project name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
+**Settings → Agent → MCP servers** opens with **Entire instance (all projects)** selected. Changes at this scope affect all projects. To change just one project, select it in the scope menu and verify its name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.

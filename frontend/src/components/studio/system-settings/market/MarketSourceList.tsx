@@ -191,7 +191,7 @@ export function MarketSourceList({
         </Button>
       </div>
 
-      <div className="flex flex-col surface-raised ring-1 ring-border/60">
+      <div className="flex flex-col overflow-hidden surface-raised ring-1 ring-border/60">
         <SortableList
           ids={sources.map((source) => source.id)}
           getName={(id) => names.get(id) ?? ""}

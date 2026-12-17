@@ -84,7 +84,7 @@ export function MarketSettingsTab({
   onOfficialUpdate: (patch: { enabled?: boolean }) => void;
 }) {
   return (
-    <div className="flex max-w-190 flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <MarketSourceList
         sources={sources}
         onSourcesChange={onSourcesChange}
@@ -196,7 +196,7 @@ function GithubProxySettings({ active }: { active: boolean }) {
               {t("market_proxy_hint")}
             </p>
           </div>
-          {active && (
+          {active && (unit.dirty || unit.status === "saving" || unit.status === "error") && (
             <SettingsFooter constrained>
               <SaveBar unit={unit} />
             </SettingsFooter>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { Loader2, Plus } from "lucide-react";
 
 import { API } from "@/api";
@@ -9,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
+import type { MemoryEditorLayout } from "./MemoryFileEditor";
 import { checkNewName, newFileTemplate, type MemoryEntry } from "./memory-files";
 
 export function MemoryCreateForm({
@@ -16,17 +18,18 @@ export function MemoryCreateForm({
   entries,
   empty,
   intro,
-  heading: Heading,
+  layout,
   onCreated,
 }: {
   scope: AgentMemoryScope;
   entries: MemoryEntry[];
   empty: boolean;
   intro?: string;
-  heading: "h2" | "h3";
+  layout: MemoryEditorLayout;
   onCreated: (name: string, signal: AbortSignal) => Promise<void> | void;
 }) {
   const { t } = useTranslation("dashboard");
+  const Heading = layout === "pane" ? "h2" : "h3";
   const inputId = useId();
   const errorId = useId();
   const [name, setName] = useState("");
@@ -68,7 +71,7 @@ export function MemoryCreateForm({
   };
 
   return (
-    <form className="flex max-w-120 flex-col gap-4" onSubmit={(event) => void submit(event)} noValidate>
+    <form className={cn("flex flex-col gap-4", layout === "pane" ? "mx-auto w-full max-w-xl" : "max-w-120")} onSubmit={(event) => void submit(event)} noValidate>
       <div className="flex flex-col gap-1">
         <Heading className="text-base font-medium">{t("agent_memory_new_file")}</Heading>
         {intro && <p className="max-w-[40em] text-sm text-muted-foreground">{intro}</p>}

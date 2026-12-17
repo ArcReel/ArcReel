@@ -31,14 +31,14 @@ export function EndpointDiagnostics({
 
   if (issues.length === 0) {
     return (
-      <div aria-live="polite" className="mb-5 rounded-lg border border-border px-4 py-2.5 text-sm text-subtle-foreground">
+      <div aria-live="polite" className="mb-5 surface-raised ring-1 ring-border/60 px-4 py-2.5 text-sm text-subtle-foreground">
         {t("ce_diagnostics_clean")}
       </div>
     );
   }
 
   return (
-    <div className="mb-5 overflow-hidden rounded-lg border border-border">
+    <div className="mb-5 overflow-hidden surface-raised ring-1 ring-border/60">
       <div aria-live="polite" className="border-b border-border px-4 py-2.5 text-sm font-medium text-foreground">
         {t("ce_diagnostics_summary", { errors: errors.length, warnings: warnings.length })}
       </div>

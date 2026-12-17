@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { UsageStatsBlock, UsageSummary } from "@/types";
 import { viewPatch } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
@@ -67,22 +67,13 @@ export function UsageBreakdownCard({
     <section aria-label={t("usage_breakdown_title")} className="flex min-w-0 flex-col gap-3 surface-raised ring-1 ring-border/60 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t("usage_breakdown_title")}</h3>
-        <div role="group" aria-label={t("usage_breakdown_dim_label")} className="flex items-center gap-1">
-          {DIMS.map((option) => {
-            const active = dim === option.value;
-            return (
-              <Button
-                key={option.value}
-                size="xs"
-                variant={active ? "secondary" : "ghost"}
-                aria-pressed={active}
-                onClick={() => setDim(option.value)}
-              >
-                {t(option.labelKey)}
-              </Button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          className="shot-seg"
+          label={t("usage_breakdown_dim_label")}
+          options={DIMS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
+          value={dim}
+          onChange={setDim}
+        />
       </div>
 
       {rows.length === 0 ? (

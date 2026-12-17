@@ -31,6 +31,7 @@ export function MarketBrowseTab({
   initialMedia,
   sources,
   entries,
+  failed,
   aggregates,
   refreshingIds,
   onOpen,
@@ -39,6 +40,7 @@ export function MarketBrowseTab({
   initialMedia: MarketMediaType | null;
   sources: MarketSourceInfo[];
   entries: MarketEntry[] | null;
+  failed: boolean;
   aggregates: ReadonlyMap<string, MarketEntryAggregate>;
   refreshingIds: ReadonlySet<number>;
   onOpen: (entry: MarketEntry) => void;
@@ -137,7 +139,9 @@ export function MarketBrowseTab({
         </div>
       </div>
 
-      {entries !== null && (
+      {entries === null ? (
+        <p role="status" className="text-sm text-muted-foreground">{t(failed ? "common:load_failed" : "common:loading")}</p>
+      ) : (
         <>
           <p className="text-sm text-muted-foreground tabular-nums">
             {visible.length === available.length

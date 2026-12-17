@@ -206,12 +206,12 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
   };
 
   return (
-    <section aria-labelledby="mcp-servers-title" className="flex flex-col gap-6">
+    <section aria-label={t(isProjectScope ? "dashboard:mcp_project_title" : "dashboard:settings_mcp_servers")} className="flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 id="mcp-servers-title" className="text-lg font-medium">
-            {isProjectScope ? t("dashboard:mcp_project_title") : t("dashboard:settings_mcp_servers")}
-          </h2>
+          {isProjectScope && (
+            <h3 className="text-base font-semibold tracking-tight">{t("dashboard:mcp_project_title")}</h3>
+          )}
           <p className="text-sm text-muted-foreground">
             {isProjectScope ? t("dashboard:mcp_project_desc") : t("dashboard:mcp_section_desc")}
           </p>
@@ -247,7 +247,7 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border p-4 text-sm text-muted-foreground">
+        <div className="flex items-center gap-2 surface-raised ring-1 ring-border/60 p-4 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin" />
           {t("common:loading")}
         </div>
@@ -261,7 +261,7 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
           {orphanOverrides.map((row) => (
             <div
               key={row.id}
-              className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-border p-4"
+              className="flex min-w-0 items-center justify-between gap-3 surface-raised ring-1 ring-border/60 p-4"
             >
               <TruncatedText text={row.display_name || row.name} />
               <Button

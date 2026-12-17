@@ -225,13 +225,14 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
   return (
     <section aria-labelledby="agent-cli-section-title" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="agent-cli-section-title" className="text-base font-medium">{t("dashboard:agent_cli_section_title")}</h3>
+        <h2 id="agent-cli-section-title" className="text-xl font-semibold tracking-tight">{t("dashboard:agent_cli_section_title")}</h2>
         <Button variant="outline" size="sm" onClick={() => { setLoading(true); void reload(); }} disabled={loading || busy}>
           <RefreshCw aria-hidden data-icon="inline-start" className={loading ? "animate-spin" : undefined} />
           {t(loadError ? "common:retry" : "dashboard:agent_cli_refresh")}
         </Button>
       </div>
       {loadError && <p role="alert" className="text-sm text-destructive">{t("dashboard:load_failed", { message: loadError })}</p>}
+      {loading && statuses.length === 0 && <p role="status" className="text-sm text-muted-foreground">{t("common:loading")}</p>}
       {statuses.map((engine) => {
         const job = engine.active_job;
         const jobActive = job?.status === "queued" || job?.status === "running";

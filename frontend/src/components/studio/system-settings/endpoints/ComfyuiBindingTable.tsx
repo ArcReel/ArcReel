@@ -5,7 +5,7 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type {
   ComfyuiBindingCandidate,
   ComfyuiBindingKey,
@@ -193,7 +193,6 @@ function positiveInteger(raw: string): number | undefined {
 
 function BindingExtras({ bindingKey, targets, onPatch }: ExtrasProps) {
   const { t } = useTranslation("dashboard");
-  const policyLabelId = useId();
   const target = targets?.[0];
 
   if (bindingKey === "fps") {
@@ -240,24 +239,19 @@ function BindingExtras({ bindingKey, targets, onPatch }: ExtrasProps) {
     if (!target) return null;
     const policy = target.policy ?? "random";
     return (
-      <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <span id={policyLabelId}>{t("ce_cf_seed_policy_label")}</span>
-        <ToggleGroup
-          aria-labelledby={policyLabelId}
-          variant="outline"
-          size="sm"
-          value={[policy]}
-          onValueChange={(next: string[]) => {
-            if (next[0] === "random" || next[0] === "keep") onPatch({ policy: next[0] });
-          }}
-        >
-          {(["random", "keep"] as const).map((option) => (
-            <ToggleGroupItem key={option} value={option}>
-              {t(option === "random" ? "ce_cf_seed_random" : "ce_cf_seed_keep")}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </span>
+      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{t("ce_cf_seed_policy_label")}</span>
+        <SegmentedControl
+          className="shot-seg"
+          label={t("ce_cf_seed_policy_label")}
+          options={[
+            { value: "random", label: t("ce_cf_seed_random") },
+            { value: "keep", label: t("ce_cf_seed_keep") },
+          ]}
+          value={policy}
+          onChange={(policy) => onPatch({ policy })}
+        />
+      </div>
     );
   }
   return null;

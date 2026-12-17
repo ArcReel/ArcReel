@@ -222,7 +222,7 @@ describe("ComfyuiEndpointDetail", () => {
     expect(save()).toBeEnabled();
     await userEvent.clear(name);
     await userEvent.type(name, stored.meta.name);
-    expect(save()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "重新导入" }));
     expect(onReimport).toHaveBeenCalledWith(stored);
     expect(update).not.toHaveBeenCalled();
@@ -232,7 +232,7 @@ describe("ComfyuiEndpointDetail", () => {
     await screen.findByText("reference_images");
     await userEvent.click(save());
     expect(update).toHaveBeenCalledWith(8, updated);
-    expect(save()).toBeDisabled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument());
   });
 
   it("saves the definition with the confirmed bindings, then has nothing left to save", async () => {
@@ -245,8 +245,7 @@ describe("ComfyuiEndpointDetail", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(created));
     expect(create.mock.calls[0][0]).toMatchObject({ bindings: { prompt: [PROMPT], output: [OUTPUT] } });
-    expect(await screen.findByText("已保存")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 });
 

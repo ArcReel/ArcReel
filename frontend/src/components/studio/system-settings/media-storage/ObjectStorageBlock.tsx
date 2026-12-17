@@ -565,7 +565,7 @@ function ConnectionCard({
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-border px-3 py-2.5">
+    <div className="flex flex-col gap-2.5 surface-well px-3 py-2.5">
       <div className="flex items-center gap-2">
         <dl className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t("object_storage_bucket")}</dt>
@@ -800,7 +800,7 @@ function NewImageTargetField({
           // eslint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
           <label
             key={option.value}
-            className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors duration-fast hover:bg-muted/50 has-data-checked:border-primary has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60 has-data-disabled:hover:bg-transparent"
+            className="sg-card-interactive flex cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 ring-1 ring-border hover:bg-muted/50 has-data-checked:ring-2 has-data-checked:ring-primary has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60 has-data-disabled:hover:bg-transparent"
           >
             <RadioGroupItem value={option.value} disabled={option.disabled} className="mt-0.5" />
             <span className="flex min-w-0 flex-col gap-1">

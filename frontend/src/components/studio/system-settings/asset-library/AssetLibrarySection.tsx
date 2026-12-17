@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
 import { StudioErrorBanner } from "@/components/studio/shared/StudioErrorBanner";
-import { Separator } from "@/components/ui/separator";
 import type { AssetLibraryAccountList } from "@/types";
 
 import { AssetLibraryAccountsBlock } from "./AssetLibraryAccountsBlock";
@@ -63,7 +62,6 @@ export function AssetLibrarySection() {
       ) : (
         <>
           <AssetLibraryAccountsBlock data={accounts.data} onChanged={handleAccountsChanged} />
-          <Separator />
           <AssetLibraryBindingsBlock accounts={accounts.data.accounts} reloadToken={reloadToken} />
         </>
       )}

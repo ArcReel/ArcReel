@@ -164,6 +164,17 @@ describe("MarketSection", () => {
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(SYSTEM_CONFIG);
   });
 
+  it("shows proxy save actions only until the edit is discarded", async () => {
+    renderMarket("settings");
+    const prefix = await screen.findByRole("textbox", { name: "代理前缀" });
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+    await userEvent.type(prefix, "proxy/");
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(prefix).toHaveValue("https://old.example.com/");
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+  });
+
   describe("market sources", () => {
 
     it("keeps concurrent rename and toggle results when their responses arrive out of order", async () => {

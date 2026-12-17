@@ -187,7 +187,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
   return (
     <FormSection id="test" step={8} title={t("ce_section_test")} desc={t("ce_section_test_desc")}>
       <div className="flex flex-col gap-4">
-        <TestCard title={t("ce_test_check")} desc={t("ce_test_check_desc")}>
+        <TestCard nested title={t("ce_test_check")} desc={t("ce_test_check_desc")}>
           <div className="grid grid-cols-1 gap-4 @4xl/page:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3">
               <TestSelect
@@ -235,7 +235,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
           </div>
         </TestCard>
 
-        <TestCard title={t("ce_test_preview")} desc={t("ce_test_preview_desc")}>
+        <TestCard nested title={t("ce_test_preview")} desc={t("ce_test_preview_desc")}>
           <div className="flex flex-wrap items-end gap-3">
             <TestField label={t("ce_test_model")} htmlFor={ids.previewModel} className="w-56">
               <Input
@@ -268,7 +268,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
           )}
         </TestCard>
 
-        <TestCard title={t("ce_test_trial")} badge={t("ce_test_trial_billed")} desc={t("ce_test_trial_desc")}>
+        <TestCard nested title={t("ce_test_trial")} badge={t("ce_test_trial_billed")} desc={t("ce_test_trial_desc")}>
           <div className="grid grid-cols-1 gap-4 @4xl/page:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3">
               <TestSelect

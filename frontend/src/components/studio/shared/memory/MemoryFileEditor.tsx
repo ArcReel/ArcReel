@@ -297,7 +297,7 @@ function LoadedMemoryEditor({
   );
 
   const body = (
-    <div className={cn("flex flex-col gap-3", layout === "pane" && "h-full min-h-72 max-w-252 px-6 py-4")}>
+    <div className={cn("flex flex-col gap-3", layout === "pane" && "mx-auto h-full min-h-72 w-full max-w-4xl px-6 py-4")}>
       <div className="flex min-h-0 flex-1 flex-col">{editor}</div>
       <UnsavedChangesBar unit={unit} className="shrink-0" />
     </div>

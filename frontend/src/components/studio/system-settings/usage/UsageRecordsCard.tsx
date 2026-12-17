@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { UsageSummary } from "@/types";
 import type { UsageRecordsFilters, UsageStatusFilter } from "@/stores/usage-records-store";
 import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
@@ -80,22 +81,13 @@ export function UsageRecordsCard({
         <h3 id={headingId} className="text-sm font-medium">
           {t("usage_records_list")}
         </h3>
-        <div role="group" aria-label={t("usage_status_filter_label")} className="ml-auto flex items-center gap-1">
-          {STATUS_TABS.map((tab) => {
-            const active = filters.status === tab.value;
-            return (
-              <Button
-                key={tab.value}
-                size="xs"
-                variant={active ? "secondary" : "ghost"}
-                aria-pressed={active}
-                onClick={() => onStatusChange(tab.value)}
-              >
-                {t(tab.labelKey)}
-              </Button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          className="shot-seg ml-auto max-w-full overflow-x-auto"
+          label={t("usage_status_filter_label")}
+          options={STATUS_TABS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
+          value={filters.status}
+          onChange={onStatusChange}
+        />
       </header>
 
       {empty ? (

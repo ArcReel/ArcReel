@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type {
   ComfyuiBindingKey,
   ComfyuiBindingTarget,
@@ -47,7 +47,6 @@ export const COMFYUI_PLACEHOLDER_NAME = "ComfyUI workflow";
 
 const MEDIA_TYPES: readonly ComfyuiMediaType[] = ["video", "image"];
 const AUTH_SECTIONS = ["headers", "query"] as const;
-const SAVED_DISPLAY_MS = 2000;
 
 function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   const headingId = useId();
@@ -95,7 +94,6 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   const marketUpdatePending = page?.marketUpdatePending ?? false;
   const { t } = useTranslation(["dashboard", "common"]);
   const nameId = useId();
-  const mediaLabelId = useId();
   const installation = record?.installation ?? null;
 
   const [definition, setDefinition] = useState(initialDefinition);
@@ -256,19 +254,13 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
         record === null ? await API.createCustomEndpoint(draft) : await API.updateCustomEndpoint(record.id, draft);
       setPersisted(saved.definition);
       await onSaved(saved);
-      setSaveState({ status: "saved", error: null });
+      setSaveState({ status: "idle", error: null });
       return true;
     } catch (e) {
       setSaveState({ status: "error", error: errMsg(e, t("ce_save_failed")) });
       return false;
     }
   }, [dirty, pending, blockers.length, record, draft, onSaved, t]);
-
-  useEffect(() => {
-    if (saveState.status !== "saved") return;
-    const timer = setTimeout(() => setSaveState((prev) => (prev.status === "saved" ? { ...prev, status: "idle" } : prev)), SAVED_DISPLAY_MS);
-    return () => clearTimeout(timer);
-  }, [saveState.status]);
 
   const discard = () => {
     if (initialInference !== null || !isComfyuiDefinition(persisted)) {
@@ -354,13 +346,13 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
           }
         />
       )}
-      footer={
+      footer={(dirty || saving || saveState.status === "error") && (
         <fieldset disabled={marketUpdatePending}>
-          <SaveBar unit={controls} saveDisabled={pending} className="max-w-178" />
+          <SaveBar unit={controls} saveDisabled={pending} />
         </fieldset>
-      }
+      )}
     >
-      <fieldset disabled={marketUpdatePending || saving} className="flex min-w-0 max-w-190 flex-col gap-8 px-6 py-6">
+      <fieldset disabled={marketUpdatePending || saving} className="mx-auto flex min-w-0 w-full max-w-4xl flex-col gap-6 px-6 py-6">
         {page && record && <EndpointUsageList usages={page.usages} />}
 
         <Section title={t("ce_cf_definition_title")}>
@@ -380,25 +372,18 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <span id={mediaLabelId} className="text-sm font-medium">
+            <span className="text-sm font-medium">
               {t("ce_cf_media_type_label")}
             </span>
-            <ToggleGroup
-              aria-labelledby={mediaLabelId}
-              variant="outline"
-              size="sm"
-              value={[definition.media_type]}
-              onValueChange={(next: string[]) => {
-                const media = MEDIA_TYPES.find((item) => item === next[0]);
-                if (media) changeMediaType(media);
-              }}
-            >
-              {MEDIA_TYPES.map((media) => (
-                <ToggleGroupItem key={media} value={media}>
-                  {t(media === "image" ? "endpoint_image_group" : "endpoint_video_group")}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+            <SegmentedControl
+              className="shot-seg self-start"
+              label={t("ce_cf_media_type_label")}
+              options={MEDIA_TYPES.map((value) => ({
+                value, label: t(value === "image" ? "endpoint_image_group" : "endpoint_video_group"),
+              }))}
+              value={definition.media_type}
+              onChange={changeMediaType}
+            />
             <p className="text-xs text-muted-foreground">{t("ce_cf_media_type_note")}</p>
           </div>
         </Section>

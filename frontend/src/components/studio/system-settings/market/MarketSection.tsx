@@ -59,6 +59,7 @@ export function MarketSection() {
   const [sources, setSources] = useState<MarketSourceInfo[]>([]);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [entries, setEntries] = useState<MarketEntry[] | null>(null);
+  const [entriesFailed, setEntriesFailed] = useState(false);
   const [refreshingIds, setRefreshingIds] = useState<ReadonlySet<number>>(new Set());
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [installationRevision, setInstallationRevision] = useState(0);
@@ -69,16 +70,19 @@ export function MarketSection() {
   const [aggregates, setAggregates] = useState<ReadonlyMap<string, MarketEntryAggregate>>(new Map());
   const [aggregatesRevision, setAggregatesRevision] = useState(0);
   const [submissions, setSubmissions] = useState<MarketSubmission[] | null>(null);
+  const [submissionsFailed, setSubmissionsFailed] = useState(false);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
     void (async () => {
+      let loaded = false;
       try {
         const { sources: cached } = await API.listMarketSources({ signal: controller.signal });
         if (!mounted.current) return;
         setSources(cached);
+        loaded = true;
         setSourcesLoaded(true);
         const { sources: refreshed } = await API.refreshMarketSources({ staleOnly: true, signal: controller.signal });
         if (mounted.current && refreshed.length > 0) {
@@ -86,6 +90,7 @@ export function MarketSection() {
         }
       } catch (err) {
         if (mounted.current && !controller.signal.aborted) {
+          if (!loaded) setEntriesFailed(true);
           pushToast(t("market_action_failed", { message: errMsg(err) }), "error");
         }
       }
@@ -106,6 +111,7 @@ export function MarketSection() {
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
+          setEntriesFailed(true);
           pushToast(t("market_action_failed", { message: errMsg(err) }), "error");
         }
       });
@@ -156,6 +162,7 @@ export function MarketSection() {
         if (!controller.signal.aborted) setSubmissions(listed);
       })
       .catch((err: unknown) => {
+        if (!controller.signal.aborted) setSubmissionsFailed(true);
         reportNonAbortError("market:list-submissions", err, controller.signal);
       });
     return () => controller.abort();
@@ -248,6 +255,7 @@ export function MarketSection() {
             initialMedia={mediaParam}
             sources={sources}
             entries={entries}
+            failed={entriesFailed}
             aggregates={shownAggregates}
             refreshingIds={refreshingIds}
             onOpen={setSelected}
@@ -255,7 +263,11 @@ export function MarketSection() {
           />
         </TabsContent>
         <TabsContent value="shared" className="mt-2">
-          <MarketSharedTab officialEnabled={officialEnabled} submissions={shownSubmissions} />
+          <MarketSharedTab
+            officialEnabled={official?.enabled}
+            submissions={shownSubmissions}
+            failed={officialLoadError !== null || submissionsFailed}
+          />
         </TabsContent>
         <TabsContent value="settings" keepMounted className="mt-2">
           <MarketSettingsTab

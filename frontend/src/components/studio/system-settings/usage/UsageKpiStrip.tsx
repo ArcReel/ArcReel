@@ -15,7 +15,7 @@ const RANGE_DAY_OPTIONS: Intl.DateTimeFormatOptions = {
 
 function Cell({ label, value, sub }: { label: string; value: string; sub: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-xl bg-muted/50 p-4 last:bg-primary/10">
+    <div className="flex min-w-0 flex-col gap-1 surface-raised ring-1 ring-border/60 p-4 last:bg-primary/[0.06] last:ring-primary/25">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
       <dd className="num wrap-anywhere text-2xl leading-tight font-semibold tracking-tight text-foreground">{value}</dd>
       <dd className="text-xs wrap-anywhere text-muted-foreground">{sub}</dd>

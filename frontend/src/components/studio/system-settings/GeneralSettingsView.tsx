@@ -117,9 +117,10 @@ export function StorageSettingsView({ section }: { section: SettingsSection }) {
     <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
       {section === "deleted-projects" ? <DeletedProjectsSection />
         : section === "diagnostics" ? (
-          <SettingCard title={t("diagnostics_section_title")}>
-            <DiagnosticsRow />
-          </SettingCard>
+          <div className="flex flex-col gap-3">
+            <h2 className="text-xl font-semibold tracking-tight">{t("diagnostics_section_title")}</h2>
+            <SettingCard><DiagnosticsRow /></SettingCard>
+          </div>
         ) : <MediaStorageSection />}
     </SubnavPage>
   );
@@ -247,9 +248,9 @@ function DeletedProjectsSection() {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
-      <h3 id={headingId} className="text-base font-semibold tracking-tight">
+      <h2 id={headingId} className="text-xl font-semibold tracking-tight">
         {t("lobby_deleted_projects")}
-      </h3>
+      </h2>
       <DeletedProjectsPanel openHref={studioProjectPath} />
     </section>
   );

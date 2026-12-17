@@ -86,7 +86,7 @@ describe("EndpointsSection", () => {
     expect(update).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     expect(JSON.parse((screen.getByRole("textbox", { name: "JSON" }) as HTMLTextAreaElement).value)).toEqual(MINE.definition);
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 
   it("surfaces validation errors on the diagnostics card and blocks saving", async () => {

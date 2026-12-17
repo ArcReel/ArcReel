@@ -26,7 +26,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type {
   AnyEndpointDefinition,
   ComfyuiEndpointDefinition,
@@ -510,9 +510,9 @@ export function EndpointDetail({
             menu={menu}
           />
         }
-        footer={editable ? <SaveBar unit={unit} className="max-w-178" /> : undefined}
+        footer={editable && (unit.dirty || unit.status === "saving" || unit.status === "error") && <SaveBar unit={unit} />}
       >
-        <div className="flex max-w-190 flex-col gap-8 px-6 py-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-6">
           {selection.mode === "new" && (
             <Alert>
               <AlertDescription>
@@ -537,7 +537,7 @@ export function EndpointDetail({
           )}
 
           {selection.mode === "python" && (
-            <p className="rounded-lg border border-border px-4 py-3 font-mono text-sm break-all text-subtle-foreground" translate="no">
+            <p className="surface-raised ring-1 ring-border/60 px-4 py-3 font-mono text-sm break-all text-subtle-foreground" translate="no">
               {selection.descriptor.request_method} <span className="text-good">{selection.descriptor.request_path_template}</span>
             </p>
           )}
@@ -594,21 +594,20 @@ export function EndpointDetail({
                 </div>
               )}
 
-              <ToggleGroup
-                aria-label={t("ce_view_switch")}
-                variant="outline"
-                size="sm"
-                value={[editorMode]}
-                onValueChange={(next: string[]) => {
-                  const mode = next[0];
-                  if (!mode || mode === editorMode) return;
+              <SegmentedControl
+                className="shot-seg self-start"
+                label={t("ce_view_switch")}
+                options={[
+                  { value: "form", label: t("ce_view_form") },
+                  { value: "json", label: t("ce_view_json") },
+                ]}
+                value={editorMode}
+                onChange={(mode) => {
+                  if (mode === editorMode) return;
                   if (mode === "json") enterJsonMode();
                   else leaveJsonMode();
                 }}
-              >
-                <ToggleGroupItem value="form">{t("ce_view_form")}</ToggleGroupItem>
-                <ToggleGroupItem value="json">{t("ce_view_json")}</ToggleGroupItem>
-              </ToggleGroup>
+              />
 
               {editorMode === "json" ? (
                 <div className="flex flex-col gap-1.5">

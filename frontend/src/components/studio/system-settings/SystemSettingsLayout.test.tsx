@@ -162,9 +162,12 @@ describe("SystemSettingsLayout", () => {
 
   it("旧工具与记忆链接选中 MCP 服务，可直接切到记忆", async () => {
     const user = userEvent.setup();
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
+    vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [], effective: [] });
     renderPage("/app/settings", "section=agent-tools-memory");
     expect(screen.getByRole("link", { name: "MCP 服务" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("服务生效范围")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "服务生效范围" })).toHaveTextContent("整个实例（所有项目）");
+    expect(await screen.findByText("暂未登记第三方 MCP 服务。")).toBeVisible();
     const memory = screen.getByRole("link", { name: "记忆" });
     await user.click(memory);
     expect(memory).toHaveAttribute("aria-current", "page");

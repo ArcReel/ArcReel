@@ -184,7 +184,6 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       },
     });
 
-  const heading = layout === "pane" ? "h2" : "h3";
   let detail;
   if (selection.kind === "file") {
     detail = (
@@ -209,7 +208,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
         entries={entries}
         empty={selection.empty}
         intro={layout === "pane" ? t("agent_memory_user_desc") : undefined}
-        heading={heading}
+        layout={layout}
         onCreated={async (name, signal) => {
           await reload();
           bumpRevision();

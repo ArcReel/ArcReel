@@ -91,7 +91,7 @@ export function MarketEntryCard({
   return (
     <article
       aria-labelledby={titleId}
-      className="relative flex min-w-0 flex-col gap-3 surface-raised ring-1 ring-border/60 p-4 transition-colors hover:border-input"
+      className="sg-card-interactive relative flex min-w-0 flex-col gap-3 surface-raised ring-1 ring-border/60 p-4 hover:ring-border"
     >
       <div className="flex min-w-0 items-start gap-3">
         <EntryIcon entry={entry} />
@@ -100,7 +100,7 @@ export function MarketEntryCard({
             <button
               type="button"
               onClick={onOpen}
-              className="line-clamp-2 text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+              className="line-clamp-2 text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
             >
               {entry.name}
             </button>

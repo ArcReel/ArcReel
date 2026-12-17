@@ -117,7 +117,7 @@ describe("MediaModelSection", () => {
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith({ default_video_backend: "ark/seedance" }),
     );
-    expect(await screen.findByText("已保存")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument());
   });
 
   it("resets the voice and speed when switching audio models and restores saved state when switching back", async () => {
@@ -142,7 +142,7 @@ describe("MediaModelSection", () => {
     await user.click(await screen.findByRole("option", { name: /grok-tts/ }));
     await waitFor(() => expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("eve"));
     expect(screen.getByLabelText("配音语速（可选）")).toHaveValue(1.4);
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 
   it.each([null, 1.2])("pins the discovered custom audio model with the entered voice and speed %s", async (requestedSpeed) => {
