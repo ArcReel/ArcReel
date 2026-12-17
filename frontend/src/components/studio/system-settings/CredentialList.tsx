@@ -20,7 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogBody,
@@ -73,6 +73,7 @@ function maskedForKey(cred: ProviderCredential, key: string): string | null | un
 const LABEL_CLS = "text-sm font-medium text-foreground";
 
 interface Props {
+  getKeyUrl?: string;
   providerId: string;
   supportsBaseUrl: boolean;
   defaultBaseUrl?: string | null;
@@ -97,6 +98,7 @@ type DialogDoneEvent =
   | { mode: "edit"; credId: number; changed: boolean };
 
 export function CredentialList({
+  getKeyUrl,
   providerId,
   supportsBaseUrl,
   defaultBaseUrl,
@@ -268,10 +270,22 @@ export function CredentialList({
           <h3 id={headingId} className="text-base font-semibold">{t("provider_credentials_title")}</h3>
           <p className="text-xs text-muted-foreground">{t("provider_shared_credential")}</p>
         </div>
-        <Button variant={credentials.length === 0 ? "default" : "outline"} size="sm" onClick={() => setDialog({ mode: "add" })}>
-          <Plus aria-hidden data-icon="inline-start" />
-          {t("add_key")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {getKeyUrl && (
+            <a
+              href={getKeyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              {t("provider_get_key")} ↗
+            </a>
+          )}
+          <Button variant={credentials.length === 0 ? "default" : "outline"} size="sm" onClick={() => setDialog({ mode: "add" })}>
+            <Plus aria-hidden data-icon="inline-start" />
+            {t("add_key")}
+          </Button>
+        </div>
       </div>
       {loading ? (
         <p className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">

@@ -14,7 +14,7 @@ import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/use
 import { FieldHint } from "@/components/studio/system-settings/CustomProviderFieldRow";
 import { ProviderModelList } from "@/components/studio/system-settings/ProviderModelList";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import type { ProviderConfigDetail, ProviderField, ProviderMultiplierInfo } from "@/types";
@@ -100,12 +100,6 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
           <Badge variant={detail.status === "ready" ? "secondary" : "outline"}>
             {t(STATUS_LABEL_KEY[detail.status])}
           </Badge>
-          {detail.sponsor && (
-            <a className={buttonVariants({ variant: "outline", size: "sm", className: "ml-auto" })}
-              href={detail.sponsor.url} target="_blank" rel="noopener noreferrer">
-              {t("provider_get_key")} ↗
-            </a>
-          )}
         </div>
         {detail.description && (
           <p className="truncate text-sm text-muted-foreground" title={detail.description}>{detail.description}</p>
@@ -289,6 +283,7 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 xl:px-8">
         <ProviderDetailHeader providerId={providerId} detail={detail} />
         <CredentialList
+          getKeyUrl={detail.sponsor?.url}
           providerId={providerId}
           supportsBaseUrl={detail.supports_base_url}
           defaultBaseUrl={detail.default_base_url}
