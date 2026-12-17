@@ -55,7 +55,11 @@ Open **Settings → Agent → Harness** to check installation, version, path sou
 To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. Once you close the dialog, only the prefix is visible.
 
 - **Automatic setup** — Have your token ready and send the copied prompt to your agent. It installs `ArcReel/skills`, configures `/mcp`, asks for your token and calls `list_projects` to verify the connection.
-- **Manual setup** — Run `npx skills add ArcReel/skills`, enter the displayed MCP endpoint in your agent’s settings and use your access token for Bearer authentication.
+- **Manual setup** — Check that you have an active token or create one. The page shows the current instance’s `/mcp` endpoint. Select your client and copy the command or configuration with the endpoint already filled in. Replace `<YOUR_ARC_TOKEN>` with the full token.
+  - **Claude Code** — Run the copied command in a terminal.
+  - **Codex** — Add the configuration to `~/.codex/config.toml` and run `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>` in the same terminal before starting Codex.
+  - **Cursor** — Add the configuration to `.cursor/mcp.json`.
+  - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 
 ArcReel downloads managed releases from official sources, verifies SHA-256 and installs them under `runtime/managed-cli` in the data directory. Pi uses [official releases](https://github.com/earendil-works/pi/releases). Click **Update** to update a managed installation. A failed check leaves the previous version in place. Sessions using the old version can continue running.
 
@@ -91,7 +95,7 @@ Both hosts show the same risk information for shared tools. MCP annotations iden
 
 If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
 
-Under **Settings → Agent → Tools & Memory → Third-party MCP**, select the service scope first. **Entire instance** affects all projects. To change one project, verify the project name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
+Under **Settings → Agent → MCP servers**, select the service scope first. **Entire instance** affects all projects. To change one project, verify the project name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.
 - **Encrypted secret storage**: sensitive environment variables, headers, and client secrets are stored in the server-side `SecretStore` or expanded via `${ENV_VAR}`, never saved as plaintext in config files.

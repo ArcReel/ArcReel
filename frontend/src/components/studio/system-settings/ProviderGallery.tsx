@@ -125,7 +125,6 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
           <Link replace href={filter ? plan.href + "&cap=" + filter : plan.href}
             className="flex min-w-0 items-center gap-2 text-sm font-medium after:absolute after:inset-0">
             <span className="truncate" title={label}>{label}</span>
-            {sponsor && <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-xs text-primary">{t("provider_sponsor")}</span>}
             {configured && <span className="size-1.5 shrink-0 rounded-full bg-good" />}
           </Link>
           {sponsor && <a href={sponsor.url} target="_blank" rel="noopener noreferrer"

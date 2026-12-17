@@ -3,7 +3,6 @@ import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePrefe
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, Download, Loader2, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useSearch } from "wouter";
 
 import { API } from "@/api";
 import { type SettingsSection } from "@/app-routes";
@@ -14,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
 import { errMsg, isAbortError } from "@/utils/async";
-import { scrollIntoViewUntilSettled } from "@/utils/scroll-into-view";
+import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
 import { downloadBlob } from "@/utils/download";
 import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
 import { MediaStorageSection } from "./media-storage/MediaStorageSection";
@@ -107,35 +106,22 @@ function ThemePreview({ theme }: { theme: (typeof THEME_PREFERENCES)[number] }) 
   );
 }
 
-const ANCHORS = {
-  "media-storage": "settings-media-storage",
-  "deleted-projects": "settings-deleted-projects",
-};
-
-export function StorageSettingsView({ anchor }: { anchor: SettingsSection }) {
+export function StorageSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
-  const focus = new URLSearchParams(useSearch()).get("focus");
-  const anchorId = anchor === "media-storage" ? ANCHORS[anchor] : focus === "deleted-projects" ? ANCHORS[focus] : null;
-  useEffect(() => {
-    if (!anchorId) return;
-    const target = document.getElementById(anchorId);
-    if (!target) return;
-    target.focus({ preventScroll: true });
-    // 存储配置和已删除项目会分批返回，只在锚点仍有焦点时跟随布局变化。
-    return scrollIntoViewUntilSettled(target, { block: "start" }, "blur");
-  }, [anchorId]);
-
+  const items: SubnavItem[] = [
+    { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
+    { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },
+    { section: "diagnostics", label: t("settings_diagnostics"), tier: "constrained" },
+  ];
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsPageHeader title={t("settings_nav_storage")} />
-      <DeletedProjectsSection id={ANCHORS["deleted-projects"]} />
-      <div tabIndex={-1} id={ANCHORS["media-storage"]} className="scroll-mt-6">
-        <MediaStorageSection />
-      </div>
-      <SettingCard title={t("diagnostics_section_title")}>
-        <DiagnosticsRow />
-      </SettingCard>
-    </div>
+    <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
+      {section === "deleted-projects" ? <DeletedProjectsSection />
+        : section === "diagnostics" ? (
+          <SettingCard title={t("diagnostics_section_title")}>
+            <DiagnosticsRow />
+          </SettingCard>
+        ) : <MediaStorageSection />}
+    </SubnavPage>
   );
 }
 
@@ -256,11 +242,11 @@ function DiagnosticsRow() {
   );
 }
 
-function DeletedProjectsSection({ id }: { id?: string }) {
+function DeletedProjectsSection() {
   const { t } = useTranslation("dashboard");
   const headingId = useId();
   return (
-    <section tabIndex={-1} id={id} aria-labelledby={headingId} className="flex scroll-mt-6 flex-col gap-3">
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <h3 id={headingId} className="text-base font-semibold tracking-tight">
         {t("lobby_deleted_projects")}
       </h3>

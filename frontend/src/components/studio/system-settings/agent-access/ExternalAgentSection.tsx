@@ -8,8 +8,6 @@ import { AccessTokensSection, useAccessTokens } from "./AccessTokensSection";
 import { CopyableValue } from "./CopyableValue";
 
 const MCP_ENDPOINT = `${window.location.origin}/mcp`;
-const INSTALL_COMMAND = "npx skills add ArcReel/skills";
-const SETUP_SKILL = "setup-arcreel-skills";
 const INSTALL_GUIDE_URL = `${window.location.origin}/agent-installation-guide.md`;
 
 export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) {
@@ -38,38 +36,73 @@ export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) 
         </div>
         <ol key={mode} aria-label={t("ext_agent_steps")}
           className="sg-settings-enter surface-raised flex flex-col divide-y divide-border ring-1 ring-border/60">
-          {mode === "auto" ? <>
-            <Step index={1} title={t("ext_agent_token_title")} description={t("ext_agent_token_desc")}>
-              {access.load.status === "loading" && <span className="text-sm text-muted-foreground">{t("common:loading")}</span>}
-              {access.load.status === "ready" && (
-                <div className="flex flex-wrap items-center gap-3">
-                  {access.active > 0 && <span role="status" className="flex items-center gap-1.5 text-sm text-good">
-                    <Check className="size-4" aria-hidden />{t("ext_agent_active", { total: access.active })}
-                  </span>}
-                  <Button size="sm" variant={access.active ? "outline" : "default"} onClick={access.openCreate}>
-                    <Plus aria-hidden />{t(access.active ? "ext_agent_new_token" : "access_token_create")}
-                  </Button>
-                </div>
-              )}
-            </Step>
+          <Step index={1} title={t(mode === "auto" ? "ext_agent_token_title" : "ext_agent_endpoint_title")}
+            description={t("ext_agent_token_desc")}>
+            {access.load.status === "loading" && <span className="text-sm text-muted-foreground">{t("common:loading")}</span>}
+            {access.load.status === "ready" && (
+              <div className="flex flex-wrap items-center gap-3">
+                {access.active > 0 && <span role="status" className="flex items-center gap-1.5 rounded-full bg-good/10 px-2 py-1 text-sm text-good">
+                  <Check className="size-4" aria-hidden />{t("ext_agent_active", { total: access.active })}
+                </span>}
+                <Button size="sm" variant={access.active ? "outline" : "default"} onClick={access.openCreate}>
+                  <Plus aria-hidden />{t(access.active ? "ext_agent_new_token" : "access_token_create")}
+                </Button>
+              </div>
+            )}
+            {mode === "manual" && (
+              <CopyableValue value={MCP_ENDPOINT} copyLabel={t("ext_agent_copy_mcp_endpoint")} />
+            )}
+          </Step>
+          {mode === "auto" ? (
             <Step index={2} title={t("ext_agent_prompt_title")} description={t("ext_agent_prompt_desc")}>
               <CopyableValue value={t("ext_agent_prompt", { guideUrl: INSTALL_GUIDE_URL })}
                 copyLabel={t("ext_agent_copy_prompt")} multiline />
             </Step>
-          </> : <>
-            <Step index={1} title={t("ext_agent_step_skills_title")} description={t("ext_agent_step_skills_desc")}>
-              <CopyableValue value={INSTALL_COMMAND} copyLabel={t("ext_agent_copy_install_command")} />
-            </Step>
-            <Step index={2} title={t("ext_agent_step_mcp_title")} description={t("ext_agent_step_mcp_desc")}>
-              <CopyableValue value={MCP_ENDPOINT} copyLabel={t("ext_agent_copy_mcp_endpoint")} />
-              <CopyableValue className="sm:flex-row sm:items-center" label={t("ext_agent_setup_skill")}
-                value={SETUP_SKILL} copyLabel={t("ext_agent_copy_setup_skill")} />
-            </Step>
-          </>}
+          ) : <ManualSetup />}
         </ol>
       </div>
       <div ref={tokens} tabIndex={-1} role="region" aria-label={t("settings_access_tokens")}><AccessTokensSection access={access} /></div>
     </div>
+  );
+}
+
+function mcpJson(includeType: boolean) {
+  return JSON.stringify({
+    mcpServers: {
+      arcreel: {
+        type: includeType ? "http" : undefined,
+        url: MCP_ENDPOINT,
+        headers: { Authorization: "Bearer <YOUR_ARC_TOKEN>" },
+      },
+    },
+  }, null, 2);
+}
+
+const snippets = {
+  claude: `claude mcp add --transport http arcreel ${MCP_ENDPOINT} --header "Authorization: Bearer <YOUR_ARC_TOKEN>"`,
+  codex: `[mcp_servers.arcreel]
+url = "${MCP_ENDPOINT}"
+bearer_token_env_var = "ARCREEL_API_KEY"`,
+  cursor: mcpJson(false),
+  json: mcpJson(true),
+};
+
+function ManualSetup() {
+  const { t } = useTranslation("dashboard");
+  const [client, setClient] = useState<keyof typeof snippets>("claude");
+  return (
+    <Step index={2} title={t("ext_agent_step_mcp_title")}>
+      <div className="overflow-x-auto">
+        <SegmentedControl label={t("ext_agent_client")} value={client} onChange={setClient} options={[
+          { value: "claude", label: "Claude Code" },
+          { value: "codex", label: "Codex" },
+          { value: "cursor", label: "Cursor" },
+          { value: "json", label: t("ext_agent_generic_json") },
+        ] as const} />
+      </div>
+      <CopyableValue key={client} label={t(`ext_agent_hint_${client}`)} value={snippets[client]}
+        copyLabel={t("ext_agent_copy_config")} multiline />
+    </Step>
   );
 }
 
@@ -81,7 +114,7 @@ function Step({
 }: {
   index: number;
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
 }) {
   return (
@@ -95,7 +128,7 @@ function Step({
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h3 className="text-sm font-medium">{title}</h3>
-          <p className="text-sm text-muted-foreground">{description}</p>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
         {children}
       </div>

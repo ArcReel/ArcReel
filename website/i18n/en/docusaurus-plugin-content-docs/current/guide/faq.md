@@ -83,7 +83,7 @@ These messages mean that the underlying agent CLI process did not start normally
 1. Confirm that the provider credential and text model are enabled, the subscription is signed in or the local ACP command works. Check that the model ID matches one available on the server. You can [install managed releases](./agent-engines.md#cli-lifecycle) of Claude Code, Codex, Pi and Antigravity under **Settings → Agent**.
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the Harness state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
-4. Download the diagnostic bundle from Settings → Storage & Trash and inspect the specific upstream status code near the time of the error.
+4. Download the diagnostic bundle from Settings → Storage & Trash → Diagnostics and inspect the specific upstream status code near the time of the error.
 
 A successful connectivity check proves only that a minimal request succeeded. Long sessions may still be affected by quotas, context limits, rate limits, or proxy timeouts.
 
@@ -258,7 +258,7 @@ There is no fixed “price per minute” that applies to every project. Evaluate
 
 Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Project Settings → Files & backup**, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
 
-Deleting a whole project moves it to **Deleted projects** in Settings → Storage & Trash. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
+Deleting a whole project moves it to **Deleted projects** in Settings → Storage & Trash → Trash. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
 
 ### What is the difference between a project ZIP and a full-instance backup? {#project-zip-vs-full-backup}
 
@@ -275,7 +275,7 @@ A current-version-only ZIP keeps the selected upload record and snapshot for a m
 
 The project trash is not included in a project ZIP, while a full data-root backup keeps its deletion records. For how to use the project trash, see [File View and Project Trash](./files-and-trash.md).
 
-A deleted project goes to **Deleted projects** in Settings → Storage & Trash, together with its project trash, and is kept for 30 days. You can restore it as a whole or delete it permanently; see [Deleted projects](./files-and-trash.md#deleted-projects).
+A deleted project goes to **Deleted projects** in Settings → Storage & Trash → Trash, together with its project trash, and is kept for 30 days. You can restore it as a whole or delete it permanently; see [Deleted projects](./files-and-trash.md#deleted-projects).
 
 When an imported project has the same name as an existing one, choosing **Overwrite Existing Project** is the same as deleting the existing project and then importing: the existing project's queued tasks are cancelled; its tasks, usage records, and Agent sessions stay with the deleted project instead of carrying over to the imported one; and the existing project, including its Agent memory, goes to **Deleted projects**. To keep both projects, choose **Auto Rename and Import**.
 
@@ -311,7 +311,7 @@ A generic frontend error cannot identify the root cause. First expand the task e
 docker compose logs arcreel
 ```
 
-You can also download the diagnostic bundle from Settings → Storage & Trash. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
+You can also download the diagnostic bundle from Settings → Storage & Trash → Diagnostics. The diagnostic bundle attempts to mask known credentials in the system summary, but it does not rescan and redact the full contents of existing logs at download time. Before sharing it, manually inspect the entire bundle and remove API keys, Tokens, passwords, the complete `.env`, private endpoint addresses, and project content.
 
 ### How do I submit an actionable issue? {#how-to-report-issue}
 

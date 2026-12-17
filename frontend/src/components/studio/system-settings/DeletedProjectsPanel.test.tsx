@@ -152,7 +152,7 @@ describe("DeletedProjectsPanel", () => {
     const message = where === "离页" ? notes[0].text : (await screen.findByRole("alert")).textContent;
     expect(message).toMatch(/Old.*服务暂不可用/);
     if (where === "离页") act(() => notes[0].action?.onClick());
-    expect(location.history.at(-1)).toBe(where === "离页" ? "/app/settings?section=general&focus=deleted-projects" : "/app/settings");
+    expect(location.history.at(-1)).toBe(where === "离页" ? "/app/settings?section=deleted-projects" : "/app/settings");
     const name = where === "原地" ? "彻底删除项目" : "恢复「Old」";
     expect(await screen.findByRole("button", { name })).toBeEnabled();
     expect(purge).toHaveBeenCalledOnce();

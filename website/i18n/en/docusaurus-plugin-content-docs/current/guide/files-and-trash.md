@@ -145,9 +145,9 @@ The project trash is stored under `.arcreel/trash/` in the project directory. A 
 
 ## Deleted projects {#deleted-projects}
 
-When you delete a whole project, it moves to **Deleted projects** in Settings → Storage & Trash, together with its own project trash, and is kept for 30 days. Its queued tasks are cancelled. When you overwrite an existing project with an archive, the overwritten old project also goes to **Deleted projects**.
+When you delete a whole project, it moves to **Deleted projects** in Settings → Storage & Trash → Trash, together with its own project trash, and is kept for 30 days. Its queued tasks are cancelled. When you overwrite an existing project with an archive, the overwritten old project also goes to **Deleted projects**.
 
-In **Deleted projects** in Settings → Storage & Trash you can restore a project as a whole, which brings it back as it was before the deletion, or delete it permanently after a second confirmation. Restoring only adds a project and never changes existing ones: if a new project claims the original name first, the restored project gets a suffix, even while the new project is still being created. Projects still in **Deleted projects** are cleared automatically when they expire.
+In **Deleted projects** in Settings → Storage & Trash → Trash you can restore a project as a whole, which brings it back as it was before the deletion, or delete it permanently after a second confirmation. Restoring only adds a project and never changes existing ones: if a new project claims the original name first, the restored project gets a suffix, even while the new project is still being created. Projects still in **Deleted projects** are cleared automatically when they expire.
 
 After a restore, **Open** and the project’s actual name appear once the list refreshes. If the project was saved but the list failed to refresh, **Retry** only reloads the list. If a connection loss leaves the outcome uncertain, check the lobby and **Deleted projects** before trying again.
 

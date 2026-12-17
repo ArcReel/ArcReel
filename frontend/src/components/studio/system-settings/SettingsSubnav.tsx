@@ -43,36 +43,38 @@ export function SubnavPage({
 
   return (
     <>
-      <nav ref={group} aria-label={label} className="sg-subnav sg-seg relative flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2">
-        <span ref={thumb} aria-hidden className="sg-seg-thumb" />
-        {items.map((item, index) => {
-          const selected = item.section === current.section;
-          return (
-            <Fragment key={item.section}>
-              {index === firstAdvanced && (
-                <span aria-hidden className="mx-2 h-4 border-l border-border" />
-              )}
-              <Link
-                href={settingsSectionPath(item.section)}
-                onClick={selected ? (event) => event.preventDefault() : undefined}
-                replace
-                aria-current={selected ? "page" : undefined}
-                className={cn(
-                  "sg-press relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                  selected ? "font-medium text-primary" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
+      <div className="shrink-0 overflow-x-auto border-b px-3 py-2">
+        <nav ref={group} aria-label={label} className="sg-seg relative inline-flex items-center gap-0.5 rounded-full bg-accent p-[3px]">
+          <span ref={thumb} aria-hidden className="sg-seg-thumb" />
+          {items.map((item, index) => {
+            const selected = item.section === current.section;
+            return (
+              <Fragment key={item.section}>
+                {index === firstAdvanced && (
+                  <span aria-hidden className="mx-1 h-4 border-l border-border/80" />
                 )}
-              >
-                {item.label}
-                {flagged.has(item.section) && (
-                  <span role="img" aria-label={t("config_incomplete")} className="text-warn">
-                    <AlertTriangle aria-hidden className="size-3.5" />
-                  </span>
-                )}
-              </Link>
-            </Fragment>
-          );
-        })}
-      </nav>
+                <Link
+                  href={settingsSectionPath(item.section)}
+                  onClick={selected ? (event) => event.preventDefault() : undefined}
+                  replace
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    "sg-press relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                    selected ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                  {flagged.has(item.section) && (
+                    <span role="img" aria-label={t("config_incomplete")} className="text-warn">
+                      <AlertTriangle aria-hidden className="size-3.5" />
+                    </span>
+                  )}
+                </Link>
+              </Fragment>
+            );
+          })}
+        </nav>
+      </div>
       {current.tier === "bleed" && activeIssues.length > 0 && (
         <div className="shrink-0 px-6 pt-4">
           <ConfigIssueNotice issues={activeIssues} />

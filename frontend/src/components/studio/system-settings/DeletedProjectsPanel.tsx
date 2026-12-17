@@ -75,7 +75,7 @@ function useDeletedProjectsAction() {
   const [, navigate] = useLocation();
   return {
     label: t("lobby_deleted_projects"),
-    onClick: () => navigate(`~${settingsSectionPath("general", { focus: "deleted-projects" })}`),
+    onClick: () => navigate(`~${settingsSectionPath("deleted-projects")}`),
   };
 }
 

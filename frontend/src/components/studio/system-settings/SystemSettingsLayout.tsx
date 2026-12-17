@@ -41,7 +41,7 @@ interface PageDef {
 
 const PAGES: Record<SettingsPage, PageDef> = {
   general: { labelKey: "settings_nav_general", icon: SlidersHorizontal, section: "general" },
-  storage: { labelKey: "settings_nav_storage", icon: HardDrive, section: "storage" },
+  storage: { labelKey: "settings_nav_storage", icon: HardDrive, section: "media-storage" },
   providers: {
     labelKey: "settings_nav_providers",
     icon: Plug,
@@ -140,11 +140,7 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
         </SettingsBody>
       );
     case "storage":
-      return (
-        <SettingsBody tier="constrained">
-          <StorageSettingsView anchor={section} />
-        </SettingsBody>
-      );
+      return <StorageSettingsView section={section} />;
     case "providers":
       return <ProvidersSettingsView section={section} />;
     case "agent":

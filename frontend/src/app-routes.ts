@@ -5,14 +5,13 @@ export const ROUTE_APP_ASSETS = "/app/assets";
 export const ROUTE_APP_STUDIO = "/app/studio";
 export const MEMORY_FILE_PARAM = "file";
 
-/**
- * 设置深链的目的地（`?section=`）。全局设置只有六页（SETTINGS_PAGES），供应商与 Agent 两页内含多个分区，
- * 存储页内的 media-storage 保留原链接，focus=deleted-projects 定位到已删除项目；旧链接按 settingsPageOf() 落到所属页。
- */
+/** 设置深链的目的地。parseSettingsSection 兼容旧地址，settingsPageOf 解析所属页面。 */
 export const SETTINGS_SECTIONS = [
   "general",
   "storage",
   "media-storage",
+  "deleted-projects",
+  "diagnostics",
   "appearance",
   "providers",
   "default-models",
@@ -37,6 +36,8 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   general: "general",
   "media-storage": "storage",
+  "deleted-projects": "storage",
+  diagnostics: "storage",
   storage: "storage",
   appearance: "general",
   providers: "providers",
@@ -62,7 +63,9 @@ export function settingsPageOf(section: SettingsSection): SettingsPage {
 export function parseSettingsSection(search: string): SettingsSection {
   const params = new URLSearchParams(search);
   const value = params.get("section");
-  if (value === "general" && params.get("focus") === "deleted-projects") return "storage";
+  if ((value === "general" || value === "storage") && params.get("focus") === "deleted-projects") return "deleted-projects";
+  if (value === "storage") return "media-storage";
+  if (value === "agent-tools-memory") return "mcp-servers";
   return SETTINGS_SECTIONS.find((section) => section === value) ?? "general";
 }
 

@@ -503,12 +503,6 @@ html[data-studio-glass] [data-change-dot]::after {
     .asset-version-preview { grid-template-rows: 0fr; opacity: 0; }
 }
 
-.sg-subnav > .sg-seg-thumb {
-    inset-block: .5rem;
-    border-radius: 2rem;
-    background: var(--sg-brand-soft-2);
-    box-shadow: none;
-}
 .sg-settings-enter {
     transition: opacity 150ms var(--sg-ease-out), transform 150ms var(--sg-ease-out);
     @starting-style { opacity: .65; }

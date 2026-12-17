@@ -132,7 +132,7 @@ describe("SystemSettingsLayout", () => {
     expect(screen.getByRole("link", { name: /成为赞助商/ })).toHaveAttribute("href", "mailto:support@arc-reel.com");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent).filter((text) =>
       /^(已启用|赞助商|可添加)/.test(text ?? ""))).toEqual([expect.stringMatching(/^已启用/), "赞助商", expect.stringMatching(/^可添加/)]);
-    expect(screen.getByRole("link", { name: /Google Gemini/ })).toHaveTextContent("赞助");
+    expect(screen.queryByText("赞助")).not.toBeInTheDocument();
     const search = screen.getByRole("searchbox");
     await user.type(search, "modelgo");
     expect(screen.getByRole("link", { name: /ModelGo/ })).toHaveAttribute("href", expect.stringContaining("modelgo"));
@@ -145,12 +145,28 @@ describe("SystemSettingsLayout", () => {
   });
 
   it.each([
-    ["section=general&focus=deleted-projects", "已删除项目"],
-    ["section=media-storage", "媒体存储"],
-  ])("旧地址 %s 打开存储页并聚焦目标", (search, title) => {
+    ["section=general&focus=deleted-projects", "回收站", "已删除项目"],
+    ["section=storage&focus=deleted-projects", "回收站", "已删除项目"],
+    ["section=storage", "媒体存储", "媒体存储"],
+    ["section=media-storage", "媒体存储", "媒体存储"],
+    ["section=diagnostics", "诊断", "诊断包"],
+  ])("存储链接 %s 只展示对应分区", (search, tab, title) => {
     renderPage("/app/settings", search);
     expect(screen.getByRole("link", { name: "存储与回收站" })).toHaveAttribute("aria-current", "page");
-    expect(document.activeElement).toContainElement(screen.getByRole("heading", { name: title }));
+    expect(screen.getByRole("link", { name: tab })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: title })).toBeVisible();
+    expect(screen.getAllByRole("heading", { name: /^(媒体存储|已删除项目|诊断包)$/ })).toHaveLength(1);
+  });
+
+  it("旧工具与记忆链接选中 MCP 服务，可直接切到记忆", async () => {
+    const user = userEvent.setup();
+    renderPage("/app/settings", "section=agent-tools-memory");
+    expect(screen.getByRole("link", { name: "MCP 服务" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("服务生效范围")).toBeVisible();
+    const memory = screen.getByRole("link", { name: "记忆" });
+    await user.click(memory);
+    expect(memory).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText("服务生效范围")).not.toBeInTheDocument();
   });
 
   it("通过旧的令牌地址同时访问自动配置提示词与令牌管理", async () => {
@@ -161,11 +177,35 @@ describe("SystemSettingsLayout", () => {
     expect(document.activeElement).toContainElement(screen.getByRole("heading", { name: "访问令牌", level: 3 }));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "手动配置" }));
-    expect(screen.getByText("npx skills add ArcReel/skills")).toBeVisible();
-    expect(screen.getByText(`${window.location.origin}/mcp`)).toBeVisible();
-    expect(screen.getByText(/Bearer/)).toHaveTextContent("arc-");
-    expect(screen.queryByText(/agent-installation-guide.md/)).not.toBeInTheDocument();
+    const steps = within(screen.getByRole("list", { name: "接入步骤" }));
+    expect(steps.getByRole("button", { name: "创建访问令牌" })).toBeVisible();
+    expect(steps.queryByText(/skills|agent-installation-guide/i)).not.toBeInTheDocument();
     expect(API.listApiKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it("手动接入沿用有效令牌状态，复制当前客户端的 MCP 配置", async () => {
+    vi.spyOn(API, "listApiKeys").mockResolvedValue([{
+      id: 1, name: "test", key_prefix: "arc-test", created_at: "2026-01-01", expires_at: null, last_used_at: null,
+    }]);
+    const user = userEvent.setup();
+    renderPage("/app/settings", "section=external-agent");
+    await user.click(screen.getByRole("button", { name: "手动配置" }));
+    expect(await screen.findByText("已有 1 个有效令牌")).toBeVisible();
+    const url = `${window.location.origin}/mcp`;
+    expect(screen.getByText(url)).toBeVisible();
+    async function copyConfig() {
+      await user.click(screen.getByRole("button", { name: "复制 MCP 配置" }));
+      return navigator.clipboard.readText();
+    }
+    expect(await copyConfig()).toBe(`claude mcp add --transport http arcreel ${url} --header "Authorization: Bearer <YOUR_ARC_TOKEN>"`);
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    expect(screen.getByText(/export ARCREEL_API_KEY/)).toBeVisible();
+    expect(await copyConfig()).toBe(`[mcp_servers.arcreel]\nurl = "${url}"\nbearer_token_env_var = "ARCREEL_API_KEY"`);
+    const headers = { Authorization: "Bearer <YOUR_ARC_TOKEN>" };
+    await user.click(screen.getByRole("button", { name: "Cursor" }));
+    expect(JSON.parse(await copyConfig())).toEqual({ mcpServers: { arcreel: { url, headers } } });
+    await user.click(screen.getByRole("button", { name: "通用 JSON" }));
+    expect(JSON.parse(await copyConfig())).toEqual({ mcpServers: { arcreel: { type: "http", url, headers } } });
   });
 
   it("厂商列表刚出现时切到默认模型，默认选中的厂商不会把用户带回详情", async () => {

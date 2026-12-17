@@ -54,8 +54,12 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 要连接外部 Agent，请打开「设置 → Agent → 外部接入」。访问 `/mcp` 需要以 `arc-` 开头的访问令牌。创建后立即保存完整令牌，关闭对话框后只能查看前缀。
 
-- 「自动配置」：准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
-- 「手动配置」：运行 `npx skills add ArcReel/skills`，将页面上的 MCP 端点填入外部 Agent 的配置，并使用访问令牌进行 Bearer 认证。
+- 选择「自动配置」后，准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
+- 选择「手动配置」后，先确认令牌有效，或点击「创建访问令牌」。页面会显示当前实例的 `/mcp` 端点。选择客户端，复制已填入端点的命令或配置，将 `<YOUR_ARC_TOKEN>` 替换为完整令牌。
+  - **Claude Code** 在终端运行复制的命令。
+  - **Codex** 将配置写入 `~/.codex/config.toml`，启动前在同一终端运行 `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>`。
+  - **Cursor** 将配置写入 `.cursor/mcp.json`。
+  - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
 
 托管安装从官方发布源下载，校验 SHA-256 后装入数据目录的 `runtime/managed-cli`。Pi 使用[官方发行包](https://github.com/earendil-works/pi/releases)。点击「检查并更新」才会更新托管版本。校验失败时保留原版本，正在使用旧版的会话可以继续运行。
 
@@ -91,7 +95,7 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
 
-在「设置 → Agent → 工具与记忆 → 第三方 MCP」先选择服务生效范围。选择「整个实例」会影响所有项目。只想修改某个项目时，先核对项目名，再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
+在「设置 → Agent → MCP 服务」先选择服务生效范围。选择「整个实例」会影响所有项目。只想修改某个项目时，先核对项目名，再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
 - **三级覆盖**：支持「实例级 → 项目级 → 会话级」覆盖，支持 `stdio` 与 `http` 传输类型。
 - **密钥安全存储**：敏感环境变量、请求头与客户端密钥统一存入服务端加密密钥库（`SecretStore`）或通过 `${ENV_VAR}` 展开，配置文件不存明文。
