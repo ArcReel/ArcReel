@@ -5,6 +5,7 @@ import { API } from "@/api";
 import { DetailPane } from "@/components/studio/shared/DetailPane";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -536,12 +537,16 @@ export function CustomProviderForm({
 
   const header = (
     <div className="mx-auto flex w-full max-w-4xl flex-wrap items-start gap-3">
-      <span
-        aria-hidden
-        className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-sm text-subtle-foreground"
-      >
-        {existing ? (Array.from(existing.display_name)[0] ?? "?") : <Plus className="size-4" />}
-      </span>
+      {comfyui || existing?.discovery_format === "comfyui" ? (
+        <ProviderIcon providerId="comfyui" className="size-8 shrink-0" />
+      ) : (
+        <span
+          aria-hidden
+          className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-sm text-subtle-foreground"
+        >
+          {existing ? (Array.from(existing.display_name)[0] ?? "?") : <Plus className="size-4" />}
+        </span>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <h2 className="min-w-0 text-lg font-medium">
           {existing ? <TruncatedText text={existing.display_name} /> : comfyui ? "ComfyUI" : t("add_custom_provider_title")}

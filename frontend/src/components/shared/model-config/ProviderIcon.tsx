@@ -1,5 +1,7 @@
+import AgnesAIMono from "@lobehub/icons/es/AgnesAI/components/Mono";
 import AnthropicMono from "@lobehub/icons/es/Anthropic/components/Mono";
 import BailianColor from "@lobehub/icons/es/Bailian/components/Color";
+import ComfyUIColor from "@lobehub/icons/es/ComfyUI/components/Color";
 import DeepSeekColor from "@lobehub/icons/es/DeepSeek/components/Color";
 import GeminiColor from "@lobehub/icons/es/Gemini/components/Color";
 import GrokMono from "@lobehub/icons/es/Grok/components/Mono";
@@ -158,6 +160,8 @@ function ModelGoLogo(props: SVGProps<SVGSVGElement>) {
 }
 
 const ICON_REGISTRY: Record<string, ComponentType<{ className?: string }>> = {
+  agnes: AgnesAIMono,
+  comfyui: ComfyUIColor,
   modelgo: ModelGoLogo,
   anthropic: AnthropicMono,
   gemini: GeminiColor,
@@ -177,6 +181,8 @@ const ICON_REGISTRY: Record<string, ComponentType<{ className?: string }>> = {
 
 function resolveIconKey(providerId: string): string {
   const id = providerId.toLowerCase();
+  if (id.startsWith("agnes")) return "agnes";
+  if (id.startsWith("comfyui")) return "comfyui";
   if (id === "gemini-vertex") return "vertexai";
   if (id.startsWith("gemini")) return "gemini";
   if (id.startsWith("grok")) return "grok";

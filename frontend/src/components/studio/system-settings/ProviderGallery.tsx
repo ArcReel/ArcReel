@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Workflow } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { cn } from "cn";
@@ -123,7 +123,6 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
     <div className={cn("sg-card-interactive surface-raised relative flex min-w-0 items-center gap-3 p-4 ring-1",
       sponsor ? "ring-primary/25" : "ring-border/60")}>
       {icon ? <ProviderIcon providerId={icon} className="size-7 shrink-0" />
-        : vendor.id === "comfyui" ? <Workflow className="size-6 shrink-0" aria-hidden />
         : <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted">{vendor.initial}</span>}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex h-5 items-center gap-2">

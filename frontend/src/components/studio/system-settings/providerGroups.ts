@@ -53,7 +53,7 @@ export function providerGroups(
     });
   }
 
-  const comfy: Vendor = { id: "comfyui", label: "ComfyUI", plans: [] };
+  const comfy: Vendor = { id: "comfyui", label: "ComfyUI", icon: "comfyui", plans: [] };
   const connections: Vendor[] = [comfy];
   const label = createProviderLabel([...providers, ...custom].map((provider) => provider.display_name));
   for (const provider of custom) {
