@@ -115,6 +115,20 @@ class CharacterLine(BaseModel):
     text: str
 
 
+class SourceAnchor(BaseModel):
+    """规范化集原文的码点区间 [start, end)，[0, 0) 表示原文已删除。"""
+
+    model_config = _STRICT_CONFIG
+    start: int = Field(strict=True, ge=0)
+    end: int = Field(strict=True, ge=0)
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if self.start >= self.end and (self.start or self.end):
+            raise ValueError("invalid source range")
+        return self
+
+
 class NarrationSegment(BaseModel):
     """旁白/解说的分镜
 
@@ -139,6 +153,7 @@ class NarrationSegment(BaseModel):
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
     segment_break: bool = Field(default=False, description="是否为场景切换点")
     utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
+    source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     novel_text: str = Field(description="小说原文（必须原样保留，用于后期配音）")
     characters_in_segment: list[str] = Field(description="出场角色名称列表")
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
@@ -220,6 +235,7 @@ class DramaScene(BaseModel):
         default_factory=list,
         description="分镜级有序发声序列：角色台词（dialogue）与画外音（voiceover）按时序排列",
     )
+    source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: str = Field(default="", description="逐字原文摘录（追溯锚，不朗读、不出音，best-effort）")
     scene_description: SkipJsonSchema[str] = Field(default="", description="视觉改编描述")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -272,6 +288,7 @@ class AdShot(BaseModel):
     duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
     utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     voiceover_text: str = Field(description="口播文案（必须完整可照稿配音，可为空字符串）")
+    source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: str = Field(default="", description="简报原文摘录，不参与发声")
     characters_in_shot: list[str] = Field(default_factory=list, description="出场角色名称列表")
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
@@ -404,6 +421,7 @@ class ReferenceVideoUnit(BaseModel):
         default_factory=GeneratedAssets, description="生成资源状态"
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
+    source_anchor: SkipJsonSchema[SourceAnchor | None] = Field(default=None, exclude_if=lambda value: value is None)
     source_text: SkipJsonSchema[str] = Field(default="", description="该单元所依据的逐字原文摘录")
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 

@@ -194,3 +194,56 @@ async def test_resume_keeps_processed_prefix_and_undo_preserves_manual_shot(remo
         # 删掉本次生成的镜头会与整组撤销冲突，不能只撤回后半段。
         edit(op="undo_generation", revision=script_revision(read()), conflict=any(removed))
         assert read()["segments"] == (saved if any(removed) else before[:1])
+
+
+async def test_source_spans_survive_duplicate_passages_and_edits(tmp_path):
+    pm, read, edit = _book(tmp_path)
+    create_episode(pm, "book", source_text="🌧\n雨。\n夜。\n雨。")
+    source = read_episode_source(pm, "book", 1)
+    await ScriptWriter(pm, "book", source, "first", None).feed(
+        _shot("🌧") + _shot("雨。") + _shot("夜。") + _shot("雨。")
+    )
+
+    def spans():
+        return [row["source_anchor"] for row in read()["segments"]]
+
+    assert spans()[1::2] == [{"start": 2, "end": 4}, {"start": 8, "end": 10}]
+    selected = {**json.loads(_shot("雨。")), "source_anchor": {"start": 8, "end": 10}}
+    edit(op="insert_after", after_id=None, item=selected)
+    assert spans()[0] == {"start": 8, "end": 10}
+    source = set_episode_source_text(
+        pm, "book", 1, SourceEdit(revision=source.revision, text="清晨🌧\n雨。\n夜。\n雨。")
+    )
+    assert spans()[0] == spans()[-1] == {"start": 10, "end": 12}
+    source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="清晨🌧\n雨。\n夜。"))
+    assert spans()[0] == spans()[-1] == {"start": 0, "end": 0}
+    assert spans()[2] == {"start": 4, "end": 6}
+    set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="晨光\n雨。\n天黑了。"))
+    assert spans()[2] == {"start": 3, "end": 5}
+    assert spans()[-1] == {"start": 0, "end": 0}
+
+
+async def test_writer_fills_the_other_occurrence_after_selecting_second_passage(tmp_path):
+    pm, read, edit = _book(tmp_path)
+    create_episode(pm, "book", source_text="雨。\n雨。")
+    source = read_episode_source(pm, "book", 1)
+    pm.save_script("book", {"episode": 1, "title": "雨", "segments": []}, "episode_1.json")
+    edit(op="insert", item={**json.loads(_shot("雨。")), "source_anchor": {"start": 3, "end": 5}})
+    selected = read()["segments"][0]
+    await ScriptWriter(pm, "book", source, "first", None).feed(_shot("雨。"))
+    first, second = read()["segments"]
+    assert first["source_anchor"] == {"start": 0, "end": 2}
+    assert second == selected
+
+
+async def test_edited_anchor_does_not_cover_another_identical_passage(tmp_path):
+    pm, read, edit = _book(tmp_path)
+    create_episode(pm, "book", source_text="甲乙。\n甲乙。")
+    source = read_episode_source(pm, "book", 1)
+    pm.save_script("book", {"episode": 1, "title": "甲乙", "segments": []}, "episode_1.json")
+    edit(op="insert", item={**json.loads(_shot("甲乙。")), "source_anchor": {"start": 0, "end": 3}})
+    source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲丙。\n甲乙。"))
+    assert read()["segments"][0]["source_anchor"] == {"start": 0, "end": 3}
+    writer = ScriptWriter(pm, "book", source, "next", None)
+    await writer.feed(_shot("甲丙。") + _shot("甲乙。"))
+    assert read()["segments"][-1]["source_anchor"] == {"start": 4, "end": 7}

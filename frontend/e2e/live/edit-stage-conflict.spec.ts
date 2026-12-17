@@ -371,7 +371,8 @@ function musicFile() {
   buffer.writeUInt16LE(16, 34);
   buffer.write("data", 36);
   buffer.writeUInt32LE(buffer.length - 44, 40);
-  for (let i = 0; i < rate * 4; i++) buffer.writeInt16LE(4000 * Math.sin(2 * Math.PI * 440 * i / rate), 44 + i * 2);
+  // 后半段静音，裁到最后一秒时波形应只剩基线。
+  for (let i = 0; i < rate * 2; i++) buffer.writeInt16LE(4000 * Math.sin(2 * Math.PI * 440 * i / rate), 44 + i * 2);
   return { name: "tone.wav", mimeType: "audio/wav", buffer };
 }
 
@@ -429,8 +430,10 @@ for (const kind of ["video", "bgm"] as const) {
     expect(box.width).toBe(46);
     // 4 秒音乐的 2 秒淡出占一半，拖到只剩 1 秒时应铺满且不越界。
     const waveform = block.locator("svg");
+    const peakHeight = () => waveform.locator("path:not([data-fade])").evaluate(node => (node as SVGPathElement).getBBox().height);
     const fade = block.locator('[data-fade="out"]');
     if (kind === "bgm") {
+      await expect.poll(peakHeight).toBeGreaterThan(15);
       await expect(block.locator('[data-fade="in"]')).toHaveCount(0);
       expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width / 2, 0);
     }
@@ -443,7 +446,10 @@ for (const kind of ["video", "bgm"] as const) {
       await page.mouse.down();
       await page.mouse.move(box.x + 40, box.y - 8);
       await expect(block).toHaveCSS("width", "12px");
-      if (kind === "bgm") expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width, 0);
+      if (kind === "bgm") {
+        expect((await fade.boundingBox())!.width).toBeCloseTo((await waveform.boundingBox())!.width, 0);
+        expect(await peakHeight()).toBeLessThan(2);
+      }
       await expect(ready).toBeDisabled();
       if (cancel) await page.keyboard.press("Escape");
       await page.mouse.up();

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { episodesApi } from "@/api/episodes";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
@@ -16,7 +16,7 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "./studio-context";
 import { switchEpisode } from "./studio-location";
 
-export function NewEpisode({ first = false }: { first?: boolean }) {
+export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "first" }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const confirmLeave = useConfirmLeave();
@@ -33,10 +33,16 @@ export function NewEpisode({ first = false }: { first?: boolean }) {
       useAppStore.getState().pushToast(t("episode_create_failed", { message: errMsg(error) }), "error");
     } finally { setBusy(false); }
   }
-  const label = t(first ? "source_first" : "source_new");
-  return <Button variant={first ? "outline" : "ghost"} size={first ? "default" : "icon-xs"}
-    aria-label={label} title={label} disabled={busy} onClick={() => confirmLeave(() => void create())}>
-    {first ? label : <Plus />}
+  const onClick = () => confirmLeave(() => void create());
+  if (variant === "first") {
+    return <Button variant="outline" size="lg" className="h-auto w-full justify-center py-2 whitespace-normal"
+      disabled={busy} onClick={onClick}>
+      {t("source_first")}<ArrowRight aria-hidden />
+    </Button>;
+  }
+  const label = t("source_new");
+  return <Button variant="ghost" size="icon-xs" aria-label={label} title={label} disabled={busy} onClick={onClick}>
+    <Plus />
   </Button>;
 }
 

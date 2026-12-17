@@ -62,7 +62,7 @@ function SourceWorkspace() {
   const [Source] = useState(() => prefetchedSource?.default ?? LazySource);
   return <Source>{(stage, inspector) => (
     <StageColumns stage={stage} title={<h2 className="flex-1 text-sm font-semibold">{t("project_overview")}</h2>}
-      inspector={<InspectorScroll>{inspector}</InspectorScroll>} />
+      inspector={inspector && <InspectorScroll>{inspector}</InspectorScroll>} />
   )}</Source>;
 }
 
@@ -147,7 +147,8 @@ function StageColumns({ stage, title, inspector, bin }: {
 }) {
   const { t } = useTranslation("dashboard");
   const { location, layout } = useStudio();
-  const edit = location.view === "workbench" && location.stage === "edit";
+  const canvas = (location.view === "workbench" && location.stage === "edit") ||
+    (location.view === "source" && inspector === null);
   const inspectorVisible = layout.inspectorPx > 0;
   const innerVars = {
     "--studio-inner": [layout.binPx ? `${layout.binPx}px` : null, "minmax(0,1fr)", inspectorVisible ? `${layout.inspectorPx}px` : null]
@@ -169,7 +170,7 @@ function StageColumns({ stage, title, inspector, bin }: {
       ) : null}
       {inspectorVisible && !layout.inspectorDocked && <ColumnResize column="inspector" />}
       <main data-testid="studio-stage" data-stage-content={location.view === "workbench" ? location.stage : location.view}
-        className={edit ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
+        className={canvas ? "flex min-h-0 min-w-0 flex-col gap-(--studio-gap)" : "surface-island flex min-h-0 min-w-0 flex-col overflow-hidden"}>
         {stage}
       </main>
       {layout.inspector !== "off" && <InspectorOverlay title={title}>{inspector}</InspectorOverlay>}

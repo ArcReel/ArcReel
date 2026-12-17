@@ -39,6 +39,10 @@ export function useStudio(): StudioContextValue {
   return value;
 }
 
+export function isSourceWelcome(project: ProjectData) {
+  return !project.whole_source_files?.length && !project.episodes.length;
+}
+
 /** 当前项目的广度投影（`/workspace`）；未加载或属于其他项目时为 null。 */
 export function useStudioProject(): ProjectData | null {
   const { location } = useStudio();

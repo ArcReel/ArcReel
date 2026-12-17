@@ -1,4 +1,4 @@
-import type { RenderedPromptPreview } from "../projects/script-shared";
+import type { RenderedPromptPreview, SourceAnchor } from "../projects/script-shared";
 
 export type AssetKind = "product" | "character" | "scene" | "prop";
 
@@ -28,6 +28,7 @@ export interface ReferenceVideoUnit {
   needs_replan?: boolean;
   pending_authoring?: boolean;
   source_text?: string;
+  source_anchor?: SourceAnchor;
 }
 
 export interface ReferenceProjectionLocation {

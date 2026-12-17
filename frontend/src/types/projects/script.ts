@@ -1,4 +1,4 @@
-import type { RenderedPromptPreview } from "./script-shared";
+import type { RenderedPromptPreview, SourceAnchor } from "./script-shared";
 export type { RenderedPromptPreview };
 
 export type DurationSeconds = number | null;
@@ -37,6 +37,7 @@ export interface NarrationSegment {
   duration_seconds: DurationSeconds;
   segment_break: boolean;
   novel_text: string;
+  source_anchor?: SourceAnchor;
   characters_in_segment: string[];
   scenes?: string[];
   props?: string[];
@@ -64,6 +65,7 @@ export interface DramaScene {
   utterances?: Utterance[];
   scene_description?: string;
   source_text?: string;
+  source_anchor?: SourceAnchor;
   note?: string;
   end_frame_image?: string | null;
   generated_assets?: GeneratedAssets;
@@ -96,6 +98,7 @@ export interface DramaEpisodeScript {
 export interface AdShot {
   utterances?: DialogueUtterance[];
   source_text?: string;
+  source_anchor?: SourceAnchor;
   shot_id: string;
   section: string;
   duration_seconds: DurationSeconds;

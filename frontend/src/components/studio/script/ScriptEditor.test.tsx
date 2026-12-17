@@ -104,7 +104,7 @@ it("focuses a rhythm bar's card and applies the speech estimate inline", async (
 });
 
 it("counts each highlighted occurrence, wraps search, and creates the first shot from a selection across marked paragraphs", async () => {
-  const text = "雨又下雨。\r\n\r\n雨停了。";
+  const text = "🌧雨又下雨。\r\n\r\n雨停了。";
   vi.spyOn(episodesApi, "getEpisodeSource").mockResolvedValue({ text, source_kind: "novel", revision: "r1" });
   const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
   open(true);
@@ -126,7 +126,7 @@ it("counts each highlighted occurrence, wraps search, and creates the first shot
   expect(screen.getByRole("textbox", { name: "旁白原文" })).toHaveValue("雨。\n\n雨");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
-    operations: [{ op: "insert_after", after_id: null, item: expect.objectContaining({ novel_text: "雨。\r\n\r\n雨" }) }],
+    operations: [{ op: "insert_after", after_id: null, item: expect.objectContaining({ novel_text: "雨。\r\n\r\n雨", source_anchor: { start: 4, end: 11 } }) }],
   })));
 });
 
@@ -135,6 +135,16 @@ it("links every paragraph crossed by a unique excerpt without guessing between d
     { scene_id: "A", source_text: "雨。" }, { scene_id: "B", source_text: "夜。\n雨。" },
   ], "scenes");
   expect(rows.map(p => p.shots)).toEqual([[], ["B"], ["B"]]);
+});
+
+it("links repeated passages by code point span and never retargets a deleted span", () => {
+  const rows = linkParagraphs("🌧\n雨。\n夜。\n雨。", [
+    { unit_id: "A", source_text: "雨。", source_anchor: { start: 2, end: 4 } },
+    { unit_id: "B", source_text: "雨。", source_anchor: { start: 8, end: 10 } },
+    { unit_id: "C", source_text: "夜。", source_anchor: { start: 0, end: 0 } },
+    { unit_id: "D", source_text: "旧文", source_anchor: { start: 5, end: 9 } },
+  ], "video_units");
+  expect(rows.map(p => p.shots)).toEqual([[], ["A"], ["D"], ["B", "D"]]);
 });
 
 it("shows both revisions and requires review against the latest before restoring an older script", async () => {

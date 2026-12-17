@@ -17,19 +17,22 @@ import { errMsg } from "@/utils/async";
 import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 import { SOURCE_FILE_EXTENSIONS, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 
-import { useStudio, useStudioProject } from "./studio-context";
+import { isSourceWelcome, useStudio, useStudioProject } from "./studio-context";
 import { SourcePaperReader } from "./script/SourcePaperReader";
 import { SourceIntake } from "./SourceIntake";
 import { SourceDeskSkeleton, InspectorSkeleton } from "./shared/StudioSkeleton";
 import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
-import { EpisodeActions, NewEpisode } from "./EpisodeActions";
+import { EpisodeActions } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
 import { STORY_FIELDS, storySetting } from "./settings/model/project-settings-form";
 
 const SourceImportDialog = lazy(() => import("./script/SourceImportDialog"));
 
-const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { metadata: ProjectData }) {
+const StudioProjectSource = memo(function StudioProjectSource({ metadata, story }: {
+  metadata: ProjectData;
+  story: ReturnType<typeof useStoryEditor> | null;
+}) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const { project } = location;
@@ -53,12 +56,13 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   const remaining = useMemo(() => book ? episodeSourceCharCount(book.text) : 0, [book]);
   const next = metadata.episodes.length + 1;
   const files = metadata.whole_source_files?.length ?? 0;
-  const first = !files && !metadata.episodes.length;
+  const first = story !== null;
   const importing = !files || showImport || !!draft;
   const position = metadata.split_position;
   const [confirm, setConfirm] = useState(false);
   const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
-  const storyPrice = willGenerateStory(metadata) ? modelPrice : "";
+  // null 表示不生成故事设定，空串表示尚无报价。
+  const storyPrice: string | null = willGenerateStory(metadata) ? "" : null;
   useEffect(() => {
     if (busy || stale) return;
     let active = true;
@@ -140,7 +144,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
     dirty: !!draft,
     saving: busy,
     save: () => upload(),
-    saveLabel: t("common:save_and_leave") + storyPrice,
+    saveLabel: t("common:save_and_leave") + (storyPrice ?? ""),
     discard: () => setDraft(""),
   });
 
@@ -173,7 +177,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
       }}>
       {incoming && <Suspense><SourceImportDialog file={incoming} price={storyPrice}
         title={importLabel} confirm={() => void upload(incoming)} close={() => setIncoming(undefined)} /></Suspense>}
-      <header className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1">
+      {!first && <header className="flex min-h-[48px] shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1">
         <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2">
           <BookOpen className="size-4 shrink-0 text-muted-foreground" />
           <h2 className="min-w-0 truncate text-sm font-semibold" title={filename}>
@@ -189,7 +193,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
           onClick={() => { setShowImport(true); setConfirm(false); }}>
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
-      </header>
+      </header>}
       {readError && <div role="alert" className="flex items-center gap-2 px-5 pt-2 text-sm wrap-anywhere">
         {readError}
         <Button size="sm" variant="outline" onClick={() => { setReadError(""); setRetry(n => n + 1); }}>
@@ -199,14 +203,18 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
       {message && <p role="status" className="max-h-24 shrink-0 overflow-y-auto px-5 pt-2 text-sm wrap-anywhere">{message}</p>}
       {importing ? (
         <>
-          <SourceIntake adding={!!files} first={first} draft={draft} setDraft={setDraft}
+          <SourceIntake adding={!!files} welcome={story && {
+            story: <StoryOverview {...story} welcome autoAnalyze={storyPrice !== null} />,
+            storyPrice,
+            onImport: () => void upload(),
+          }}
+            draft={draft} setDraft={setDraft}
             kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
-          <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
-            {storyPrice && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
+          {!first && <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
+            {storyPrice !== null && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
               {t("source_story")}{storyPrice}
             </p>}
             <div className="ml-auto flex flex-wrap justify-end gap-2">
-              {first && <NewEpisode first />}
               {!!files && <Button variant="ghost" onClick={() => {
                 setDraft("");
                 setShowImport(false);
@@ -214,7 +222,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
               }}>{t("common:cancel")}</Button>}
               <Button disabled={!draft.trim()} onClick={() => void upload()}>{importLabel}</Button>
             </div>
-          </footer>
+          </footer>}
         </>
       ) : book === null ? (
         <div className="sb-source-page m-auto flex flex-col items-center gap-4 py-12">
@@ -285,12 +293,19 @@ function useStoryEditor(saved: ProjectData["overview"]) {
   return { overview, edit, setEdit, busy, error, changed, discard, save };
 }
 
-function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save }: ReturnType<typeof useStoryEditor>) {
+function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard, save, welcome, autoAnalyze }:
+  ReturnType<typeof useStoryEditor> & { welcome?: boolean; autoAnalyze?: boolean }) {
   const { t } = useTranslation("dashboard");
-  return <section className="space-y-3">
-    <header className="flex items-center justify-between">
-      <h2 className="font-semibold">{t("project_settings_story_title")}</h2>
-      {!edit && <Button variant="ghost" size="xs" onClick={() => setEdit({ base: overview, draft: overview })}>
+  const empty = !STORY_FIELDS.some(field => overview[field]);
+  const start = () => setEdit({ base: overview, draft: overview });
+  return <section className={welcome ? "surface-raised flex flex-col gap-3 rounded-2xl p-5 text-sm ring-1 ring-border/60" : "space-y-3"}>
+    <header className={welcome ? "flex flex-wrap items-center justify-between gap-2" : "flex items-center justify-between"}>
+      <h2 className={welcome ? "flex items-center gap-2 text-lg font-semibold" : "font-semibold"}>
+        {welcome && <Sparkles aria-hidden className="size-5 shrink-0 text-primary" />}
+        {t("project_settings_story_title")}
+      </h2>
+      {autoAnalyze && <span className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">{t("source_auto_analysis")}</span>}
+      {!edit && !(welcome && empty) && <Button variant="ghost" size="xs" onClick={start}>
         {t("common:edit")}
       </Button>}
     </header>
@@ -305,9 +320,13 @@ function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard,
         <Button variant="ghost" size="sm" onClick={discard}>{t("common:cancel")}</Button>
         <Button size="sm" disabled={!changed.length} onClick={() => void save()}>{t("common:save")}</Button>
       </div>
-    </fieldset> : <>
+    </fieldset> : empty ? <>
+      <p className={welcome ? "leading-relaxed text-muted-foreground" : "text-muted-foreground"}>{t(autoAnalyze ? "source_analysis_hint" : "source_empty_story")}</p>
+      {welcome && <Button variant="link" size="sm" className="self-start px-0 text-muted-foreground" onClick={start}>
+        {t("source_manual_story")}
+      </Button>}
+    </> : <>
       {overview.synopsis && <Synopsis text={overview.synopsis} />}
-      {!STORY_FIELDS.some(field => overview[field]) && <p className="text-muted-foreground">{t("source_empty_story")}</p>}
       <dl className="space-y-2">
         {STORY_FIELDS.filter(field => field !== "synopsis" && overview[field]).map(field =>
           <div key={field} className="flex gap-3 text-xs leading-relaxed">
@@ -410,5 +429,9 @@ export default function ProjectSourceWorkspace({ children }: { children: (stage:
   const story = useStoryEditor(project?.overview);
   if (!project) return children(<SourceDeskSkeleton />, <InspectorSkeleton />);
   if (project.content_mode === "ad") return null;
-  return children(<StudioProjectSource metadata={project} />, <ProjectSourceInspector project={project} story={story} />);
+  const first = isSourceWelcome(project);
+  return children(
+    <StudioProjectSource metadata={project} story={first ? story : null} />,
+    first ? null : <ProjectSourceInspector project={project} story={story} />,
+  );
 }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useProjectsStore } from "@/stores/projects-store";
+import { API } from "@/api";
 import { cn } from "cn";
 import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
 import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
@@ -98,6 +100,7 @@ export function EditTracks({ view, player }: {
   view: EditView; player: PreviewPlayer;
 }) {
   const thumbs = useThumbnails();
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
   const [snap, setSnap] = useState(true);
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
@@ -385,7 +388,7 @@ export function EditTracks({ view, player }: {
                 onSelect={() => session.select({ kind: "clip", id: item.clip_id })}
                 className="bg-sky-500/20 text-sky-800 dark:text-sky-200"
               >
-                <TrackClipAudio seed={item.audio_path} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
+                <TrackClipAudio url={API.getFileUrl(session.project, item.audio_path, fingerprints[item.audio_path] ?? null)} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
               </TrackItem>
             ))}
           </Lane>
@@ -412,15 +415,18 @@ export function EditTracks({ view, player }: {
             {readout.bgm.map((item) => {
               const active = gesture && gesture.id === item.id ? bgmMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
+              const audio = music.get(item.id);
               const sourceIn = active?.source_in ?? item.source_in;
               const end = Math.min(start + ((active?.source_out ?? item.source_out) - sourceIn), duration);
               return (
                 <BgmBlock
                   key={item.id}
                   item={item}
+                  url={audio && API.getFileUrl(session.project, audio.audio_path, fingerprints[audio.audio_path] ?? null)}
+                  sourceIn={sourceIn}
                   duration={end - start}
-                  fadeIn={(music.get(item.id)?.fade_in_us ?? item.fade_in * 1e6) / 1e6}
-                  fadeOut={(music.get(item.id)?.fade_out_us ?? item.fade_out * 1e6) / 1e6}
+                  fadeIn={(audio?.fade_in_us ?? item.fade_in * 1e6) / 1e6}
+                  fadeOut={(audio?.fade_out_us ?? item.fade_out * 1e6) / 1e6}
                   left={start * pps}
                   width={(end - start) * pps}
                   selected={selected?.kind === "bgm" && selected.id === item.id}
@@ -555,7 +561,7 @@ function ClipBlock({
 }
 
 function BgmBlock({
-  item, fadeIn, fadeOut, duration,
+  item, url, sourceIn, fadeIn, fadeOut, duration,
   left,
   width,
   selected,
@@ -566,7 +572,7 @@ function BgmBlock({
   onTrimOut,
   handlers,
 }: {
-  item: EditBgmClip; fadeIn: number; fadeOut: number; duration: number;
+  item: EditBgmClip; url?: string; sourceIn: number; fadeIn: number; fadeOut: number; duration: number;
   left: number;
   width: number;
   selected: boolean;
@@ -595,7 +601,7 @@ function BgmBlock({
       )}
       style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
     >
-      <TrackClipAudio seed={item.bgm_id} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
+      <TrackClipAudio url={url} sourceIn={sourceIn} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
       <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5">{item.name || t("edit_track_music")}</span>
       {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
         <>

@@ -8,7 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.episode.episode_ids import allocate_episode_ids
-from lib.episode.episode_paths import episode_script_relpath, episode_source_path
+from lib.episode.episode_paths import episode_script_filename, episode_script_relpath, episode_source_path
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     WHOLE_SOURCE_FILES_KEY,
@@ -31,6 +31,7 @@ from lib.episode.source_text import SourceDoc, normalize_source_text, parse_posi
 from lib.infra.content_digest import canonical_json_digest
 from lib.infra.json_io import atomic_write_bytes
 from lib.infra.project_write_journal import track_write
+from lib.project.project_change_hints import emit_project_change_hint
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -185,16 +186,23 @@ def read_episode_source(pm: ProjectManager, name: str, episode: int) -> EpisodeS
 def set_episode_source_text(
     pm: ProjectManager, name: str, episode: int, edit: SourceEdit, *, importing: bool = False
 ) -> EpisodeSource:
-    with pm.locked_source_registration(name) as (folder, project, undo):
+    remapped = False
+    with (
+        pm.script_lock(name, episode_script_filename(episode)),
+        pm.locked_source_registration(name) as (folder, project, undo),
+    ):
         current = episode_source_snapshot(folder.parent, project, episode)
         if edit.revision != current.revision:
             raise EpisodeSourceError("episode_source_conflict", "本集原文已更新。请重新读取并核对修改。")
         text = current.text if edit.text is None else edit.text
+        edits = []
         for replacement in edit.replacements or ():
             old = normalize_source_text(replacement.old_text)
             if text.find(old) < 0 or text.find(old) != text.rfind(old):
                 raise EpisodeSourceError("episode_source_match", "替换片段须在原文中恰好出现一次。")
-            text = normalize_source_text(text.replace(old, replacement.new_text, 1))
+            updated = normalize_source_text(text.replace(old, replacement.new_text, 1))
+            edits.append((text, updated))
+            text = updated
         text = _require_text(text)
         kind = edit.source_kind or current.source_kind
         if (text, kind) == (current.text, current.source_kind):
@@ -205,11 +213,15 @@ def set_episode_source_text(
             backup = write_episode_source_file(
                 folder.parent, episode, text, archive_existing=not current.text, undo=undo
             )
+            if entry.get("script_file"):
+                remapped = pm.remap_source_locked(name, episode, edits or [(current.text, text)], undo)
         first = importing and claim_story(project)
         entry.update(source_origin="own", source_kind=kind, source_revision=uuid4().hex)
         result = EpisodeSource(
             first_import=first, episode_id=episode, text=text, source_kind=kind, revision=entry["source_revision"]
         )
+    if remapped:
+        emit_project_change_hint(name, changed_paths=[episode_script_relpath(episode)])
     if backup is not None:
         with suppress(OSError):
             backup.unlink()
