@@ -16,15 +16,11 @@ import { Input } from "@/components/ui/input";
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES } from "@/i18n";
 
 const secondary = "light-dark(#425e64, #b5cdd3)";
-const edge = "light-dark(#ffffffba, #ceffff33)";
-const line = "light-dark(#23475125, #c0f5ff30)";
-const shadow = "light-dark(#1c555f26, #0005)";
 const glass = {
-  background: "light-dark(#ffffff60, #162c3866)",
+  background: "linear-gradient(165deg, light-dark(rgba(255,255,255,0.62), rgba(26,52,66,0.52)), light-dark(rgba(255,255,255,0.34), rgba(12,26,35,0.44)))",
   backdropFilter: "blur(28px) saturate(160%)",
-  border: `1px solid ${edge}`,
-  borderTopColor: "light-dark(white, #f1ffff77)",
-  boxShadow: `0 5px 16px -6px ${shadow}, inset 0 1px 1px ${edge}`,
+  border: "1px solid light-dark(rgba(255,255,255,0.72), rgba(190,240,248,0.14))",
+  boxShadow: "0 6px 18px -6px light-dark(#1c555f24, #00000059), inset 0 1px 0 light-dark(#ffffffcc, #e6fdff1f)",
 };
 const field = {
   height: 50,
@@ -32,7 +28,7 @@ const field = {
   paddingInline: 44,
   borderRadius: 15,
   background: "light-dark(#ffffff8a, #03141e66)",
-  borderColor: line,
+  borderColor: "light-dark(#23475122, #beeef61f)",
 };
 
 export function LoginPage() {
@@ -141,8 +137,15 @@ export function LoginPage() {
         <img src={reduced ? "/logo.svg" : "/logo-animated.svg"} alt="" className="hidden w-full dark:block" />
       </div>
       <h1
-        className="font-editorial text-center"
-        style={{ fontSize: "clamp(46px, 6.3dvh, 56px)", letterSpacing: "-0.035em", lineHeight: 1.06, margin: "7px 0 10px" }}
+        className="text-center"
+        style={{
+          fontFamily: 'Georgia, "Noto Serif SC", serif',
+          fontWeight: 500,
+          fontSize: "clamp(46px, 6.3dvh, 56px)",
+          letterSpacing: "-0.04em",
+          lineHeight: 1.06,
+          margin: "7px 0 10px",
+        }}
       >
         {BRAND.name}
       </h1>
@@ -155,7 +158,7 @@ export function LoginPage() {
         className={`${surface} flex w-full flex-col gap-6`}
         style={{
           ...surfaceStyle,
-          boxShadow: opaque ? undefined : `0 26px 65px -14px ${shadow}, ${glass.boxShadow}, inset 0 -1px 1px ${line}`,
+          boxShadow: opaque ? undefined : "0 28px 64px -16px light-dark(#1c555f28, #00000080), 0 8px 20px -8px light-dark(#1c555f18, #0000004d), inset 0 1px 0 light-dark(#ffffffd9, #e6fdff22)",
           borderRadius: 32,
           color: "inherit",
           maxWidth: 400,
