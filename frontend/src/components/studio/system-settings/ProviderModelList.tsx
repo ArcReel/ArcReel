@@ -572,9 +572,9 @@ export function ProviderModelList({
                         focusable={versionUnmet}
                         className={cn("text-sm", !model.enabled && "text-muted-foreground")}
                       />
-                      {model.is_default && (
+                      {custom && model.is_default && (
                         <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-primary/15 px-1.5 text-xs text-primary">
-                          {t(custom ? "pm_default_badge" : "pm_recommended_badge")}
+                          {t("pm_default_badge")}
                         </span>
                       )}
                       {versionUnmet && (

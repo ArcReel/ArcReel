@@ -31,7 +31,7 @@ function isExpired(expiresAt: string | null, now: Date): boolean {
   return expiresAt !== null && new Date(expiresAt) <= now;
 }
 
-export function useAccessTokens() {
+export function useAccessTokens(onSecret: (id: number, key?: string) => void, onRevoke: (id: number) => void) {
   const [tokens, setTokens] = useState<ApiKeyInfo[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
@@ -65,8 +65,14 @@ export function useAccessTokens() {
     tokens, load, fetchTokens, createOpen, setCreateOpen,
     active: tokens.filter((token) => !isExpired(token.expires_at, now)).length,
     openCreate: () => setCreateOpen(true),
-    onCreated: (token: ApiKeyInfo) => setTokens((prev) => [token, ...prev.filter((item) => item.id !== token.id)]),
-    onRevoked: (id: number) => setTokens((prev) => prev.filter((token) => token.id !== id)),
+    onCreated: (token: ApiKeyInfo, key?: string) => {
+      onSecret(token.id, key);
+      setTokens((prev) => [token, ...prev.filter((item) => item.id !== token.id)]);
+    },
+    onRevoked: (id: number) => {
+      onRevoke(id);
+      setTokens((prev) => prev.filter((token) => token.id !== id));
+    },
   };
 }
 

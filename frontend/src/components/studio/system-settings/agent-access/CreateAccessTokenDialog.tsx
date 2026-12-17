@@ -25,7 +25,7 @@ const DEFAULT_EXPIRES_DAYS = "30";
 interface CreateAccessTokenDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated?: (token: ApiKeyInfo) => void;
+  onCreated?: (token: ApiKeyInfo, secret?: string) => void;
 }
 
 export function CreateAccessTokenDialog({ open, onOpenChange, onCreated }: CreateAccessTokenDialogProps) {
@@ -52,7 +52,7 @@ function CreateAccessTokenForm({
 }: {
   creating: boolean;
   setCreating: (creating: boolean) => void;
-  onCreated?: (token: ApiKeyInfo) => void;
+  onCreated?: CreateAccessTokenDialogProps["onCreated"];
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const formId = useId();
@@ -85,7 +85,7 @@ function CreateAccessTokenForm({
         created_at: res.created_at,
         expires_at: res.expires_at,
         last_used_at: null,
-      });
+      }, res.key);
     } catch (err) {
       setError(t("dashboard:access_token_create_failed", { message: errMsg(err) }));
     } finally {

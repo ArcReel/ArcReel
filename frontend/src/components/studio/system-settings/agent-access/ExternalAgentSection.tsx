@@ -13,7 +13,11 @@ const INSTALL_GUIDE_URL = `${window.location.origin}/agent-installation-guide.md
 export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) {
   const { t } = useTranslation("dashboard");
   const [mode, setMode] = useState<"auto" | "manual">("auto");
-  const access = useAccessTokens();
+  const [fresh, setFresh] = useState<{ id: number; key: string }>();
+  const access = useAccessTokens(
+    (id, key) => setFresh(key ? { id, key } : undefined),
+    (id) => setFresh((current) => current?.id === id ? undefined : current),
+  );
   const tokens = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusTokens || !tokens.current) return;
@@ -58,7 +62,7 @@ export function ExternalAgentSection({ focusTokens }: { focusTokens: boolean }) 
               <CopyableValue value={t("ext_agent_prompt", { guideUrl: INSTALL_GUIDE_URL })}
                 copyLabel={t("ext_agent_copy_prompt")} multiline />
             </Step>
-          ) : <ManualSetup />}
+          ) : <ManualSetup secret={fresh?.key} clear={() => setFresh(undefined)} />}
         </ol>
       </div>
       <div ref={tokens} tabIndex={-1} role="region" aria-label={t("settings_access_tokens")}><AccessTokensSection access={access} /></div>
@@ -82,14 +86,17 @@ const snippets = {
   claude: `claude mcp add --transport http arcreel ${MCP_ENDPOINT} --header "Authorization: Bearer <YOUR_ARC_TOKEN>"`,
   codex: `[mcp_servers.arcreel]
 url = "${MCP_ENDPOINT}"
-bearer_token_env_var = "ARCREEL_API_KEY"`,
+`,
   cursor: mcpJson(false),
   json: mcpJson(true),
 };
 
-function ManualSetup() {
+function ManualSetup({ secret, clear }: { secret?: string; clear: () => void }) {
   const { t } = useTranslation("dashboard");
   const [client, setClient] = useState<keyof typeof snippets>("claude");
+  const value = client === "codex"
+    ? snippets.codex + (secret ? `http_headers = { Authorization = "Bearer ${secret}" }` : 'bearer_token_env_var = "ARCREEL_API_KEY"')
+    : secret ? snippets[client].replace("<YOUR_ARC_TOKEN>", secret) : snippets[client];
   return (
     <Step index={2} title={t("ext_agent_step_mcp_title")}>
       <div className="overflow-x-auto">
@@ -100,7 +107,14 @@ function ManualSetup() {
           { value: "json", label: t("ext_agent_generic_json") },
         ] as const} />
       </div>
-      <CopyableValue key={client} label={t(`ext_agent_hint_${client}`)} value={snippets[client]}
+      {secret ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          {t("ext_agent_filled")}
+          <Button size="sm" variant="link" onClick={clear}>{t("ext_agent_hide")}</Button>
+        </div>
+      ) : client !== "codex" && <p className="text-xs text-muted-foreground">{t("ext_agent_replace")}</p>}
+      <CopyableValue key={client + !!secret}
+        label={client === "codex" && !secret ? t("ext_agent_codex_env") : t(`ext_agent_hint_${client}`)} value={value}
         copyLabel={t("ext_agent_copy_config")} multiline />
     </Step>
   );

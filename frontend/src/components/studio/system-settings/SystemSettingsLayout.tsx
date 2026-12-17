@@ -34,15 +34,17 @@ const UsageSettingsView = lazyNamed(() => import("./UsageSettingsView"), "UsageS
 
 interface PageDef {
   labelKey: string;
+  group?: string;
   icon: LucideIcon;
   /** 导航指向的默认分区；深链可以落到同页的其他分区。 */
   section: SettingsSection;
 }
 
 const PAGES: Record<SettingsPage, PageDef> = {
-  general: { labelKey: "settings_nav_general", icon: SlidersHorizontal, section: "general" },
+  general: { group: "settings_system", labelKey: "settings_nav_general", icon: SlidersHorizontal, section: "general" },
   storage: { labelKey: "settings_nav_storage", icon: HardDrive, section: "media-storage" },
   providers: {
+    group: "settings_ai",
     labelKey: "settings_nav_providers",
     icon: Plug,
     section: "providers",
@@ -52,7 +54,7 @@ const PAGES: Record<SettingsPage, PageDef> = {
     icon: Sparkles,
     section: "arcreel-agent",
   },
-  usage: { labelKey: "settings_nav_usage", icon: BarChart3, section: "usage" },
+  usage: { group: "settings_stats", labelKey: "settings_nav_usage", icon: BarChart3, section: "usage" },
   about: { labelKey: "settings_nav_about", icon: Info, section: "about" },
 };
 
@@ -92,9 +94,9 @@ export function SystemSettingsLayout() {
                 id === "providers" && "min-[1180px]:mt-3",
                 (id === "usage" || id === "general") && "mt-2 min-[1180px]:mt-3",
               )}>
-                {(id === "providers" || id === "general") && (
+                {def.group && (
                   <h2 className="hidden px-2 pb-1.5 text-xs font-semibold tracking-wide text-subtle-foreground min-[1180px]:block">
-                    {t(id === "providers" ? "dashboard:settings_ai" : "dashboard:settings_system")}
+                    {t(`dashboard:${def.group}`)}
                   </h2>
                 )}
                 <Link

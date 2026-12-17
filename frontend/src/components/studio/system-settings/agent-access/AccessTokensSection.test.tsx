@@ -34,7 +34,7 @@ describe("AccessTokensSection", () => {
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  it("创建后只在对话框里展示一次完整令牌，关闭后列表只留前缀", async () => {
+  it("新令牌只填入手动配置，列表只留前缀，隐藏后恢复占位符", async () => {
     vi.mocked(API.listApiKeys).mockResolvedValue([{ ...EXISTING, expires_at: "2020-03-03T00:00:00Z" }]);
     vi.spyOn(API, "createApiKey").mockResolvedValue({
       id: 2,
@@ -68,6 +68,15 @@ describe("AccessTokensSection", () => {
     expect(screen.getByText("已有 1 个有效令牌")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "复制提示词" }));
     expect(writeText).toHaveBeenLastCalledWith(`帮我接入 ArcReel。请阅读并执行 ${window.location.origin}/agent-installation-guide.md`);
+    await user.click(screen.getByRole("button", { name: "手动配置" }));
+    for (const name of ["Claude Code", "Codex", "Cursor", "通用 JSON"]) {
+      await user.click(screen.getByRole("button", { name }));
+      await user.click(screen.getByRole("button", { name: "复制 MCP 配置" }));
+      expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Bearer arc-new-full-secret"));
+    }
+    await user.click(screen.getByRole("button", { name: "隐藏令牌" }));
+    await user.click(screen.getByRole("button", { name: "复制 MCP 配置" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Bearer <YOUR_ARC_TOKEN>"));
     expect(API.listApiKeys).toHaveBeenCalledTimes(1);
   });
 
@@ -87,6 +96,12 @@ describe("AccessTokensSection", () => {
     await user.click(screen.getByRole("button", { name: "完成" }));
     expect(await screen.findByText("arc-new****")).toBeInTheDocument();
     expect(screen.getByText("arc-live****")).toBeInTheDocument();
+    vi.spyOn(API, "deleteApiKey").mockResolvedValue(undefined);
+    await user.click(screen.getByRole("button", { name: "手动配置" }));
+    expect(screen.getByText(/Bearer arc-new-secret/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "吊销「新接入」" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "吊销" }));
+    expect(await screen.findByText(/Bearer <YOUR_ARC_TOKEN>/)).toBeVisible();
     expect(API.listApiKeys).toHaveBeenCalledTimes(1);
   });
 

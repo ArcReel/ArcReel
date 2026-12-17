@@ -6,6 +6,7 @@
 """
 
 import asyncio
+from datetime import date
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -35,6 +36,7 @@ from lib.video_runtime.resolution import VideoRuntime
 from tests.catalog_support import (
     install_catalog,
     with_dataset_version,
+    with_entry_changes,
     with_recommendation,
 )
 
@@ -49,7 +51,8 @@ Sessions = async_sessionmaker[AsyncSession]
 
 REVISION_0_36 = "f6d2a8c4b931"
 NEWER_THAN_ALL_SNAPSHOTS = "2026-11-08T00:00:00Z"
-NEXT_IMAGE = "doubao-seedream-4-5-251128"
+NEXT_IMAGE = "doubao-seedream-5-0-flash-260915"
+NEW_RELEASE = date(2026, 11, 4)
 
 
 async def _configure(sessions: Sessions, provider_id: str) -> None:
@@ -197,14 +200,18 @@ class TestRecommendationChangesKeepGenerationModels:
         assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == []
 
-        install_catalog(monkeypatch, with_recommendation(catalog.factory_snapshot(), "ark", "image", NEXT_IMAGE))
+        install_catalog(
+            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
+        )
 
         assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == [RecommendationChange("image", "ark", NEXT_IMAGE, f"ark/{before}")]
 
     async def test_keeping_the_current_model_dismisses_the_notice(self, session_factory, monkeypatch):
         before = _recommended("ark", "image")
-        install_catalog(monkeypatch, with_recommendation(catalog.factory_snapshot(), "ark", "image", NEXT_IMAGE))
+        install_catalog(
+            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
+        )
 
         async with session_factory() as session:
             await acknowledge_recommendation(session, "ark", "image", NEXT_IMAGE, apply=False)
@@ -214,7 +221,9 @@ class TestRecommendationChangesKeepGenerationModels:
         assert (await _settings(session_factory))["default_image_backend"] == f"ark/{before}"
 
     async def test_switching_sets_the_global_default(self, session_factory, monkeypatch):
-        install_catalog(monkeypatch, with_recommendation(catalog.factory_snapshot(), "ark", "image", NEXT_IMAGE))
+        install_catalog(
+            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
+        )
 
         async with session_factory() as session:
             await acknowledge_recommendation(session, "ark", "image", NEXT_IMAGE, apply=True)
@@ -242,9 +251,9 @@ async def test_concurrent_acknowledgements_of_two_media_types_are_both_kept(conc
     await _mark_frozen(sessions)
     await _configure(sessions, "ark")
     await _seed(sessions, "ark")
-    next_video = "doubao-seedance-2-0-260128"
-    changed = with_recommendation(catalog.factory_snapshot(), "ark", "image", NEXT_IMAGE)
-    install_catalog(monkeypatch, with_recommendation(changed, "ark", "video", next_video))
+    next_video = "doubao-seedance-2-5-260628"
+    changed = with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
+    install_catalog(monkeypatch, with_entry_changes(changed, "ark", next_video, release_date=NEW_RELEASE))
     assert len(await _changes(sessions)) == 2
 
     both_read = asyncio.Barrier(2)
@@ -276,14 +285,17 @@ async def test_concurrent_acknowledgements_of_two_media_types_are_both_kept(conc
 
 async def test_a_new_recommendation_is_suggested_when_the_default_is_empty(session_factory, monkeypatch):
     """供应商配置时还没有这个媒体类型的推荐，之后才有：全局默认模型为空时提示设为默认。"""
-    snapshot = with_recommendation(catalog.factory_snapshot(), "ark", "image", None)
+    snapshot = catalog.factory_snapshot()
+    for model_id, model in catalog.list_models("ark").items():
+        if model.media_type == "image":
+            snapshot = with_entry_changes(snapshot, "ark", model_id, discontinued=True)
     install_catalog(monkeypatch, snapshot)
     await _mark_frozen(session_factory)
     await _configure(session_factory, "ark")
     await _seed(session_factory, "ark")
     assert "default_image_backend" not in await _settings(session_factory)
 
-    install_catalog(monkeypatch, with_recommendation(snapshot, "ark", "image", NEXT_IMAGE))
+    install_catalog(monkeypatch, with_entry_changes(snapshot, "ark", NEXT_IMAGE, discontinued=False))
 
     assert await _changes(session_factory) == [RecommendationChange("image", "ark", NEXT_IMAGE, None)]
 
@@ -318,20 +330,27 @@ class TestFreezeEffectiveDefaults:
 
         assert (await _settings(session_factory))["default_image_backend"] == "ark/doubao-seedream-5-0-pro-260628"
 
-    async def test_frozen_models_no_longer_follow_the_catalog(self, session_factory, monkeypatch, request):
-        install_synced_catalog(request, _synced())
+    async def test_frozen_models_no_longer_follow_the_catalog(self, session_factory, request):
+        expected = ProviderModel("gemini-vertex", "veo-3.1-fast-generate-001")
+        initial = with_entry_changes(_synced(), "gemini-vertex", expected.model_id, release_date=date(2026, 10, 1))
+        install_synced_catalog(request, initial)
         await _configure(session_factory, "gemini-vertex")
-        expected = ProviderModel("gemini-vertex", _recommended("gemini-vertex", "video"))
-
         await _upgrade(session_factory, REVISION_0_36)
+        before = await _changes(session_factory)
+        assert all(change.media_type != "video" for change in before)
+
         install_synced_catalog(
-            request, with_recommendation(_synced(), "gemini-vertex", "video", "veo-3.1-generate-001")
+            request, with_entry_changes(initial, "gemini-vertex", "veo-3.1-generate-001", release_date=NEW_RELEASE)
         )
 
         assert (lambda s: ProviderModel(s.provider_id, s.model_id))(
             (await VideoRuntime(ConfigResolver(session_factory)).read_bucket(None, "i2v")).snapshot
         ) == expected
-        assert [change.media_type for change in await _changes(session_factory)] == ["video"]
+        after = await _changes(session_factory)
+        assert [change for change in after if change.media_type != "video"] == before
+        assert [change for change in after if change.media_type == "video"] == [
+            RecommendationChange("video", "gemini-vertex", "veo-3.1-generate-001", expected.pair_key)
+        ]
 
     async def test_a_failed_freeze_is_retried_and_a_provider_added_meanwhile_does_not_take_over(
         self, session_factory, request
@@ -361,9 +380,9 @@ class TestFreezeEffectiveDefaults:
         async with session_factory() as session:
             await freeze_effective_defaults(session)
 
-        assert await _resolve_image(session_factory) == ProviderModel("dashscope", _recommended("dashscope", "image"))
+        assert await _resolve_image(session_factory) == ProviderModel("dashscope", "qwen-image-2.0")
         settings = await _settings(session_factory)
-        assert settings["default_video_backend"] == f"dashscope/{_recommended('dashscope', 'video')}"
+        assert settings["default_video_backend"] == "dashscope/happyhorse-1.1-i2v"
         assert not any(key.startswith(f"{SEEN_KEY_PREFIX}ark:") for key in settings)
 
 

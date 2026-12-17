@@ -52,12 +52,12 @@ Open **Settings → Agent → Harness** to check installation, version, path sou
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
 3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged.
 
-To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. Once you close the dialog, only the prefix is visible.
+To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. The token list shows only the prefix.
 
 - **Automatic setup** — Have your token ready and send the copied prompt to your agent. It installs `ArcReel/skills`, configures `/mcp`, asks for your token and calls `list_projects` to verify the connection.
-- **Manual setup** — Check that you have an active token or create one. The page shows the current instance’s `/mcp` endpoint. Select your client and copy the command or configuration with the endpoint already filled in. Replace `<YOUR_ARC_TOKEN>` with the full token.
+- **Manual setup** — Check that you have an active token or create one. The page shows the current instance’s `/mcp` endpoint. Select your client and copy the command or configuration. A token you just created on this page is filled in automatically. Keep the resulting command or file private and out of version control. Selecting **Hide token**, revoking the token, leaving the page or reloading it clears the temporary value. If you see `<YOUR_ARC_TOKEN>`, replace it with the full token.
   - **Claude Code** — Run the copied command in a terminal.
-  - **Codex** — Add the configuration to `~/.codex/config.toml` and run `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>` in the same terminal before starting Codex.
+  - **Codex** — Add the configuration to `~/.codex/config.toml`. If the configuration uses `bearer_token_env_var`, run `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>` in the same terminal before starting Codex.
   - **Cursor** — Add the configuration to `.cursor/mcp.json`.
   - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 

@@ -57,7 +57,7 @@ class BuiltinModelItem:
 
     @property
     def is_default(self) -> bool:
-        """官方数据推荐的模型（目录里的供应商默认模型），且没有被停用、没有下线。"""
+        """目录按规则选出的供应商默认模型，且没有被停用、没有下线。"""
         return self.enabled and self.view.model.default
 
 
@@ -94,7 +94,7 @@ async def list_builtin_models(session: AsyncSession, provider_id: str) -> list[B
 
 
 async def recommended_builtin_model(session: AsyncSession, provider_id: str, media_type: str) -> str | None:
-    """内置供应商在该媒体类型下可用的推荐模型键：目录指定的默认模型，已下线或被用户停用时为 ``None``。
+    """内置供应商在该媒体类型下可用的推荐模型键：目录按排名选出的默认模型，已下线或被用户停用时为 ``None``。
 
     推荐只写进用户自己的默认模型设置（``lib.config.recommended_models``），运行时解析不经这里补模型
     （ADR 0013）。不是内置供应商时同样为 ``None``。

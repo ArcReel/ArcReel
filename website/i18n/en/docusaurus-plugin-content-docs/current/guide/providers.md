@@ -72,7 +72,7 @@ Subscription plans such as Ark Agent Plan default to **Plan / Subscription** (`s
 
 ArcReel selects generation models by use. The project setting takes precedence, followed by the choice under Settings → Providers & Models → Default models. When no default is configured, a compatible custom provider model marked as default can be used as a fallback. If no model is available, configure a provider and fill in the missing settings.
 
-The Recommended badge identifies a built-in provider's suggested model. When you configure the first credential for a built-in provider, ArcReel fills any unset global defaults with its recommended models. Existing global defaults change when you update them. Default Models can prompt you to switch or keep your choice when a recommendation changes.
+ArcReel ranks each built-in provider’s official models by media type. Models with a shutdown date or successor appear later. Recent releases generally come first, with general-purpose variants first within a version. Enabling or disabling a model leaves the order unchanged. When you add the first credential, ArcReel fills unset global defaults with the top-ranked callable official model in each group. Existing global defaults change when you update them. Default Models can prompt you to switch or keep your choice when a recommendation changes.
 
 ArcReel preserves the models in use before an upgrade when it can reconstruct the choices. If an old choice cannot be recovered, select a model again. See [Project Schema Migrations](../ops/deployment.md#project-schema-migrations).
 
