@@ -52,9 +52,10 @@ export async function consumeSseBody(
   try {
     while (!stopped()) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) return;
       parser.feed(decoder.decode(value, { stream: true }));
     }
+    await reader.cancel().catch(() => {});
   } finally {
     reader.releaseLock();
   }

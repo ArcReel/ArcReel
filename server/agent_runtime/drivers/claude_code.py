@@ -761,7 +761,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
         if self._spec.role == "review":
             if (
-                tool_name.startswith("mcp__arcreel__")
+                self._spec.allow_review_tools
+                and tool_name.startswith("mcp__arcreel__")
                 and tool_name.removeprefix("mcp__arcreel__") in REVIEW_ROLE_TOOL_IDS
             ):
                 return {"behavior": "allow", "updatedInput": tool_input}

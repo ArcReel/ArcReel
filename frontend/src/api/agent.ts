@@ -42,7 +42,6 @@ import type {
   OAuthLoginStart,
   ProtocolsResponse,
   AgentTestResult,
-  TestConnectionResponse,
   UpdateAgentRequest,
 } from "@/types/agent/agent-connection";
 import type {
@@ -491,10 +490,6 @@ export const agentApi = {
 
   async setDefaultAgent(id: number): Promise<{ agent_id: number }> {
     return apiTransport.request(`/agent/agents/${id}/default`, { method: "POST" });
-  },
-
-  async testAgent(id: number): Promise<TestConnectionResponse> {
-    return apiTransport.request(`/agent/agents/${id}/test`, { method: "POST" });
   },
 
   // This POST starts a real request. Reconnecting would submit a second test.

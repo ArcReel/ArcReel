@@ -195,7 +195,7 @@ export function CredentialsSection() {
       {!editor && (agents.length === 0 ? (
         <AgentWelcome hasProviders={groups.length > 0} onSelect={changeEditor} />
       ) : (
-        <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
+        <div className="grid grid-cols-1 items-start gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
       ))}
       {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial} registry={dialog.registry}
         onSubmit={saveDirect} onClose={() => setDialog(null)} />}

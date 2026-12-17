@@ -231,6 +231,8 @@ class EngineSessionSpec:
     on_stderr: Callable[[str], None] | None = None
     on_question: Callable[[dict[str, Any]], Awaitable[dict[str, str]]] | None = None
     on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None
+    # Review drivers can approve read-only requests without consulting on_approval.
+    allow_review_tools: bool = True
 
 
 class EngineSessionHandle(Protocol):

@@ -642,8 +642,9 @@ describe("API", () => {
       expect(options.onDone).not.toHaveBeenCalled();
       const done = { overall: "ok", reply: "Hello", latency_ms: 47, diagnosis: null, error: null };
       fake.latest.emit("done", done);
-      fake.latest.end();
       await stream;
+      expect(fake.latest.response.body?.locked).toBe(false);
+      expect(() => fake.latest.write("late data")).toThrow();
       expect(options.onDone).toHaveBeenCalledWith(done);
       const dropped = API.streamTestAgent(12, options);
       fake.latest.end();

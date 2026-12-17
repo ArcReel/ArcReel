@@ -93,6 +93,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   act(() => onDelta("Y OK"));
   expect(await within(selected).findByText("Model Y OK")).toBeVisible();
   expect(within(firstRow).queryByRole("status")).not.toBeInTheDocument();
+  expect(selected.parentElement).toHaveClass("items-start");
   act(() => onDone({ overall: "ok", reply: "Model Y OK", latency_ms: 1234, error: null, diagnosis: null }));
   expect(await within(selected).findByText("已连通 · 1.2s")).toBeVisible();
   expect(within(selected).getByRole("status")).toHaveTextContent("Model Y OK");

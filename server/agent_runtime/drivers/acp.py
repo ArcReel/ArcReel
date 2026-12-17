@@ -1038,7 +1038,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
 
         if self._spec.role == "review":
-            read_only = _review_allows_tool_call(tool_call)
+            read_only = self._spec.allow_review_tools and _review_allows_tool_call(tool_call)
             if read_only:
                 options = [opt for opt in options if opt.get("kind") == "allow_once"]
             decision = "allow_once" if read_only else "deny"

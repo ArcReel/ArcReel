@@ -149,13 +149,6 @@ export interface AccountLimitsResponse {
   accounts: ConnectionLimitsEntry[];
 }
 
-export interface ProbeResult {
-  success: boolean;
-  status_code: number | null;
-  latency_ms: number | null;
-  error: string | null;
-}
-
 type DiagnosisCode =
   | ConnectivityErrorCode
   | "empty_reply"
@@ -170,14 +163,6 @@ export interface AgentTestResult {
   latency_ms: number;
   error: string | null;
   diagnosis: DiagnosisCode | null;
-}
-
-export interface TestConnectionResponse {
-  overall: "ok" | "fail";
-  reply: string;
-  messages_probe: ProbeResult;
-  diagnosis: DiagnosisCode | null;
-  messages_url: string;
 }
 
 export type AcpDistributionPolicy = "managed_verified" | "manual_confirm";

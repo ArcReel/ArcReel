@@ -517,7 +517,10 @@ async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupporte
     assert leases.active_count("acp") == 0
 
 
-async def test_review_permission_requests_allow_only_read_operations_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("allow_review_tools", [True, False])
+async def test_review_permission_requests_allow_only_read_operations_once(
+    tmp_path: Path, allow_review_tools: bool
+) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state.json"
     approvals: list[ApprovalRequest] = []
@@ -543,6 +546,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(tmp_pa
             ),
         ),
     )
+    spec.allow_review_tools = allow_review_tools
     options = ["allow_always", "allow_once", "reject_once"]
     cases = [
         *[({"kind": kind}, options, "allow_once") for kind in ("read", "search", "think", "fetch")],
@@ -581,6 +585,8 @@ async def test_review_permission_requests_allow_only_read_operations_once(tmp_pa
         ({"kind": "execute"}, ["allow_once"], None),
         ({"kind": "read"}, ["allow_always"], None),
     ]
+    if not allow_review_tools:
+        cases = [({"kind": "read"}, options, "reject_once"), ({"kind": "fetch"}, ["allow_once"], None)]
     spec.env_overrides["ACP_STUB_PERMISSION_CASES"] = json.dumps(
         [[{"toolCallId": f"tc-{i}", **call}, kinds] for i, (call, kinds, _) in enumerate(cases)]
     )
