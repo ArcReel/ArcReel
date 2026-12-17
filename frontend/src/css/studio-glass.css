@@ -510,18 +510,18 @@ html[data-studio-glass] [data-change-dot]::after {
     box-shadow: none;
 }
 .sg-settings-enter {
-    transition: opacity 170ms var(--sg-ease-out), transform 170ms var(--sg-ease-out);
-    @starting-style { opacity: 0; }
+    transition: opacity 150ms var(--sg-ease-out), transform 150ms var(--sg-ease-out);
+    @starting-style { opacity: .65; }
 }
 @starting-style {
-    [data-sg-motion="full"] .sg-settings-enter { transform: translateY(4px); }
+    [data-sg-motion="full"] .sg-settings-enter { transform: translateY(3px); }
 }
 html:has(:focus-visible) .sg-settings-enter { transition: none; }
 .sg-card-interactive { transition: transform 160ms var(--sg-ease-out), box-shadow 160ms ease; }
 @media (hover: hover) and (pointer: fine) {
     .sg-card-interactive:hover > .lucide-chevron-right { opacity: 1; }
     [data-sg-motion="full"] .sg-card-interactive:hover {
-        transform: translateY(-1.5px);
+        transform: translateY(-2px);
         --tw-shadow: var(--sg-shadow-lift);
     }
 }
