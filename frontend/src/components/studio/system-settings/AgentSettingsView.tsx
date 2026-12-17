@@ -18,7 +18,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
   const active = section === "access-tokens" ? "external-agent" : section;
   const items: SubnavItem[] = [
-    { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "constrained" },
+    { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "full" },
     { section: "agent-harness", label: "Harness", tier: "constrained" },
     { section: "mcp-servers", label: t("settings_mcp_servers"), tier: "constrained" },
     { section: "agent-memory", label: t("settings_agent_memory"), tier: "bleed" },

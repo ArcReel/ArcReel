@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bot, Copy, Loader2, Pencil, Play, Plus, Terminal, Trash2, UserCheck } from "lucide-react";
+import { Bot, CircleAlert, Copy, Ellipsis, KeyRound, Loader2, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import Antigravity from "@lobehub/icons/es/Antigravity/components/Mono";
+import Claude from "@lobehub/icons/es/Claude/components/Color";
+import Codex from "@lobehub/icons/es/Codex/components/Color";
+import Pi from "@lobehub/icons/es/Pi/components/Mono";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
+import { BrandOrb } from "@/components/ui/orb";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Link } from "wouter";
 
 import { API } from "@/api";
@@ -36,13 +42,13 @@ interface Sources {
   defaults: AgentSessionDefaultsResponse;
 }
 
-const engines: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", pi: "Pi", acp: "Antigravity / ACP" };
 type Source = "provider" | "oauth" | "local_acp";
 const oauthEngines = [
-  { kind: "claude_code", name: "Claude Code", plan: "Claude Pro / Max" },
-  { kind: "codex", name: "Codex", plan: "ChatGPT Plus / Pro" },
-  { kind: "acp", name: "Antigravity", plan: "Google Antigravity" },
+  { kind: "claude_code", name: "Claude Code", Icon: Claude, plan: "Claude Pro / Max" },
+  { kind: "codex", name: "Codex", Icon: Codex, plan: "ChatGPT Plus / Pro" },
+  { kind: "acp", name: "Antigravity", Icon: Antigravity, plan: "Google Antigravity" },
 ];
+const harnesses = [...oauthEngines, { kind: "pi", name: "Pi", Icon: Pi }];
 const sourceGrid = "grid grid-cols-1 gap-3 @xl/page:grid-cols-3";
 
 export function CredentialsSection() {
@@ -113,6 +119,7 @@ export function CredentialsSection() {
   async function afterChange() {
     setEditor(null);
     setResult(null);
+    setTestMessage(null);
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }
@@ -149,28 +156,45 @@ export function CredentialsSection() {
     setError("");
   }, { scope: "agent-target" });
 
-  function harness(kind: string) {
-    const status = statuses?.find((item) => item.engine_kind === kind);
+  const editing = typeof editor === "object" ? editor : null;
+  const spotlight = agents.find(agent => agent.is_default);
+  const others = agents.filter(agent => !agent.is_default);
+
+  function renderCard(agent: Agent) {
+    const provider = agent.source_kind === "provider";
     return (
-      <Link href={settingsSectionPath("agent-harness")}
-        className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs hover:text-primary">
-        {engines[kind] ?? kind}
-        {status && <> · {status.installed ? t("agent_cli_installed") : t("agent_install_link")}</>}
-      </Link>
+      <AgentCard key={agent.id} agent={agent} group={groups.find(g => g.provider_id === agent.provider_id)} busy={busy}
+        onTest={() => provider ? setTestAgent(agent) : void run(async () => {
+          setResult(null);
+          setResult({ id: agent.id, response: await API.testAgent(agent.id) });
+        })}
+        onEdit={() => provider ? changeEditor(agent) : setDialog({ edit: agent, initial: agent })}
+        onPromote={() => void run(async () => { await API.setDefaultAgent(agent.id); await afterChange(); })}
+        onClone={() => void run(async () => { await API.cloneAgent(agent.id); await afterChange(); })}
+        onDelete={() => setRemove(agent)}>
+        {result?.id === agent.id && <TestResultPanel result={result.response} />}
+        {testMessage?.id === agent.id && (
+          <p role="status" className={cn("text-sm wrap-anywhere", testMessage.success ? "text-good" : "text-destructive")}>
+            {testMessage.message}
+          </p>
+        )}
+      </AgentCard>
     );
   }
 
-  const editing = typeof editor === "object" ? editor : null;
-
   return (
-    <section className="flex flex-col gap-5">
-      <ConfigIssueNotice issues={issues} />
+    <section className={cn("mx-auto flex w-full flex-col gap-5", editor ? "max-w-3xl" : "max-w-5xl")}>
+      {agents.length > 0 && <ConfigIssueNotice issues={issues} />}
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold tracking-tight">
-          {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}
-        </h2>
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">
+            {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}
+          </h2>
+          {!editor && agents.length > 0 && <p className="mt-1 text-sm text-muted-foreground">{t("agent_list_hint")}</p>}
+        </div>
         {editor ? <Button key="cancel-add-agent" variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
-          : <Button key="add-agent" disabled={busy} onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>}
+          : <Button key="add-agent" variant={agents.length ? "default" : "ghost"} disabled={busy}
+              onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {typeof editor === "string" && (
@@ -186,65 +210,18 @@ export function CredentialsSection() {
         : <p className="sg-settings-enter surface-raised p-4 text-sm ring-1 ring-border/60">{t("agent_no_compatible")}{" "}
             <Link className="text-primary underline" href={textProviders}>{t("provider_enable")} →</Link>
           </p>)}
-      {!editor && (!agents.length ? (
-        <div className="surface-raised grid grid-cols-1 gap-3 p-5 ring-1 ring-border/60 @xl/page:grid-cols-2">
-          <div className="flex flex-col items-start gap-2">
-            <p className="flex-1 text-sm text-muted-foreground">{t(groups.length ? "agent_provider_hint" : "agent_start_setup")}</p>
-            {groups.length
-              ? <Button onClick={() => changeEditor("provider")}><Bot aria-hidden />{t("agent_start_key")}</Button>
-              : <Link className={buttonVariants()} href={textProviders}><Bot aria-hidden />{t("agent_start_key")}</Link>}
-          </div>
-          <div className="flex flex-col items-start gap-2">
-            <p className="flex-1 text-sm text-muted-foreground">{t("agent_start_account")}</p>
-            <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => changeEditor("oauth")}><UserCheck aria-hidden />{t("agent_start_connect")}</Button>
-          </div>
-        </div>
+      {!editor && (agents.length === 0 ? (
+        <AgentWelcome hasProviders={groups.length > 0} onSelect={changeEditor} />
       ) : (
         <>
           <SessionDefaults defaults={data.defaults} busy={busy} save={save} />
-          <div className="surface-raised divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
-            {agents.map((item) => {
-              const local = item.source_kind === "local_acp";
-              const provider = item.source_kind === "provider";
-              const ready = item.health_status === "ready";
-              const metadata = local ? [item.cli_path, ...(item.cli_args ?? [])].join(" ")
-                : [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
-              return (
-                <AgentCard key={item.id} title={item.display_name} active={item.is_default}
-                  source={provider ? groups.find(g => g.provider_id === item.provider_id)?.provider_name ?? item.provider_display_name ?? t("providers")
-                    : local ? t("agent_local") : t("agent_subscription")}
-                  status={<>{harness(item.engine_kind)}
-                    <Badge variant={ready ? "outline" : "destructive"}>{t(`agent_health_${item.health_status}`)}</Badge>
-                    {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
-                  model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models} effort={item.reasoning_effort}
-                  actions={<>
-                    {item.health_status !== "ready" ? (
-                      <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={repairPath(item)}>
-                        {t(`agent_repair_${item.health_status}`)}
-                      </Link>
-                    ) : <>
-                      {!item.is_default && <Button size="sm" variant="outline" disabled={busy}
-                        onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
-                        {t("agent_set_default")}
-                      </Button>}
-                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => provider ? setTestAgent(item) : void run(async () => {
-                        setResult(null);
-                        setResult({ id: item.id, response: await API.testAgent(item.id) });
-                      })}><Play aria-hidden />{t("cred_test_label")}</Button>
-                    </>}
-                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
-                      onClick={() => provider ? changeEditor(item) : setDialog({ edit: item, initial: item })}><Pencil aria-hidden /></Button>
-                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("agent_clone")}
-                      onClick={() => void run(async () => { await API.cloneAgent(item.id); await afterChange(); })}><Copy aria-hidden /></Button>
-                    <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_delete_label")}
-                      onClick={() => setRemove(item)}><Trash2 aria-hidden /></Button>
-                  </>}>
-                  {result?.id === item.id && <TestResultPanel result={result.response} />}
-                  {testMessage?.id === item.id && <p role="status" className={testMessage.success ? "text-sm text-good" : "text-sm text-destructive"}>{testMessage.message}</p>}
-                </AgentCard>
-              );
-            })}
-          </div>
+          {spotlight && renderCard(spotlight)}
+          {others.length > 0 && (
+            <section>
+              <h3 className="mb-3 font-semibold">{t("agent_others")} <span className="text-sm font-normal text-muted-foreground">· {others.length}</span></h3>
+              <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">{others.map(renderCard)}</div>
+            </section>
+          )}
         </>
       ))}
       <AlertDialog open={!!testAgent} onOpenChange={(open) => { if (!open) setTestAgent(null); }}>
@@ -259,6 +236,7 @@ export function CredentialsSection() {
             <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void run(async () => {
               if (!testAgent) return;
+              setTestAgent(null);
               const id = testAgent.id;
               const model = defaultModel(testAgent);
               setTestMessage(null);
@@ -387,39 +365,153 @@ function defaultModel(agent: Agent) {
   return agent.model && agent.eligible_models.includes(agent.model) ? agent.model : agent.eligible_models[0];
 }
 
-function AgentCard({ title, active, source, model, models, effort, status, actions, children }: {
-  title: string;
-  active: boolean;
-  source: string;
-  model: string | null;
-  models: string[];
-  effort: Agent["reasoning_effort"];
-  status: React.ReactNode;
-  actions: React.ReactNode;
+function Wave({ className }: { className: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 560 140" preserveAspectRatio="none" fill="none" stroke="currentColor"
+      strokeWidth=".7" className={cn("pointer-events-none absolute right-0 top-0 text-primary opacity-10", className)}>
+      {Array.from({ length: 28 }, (_, i) => (
+        <path key={i} d={`M0 70 C105 70 130 ${156 - i * 4} 236 ${74 - i * 0.7} S380 ${i * 4 - 40} 455 ${65 + i * 2} S540 65 590 68`} />
+      ))}
+    </svg>
+  );
+}
+
+function AgentWelcome({ hasProviders, onSelect }: { hasProviders: boolean; onSelect: SourceProps["onSelect"] }) {
+  const { t } = useTranslation("dashboard");
+  const path = "surface-raised flex min-w-0 flex-col items-start gap-3 p-5 ring-1 ring-border/60";
+  const cta = "h-auto min-h-8 max-w-full whitespace-normal";
+  const tile = "grid size-11 place-items-center rounded-xl bg-primary/10 text-primary";
+  return (
+    <>
+      <div className="relative flex flex-col items-center gap-3 py-5 text-center">
+        <Wave className="h-32 w-full" />
+        <div className="relative mb-3 grid size-16 place-items-center rounded-full bg-primary/10 shadow-sm">
+          <div className="scale-200"><BrandOrb /></div>
+        </div>
+        <h3 className="text-2xl font-semibold tracking-tight">{t("agent_welcome")}</h3>
+        <p className="text-sm text-muted-foreground">{t("agent_welcome_hint")}</p>
+        <div className="mt-2 flex flex-wrap justify-center gap-2">
+          {harnesses.map(({ name, Icon }) => (
+            <span key={name} role="img" aria-label={name} className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-sm">
+              <Icon aria-hidden className="size-5" />{name}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 @xl/page:grid-cols-2">
+        <div className={path}>
+          <span className={tile}><KeyRound aria-hidden className="size-5" /></span>
+          <h3 className="text-base font-semibold">{t("agent_start_provider_title")}</h3>
+          <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t(hasProviders ? "agent_provider_hint" : "agent_start_setup")}</p>
+          {hasProviders
+            ? <Button className={cta} onClick={() => onSelect("provider")}>{t("agent_start_key")}</Button>
+            : <Link className={buttonVariants({ className: cta })} href={textProviders}>{t("agent_start_key")}</Link>}
+        </div>
+        <div className={path}>
+          <span className={tile}><Terminal aria-hidden className="size-5" /></span>
+          <h3 className="text-base font-semibold">{t("agent_start_direct_title")}</h3>
+          <p className="mb-2 flex-1 text-sm leading-relaxed text-muted-foreground">{t("agent_start_account")}</p>
+          <Button variant="outline" className={cta} onClick={() => onSelect("oauth")}>
+            {t("agent_start_connect")}
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function AgentCard({ agent, group, busy, onTest, onEdit, onPromote, onClone, onDelete, children }: {
+  agent: Agent;
+  group?: AgentProviderGroup;
+  busy: boolean;
+  onTest: () => void;
+  onEdit: () => void;
+  onPromote: () => void;
+  onClone: () => void;
+  onDelete: () => void;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
-  const count = models.filter((id) => id !== model).length;
+  const { is_default: active, health_status: health, engine_kind: kind, reasoning_effort: effort } = agent;
+  const provider = agent.source_kind === "provider";
+  const local = agent.source_kind === "local_acp";
+  const custom = kind === "acp" && agent.preset_id !== "antigravity";
+  const harness = custom ? undefined : harnesses.find(h => h.kind === kind);
+  const Icon = harness?.Icon ?? Terminal;
+  const engine = harness?.name ?? (custom ? "ACP" : kind);
+  const source = provider ? [group?.provider_name ?? agent.provider_display_name ?? t("providers"), engine].join(" · ")
+    : local ? t("agent_local") : [engine, t("agent_subscription")].join(" · ");
+  const details = local ? [agent.cli_path, ...(agent.cli_args ?? [])].join(" ")
+    : [agent.account_label, agent.plan_tier].filter(Boolean).join(" · ");
+  const model = provider ? defaultModel(agent) ?? agent.model : agent.model;
+  const metadata = [
+    group?.models.find(m => m.model_id === model)?.display_name || model || (provider ? "—" : t("agent_cli_default")),
+    effort && `${t("agent_effort_short")} ${t(`pm_cap_reasoning_effort_${effort}`)}`,
+    active && agent.eligible_models.length > 0 && t("provider_model_count", { count: agent.eligible_models.length }),
+    active && engine,
+  ].filter(Boolean).join(" · ");
+  const status = health !== "ready" && (
+    <span className="inline-flex items-center gap-1 text-xs text-destructive">
+      <CircleAlert aria-hidden className="size-3.5 shrink-0" />{t(`agent_health_${health}`)}
+    </span>
+  );
+  const testLabel = t(provider ? "pm_test_message" : "cred_test_label");
+  const actions = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {health !== "ready" ? (
+        <Link className={buttonVariants({ variant: "destructive", size: active ? "default" : "sm" })} href={repairPath(agent)}>
+          {t(`agent_repair_${health}`)}
+        </Link>
+      ) : active ? (
+        <Button disabled={busy} onClick={onTest}><Play aria-hidden />{testLabel}</Button>
+      ) : (
+        <Button size="sm" variant="ghost" className="text-primary" disabled={busy} onClick={onPromote}>{t("agent_set_default")}</Button>
+      )}
+      {active && <Button variant="outline" disabled={busy} onClick={onEdit}><Pencil aria-hidden />{t("cred_edit_label")}</Button>}
+      <DropdownMenu>
+        <DropdownMenuTrigger disabled={busy} aria-label={t("credential_more_actions", { name: agent.display_name })}
+          render={<Button variant="ghost" size="icon-sm" />}>
+          <Ellipsis aria-hidden />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto">
+          {!active && health === "ready" && <DropdownMenuItem onClick={onTest}><Play />{testLabel}</DropdownMenuItem>}
+          {!active && <DropdownMenuItem onClick={onEdit}><Pencil />{t("cred_edit_label")}</DropdownMenuItem>}
+          <DropdownMenuItem onClick={onClone}><Copy />{t("agent_clone")}</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2 />{t("cred_delete_label")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
   return (
-    <article aria-label={title} className="flex min-w-0 flex-col gap-3 px-4 py-3">
-      <div className="flex flex-col gap-3 @2xl/page:flex-row @2xl/page:items-center">
-        <div className="flex min-w-0 flex-1 flex-col gap-1 wrap-anywhere">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-medium">{title}</h3>
-            {active && <Badge>{t("agent_is_default")}</Badge>}
-            <Badge variant="outline">{source}</Badge>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-            {status}
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span translate="no" className="min-w-0 truncate" title={model ?? undefined}>{model || t("agent_cli_default")}</span>
-              {effort != null && <span className="shrink-0">{t("agent_effort_short")} {t(`pm_cap_reasoning_effort_${effort}`)}</span>}
-              {count > 0 && <span className="shrink-0" title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
-            </div>
+    <article aria-label={agent.display_name} className={cn("surface-raised flex min-w-0 flex-col gap-4 ring-1",
+      active ? "relative overflow-hidden p-5 ring-primary/25" : "justify-between p-4",
+      !active && (health === "ready" ? "ring-border/60" : "ring-destructive/20"))}>
+      {active && <>
+        <Wave className="h-full w-1/2" />
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-primary">
+          <Star aria-hidden className="size-3.5 fill-current" />{t("agent_is_default")}
+        </div>
+      </>}
+      <div className={cn("relative flex gap-3", active && "flex-col @3xl/page:flex-row @3xl/page:items-center")}>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-xl bg-muted shadow-sm ring-1 ring-border/60", active ? "size-11" : "size-9")}>
+            {provider ? <ProviderIcon providerId={agent.provider_id ?? group?.vendor_id ?? ""} className={active ? "size-6" : "size-5"} />
+              : <Icon className={active ? "size-6" : "size-5"} />}
+          </span>
+          <div className="min-w-0">
+            <h3 className={cn("truncate font-semibold", active && "text-lg")} title={agent.display_name}>{agent.display_name}</h3>
+            <p className="truncate text-sm text-muted-foreground" title={[metadata, source, details].filter(Boolean).join("\n")}>{metadata}</p>
+            {active && status}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>
+        {active && actions}
       </div>
+      {!active && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {status || <span className="truncate text-xs text-muted-foreground" title={source}>{source}</span>}
+          {actions}
+        </div>
+      )}
       {children}
     </article>
   );
@@ -477,7 +569,9 @@ function ProviderTarget({ groups, agent, busy, save }: {
         <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
       </div>
       {group && kind && <>
-        <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({ value, label: engines[value] ?? value }))}
+        <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({
+          value, label: value === "acp" ? "Antigravity / ACP" : harnesses.find(h => h.kind === value)?.name ?? value,
+        }))}
           onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
@@ -512,26 +606,26 @@ function SessionDefaults({ defaults, busy, save }: { defaults: AgentSessionDefau
   const current = defaults.permission_mode;
   const caps = defaults.capabilities;
   return (
-    <section className="surface-raised flex min-w-0 flex-col gap-2 p-4 ring-1 ring-border/60">
-      <h3 className="text-base font-medium">{t("agent_default_session_permission")}</h3>
+    <section className="surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between">
       <div className="min-w-0">
-        <div className="relative min-w-0 overflow-x-auto py-1">
-          <SegmentedControl
-            label={t("agent_default_session_permission")}
-            value={current}
-            options={ALL_PERMISSION_MODES.map((mode) => ({
-              value: mode,
-              label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
-              disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
-                (mode === "approval-required" && !caps.enforces_approval_required))),
-            }))}
-            onChange={(mode) => { if (mode !== current) void save(mode); }}
-          />
-        </div>
-        <p className="text-xs text-muted-foreground">
+        <h3 className="font-semibold">{t("agent_default_session_permission")}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">
           {defaults.permission_fallback_reason && t("agent_permission_fallback")}{" "}
           {current === "auto" && caps?.native_auto ? t("agent_auto_native") : t(`agent_permission_desc_${current.replaceAll("-", "_")}`)}
         </p>
+      </div>
+      <div className="min-w-0 overflow-x-auto py-1">
+        <SegmentedControl variant="square"
+          label={t("agent_default_session_permission")}
+          value={current}
+          options={ALL_PERMISSION_MODES.map((mode) => ({
+            value: mode,
+            label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
+            disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
+              (mode === "approval-required" && !caps.enforces_approval_required))),
+          }))}
+          onChange={(mode) => { if (mode !== current) void save(mode); }}
+        />
       </div>
     </section>
   );
