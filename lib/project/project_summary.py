@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import ArtifactComparer, ArtifactCurrencyResolver, RegisteredArtifactResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.artifacts.rendered_artifact import read_render_record, timeline_renders_dir
 from lib.edit_timeline.store import EditTimelineStore, episode_timeline_dir_index
 from lib.episode.episode_sources import stored_source_remaining
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
@@ -80,6 +81,7 @@ class EpisodeSummary(BaseModel):
     duration_seconds: int
     storyboards: ArtifactCount
     videos: ArtifactCount
+    video_ids: set[str] = Field(default_factory=set, exclude=True)
 
 
 class EpisodesSummary(BaseModel):
@@ -165,6 +167,62 @@ def _episodes_summary(episodes: list[EpisodeSummary]) -> EpisodesSummary:
 class ProjectSummaryService(ProjectFactsReader):
     """按读取范围汇总项目，逐集释放产物校验用的脚本快照。"""
 
+    def lobby_pipeline(self, name: str, summary: ProjectSummary) -> dict[str, Any]:
+        """只在大厅聚合各集。每条时间线取最新修订，重复用镜按片段计数。"""
+        episodes = summary.episodes
+        shots = sum(ep.item_count for ep in episodes)
+        assets = sum(item.total for item in summary.assets.values())
+        ready = sum(item.available for item in summary.assets.values())
+        boards = sum(ep.storyboards.total for ep in episodes)
+        drawn = sum(ep.storyboards.available for ep in episodes)
+        videos = sum(len(ep.video_ids) for ep in episodes)
+        clips = video_clips = 0
+        exported = False
+        edited: set[int] = set()
+        if episodes and not summary.needs_repair:
+            root = self.pm.get_project_path(name)
+            available = {ep.episode: ep.video_ids for ep in episodes}
+            for document in EditTimelineStore(self.pm, name).list_documents():
+                if document.episode not in available:
+                    continue
+                track = document.latest.content.clips
+                clips += len(track)
+                video_clips += sum(clip.unit_id in available[document.episode] for clip in track)
+                if track:
+                    edited.add(document.episode)
+                directory = root / timeline_renders_dir(document.episode, document.id)
+                if not exported and directory.is_dir():
+                    exported = any(
+                        path.is_file() and read_render_record(root, path.relative_to(root).as_posix()) is not None
+                        for glob in ("final_cut.*.mp4", "jianying_draft.*.zip")
+                        for path in directory.glob(glob)
+                    )
+
+        # 先提示缺口，再建议交付。已导出只表示有成片或剪映草稿，不代表所有集都已完成。
+        gaps = (
+            ("repair", int(summary.needs_repair)),
+            ("script", sum(not ep.item_count for ep in episodes) if episodes else 1),
+            ("assets", assets - ready),
+            ("replan", sum(ep.needs_replan for ep in episodes)),
+            ("storyboards", boards - drawn),
+            ("videos", shots - videos),
+            ("edit", len(episodes) - len(edited)),
+            ("missing_clips", clips - video_clips),
+            ("source", int(summary.source_remaining)),
+            ("export", int(not exported)),
+        )
+        step, count = next(((key, n) for key, n in gaps if n > 0), ("done", 0))
+        return {
+            "episode_order": [ep.episode for ep in episodes],
+            "shots": shots,
+            "assets": {"ready": ready, "total": assets},
+            "storyboards": {"ready": drawn, "total": boards},
+            "videos": {"ready": videos, "total": shots},
+            "edit": {"clips": clips, "video_clips": video_clips},
+            "state": "exported" if exported else "in_progress" if shots or ready or clips else "draft",
+            "next_step": {"kind": step, "count": count},
+        }
+
     def get_project_summary(
         self,
         project_name: str,
@@ -207,11 +265,13 @@ class ProjectSummaryService(ProjectFactsReader):
         if failure is not None:
             return self._migration_blocked_summary(project, episodes, failure)
         try:
-            resolver: ArtifactComparer | None = (
-                RegisteredArtifactResolver(project_path, project)
-                if currency == "registered"
-                else ArtifactCurrencyResolver(project_path, project=project)
-            )
+            resolver: ArtifactComparer | None
+            if currency == "registered":
+                # 空项目没有可判定的产物，省去打开清单和历史库的成本。
+                has_media = episodes or any(project.get(spec.bucket_key) for spec in ASSET_SPECS.values())
+                resolver = RegisteredArtifactResolver(project_path, project) if has_media else None
+            else:
+                resolver = ArtifactCurrencyResolver(project_path, project=project)
         except ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError:
             resolver = None
         with contextlib.ExitStack() as stack:
@@ -438,18 +498,10 @@ class ProjectSummaryService(ProjectFactsReader):
         else:
             complete_available = 0
             video_blocked = False
-            videos = ArtifactCount.of(
-                self._media_collection(
-                    items,
-                    kind,
-                    "video_clip",
-                    episode=number,
-                    resolver=resolver,
-                    issues=[],
-                    count_replan_as_stale=True,
-                ),
-                total=len(items),
+            video_collection = self._media_collection(
+                items, kind, "video_clip", episode=number, resolver=resolver, issues=[], count_replan_as_stale=True
             )
+            videos = ArtifactCount.of(video_collection, total=len(items))
         store = workspace_ctx.timeline_store if workspace_ctx is not None else EditTimelineStore(self.pm, project_name)
         status = _episode_production_status(
             script_status,
@@ -488,6 +540,7 @@ class ProjectSummaryService(ProjectFactsReader):
         return EpisodeSummary(
             episode=number,
             script_status=script_status,
+            video_ids=set(video_collection["current_ids"]),
             status=status,
             needs_replan=replan,
             item_count=len(items),

@@ -39,7 +39,7 @@ async function fixture(request) {
   if (!episodes.some((ep) => ep.episode === 1)) {
     await post(`${path}/${name}/episodes`, { title: "First light", source_text: "Rain falls over the city." });
   }
-  if (["filmstrip", "manuscript", "timeline", "agent-stream"].includes(values.scenario)) {
+  if (["shots", "filmstrip", "manuscript", "timeline", "agent-stream"].includes(values.scenario)) {
     const count = values.scenario === "timeline" ? 20 : 32;
     const base = `${path}/${name}`;
     await post("/api/v1/onboarding/seen", {});
@@ -211,6 +211,56 @@ async function manuscript(page) {
   return { shots: 32, samples: samples.length, inputToPaintMs: { p50: samples[31], p95, max: samples.at(-1) } };
 }
 
+async function lobby(page) {
+  const request = page.request;
+  const path = "/api/v1/projects";
+  const response = await request.get(path);
+  if (!response.ok()) throw new Error(await response.text());
+  const { projects } = await response.json();
+  if (projects.length > 24) throw new Error("Use a disposable instance with at most 24 projects");
+  const names = new Set(projects.map(project => project.name));
+  for (let i = 1; names.size < 24; i++) {
+    const name = `studio-lobby-probe-${i}`;
+    if (names.has(name)) continue;
+    const created = await request.post(path, { data: {
+      name, title: `First light · ${i}`, content_mode: "drama", generation_mode: "storyboard",
+    } });
+    if (!created.ok()) throw new Error(await created.text());
+    names.add(name);
+  }
+  const seen = await request.post("/api/v1/onboarding/seen");
+  if (!seen.ok()) throw new Error(await seen.text());
+
+  // Start at the first lobby render. Include the list request, layout, paint and
+  // interaction with the mounted search shortcut. Exclude site bootstrap/login.
+  await page.addInitScript(() => {
+    window.lobbyReady = new Promise(resolve => {
+      let start;
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="lobby-topbar"]')) return;
+        start ??= performance.now();
+        const input = document.querySelector('main input[type="search"]');
+        if (!input || document.querySelectorAll("main article").length !== 24) return;
+        observer.disconnect();
+        const check = () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true }));
+          if (document.activeElement !== input) return requestAnimationFrame(check);
+          requestAnimationFrame(() => resolve(performance.now() - start));
+        };
+        requestAnimationFrame(check);
+      });
+      observer.observe(document, { subtree: true, childList: true });
+    });
+  });
+  await page.goto("/app/studio");
+  await page.locator("main article").nth(23).waitFor();
+  const renderToInteractiveMs = await page.evaluate(() => Promise.race([
+    window.lobbyReady, new Promise((_, reject) => setTimeout(() => reject(new Error("Search did not focus")), 3000)),
+  ]));
+  if (renderToInteractiveMs > 150) process.exitCode = 1;
+  return { projects: 24, renderToInteractiveMs };
+}
+
 async function timeline(page) {
   const project = await fixture(page.request);
   // Isolate the test document for high-resolution frame timestamps. Chromium's
@@ -357,11 +407,11 @@ async function assets(page) {
   return { assets: 60, openToPaintMs: { samples, max } };
 }
 
-const scenarios = new Map([["agent-stream", agentStream], ["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline], ["assets", assets]]);
+const scenarios = new Map([["lobby", lobby], ["shots", filmstrip], ["agent-stream", agentStream], ["shell", shell], ["filmstrip", filmstrip], ["manuscript", manuscript], ["timeline", timeline], ["assets", assets]]);
 const run = scenarios.get(values.scenario);
 const baseURL = values["base-url"];
-if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline|agent-stream|assets [--project <name>]");
-if (!values.project && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
+if (!run || !baseURL) throw new Error("Usage: runtime-probe.mjs --base-url <url> --scenario shell|filmstrip|manuscript|timeline|agent-stream|assets|lobby|shots [--project <name>]");
+if ((!values.project || values.scenario === "lobby") && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) {
   throw new Error("Automatic fixture creation requires a local instance");
 }
 const browser = await chromium.launch();

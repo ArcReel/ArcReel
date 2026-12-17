@@ -25,7 +25,7 @@ import { linkParagraphs } from "./script/manuscript";
 import { useSourceFeedback, willGenerateStory } from "./script/useEpisodeSource";
 import { EpisodeActions, NewEpisode } from "./EpisodeActions";
 import { isSessionChange, switchEpisode } from "./studio-location";
-import { STORY_FIELDS, storySetting } from "../pages/project-settings/project-settings-form";
+import { STORY_FIELDS, storySetting } from "./settings/model/project-settings-form";
 
 const SourceImportDialog = lazy(() => import("./script/SourceImportDialog"));
 
@@ -158,7 +158,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   if (!importing && book === undefined && !message && !readError) return <SourceDeskSkeleton />;
   return (
     <fieldset disabled={busy || stale}
-      className="sg-content-enter @container/desk flex min-h-0 min-w-0 flex-1 flex-col"
+      className="@container/desk flex min-h-0 min-w-0 flex-1 flex-col"
       onDragOver={event => {
         event.preventDefault();
         if (event.dataTransfer.types.includes("Files")) setDragging(true);

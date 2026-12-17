@@ -127,6 +127,32 @@ async def import_project_archive(
             await run_noninterruptible_sync(_cleanup_temp_file, path)
 
 
+@router.post("/projects/{name}/duplicate")
+async def duplicate_project(name: str, _t: Translator, archive_service: ArchiveServiceDep):
+    """在服务端复制完整备份，沿用导入校验和重名分配，不在浏览器中暂存大文件。"""
+
+    def _copy():
+        path, filename, exported = archive_service.export_project_with_diagnostics(name, scope="full")
+        try:
+            result = archive_service.import_project_archive(
+                path, uploaded_filename=filename, conflict_policy="rename", translate=_t
+            )
+            diagnostics = exported.to_export_payload(_t)
+            for bucket, items in result.diagnostics.items():
+                diagnostics[bucket].extend(item for item in items if item not in diagnostics[bucket])
+            return {"name": result.project_name, "diagnostics": diagnostics}
+        finally:
+            _cleanup_temp_file(str(path))
+
+    try:
+        async with archive_service.export_materials_held(name, scope="full"):
+            return await run_sync_transaction(_copy)
+    except FileNotFoundError as exc:
+        raise NotFoundError("project_not_found", name=name) from exc
+    except ProjectArchiveValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail.render(_t)) from exc
+
+
 @router.post("/projects/{name}/export/token")
 async def create_export_token(
     name: str,

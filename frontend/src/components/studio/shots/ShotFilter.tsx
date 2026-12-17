@@ -5,16 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SIZES, type useStripSize } from "./strip-size";
 import { isFiltered, matchesShot, SHOT_FILTERS, useShotsView, type EpisodeScriptRead } from "./episode-shots";
-
-const SIZES = ["auto", "s", "m", "l"] as const;
-type StripSize = (typeof SIZES)[number];
-const KEY = "arcreel_studio_strip_size";
-
-export function useStripSize() {
-  const [size, set] = useState<StripSize>(() => SIZES.find((size) => size === localStorage.getItem(KEY)) ?? "auto");
-  return { size, setSize: (next: StripSize) => { localStorage.setItem(KEY, next); set(next); } };
-}
 
 export function ShotFilterControls({ read, density }: { read: EpisodeScriptRead; density?: ReturnType<typeof useStripSize> }) {
   const { t } = useTranslation("dashboard");

@@ -5,6 +5,10 @@ import { useTranslation } from "react-i18next";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { useStudioLayout } from "../layout/useStudioLayout";
 import type { StudioLocation, StudioStage } from "../studio-location";
+import { PreviewCanvas as ShotCanvas, PreviewGrid, StageFrame } from "../shots/ShotPreviewLayout";
+import { stripStyle, useStripSize } from "../shots/strip-size";
+import { useStudio, useStudioProject } from "../studio-context";
+import { SettingsFrame } from "./SettingsFrame";
 
 function Skeleton({ className, children }: { className: string; children: ReactNode }) {
   const { t, ready } = useTranslation("common");
@@ -17,9 +21,9 @@ function Bar({ className = "h-3 w-full" }: { className?: string }) {
   return <div aria-hidden className={`rounded-lg bg-foreground/10 motion-safe:in-data-[sg-motion=full]:animate-pulse ${className}`} />;
 }
 
-function Toolbar({ height }: { height: string }) {
+function Toolbar({ height, children }: { height: string; children?: ReactNode }) {
   return <div className={`flex shrink-0 items-center justify-between gap-4 border-b px-4 ${height}`}>
-    <Bar className="h-4 w-32" /><Bar className="h-8 w-24" />
+    {children ?? <Bar className="h-4 w-32" />}<Bar className="h-8 w-24" />
   </div>;
 }
 
@@ -42,9 +46,9 @@ export function EpisodeSourceSkeleton() {
   </Skeleton>;
 }
 
-function Desk() {
+function Desk({ status }: { status?: ReactNode }) {
   return <>
-    <Toolbar height="h-[48px]" />
+    <Toolbar height="h-[48px]">{status}</Toolbar>
     <div className="min-h-0 flex-1 overflow-hidden px-8 py-7"><Paragraphs /></div>
     <div className="flex shrink-0 items-center gap-3 border-t px-4 py-3">
       <Bar className="mr-auto h-3 w-1/3" /><Bar className="h-8 w-24" /><Bar className="h-8 w-32" />
@@ -52,8 +56,8 @@ function Desk() {
   </>;
 }
 
-export function SourceDeskSkeleton() {
-  return <Skeleton className="flex min-h-0 flex-1 flex-col"><Desk /></Skeleton>;
+export function SourceDeskSkeleton({ status }: { status?: ReactNode }) {
+  return <Skeleton className="flex min-h-0 flex-1 flex-col"><Desk status={status} /></Skeleton>;
 }
 
 export function InspectorSkeleton() {
@@ -98,29 +102,43 @@ export function EditStageSkeleton({ header, portrait = false }: { header?: React
   </Skeleton>;
 }
 
-export function ShotsStageSkeleton({ portrait = false }: { portrait?: boolean }) {
-  const { t, ready } = useTranslation("dashboard");
-  return <Skeleton className="@container flex min-h-0 flex-1 flex-col">
-    {ready && <span className="sr-only">{t("studio_script_loading")}</span>}
-    <div className="@container-size flex min-h-0 flex-1 items-center justify-center bg-muted/65 p-3 dark:bg-[#0D0F13]">
-      <PreviewCanvas portrait={portrait} />
+function ShotsPlaceholder({ stagePx, portrait = false, reference = false, status }: {
+  stagePx: number; portrait?: boolean; reference?: boolean; status?: ReactNode;
+}) {
+  const { size } = useStripSize();
+  return <>
+    <ShotCanvas>
+      <PreviewGrid portrait={portrait}><StageFrame portrait={portrait} /></PreviewGrid>
+    </ShotCanvas>
+    <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
+      <div className="mr-auto min-w-0 flex-1">{status ?? <Bar className="h-4 w-1/3" />}</div>
+      <Bar className={reference ? "h-7 w-24" : "h-[calc(1.75rem+6px)] w-32 rounded-full"} />
     </div>
-    <div className="flex shrink-0 items-center justify-between px-3 py-2">
-      <Bar className="h-4 w-1/3" /><Bar className="h-8 w-36" />
+    <div className="glass-surface mx-2.5 mb-2.5 flex shrink-0 items-center gap-1 rounded-2xl px-2">
+      <Bar className="h-7 w-16" />
+      <div style={stripStyle(size, stagePx, portrait)} className="flex min-w-0 flex-1 gap-2 overflow-hidden p-2">
+        {[1, 2, 3, 4, 5, 6, 7, 8].map(id =>
+          <Bar key={id} className="h-(--strip-h) w-(--strip-w) shrink-0" />)}
+      </div>
+      <Bar className="h-7 w-24" />
     </div>
-    <div className="glass-surface mx-2.5 mb-2.5 flex shrink-0 gap-2 overflow-hidden rounded-2xl p-2">
-      {[1, 2, 3, 4, 5, 6, 7].map(i =>
-        <Bar key={i} className="aspect-video h-15 shrink-0 @min-[700px]:h-20 @min-[1100px]:h-28" />)}
-    </div>
+  </>;
+}
+
+export function ShotsStageSkeleton({ status }: { status?: ReactNode }) {
+  const { layout } = useStudio();
+  const project = useStudioProject();
+  return <Skeleton className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <ShotsPlaceholder stagePx={layout.stagePx} portrait={project?.aspect_ratio === "9:16"}
+      reference={project?.generation_mode === "reference_video"} status={status} />
   </Skeleton>;
 }
 
-function StageSkeleton({ stage }: { stage: StudioStage | Exclude<StudioLocation["view"], "workbench"> }) {
+function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage | "source" | "assets" }) {
   if (stage === "assets") return <AssetCatalogSkeleton />;
   if (stage === "edit") return <EditStageSkeleton />;
-  if (stage === "shots") return <ShotsStageSkeleton />;
-  if (stage === "source" || stage === "script") return <SourceDeskSkeleton />;
-  return <Skeleton className="flex flex-col"><Toolbar height="h-[48px]" /></Skeleton>;
+  if (stage === "shots") return <Skeleton className="flex min-h-0 flex-1 flex-col overflow-hidden"><ShotsPlaceholder stagePx={stagePx} /></Skeleton>;
+  return <SourceDeskSkeleton />;
 }
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
@@ -138,27 +156,110 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
-      <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
-        {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
-          {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
-        </div>}
-        <div className={stage === "edit" ? "flex min-w-0 flex-1 flex-col" : "surface-island flex min-w-0 flex-1 flex-col overflow-hidden"}>
-          <StageSkeleton stage={stage} />
+      {stage === "settings" ? <ProjectSettingsSkeleton /> : (
+        <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
+          {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
+            {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
+          </div>}
+          <div className={stage === "edit" ? "flex min-w-0 flex-1 flex-col" : "surface-island flex min-w-0 flex-1 flex-col overflow-hidden"}>
+            <StageSkeleton stage={stage} stagePx={layout.stagePx} />
+          </div>
+          {layout.inspectorPx > 0 && <div className="surface-island shrink-0 overflow-hidden" style={{ width: layout.inspectorPx }}>
+            <div className="flex h-10 items-center border-b px-3"><Bar className="h-4 w-20" /></div>
+            <div className="p-3">{stage === "assets" ? <AssetInspectorSkeleton /> : <InspectorSkeleton />}</div>
+          </div>}
         </div>
-        {layout.inspectorPx > 0 && <div className="surface-island shrink-0 overflow-hidden" style={{ width: layout.inspectorPx }}>
-          <div className="flex h-10 items-center border-b px-3"><Bar className="h-4 w-20" /></div>
-          <div className="p-3">{stage === "assets" ? <AssetInspectorSkeleton /> : <InspectorSkeleton />}</div>
-        </div>}
+      )}
+    </div>
+  </div>;
+}
+
+function SettingsPlaceholder() {
+  const nav = <div className="flex gap-0.5 overflow-hidden @3xl/settings:flex-col">
+    {[1, 2, 3, 4, 5, 6].map(id => <div key={id} className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-2.5 first:bg-muted">
+      <Bar className="size-4" /><Bar className="h-3 w-16" />
+    </div>)}
+  </div>;
+  return <SettingsFrame nav={nav}>
+    <div className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
+      <div className="mx-auto flex max-w-3xl flex-col gap-3">
+        <div className="flex h-9 items-center px-2 pt-2"><Bar className="h-5 w-16" /></div>
+        <div className="surface-island space-y-4 p-5">
+          <Bar className="h-5 w-20" />
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+            <div className="space-y-2"><Bar className="h-4 w-16" /><div className="flex gap-2"><Bar className="h-10 w-24" /><Bar className="h-10 w-24" /></div></div>
+            <div className="space-y-2"><Bar className="h-4 w-16" /><Bar className="h-4 w-32" /><Bar className="h-4 w-2/3" /></div>
+          </div>
+        </div>
+        <div className="surface-island space-y-4 p-5">
+          <div className="space-y-1"><Bar className="h-5 w-20" /><Bar className="h-5 w-2/3" /></div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[1, 2].map(id => <div key={id} className="space-y-1.5"><Bar className="h-4 w-12" /><Bar className="h-8" /></div>)}
+            {[3, 4].map(id => <div key={id} className="space-y-1.5 sm:col-span-2"><Bar className="h-4 w-12" /><Bar className="h-14" /></div>)}
+          </div>
+        </div>
+        <div className="surface-island space-y-4 p-5">
+          <Bar className="h-5 w-24" />
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            {[1, 2].map(id => <div key={id} className="space-y-1.5"><Bar className="h-4 w-28" /><Bar className="h-8 w-28" /><Bar className="h-4" /></div>)}
+          </div>
+        </div>
+      </div>
+    </div>
+  </SettingsFrame>;
+}
+
+export function ProjectSettingsSkeleton() {
+  return <Skeleton className="flex min-h-0 flex-1 flex-col"><SettingsPlaceholder /></Skeleton>;
+}
+
+export function FileRowsSkeleton() {
+  return <Skeleton className="space-y-3 p-3">
+    <Bar className="h-4 w-2/3" /><Bar className="h-4 w-1/2" /><Bar className="h-4 w-3/4" />
+  </Skeleton>;
+}
+
+function LobbyCardPlaceholder({ resume = false }: { resume?: boolean }) {
+  return <div className={resume
+    ? "surface-island grid grid-cols-1 overflow-hidden md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]"
+    : "surface-island overflow-hidden"}>
+    <Bar className="aspect-video w-full rounded-none" />
+    <div className={resume ? "flex min-w-0 flex-col justify-evenly gap-4 p-4 sm:px-8 sm:py-6" : "flex min-w-0 flex-1 flex-col gap-3 p-4"}>
+      <div className="space-y-1">
+        <Bar className={resume ? "h-9 w-3/4" : "h-6 w-2/3"} />
+        <div className="space-y-1.5">
+          {!resume && <Bar className="h-5 w-1/3" />}
+          <Bar className="h-4 w-1/2" />
+        </div>
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        {[1, 2, 3, 4].map(id => <div key={id} className="space-y-1.5">
+          <Bar className="h-1" /><Bar className="h-4 w-2/3" /><Bar className="h-4 w-1/2" />
+        </div>)}
+      </div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="w-1/2 space-y-1"><Bar className="h-5" /><Bar className="h-4 w-2/3" /></div>
+        {resume && <Bar className="h-9 w-28" />}
       </div>
     </div>
   </div>;
 }
 
-export function LobbyCardsSkeleton() {
-  return <div aria-busy className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
-    {[1, 2, 3, 4].map(card => <div key={card} className="space-y-3">
-      <Bar className="aspect-video w-full rounded-xl" /><Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
-    </div>)}
+function LobbyCardsSkeleton() {
+  const { t, ready } = useTranslation("dashboard");
+  return <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
+    <div className="flex flex-wrap items-center gap-3">
+      {ready ? <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
+        : <Bar className="mr-auto h-8 w-28" />}
+      <Bar className="h-8 w-72 max-w-full" /><Bar className="h-8 w-24" />
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Bar className="h-[calc(2rem+6px)] w-72 max-w-full rounded-full" /><Bar className="h-9 w-28" />
+    </div>
+    <LobbyCardPlaceholder resume />
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
+      {[1, 2, 3, 4].map(card => <LobbyCardPlaceholder key={card} />)}
+    </div>
   </div>;
 }
 
@@ -192,18 +293,19 @@ export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) 
   </div>;
 }
 
-export function GlobalBodySkeleton({ assets }: { assets: boolean }) {
-  return <Skeleton className={assets ? "surface-island min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-hidden"}>
-    <div className={assets ? "mx-auto max-w-7xl space-y-6 p-5 md:p-7" : "mx-auto flex max-w-7xl flex-col gap-5 p-6"}>
+export function GlobalBodySkeleton({ assets = false }: { assets?: boolean }) {
+  if (!assets) return <Skeleton className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
+    <LobbyCardsSkeleton />
+  </Skeleton>;
+  return <Skeleton className="surface-island min-h-0 flex-1 overflow-hidden">
+    <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
       <div className="flex flex-wrap items-center gap-3">
         <Bar className="mr-auto h-7 w-24" />
-        <Bar className={assets ? "h-8 w-56" : "h-8 w-72 max-w-full"} />
+        <Bar className="h-8 w-56" />
         <Bar className="h-8 w-28" />
       </div>
-      {assets ? <>
-        <Bar className="h-[calc(2rem+6px)] w-64 max-w-full rounded-full" />
-        <LibraryGridSkeleton type="all" />
-      </> : <LobbyCardsSkeleton />}
+      <Bar className="h-[calc(2rem+6px)] w-64 max-w-full rounded-full" />
+      <LibraryGridSkeleton type="all" />
     </div>
   </Skeleton>;
 }

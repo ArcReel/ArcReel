@@ -158,6 +158,7 @@ export interface ModelSettingEntry {
 }
 
 export interface ProjectData {
+  from_idea?: boolean;
   title: string;
   content_mode: "narration" | "drama" | "ad";
   style: string;
@@ -209,14 +210,36 @@ export interface ProjectData {
   };
 }
 
+interface StageProgress {
+  ready: number;
+  total: number;
+}
+
+export interface LobbyPipeline {
+  episode_order: number[];
+  shots: number;
+  assets: StageProgress;
+  storyboards: StageProgress;
+  videos: StageProgress;
+  edit: { clips: number; video_clips: number };
+  state: "draft" | "in_progress" | "exported";
+  next_step: {
+    kind: "repair" | "script" | "assets" | "replan" | "storyboards" | "videos" | "edit" | "missing_clips" | "source" | "export" | "done";
+    count: number;
+  };
+}
+
 export interface ProjectSummary {
+  content_mode?: ProjectData["content_mode"];
+  aspect_ratio?: string | null;
+  generation_mode?: ProjectData["generation_mode"];
   name: string;
   title: string;
   style: string;
   style_template_id?: string | null;
   style_image?: string | null;
   thumbnail: string | null;
-  status: ProjectStatus | Record<string, never>;
+  status: (ProjectStatus & { pipeline: LobbyPipeline }) | Record<string, never>;
   last_activity_at: string | null;
 }
 

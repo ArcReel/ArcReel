@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { AlertCircle, ChevronDown, ChevronRight, FolderOpen, Hand, Library, Loader2, Settings } from "lucide-react";
@@ -6,12 +6,13 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
 import { BRAND } from "@/branding";
-import { useProjectsStore } from "@/stores/projects-store";
-import { useSegmentThumb } from "@/components/ui/segmented-control";
-import { useProjectLabels } from "./useProjectLabels";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { BrandOrb } from "@/components/ui/orb";
+import { useSegmentThumb } from "@/components/ui/segmented-control";
+import { useProjectsStore } from "@/stores/projects-store";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
+import { projectIndex } from "../lobby/model/lobby-projects";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { AccountRow } from "./AccountRow";
 import { TaskCenterPopover } from "./TaskCenterPopover";
@@ -62,18 +63,23 @@ const navClass = (current: boolean) =>
     current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
   );
 
-export function GlobalTopBar({ labels: suppliedLabels }: { labels?: ReadonlyMap<string, string> }) {
+type EpisodeOrders = ReadonlyMap<string, readonly number[]>;
+
+export function GlobalTopBar() {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const [path] = useLocation();
   const current = path.replace(/\/$/, "");
   const { group, thumb } = useSegmentThumb<HTMLElement>(current, 2);
-  const projects = useProjectsStore(s => s.projects);
-  const projectLabels = useProjectLabels(projects);
-  const labels = suppliedLabels ?? (projects.length ? projectLabels : undefined);
+  const projects = useProjectsStore((s) => s.projects);
+  const { labels, episodeOrders } = useMemo(() => projectIndex(
+    projects,
+    project => getProjectDisplayName(project.title, t("untitled_project")),
+    (title, name) => t("studio_lobby_project_with_id", { title, name }),
+  ), [projects, t]);
   const sessions = useActiveAgents();
   useTaskRefresh(null);
-  const label = (name: string) => labels?.get(name) ?? name;
+  const label = (name: string) => labels.get(name) ?? name;
 
   return (
     <header data-testid="lobby-topbar" className="glass-surface flex h-[52px] shrink-0 items-center gap-0.5 rounded-[1.125rem] px-1 sm:gap-2 sm:px-3">
@@ -96,7 +102,7 @@ export function GlobalTopBar({ labels: suppliedLabels }: { labels?: ReadonlyMap<
         ))}
       </nav>
       <span className="flex-1" />
-      <ActiveAgents sessions={sessions} label={label} />
+      <ActiveAgents episodeOrders={episodeOrders} sessions={sessions} label={label} />
       <TaskCenterPopover labels={labels} />
       <Link
         href={ROUTE_APP_SETTINGS}
@@ -120,7 +126,11 @@ const agentStyles = {
   error: { Icon: AlertCircle, color: "text-destructive", well: "bg-destructive/12" },
 };
 
-function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; label: (name: string) => string }) {
+function ActiveAgents({ sessions, label, episodeOrders }: {
+  sessions: ActiveAgentSession[];
+  label: (name: string) => string;
+  episodeOrders: EpisodeOrders;
+}) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const [, navigate] = useLocation();
@@ -140,9 +150,9 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
         data-testid="lobby-agents"
         aria-label={`${t("studio_lobby_agents")} · ${summary}`}
         data-status={errors ? "error" : waiting ? "attention" : running ? "running" : "idle"}
-        className="sg-agent-capsule sg-press inline-flex h-9 [&>.sg-orb]:size-6 shrink-0 items-center gap-2 rounded-full pr-3 pl-1.5 duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="sg-agent-capsule sg-press inline-flex h-[36px] shrink-0 items-center gap-2 rounded-full pr-3 pl-1.5 duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
-        <BrandOrb busy={running > 0} />
+        <BrandOrb size="md" busy={running > 0} />
         <span className={cn("text-[13px] font-semibold tracking-tight", sessions.length ? "text-foreground max-[380px]:hidden" : "text-muted-foreground")}>
           {t("studio_lobby_agents")}
         </span>
@@ -177,6 +187,8 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
               const group = session.status === "error" ? "error" : session.attention ? "attention" : "running";
               const state = group === "running" ? session.status : group;
               const { Icon, color, well } = agentStyles[group];
+              const position = session.episode_id
+                ? (episodeOrders.get(session.project_name)?.indexOf(session.episode_id) ?? -1) + 1 : 0;
               const name = session.title || t("studio_session_untitled");
               return (
                 <li key={`${session.project_name}\u0000${session.id}`}>
@@ -206,7 +218,9 @@ function ActiveAgents({ sessions, label }: { sessions: ActiveAgentSession[]; lab
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[13px] font-medium text-foreground">
-                        {session.episode_id && <>{t("studio_episode_number", { episode: session.episode_id })} · </>}
+                        {session.episode_id != null && <>{position > 0
+                          ? t("common:episode_position_name", { position })
+                          : t("studio_episode_number", { episode: session.episode_id })} · </>}
                         {name}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">

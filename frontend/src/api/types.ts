@@ -200,6 +200,7 @@ export interface AgentProfileStatus {
 }
 
 export interface CreateProjectPayload {
+  from_idea?: boolean;
   title: string;
   name?: string;
   content_mode?: "narration" | "drama" | "ad";

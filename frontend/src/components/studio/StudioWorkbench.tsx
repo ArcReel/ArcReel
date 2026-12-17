@@ -100,10 +100,10 @@ function StudioProject({
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);
   useEffect(() => {
-    if (location.view !== "workbench" || location.episode === null) return;
+    if (location.view === "settings" || (location.view === "workbench" && !location.episode)) return;
     // 项目记忆只恢复工作位置，不能把一次审片请求存成下次返回的自动播放。
-    setLastWorkbenchHref(buildStudioPath({ ...location, review: undefined }));
-    rememberEpisode(project, location.episode);
+    setLastWorkbenchHref(buildStudioPath({ ...location, review: undefined, session: null, approvalId: null }));
+    if (location.episode) rememberEpisode(project, location.episode);
   }, [location, project, setLastWorkbenchHref]);
 
   const legacyEpisode = location.legacyAssetEpisode;

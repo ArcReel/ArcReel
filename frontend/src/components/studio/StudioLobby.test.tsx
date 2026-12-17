@@ -10,22 +10,31 @@ import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import i18n from "@/test/i18n";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectSummary } from "@/types";
 import { GlobalShell } from "./shared/GlobalShell";
+import { StudioLobbySkeleton } from "./shared/StudioSkeleton";
 import { StudioLobby } from "./StudioLobby";
 
 const emptyProject = (title: string): ProjectData => ({
   title, content_mode: "drama", style: "", characters: {}, episodes: [],
 });
 
-const summary = (name: string, title: string): ProjectSummary => ({
+const summary = (name: string, title: string, episodes?: number[]): ProjectSummary => ({
   name,
   title,
   style: "",
   thumbnail: null,
-  status: {},
+  status: episodes ? {
+    assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
+    episodes_summary: { total: episodes.length, scripted: 0, in_production: 0, completed: 0 },
+    pipeline: {
+      episode_order: episodes, state: "draft", shots: 0, assets: { ready: 0, total: 0 }, storyboards: { ready: 0, total: 0 },
+      videos: { ready: 0, total: 0 }, edit: { clips: 0, video_clips: 0 }, next_step: { kind: "script", count: episodes.length },
+    },
+  } : {},
   last_activity_at: null,
 });
 
@@ -54,10 +63,19 @@ async function fillBasics(title: string) {
   fireEvent.click(await screen.findByRole("button", { name: "新建项目" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("项目标题"), { target: { value: title } });
-  fireEvent.click(within(dialog).getByRole("radio", { name: /剧情演绎/ }));
-  fireEvent.click(within(dialog).getByRole("radio", { name: /分镜图生视频/ }));
   return dialog;
 }
+
+it("大厅首次加载时等译文就绪再显示标题", () => {
+  vi.spyOn(i18n, "loadNamespaces").mockReturnValue(new Promise(() => {}));
+  const loading = vi.spyOn(i18n, "hasLoadedNamespace").mockReturnValue(false);
+  const { rerender } = render(<StudioLobbySkeleton />);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+
+  loading.mockRestore();
+  rerender(<StudioLobbySkeleton />);
+  expect(screen.getByRole("heading", { name: "所有项目" })).toBeVisible();
+});
 
 it("区分项目列表加载、失败和空列表，重试后清除失败信息", async () => {
   vi.spyOn(API, "listProjects").mockRejectedValueOnce(new Error("网络中断")).mockResolvedValue({ projects: [] });
@@ -109,7 +127,7 @@ it("没有活跃会话时也能从顶栏打开 Agent 列表", async () => {
 it("只按项目名搜索；同名会话按各自项目直达会话", async () => {
   vi.mocked(API.getActiveTasks).mockReturnValue(new Promise(() => {}));
   vi.spyOn(API, "listProjects").mockResolvedValue({
-    projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡"), summary("sun", "白昼")],
+    projects: [summary("night-a", "夜巡"), summary("night-b", "夜巡", [8, 3]), summary("sun", "白昼")],
   });
   vi.mocked(API.listActiveAgentSessions).mockResolvedValue({
     sessions: [
@@ -121,12 +139,25 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   });
   const router = await openLobby();
 
+  const hero = screen.getByRole("link", { name: /继续创作/ });
+  expect(within(hero).getByRole("heading")).toHaveTextContent(/^夜巡$/);
+  expect(within(hero).getByText("night-a")).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("combobox", { name: "项目排序" }));
+  await user.click(await screen.findByRole("option", { name: "最早活动" }));
+  expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading")[0]).toHaveTextContent("白昼");
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  expect(screen.getByRole("searchbox")).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "night" } });
+  expect(screen.queryByRole("link", { name: /继续创作/ })).not.toBeInTheDocument();
   expect(screen.getByText("没有名称包含「night」的项目")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("searchbox", { name: "按项目名搜索" }), { target: { value: "夜" } });
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Agent · 运行中 2 · 等你确认 1 · 出错 1" }));
+  expect(screen.queryByRole("link", { name: "已删除项目" })).not.toBeInTheDocument();
+  const agent = await screen.findByRole("button", { name: "Agent · 运行中 2 · 等你确认 1 · 出错 1" });
+  for (const status of ["运行中 2", "等你确认 1", "出错 1"]) expect(within(agent).getByText(status)).toBeVisible();
+  fireEvent.click(agent);
   const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("夜巡（night-a） · 运行中"),
@@ -134,6 +165,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
     expect.stringContaining("new · 运行中"),
     expect.stringContaining("白昼 · 出错"),
   ]);
+  expect(rows[1]).toHaveTextContent("第 2 集 · 改稿");
   fireEvent.click(rows[1]!);
   expect(router.history.at(-1)).toBe("/app/studio/night-b/episodes/3/script?session=s-b");
 });
@@ -146,14 +178,28 @@ it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明�
   await user.click(screen.getByRole("button", { name: "新建项目" }));
   await user.click(screen.getByRole("button", { name: "取消" }));
   await user.click(screen.getByRole("button", { name: "新建项目" }));
+  await user.type(screen.getByLabelText("项目标题"), "夜色");
   await user.click(screen.getByLabelText("原文"));
   await user.paste("第一章 夜色");
+  await user.click(screen.getByRole("radio", { name: /^已有剧本/ }));
+  expect(screen.getByRole("radio", { name: /剧情演绎/ })).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: /旁白/ }));
+  fireEvent.change(screen.getByLabelText("原文"), { target: { value: "外景 雨夜" } });
+  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  await user.type(screen.getByLabelText("你的灵感"), "未来来信");
+  await user.click(screen.getByRole("radio", { name: /空白项目/ }));
+  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  expect(screen.getByRole("radio", { name: /旁白/ })).toBeChecked();
+  expect(screen.getByLabelText("你的灵感")).toHaveValue("未来来信");
+  await user.click(screen.getByRole("radio", { name: /^小说/ }));
+  expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
   await user.keyboard("{Escape}");
 
   const leave = within(await screen.findByRole("alertdialog"));
   expect(leave.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
   await user.click(leave.getByRole("button", { name: "继续编辑" }));
   expect(screen.getByLabelText("原文")).toHaveValue("第一章 夜色");
+  expect(screen.getByLabelText("项目标题")).toHaveValue("夜色");
   await user.click(screen.getByRole("button", { name: "关闭" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -178,7 +224,7 @@ it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", asy
   expect(create).not.toHaveBeenCalled();
 });
 
-it("别的项目加载期间建好首集，返回大厅可看到新项目和集数，创建弹窗已关闭", async () => {
+it("别的项目加载期间建好首集，返回大厅可看到新项目和下一步，创建弹窗已关闭", async () => {
   const router = memoryLocation({ path: "/app/studio", record: true });
   const Workbench = lazy(() => new Promise<never>(() => {}));
   const episode = createDeferred<{ episode: number }>();
@@ -203,20 +249,16 @@ it("别的项目加载期间建好首集，返回大厅可看到新项目和集�
   await act(async () => router.navigate("/app/studio/old"));
   expect(dialog).not.toBeVisible();
 
-  const card = summary("night", "夜巡");
-  card.status = {
-    assets: {}, needs_repair: false, repair_reason: null, source_remaining: false,
-    episodes_summary: { total: 1, scripted: 0, in_production: 0, completed: 0 },
-  };
+  const card = summary("night", "夜巡", [1]);
   list.mockResolvedValue({ projects: [card] });
   await act(async () => episode.resolve({ episode: 1 }));
   expect(router.history.at(-1)).toBe("/app/studio/old");
   await act(async () => router.navigate("/app/studio"));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: /夜巡/ })).toHaveTextContent("已完成 0 / 1 集");
+  expect(await screen.findByRole("link", { name: /夜巡/ })).toHaveTextContent("编写脚本 · 1 集");
 });
 
-it("灵感起点建第 1 集并只预填新会话，不替创作者发送", async () => {
+it.each(["替未来寄信的快递员", ""])("灵感「%s」建第 1 集并只预填新会话，不替创作者发送", async (idea) => {
   vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧项目")] });
   const create = vi.spyOn(API, "createProject").mockResolvedValue({ success: true, name: "idea", project: emptyProject("送信人") });
   const episode = vi.spyOn(API, "createEpisode").mockResolvedValue({ episode: 1 });
@@ -225,13 +267,13 @@ it("灵感起点建第 1 集并只预填新会话，不替创作者发送", asyn
 
   const dialog = await fillBasics("送信人");
   fireEvent.click(within(dialog).getByRole("radio", { name: /一句灵感/ }));
-  fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: "替未来寄信的快递员" } });
+  if (idea) fireEvent.change(within(dialog).getByLabelText("你的灵感"), { target: { value: idea } });
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并开始构思" })));
 
-  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ from_idea: true, content_mode: "drama" }));
   expect(episode).toHaveBeenCalledWith("idea", { if_empty: true });
   expect(send).not.toHaveBeenCalled();
-  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain("替未来寄信的快递员");
+  expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.text).toContain(idea || "送信人");
   expect(useAssistantStore.getState().composerDrafts[composerDraftKey("idea", null)]?.reference).toEqual({ kind: "episode", episode_id: 1 });
   expect(router.history.at(-1)).toBe("/app/studio/idea/episodes/1/script?session=new");
 });
@@ -248,11 +290,11 @@ it("原文导入失败后重试沿用已建项目，成功后落到整本原文"
 
   const dialog = await fillBasics("长篇");
   fireEvent.change(within(dialog).getByLabelText("原文"), { target: { value: "第一章 夜色" } });
-  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: /创建并导入小说/ })));
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "创建并导入小说" })));
   expect(within(dialog).getByRole("alert")).toHaveTextContent("项目已创建，但原文没有导入：请求过于频繁");
 
   await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "重试" })));
-  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content_mode: "narration", generation_mode: "storyboard" }));
   expect(upload).toHaveBeenCalledTimes(2);
   expect(upload.mock.calls[1]?.slice(0, 2)).toEqual(["book", "source"]);
   expect(upload.mock.calls[1]?.[4]).toMatchObject({ sourceKind: "novel" });

@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
-import { Clapperboard, Plus, Search, Trash2 } from "lucide-react";
-import { settingsSectionPath } from "@/app-routes";
-import { ProjectCard } from "@/components/pages/lobby/ProjectCard";
-import { useProjectCardActions } from "@/components/pages/lobby/useProjectCardActions";
-import { useProjectImport } from "@/components/pages/lobby/useProjectImport";
-import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "@/components/pages/lobby/list-refresh";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Clapperboard, Plus, Search } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
+import { lobbyProjects, projectIndex, type LobbyFilter, type LobbySort } from "./lobby/model/lobby-projects";
+import { LobbyProjectCard } from "./lobby/LobbyProjectCard";
+import { useProjectCardActions } from "./lobby/useProjectCardActions";
+import { useProjectImport } from "./lobby/useProjectImport";
+import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "./lobby/model/list-refresh";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useProjectsStore, type RefreshProjectResult } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
-import { LobbyCardsSkeleton } from "./shared/StudioSkeleton";
-import { useProjectLabels } from "./shared/useProjectLabels";
+import { GlobalBodySkeleton } from "./shared/StudioSkeleton";
 import { NewProjectDialog } from "./lobby/NewProjectDialog";
 import { studioProjectPath } from "./studio-location";
 
@@ -45,7 +46,8 @@ function useStudioProjects() {
     }
   }, []);
 
-  useEffect(() => {
+  // 先发出首屏列表请求，再让顶栏启动会话与任务轮询。
+  useLayoutEffect(() => {
     const unsubscribe = subscribeProjectList(load);
     void invalidateProjectList("initial");
     return () => {
@@ -66,7 +68,7 @@ function useStudioProjects() {
  * 只按项目名搜索；新建项目的四种起点与从备份导入都在同一个新建弹窗里。
  */
 export function StudioLobby() {
-  const { t } = useTranslation("dashboard");
+  const { t, ready } = useTranslation("dashboard");
   const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -76,19 +78,39 @@ export function StudioLobby() {
     projectPath: studioProjectPath,
   });
   const projects = state && "projects" in state ? state.projects : null;
-  // 卡片与顶栏用同一个显示名。附在重名项目后的 ID 不参与搜索。
-  const labels = useProjectLabels(projects);
-  const shown = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    return (projects ?? []).filter(({ title }) =>
-      !q || getProjectDisplayName(title, t("untitled_project")).toLocaleLowerCase().includes(q));
-  }, [projects, query, t]);
+  const [filter, setFilter] = useState<LobbyFilter>("all");
+  const [sort, setSort] = useState<LobbySort>("recent");
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || !search.current ||
+        document.querySelector('[role="dialog"],[role="alertdialog"]')) return;
+      event.preventDefault();
+      search.current.focus();
+      search.current.select();
+    }
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+  const { labels, titles } = useMemo(() => projectIndex(
+    projects ?? [],
+    project => getProjectDisplayName(project.title, t("untitled_project")),
+    (title, name) => t("studio_lobby_project_with_id", { title, name }),
+  ), [projects, t]);
+  const { hero, cards } = useMemo(() => lobbyProjects(projects ?? [], titles, query, filter, sort),
+    [projects, titles, query, filter, sort]);
+  const cardProps = (project: ProjectSummary) => ({
+    project, href: studioProjectPath(project.name), displayName: labels.get(project.name),
+    actions: cardActions.actions, operation: cardActions.operations.get(project.name),
+    exporting: cardActions.exportingProjects.has(project.name), refreshEpoch,
+  });
+  const sortOptions = (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) }));
   const hasProjects = !!projects?.length;
 
+  if (!ready || state === null) return <GlobalBodySkeleton />;
+
   let content;
-  if (state === null) {
-    content = <div role="status" aria-label={t("loading_projects")}><LobbyCardsSkeleton /></div>;
-  } else if ("error" in state) {
+  if ("error" in state) {
     content = (
       <div className="flex flex-col items-start gap-2">
         <p role="alert" className="text-sm wrap-break-word text-destructive">{t("lobby_load_failed", { message: state.error })}</p>
@@ -113,31 +135,23 @@ export function StudioLobby() {
         </EmptyContent>
       </Empty>
     );
-  } else if (shown.length === 0) {
+  } else if (!hero && !cards.length) {
     content = (
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>{t("studio_lobby_search_empty", { query: query.trim() })}</EmptyTitle>
+          <EmptyTitle>{query.trim() ? t("studio_lobby_search_empty", { query: query.trim() }) : t("lobby_filter_empty")}</EmptyTitle>
         </EmptyHeader>
         <EmptyContent>
-          <Button variant="outline" onClick={() => setQuery("")}>{t("studio_lobby_clear_search")}</Button>
+          <Button variant="outline" onClick={() => { setQuery(""); setFilter("all"); }}>{t(query.trim() ? "studio_lobby_clear_search" : "all_projects")}</Button>
         </EmptyContent>
       </Empty>
     );
   } else {
     content = (
-      <ul aria-label={t("lobby_projects_label")} className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
-        {shown.map((project) => (
+      <ul aria-label={t("lobby_projects_label")} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
+        {cards.map(project => (
           <li key={project.name} className="flex min-w-0 flex-col">
-            <ProjectCard
-              project={project}
-              href={studioProjectPath(project.name)}
-              displayName={labels.get(project.name)}
-              actions={cardActions.actions}
-              operation={cardActions.operations.get(project.name)}
-              exporting={cardActions.exportingProjects.has(project.name)}
-              refreshEpoch={refreshEpoch}
-            />
+            <LobbyProjectCard {...cardProps(project)} />
           </li>
         ))}
       </ul>
@@ -146,10 +160,10 @@ export function StudioLobby() {
 
   return (
     <>
-      <main className="sg-content-enter min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
-          <div className="flex min-h-8 flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-xl font-semibold">{t("studio_lobby_title")}</h1>
+      <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-6 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("studio_lobby_title")}</h1>
             {hasProjects ? (
               <>
                 <InputGroup className="w-72 max-w-full">
@@ -157,6 +171,7 @@ export function StudioLobby() {
                     <Search aria-hidden />
                   </InputGroupAddon>
                   <InputGroupInput
+                    ref={search}
                     type="search"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
@@ -165,6 +180,7 @@ export function StudioLobby() {
                     autoComplete="off"
                     spellCheck={false}
                   />
+                  <InputGroupAddon align="inline-end"><kbd aria-hidden>⌘K</kbd></InputGroupAddon>
                 </InputGroup>
                 <Button onClick={() => setCreating(true)}>
                   <Plus aria-hidden data-icon="inline-start" />
@@ -173,14 +189,27 @@ export function StudioLobby() {
               </>
             ) : null}
           </div>
+          {hasProjects && <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-full overflow-x-auto">
+              <SegmentedControl<LobbyFilter> label={t("lobby_filter")} value={filter} onChange={setFilter}
+                options={[
+                  { value: "all", label: t("all") },
+                  { value: "in_progress", label: t("lobby_card_status_in_progress") },
+                  { value: "exported", label: t("lobby_exported") },
+                  { value: "draft", label: t("lobby_draft") },
+                ]} />
+            </div>
+            <Select items={sortOptions} value={sort} onValueChange={(value) => { if (value) setSort(value); }}>
+              <SelectTrigger aria-label={t("lobby_sort")} className="glass-surface rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false} className="sg-popup animate-none!">
+                {sortOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>}
+          {hero && <ResumeHeroIsland {...cardProps(hero)} />}
           {content}
-          <Link
-            href={settingsSectionPath("general", { focus: "deleted-projects" })}
-            className={buttonVariants({ variant: "ghost", size: "sm", className: "self-end text-muted-foreground" })}
-          >
-            <Trash2 aria-hidden data-icon="inline-start" />
-            {t("lobby_deleted_projects")}
-          </Link>
         </div>
       </main>
       {creating && (

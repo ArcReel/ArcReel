@@ -49,7 +49,7 @@ flowchart TB
 | 改动对象 | 入口 |
 | --- | --- |
 | 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/studio/StudioWorkbench.tsx` |
-| 设置页深链和返回目标 | 项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/pages/project-settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本标签页记下的同一项目最近工作台位置。标签页存储写入失败时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。全局设置的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`，项目文件与回收站组件在 `components/pages/project-settings/files/`，旧的项目 `/files` 地址只做重定向 |
+| 设置页深链和返回目标 | 项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/studio/settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本机记下的同一项目最近工作台位置。本地存储不可用时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。全局设置的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`，项目文件与回收站组件在 `components/studio/settings/files/`，旧的项目 `/files` 地址只做重定向 |
 | 项目刷新和配置问题 | `frontend/src/stores/projects-store.ts` 负责合并刷新，写入操作后通过 `components/canvas/shared/refreshAfterWrite.ts` 触发刷新；`frontend/src/stores/config-status-store.ts` 按设置分区提供配置问题状态。 |
 | 工作台「分镜」阶段 | `components/studio/shots/`：`episode-shots.ts` 提供当前集的镜头读模型、修订号与浏览状态（筛选、全集网格、勾选），胶片条、检查器、全集网格和查看器共用；`shot-draft.ts` 按项目、集、镜号保存单镜草稿，同镜修订冲突时保留草稿，作者采用最新版后只提交仍有差异的字段。付费按钮与批量清单共用 `generation/estimate`，提交只经 `actions/generation.ts` 入队，估价与逐项回执文案在 `components/shared/generation/generation-text.ts`。 |
 
@@ -67,7 +67,7 @@ flowchart TB
 
 可见条目通过 `POST /api/v1/projects/{name}/item-locations` 批量定位。请求体 `{"item_ids":["E2S01","S01"]}` 最多含 200 个 ID。响应的 `items` 按请求顺序返回。仅 `found` 返回从 1 开始的 `position`，`deleted`、`ambiguous` 和 `unloaded` 的 `position` 均为 `null`。索引尚未加载时，已存在条目也可能返回 `unloaded` 且 `position` 为 `null`；该接口只查询现有索引，重复调用不会建立索引，客户端待项目事件快照就绪后重新查询仍可见的条目。
 
-从 `/` 或 `/app` 进入 `/app/studio` 大厅。项目工作台使用 `/app/studio/:project/episodes/:episode/:stage`，阶段为 `script`、`assets`、`shots` 或 `edit`。旧书签和会话链接由 `utils/app-link.ts` 转换，共用 `components/studio/studio-location.ts` 的定位规则。审片链接中，`edit?tl=…&t=…` 按整条时间线的秒数定位，`shots?shot=…&preview=video&t=…` 按单镜视频的秒数定位。
+从 `/` 或 `/app` 进入 `/app/studio` 大厅。项目工作台使用 `/app/studio/:project/episodes/:episode/:stage`，阶段为 `script`、`shots` 或 `edit`，项目级原文与资产分别使用 `/app/studio/:project/source` 和 `/app/studio/:project/assets`。旧书签和会话链接由 `utils/app-link.ts` 转换，共用 `components/studio/studio-location.ts` 的定位规则。审片链接中，`edit?tl=…&t=…` 按整条时间线的秒数定位，`shots?shot=…&preview=video&t=…` 按单镜视频的秒数定位。
 
 旧剪辑链接指定了时间线和片段时，若 `t` 落在该片段内，就保留精确时间，否则定位到片段起点。找不到时间线或片段时，仍使用有效的 `t`。没有有效时间的旧片段链接转换时会加上 `preview=clip`，以区别于 Studio 中仅表示选中的 `tl` 和 `clip`。
 

@@ -3,12 +3,9 @@ import { create } from "zustand";
 import {
   safeLocalStorageGet,
   safeLocalStorageSet,
-  safeSessionStorageGet,
-  safeSessionStorageRemove,
-  safeSessionStorageSet,
 } from "@/utils/storage";
 import { STUDIO_COLUMN_WIDTHS as W, type StudioSidebarPreference } from "./layout/plan-layout";
-import { studioProjectPath } from "./studio-location";
+import { buildStudioPath, parseStudioLocation } from "./studio-location";
 
 /**
  * 新工作台的壳层状态：本机布局偏好、推开式抽屉开合，以及「处理完返回原处」的返回栈。
@@ -58,11 +55,16 @@ interface StudioShellState {
 
 const LAST_WORKBENCH_KEY = "arcreel:studio:lastWorkbench:";
 
-/** 项目设置「返回工作台」的目标按项目存在本标签页，刷新设置页后仍能回到原镜、原片段。 */
-function readLastWorkbench(project: string | null): string | null {
-  if (project === null) return null;
-  const href = safeSessionStorageGet(LAST_WORKBENCH_KEY + project);
-  return href?.startsWith(`${studioProjectPath(project)}/episodes/`) ? href : null;
+/** 只恢复本项目的创作对象。用路由模型重建链接，不信任存储里的跳转地址。 */
+export function readLastWorkbench(project: string | null): string | null {
+  if (!project) return null;
+  const href = safeLocalStorageGet(LAST_WORKBENCH_KEY + project);
+  if (!href) return null;
+  const [path, search] = href.split("?");
+  const target = parseStudioLocation(path, search ?? "");
+  if (!target || target.project !== project || target.view === "settings" || target.legacyAssetEpisode ||
+    (target.view === "workbench" && !target.episode)) return null;
+  return buildStudioPath({ ...target, session: null, approvalId: null, review: undefined });
 }
 
 function readPreference(): StudioSidebarPreference {
@@ -146,9 +148,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   setLastWorkbenchHref: (href) => {
     const project = get().project;
     if (project !== null) {
-      const key = LAST_WORKBENCH_KEY + project;
-      // 配额不足时仍能从设置返回当前镜头。刷新后宁可回项目入口，也不沿用旧位置。
-      if (!safeSessionStorageSet(key, href)) safeSessionStorageRemove(key);
+      safeLocalStorageSet(LAST_WORKBENCH_KEY + project, href);
     }
     set({ lastWorkbenchHref: href });
   },

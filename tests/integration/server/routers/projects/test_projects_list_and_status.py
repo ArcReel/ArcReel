@@ -22,7 +22,7 @@ from tests.integration.lib.episode_media_support import valid_video_unit as _val
 from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
 from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
 from tests.integration.lib.episode_media_support import write_source as _write_source
-from tests.integration.lib.project.test_project_summary import _plan_one_episode
+from tests.integration.lib.project.test_project_summary import _episode_with_media, _plan_one_episode
 from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
     create_real_project,
@@ -103,6 +103,17 @@ def _seed_ready_project(tmp_path):
 
 
 class TestProjectsRouter:
+    def test_lobby_distinguishes_assembled_clips_from_exported_video(self, tmp_path, monkeypatch):
+        pm, project_dir = _make_project(tmp_path, "narration")
+        _write_source(pm, project_dir, "完整原文")
+        _episode_with_media(pm, project_dir)
+        pm.update_project("demo", lambda project: project.update(source_remaining=False))
+        with build_projects_client(monkeypatch, pm) as client:
+            pipeline = client.get("/api/v1/projects").json()["projects"][0]["status"]["pipeline"]
+            assert pipeline["edit"] == {"clips": 1, "video_clips": 1}
+            assert pipeline["state"] == "in_progress"
+            assert pipeline["next_step"]["kind"] == "export"
+
     def test_list_and_detail_project_summary_fields_and_fingerprints(self, tmp_path, monkeypatch):
         """列表与详情共用项目摘要口径：无废弃 phase/派生总量，附 style_image 与 asset_fingerprints。"""
         pm, project_dir = _seed_ready_project(tmp_path)
@@ -118,6 +129,16 @@ class TestProjectsRouter:
             assert ready.get("style_template_id") is None
             list_status = ready["status"]
             assert list_status["episodes_summary"]["total"] == 1
+            assert list_status["pipeline"] == {
+                "episode_order": [1],
+                "shots": 1,
+                "assets": {"ready": 0, "total": 1},
+                "storyboards": {"ready": 1, "total": 1},
+                "videos": {"ready": 0, "total": 1},
+                "edit": {"clips": 0, "video_clips": 0},
+                "state": "in_progress",
+                "next_step": {"kind": "assets", "count": 1},
+            }
             assert list_status["assets"]["character"] == {"total": 1, "available": 0, "stale": 0}
             assert "phase" not in list_status
             assert "current_phase" not in list_status

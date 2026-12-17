@@ -10,7 +10,7 @@ import { makeWorkspaceResponse } from "@/test/factories";
 import type { ProjectData, ProjectOverview } from "@/types";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { parseStudioLocation } from "../studio-location";
-import { StudioProjectSettings } from "./StudioProjectSettings";
+import StudioProjectSettings from "./StudioProjectSettings";
 
 const saveButton = () => screen.getByRole("button", { name: "保存" });
 const writtenAt = "2026-01-01T00:00:00.000500+00:00";
@@ -53,14 +53,18 @@ it("回读确认最后一笔梗概后结束保存，下一笔从确认值继续"
   story.mockRejectedValueOnce(new TypeError("失联")).mockRejectedValueOnce(conflict);
   read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "初稿" } }));
   const synopsis = await screen.findByLabelText("梗概");
+  expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   fireEvent.change(synopsis, { target: { value: " 初稿 " } });
   fireEvent.click(saveButton());
   expect(await screen.findByText("已保存")).toBeInTheDocument();
-  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+  read.mockResolvedValue(makeWorkspaceResponse({ ...project, overview: { synopsis: "另窗修改" } }));
   fireEvent.change(synopsis, { target: { value: "续稿" } });
   fireEvent.click(saveButton());
   await screen.findByText(/故事设定冲突/);
   expect(story).toHaveBeenLastCalledWith("demo", { synopsis: "续稿" }, { synopsis: "初稿" });
+  fireEvent.click(screen.getByRole("button", { name: "采用新内容" }));
+  expect(synopsis).toHaveValue("另窗修改");
 });
 
 it.each([
@@ -115,7 +119,7 @@ it.each([
   }
   expect(synopsis).toHaveValue(expected);
   expect(screen.getByRole("radio", { name: full ? /横屏 16:9/ : /竖屏 9:16/ })).toBeChecked();
-  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   expect(screen.getByLabelText(/单集目标时长/)).toHaveValue(123);
 });
 
@@ -142,7 +146,7 @@ it.each(["画幅保存失败", "梗概响应丢失"])("梗概已落盘但%s，�
   fireEvent.click(saveButton());
 
   expect(await screen.findByText("已保存")).toBeInTheDocument();
-  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   expect(story.mock.calls).toEqual([["demo", { synopsis: "本地梗概" }, { synopsis: "" }]]);
   expect(update).toHaveBeenLastCalledWith("demo", { aspect_ratio: "16:9" });
   expect(screen.getByLabelText("题材")).toHaveValue("悬疑");
@@ -315,7 +319,7 @@ it.each([
   fireEvent.click(saveButton());
   await waitFor(() => expect(useAppStore.getState().toast?.text).toMatch(/刷新失败/));
   expect(screen.getByLabelText("梗概")).toHaveValue("新稿");
-  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   act(() => useProjectsStore.getState().setCurrentProject("demo", {
     ...project, overview: { synopsis, theme },
     metadata: { created_at: "2025-12-31T00:00:00Z", updated_at: "2026-01-01T00:00:00.000501Z" },

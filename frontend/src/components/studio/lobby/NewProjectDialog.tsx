@@ -5,11 +5,11 @@ import { Archive, BookOpen, FileText, Lightbulb, Loader2, SquareDashed, X } from
 import { cn } from "cn";
 import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
-import { invalidateProjectList } from "@/components/pages/lobby/list-refresh";
-import { WizardStepBasics, type WizardBasicsValue } from "@/components/pages/create-project/WizardStepBasics";
+import { invalidateProjectList } from "./model/list-refresh";
+import { CreationBasics, type CreationBasicsValue } from "./CreationBasics";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_TEMPLATE_ID } from "@/data/style-templates";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
@@ -34,7 +34,12 @@ const STARTS: readonly { start: ProjectStart; Icon: typeof BookOpen }[] = [
   { start: "backup", Icon: Archive },
 ];
 
-const SOURCE_KIND: Partial<Record<ProjectStart, SourceKind>> = { novel: "novel", screenplay: "screenplay" };
+interface SourceDraft {
+  text: string;
+  file: File | null;
+}
+
+const EMPTY_SOURCE: SourceDraft = { text: "", file: null };
 
 /** 项目建好后后续步骤（导入原文、建第 1 集）失败：保留输入，重试时沿用已建项目，不再建第二个。 */
 interface Created {
@@ -88,14 +93,21 @@ export function NewProjectDialog({
   const agentKnown = useConfigStatusStore((s) => s.initialized);
 
   const [start, setStart] = useState<ProjectStart>("novel");
-  const [basics, setBasics] = useState<WizardBasicsValue>({
+  const modeChosen = useRef(false);
+  const [basics, setBasics] = useState<CreationBasicsValue>({
     title: "",
-    contentMode: null,
+    contentMode: "narration",
     aspectRatio: "9:16",
-    generationRoute: null,
+    generationRoute: "storyboard",
   });
-  const [sourceText, setSourceText] = useState("");
-  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sources, setSources] = useState<Record<SourceKind, SourceDraft>>({
+    novel: EMPTY_SOURCE, screenplay: EMPTY_SOURCE,
+  });
+  const sourceKind = start === "novel" || start === "screenplay" ? start : null;
+  const { text: sourceText, file: sourceFile } = sourceKind ? sources[sourceKind] : EMPTY_SOURCE;
+  function updateSource(change: Partial<SourceDraft>) {
+    if (sourceKind) setSources(prev => ({ ...prev, [sourceKind]: { ...prev[sourceKind], ...change } }));
+  }
   const [idea, setIdea] = useState("");
   const [created, setCreated] = useState<Created | null>(null);
   const [busy, setBusy] = useState(false);
@@ -103,16 +115,17 @@ export function NewProjectDialog({
   const [sourceExists, setSourceExists] = useState(false);
 
   const confirmLeave = useConfirmLeave();
-  const requestClose = () => confirmLeave(onClose);
+  const [open, setOpen] = useState(true);
+  const requestClose = () => confirmLeave(() => setOpen(false));
   useLeaveGuard({
-    dirty: Boolean(basics.title.trim() || basics.brief?.trim() || sourceText.trim() || sourceFile || idea.trim()),
+    dirty: open && Boolean(basics.title.trim() || basics.brief?.trim() || idea.trim() ||
+      Object.values(sources).some(source => source.text.trim() || source.file)),
     // 主动提交后仍可切页，在途请求由原有的完成通知接管。
     allowNavigation: () => busy,
     // 创建可能触发计费的原文导入，不能当成离开时的保存操作。
     save: null,
   });
 
-  const sourceKind = SOURCE_KIND[start];
   const isAd = basics.contentMode === "ad";
   const adBlocked = isAd && !!sourceKind;
   const ideaBlocked = start === "idea" && agentKnown && !agentReady;
@@ -120,10 +133,7 @@ export function NewProjectDialog({
   const missing: string[] = [];
   if (start !== "backup") {
     if (!basics.title.trim()) missing.push(t("project_title"));
-    if (!basics.contentMode) missing.push(t("content_mode"));
-    if (!basics.generationRoute) missing.push(t("generation_route"));
     if (sourceKind && !sourceFile && !sourceText.trim()) missing.push(t("studio_new_source_label"));
-    if (start === "idea" && !idea.trim()) missing.push(t("studio_new_idea_label"));
   }
   const blocked = missing.length > 0 || adBlocked || ideaBlocked || (start === "idea" && !agentKnown);
   const hint = missing.length > 0 ? t("wizard_missing", { items: formatNameList(missing, i18n.language) }) : null;
@@ -135,7 +145,7 @@ export function NewProjectDialog({
       return;
     }
     setFailure(null);
-    setSourceFile(file);
+    updateSource({ file });
   }
 
   function onDrop(event: DragEvent) {
@@ -151,9 +161,9 @@ export function NewProjectDialog({
       return { name: created.name, project };
     }
     const { contentMode, generationRoute } = basics;
-    if (!contentMode || !generationRoute) throw new Error(t("wizard_missing", { items: t("content_mode") }));
     const resp = await API.createProject({
       title: basics.title.trim(),
+      ...(start === "idea" && { from_idea: true }),
       content_mode: contentMode,
       aspect_ratio: basics.aspectRatio,
       generation_mode: generationRoute,
@@ -170,7 +180,7 @@ export function NewProjectDialog({
     const assistant = useAssistantStore.getState();
     const draftKey = composerDraftKey(project, null);
     const current = assistant.composerDrafts[draftKey]?.text.trimEnd();
-    const request = t(isAd ? "studio_ad_idea_request" : "studio_idea_request", { idea: idea.trim(), episode });
+    const request = t(isAd ? "studio_ad_idea_request" : "studio_idea_request", { idea: idea.trim() || basics.title.trim(), episode });
     if (!current) {
       assistant.setComposerReference(draftKey, { kind: "episode", episode_id: episode });
     }
@@ -261,7 +271,7 @@ export function NewProjectDialog({
     adBlocked ? (
       <p role="status" className="rounded-lg bg-muted p-3 text-sm">{t("studio_new_ad_single")}</p>
     ) : (
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor={sourceId} className="text-sm font-medium">{t("studio_new_source_label")}</label>
           <input
@@ -291,7 +301,7 @@ export function NewProjectDialog({
               size="icon-xs"
               disabled={busy}
               aria-label={t("studio_new_source_clear", { name: sourceFile.name })}
-              onClick={() => setSourceFile(null)}
+              onClick={() => updateSource({ file: null })}
             >
               <X aria-hidden />
             </Button>
@@ -301,16 +311,13 @@ export function NewProjectDialog({
             id={sourceId}
             value={sourceText}
             disabled={busy}
-            onChange={(event) => setSourceText(event.target.value)}
+            onChange={(event) => updateSource({ text: event.target.value })}
             onDragOver={(event) => event.preventDefault()}
             onDrop={onDrop}
             placeholder={`${t("source_drop")} · ${SOURCE_FILE_FORMATS_LABEL}`}
-            className="min-h-28"
+            className="min-h-20 flex-1 border-dashed bg-muted/30"
           />
         )}
-        <p className="text-sm text-muted-foreground">
-          {t(start === "novel" ? "source_kind_novel_desc" : "source_kind_screenplay_desc")} {t("source_story")}
-        </p>
       </div>
     )
   ) : null;
@@ -342,29 +349,32 @@ export function NewProjectDialog({
 
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) requestClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !busy) requestClose();
+      }}
+      // 退场期间保留整个草稿，直到 Base UI 完成关闭再由大厅卸载。
+      onOpenChangeComplete={(next) => {
+        if (!next) onClose();
       }}
     >
-      <DialogContent size="xl" initialFocus={titleRef}>
+      <DialogContent size="xl" initialFocus={titleRef} className="h-[min(41rem,calc(100dvh-2rem))]">
         <DialogHeader>
           <DialogTitle>{t("new_project")}</DialogTitle>
-          <DialogDescription>{t("studio_new_desc")}</DialogDescription>
         </DialogHeader>
-        <DialogBody>
-          <div className="@container">
-            <div className="grid gap-5 @2xl:grid-cols-[13rem_minmax(0,1fr)]">
-              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex flex-col gap-1">
-                <span className="pb-1 text-xs font-medium text-muted-foreground" aria-hidden>{t("studio_new_starts")}</span>
+        <DialogBody className="p-0 [scrollbar-gutter:auto]">
+          <div className="@container h-full">
+            <div className="grid @2xl:h-full @2xl:grid-cols-[13rem_minmax(0,1fr)] @2xl:grid-rows-1">
+              <div role="radiogroup" aria-label={t("studio_new_starts")} className="flex gap-1 overflow-x-auto border-b bg-muted/40 p-3 @2xl:flex-col @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0">
                 {STARTS.map(({ start: value, Icon }) => {
                   const selected = value === start;
                   return (
                     <label
                       key={value}
                       className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+                        "flex shrink-0 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 @2xl:shrink transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
                         selected ? "border-primary/60 bg-primary/10" : "border-transparent hover:bg-accent",
+                        value === "backup" && "@2xl:mt-auto",
                         locked && !selected && "cursor-not-allowed opacity-60",
                       )}
                     >
@@ -376,6 +386,9 @@ export function NewProjectDialog({
                         disabled={locked && !selected}
                         onChange={() => {
                           setStart(value);
+                          if (!modeChosen.current) {
+                            setBasics(prev => ({ ...prev, contentMode: value === "novel" ? "narration" : "drama" }));
+                          }
                           setFailure(null);
                         }}
                         className="sr-only"
@@ -383,7 +396,7 @@ export function NewProjectDialog({
                       <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
                       <span className="flex min-w-0 flex-col">
                         <span className="text-sm font-medium">{t(`studio_new_start_${value}`)}</span>
-                        <span className="text-xs text-muted-foreground">{t(`studio_new_start_${value}_desc`)}</span>
+                        <span className="hidden text-xs text-muted-foreground @2xl:block">{t(`studio_new_start_${value}_desc`)}</span>
                       </span>
                     </label>
                   );
@@ -391,7 +404,7 @@ export function NewProjectDialog({
               </div>
 
               {start === "backup" ? (
-                <div className="flex flex-col items-start gap-3">
+                <div className="flex flex-col items-start gap-3 p-5 @2xl:overflow-y-auto">
                   <p className="text-sm">{t("studio_new_backup_hint")}</p>
                   <Button disabled={importing} onClick={() => confirmLeave(onImportBackup)}>
                     {importing ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Archive aria-hidden data-icon="inline-start" />}
@@ -399,7 +412,7 @@ export function NewProjectDialog({
                   </Button>
                 </div>
               ) : (
-                <div className="flex min-w-0 flex-col gap-5">
+                <div className="flex min-w-0 flex-col gap-3 px-5 py-4 @2xl:overflow-y-auto">
                   {(failure || (created && !busy)) && (
                     <div role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm wrap-anywhere">
                       <p>{failure ?? t("studio_new_created", { title: basics.title })}</p>
@@ -423,18 +436,19 @@ export function NewProjectDialog({
                     </div>
                   )}
                   <fieldset disabled={locked} className="min-w-0">
-                    <WizardStepBasics
+                    <CreationBasics
                       value={basics}
-                      onChange={setBasics}
+                      onChange={(next) => {
+                        if (next.contentMode !== basics.contentMode) modeChosen.current = true;
+                        setBasics(next);
+                      }}
                       titleRef={titleRef}
                       showBrief={start === "blank"}
-                      routeNote={<p className="text-base font-medium text-foreground">{t("studio_new_route_locked")}</p>}
                     />
                   </fieldset>
                   {!sourceExists && sourceField}
                   {ideaField}
                   {start === "blank" && <p className="text-sm text-muted-foreground">{t(isAd ? "studio_new_blank_ad_hint" : "studio_new_blank_hint")}</p>}
-                  <p className="text-sm text-muted-foreground">{t("studio_new_settings_later")}</p>
                 </div>
               )}
             </div>
@@ -451,8 +465,6 @@ export function NewProjectDialog({
             <Button onClick={() => void submit()} disabled={blocked || busy} aria-describedby={hint ? hintId : undefined}>
               {busy && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
               {t(`studio_new_create_${start}`)}
-              {/* 首次导入原文会调用文本模型生成故事设定，价格随模型而定。 */}
-              {sourceKind ? ` · ${t("agent_approval_estimate_unknown")}` : null}
             </Button>
           )}
         </DialogFooter>

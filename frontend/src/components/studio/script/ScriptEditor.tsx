@@ -13,6 +13,7 @@ import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelC
 import { useStudio, useStudioProject } from "../studio-context";
 import { ScriptStatus } from "../StageHeader";
 import { useStudioScrollMemory } from "../studio-store";
+import { StoryDraftStage } from "../lobby/StoryDraftStage";
 import { useScript } from "./useScriptManuscript";
 import { ScriptCard, type CardAction } from "./ScriptCard";
 import { ScriptStreamingView } from "./ScriptStreamingView";
@@ -100,10 +101,12 @@ function DraftActions() {
 function EmptyScript() {
   const { t } = useTranslation("dashboard");
   const { read, meta, canEdit, running, changeView, begin, askAgent, sourceDirty } = useScript();
+  const project = useStudioProject();
   if (running) return null;
   if (read.status === "loading") return <ScriptCardsSkeleton />;
   if (!canEdit) return <ScriptStatus {...read} />;
   const missing = meta?.source_origin !== "own";
+  if (missing && !sourceDirty && project?.from_idea && meta?.episode === 1) return <StoryDraftStage />;
   return <div className="mx-auto mt-12 max-w-xl space-y-4 text-center">
     <h3 className="font-semibold">{t("studio_script_missing")}</h3>
     <div className="flex flex-wrap justify-center gap-3">
@@ -172,7 +175,7 @@ export function ScriptEditor() {
     void import("./EpisodeSourceView").catch(() => undefined);
     if (!sourceOpened) setSourceOpened(true);
   };
-  return <div ref={editor} className="sg-content-enter sb-editor flex min-h-0 flex-1 flex-col">
+  return <div ref={editor} className="sb-editor flex min-h-0 flex-1 flex-col">
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <nav className="relative z-10 flex h-[48px] shrink-0 items-center gap-1 border-b px-3">
         {meta && <>
