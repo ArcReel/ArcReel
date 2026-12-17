@@ -1,11 +1,13 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Shield, Star, Terminal, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Settings, Shield, Star, Terminal, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
+import { Link } from "wouter";
+import { settingsSectionPath } from "@/app-routes";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -261,6 +263,12 @@ function ModelPicker({
        sessionConfig?.reasoning_effort ? effortLabel(sessionConfig.reasoning_effort) : null]
         .filter(Boolean)
         .join(" · ");
+  const manageAgents = (
+    <Link href={"~" + settingsSectionPath("arcreel-agent")} onClick={() => onPickerOpenChange(false)}
+      className="mt-auto flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
+      <Settings aria-hidden className="size-3.5 shrink-0" />{t("dashboard:agent_manage")}
+    </Link>
+  );
   const SelectedIcon = sources.find((s) => s.key === sourceCandidate?.source)?.icon ?? Bot;
   const effortRows: (ReasoningEffort | null)[] = [null, ...efforts.allowed];
   const defaultRow = efforts.defaultEffort && efforts.allowed.includes(efforts.defaultEffort) ? efforts.defaultEffort : null;
@@ -311,36 +319,39 @@ function ModelPicker({
         ) : loadState === "loading" ? (
           <div className="flex p-2"><AgentOptionsSkeleton columns={2} /></div>
         ) : sources.length === 0 ? (
-          <p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
+          <><p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>{manageAgents}</>
         ) : (
           <>
             <div className="grid max-h-80 min-h-0 grid-cols-[34%_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] divide-x divide-border">
-              <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
-                {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
-                  const active = !needle && source === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setQuery("");
-                        setHighlightKey(null);
-                        setSource(item.key);
-                      }}
-                      className={cn(
-                        "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
-                        active && "bg-primary/12 text-foreground",
-                      )}
-                    >
-                      {item.providerId
-                        ? <ProviderIcon providerId={item.providerId} className="size-4 shrink-0" />
-                        : <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
-                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="flex min-h-0 min-w-0 flex-col">
+                <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
+                  {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
+                    const active = !needle && source === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setQuery("");
+                          setHighlightKey(null);
+                          setSource(item.key);
+                        }}
+                        className={cn(
+                          "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                          active && "bg-primary/12 text-foreground",
+                        )}
+                      >
+                        {item.providerId
+                          ? <ProviderIcon providerId={item.providerId} className="size-4 shrink-0" />
+                          : <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {manageAgents}
               </div>
               <div className="flex min-h-0 min-w-0 flex-col gap-1.5 p-1.5">
                 <InputGroup className="h-8 shrink-0">

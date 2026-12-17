@@ -30,11 +30,12 @@ it("同一订阅可以按模型切换和收藏，原连接收藏保留为默认�
   const star = vi.spyOn(API, "updateAgentModelFavorites").mockImplementation(async (favorites) => ({ favorites }));
   const onSwitchConfig = vi.fn().mockResolvedValue(true);
   const anchor = createRef<HTMLDivElement>();
+  const openChange = vi.fn();
   render(
     <div ref={anchor}>
       <AgentModelPicker
         anchor={anchor} sessionConfig={config} hasExistingSession disabled={false} switching={false}
-        pickerOpen onPickerOpenChange={vi.fn()} onSwitchConfig={onSwitchConfig}
+        pickerOpen onPickerOpenChange={openChange} onSwitchConfig={onSwitchConfig}
       />
     </div>,
   );
@@ -45,6 +46,10 @@ it("同一订阅可以按模型切换和收藏，原连接收藏保留为默认�
   expect(opus).toHaveAttribute("aria-current", "true");
   fireEvent.click(within(opus.closest("li")!).getByRole("button", { pressed: false }));
   expect(star).toHaveBeenCalledWith(["agent:7:sonnet", "agent:7:opus"]);
+  const manage = screen.getByRole("link", { name: "管理 Agent" });
+  expect(manage).toHaveAttribute("href", "/app/settings?section=arcreel-agent");
+  fireEvent.click(manage);
+  expect(openChange).toHaveBeenCalledWith(false);
   fireEvent.click(screen.getByTestId("agent-option-agent:7:sonnet"));
   expect(onSwitchConfig).toHaveBeenCalledWith({ agent_id: 7, model: "sonnet" });
 });

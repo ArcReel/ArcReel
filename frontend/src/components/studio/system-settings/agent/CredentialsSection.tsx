@@ -14,7 +14,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { ALL_PERMISSION_MODES, type CliEngineStatus, type PermissionMode, type AgentSessionDefaultsResponse } from "@/types";
@@ -184,11 +184,24 @@ export function CredentialsSection() {
             await afterChange();
           })} />
         : <p className="sg-settings-enter surface-raised p-4 text-sm ring-1 ring-border/60">{t("agent_no_compatible")}{" "}
-            <Link className="text-primary underline" href={settingsSectionPath("providers", { cap: "text" })}>{t("provider_enable")} →</Link>
+            <Link className="text-primary underline" href={textProviders}>{t("provider_enable")} →</Link>
           </p>)}
-      {!editor && <>
-        <SessionDefaults defaults={data.defaults} busy={busy} save={save} />
-        {!agents.length ? <p className="text-sm text-muted-foreground">{t("agent_group_empty")}</p> : (
+      {!editor && (!agents.length ? (
+        <div className="surface-raised grid grid-cols-1 gap-3 p-5 ring-1 ring-border/60 @xl/page:grid-cols-2">
+          <div className="flex flex-col items-start gap-2">
+            <p className="flex-1 text-sm text-muted-foreground">{t(groups.length ? "agent_provider_hint" : "agent_start_setup")}</p>
+            {groups.length
+              ? <Button onClick={() => changeEditor("provider")}><Bot aria-hidden />{t("agent_start_key")}</Button>
+              : <Link className={buttonVariants()} href={textProviders}><Bot aria-hidden />{t("agent_start_key")}</Link>}
+          </div>
+          <div className="flex flex-col items-start gap-2">
+            <p className="flex-1 text-sm text-muted-foreground">{t("agent_start_account")}</p>
+            <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => changeEditor("oauth")}><UserCheck aria-hidden />{t("agent_start_connect")}</Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <SessionDefaults defaults={data.defaults} busy={busy} save={save} />
           <div className="surface-raised divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
             {agents.map((item) => {
               const local = item.source_kind === "local_acp";
@@ -205,14 +218,20 @@ export function CredentialsSection() {
                     {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
                   model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models} effort={item.reasoning_effort}
                   actions={<>
-                    {!item.is_default && <Button size="sm" variant="outline" disabled={busy || !ready}
-                      onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
-                      {t("agent_set_default")}
-                    </Button>}
-                    <Button size="sm" variant="ghost" disabled={busy || !ready} onClick={() => provider ? setTestAgent(item) : void run(async () => {
-                      setResult(null);
-                      setResult({ id: item.id, response: await API.testAgent(item.id) });
-                    })}><Play aria-hidden />{t("cred_test_label")}</Button>
+                    {item.health_status !== "ready" ? (
+                      <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={repairPath(item)}>
+                        {t(`agent_repair_${item.health_status}`)}
+                      </Link>
+                    ) : <>
+                      {!item.is_default && <Button size="sm" variant="outline" disabled={busy}
+                        onClick={() => void run(async () => { await API.setDefaultAgent(item.id); await afterChange(); })}>
+                        {t("agent_set_default")}
+                      </Button>}
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => provider ? setTestAgent(item) : void run(async () => {
+                        setResult(null);
+                        setResult({ id: item.id, response: await API.testAgent(item.id) });
+                      })}><Play aria-hidden />{t("cred_test_label")}</Button>
+                    </>}
                     <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("cred_edit_label")}
                       onClick={() => provider ? changeEditor(item) : setDialog({ edit: item, initial: item })}><Pencil aria-hidden /></Button>
                     <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t("agent_clone")}
@@ -226,8 +245,8 @@ export function CredentialsSection() {
               );
             })}
           </div>
-        )}
-      </>}
+        </>
+      ))}
       <AlertDialog open={!!testAgent} onOpenChange={(open) => { if (!open) setTestAgent(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -355,6 +374,15 @@ function AcpQuickStart({ onConnect }: Pick<SourceProps, "onConnect">) {
 
 type SaveDefaults = (mode: PermissionMode) => Promise<boolean>;
 
+const textProviders = settingsSectionPath("providers", { cap: "text" });
+
+function repairPath({ health_status, provider_id }: Agent) {
+  if (health_status === "engine_unavailable") return settingsSectionPath("agent-harness");
+  if (health_status === "provider_deleted" || !provider_id) return textProviders;
+  const custom = /^custom-(\d+)$/.exec(provider_id);
+  return providerSettingsPath(custom ? { custom: Number(custom[1]) } : { preset: provider_id });
+}
+
 function defaultModel(agent: Agent) {
   return agent.model && agent.eligible_models.includes(agent.model) ? agent.model : agent.eligible_models[0];
 }
@@ -381,11 +409,13 @@ function AgentCard({ title, active, source, model, models, effort, status, actio
             {active && <Badge>{t("agent_is_default")}</Badge>}
             <Badge variant="outline">{source}</Badge>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
             {status}
-            <span translate="no" className="max-w-full truncate" title={model ?? undefined}>{model || t("agent_cli_default")}</span>
-            {effort != null && <span>{t("agent_reasoning_effort_label")} {t(`pm_cap_reasoning_effort_${effort}`)}</span>}
-            {count > 0 && <span title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span translate="no" className="min-w-0 truncate" title={model ?? undefined}>{model || t("agent_cli_default")}</span>
+              {effort != null && <span className="shrink-0">{t("agent_effort_short")} {t(`pm_cap_reasoning_effort_${effort}`)}</span>}
+              {count > 0 && <span className="shrink-0" title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
+            </div>
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>
@@ -428,7 +458,7 @@ function ProviderTarget({ groups, agent, busy, save }: {
     subset !== (agent?.models ?? null) || provider !== agent?.provider_id || effort !== (agent?.reasoning_effort ?? null);
   const canSave = group ? choices.length > 0 : !!name.trim();
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
-  const link = !group ? settingsSectionPath("providers", { cap: "text" }) : providerSettingsPath(group.credential_type === "custom"
+  const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id, model: selected } : { preset: group.provider_id, model: selected });
 
   return (
