@@ -120,9 +120,9 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
         className="absolute top-1.5 right-2 text-muted-foreground" onClick={() => setExpanded(!expanded)}>
         {expanded ? <Minimize2 /> : <Maximize2 />}
       </Button>}
-      <Textarea ref={paper} aria-label={t("source_import")} value={draft} onChange={event => setDraft(event.target.value)}
+      <Textarea autoResize={false} ref={paper} aria-label={t("source_import")} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={welcome ? t("source_paste") : undefined}
-        className={cn("field-sizing-fixed max-h-none resize-none rounded-none border-0 bg-transparent px-4 py-3.5 text-[1.04rem] leading-[1.9] shadow-none focus-visible:ring-0 dark:bg-transparent",
+        className={cn("max-h-none resize-none rounded-none border-0 bg-transparent px-4 py-3.5 text-[1.04rem] leading-[1.9] shadow-none focus-visible:ring-0 dark:bg-transparent",
           welcome ? ["mr-10 mb-7 w-auto pr-0 pb-0", expanded ? "min-h-[18rem]" : "min-h-[6.5rem]"] : "min-h-0 flex-1")} />
     </div>
   </>;

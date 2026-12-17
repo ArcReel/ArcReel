@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
 import { cn } from "cn";
 import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
@@ -99,6 +100,7 @@ export function EditTracks({ view, player }: {
   view: EditView; player: PreviewPlayer;
 }) {
   const thumbs = useThumbnails();
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
   const [snap, setSnap] = useState(true);
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
@@ -386,7 +388,7 @@ export function EditTracks({ view, player }: {
                 onSelect={() => session.select({ kind: "clip", id: item.clip_id })}
                 className="bg-sky-500/20 text-sky-800 dark:text-sky-200"
               >
-                <TrackClipAudio url={API.getFileUrl(session.project, item.audio_path, null)} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
+                <TrackClipAudio url={API.getFileUrl(session.project, item.audio_path, fingerprints[item.audio_path] ?? null)} duration={item.duration_us / 1e6} width={item.duration_us / 1e6 * pps} />
               </TrackItem>
             ))}
           </Lane>
@@ -420,7 +422,7 @@ export function EditTracks({ view, player }: {
                 <BgmBlock
                   key={item.id}
                   item={item}
-                  url={audio && API.getFileUrl(session.project, audio.audio_path, null)}
+                  url={audio && API.getFileUrl(session.project, audio.audio_path, fingerprints[audio.audio_path] ?? null)}
                   sourceIn={sourceIn}
                   duration={end - start}
                   fadeIn={(audio?.fade_in_us ?? item.fade_in * 1e6) / 1e6}

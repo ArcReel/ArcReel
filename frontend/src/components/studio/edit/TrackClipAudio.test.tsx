@@ -2,7 +2,10 @@ import { render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TrackClipAudio } from "./TrackClipAudio";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("shares one decode across clips, takes absolute stereo peaks and resamples the trimmed window on zoom", async () => {
   const fetchAudio = vi.fn(async () => new Response(new ArrayBuffer(1)));
@@ -28,6 +31,10 @@ it("shares one decode across clips, takes absolute stereo peaks and resamples th
   rerender(<TrackClipAudio url="/broken" duration={1} width={6} />);
   expect(fetchAudio).toHaveBeenCalledTimes(2);
   expect(decode).toHaveBeenCalledTimes(2);
+  rerender(<TrackClipAudio duration={1} width={6} />);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 15_000);
+  rerender(<TrackClipAudio url="/broken" duration={.004} width={6} />);
+  await waitFor(() => expect(paths()).toEqual(["M1 5v10M4 9.5v1"]));
 });
 
 it("keeps a quiet baseline without Web Audio or a source URL", () => {

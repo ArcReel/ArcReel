@@ -234,3 +234,16 @@ async def test_writer_fills_the_other_occurrence_after_selecting_second_passage(
     first, second = read()["segments"]
     assert first["source_anchor"] == {"start": 0, "end": 2}
     assert second == selected
+
+
+async def test_edited_anchor_does_not_cover_another_identical_passage(tmp_path):
+    pm, read, edit = _book(tmp_path)
+    create_episode(pm, "book", source_text="甲乙。\n甲乙。")
+    source = read_episode_source(pm, "book", 1)
+    pm.save_script("book", {"episode": 1, "title": "甲乙", "segments": []}, "episode_1.json")
+    edit(op="insert", item={**json.loads(_shot("甲乙。")), "source_anchor": {"start": 0, "end": 3}})
+    source = set_episode_source_text(pm, "book", 1, SourceEdit(revision=source.revision, text="甲丙。\n甲乙。"))
+    assert read()["segments"][0]["source_anchor"] == {"start": 0, "end": 3}
+    writer = ScriptWriter(pm, "book", source, "next", None)
+    await writer.feed(_shot("甲丙。") + _shot("甲乙。"))
+    assert read()["segments"][-1]["source_anchor"] == {"start": 4, "end": 7}

@@ -302,7 +302,7 @@ If another window also changed the text, compare your draft with the latest vers
 
 In **Episode source**, press Cmd+F or Ctrl+F in the reader to search and use the arrows to move between matches. Select a passage to create a shot, replace the selection or send it to the Agent. Choose **Edit source** to change the text or source type. To import a file, drop it into the reader, confirm the import, review the draft and save.
 
-After you create a shot from a selection or generate a script, click a shot ID beside the source to open that shot. Repeated passages keep their own links. Editing earlier text moves the links with their passages. Deleting an entire selection removes its link.
+After you create a shot from a selection or generate a script, click a shot ID beside the source to open that shot. Repeated passages keep their own links. Editing earlier text moves the links with their passages. Deleting an entire selection removes its link. If you edit or delete one of several identical paragraphs, check the shot links manually when the location of the change is unclear.
 
 Select a shot ID beside a paragraph to open it in **Compare**. Select the paragraph number on the shot to return to the passage. **Compare** shows **Not linked yet** when a passage is missing. For repeated passages, only older shots without a saved source position show **Not linked yet**. You can send up to 500 characters to the Agent to split into shots. For a whole episode, use **Generate script** or **Continue writing**.
 

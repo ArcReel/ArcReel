@@ -104,19 +104,23 @@ class ScriptWriter:
             if not excerpt:
                 continue
             span = row.get("source_anchor")
-            if span:
+            if span is not None:
                 start, end = span["start"], span["end"]
-                if start == end:
+                # 原文或摘录已改时，不得用旧摘录匹配另一处相同段落。
+                if not 0 <= start < end <= len(text):
                     continue
-                # 已确认的选段只覆盖这一处。手改摘录仍按下面的断点规则重新核对。
-                if text[start:end].strip() == excerpt:
-                    if not visual_layer_complete(self.kind, row):
-                        fills.append(_Gap(start, end, None, row))
-                    if end > position:
-                        covered.append((start, end, i))
-                    if not position:
-                        cursor = max(cursor, end)
-                    continue
+                if text[start:end].strip() != excerpt:
+                    # 手动续写的摘录可以从原锚点向后延伸。
+                    if start + len(excerpt) <= end or not text.startswith(excerpt, start):
+                        continue
+                    end = start + len(excerpt)
+                if not visual_layer_complete(self.kind, row):
+                    fills.append(_Gap(start, end, None, row))
+                if end > position:
+                    covered.append((start, end, i))
+                if not position:
+                    cursor = max(cursor, end)
+                continue
             if not visual_layer_complete(self.kind, row):
                 start = text.find(excerpt)
                 if start >= 0:

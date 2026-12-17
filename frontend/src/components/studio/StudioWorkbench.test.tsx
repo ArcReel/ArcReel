@@ -48,6 +48,7 @@ async function openWorkbench(path: string) {
 }
 
 it("导入原文解释改编方式，按字符计数并保护未提交的稿件", async () => {
+  vi.spyOn(CSS, "supports").mockReturnValue(false);
   vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
   await openWorkbench("live/source");
   const draft = await screen.findByRole("textbox", { name: "导入" });
@@ -70,6 +71,7 @@ it("导入原文解释改编方式，按字符计数并保护未提交的稿件"
   expect(stage.getByText("4 字")).toBeVisible();
   fireEvent.click(stage.getByRole("button", { name: "展开输入框" }));
   fireEvent.click(stage.getByRole("button", { name: "收起输入框" }));
+  expect(draft).not.toHaveAttribute("style", expect.stringContaining("height:"));
   expect(draft).toHaveValue("🌧雨落。");
   expect(pick).toBeDisabled();
   expect(submit).toBeEnabled();

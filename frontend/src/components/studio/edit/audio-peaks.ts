@@ -23,7 +23,8 @@ async function envelope(buffer: AudioBuffer): Promise<Envelope> {
   return { peaks, rate: buffer.sampleRate / stride };
 }
 
-const cache = new Map<string, Envelope | undefined>();
+const FAILURE_TTL_MS = 15_000;
+const cache = new Map<string, { data: Envelope | undefined; expiresAt: number }>();
 const pending = new Map<string, Promise<Envelope | undefined>>();
 const queue: (() => void)[] = [];
 let available = 2;
@@ -58,16 +59,15 @@ async function decode(url: string) {
 
 export function audioPeaks(url: string) {
   const hit = cache.get(url);
-  if (cache.has(url)) {
+  if (hit && hit.expiresAt > Date.now()) {
     cache.delete(url);
     cache.set(url, hit);
-    return Promise.resolve(hit);
+    return Promise.resolve(hit.data);
   }
   let job = pending.get(url);
   if (!job) {
     job = decode(url).then(result => {
-      // Cache failures too, so remounting a clip does not retry a broken URL.
-      cache.set(url, result);
+      cache.set(url, { data: result, expiresAt: result ? Infinity : Date.now() + FAILURE_TTL_MS });
       if (cache.size > 48) cache.delete(cache.keys().next().value!);
       return result;
     }).finally(() => pending.delete(url));
