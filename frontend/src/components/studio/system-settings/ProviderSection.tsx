@@ -76,7 +76,7 @@ export function ProviderSection() {
     );
   }
 
-  if (!active) return <ProviderGallery vendors={vendors} providers={providers} cap={cap} query={query} setQuery={setQuery} />;
+  if (!active) return <ProviderGallery vendors={vendors} cap={cap} query={query} setQuery={setQuery} />;
   const choices = vendors.map((v) => ({ label: v.label, value: (v.plans.find((p) => p.configured) ?? v.plans[0]).href }));
   const showPlans = vendor && vendor.plans.length > 1;
   const detail = creating ? (
@@ -117,7 +117,7 @@ export function ProviderSection() {
   ) : <p className="p-6 text-sm text-muted-foreground">{t("select_provider")}</p>;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="sg-settings-enter flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
         <Link className={buttonVariants({ variant: "ghost", size: "sm" })} href={hub} replace>
           <ArrowLeft aria-hidden />{t("provider_back")}

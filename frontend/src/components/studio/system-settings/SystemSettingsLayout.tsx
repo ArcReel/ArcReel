@@ -90,7 +90,7 @@ export function SystemSettingsLayout() {
             return (
               <li key={id} className={id === "usage" ? "my-2 border-y border-border py-2" : undefined}>
                 {(id === "providers" || id === "general") && (
-                  <h2 className="hidden px-2 py-1.5 text-xs font-medium text-muted-foreground min-[1180px]:block">
+                  <h2 className="hidden px-2 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-subtle-foreground min-[1180px]:block">
                     {t(id === "providers" ? "dashboard:settings_ai" : "dashboard:settings_system")}
                   </h2>
                 )}
@@ -101,8 +101,8 @@ export function SystemSettingsLayout() {
                   aria-current={active ? "page" : undefined}
                   title={label}
                   className={cn(
-                    "relative flex min-h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
-                    active ? "bg-primary/12 font-medium text-foreground" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
+                    "sg-press relative flex min-h-9 items-center justify-center gap-2 rounded-lg text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[1180px]:justify-start min-[1180px]:px-2 min-[1180px]:py-1.5",
+                    active ? "bg-primary/10 font-medium text-foreground shadow-[inset_0_0_0_1px_var(--sg-brand-soft-2)]" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >
                   <Icon aria-hidden className={cn("size-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />

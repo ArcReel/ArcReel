@@ -224,16 +224,17 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
   };
 
   let body;
-  if (state.status === "loading") {
-    body = <p className="flex min-h-[60px] items-center px-4 py-3 text-sm text-muted-foreground">{t("dashboard:deleted_projects_loading")}</p>;
+  if (state.status === "loading" || (state.status === "ready" && !state.listing.projects.length)) {
+    // 单行项目的两行文字（5 + 4）和上下内边距（3 × 2）随根字号同步缩放。
+    body = <p className="flex min-h-15 items-center px-4 py-3 text-sm text-muted-foreground">
+      {t(state.status === "loading" ? "dashboard:deleted_projects_loading" : "dashboard:deleted_projects_empty")}
+    </p>;
   } else if (state.status === "error") {
     body = (
       <p role={waiting.length ? undefined : "alert"} className="px-4 py-3 text-sm wrap-break-word text-destructive">
         {t("dashboard:deleted_projects_load_failed", { message: state.message })}
       </p>
     );
-  } else if (state.listing.projects.length === 0) {
-    body = <p className="px-4 py-3 text-sm text-muted-foreground">{t("dashboard:deleted_projects_empty")}</p>;
   } else {
     body = (
       <ul className="flex flex-col divide-y divide-border">

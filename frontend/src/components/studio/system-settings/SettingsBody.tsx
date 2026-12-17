@@ -20,7 +20,7 @@ export function SettingsBody({ tier, children }: { tier: ContainerTier; children
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="sg-settings-enter flex min-h-0 min-w-0 flex-1 flex-col">
       <FooterSlotContext.Provider value={footerSlot}>
         {tier === "bleed" ? (
           <main className="@container/page relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>

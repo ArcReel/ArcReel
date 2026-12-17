@@ -15,6 +15,7 @@ export const ACP_CUSTOM_PRESET_ID = "acp-custom";
 
 interface Props {
   mode: "create" | "edit";
+  registry?: AcpRegistryEntry[];
   presetId: string;
   cliPath: string;
   cliArgs: string[];
@@ -25,6 +26,7 @@ interface Props {
 
 export function AcpLocalCommandEditor({
   mode,
+  registry,
   presetId,
   cliPath,
   cliArgs,
@@ -33,33 +35,13 @@ export function AcpLocalCommandEditor({
   onChangeCliArgs,
 }: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const [entries, setEntries] = useState<AcpRegistryEntry[]>([]);
-  const [loadingRegistry, setLoadingRegistry] = useState(mode === "create");
+  const { entries, loadingRegistry } = useAcpRegistry(mode === "create" && !registry, registry);
   const [confirmUnverified, setConfirmUnverified] = useState(false);
   const installOperation = useRef(0);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (mode !== "create") return;
-    const controller = new AbortController();
-    API.listAcpRegistry({ signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setEntries((res.entries ?? []).filter((entry) => entry.entry_id !== "antigravity"));
-        }
-      })
-      .catch((err: unknown) => {
-        reportNonAbortError("acp:list-registry", err, controller.signal);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingRegistry(false);
-      });
-    return () => {
-      controller.abort();
-      installOperation.current += 1;
-    };
-  }, [mode]);
+  useEffect(() => () => { installOperation.current += 1; }, []);
 
   const selectedEntry = entries.find((e) => e.entry_id === presetId) ?? null;
 
@@ -105,36 +87,7 @@ export function AcpLocalCommandEditor({
     <div className="flex flex-col gap-4">
       {mode === "create" && (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium">{t("dashboard:acp_registry_title")}</span>
-            {loadingRegistry && <Loader2 aria-hidden className="size-3.5 animate-spin text-muted-foreground" />}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant={presetId === ACP_CUSTOM_PRESET_ID || !selectedEntry ? "default" : "outline"}
-              data-testid="acp-source-custom"
-              onClick={() => selectEntry(null)}
-            >
-              <Terminal aria-hidden data-icon="inline-start" />
-              {t("dashboard:acp_custom_command_option")}
-            </Button>
-            {entries.map((entry) => (
-              <Button
-                key={entry.entry_id}
-                type="button"
-                size="xs"
-                variant={presetId === entry.entry_id ? "default" : "outline"}
-                data-testid={`acp-registry-entry-${entry.entry_id}`}
-                onClick={() => selectEntry(entry)}
-              >
-                <span>{entry.display_name}</span>
-                {entry.installed && <CheckCircle aria-hidden className="size-3 text-good" />}
-              </Button>
-            ))}
-          </div>
-
+          <AcpPresetPicker entries={entries} loadingRegistry={loadingRegistry} presetId={presetId} onSelect={selectEntry} />
           {selectedEntry && (
             <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
@@ -245,5 +198,70 @@ export function AcpLocalCommandEditor({
         <p className="text-xs text-muted-foreground">{t("dashboard:acp_args_literal_hint")}</p>
       </div>
     </div>
+  );
+}
+
+export function useAcpRegistry(enabled: boolean, initial?: AcpRegistryEntry[]) {
+  const [entries, setEntries] = useState<AcpRegistryEntry[]>(initial ?? []);
+  const [loadingRegistry, setLoadingRegistry] = useState(enabled);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    API.listAcpRegistry({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setEntries((res.entries ?? []).filter((entry) => entry.entry_id !== "antigravity"));
+        }
+      })
+      .catch((err: unknown) => {
+        reportNonAbortError("acp:list-registry", err, controller.signal);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingRegistry(false);
+      });
+    return () => controller.abort();
+  }, [enabled]);
+  return { entries, loadingRegistry };
+}
+
+export function AcpPresetPicker({ entries, loadingRegistry, presetId, onSelect }: {
+  entries: AcpRegistryEntry[];
+  loadingRegistry: boolean;
+  presetId?: string;
+  onSelect: (entry: AcpRegistryEntry | null) => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium">{t("dashboard:acp_registry_title")}</span>
+        {loadingRegistry && <Loader2 aria-hidden className="size-3.5 animate-spin text-muted-foreground" />}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="xs"
+          variant={presetId === ACP_CUSTOM_PRESET_ID ? "default" : "outline"}
+          data-testid="acp-source-custom"
+          onClick={() => onSelect(null)}
+        >
+          <Terminal aria-hidden data-icon="inline-start" />
+          {t("dashboard:acp_custom_command_option")}
+        </Button>
+        {entries.map((entry) => (
+          <Button
+            key={entry.entry_id}
+            type="button"
+            size="xs"
+            variant={presetId === entry.entry_id ? "default" : "outline"}
+            data-testid={`acp-registry-entry-${entry.entry_id}`}
+            onClick={() => onSelect(entry)}
+          >
+            <span>{entry.display_name}</span>
+            {entry.installed && <CheckCircle aria-hidden className="size-3 text-good" />}
+          </Button>
+        ))}
+      </div>
+    </>
   );
 }

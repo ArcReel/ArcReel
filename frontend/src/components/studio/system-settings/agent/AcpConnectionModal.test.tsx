@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpRegistryResponse, EngineAuthProbe } from "@/types/agent/agent-connection";
+import userEvent from "@testing-library/user-event";
+import { CredentialsSection } from "./CredentialsSection";
 import { AddCredentialModal } from "./AddCredentialModal";
 
 const agyLoggedIn: EngineAuthProbe = {
@@ -101,6 +103,38 @@ describe("ACP & Antigravity connection modal", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("没有供应商时直接展示订阅接入，切换 ACP 后用预置命令和参数打开表单", async () => {
+    const user = userEvent.setup();
+    respondAt("GET", "/agent/connections", () => ({ connections: [] }));
+    respondAt("GET", "/agent/model-options", () => ({ provider_groups: [] }));
+    respondAt("GET", "/agent/session-defaults", () => ({ permission_mode: "auto" }));
+    respondAt("GET", "/agent/cli/status", () => ({ engines: [
+      { engine_kind: "codex", installed: true, version: "codex-cli 1.2.3" },
+      { engine_kind: "pi", installed: true },
+      { engine_kind: "claude_code", installed: false },
+      { engine_kind: "acp", installed: false },
+    ] }));
+    render(<CredentialsSection />);
+    await user.click(await screen.findByRole("button", { name: "添加 Agent" }));
+    expect(screen.getByText("本机已就绪 1/3")).toBeVisible();
+    expect(screen.getByText("已就绪 1.2.3")).toBeVisible();
+    const acp = within(screen.getByRole("article", { name: "Antigravity" }));
+    expect(acp.getByRole("link", { name: /未安装/ })).toHaveAttribute("href", "/app/settings?section=agent-harness");
+    await user.click(acp.getByRole("button", { name: "连接账号" }));
+    expect(await screen.findByText(/creator@gmail.com/)).toBeVisible();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "供应商模型" }));
+    expect(screen.getByRole("link", { name: /去启用供应商/ })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
+    await user.click(screen.getByRole("button", { name: "本地 ACP 程序" }));
+    const preset = await screen.findByRole("button", { name: "Gemini CLI (ACP)" });
+    expect(screen.queryByText("Antigravity")).not.toBeInTheDocument();
+    await user.click(preset);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByDisplayValue("gemini")).toBeVisible();
+    expect(dialog.getByDisplayValue("--experimental-acp")).toBeVisible();
+    expect(dialog.getByDisplayValue("Gemini CLI (ACP)")).toBeVisible();
   });
 
   it("builds a custom local ACP connection with literal argv array", async () => {

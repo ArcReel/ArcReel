@@ -52,7 +52,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   render(<CredentialsSection />);
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
-  await user.click(screen.getByRole("button", { name: "供应商模型" }));
+  expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
   await user.click(await screen.findByRole("option", { name: "#8 Twin" }));

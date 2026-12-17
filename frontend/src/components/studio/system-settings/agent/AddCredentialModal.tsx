@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { useCredentialForm } from "@/hooks/useCredentialForm";
 import type {
+  AcpRegistryEntry,
   CreateAgentConnectionRequest,
   EngineAuthProbe,
   OAuthLoginStart,
@@ -29,6 +30,7 @@ import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEd
 const ANTIGRAVITY_PRESET_ID = "antigravity";
 interface Props {
   open: boolean;
+  registry?: AcpRegistryEntry[];
   mode?: "create" | "edit";
   initial?: Partial<CreateAgentConnectionRequest>;
   onSubmit: (req: CreateAgentConnectionRequest) => Promise<void>;
@@ -37,6 +39,7 @@ interface Props {
 
 export function AddCredentialModal({
   open,
+  registry,
   mode = "create",
   initial,
   onSubmit,
@@ -269,6 +272,7 @@ export function AddCredentialModal({
             <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
               {isLocalAcp ? (
                 <AcpLocalCommandEditor
+                  registry={registry}
                   mode={mode}
                   presetId={form.presetId || ACP_CUSTOM_PRESET_ID}
                   cliPath={form.cliPath}

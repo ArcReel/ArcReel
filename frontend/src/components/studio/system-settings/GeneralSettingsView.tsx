@@ -47,7 +47,7 @@ export function GeneralSettingsView() {
               // eslint-disable-next-line jsx-a11y/label-has-associated-control -- 内嵌的 Base UI RadioGroupItem 提供单选控件与表单输入。
               <label
                 key={value}
-                className="relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl p-2 ring-1 ring-border transition-colors hover:bg-muted/50 has-data-checked:ring-2 has-data-checked:ring-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-ring"
+                className="sg-card-interactive relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl p-2 ring-1 ring-border hover:bg-muted/50 has-data-checked:ring-2 has-data-checked:ring-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-ring"
               >
                 <RadioGroupItem value={value} className="absolute sr-only" />
                 <ThemePreview theme={value} />

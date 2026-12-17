@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Bot, Star, Loader2, Pencil, Play, Plus, Terminal, Trash2, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
 
@@ -17,12 +18,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
 import type {
-  AgentConnection, AgentProviderGroup, CreateAgentConnectionRequest, TestConnectionResponse,
+  AcpRegistryEntry, AgentConnection, AgentProviderGroup, CreateAgentConnectionRequest, TestConnectionResponse,
 } from "@/types/agent/agent-connection";
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
+import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker, useAcpRegistry } from "./AcpLocalCommandEditor";
 import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
 import { TestResultPanel } from "./TestResultPanel";
@@ -35,15 +37,23 @@ interface Sources {
 }
 
 const engines: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", pi: "Pi", acp: "Antigravity / ACP" };
+type Source = "provider" | "oauth" | "local_acp";
+const oauthEngines = [
+  { kind: "claude_code", name: "Claude Code", plan: "Claude Pro / Max" },
+  { kind: "codex", name: "Codex", plan: "ChatGPT Plus / Pro" },
+  { kind: "acp", name: "Antigravity", plan: "Google Antigravity" },
+];
+const sourceGrid = "grid grid-cols-1 gap-3 @xl/page:grid-cols-3";
+
 export function CredentialsSection() {
   const { t } = useTranslation("dashboard");
   const issues = useSectionConfigIssues("arcreel-agent");
   const [data, setData] = useState<Sources | null>(null);
-  const [editor, setEditor] = useState<"choose" | "oauth" | "provider" | AgentProviderGroup | null>(null);
-  const [statuses, setStatuses] = useState<CliEngineStatus[]>([]);
+  const [editor, setEditor] = useState<Source | AgentProviderGroup | null>(null);
+  const [statuses, setStatuses] = useState<CliEngineStatus[] | null>(null);
   const [testGroup, setTestGroup] = useState<AgentProviderGroup | null>(null);
   const [testMessage, setTestMessage] = useState<{ id: string; message: string; success: boolean } | null>(null);
-  const [dialog, setDialog] = useState<{ edit?: AgentConnection; initial: CreateAgentConnectionRequest } | null>(null);
+  const [dialog, setDialog] = useState<{ edit?: AgentConnection; registry?: AcpRegistryEntry[]; initial: CreateAgentConnectionRequest } | null>(null);
   const [remove, setRemove] = useState<AgentConnection | null>(null);
   const [result, setResult] = useState<{ id: number; response: TestConnectionResponse } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,7 +92,7 @@ export function CredentialsSection() {
     const controller = new AbortController();
     API.listAgentCliStatuses({ signal: controller.signal }).then(({ engines }) => {
       if (!controller.signal.aborted) setStatuses(engines);
-    }, () => { /* Harness 管理页提供重新探测和错误详情。 */ });
+    }, () => { if (!controller.signal.aborted) setStatuses([]); });
     return () => controller.abort();
   }, []);
 
@@ -148,7 +158,7 @@ export function CredentialsSection() {
   });
 
   function harness(kind: string) {
-    const status = statuses.find((item) => item.engine_kind === kind);
+    const status = statuses?.find((item) => item.engine_kind === kind);
     return (
       <Link href={settingsSectionPath("agent-harness")}
         className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs hover:text-primary">
@@ -161,47 +171,24 @@ export function CredentialsSection() {
   const editing = typeof editor === "object" ? editor : null;
   const candidates = editing ? [editing] : groups;
   return (
-    <section className="mx-auto flex max-w-280 flex-col gap-5">
+    <section className="flex flex-col gap-5">
       <ConfigIssueNotice issues={issues} />
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-semibold tracking-tight">
           {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}
         </h2>
         {editor ? <Button key="cancel-add-agent" variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
-          : <Button key="add-agent" disabled={busy} onClick={() => changeEditor("choose")}><Plus aria-hidden />{t("add_credential")}</Button>}
+          : <Button key="add-agent" disabled={busy} onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {editor && !editing && (
-        <div className="flex flex-col items-start gap-2">
-          <div className="grid w-full gap-3 @xl/page:grid-cols-2">
-            <Button className="h-16" variant={editor === "provider" ? "secondary" : "outline"}
-              aria-pressed={editor === "provider"} onClick={() => changeEditor("provider")}>
-              <Bot aria-hidden />{t("agent_provider_group")}
-            </Button>
-            <Button className="h-16" variant={editor === "oauth" ? "secondary" : "outline"}
-              aria-pressed={editor === "oauth"} onClick={() => changeEditor("oauth")}>
-              <UserCheck aria-hidden />{t("agent_auth_mode_subscription")}
-            </Button>
-          </div>
-          <Button variant="ghost" onClick={() => confirmLeave(() => {
-            setEditor("choose");
-            setDialog({ initial: { engine_kind: "acp", auth_mode: "local_acp" } });
-          }, { scope: "agent-target" })}>
-            <Terminal aria-hidden />{t("agent_auth_mode_local_acp")}
-          </Button>
-        </div>
+      {typeof editor === "string" && (
+        <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
+          onConnect={(initial, registry) => setDialog({ initial, registry })} />
       )}
-      {editor === "oauth" && <div className="flex flex-wrap gap-2">
-        {["claude_code", "codex", "acp"].map((kind) => (
-          <Button key={kind} variant="outline" onClick={() => setDialog({ initial: { engine_kind: kind, auth_mode: "oauth" } })}>
-            {kind === "acp" ? "Antigravity" : engines[kind]}
-          </Button>
-        ))}
-      </div>}
       {(editor === "provider" || editing) && (candidates.length
         ? <ProviderTarget groups={candidates} defaults={defaults} save={save} busy={busy}
             favorites={data.favorites} toggleFavorite={toggleFavorite} />
-        : <p className="text-sm">{t("agent_no_compatible")}{" "}
+        : <p className="sg-settings-enter surface-raised p-4 text-sm ring-1 ring-border/60">{t("agent_no_compatible")}{" "}
             <Link className="text-primary underline" href={settingsSectionPath("providers", { cap: "text" })}>{t("provider_enable")} →</Link>
           </p>)}
       {!editor && <>
@@ -280,7 +267,7 @@ export function CredentialsSection() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial}
+      {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial} registry={dialog.registry}
         onSubmit={saveDirect} onClose={() => setDialog(null)} />}
       <AlertDialog open={!!remove} onOpenChange={(open) => { if (!open && !busy) setRemove(null); }}>
         <AlertDialogContent>
@@ -300,6 +287,87 @@ export function CredentialsSection() {
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+interface SourceProps {
+  selected: Source;
+  groups: AgentProviderGroup[];
+  statuses: CliEngineStatus[] | null;
+  onSelect: (source: Source) => void;
+  onConnect: (initial: CreateAgentConnectionRequest, registry?: AcpRegistryEntry[]) => void;
+}
+
+function AgentSources({ selected, groups, statuses, onSelect, onConnect }: SourceProps) {
+  const { t } = useTranslation("dashboard");
+  const prefix = useId();
+  const options = oauthEngines.map((engine) => ({
+    ...engine, status: statuses?.find((item) => item.engine_kind === engine.kind),
+  }));
+  const ready = options.filter(({ status }) => status?.installed).length;
+  const sources = [
+    { id: "provider", icon: Bot, title: t("agent_provider_group"), description: t("agent_provider_hint"),
+      meta: groups.length ? t("agent_provider_totals", { providers: groups.length, models: groups.reduce((n, g) => n + g.models.length, 0) })
+        : t("agent_provider_empty") },
+    { id: "oauth", icon: UserCheck, title: t("agent_auth_mode_subscription"), description: t("agent_oauth_hint"),
+      meta: !statuses ? t("common:loading") : !statuses.length ? t("common:load_failed")
+        : t("agent_harness_ready", { ready, total: options.length }) },
+    { id: "local_acp", icon: Terminal, title: t("agent_auth_mode_local_acp"), description: t("agent_acp_hint"),
+      meta: t("agent_acp_options") },
+  ] as const;
+
+  return (
+    <>
+      <div role="group" aria-label={t("agent_auth_mode_label")} className={sourceGrid}>
+        {sources.map(({ id, icon: Icon, title, description, meta }) => (
+          <button type="button" key={id} aria-label={title} aria-pressed={selected === id}
+            aria-describedby={`${prefix}-${id}-desc ${prefix}-${id}-meta`}
+            onClick={() => { if (selected !== id) onSelect(id); }}
+            className={cn("sg-card-interactive surface-raised flex min-w-0 flex-col gap-2 p-4 text-left text-xs text-muted-foreground",
+              selected === id ? "ring-2 ring-primary bg-primary/[0.04]" : "ring-1 ring-border/60")}>
+            <Icon aria-hidden className="size-5 text-primary" />
+            <span className="text-sm font-semibold text-foreground">{title}</span>
+            <span id={`${prefix}-${id}-desc`} className="max-w-full truncate" title={description}>{description}</span>
+            <span id={`${prefix}-${id}-meta`} className="mt-auto text-subtle-foreground tabular-nums">{meta}</span>
+          </button>
+        ))}
+      </div>
+      {selected === "oauth" && (
+        <div className={cn("sg-settings-enter", sourceGrid)}>
+          {options.map(({ kind, name, plan, status }) => (
+            <article key={kind} aria-label={name}
+              className="sg-card-interactive surface-raised flex min-w-0 flex-col gap-2 p-4 text-sm ring-1 ring-border/60">
+              <h3 className="font-semibold">{name}</h3>
+              <span className="text-xs text-muted-foreground">{plan}</span>
+              {!statuses ? <span className="text-xs text-muted-foreground">{t("common:loading")}</span> : status?.installed
+                ? <span className="truncate text-xs text-good" title={status.version ?? undefined}>
+                    {t("agent_cli_installed")} {status.version?.match(/v?\d+(?:\.\d+)+/)?.[0] ?? status.version}
+                  </span>
+                : <Link className="text-xs text-primary hover:underline" href={settingsSectionPath("agent-harness")}>
+                    {status ? t("agent_cli_not_installed") : t("agent_cli_section_title")} →
+                  </Link>}
+              <Button className="mt-auto" variant="outline" size="sm"
+                onClick={() => onConnect({ engine_kind: kind, auth_mode: "oauth" })}>
+                {t("agent_connect_account")}
+              </Button>
+            </article>
+          ))}
+        </div>
+      )}
+      {selected === "local_acp" && <AcpQuickStart onConnect={onConnect} />}
+    </>
+  );
+}
+
+function AcpQuickStart({ onConnect }: Pick<SourceProps, "onConnect">) {
+  const registry = useAcpRegistry(true);
+  return (
+    <div className="sg-settings-enter surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60">
+      <AcpPresetPicker {...registry} onSelect={(entry) => onConnect({
+        engine_kind: "acp", auth_mode: "local_acp", preset_id: entry?.entry_id ?? ACP_CUSTOM_PRESET_ID,
+        display_name: entry?.display_name, cli_path: entry?.command, cli_args: entry?.args,
+      }, registry.loadingRegistry ? undefined : registry.entries)} />
+    </div>
   );
 }
 
@@ -376,7 +444,7 @@ function ProviderTarget({ groups, defaults, busy, save, favorites, toggleFavorit
     ? { custom: group.credential_id, model: model.model_id } : { preset: group.provider_id, model: model.model_id });
 
   return (
-    <div className="surface-raised flex min-w-0 flex-col gap-4 p-4 ring-1 ring-border/60">
+    <div className="sg-settings-enter surface-raised flex min-w-0 flex-col gap-4 p-4 ring-1 ring-border/60">
       <AgentChoice label={t("providers")} value={group.provider_id} disabled={busy || groups.length === 1}
         items={groups.map((item) => ({ value: item.provider_id, label: item.provider_name }))}
         onChange={(id) => { setProvider(id); setModelId(null); setRouteId(""); }} />
@@ -430,11 +498,11 @@ function SessionDefaults({ data, busy, save }: { data: Sources; busy: boolean; s
         <>
           <p className="text-sm wrap-anywhere">{[source, defaults.model].filter(Boolean).join(" · ")}</p>
           {defaults.hide_reasoning_effort ? <p className="text-sm text-muted-foreground">{t("agent_reasoning_effort_hidden")}</p>
-            : <AgentChoice label={t("agent_reasoning_effort_label")} value={defaults.reasoning_effort ?? "default"}
+            : <div className="sm:max-w-xs"><AgentChoice label={t("agent_reasoning_effort_label")} value={defaults.reasoning_effort ?? "default"}
                 disabled={busy || !efforts.length}
                 items={[{ value: "default", label: t("agent_reasoning_effort_engine") },
                   ...efforts.map((value) => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-                onChange={(value) => void save({ reasoning_effort: efforts.find((effort) => effort === value) ?? null })} />}
+                onChange={(value) => void save({ reasoning_effort: efforts.find((effort) => effort === value) ?? null })} /></div>}
           {!defaults.hide_reasoning_effort && !defaults.reasoning_efforts_known &&
             <p className="text-xs text-muted-foreground">{t("agent_reasoning_effort_unknown")}</p>}
         </>

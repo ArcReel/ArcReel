@@ -22,7 +22,7 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
   const active = tools ? "agent-tools-memory" : section === "access-tokens" ? "external-agent" : section;
   const [, navigate] = useLocation();
   const items: SubnavItem[] = [
-    { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "full" },
+    { section: "arcreel-agent", label: t("settings_arcreel_agent"), tier: "constrained" },
     { section: "agent-harness", label: "Harness", tier: "constrained" },
     { section: "agent-tools-memory", label: t("agent_tools_memory"), tier: "bleed" },
     { section: "external-agent", label: t("settings_external_agent"), tier: "constrained" },

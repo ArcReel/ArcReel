@@ -49,8 +49,13 @@ You can send more messages while the agent works. The server keeps pending messa
 Open **Settings → Agent → Harness** to check installation, version, path source and active leases for Claude Code, Codex, Pi and Antigravity / ACP. Select **Install Managed** to follow download and verification progress, or specify an executable path. Under **Runtime settings**, adjust concurrent sessions and the idle cleanup delay.
 
 1. Under **My Agents**, select **Add Agent**. For **Provider models**, choose a configured provider and a default model for new sessions. Switch between all compatible models in the composer and star your favorites. ArcReel selects the Harness and protocol automatically. Expand **Advanced** to override them.
-2. For **Subscription account (OAuth)**, choose Claude Code, Codex or Antigravity and sign in. For **Local ACP program**, enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
-3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged. Open **External Access** to copy the automatic setup prompt, configure remote MCP manually or manage access tokens on the same page.
+2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
+3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged.
+
+To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. Once you close the dialog, only the prefix is visible.
+
+- **Automatic setup** — Have your token ready and send the copied prompt to your agent. It installs `ArcReel/skills`, configures `/mcp`, asks for your token and calls `list_projects` to verify the connection.
+- **Manual setup** — Run `npx skills add ArcReel/skills`, enter the displayed MCP endpoint in your agent’s settings and use your access token for Bearer authentication.
 
 ArcReel downloads managed releases from official sources, verifies SHA-256 and installs them under `runtime/managed-cli` in the data directory. Pi uses [official releases](https://github.com/earendil-works/pi/releases). Click **Update** to update a managed installation. A failed check leaves the previous version in place. Sessions using the old version can continue running.
 

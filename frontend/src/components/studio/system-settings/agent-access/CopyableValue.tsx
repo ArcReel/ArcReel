@@ -62,7 +62,7 @@ export function CopyableValue({ label, value, copyLabel, multiline = false, clas
           aria-label={copied ? undefined : copyLabel}
           className="shrink-0"
         >
-          {copied ? <Check aria-hidden data-icon="inline-start" /> : <Copy aria-hidden data-icon="inline-start" />}
+          {copied ? <Check className="text-good" aria-hidden data-icon="inline-start" /> : <Copy aria-hidden data-icon="inline-start" />}
           {copied ? t("common:copied") : t("common:copy")}
         </Button>
       </div>

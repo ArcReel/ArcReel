@@ -28,15 +28,13 @@ const DATE_OPTS: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit
 type LoadState = { status: "loading" } | { status: "error"; message: string } | { status: "ready" };
 
 function isExpired(expiresAt: string | null, now: Date): boolean {
-  return expiresAt !== null && new Date(expiresAt) < now;
+  return expiresAt !== null && new Date(expiresAt) <= now;
 }
 
-export function AccessTokensSection() {
-  const { t } = useTranslation(["dashboard", "common"]);
+export function useAccessTokens() {
   const [tokens, setTokens] = useState<ApiKeyInfo[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
-  const [revoking, setRevoking] = useState<ApiKeyInfo | null>(null);
 
   const loadController = useRef<AbortController | null>(null);
   const fetchTokens = useCallback(async () => {
@@ -47,7 +45,8 @@ export function AccessTokensSection() {
     try {
       const listed = await API.listApiKeys({ signal: controller.signal });
       if (controller.signal.aborted) return;
-      setTokens(listed);
+      // 创建可能先于初次列表请求完成。按 ID 合并，保留刚签发的令牌。
+      setTokens((created) => [...created.filter((item) => !listed.some((token) => token.id === item.id)), ...listed]);
       setLoad({ status: "ready" });
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -61,16 +60,29 @@ export function AccessTokensSection() {
     return () => loadController.current?.abort();
   }, [fetchTokens]);
 
-  const openCreate = () => setCreateOpen(true);
+  const now = new Date();
+  return {
+    tokens, load, fetchTokens, createOpen, setCreateOpen,
+    active: tokens.filter((token) => !isExpired(token.expires_at, now)).length,
+    openCreate: () => setCreateOpen(true),
+    onCreated: (token: ApiKeyInfo) => setTokens((prev) => [token, ...prev.filter((item) => item.id !== token.id)]),
+    onRevoked: (id: number) => setTokens((prev) => prev.filter((token) => token.id !== id)),
+  };
+}
+
+export function AccessTokensSection({ access }: { access: ReturnType<typeof useAccessTokens> }) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const { tokens, load, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
+  const [revoking, setRevoking] = useState<ApiKeyInfo | null>(null);
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-6">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-xl font-semibold tracking-tight">{t("dashboard:settings_access_tokens")}</h2>
+          <h3 className="text-base font-semibold">{t("dashboard:settings_access_tokens")}</h3>
           <p className="max-w-[40em] text-sm text-muted-foreground">{t("dashboard:access_tokens_desc")}</p>
         </div>
-        <Button onClick={openCreate} className="shrink-0">
+        <Button size="sm" variant="outline" onClick={openCreate} className="shrink-0">
           <Plus aria-hidden data-icon="inline-start" />
           {t("dashboard:access_token_create")}
         </Button>
@@ -91,7 +103,7 @@ export function AccessTokensSection() {
           </Button>
         </div>
       ) : tokens.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-7 text-center">
           <KeyRound aria-hidden className="size-5 text-muted-foreground" />
           <div className="flex flex-col gap-1">
             <p className="text-sm font-medium">{t("dashboard:access_token_empty")}</p>
@@ -102,23 +114,8 @@ export function AccessTokensSection() {
         <TokenTable tokens={tokens} onRevoke={setRevoking} />
       )}
 
-      <CreateAccessTokenDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(token) => {
-          if (loadController.current && load.status === "loading") {
-            void fetchTokens();
-          } else {
-            setTokens((prev) => [token, ...prev]);
-            setLoad({ status: "ready" });
-          }
-        }}
-      />
-      <RevokeTokenDialog
-        token={revoking}
-        onClose={() => setRevoking(null)}
-        onRevoked={(id) => setTokens((prev) => prev.filter((token) => token.id !== id))}
-      />
+      <CreateAccessTokenDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
+      <RevokeTokenDialog token={revoking} onClose={() => setRevoking(null)} onRevoked={onRevoked} />
     </div>
   );
 }

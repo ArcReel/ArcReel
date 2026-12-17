@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -6,6 +7,7 @@ import { cn } from "cn";
 import { settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { SettingsBody, type ContainerTier } from "@/components/studio/system-settings/SettingsBody";
+import { useSegmentThumb } from "@/components/ui/segmented-control";
 import { useSectionConfigIssues } from "@/stores/config-status-store";
 
 export interface SubnavItem {
@@ -33,6 +35,7 @@ export function SubnavPage({
 }) {
   const { t } = useTranslation("dashboard");
   const current = items.find((item) => item.section === active) ?? items[0];
+  const { group, thumb } = useSegmentThumb<HTMLElement>(current.section, items.length);
   const allIssues = useSectionConfigIssues();
   const activeIssues = allIssues.filter((issue) => issue.section === current.section);
   const flagged = new Set(allIssues.map((issue) => issue.section));
@@ -40,11 +43,12 @@ export function SubnavPage({
 
   return (
     <>
-      <nav aria-label={label} className="relative flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2">
+      <nav ref={group} aria-label={label} className="sg-subnav sg-seg relative flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2">
+        <span ref={thumb} aria-hidden className="sg-seg-thumb" />
         {items.map((item, index) => {
           const selected = item.section === current.section;
           return (
-            <span key={item.section} className="flex shrink-0 items-center gap-1">
+            <Fragment key={item.section}>
               {index === firstAdvanced && (
                 <span aria-hidden className="mx-2 h-4 border-l border-border" />
               )}
@@ -54,8 +58,8 @@ export function SubnavPage({
                 replace
                 aria-current={selected ? "page" : undefined}
                 className={cn(
-                  "flex h-8 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                  selected ? "bg-primary/12 font-medium text-primary" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
+                  "sg-press relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  selected ? "font-medium text-primary" : "text-subtle-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {item.label}
@@ -65,7 +69,7 @@ export function SubnavPage({
                   </span>
                 )}
               </Link>
-            </span>
+            </Fragment>
           );
         })}
       </nav>

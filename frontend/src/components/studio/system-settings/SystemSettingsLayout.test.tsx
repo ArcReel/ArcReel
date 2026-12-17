@@ -122,14 +122,24 @@ describe("SystemSettingsLayout", () => {
     const user = userEvent.setup();
     const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
     vi.mocked(API.getProviders).mockResolvedValue({ providers: [
-      ...makeProviders().providers,
+      ...makeProviders({ sponsor }).providers,
       ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
-    expect(await screen.findByRole("link", { name: /获取 API Key/ })).toHaveAttribute("href", sponsor.url);
+    expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "全部" }));
+    expect(screen.getByRole("link", { name: /成为赞助商/ })).toHaveAttribute("href", "mailto:support@arc-reel.com");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent).filter((text) =>
+      /^(已启用|赞助商|可添加)/.test(text ?? ""))).toEqual([expect.stringMatching(/^已启用/), "赞助商", expect.stringMatching(/^可添加/)]);
+    expect(screen.getByRole("link", { name: /Google Gemini/ })).toHaveTextContent("赞助");
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "modelgo");
+    expect(screen.getByRole("link", { name: /ModelGo/ })).toHaveAttribute("href", expect.stringContaining("modelgo"));
+    expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
+    await user.clear(search);
     await user.click(screen.getByRole("link", { name: "视频" }));
+    expect(screen.queryByText("赞助商")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: /Google Gemini/ }));
     expect(await screen.findByRole("link", { name: "返回供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=video");
   });
@@ -148,7 +158,14 @@ describe("SystemSettingsLayout", () => {
     renderPage("/app/settings", "section=access-tokens");
     expect(screen.getByRole("link", { name: "外部接入" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText(/agent-installation-guide.md/)).toBeVisible();
-    expect(await screen.findByRole("button", { name: "创建访问令牌" })).toBeVisible();
+    expect(document.activeElement).toContainElement(screen.getByRole("heading", { name: "访问令牌", level: 3 }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "手动配置" }));
+    expect(screen.getByText("npx skills add ArcReel/skills")).toBeVisible();
+    expect(screen.getByText(`${window.location.origin}/mcp`)).toBeVisible();
+    expect(screen.getByText(/Bearer/)).toHaveTextContent("arc-");
+    expect(screen.queryByText(/agent-installation-guide.md/)).not.toBeInTheDocument();
+    expect(API.listApiKeys).toHaveBeenCalledTimes(1);
   });
 
   it("厂商列表刚出现时切到默认模型，默认选中的厂商不会把用户带回详情", async () => {
