@@ -272,6 +272,8 @@ Each combination of **Final cut** options is saved separately.
 
 For background music, open **Audio** in the media bin, click the upload button next to **Music**, and upload MP3, WAV, or M4A audio (up to 100 MB). ArcReel measures the loudness once during upload and brings every BGM to the same loudness level; near-silent audio cannot be uploaded. BGM belongs to the whole project, so edit timelines in every episode can use it. Click the play button to audition a track, then click **+** beside its name to place it at the playhead. Drag it on the music track to move it, or drag its edges to trim it. Adjust its start, in and out points, volume, and fades in the inspector, or delete the placement. You can also ask the Agent to place BGM; when the BGM is shorter than the timeline, the Agent places another section after it. Only one BGM plays at a time; any part past the end of the edit timeline is cut off with a 1-second fade-out at the cut. Both the final cut and the Jianying draft mix in the BGM. Uploaded BGM files cannot be deleted from the page yet.
 
+Waveforms on the narration and music tracks show audio peaks for the active portion of each clip. They update when you trim music or zoom the timeline. A thin line appears while audio loads or if the browser cannot decode it.
+
 Before exporting, check the following items.
 
 - clip order;

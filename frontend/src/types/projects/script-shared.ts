@@ -1,3 +1,9 @@
+/** Half-open Unicode code point range in normalized episode text. An empty range was detached. */
+export interface SourceAnchor {
+  start: number;
+  end: number;
+}
+
 export interface PromptPreviewGap {
   code: string;
   asset_type: string | null;

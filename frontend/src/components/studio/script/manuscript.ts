@@ -8,18 +8,30 @@ export interface Paragraph {
   shots: string[];
 }
 
-// Match exact excerpts only. A duplicate or edited passage has no unambiguous anchor.
+// DOM ranges use UTF-16 offsets. Persisted spans count Unicode code points like episode cuts.
 export function linkParagraphs(text: string, items: Shot[], kind: Kind): Paragraph[] {
   const paragraphs = Array.from(text.matchAll(/[^\r\n]+/g), match => ({
     text: match[0], offset: match.index, shots: [] as string[],
   })).filter(p => p.text.trim());
+  const offsets = [0];
+  if (items.some(item => item.source_anchor)) {
+    for (const char of text) offsets.push(offsets[offsets.length - 1] + char.length);
+  }
   for (const item of items) {
-    const excerpt = (kind === "segments" ? item.novel_text : item.source_text)?.trim();
-    if (!excerpt) continue;
-    const start = text.indexOf(excerpt);
-    if (start < 0 || text.indexOf(excerpt, start + 1) !== -1) continue;
+    let start: number, end: number;
+    if (item.source_anchor) {
+      start = offsets[item.source_anchor.start];
+      end = offsets[item.source_anchor.end];
+      if (!(start < end)) continue;
+    } else {
+      const excerpt = (kind === "segments" ? item.novel_text : item.source_text)?.trim();
+      if (!excerpt) continue;
+      start = text.indexOf(excerpt);
+      if (start < 0 || text.indexOf(excerpt, start + 1) !== -1) continue;
+      end = start + excerpt.length;
+    }
     for (const p of paragraphs) {
-      if (p.offset >= start + excerpt.length) break;
+      if (p.offset >= end) break;
       if (p.offset + p.text.length > start) p.shots.push(identity(item, kind));
     }
   }

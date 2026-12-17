@@ -1,4 +1,5 @@
 import { lineSpeechMarks } from "@/utils/reference-mentions";
+import type { SourceAnchor } from "@/types/projects/script-shared";
 import type { EpisodeScript, ProjectData, Utterance } from "@/types";
 
 export type Kind = "segments" | "scenes" | "shots" | "video_units";
@@ -13,6 +14,7 @@ export type Shot = Record<string, unknown> & {
   scene_description?: string;
   voiceover_text?: string;
   source_text?: string;
+  source_anchor?: SourceAnchor;
   image_prompt?: string | null;
   video_prompt?: string | null;
   image_model?: string | null;

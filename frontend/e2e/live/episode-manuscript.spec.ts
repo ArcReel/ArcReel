@@ -7,7 +7,7 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await post("/api/v1/onboarding/seen", {});
   await post("/api/v1/projects", { name, title: name, content_mode: "narration", generation_mode: "storyboard" });
   const excerpt = "窗外天亮了。小雨还在下。";
-  await post(`${project}/episodes`, { title: "初晨", source_text: `${excerpt}\n\n雨声渐远。` });
+  await post(`${project}/episodes`, { title: "初晨", source_text: `${excerpt}\n\n${excerpt}` });
   await page.goto(`/app/studio/${name}/episodes/1/script`);
   const stage = page.getByTestId("studio-stage");
   const click = (name: string | RegExp) => stage.getByRole("button", { name, exact: typeof name === "string" }).click();
@@ -23,7 +23,7 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await expect(stage.locator("mark")).toHaveCount(2);
   await click("下一处");
   await expect(stage.getByText("2 / 2")).toBeVisible();
-  await stage.locator("[data-offset]").first().evaluate(node => {
+  await stage.locator("[data-offset]").last().evaluate(node => {
     const range = document.createRange();
     range.selectNodeContents(node);
     window.getSelection()!.removeAllRanges();
@@ -60,7 +60,7 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await page.keyboard.press("Escape");
   await expect(history).toBeHidden();
   await click("对照");
-  await stage.locator(".paper").getByRole("button", { name: "E1S01" }).click();
+  await stage.locator("[data-par]").last().getByRole("button", { name: "E1S01" }).click();
   await expect(card).toBeFocused();
 });
 

@@ -94,7 +94,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   };
   const refresh = () => refreshAfterWrite(project, t, { scope: { episodes: [episode], assets: true } });
 
-  async function begin(after: string | null, selection = "") {
+  async function begin(after: string | null, selection = "", selectionEnd = 0) {
     setNotice("");
     setRemove(undefined);
     let base = revision;
@@ -121,7 +121,12 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     if (!base || !path) return;
     setView("body");
     setActive("new");
-    setDraft({ base, file: path, kind, after, parts: [blank(kind, selection)] });
+    const shot = blank(kind, selection);
+    if (selection) {
+      const end = Array.from(sourceText.slice(0, selectionEnd)).length;
+      shot.source_anchor = { start: end - Array.from(selection).length, end };
+    }
+    setDraft({ base, file: path, kind, after, parts: [shot] });
     setJump({ id: "new" });
   }
 

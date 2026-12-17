@@ -103,6 +103,20 @@ class ScriptWriter:
             excerpt = (row.get(self.excerpt) or "").strip()
             if not excerpt:
                 continue
+            span = row.get("source_anchor")
+            if span:
+                start, end = span["start"], span["end"]
+                if start == end:
+                    continue
+                # 已确认的选段只覆盖这一处。手改摘录仍按下面的断点规则重新核对。
+                if text[start:end].strip() == excerpt:
+                    if not visual_layer_complete(self.kind, row):
+                        fills.append(_Gap(start, end, None, row))
+                    if end > position:
+                        covered.append((start, end, i))
+                    if not position:
+                        cursor = max(cursor, end)
+                    continue
             if not visual_layer_complete(self.kind, row):
                 start = text.find(excerpt)
                 if start >= 0:
@@ -229,7 +243,7 @@ class ScriptWriter:
         else:
             if shot.keys() & {"generated_assets", "note", "end_frame_image", "pending_authoring", "needs_replan"}:
                 raise WritingStopped("writing_invalid")
-            item = {**shot, self.key: temporary}
+            item = {**shot, self.key: temporary, "source_anchor": {"start": gap.end - len(text), "end": position}}
             try:
                 _SHOTS[self.kind].model_validate(item)
             except ValidationError as exc:

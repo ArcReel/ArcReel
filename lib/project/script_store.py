@@ -14,10 +14,11 @@ from uuid import uuid4
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.formal_write import formal_write_transaction
 from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
-from lib.episode.episode_paths import episode_script_filename
-from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
+from lib.episode.episode_paths import episode_script_filename, episode_source_path
+from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin, episode_entry, episode_source_origin
+from lib.episode.source_text import normalize_source_text
 from lib.infra.data_root_layout import PROJECT_NAME_PATTERN, is_project_dir
-from lib.infra.json_io import atomic_write_json, load_json, load_json_or_none
+from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json, load_json_or_none
 from lib.infra.project_write_journal import active_journal
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import ensure_project_asset_namespace, resolve_asset_key
@@ -37,6 +38,7 @@ from lib.script.script_document import build_blank_script
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_history import HistoryConflict, ScriptChange, record_script_change, script_revision
 from lib.script.script_models import get_generated_assets
+from lib.script.source_anchors import link_source, remap_source
 
 logger = logging.getLogger(__name__)
 
@@ -409,6 +411,13 @@ class ProjectScriptStore(ProjectStore):
         metadata.setdefault("status", "draft")
         metadata["updated_at"] = now
 
+        episode = script.get("episode")
+        if validate and is_episode_number(episode):
+            path = episode_source_path(scripts_dir.parent, episode)
+            if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
+                project = self._read_project_raw_unlocked(project_name)
+                if episode_source_origin(episode_entry(project, episode) or {}) is SourceOrigin.OWN:
+                    link_source(script, normalize_source_text(path.read_text(encoding="utf-8")), before_script)
         record_script_change(scripts_dir.parent, before_script, script, change)
         self._persist_script_json(output_path, script)
 
@@ -501,6 +510,23 @@ class ProjectScriptStore(ProjectStore):
             project = self._read_project_raw_unlocked(project_name)
             script, _migrated = self._read_script_unlocked(project_name, norm)
             yield project, script
+
+    def remap_source_locked(self, name: str, episode: int, edits: list[tuple[str, str]], undo: ExitStack) -> bool:
+        """持剧本锁、项目锁同步派生的原文坐标。原文编辑不产生可单独撤销的剧本修订。"""
+        root = self.get_project_path(name)
+        path = Path(self._safe_subpath(root / "scripts", episode_script_filename(episode)))
+        if not path.is_file():
+            return False
+        raw = path.read_bytes()
+        script = json.loads(raw)
+        original = copy.deepcopy(script)
+        for old, new in edits:
+            remap_source(script, old, new)
+        if original == script:
+            return False
+        undo.callback(atomic_write_bytes, path, raw, journal=False)
+        self._persist_script_json(path, script)
+        return True
 
     def complete_writing_locked(self, project_name: str, filename: str, script: dict, completed: dict) -> None:
         """调用者持脚本锁和项目锁。撤销读取前一版快照，须与正式稿同步收尾，不增加修订。"""

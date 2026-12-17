@@ -592,6 +592,15 @@ def _reference_project(tmp_path: Path, *, sources: dict[str, str]) -> tuple[Proj
     return pm, ScriptBatchEditor(pm)
 
 
+def test_save_links_repeated_reference_units_in_source_order(tmp_path: Path) -> None:
+    pm, _ = _reference_project(tmp_path, sources={"episode_1.txt": "风吹过旷野。\n🌧\n风吹过旷野。"})
+    script = pm.load_script("demo", "episode_1.json")
+    script["video_units"].append({**script["video_units"][0], "unit_id": "E1U2"})
+    pm.save_script("demo", script, "episode_1.json")
+    units = pm.load_script("demo", "episode_1.json")["video_units"]
+    assert [unit["source_anchor"] for unit in units] == [{"start": 0, "end": 6}, {"start": 9, "end": 15}]
+
+
 def test_source_text_from_another_episode_warns_without_blocking(tmp_path: Path) -> None:
     pm, service = _reference_project(
         tmp_path,

@@ -22,7 +22,7 @@ export default function EpisodeSourceView() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const { meta, episode, items, at, begin, askAgent, canEdit, draft, paragraphs, focusShot, passage } = useScript();
-  const { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, select,
+  const { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, selectionEnd, select,
     patch, setPatch, busy, message, setMessage, stale, dirty, textChanged, kindChanged, editingText,
     conflictingText, storyPrice, save, load, preview } = useEpisodeSource();
   const [editing, setEditing] = useState(false);
@@ -133,7 +133,7 @@ export default function EpisodeSourceView() {
             {!edit && !!selection.trim() && <div className="glass-surface flex flex-wrap gap-1.5 rounded-xl p-2">
               {dirty && <p className="basis-full text-xs">{t("shot_detail_save_first")}</p>}
               {longPassage && <p className="basis-full text-xs">{t("source_agent_limit", { limit: AGENT_PASSAGE_LIMIT })}</p>}
-              <Button size="sm" disabled={dirty || !canEdit} onClick={() => void begin(at(items.length - 1), selection)}>
+              <Button size="sm" disabled={dirty || !canEdit} onClick={() => void begin(at(items.length - 1), selection, selectionEnd)}>
                 {t("script_from_source")}
               </Button>
               <Button size="sm" variant="outline" disabled={dirty || longPassage} onClick={() => askAgent(selection)}>{t("source_send")}</Button>

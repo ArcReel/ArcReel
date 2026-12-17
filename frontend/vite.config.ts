@@ -32,6 +32,8 @@ export default defineConfig({
     build: {
         outDir: "dist",
         emptyOutDir: true,
+        // Keep unicode-range font subsets lazy, including the smallest woff2 files.
+        assetsInlineLimit: file => file.endsWith(".woff2") ? false : undefined,
     },
 });
 

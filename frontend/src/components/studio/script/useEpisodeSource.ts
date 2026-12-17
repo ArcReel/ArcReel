@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { episodesApi } from "@/api/episodes";
 import { ApiRequestError } from "@/api/errors";
@@ -54,7 +54,10 @@ export function useEpisodeSource() {
   const [latest, setLatest] = useState<EpisodeSource>();
   const [text, setText] = useState("");
   const [sourceKind, setKind] = useState<SourceKind>("novel");
-  const [selection, select] = useState("");
+  const [{ selection, selectionEnd }, setSelection] = useState({ selection: "", selectionEnd: 0 });
+  const select = useCallback((selection: string, selectionEnd = 0) => {
+    setSelection({ selection, selectionEnd });
+  }, []);
   const [patch, setPatch] = useState<Replacement>();
   const [busy, setBusy] = useState(false);
   const { message, setMessage, stale, finish } = useSourceFeedback(project);
@@ -70,7 +73,7 @@ export function useEpisodeSource() {
     setText(source.text);
     setKind(source.source_kind);
     setPatch(undefined);
-    select("");
+    setSelection({ selection: "", selectionEnd: 0 });
     setLatest(undefined);
   }
 
@@ -149,7 +152,7 @@ export function useEpisodeSource() {
   useEffect(() => { setSourceText(text); }, [text, setSourceText]);
   useEffect(() => { setSourceDirty(dirty); }, [dirty, setSourceDirty]);
 
-  return { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, select,
+  return { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, selectionEnd, select,
     patch, setPatch, busy, message, setMessage, stale, dirty, textChanged, kindChanged, editingText,
     conflictingText, storyPrice, save, load, preview };
 }

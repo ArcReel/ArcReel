@@ -1,8 +1,6 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { SeriesSwatch } from "./SeriesSwatch";
 import { UsageCostCell } from "./UsageCostCell";
 import { formatRatio } from "./usage-record-format";
@@ -19,8 +17,6 @@ export interface UsageTrendChartProps {
   formatValue: (value: number) => string;
   bucketLabel: (bucket: TrendBucket) => string;
 }
-
-type TrendRow = Record<string, number | string | TrendBucket> & { from: string; bucket: TrendBucket };
 
 function TrendTotal({ bucket, metric, formatValue }: {
   bucket: TrendBucket;
@@ -94,74 +90,92 @@ export function UsageTrendChart({ buckets, metric, name, formatValue, bucketLabe
   const { t, i18n } = useTranslation("dashboard");
   const series = seriesFor(metric);
 
-  const config = useMemo<ChartConfig>(
-    () => Object.fromEntries(series.map((entry) => [entry.key, { label: t(entry.labelKey) }])),
-    [series, t],
-  );
-  const rows = useMemo<TrendRow[]>(
-    () =>
-      buckets.map((bucket) => ({
-        from: bucket.from,
-        bucket,
-        ...Object.fromEntries(series.map((entry) => [entry.key, entry.value(bucket) ?? 0])),
-      })),
-    [buckets, series],
-  );
-  const ticks = useMemo(
-    () => trendTicks(metric, Math.max(0, ...buckets.map((bucket) => bucketTotal(metric, bucket) ?? 0))),
-    [metric, buckets],
-  );
+  const plot = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState({ width: 320, height: 208 });
+  const [hover, setHover] = useState<number>();
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize({ width, height });
+    });
+    observer.observe(plot.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  const ticks = trendTicks(metric, Math.max(0, ...buckets.map(bucket => bucketTotal(metric, bucket) ?? 0)));
+  const left = metric === "cost" ? 90 : 56;
+  const bottom = size.height - 30;
+  const step = Math.max(0, size.width - left - 4) / buckets.length;
+  const width = Math.min(MAX_BAR_WIDTH, step * .8);
+  const y = (value: number) => bottom - value / ticks[ticks.length - 1] * (bottom - 8);
+  const center = (index: number) => left + step * (index + .5);
+  // Keep the final date and the original 16px tick gap, including after web fonts load.
+  const dates = useRef<SVGGElement>(null);
+  useLayoutEffect(() => {
+    const labels = Array.from(dates.current!.querySelectorAll("text"));
+    function place() {
+      const widths = labels.map(label => label.getComputedTextLength());
+      let limit = size.width - 4;
+      for (let i = labels.length - 1; i >= 0; i--) {
+        const half = widths[i] / 2;
+        const x = Math.min(left + step * (i + .5), size.width - 4 - half);
+        const fits = x + half <= limit && x - half >= left;
+        labels[i].style.visibility = fits ? "visible" : "hidden";
+        labels[i].setAttribute("x", String(x));
+        if (fits) limit = x - half - 16;
+      }
+    }
+    if (!document.fonts) return;
+    let active = true;
+    place();
+    void document.fonts.ready.then(() => { if (active) place(); });
+    return () => { active = false; };
+  }, [size.width, left, step, buckets, i18n.language]);
 
   return (
     <div>
-      <div role="img" aria-label={name}>
-        <ChartContainer config={config} className="aspect-auto h-52 w-full">
-          <BarChart data={rows} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} accessibilityLayer={false}>
-            <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
-            <XAxis
-              dataKey="from"
-              tickLine={false}
-              axisLine={false}
-              minTickGap={16}
-              tickFormatter={(value: string) => shortDay(value, i18n.language)}
-            />
-            <YAxis
-              width={metric === "cost" ? 90 : 56}
-              tickLine={false}
-              axisLine={false}
-              domain={[0, ticks[ticks.length - 1]]}
-              ticks={ticks}
-              tickFormatter={(value: number) => formatValue(value)}
-            />
-            <ChartTooltip
-              cursor={false}
-              content={({ active, payload }) => {
-                const row: unknown = payload?.[0]?.payload;
-                if (!active || typeof row !== "object" || row === null || !("bucket" in row)) return null;
-                return (
-                  <TrendTooltip
-                    bucket={(row as TrendRow).bucket}
-                    metric={metric}
-                    series={series}
-                    formatValue={formatValue}
-                    bucketLabel={bucketLabel}
-                  />
-                );
-              }}
-            />
-            {series.map((entry, index) => (
-              <Bar
-                key={entry.key}
-                dataKey={entry.key}
-                stackId="trend"
-                fill={entry.color}
-                maxBarSize={MAX_BAR_WIDTH}
-                radius={index === series.length - 1 ? [BAR_RADIUS, BAR_RADIUS, 0, 0] : 0}
-                isAnimationActive={false}
-              />
+      <div role="img" aria-label={name} className="relative h-52 text-xs" data-slot="chart">
+        <svg ref={plot} className="size-full" fill="#666" onPointerLeave={() => setHover(undefined)}
+          onPointerCancel={() => setHover(undefined)} onPointerUp={e => { if (e.pointerType === "touch") setHover(undefined); }}>
+          {ticks.map(tick => (
+            <g key={tick}>
+              <line x1={left} x2={size.width - 4} y1={y(tick)} y2={y(tick)} stroke="var(--border)" strokeDasharray="3 4" />
+              <text x={left - 8} y={y(tick)} textAnchor="end" dy=".355em">{formatValue(tick)}</text>
+            </g>
+          ))}
+          {buckets.map((bucket, i) => {
+            const x = center(i);
+            let total = 0;
+            return (
+              <g key={bucket.from} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(undefined)}>
+                {series.map((entry, index) => {
+                  const base = y(total);
+                  total += entry.value(bucket) ?? 0;
+                  const top = y(total);
+                  if (base <= top) return null;
+                  const radius = index === series.length - 1 ? Math.min(BAR_RADIUS, width / 2, (base - top) / 2) : 0;
+                  const start = x - width / 2;
+                  if (!radius) return <rect key={entry.key} fill={entry.color} x={start} y={top} width={width} height={base - top} />;
+                  const arc = `a${radius},${radius} 0 0 1 ${radius}`;
+                  return <path key={entry.key} fill={entry.color}
+                    d={`M${start} ${base}V${top + radius}${arc} ${-radius}h${width - 2 * radius}${arc} ${radius}V${base}Z`} />;
+                })}
+                <rect x={x - step / 2} y={8} width={step} height={Math.max(0, bottom - 8)} fill="transparent" />
+              </g>
+            );
+          })}
+          <g ref={dates} textAnchor="middle">
+            {buckets.map(bucket => (
+              <text key={bucket.from} y={bottom + 8} dy=".71em">{shortDay(bucket.from, i18n.language)}</text>
             ))}
-          </BarChart>
-        </ChartContainer>
+          </g>
+        </svg>
+        {hover !== undefined && buckets[hover] && (
+          <div role="tooltip" className="pointer-events-none absolute top-2 z-10"
+            style={{ left: `clamp(0px, ${center(hover) + 10}px, 100% - 12rem)` }}>
+            <TrendTooltip bucket={buckets[hover]} {...{ metric, series, formatValue, bucketLabel }} />
+          </div>
+        )}
       </div>
 
       <table className="sr-only">
