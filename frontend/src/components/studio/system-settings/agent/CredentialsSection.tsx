@@ -167,8 +167,8 @@ export function CredentialsSection() {
         <h2 className="text-xl font-semibold tracking-tight">
           {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}
         </h2>
-        {editor ? <Button variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
-          : <Button disabled={busy} onClick={() => changeEditor("choose")}><Plus aria-hidden />{t("add_credential")}</Button>}
+        {editor ? <Button key="cancel-add-agent" variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
+          : <Button key="add-agent" disabled={busy} onClick={() => changeEditor("choose")}><Plus aria-hidden />{t("add_credential")}</Button>}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {editor && !editing && (

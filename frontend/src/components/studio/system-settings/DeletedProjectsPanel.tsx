@@ -225,7 +225,7 @@ export function DeletedProjectsPanel({ openHref }: DeletedProjectsPanelProps) {
 
   let body;
   if (state.status === "loading") {
-    body = <p className="px-4 py-3 text-sm text-muted-foreground">{t("dashboard:deleted_projects_loading")}</p>;
+    body = <p className="flex min-h-[60px] items-center px-4 py-3 text-sm text-muted-foreground">{t("dashboard:deleted_projects_loading")}</p>;
   } else if (state.status === "error") {
     body = (
       <p role={waiting.length ? undefined : "alert"} className="px-4 py-3 text-sm wrap-break-word text-destructive">

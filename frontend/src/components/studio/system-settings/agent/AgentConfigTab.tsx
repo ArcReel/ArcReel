@@ -41,15 +41,16 @@ function buildPatch(fields: AgentRuntimeFields, saved: AgentRuntimeFields): Syst
 }
 
 export function AgentConfigTab() {
+  const [cliLoaded, setCliLoaded] = useState(false);
   return (
     <section className="mx-auto flex max-w-280 flex-col gap-6">
-      <AgentCliSection />
-      <RuntimeSettings />
+      <AgentCliSection onLoaded={setCliLoaded} />
+      <RuntimeSettings visible={cliLoaded} />
     </section>
   );
 }
 
-function RuntimeSettings() {
+function RuntimeSettings({ visible }: { visible: boolean }) {
   const { t } = useTranslation("dashboard");
   const [remoteData, setRemoteData] = useState<GetSystemConfigResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -80,9 +81,14 @@ function RuntimeSettings() {
   const updateField = (key: keyof AgentRuntimeFields, value: string) =>
     unit.setValue((prev) => ({ ...prev, [key]: value }));
 
+  if (!visible) return null;
+
   return (
     <div className="surface-raised p-4 ring-1 ring-border/60">
-      <h3 className="text-base font-medium">{t("agent_runtime_settings")}</h3>
+      <h3 className="flex items-center gap-2 text-base font-medium">
+        {t("agent_runtime_settings")}
+        {!remoteData && !loadError && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
+      </h3>
       <div className="flex flex-col gap-5 px-3 pt-2 pb-3">
         {loadError ? (
           <div className="flex flex-col items-start gap-3">
@@ -96,7 +102,6 @@ function RuntimeSettings() {
           </div>
         ) : (
           <>
-            {!remoteData && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
             <NumberField
               id="agent-cleanup-delay"
               label={t("session_cleanup_delay_label")}

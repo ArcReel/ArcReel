@@ -275,7 +275,7 @@ export function CredentialList({
 
       <p className="text-sm text-muted-foreground">{t("provider_shared_credential")}</p>
       {loading ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <p className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
           <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
           {t("common:loading")}
         </p>

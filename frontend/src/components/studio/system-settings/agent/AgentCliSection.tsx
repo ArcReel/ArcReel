@@ -133,7 +133,7 @@ function CliJobProgress({
   );
 }
 
-export function AgentCliSection() {
+export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => void }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [statuses, setStatuses] = useState<CliEngineStatus[]>([]);
   const [loading, setLoading] = useState(true);
@@ -167,9 +167,11 @@ export function AgentCliSection() {
   }, []);
 
   useEffect(() => {
-    void reload();
+    void reload().then((result) => {
+      if (result !== undefined) onLoaded?.(true);
+    });
     return () => loadController.current?.abort();
-  }, [reload]);
+  }, [onLoaded, reload]);
 
   const applyJob = useCallback((job: CliJobStatus) => {
     setStatuses((prev) => prev.map((item) => item.engine_kind === job.engine_kind ? { ...item, active_job: job } : item));
@@ -261,7 +263,9 @@ export function AgentCliSection() {
                   {engine.installed && engine.install_channel !== "none" && engine.install_channel !== "managed" && (
                     <Badge variant="outline">{t(`dashboard:${channelBadgeKey(engine.install_channel)}`)}</Badge>
                   )}
-                  <Badge variant="outline">{t("dashboard:agent_cli_active_leases", { count: engine.active_lease_count })}</Badge>
+                  {engine.active_lease_count > 0 && (
+                    <Badge variant="outline">{t("dashboard:agent_cli_active_leases", { count: engine.active_lease_count })}</Badge>
+                  )}
                 </div>
 
                 {engine.version && (
