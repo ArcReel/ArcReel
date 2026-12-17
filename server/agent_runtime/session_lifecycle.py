@@ -15,13 +15,13 @@ from lib.agent.permissions import SESSION_ALLOWABLE_CATEGORIES, ApprovalCategory
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
-    MissingAgentConnectionError,
+    MissingAgentError,
     ResolvedRuntimeSource,
     resolve_session_runtime_source,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
@@ -112,7 +112,7 @@ class SessionLifecycle:
         self,
         *,
         source_kind: AgentSourceKind = "direct",
-        connection_id: int | None = None,
+        agent_id: int | None = None,
         provider_id: str | None = None,
         credential_type: AgentCredentialType | None = None,
         credential_id: int | None = None,
@@ -127,7 +127,7 @@ class SessionLifecycle:
             source = await resolve_session_runtime_source(
                 db,
                 source_kind=source_kind,
-                connection_id=connection_id,
+                agent_id=agent_id,
                 provider_id=provider_id,
                 credential_type=credential_type,
                 credential_id=credential_id,
@@ -141,12 +141,12 @@ class SessionLifecycle:
     async def resolve_live_account_ref(
         self,
         driver: AgentEngineDriver,
-        connection: AgentConnection | None,
+        connection: Agent | None,
         instance_cli_path: str | None,
     ) -> str | None:
         if connection is None:
             return None
-        if connection.auth_mode != "oauth":
+        if connection.source_kind != "oauth":
             return connection.account_ref
         try:
             probe = await driver.probe_auth(
@@ -321,7 +321,7 @@ class SessionLifecycle:
         api_binding = runtime_source.api_binding
         driver = self._host.drivers.require(engine_kind)
         effective_permission = driver.capabilities.resolve_permission_mode(permission_mode)
-        is_oauth = connection is not None and connection.auth_mode == "oauth"
+        is_oauth = connection is not None and connection.source_kind == "oauth"
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         live_account_ref = await self.resolve_live_account_ref(driver, connection, explicit_cli_path)
         if live_account_ref is not None or not is_oauth:
@@ -416,7 +416,7 @@ class SessionLifecycle:
                 billing_mode=billing_mode,
                 credential_fingerprint=fingerprint,
                 source_kind=runtime_source.source_kind,
-                connection_id=connection.id if connection is not None else None,
+                agent_id=runtime_source.agent_id,
                 provider_id=api_binding.provider_id if api_binding is not None else None,
                 credential_type=api_binding.credential_type if api_binding is not None else None,
                 credential_id=api_binding.credential_id if api_binding is not None else None,
@@ -502,7 +502,7 @@ class SessionLifecycle:
         resident = self._host.sessions.get(session_id)
         if resident is None:
             await self.evict_if_at_capacity(excluding=session_id)
-        elif meta.source_kind != "provider" and meta.connection_id is None:
+        elif meta.source_kind != "provider" and meta.agent_id is None:
             async with resident.send_lock:
                 if (current := self._host.sessions.get(session_id)) is not None:
                     return current
@@ -510,7 +510,7 @@ class SessionLifecycle:
         try:
             runtime_source, settings = await self.load_runtime_source_and_settings(
                 source_kind=meta.source_kind,
-                connection_id=meta.connection_id,
+                agent_id=meta.agent_id,
                 provider_id=meta.provider_id,
                 credential_type=meta.credential_type,
                 credential_id=meta.credential_id,
@@ -519,7 +519,7 @@ class SessionLifecycle:
                 state_namespace=meta.state_namespace,
                 model=meta.model,
             )
-        except MissingAgentConnectionError:
+        except MissingAgentError:
             if resident is not None:
                 async with resident.send_lock:
                     if self._host.sessions.get(session_id) is not resident or resident.status == "running":

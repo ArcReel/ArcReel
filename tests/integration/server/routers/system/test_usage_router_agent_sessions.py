@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import null
 
 from lib.backends.providers import CallPurpose, CallStatus
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
 from lib.db.models.session import AgentSession
 
@@ -61,8 +61,8 @@ def agent_call(session_id: str, minutes: int, model: str, provider: str, **overr
 async def agent_client(db_factory, usage_app):
     """同一时段内：生成调用、两个 Agent 会话（其中一个含未定价记录）、凭证已删除的会话、历史 anthropic 会话。"""
     async with db_factory() as session:
-        connection = AgentConnection(
-            auth_mode="oauth",
+        connection = Agent(
+            source_kind="oauth",
             billing_mode="subscription",
             engine_kind="claude_code",
             display_name="我的 DeepSeek",

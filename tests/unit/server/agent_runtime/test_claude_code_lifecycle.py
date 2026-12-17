@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
 from tests.unit.server.agent_runtime.cli_process_support import (
@@ -93,7 +93,7 @@ async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, 
             data_root=tmp_path,
             project_cwd=tmp_path,
             user_id="u",
-            connection=AgentConnection(auth_mode="subscription", account_ref=account),
+            connection=Agent(source_kind="oauth", account_ref=account),
         )
     )
     try:
@@ -125,7 +125,7 @@ async def test_limits_use_verified_account_when_initialize_omits_identity(monkey
             data_root=tmp_path,
             project_cwd=tmp_path,
             user_id="u",
-            connection=AgentConnection(auth_mode="subscription", account_ref="acct-a"),
+            connection=Agent(source_kind="oauth", account_ref="acct-a"),
             verified_account_ref="acct-a" if verified else None,
         )
     )

@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { ProviderSection } from "@/components/studio/system-settings/ProviderSection";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import type { AgentSessionDefaultsResponse } from "@/types";
-import type { AgentProviderGroup } from "@/types/agent/agent-connection";
+import type { Agent, AgentProviderGroup } from "@/types/agent/agent-connection";
 import { CredentialsSection } from "./CredentialsSection";
 
 it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选中后按 ID 保存并显示默认来源", async () => {
@@ -38,16 +38,22 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
       { engine_kind: "pi", wire_protocol: "openai_chat" },
     ],
   });
-  const favorite = vi.spyOn(API, "updateAgentModelFavorites").mockImplementation(async (favorites) => ({ favorites }));
   const defaults: AgentSessionDefaultsResponse = {
-    connection_id: null, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
+    agent_id: 11, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
     permission_mode: "auto", reasoning_effort: null, reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
   };
-  vi.spyOn(API, "listAgentConnections").mockResolvedValue({ connections: [] });
+  const first: Agent = {
+    id: 11, display_name: "#37 Twin", source_kind: "provider", provider_id: "custom-37", engine_kind: "claude_code",
+    wire_protocol: null, billing_mode: "metered", model: "model-x", models: null, eligible_models: ["model-x"],
+    health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
+    plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
+  };
+  const second = { ...first, id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false,
+    model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
-  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: groups });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce({ agents: [first], provider_groups: groups }).mockResolvedValue({ agents: [first, second], provider_groups: groups });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
-  const save = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({ ...defaults, provider_id: "custom-8", model: "model-y", engine_kind: "pi", wire_protocol: "openai_chat" });
+  const save = vi.spyOn(API, "createAgent").mockResolvedValue(second);
 
   render(<CredentialsSection />);
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
@@ -57,14 +63,15 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(choice);
   await user.click(await screen.findByRole("option", { name: "#8 Twin" }));
   expect(choice).toHaveTextContent("#8 Twin");
-  await user.click(screen.getByRole("button", { name: "收藏 Model X" }));
-  expect(favorite).toHaveBeenCalledWith(["provider:custom-8:model-x"]);
+  await user.click(screen.getByRole("combobox", { name: "Harness" }));
+  await user.click(await screen.findByRole("option", { name: "Pi" }));
+  await user.click(screen.getByRole("button", { name: "Model Y" }));
   await user.click(screen.getByRole("combobox", { name: "默认模型" }));
   await user.click(await screen.findByRole("option", { name: "Model Y" }));
-  await user.click(screen.getByRole("button", { name: "设为默认" }));
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", wire_protocol: "openai_chat" }));
+  await user.click(screen.getByRole("button", { name: "添加" }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", models: ["model-y"], source_kind: "provider" }));
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
-  expect(screen.getByText("#8 Twin · model-y")).toBeVisible();
+  expect(screen.getByText("#37 Twin · model-x")).toBeVisible();
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   await user.click(within(selected).getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));

@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from lib.db import get_async_session
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.db.models.mcp_server import McpServer
 from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.infra.data_root_layout import DataRootLayout
@@ -259,11 +259,11 @@ async def test_session_manager_and_review_delegation_respect_mcp_registry_bounda
     project_dir.mkdir(parents=True)
 
     async with session_factory() as db:
-        conn = AgentConnection(
+        conn = Agent(
             display_name="Fake Engine",
             engine_kind="fake",
-            auth_mode="oauth",
-            is_active=True,
+            source_kind="oauth",
+            is_default=True,
         )
         db.add(conn)
         repo = McpServerRepository(db, data_root=data_root)
@@ -287,7 +287,7 @@ async def test_session_manager_and_review_delegation_respect_mcp_registry_bounda
     await manager.send_new_session(
         project_name="demo",
         content="hello",
-        connection_id=conn_id,
+        agent_id=conn_id,
     )
     assert len(fake_driver.handles) == 1
     assert [s.name for s in fake_driver.handles[0].spec.mcp_servers] == ["shared-docs"]
@@ -314,7 +314,7 @@ async def test_session_manager_and_review_delegation_respect_mcp_registry_bounda
             role="review",
             title="Visual review",
             task="inspect frames",
-            connection_id=str(conn_id),
+            agent_id=conn_id,
             model=None,
             mcp_url="http://127.0.0.1:18888/mcp",
             mcp_bearer_token="arcreel-sess-review",
@@ -670,7 +670,7 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
         docs, private = await McpServerRepository(db).resolve_effective(host_env={"MCP_TOKEN": "fixture"})
     assert private.headers == {"X-Token": "fixture", "X-Literal": literal}
     assert docs.headers == {"Authorization": "Bearer fixture"}
-    connection = AgentConnection(id=9, display_name="Claude", auth_mode="oauth")
+    connection = Agent(id=9, display_name="Claude", source_kind="oauth")
     _, env, config = await _spawned_call(monkeypatch, tmp_path, connection, {}, mcp_servers=(docs, private))
     reference = config["mcpServers"]["docs"]["headers"]["Authorization"]
     assert env[reference[2:-1]] == "Bearer fixture"

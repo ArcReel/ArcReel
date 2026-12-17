@@ -12,11 +12,11 @@ from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
     AgentSessionConfig,
-    MissingAgentConnectionError,
+    MissingAgentError,
     ResolvedRuntimeSource,
 )
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
@@ -61,7 +61,7 @@ class SessionConfigSwitcher:
         meta: SessionMeta,
         *,
         target_source_kind: AgentSourceKind = "direct",
-        target_connection_id: int | None = None,
+        target_agent_id: int | None = None,
         target_provider_id: str | None = None,
         target_credential_type: AgentCredentialType | None = None,
         target_credential_id: int | None = None,
@@ -86,7 +86,7 @@ class SessionConfigSwitcher:
 
         runtime_source, settings = await self._host._lifecycle.load_runtime_source_and_settings(
             source_kind=target_source_kind,
-            connection_id=target_connection_id,
+            agent_id=target_agent_id,
             provider_id=target_provider_id,
             credential_type=target_credential_type,
             credential_id=target_credential_id,
@@ -102,7 +102,7 @@ class SessionConfigSwitcher:
 
         same_source = (
             target_source_kind == meta.source_kind
-            and target_connection_id == meta.connection_id
+            and target_agent_id == meta.agent_id
             and target_provider_id == meta.provider_id
             and target_credential_type == meta.credential_type
             and target_credential_id == meta.credential_id
@@ -120,7 +120,7 @@ class SessionConfigSwitcher:
                 await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
-                    connection_id=target_connection_id,
+                    agent_id=target_agent_id,
                     provider_id=target_provider_id,
                     credential_type=target_credential_type,
                     credential_id=target_credential_id,
@@ -210,7 +210,7 @@ class SessionConfigSwitcher:
             switch_mode=switch_mode,
             runtime_source=runtime_source,
             target_source_kind=target_source_kind,
-            target_connection_id=target_connection_id,
+            target_agent_id=target_agent_id,
             target_provider_id=target_provider_id,
             target_credential_type=target_credential_type,
             target_credential_id=target_credential_id,
@@ -240,7 +240,7 @@ class SessionConfigSwitcher:
             rev=rev,
             target_source_kind=target_source_kind,
             resolved_engine_kind=resolved_engine_kind,
-            target_connection_id=target_connection_id,
+            target_agent_id=target_agent_id,
             target_provider_id=target_provider_id,
             target_credential_type=target_credential_type,
             target_credential_id=target_credential_id,
@@ -263,17 +263,17 @@ class SessionConfigSwitcher:
         session_id: str,
         meta: SessionMeta,
         api_binding: UpstreamApiBinding | None,
-        connection: AgentConnection | None,
+        connection: Agent | None,
         resume_thread: str | None,
     ) -> None:
-        source_ref: AgentConnection | UpstreamApiBinding | str | None
+        source_ref: Agent | UpstreamApiBinding | str | None
         if meta.source_kind == "provider" and meta.state_namespace:
             source_ref = meta.state_namespace
         else:
             try:
                 prev_source, _ = await self._host._lifecycle.load_runtime_source_and_settings(
                     source_kind=meta.source_kind,
-                    connection_id=meta.connection_id,
+                    agent_id=meta.agent_id,
                     provider_id=meta.provider_id,
                     credential_type=meta.credential_type,
                     credential_id=meta.credential_id,
@@ -283,9 +283,9 @@ class SessionConfigSwitcher:
                     model=meta.model,
                 )
                 source_ref = prev_source.api_binding or prev_source.connection
-            except MissingAgentConnectionError:
+            except MissingAgentError:
                 source_ref = meta.state_namespace
-        target_ref: AgentConnection | UpstreamApiBinding | None = api_binding or connection
+        target_ref: Agent | UpstreamApiBinding | None = api_binding or connection
         try:
             await run_sync_transaction(
                 copy_claude_thread_for_switch,
@@ -395,7 +395,7 @@ class SessionConfigSwitcher:
             )
         except (
             EngineAccountMismatchError,
-            MissingAgentConnectionError,
+            MissingAgentError,
             AgentStartupError,
             CapabilityUnsupportedError,
         ):
@@ -420,7 +420,7 @@ class SessionConfigSwitcher:
     ) -> str | None:
         connection = runtime_source.connection
         api_binding = runtime_source.api_binding
-        is_oauth = connection is not None and connection.auth_mode == "oauth"
+        is_oauth = connection is not None and connection.source_kind == "oauth"
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(resolved_engine_kind)
         live_account = await self._host._lifecycle.resolve_live_account_ref(driver, connection, explicit_cli_path)
         expected_account = target_account or (connection.account_ref if is_oauth and connection is not None else None)
@@ -483,7 +483,7 @@ class SessionConfigSwitcher:
         switch_mode: SwitchMode,
         runtime_source: ResolvedRuntimeSource,
         target_source_kind: AgentSourceKind,
-        target_connection_id: int | None,
+        target_agent_id: int | None,
         target_provider_id: str | None,
         target_credential_type: AgentCredentialType | None,
         target_credential_id: int | None,
@@ -533,7 +533,7 @@ class SessionConfigSwitcher:
                 updated = await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
-                    connection_id=target_connection_id,
+                    agent_id=target_agent_id,
                     provider_id=target_provider_id,
                     credential_type=target_credential_type,
                     credential_id=target_credential_id,
@@ -605,7 +605,7 @@ class SessionConfigSwitcher:
         rev: int,
         target_source_kind: AgentSourceKind,
         resolved_engine_kind: str,
-        target_connection_id: int | None,
+        target_agent_id: int | None,
         target_provider_id: str | None,
         target_credential_type: AgentCredentialType | None,
         target_credential_id: int | None,
@@ -632,7 +632,7 @@ class SessionConfigSwitcher:
                 "config_revision": rev,
                 "source_kind": target_source_kind,
                 "engine_kind": resolved_engine_kind,
-                "connection_id": target_connection_id,
+                "agent_id": target_agent_id,
                 "provider_id": target_provider_id,
                 "credential_type": target_credential_type,
                 "credential_id": target_credential_id,

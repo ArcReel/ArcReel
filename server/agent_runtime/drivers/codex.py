@@ -29,7 +29,7 @@ from lib.agent.permissions import (
 )
 from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import validate_state_namespace
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
@@ -236,7 +236,7 @@ def _api_codex_home(state_namespace: str, data_root: Path) -> Path:
 
 
 def _session_codex_home(
-    connection: AgentConnection | None,
+    connection: Agent | None,
     api_binding: UpstreamApiBinding | None,
     data_root: Path,
 ) -> Path | None:
@@ -785,7 +785,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         )
         await self._write_json_line({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
-        is_oauth = self._spec.connection is not None and self._spec.connection.auth_mode == "oauth"
+        is_oauth = self._spec.connection is not None and self._spec.connection.source_kind == "oauth"
         if is_oauth:
             try:
                 acct_resp = await self._rpc_call("account/read", {"refreshToken": False}, deadline_seconds=10.0)

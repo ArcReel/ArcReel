@@ -89,7 +89,7 @@ class SessionMeta(BaseModel):
     fork_anchor_uuid: str | None = None
     source_kind: AgentSourceKind = "direct"
     engine_kind: str = "claude_code"
-    connection_id: int | None = None
+    agent_id: int | None = None
     provider_id: str | None = None
     credential_type: AgentCredentialType | None = None
     credential_id: int | None = None
@@ -121,7 +121,7 @@ class SessionMeta(BaseModel):
             include={
                 "source_kind",
                 "engine_kind",
-                "connection_id",
+                "agent_id",
                 "provider_id",
                 "credential_type",
                 "credential_id",

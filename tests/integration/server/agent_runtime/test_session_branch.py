@@ -20,7 +20,7 @@ async def _seed_session(
         PROJECT_NAME,
         sid,
         title="第一轮讨论",
-        connection_id=1,
+        agent_id=1,
         engine_thread_id="native-parent" if thread else None,
         model="claude-sonnet-4-6",
         permission_mode="full-access",
@@ -55,7 +55,7 @@ async def test_branch_copies_prefix_and_marks_parent_superseded(db_factory) -> N
 
     child_meta = await meta_store.get(branched.session_id)
     assert child_meta is not None
-    assert child_meta.connection_id == 1
+    assert child_meta.agent_id == 1
     assert child_meta.model == "claude-sonnet-4-6"
     assert child_meta.permission_mode == "full-access"
 

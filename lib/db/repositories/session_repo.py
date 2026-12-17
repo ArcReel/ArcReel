@@ -24,7 +24,7 @@ def _row_to_dict(row: AgentSession) -> dict[str, Any]:
         "fork_anchor_uuid": row.fork_anchor_uuid,
         "source_kind": row.source_kind or ("provider" if row.provider_id else "direct"),
         "engine_kind": row.engine_kind,
-        "connection_id": row.connection_id,
+        "agent_id": row.agent_id,
         "provider_id": row.provider_id,
         "credential_type": row.credential_type,
         "credential_id": row.credential_id,
@@ -56,7 +56,7 @@ class SessionRepository(BaseRepository):
         fork_anchor_uuid: str | None = None,
         source_kind: str = "direct",
         engine_kind: str = "claude_code",
-        connection_id: int | None = None,
+        agent_id: int | None = None,
         provider_id: str | None = None,
         credential_type: str | None = None,
         credential_id: int | None = None,
@@ -80,7 +80,7 @@ class SessionRepository(BaseRepository):
             fork_anchor_uuid=fork_anchor_uuid,
             source_kind=source_kind,
             engine_kind=engine_kind,
-            connection_id=connection_id,
+            agent_id=agent_id,
             provider_id=provider_id,
             credential_type=credential_type,
             credential_id=credential_id,
@@ -174,7 +174,7 @@ class SessionRepository(BaseRepository):
         session_id: str,
         *,
         source_kind: str = "direct",
-        connection_id: int | None = None,
+        agent_id: int | None = None,
         provider_id: str | None = None,
         credential_type: str | None = None,
         credential_id: int | None = None,
@@ -193,7 +193,7 @@ class SessionRepository(BaseRepository):
         stmt = update(AgentSession).where(AgentSession.sdk_session_id == session_id)
         values: dict[str, Any] = {
             "source_kind": source_kind,
-            "connection_id": connection_id,
+            "agent_id": agent_id,
             "provider_id": provider_id,
             "credential_type": credential_type,
             "credential_id": credential_id,
@@ -213,7 +213,7 @@ class SessionRepository(BaseRepository):
         if only_if_uninitialized:
             values["updated_at"] = AgentSession.updated_at
             stmt = stmt.where(
-                AgentSession.connection_id.is_(None),
+                AgentSession.agent_id.is_(None),
                 AgentSession.provider_id.is_(None),
                 AgentSession.model.is_(None),
                 AgentSession.reasoning_effort.is_(None),

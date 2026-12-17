@@ -29,7 +29,7 @@ from lib.agent.permissions import (
 from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
@@ -191,7 +191,7 @@ def _api_state_dir(state_namespace: str, data_root: Path) -> Path:
 
 
 def _session_config_dir(
-    connection: AgentConnection | None,
+    connection: Agent | None,
     api_binding: UpstreamApiBinding | None,
     data_root: Path,
 ) -> Path | None:
@@ -201,8 +201,8 @@ def _session_config_dir(
 
 
 def copy_claude_thread_for_switch(
-    source: AgentConnection | UpstreamApiBinding | str | None,
-    target: AgentConnection | UpstreamApiBinding | None,
+    source: Agent | UpstreamApiBinding | str | None,
+    target: Agent | UpstreamApiBinding | None,
     *,
     data_root: Path,
     project_cwd: Path,

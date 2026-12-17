@@ -30,6 +30,7 @@ from arcreel_catalog_core import (
     VideoFacts,
     dump_entry,
 )
+from lib.agent.session_config import seed_starter_agent
 from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS, builtin_model_endpoint
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
@@ -657,6 +658,9 @@ async def set_provider_model_enabled(
         row.is_enabled = body.enabled
         if not body.enabled:
             row.is_default = False
+        else:
+            await session.flush()
+            await seed_starter_agent(session, provider_id)
         await session.commit()
         await invalidate_provider_caches(request)
         item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == body.model_id), None)
@@ -668,6 +672,8 @@ async def set_provider_model_enabled(
         await builtin_models.set_builtin_model_enabled(session, provider_id, body.model_id, body.enabled)
     except builtin_models.BuiltinModelError as exc:
         raise _raise_for(exc, _t) from exc
+    if body.enabled:
+        await seed_starter_agent(session, provider_id)
     await session.commit()
     return await _one_builtin_item(session, provider_id, body.model_id, _t)
 
@@ -711,6 +717,7 @@ async def add_provider_model(
             _t=_t,
         )
         model_id = row.model_id
+        await seed_starter_agent(session, provider_id)
         await session.commit()
         await invalidate_provider_caches(request)
         item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == model_id), None)
@@ -732,6 +739,8 @@ async def add_provider_model(
         raise _raise_for(exc, _t) from exc
     await session.commit()
     await reload_user_added_models(session)
+    await seed_starter_agent(session, provider_id)
+    await session.commit()
     return AddProviderModelResponse(
         model=await _one_builtin_item(session, provider_id, added.model_id, _t), official=added.official
     )

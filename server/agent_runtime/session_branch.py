@@ -84,7 +84,7 @@ class SessionBranchService:
                 fork_anchor_uuid=anchor_uuid,
                 source_kind=meta.source_kind,
                 engine_kind=meta.engine_kind,
-                connection_id=meta.connection_id,
+                agent_id=meta.agent_id,
                 provider_id=meta.provider_id,
                 credential_type=meta.credential_type,
                 credential_id=meta.credential_id,

@@ -39,7 +39,7 @@ beforeEach(() => {
   FakeSseStream.reset();
   localStorage.clear();
   vi.restoreAllMocks();
-  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
   vi.spyOn(API, "openAssistantEntriesStream").mockImplementation((options) => new FakeSseStream(options.onEvent));
   vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
 });

@@ -48,7 +48,7 @@ from lib.agent.cli_lifecycle import (
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import async_session_factory
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.httpx_shared import default_ssl_context
@@ -359,9 +359,7 @@ async def _read_saved_cli_paths() -> list[str]:
     async with async_session_factory() as db:
         settings = await SystemSettingRepository(db).get_prefixed("agent_cli_path_")
         paths = list(get_explicit_cli_paths_from_settings(settings).values())
-        connection_paths = await db.scalars(
-            select(AgentConnection.cli_path).where(AgentConnection.cli_path.is_not(None))
-        )
+        connection_paths = await db.scalars(select(Agent.cli_path).where(Agent.cli_path.is_not(None)))
         paths.extend(path.strip() for path in connection_paths if path and path.strip())
         return paths
 

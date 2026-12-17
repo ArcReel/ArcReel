@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 from sqlalchemy.util import await_only
 
 from lib.config.repository import SystemSettingRepository
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from server.agent_runtime.driver import EngineAccountMismatchError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, resolve_claude_cli_path
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
@@ -74,15 +74,15 @@ async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatc
         account = (await driver.probe_auth()).account_ref
         assert account
         async with factory() as db:
-            connection = await AgentConnectionRepository(db).create(
+            connection = await AgentRepository(db).create(
                 display_name="Subscription",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref=account,
             )
             await db.commit()
-        sid = (await service.send_or_create("demo", "first", connection_id_provided=True, connection_id=connection.id))[
+        sid = (await service.send_or_create("demo", "first", agent_id_provided=True, agent_id=connection.id))[
             "session_id"
         ]
         await service.session_manager.close_session(sid)
@@ -127,7 +127,7 @@ async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatc
             if probe_email is None and init_email is None:
                 with pytest.raises(EngineAccountMismatchError):
                     await service.send_or_create(
-                        "demo", "new conversation", connection_id_provided=True, connection_id=connection.id
+                        "demo", "new conversation", agent_id_provided=True, agent_id=connection.id
                     )
                 assert all(frame.get("type") != "user" for frame in processes[-1].written)
     finally:
@@ -509,23 +509,21 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
             switch_task: asyncio.Task[object] | None = None
             try:
                 async with factory() as db:
-                    conn = await AgentConnectionRepository(db).create(
+                    conn = await AgentRepository(db).create(
                         display_name="Primary OAuth",
-                        auth_mode="oauth",
+                        source_kind="oauth",
                         billing_mode="subscription",
                         engine_kind="claude_code",
                         model="claude-sonnet-4-6",
                     )
-                    await AgentConnectionRepository(db).set_active(conn.id)
+                    await AgentRepository(db).set_default(conn.id)
                     await db.commit()
                     conn_id = conn.id
 
                 async with asyncio.timeout(5), manager.stream_messages("hot-race") as stream:
-                    await service.meta_store.create(
-                        "demo", "hot-race", connection_id=conn_id, model="claude-sonnet-4-6"
-                    )
+                    await service.meta_store.create("demo", "hot-race", agent_id=conn_id, model="claude-sonnet-4-6")
                     await service.send_or_create(
-                        "demo", "first", session_id="hot-race", connection_id_provided=True, connection_id=conn_id
+                        "demo", "first", session_id="hot-race", agent_id_provided=True, agent_id=conn_id
                     )
                     await first_done.wait()
                     await wait_message(stream, "runtime_status", status="completed")
@@ -649,9 +647,9 @@ async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_p
     engine, factory, service, _, _ = await _make_env(tmp_path, driver)
     try:
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            conn = await AgentRepository(db).create(
                 display_name="Codex OAuth",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="acct-1",

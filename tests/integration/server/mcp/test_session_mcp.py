@@ -340,7 +340,7 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 
         async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
             observed_child_checks[f"{spec.role}:token"] = spec.mcp_bearer_token
-            observed_child_checks[f"{spec.role}:connection_id"] = spec.connection_id
+            observed_child_checks[f"{spec.role}:agent_id"] = spec.agent_id
             observed_child_checks[f"{spec.role}:model"] = spec.model
             await spec.emit_event(
                 {"type": "assistant", "message": {"role": "assistant", "content": f"working {spec.role}"}}
@@ -402,14 +402,14 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
                 "task": "审阅角色资产图",
                 "mode": "wait",
                 "title": "视觉评审",
-                "connection_id": "conn-vision",
+                "agent_id": 72,
                 "model": "vision-pro",
             },
         )
         assert review_res.is_error is False
         review_payload = review_res.structured_content["delegated_task"]
         assert review_payload["status"] == "completed"
-        assert review_payload["connection_id"] == "conn-vision"
+        assert review_payload["agent_id"] == 72
         assert review_payload["model"] == "vision-pro"
 
         general_res = await session.call_tool(
@@ -437,7 +437,7 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
     assert observed_child_checks["review:read_ok"] is True
     assert observed_child_checks["review:write_code"] == "tool_not_allowed_in_review_role"
     assert observed_child_checks["review:paid_code"] == "tool_not_allowed_in_review_role"
-    assert observed_child_checks["review:connection_id"] == "conn-vision"
+    assert observed_child_checks["review:agent_id"] == 72
     assert observed_child_checks["review:model"] == "vision-pro"
 
     assert registry.resolve(observed_child_checks["review:token"]) is None

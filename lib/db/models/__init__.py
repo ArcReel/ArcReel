@@ -1,6 +1,6 @@
 """ORM model exports."""
 
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.db.models.agent_memory_search import AgentMemorySearchDoc
 from lib.db.models.api_call import ApiCall
 from lib.db.models.api_key import ApiKey
@@ -27,7 +27,7 @@ from lib.db.models.user import User
 from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 
 __all__ = [
-    "AgentConnection",
+    "Agent",
     "AgentMemorySearchDoc",
     "AgentSession",
     "AgentSessionEventLogEntry",

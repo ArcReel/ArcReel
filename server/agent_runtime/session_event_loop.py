@@ -310,8 +310,8 @@ class SessionEventLoop:
         )
         if managed.source_kind == "provider" and managed.provider_id:
             provider_tag = managed.provider_id
-        elif managed.connection_id is not None:
-            provider_tag = agent_provider_id(managed.connection_id)
+        elif managed.agent_id is not None:
+            provider_tag = agent_provider_id(managed.agent_id)
         else:
             provider_tag = PROVIDER_ANTHROPIC
         try:

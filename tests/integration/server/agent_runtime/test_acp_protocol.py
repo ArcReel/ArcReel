@@ -13,7 +13,7 @@ import pytest
 from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
 from lib.agent.cli_lifecycle import CliLeaseManager, ManagedReleaseArtifact, install_managed_artifact
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
@@ -333,11 +333,11 @@ def _make_spec(
     data_root = tmp_path / "data"
     project_cwd = data_root / "projects" / "demo"
     project_cwd.mkdir(parents=True, exist_ok=True)
-    conn = AgentConnection(
+    conn = Agent(
         id=1,
         display_name="Local ACP Stub",
         engine_kind="acp",
-        auth_mode="subscription",
+        source_kind="oauth",
         billing_mode="subscription",
         preset_id=ACP_CUSTOM_PRESET_ID,
         cli_path=sys.executable,
@@ -883,11 +883,11 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
 
     project_cwd = data_root / "projects" / "demo"
     project_cwd.mkdir(parents=True, exist_ok=True)
-    ag_conn = AgentConnection(
+    ag_conn = Agent(
         id=2,
         display_name="Antigravity",
         engine_kind="acp",
-        auth_mode="subscription",
+        source_kind="oauth",
         billing_mode="subscription",
         preset_id=ANTIGRAVITY_PRESET_ID,
         state_dir=isolated_state_dir,

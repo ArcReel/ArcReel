@@ -332,7 +332,7 @@ class ManagedSession:
     billing_mode: str = "metered"
     credential_fingerprint: str | None = None
     source_kind: AgentSourceKind = "direct"
-    connection_id: int | None = None
+    agent_id: int | None = None
     provider_id: str | None = None
     credential_type: AgentCredentialType | None = None
     credential_id: int | None = None

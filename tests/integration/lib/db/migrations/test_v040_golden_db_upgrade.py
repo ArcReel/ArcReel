@@ -165,7 +165,7 @@ async def _assert_post_upgrade_contracts(
         assert versions == [expected_head]
 
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
-        assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"} <= tables
+        assert {"agents", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"} <= tables
         assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"}.isdisjoint(tables)
 
         def _index_names(sync_conn: Any, table_name: str) -> set[str]:
@@ -181,9 +181,7 @@ async def _assert_post_upgrade_contracts(
         assert {"ix_provider_credential_provider", "uq_provider_credential_one_active"} <= await conn.run_sync(
             _index_names, "provider_credential"
         )
-        assert {"ix_agent_connection_user", "uq_agent_connection_one_active_per_user"} <= await conn.run_sync(
-            _index_names, "agent_connections"
-        )
+        assert {"ix_agents_user_id", "uq_agents_one_default_per_user"} <= await conn.run_sync(_index_names, "agents")
 
         from sqlalchemy import select as sa_select
 
@@ -271,7 +269,7 @@ async def _assert_post_upgrade_contracts(
             (src["batch_id"], src["task_id"], src["unit_id"], bool(src["deduped"])) for src in baseline.batch_tasks
         ]
 
-        conn_columns = await conn.run_sync(_column_names, "agent_connections")
+        conn_columns = await conn.run_sync(_column_names, "agents")
         assert {
             "protocol",
             "engine_override",
@@ -288,16 +286,18 @@ async def _assert_post_upgrade_contracts(
             "id",
             "user_id",
             "engine_kind",
-            "auth_mode",
+            "source_kind",
             "billing_mode",
             "preset_id",
             "display_name",
             "model",
-            "is_active",
+            "is_default",
             "cli_path",
             "cli_args",
         } <= conn_columns
-        assert (await conn.execute(text("SELECT id FROM agent_connections ORDER BY id"))).all() == []
+        assert (
+            await conn.execute(text("SELECT id FROM agents WHERE source_kind != 'provider' ORDER BY id"))
+        ).all() == []
 
         custom_rows = (
             (
@@ -454,11 +454,16 @@ async def _assert_post_upgrade_contracts(
         }
         primary_cred = baseline.agent_credentials[0]
         assert int(primary_cred["id"]) == 1
-        assert settings.get("agent_default_source_kind") == "provider"
-        assert settings.get("agent_default_provider_id") == f"custom-{migrated_cp_id_by_cred_id[1]}"
-        assert settings.get("agent_default_wire_protocol") == "anthropic"
-        assert settings.get("agent_default_engine_kind") == "claude_code"
-        assert settings.get("agent_default_model") == primary_cred["model"]
+        assert "agent_default_provider_id" not in settings
+        default = (
+            await conn.execute(text("SELECT provider_id,wire_protocol,engine_kind,model FROM agents WHERE is_default"))
+        ).one()
+        assert tuple(default) == (
+            f"custom-{migrated_cp_id_by_cred_id[1]}",
+            "anthropic",
+            "claude_code",
+            primary_cred["model"],
+        )
         assert "agent_default_credential_id" not in settings
         assert "agent_default_connection_id" not in settings
         assert {
@@ -484,7 +489,7 @@ async def _assert_post_upgrade_contracts(
             (
                 await conn.execute(
                     text(
-                        "SELECT id, sdk_session_id, engine_kind, connection_id, engine_thread_id, title, "
+                        "SELECT id, sdk_session_id, engine_kind, agent_id, engine_thread_id, title, "
                         "model, archived_readonly, migration_status, source_kind, provider_id, "
                         "credential_type, credential_id, wire_protocol, state_namespace "
                         "FROM agent_sessions ORDER BY id"
@@ -498,7 +503,7 @@ async def _assert_post_upgrade_contracts(
             (
                 r["id"],
                 r["engine_kind"],
-                r["connection_id"],
+                r["agent_id"],
                 r["engine_thread_id"],
                 r["model"],
                 bool(r["archived_readonly"]),
@@ -707,7 +712,7 @@ async def _assert_post_upgrade_contracts(
 
         if is_sqlite:
             seq_map = dict((await conn.execute(text("SELECT name, seq FROM sqlite_sequence"))).all())
-            assert seq_map["agent_connections"] >= 5
+            assert seq_map["agents"] >= 5
             assert seq_map["provider_credential"] >= 7
             assert seq_map["custom_provider"] >= 3
 
@@ -717,9 +722,9 @@ async def _assert_post_upgrade_contracts(
                 (
                     await probe_conn.execute(
                         text(
-                            "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
+                            "INSERT INTO agents (user_id, display_name, created_at, updated_at) "
                             "VALUES ('default', 'Post Upgrade Probe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
-                            "RETURNING id, auth_mode, billing_mode, preset_id"
+                            "RETURNING id, source_kind, billing_mode, preset_id"
                         )
                     )
                 )
@@ -727,7 +732,7 @@ async def _assert_post_upgrade_contracts(
                 .one()
             )
             assert int(probe_conn_row["id"]) >= 6
-            assert probe_conn_row["auth_mode"] == "oauth"
+            assert probe_conn_row["source_kind"] == "oauth"
             assert probe_conn_row["billing_mode"] == "subscription"
             assert probe_conn_row["preset_id"] is None
 

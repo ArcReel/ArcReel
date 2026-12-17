@@ -62,7 +62,7 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     const config = sessionMetaToConfig({
       source_kind: "provider",
       engine_kind: "claude",
-      connection_id: 7,
+      agent_id: 7,
       provider_id: "anthropic",
       credential_type: "builtin",
       credential_id: 3,
@@ -76,7 +76,7 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     expect(config).toMatchObject({
       source_kind: "provider",
       engine_kind: "claude",
-      connection_id: 7,
+      agent_id: 7,
       provider_id: "anthropic",
       credential_type: "builtin",
       credential_id: 3,
@@ -98,7 +98,7 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     const fromDefaults = defaultsResponseToConfig({
       source_kind: "direct",
       engine_kind: "codex",
-      connection_id: 2,
+      agent_id: 2,
       model: "gpt-5",
       reasoning_effort: "medium",
       permission_mode: "auto-accept-edits",
@@ -117,14 +117,14 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
 
     const custom = sessionMetaToConfig({
       source_kind: "provider",
+      agent_id: 13,
       provider_id: "openai",
       model: "gpt-5",
       reasoning_effort: "high",
       permission_mode: "full-access",
     });
     expect(buildDraftSessionConfigArg(custom)).toEqual({
-      source_kind: "provider",
-      provider_id: "openai",
+      agent_id: 13,
       model: "gpt-5",
       reasoning_effort: "high",
       permission_mode: "full-access",

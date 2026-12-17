@@ -18,12 +18,13 @@ import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/Le
 import { useCredentialForm } from "@/hooks/useCredentialForm";
 import type {
   AcpRegistryEntry,
-  CreateAgentConnectionRequest,
+  CreateAgentRequest,
   EngineAuthProbe,
   OAuthLoginStart,
 } from "@/types/agent/agent-connection";
 import { errMsg } from "@/utils/async";
 
+import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { AgentChoice } from "./AgentChoice";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
@@ -32,8 +33,8 @@ interface Props {
   open: boolean;
   registry?: AcpRegistryEntry[];
   mode?: "create" | "edit";
-  initial?: Partial<CreateAgentConnectionRequest>;
-  onSubmit: (req: CreateAgentConnectionRequest) => Promise<void>;
+  initial?: Partial<CreateAgentRequest>;
+  onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
 }
 
@@ -66,14 +67,15 @@ export function AddCredentialModal({
   const isAntigravity = !isLocalAcp && form.engineKind === "acp";
   const isCodexOAuth = !isLocalAcp && form.engineKind === "codex";
   const activeOAuthEngine = form.engineKind;
+  const engineChanged = activeOAuthEngine !== (initial?.engine_kind ?? "claude_code");
 
   const oauthScope = useMemo(
     () => ({
       engine_kind: activeOAuthEngine,
-      state_dir: initial?.state_dir ?? undefined,
-      cli_path: initial?.cli_path ?? undefined,
+      state_dir: engineChanged ? undefined : initial?.state_dir ?? undefined,
+      cli_path: engineChanged ? undefined : initial?.cli_path ?? undefined,
     }),
-    [activeOAuthEngine, initial?.state_dir, initial?.cli_path],
+    [activeOAuthEngine, engineChanged, initial?.state_dir, initial?.cli_path],
   );
 
   const runOAuthProbe = useCallback(
@@ -104,7 +106,7 @@ export function AddCredentialModal({
   );
 
   useEffect(() => {
-    if (!open || mode !== "create" || isLocalAcp) return;
+    if (!open || (mode !== "create" && !engineChanged) || isLocalAcp) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (!cancelled) void runOAuthProbe();
@@ -112,7 +114,7 @@ export function AddCredentialModal({
     return () => {
       cancelled = true;
     };
-  }, [open, mode, isLocalAcp, runOAuthProbe]);
+  }, [open, mode, engineChanged, isLocalAcp, runOAuthProbe]);
 
   useEffect(
     () => () => {
@@ -210,7 +212,7 @@ export function AddCredentialModal({
       if (isLocalAcp) {
         await onSubmit({
           ...req,
-          auth_mode: "local_acp",
+          source_kind: "local_acp",
           engine_kind: "acp",
           preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
           cli_path: form.cliPath.trim(),
@@ -219,7 +221,7 @@ export function AddCredentialModal({
       } else {
         await onSubmit({
           ...req,
-          auth_mode: "oauth",
+          source_kind: "oauth",
           engine_kind: activeOAuthEngine,
           preset_id: isAntigravity ? ANTIGRAVITY_PRESET_ID : undefined,
           cli_path: undefined,
@@ -249,7 +251,7 @@ export function AddCredentialModal({
         Boolean(pendingLoginId) ||
         Boolean(oauthProbeError && !detectedAccount) ||
         Boolean(completedLogin && !account?.account_ref && !account?.account_label) ||
-        (mode === "create" && (probingOAuth || !detectedAccount)));
+        ((mode === "create" || engineChanged) && (probingOAuth || !detectedAccount)));
 
   useLeaveGuard({
     scope: "direct-agent",
@@ -437,6 +439,20 @@ export function AddCredentialModal({
                 </>
               )}
 
+              {!isLocalAcp && mode === "edit" && <AgentChoice label={t("agent_engine_override_label")} value={form.engineKind}
+                items={[{ value: "claude_code", label: "Claude Code" }, { value: "codex", label: "Codex" }, { value: "acp", label: "Antigravity" }]}
+                disabled={oauthBusy || !!pendingLoginId} onChange={kind => {
+                  probeController.current?.abort();
+                  setProbingOAuth(false);
+                  setOauthProbe(null);
+                  setOauthProbeError(null);
+                  setOauthLogin(null);
+                  setOauthCallbackInput("");
+                  form.setEngineKind(kind);
+                }} />}
+              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? "default"}
+                items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
+                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
               <Field label={t("display_name")} htmlFor="cred-name">
                 <Input
                   id="cred-name"

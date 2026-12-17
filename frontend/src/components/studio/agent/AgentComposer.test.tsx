@@ -29,7 +29,7 @@ function renderComposer(key?: string) {
 describe("AgentComposer 草稿", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [], favorites: [] });
+    vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
   });
 
   it("切镜时保留原镜号，改绑后只发送新镜号与集号", async () => {

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../system/system";
 export type AgentAuthMode = "oauth" | "local_acp";
 export type AgentBillingMode = "metered" | "subscription";
 export type AgentSourceKind = "provider" | "direct";
@@ -41,32 +42,22 @@ export interface AgentProviderGroup {
   models: AgentModelOption[];
 }
 
-export interface AgentDirectConnectionOption {
-  id: number;
-  display_name: string;
-  auth_mode: AgentAuthMode;
-  engine_kind: string;
-  billing_mode: AgentBillingMode;
-  preset_id: string | null;
-  account_label: string | null;
-  plan_tier: string | null;
-  model: string | null;
-  models?: string[] | null;
-  cli_path: string | null;
-  is_active: boolean;
-}
-
 export interface AgentModelOptionsResponse {
-  direct_connections: AgentDirectConnectionOption[];
+  agents: Agent[];
   provider_groups: AgentProviderGroup[];
-  /** 收藏键：direct:<连接 ID>[:<模型>] 或 provider:<供应商>:<模型>。 */
+  /** 收藏键：agent:<ID>[:<模型>]。 */
   favorites?: string[];
 }
 
-export interface AgentConnection {
+export interface Agent {
   id: number;
   display_name: string;
-  auth_mode: AgentAuthMode;
+  source_kind: AgentAuthMode | "provider";
+  provider_id: string | null;
+  wire_protocol: AgentWireProtocol | null;
+  reasoning_effort: ReasoningEffort | null;
+  health_status: "ready" | "provider_deleted" | "credential_missing" | "no_eligible_models" | "engine_unavailable";
+  eligible_models: string[];
   billing_mode: AgentBillingMode;
   engine_kind: string;
   preset_id: string | null;
@@ -78,13 +69,16 @@ export interface AgentConnection {
   state_dir: string | null;
   model: string | null;
   models?: string[] | null;
-  is_active: boolean;
+  is_default: boolean;
   created_at: string | null;
 }
 
-export interface CreateAgentConnectionRequest {
+export interface CreateAgentRequest {
   display_name?: string | null;
-  auth_mode?: AgentAuthMode;
+  source_kind?: AgentAuthMode | "provider";
+  provider_id?: string | null;
+  wire_protocol?: AgentWireProtocol | null;
+  reasoning_effort?: ReasoningEffort | null;
   billing_mode?: AgentBillingMode | null;
   engine_kind?: string | null;
   preset_id?: string | null;
@@ -96,11 +90,11 @@ export interface CreateAgentConnectionRequest {
   state_dir?: string | null;
   model?: string | null;
   models?: string[] | null;
-  activate?: boolean | null;
+  is_default?: boolean | null;
 }
 
-export type UpdateAgentConnectionRequest = Partial<
-  Omit<CreateAgentConnectionRequest, "auth_mode" | "preset_id" | "activate">
+export type UpdateAgentRequest = Partial<
+  Omit<CreateAgentRequest, "source_kind" | "preset_id" | "is_default">
 >;
 
 export interface AccountLimitWindow {
@@ -140,7 +134,7 @@ export interface OAuthLoginStart {
 }
 
 export interface ConnectionLimitsEntry {
-  connection_id: number;
+  agent_id: number;
   display_name: string;
   engine_kind: string;
   account_ref: string | null;

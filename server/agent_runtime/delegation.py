@@ -5,7 +5,7 @@ single-layer child session:
 
 - ``role="review"``: server issues a revocable loopback MCP token physically restricted to
   read-only tools (``REVIEW_ROLE_TOOL_IDS``), rejecting all writes and paid generation tools at
-  the MCP server boundary; supports specifying a vision-capable ``connection_id`` / ``model``.
+  the MCP server boundary; supports specifying a vision-capable ``agent_id`` / ``model``.
 - ``role="general"``: server issues a revocable loopback MCP token with session-allowed tools
   minus ``delegate_task`` for long source reading, multi-episode preparation, and concise summary.
 
@@ -25,7 +25,6 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lib.agent.protocols import WireProtocol
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -53,10 +52,7 @@ class DelegateTaskRequest(BaseModel):
     task: str = Field(min_length=1, max_length=20000)
     mode: DelegatedMode = "async"
     title: str | None = None
-    connection_id: str | None = None
-    provider_id: str | None = None
-    wire_protocol: WireProtocol | None = None
-    engine_kind: str | None = None
+    agent_id: int | None = Field(default=None, gt=0)
     model: str | None = None
     timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS)
 
@@ -64,17 +60,12 @@ class DelegateTaskRequest(BaseModel):
     def _validate_mode_options(self) -> DelegateTaskRequest:
         if self.mode == "async" and self.timeout_seconds is not None:
             raise ValueError("mode='async' 不接受 timeout_seconds 参数")
-        if self.connection_id is not None and self.provider_id is not None:
-            raise ValueError("connection_id 与 provider_id 不能同时指定")
-        if self.role == "general" and (self.connection_id is not None or self.provider_id is not None):
+        if self.role == "general" and self.agent_id is not None:
             raise ValueError(
                 "role='general' 仅允许继承父会话凭据，禁止跨供应商或跨直连切换来源（跨源委派仅限只读 role='review'）"
             )
         for field_name, limit in (
             ("title", 200),
-            ("connection_id", 128),
-            ("provider_id", 128),
-            ("engine_kind", 64),
             ("model", 128),
         ):
             val = getattr(self, field_name)
@@ -92,8 +83,7 @@ class DelegateTaskAccepted(BaseModel):
     status: Literal["running"] = "running"
     delivery_id: str
     title: str | None = None
-    connection_id: str | None = None
-    provider_id: str | None = None
+    agent_id: int | None = None
     model: str | None = None
 
 
@@ -107,8 +97,7 @@ class DelegateTaskCompleted(BaseModel):
     summary: str
     error: str | None = None
     title: str | None = None
-    connection_id: str | None = None
-    provider_id: str | None = None
+    agent_id: int | None = None
     model: str | None = None
 
 
@@ -137,14 +126,11 @@ class DelegatedSessionSpec:
     role: DelegatedRole
     task: str
     title: str | None
-    connection_id: str | None
+    agent_id: int | None
     model: str | None
     mcp_url: str
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
-    provider_id: str | None = None
-    wire_protocol: WireProtocol | None = None
-    engine_kind: str | None = None
     permissions: SessionPermissions | None = None
 
 
@@ -295,10 +281,7 @@ class DelegatedTaskOrchestrator:
             role=request.role,
             task=request.task,
             title=request.title,
-            connection_id=request.connection_id,
-            provider_id=request.provider_id,
-            wire_protocol=request.wire_protocol,
-            engine_kind=request.engine_kind,
+            agent_id=request.agent_id,
             model=request.model,
             mcp_url=self._mcp_url_provider(),
             mcp_bearer_token=issued.token,
@@ -352,8 +335,7 @@ class DelegatedTaskOrchestrator:
                     summary=outcome.summary,
                     error=outcome.error,
                     title=request.title,
-                    connection_id=request.connection_id,
-                    provider_id=request.provider_id,
+                    agent_id=request.agent_id,
                     model=request.model,
                 )
             )
@@ -387,8 +369,7 @@ class DelegatedTaskOrchestrator:
                 role=request.role,
                 delivery_id=delivery.delivery_id,
                 title=request.title,
-                connection_id=request.connection_id,
-                provider_id=request.provider_id,
+                agent_id=request.agent_id,
                 model=request.model,
             )
         )
@@ -432,8 +413,7 @@ class DelegatedTaskOrchestrator:
             "summary": outcome.summary,
             "error": outcome.error,
             "title": spec.title,
-            "connection_id": spec.connection_id,
-            "provider_id": spec.provider_id,
+            "agent_id": spec.agent_id,
             "model": spec.model,
         }
         persisted = False

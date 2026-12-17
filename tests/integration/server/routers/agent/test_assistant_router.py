@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.session_config import (
     InvalidAgentReasoningEffortError,
-    MissingAgentConnectionError,
+    MissingAgentError,
     UnsupportedAgentReasoningEffortError,
 )
 from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
@@ -49,7 +49,7 @@ class _FakeService:
         client_key=None,
         source_kind_provided=False,
         source_kind=None,
-        connection_id_provided=False,
+        agent_id_provided=False,
         provider_id_provided=False,
         provider_id=None,
         wire_protocol_provided=False,
@@ -59,13 +59,13 @@ class _FakeService:
         model_provided=False,
         reasoning_effort_provided=False,
         permission_mode_provided=False,
-        connection_id=None,
+        agent_id=None,
         model=None,
         reasoning_effort=None,
         permission_mode=None,
     ):
         self.config_fields = (
-            (connection_id_provided, connection_id),
+            (agent_id_provided, agent_id),
             (model_provided, model),
             (reasoning_effort_provided, reasoning_effort),
             (permission_mode_provided, permission_mode),
@@ -81,7 +81,7 @@ class _FakeService:
         if session_id == "unrecorded":
             raise UnrecordedMessageError(session_id)
         if session_id == "missing-cred":
-            raise MissingAgentConnectionError(99)
+            raise MissingAgentError(99)
         if not content.strip() and not images:
             raise ValueError("空消息")
         returned_id = session_id or "sdk-new-session"
@@ -94,8 +94,8 @@ class _FakeService:
         *,
         source_kind_provided=False,
         source_kind=None,
-        connection_id_provided=False,
-        connection_id=None,
+        agent_id_provided=False,
+        agent_id=None,
         provider_id_provided=False,
         provider_id=None,
         wire_protocol_provided=False,
@@ -111,7 +111,7 @@ class _FakeService:
         locale=None,
     ):
         self.config_fields = (
-            (connection_id_provided, connection_id),
+            (agent_id_provided, agent_id),
             (model_provided, model),
             (reasoning_effort_provided, reasoning_effort),
             (permission_mode_provided, permission_mode),
@@ -120,8 +120,8 @@ class _FakeService:
             raise FileNotFoundError(session_id)
         if session_id == "busy":
             raise SessionBusyError(session_id)
-        if connection_id == 999:
-            raise MissingAgentConnectionError(999)
+        if agent_id == 999:
+            raise MissingAgentError(999)
         if reasoning_effort == "ultra":
             raise InvalidAgentReasoningEffortError("ultra")
         if reasoning_effort == "max":
@@ -145,7 +145,7 @@ class _FakeService:
             "session": make_session_meta(
                 id=session_id,
                 project_name=PROJECT,
-                connection_id=connection_id or 1,
+                agent_id=agent_id or 1,
                 model=model or "claude-sonnet-4-6",
                 reasoning_effort=reasoning_effort,
                 permission_mode=permission_mode or "full-access",
@@ -245,9 +245,9 @@ class TestAssistantRouter:
             monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake)
             cases: list[dict] = [
                 {},
-                dict.fromkeys(("connection_id", "model", "reasoning_effort", "permission_mode")),
+                dict.fromkeys(("agent_id", "model", "reasoning_effort", "permission_mode")),
                 {
-                    "connection_id": 2,
+                    "agent_id": 2,
                     "model": "m",
                     "reasoning_effort": "high",
                     "permission_mode": "auto-accept-edits",
@@ -256,7 +256,7 @@ class TestAssistantRouter:
             for fields in cases:
                 expected = tuple(
                     (key in fields, fields.get(key))
-                    for key in ("connection_id", "model", "reasoning_effort", "permission_mode")
+                    for key in ("agent_id", "model", "reasoning_effort", "permission_mode")
                 )
                 assert client.post(f"{PREFIX}/sessions/send", json={"content": "hi", **fields}).status_code == 200
                 assert fake.config_fields == expected
@@ -268,7 +268,7 @@ class TestAssistantRouter:
         with _client(monkeypatch) as client:
             ok = client.patch(
                 f"{PREFIX}/sessions/session-1/config",
-                json={"connection_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
+                json={"agent_id": 2, "model": "claude-opus-4-6", "reasoning_effort": "high"},
             )
             assert ok.status_code == 200
             body = ok.json()
@@ -281,7 +281,7 @@ class TestAssistantRouter:
             monkeypatch.setattr(assistant, "get_assistant_service", lambda: busy_fake)
 
             assert client.patch(f"{PREFIX}/sessions/busy/config", json={"model": "m1"}).status_code == 409
-            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"connection_id": 999}).status_code == 404
+            assert client.patch(f"{PREFIX}/sessions/session-1/config", json={"agent_id": 999}).status_code == 404
             assert (
                 client.patch(f"{PREFIX}/sessions/session-1/config", json={"reasoning_effort": "ultra"}).status_code
                 == 422

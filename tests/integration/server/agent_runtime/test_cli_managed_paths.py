@@ -8,7 +8,7 @@ import pytest
 from lib.agent import cli_lifecycle
 from lib.agent.cli_lifecycle import ManagedReleaseArtifact
 from lib.config.repository import SystemSettingRepository
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
@@ -86,13 +86,13 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
         return manager.resolve(engine).executable_path
 
     old = await install("A")
-    connection_id: int | None = None
+    agent_id: int | None = None
     async with session_factory() as db:
         if pin == "instance":
             await SystemSettingRepository(db).set(setting, old)
         else:
-            connection = await AgentConnectionRepository(db).create(display_name="pinned", cli_path=old)
-            connection_id = connection.id
+            connection = await AgentRepository(db).create(display_name="pinned", cli_path=old)
+            agent_id = connection.id
         await db.commit()
 
     async def spawn(*args, **kwargs):
@@ -126,8 +126,8 @@ async def test_saved_managed_path_survives_pruning(tmp_path, monkeypatch, sessio
             if pin == "instance":
                 await SystemSettingRepository(db).delete(setting)
             else:
-                assert connection_id is not None
-                await AgentConnectionRepository(db).update(connection_id, cli_path=None)
+                assert agent_id is not None
+                await AgentRepository(db).update(agent_id, cli_path=None)
             await db.commit()
         assert manager.resolve(engine, explicit_path=old).executable_path == old
     finally:

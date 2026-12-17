@@ -69,8 +69,8 @@ async def test_model_options_requires_auth(unauth_client) -> None:
 @pytest.mark.asyncio
 async def test_create_rejects_legacy_api_key_auth_mode(agent_config_client) -> None:
     resp = await agent_config_client.post(
-        "/api/v1/agent/connections",
-        json={"auth_mode": "api_key", "display_name": "Legacy API"},
+        "/api/v1/agent/agents",
+        json={"source_kind": "api_key", "display_name": "Legacy API"},
     )
     assert resp.status_code == 422
 
@@ -108,17 +108,17 @@ async def test_oauth_uses_instance_cli_path_without_request_override(
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
-        ("POST", "/connections", {"engine_kind": "claude_code", "auth_mode": "oauth", "cli_path": "/bin/sh"}),
-        ("PATCH", "/connections/1", {"cli_path": "/bin/sh"}),
-        ("DELETE", "/connections/1", None),
-        ("POST", "/connections/1/activate", None),
+        ("POST", "/agents", {"engine_kind": "claude_code", "source_kind": "oauth", "cli_path": "/bin/sh"}),
+        ("PATCH", "/agents/1", {"cli_path": "/bin/sh"}),
+        ("DELETE", "/agents/1", None),
+        ("POST", "/agents/1/default", None),
         ("GET", "/oauth/probe?cli_path=/bin/sh", None),
         ("POST", "/oauth/login", {"cli_path": "/bin/sh"}),
         ("POST", "/oauth/login/x/callback", {"code": "c"}),
         ("PUT", "/session-defaults", {}),
-        ("POST", "/connections/1/test", None),
+        ("POST", "/agents/1/test", None),
         ("GET", "/limits", None),
-        ("GET", "/connections/1/limits", None),
+        ("GET", "/agents/1/limits", None),
     ],
 )
 async def test_embedded_agent_cannot_manage_agent_access(
@@ -132,10 +132,10 @@ async def test_embedded_agent_cannot_manage_agent_access(
     agent_config_app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
         id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
     )
-    assert (await agent_config_client.get("/api/v1/agent/connections")).status_code == 200
+    assert (await agent_config_client.get("/api/v1/agent/agents")).status_code == 200
     response = await agent_config_client.request(method, url, json=body)
     assert response.status_code == 403
-    assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []
+    assert (await agent_config_client.get("/api/v1/agent/agents")).json()["agents"] == []
 
     async def creator_spawn(program, *args, **kwargs):
         return oauth_cli_process(args)
@@ -164,7 +164,7 @@ async def test_unsafe_fallback_cli_path_during_probe_is_422_not_500(agent_config
     probe = await agent_config_client.get("/api/v1/agent/oauth/probe")
     login = await agent_config_client.post("/api/v1/agent/oauth/login", json={})
     created = await agent_config_client.post(
-        "/api/v1/agent/connections", json={"auth_mode": "oauth", "engine_kind": "claude_code"}
+        "/api/v1/agent/agents", json={"source_kind": "oauth", "engine_kind": "claude_code"}
     )
     assert probe.status_code == login.status_code == created.status_code == 422
 
@@ -175,12 +175,12 @@ async def test_legacy_api_key_create_without_auth_mode_is_rejected_without_echoi
 ) -> None:
     secret = "sk-legacy-secret-do-not-echo"
     resp = await agent_config_client.post(
-        "/api/v1/agent/connections",
+        "/api/v1/agent/agents",
         json={"preset_id": "deepseek", "api_key": secret, "base_url": "https://api.deepseek.com/anthropic"},
     )
     assert resp.status_code == 422
     assert secret not in resp.text
-    assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []
+    assert (await agent_config_client.get("/api/v1/agent/agents")).json()["agents"] == []
 
 
 @pytest.mark.asyncio
@@ -203,13 +203,13 @@ async def test_local_acp_connection_test_fails_when_session_handshake_fails(
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
 
     created = await agent_config_client.post(
-        "/api/v1/agent/connections",
-        json={"auth_mode": "local_acp", "engine_kind": "acp", "cli_path": sys.executable, "display_name": "Bad ACP"},
+        "/api/v1/agent/agents",
+        json={"source_kind": "local_acp", "engine_kind": "acp", "cli_path": sys.executable, "display_name": "Bad ACP"},
     )
     assert created.status_code == 201
     conn_id = created.json()["id"]
 
-    tested = await agent_config_client.post(f"/api/v1/agent/connections/{conn_id}/test")
+    tested = await agent_config_client.post(f"/api/v1/agent/agents/{conn_id}/test")
     assert tested.status_code == 200
     payload = tested.json()
     assert payload["overall"] == "fail"
@@ -220,12 +220,12 @@ async def test_local_acp_connection_test_fails_when_session_handshake_fails(
 async def test_model_favorites_persist_in_order_without_duplicates(agent_config_client) -> None:
     saved = await agent_config_client.put(
         "/api/v1/agent/model-favorites",
-        json={"favorites": ["provider:openai:gpt-5", "direct:3", "provider:openai:gpt-5"]},
+        json={"favorites": ["agent:1:gpt-5", "agent:3", "agent:1:gpt-5"]},
     )
     assert saved.status_code == 200
-    assert saved.json() == {"favorites": ["provider:openai:gpt-5", "direct:3"]}
+    assert saved.json() == {"favorites": ["agent:1:gpt-5", "agent:3"]}
     options = await agent_config_client.get("/api/v1/agent/model-options")
-    assert options.json()["favorites"] == ["provider:openai:gpt-5", "direct:3"]
+    assert options.json()["favorites"] == ["agent:1:gpt-5", "agent:3"]
 
 
 @pytest.mark.parametrize("engine_kind", ["claude_code", "codex", "acp"])
@@ -235,7 +235,7 @@ async def test_direct_model_choices_round_trip_and_switch(agent_config_client, a
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     base = "/api/v1/agent"
     created = await client.post(
-        f"{base}/connections",
+        f"{base}/agents",
         json={
             "engine_kind": engine_kind,
             "account_ref": "account",
@@ -249,17 +249,111 @@ async def test_direct_model_choices_round_trip_and_switch(agent_config_client, a
     assert conn["models"] == ["first", "second"]
     assert (await client.get(f"{base}/session-defaults")).json()["model"] == "first"
     options = (await client.get(f"{base}/model-options")).json()
-    assert len(options["direct_connections"]) == 1
-    assert options["direct_connections"][0]["models"] == ["first", "second"]
-    switched = await client.put(
-        f"{base}/session-defaults", json={"source_kind": "direct", "connection_id": conn["id"], "model": "second"}
-    )
+    assert len(options["agents"]) == 1
+    assert options["agents"][0]["models"] == ["first", "second"]
+    switched = await client.put(f"{base}/session-defaults", json={"agent_id": conn["id"], "model": "second"})
     assert switched.status_code == 200, switched.text
     assert switched.json()["model"] == "second"
-    url = f"{base}/connections/{conn['id']}"
+    url = f"{base}/agents/{conn['id']}"
     updated = (await client.patch(url, json={"models": ["third"]})).json()
-    assert (updated["model"], updated["models"]) == ("first", ["third"])
+    assert (updated["model"], updated["models"]) == ("second", ["third"])
     updated = (await client.patch(url, json={"model": None})).json()
     assert (updated["model"], updated["models"]) == (None, ["third"])
     assert (await client.patch(url, json={"models": None})).json()["models"] is None
-    assert (await client.get(f"{base}/connections")).json()["connections"][0]["models"] is None
+    assert (await client.get(f"{base}/agents")).json()["agents"][0]["models"] is None
+
+
+async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_key_deletion(
+    agent_config_app, agent_config_client
+):
+    from server.routers.providers import providers
+
+    agent_config_app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    registry = DriverRegistry({"claude_code": FakeEngineDriver(engine_kind="claude_code")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    client = agent_config_client
+    url = "/api/v1/agent/agents"
+    credentials = "/api/v1/providers/anthropic/credentials"
+    key = (await client.post(credentials, json={"name": "Primary", "api_key": "fixture"})).json()
+    (starter,) = (await client.get(url)).json()["agents"]
+    assert starter["is_default"]
+    assert starter["health_status"] == "ready"
+    first, second = starter["eligible_models"][:2]
+    copy = (await client.post(f"{url}/{starter['id']}/clone")).json()
+    assert copy["display_name"] != starter["display_name"]
+    assert not copy["is_default"]
+    assert copy["provider_id"] == "anthropic"
+    copy_url = f"{url}/{copy['id']}"
+    edited = await client.patch(copy_url, json={"display_name": "Review", "models": [second]})
+    assert edited.json()["eligible_models"] == [second]
+    defaults = "/api/v1/agent/session-defaults"
+    assert (await client.put(defaults, json={"agent_id": copy["id"], "model": first})).status_code == 400
+    selected = (await client.put(defaults, json={"agent_id": copy["id"], "model": second})).json()
+    assert selected["agent_id"] == copy["id"]
+    old, new = (await client.get(url)).json()["agents"]
+    assert not old["is_default"]
+    assert old["model"] is None
+    assert new["is_default"]
+    assert new["model"] == second
+    assert (await client.delete(copy_url)).status_code == 204
+    assert (await client.get(url)).json()["agents"][0]["is_default"]
+    assert (await client.delete(f"{credentials}/{key['id']}")).status_code == 204
+    (remaining,) = (await client.get(url)).json()["agents"]
+    assert remaining["id"] == starter["id"]
+    assert remaining["health_status"] == "credential_missing"
+    assert (await client.get(defaults)).json()["agent_id"] is None
+
+
+async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, agent_config_client, db_factory):
+    from lib.db.base import utc_now
+    from lib.db.models.api_call import ApiCall
+    from lib.db.repositories.display_names import provider_display_names
+    from server.routers.providers import custom_providers, provider_models
+
+    for router in (custom_providers.router, provider_models.router):
+        agent_config_app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    registry = DriverRegistry(
+        {"pi": FakeEngineDriver(engine_kind="pi"), "claude_code": FakeEngineDriver(engine_kind="claude_code")}
+    )
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    client = agent_config_client
+    url = "/api/v1/agent/agents"
+    providers = "/api/v1/custom-providers"
+    response = await client.post(
+        providers,
+        json={
+            "display_name": "Gateway",
+            "base_url": "https://example.com/v1",
+            "discovery_format": "openai",
+            "api_key": "fixture",
+            "models": [{"model_id": "a", "display_name": "A", "endpoint": "openai-chat"}],
+        },
+    )
+    pid = response.json()["id"]
+    (starter,) = (await client.get(url)).json()["agents"]
+    assert starter["health_status"] == "ready"
+    assert starter["provider_id"] == f"custom-{pid}"
+    assert starter["engine_kind"] == "pi"
+    direct = (
+        await client.post(
+            url,
+            json={
+                "source_kind": "oauth",
+                "display_name": "Studio",
+                "account_ref": "fixture",
+                "account_label": "Studio",
+            },
+        )
+    ).json()
+    tag = f"agent-{direct['id']}"
+    async with db_factory() as db:
+        db.add(ApiCall(provider=tag, project_name="demo", model="x", call_type="text", started_at=utc_now()))
+        await db.commit()
+    assert (await client.delete(f"{url}/{direct['id']}")).status_code == 204
+    async with db_factory() as db:
+        assert await provider_display_names(db, {tag}) == {tag: "Studio"}
+    toggle = f"/api/v1/providers/custom-{pid}/models/enabled"
+    assert (await client.put(toggle, json={"model_id": "a", "enabled": False})).status_code == 200
+    assert (await client.get(url)).json()["agents"][0]["health_status"] == "no_eligible_models"
+    assert (await client.delete(f"{providers}/{pid}")).status_code == 204
+    assert (await client.get(url)).json()["agents"][0]["health_status"] == "provider_deleted"

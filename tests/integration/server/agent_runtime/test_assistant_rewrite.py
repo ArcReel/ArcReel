@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from lib.db.repositories.agent_repo import AgentRepository
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
@@ -42,18 +42,18 @@ async def test_rewrite_branches_and_dispatches_and_is_idempotent(tmp_path: Path,
     )
     try:
         async with file_db_factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            conn = await AgentRepository(db).create(
                 display_name="Primary",
-                auth_mode="oauth",
+                source_kind="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 model="claude-sonnet-4-6",
             )
-            await AgentConnectionRepository(db).set_active(conn.id)
+            await AgentRepository(db).set_default(conn.id)
             await db.commit()
             conn_id = conn.id
 
-        r1 = await service.send_or_create("demo", "第一句", connection_id_provided=True, connection_id=conn_id)
+        r1 = await service.send_or_create("demo", "第一句", agent_id_provided=True, agent_id=conn_id)
         sid = r1["session_id"]
         await _wait_idle(service, sid)
         await service.send_or_create("demo", "第二句", session_id=sid)

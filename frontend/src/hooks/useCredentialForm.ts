@@ -1,12 +1,13 @@
 import { useState } from "react";
 
-import type { AgentAuthMode, CreateAgentConnectionRequest } from "@/types/agent/agent-connection";
+import type { AgentAuthMode, CreateAgentRequest } from "@/types/agent/agent-connection";
 
 export function useCredentialForm(
-  initial: Partial<CreateAgentConnectionRequest> | undefined,
+  initial: Partial<CreateAgentRequest> | undefined,
 ) {
-  const authMode: AgentAuthMode = initial?.auth_mode === "local_acp" ? "local_acp" : "oauth";
-  const engineKind = initial?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code");
+  const authMode: AgentAuthMode = initial?.source_kind === "local_acp" ? "local_acp" : "oauth";
+  const [engineKind, setEngineKind] = useState(initial?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code"));
+  const [effort, setEffort] = useState(initial?.reasoning_effort ?? null);
   const [presetId, setPresetId] = useState<string>(initial?.preset_id ?? "");
   const [cliPath, setCliPath] = useState<string>(initial?.cli_path ?? "");
   const [cliArgs, setCliArgs] = useState<string[]>(initial?.cli_args ? [...initial.cli_args] : []);
@@ -15,7 +16,8 @@ export function useCredentialForm(
 
   const [models, setModels] = useState<string[]>(initial?.models ?? []);
 
-  const isDirty = (init: Partial<CreateAgentConnectionRequest> | undefined): boolean =>
+  const isDirty = (init: Partial<CreateAgentRequest> | undefined): boolean =>
+    effort !== (init?.reasoning_effort ?? null) || engineKind !== (init?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code")) ||
     presetId !== (init?.preset_id ?? "") ||
     cliPath !== (init?.cli_path ?? "") ||
     JSON.stringify(cliArgs) !== JSON.stringify(init?.cli_args ?? []) ||
@@ -23,8 +25,9 @@ export function useCredentialForm(
     JSON.stringify(models) !== JSON.stringify(init?.models ?? []) ||
     model !== (init?.model ?? "");
 
-  const buildRequest = (): CreateAgentConnectionRequest => ({
-    auth_mode: authMode,
+  const buildRequest = (): CreateAgentRequest => ({
+    source_kind: authMode,
+    reasoning_effort: effort,
     billing_mode: "subscription",
     engine_kind: authMode === "local_acp" ? "acp" : engineKind || "claude_code",
     preset_id: presetId || undefined,
@@ -37,7 +40,7 @@ export function useCredentialForm(
 
   return {
     authMode,
-    engineKind,
+    engineKind, setEngineKind, effort, setEffort,
     presetId,
     cliPath,
     cliArgs,

@@ -20,7 +20,7 @@ from lib.agent.pricing import AgentPricing, UpstreamApiBinding
 from lib.i18n import DEFAULT_LOCALE
 
 if TYPE_CHECKING:
-    from lib.db.models.agent_connection import AgentConnection
+    from lib.db.models.agent import Agent
     from lib.mcp_registry.models import ResolvedMcpServer
 
 
@@ -210,7 +210,7 @@ class EngineSessionSpec:
     data_root: Path
     user_id: str
     role: Literal["main", "general", "review"] = "main"
-    connection: AgentConnection | None = None
+    connection: Agent | None = None
     api_binding: UpstreamApiBinding | None = None
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None

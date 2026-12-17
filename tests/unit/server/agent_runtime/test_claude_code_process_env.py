@@ -10,7 +10,7 @@ from typing import Any, Literal
 import pytest
 
 from lib.agent.pricing import UpstreamApiBinding
-from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.agent import Agent
 from lib.db.models.mcp_server import McpServer
 from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
@@ -22,7 +22,7 @@ from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_proces
 async def _spawned_call(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    connection: AgentConnection | None,
+    connection: Agent | None,
     env_overrides: dict[str, str],
     *,
     api_binding: UpstreamApiBinding | None = None,
@@ -121,7 +121,7 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
 async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintext_secrets_on_disk(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
+    connection = Agent(id=9, display_name="Claude", source_kind="oauth")
     third_party = (
         ResolvedMcpServer(
             name="docs-http",
@@ -211,7 +211,7 @@ async def test_oauth_login_and_status_use_the_same_selected_config(
 
     assert login.status == "completed"
     expected = None if configured == "~/.claude" else str(tmp_path / state_dir)
-    connection = AgentConnection(id=8, auth_mode="subscription", state_dir=state_dir)
+    connection = Agent(id=8, source_kind="oauth", state_dir=state_dir)
     project = tmp_path / "project"
     project.mkdir()
     _, session_env, _ = await _spawned_call(monkeypatch, project, connection, {})
@@ -265,7 +265,7 @@ async def test_http_service_with_unresolved_template_is_skipped(
     cmd, _, config = await _spawned_call(
         monkeypatch,
         tmp_path,
-        AgentConnection(id=9, auth_mode="subscription"),
+        Agent(id=9, source_kind="oauth"),
         {},
         mcp_servers=(server,),
     )

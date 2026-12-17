@@ -114,7 +114,7 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
           <span className="text-xs font-medium text-muted-foreground">{t("usage_subscription_limits_title")}</span>
           <div className="grid grid-cols-1 gap-2 @md/page:grid-cols-2">
             {accounts.map((acc) => (
-              <div key={acc.connection_id} className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+              <div key={acc.agent_id} className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
                 <div className="flex min-w-0 items-center justify-between gap-2">
                   <TruncatedText className="font-medium text-foreground" text={acc.display_name} />
                   {acc.plan_tier && (

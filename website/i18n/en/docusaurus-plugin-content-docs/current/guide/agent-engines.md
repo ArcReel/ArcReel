@@ -22,7 +22,7 @@ ArcReel ships four Harness drivers covering five agent ecosystems:
 
 ArcReel Agent supports two source categories:
 
-- **Unified provider API models**: configure any built-in or custom provider under Settings → Providers & Models and enable supported text models to select them directly from the chat composer. ArcReel automatically routes to the matching Harness by wire protocol and hides the underlying Harness by default, offering a secondary Harness override only for multi-Harness models:
+- **Provider API models**. Configure a key and enable text models under Settings → Providers & Models. In My Agents, choose the provider and a Harness that supports the model’s protocol.
   - **Anthropic Messages** → Claude Code by default (overrideable to Pi)
   - **OpenAI Responses** → Codex by default (overrideable to Pi)
   - **OpenAI Chat Completions / Gemini** → Pi
@@ -48,9 +48,11 @@ You can send more messages while the agent works. The server keeps pending messa
 
 Open **Settings → Agent → Harness** to check installation, version, path source and active leases for Claude Code, Codex, Pi and Antigravity / ACP. Select **Install Managed** to follow download and verification progress, or specify an executable path. Under **Runtime settings**, adjust concurrent sessions and the idle cleanup delay.
 
-1. Under **My Agents**, select **Add Agent**. For **Provider models**, choose a configured provider and a default model for new sessions. Switch between all compatible models in the composer and star your favorites. ArcReel selects the Harness and protocol automatically. Expand **Advanced** to override them.
+1. Open **My Agents** and select **Add Agent**. For **Provider models**, enter a name and choose a provider and Harness. Use all compatible models or select a subset. New sessions use the first available model if you leave the default unset.
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
 3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged.
+
+Multiple Agents can share a provider. Select **Clone Agent** on a card and edit the copy’s name, models or reasoning effort. The composer groups models and favorites by Agent. Choosing an Agent, model or reasoning effort for a new session updates Settings. Deleting the default Agent promotes the oldest remaining ready Agent. Chat history is retained.
 
 To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. The token list shows only the prefix.
 
