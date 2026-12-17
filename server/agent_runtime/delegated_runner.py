@@ -254,6 +254,7 @@ class DriverDelegatedSessionRunner:
                 resolved = await resolve_switch_target(
                     db,
                     cfg,
+                    from_defaults=parent_meta is None,
                     enabled_drivers=self._drivers.engine_kinds,
                     agent_id_provided=spec.agent_id is not None,
                     agent_id=spec.agent_id,
@@ -261,7 +262,6 @@ class DriverDelegatedSessionRunner:
                     model=spec.model,
                 )
                 cfg = resolved.config
-            effective_model = spec.model or cfg.model
             source = await resolve_session_runtime_source(
                 db,
                 source_kind=cfg.source_kind,
@@ -272,8 +272,8 @@ class DriverDelegatedSessionRunner:
                 wire_protocol=cfg.wire_protocol,
                 engine_kind=cfg.engine_kind,
                 state_namespace=cfg.state_namespace,
-                model=effective_model,
+                model=cfg.model,
             )
             if source.source_kind == "direct" and source.engine_kind not in self._drivers.engine_kinds:
                 raise InvalidAgentSelectionError(f"direct connection requires enabled engine {source.engine_kind!r}")
-            return source, settings, effective_model or source.model
+            return source, settings, cfg.model or source.model

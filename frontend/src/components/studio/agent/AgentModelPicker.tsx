@@ -109,8 +109,8 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
 function favoriteKeys(options: AgentModelOptionsResponse) {
   // 为已有单模型连接添加候选时，将旧收藏指向该连接的默认模型。
   const modelKeys = new Map(options.agents
-    .filter((conn) => conn.eligible_models.length && conn.model)
-    .map((conn) => [`agent:${conn.id}`, `agent:${conn.id}:${conn.model}`]));
+    .filter(agent => agent.eligible_models.length && (agent.model || agent.provider_id))
+    .map(agent => [`agent:${agent.id}`, `agent:${agent.id}:${agent.model ?? agent.eligible_models[0]}`]));
   return [...new Set((options.favorites ?? []).map((key) => modelKeys.get(key) ?? key))];
 }
 

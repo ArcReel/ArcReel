@@ -6,7 +6,7 @@ import { API } from "@/api";
 import type { AgentSessionConfig } from "@/types";
 import AgentModelPicker from "./AgentModelPicker";
 
-it("同一订阅可以按模型切换和收藏，原连接收藏保留为默认模型", async () => {
+it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支持切换和收藏其他模型", async (source) => {
   const config: AgentSessionConfig = {
     source_kind: "direct", engine_kind: "claude_code", agent_id: 7, model: "opus",
     reasoning_effort: null, permission_mode: "auto", connection_missing: false, account_changed: false,
@@ -20,10 +20,10 @@ it("同一订阅可以按模型切换和收藏，原连接收藏保留为默认�
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({
     favorites: ["agent:7"],
     agents: [{
-      id: 7, account_ref: null, state_dir: null, created_at: null, provider_id: null, wire_protocol: null,
-      reasoning_effort: null, health_status: "ready", eligible_models: ["sonnet", "opus"], display_name: "Claude", source_kind: "oauth", engine_kind: "claude_code",
+      id: 7, account_ref: null, state_dir: null, created_at: null, provider_id: source === "provider" ? "anthropic" : null, wire_protocol: null,
+      reasoning_effort: null, health_status: "ready", eligible_models: ["sonnet", "opus"], display_name: "Claude", source_kind: source, engine_kind: "claude_code",
       billing_mode: "subscription", preset_id: null, account_label: null, plan_tier: null,
-      model: "sonnet", models: ["sonnet", "opus"], cli_path: null, is_default: true,
+      model: source === "provider" ? null : "sonnet", models: ["sonnet", "opus"], cli_path: null, is_default: true,
     }],
     provider_groups: [],
   });
@@ -39,7 +39,8 @@ it("同一订阅可以按模型切换和收藏，原连接收藏保留为默认�
       />
     </div>,
   );
-  await screen.findByTestId("agent-option-agent:7:sonnet");
+  const favorite = await screen.findByTestId("agent-option-agent:7:sonnet");
+  expect(within(favorite.closest("li")!).getByRole("button", { pressed: true })).toBeVisible();
   expect(screen.queryByTestId("agent-option-agent:7:opus")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "Claude" }));
   const opus = screen.getByTestId("agent-option-agent:7:opus");

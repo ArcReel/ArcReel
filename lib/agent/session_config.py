@@ -986,9 +986,9 @@ async def resolve_agent_session_defaults(
 
 
 async def save_agent_session_defaults(
-    session: AsyncSession, config: AgentSessionConfig, *, save_model: bool = True
+    session: AsyncSession, config: AgentSessionConfig, *, save_agent: bool = True, save_model: bool = True
 ) -> None:
-    if config.agent_id is not None:
+    if save_agent and config.agent_id is not None:
         repo = AgentRepository(session)
         agent = await repo.get(config.agent_id)
         if not agent or config.provider_id != agent.provider_id or agent.engine_kind != config.engine_kind:
@@ -1006,6 +1006,7 @@ async def resolve_switch_target(
     current: AgentSessionConfig,
     *,
     current_engine_kind: str | None = None,
+    from_defaults: bool = False,
     enabled_drivers: Collection[str] | None = None,
     agent_id_provided: bool = False,
     agent_id: int | None = None,
@@ -1028,7 +1029,9 @@ async def resolve_switch_target(
     ):
         raise InvalidAgentSelectionError("agent_id is required")
     changed = target_id != current.agent_id
-    selecting = agent if agent_id_provided else None
+    # Before a session exists only the Agent's explicit protocol is pinned.
+    # An existing session keeps its actual route, even if its Agent was edited.
+    selecting = agent if agent_id_provided or (from_defaults and model_provided) else None
     if selecting and enabled_drivers is not None and selecting.engine_kind not in enabled_drivers:
         raise InvalidAgentSelectionError("engine unavailable")
     requested = (model or "").strip() or None
@@ -1052,7 +1055,7 @@ async def resolve_switch_target(
             session,
             provider_id=provider_id,
             model=target_model,
-            wire_protocol=selecting.wire_protocol if selecting else (None if model_provided else current.wire_protocol),
+            wire_protocol=selecting.wire_protocol if selecting else current.wire_protocol,
             engine_kind=selecting.engine_kind if selecting else current.engine_kind,
             enabled_drivers=enabled_drivers,
             preserve_credential_id=current.credential_id if same else None,

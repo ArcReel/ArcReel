@@ -340,6 +340,72 @@ async def test_partial_defaults_keep_starter_model_automatic(agent_config_app, a
     assert starter["model"] is None
 
 
+async def test_permission_only_does_not_promote_fallback_agent(agent_config_app, agent_config_client, db_factory):
+    from lib.db.repositories.agent_repo import AgentRepository
+
+    registry = DriverRegistry({"claude_code": FakeEngineDriver()})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    async with db_factory() as db:
+        repo = AgentRepository(db)
+        original = await repo.create(display_name="API", source_kind="provider", provider_id="anthropic")
+        await repo.set_default(original.id)
+        fallback = await repo.create(display_name="Login")
+        await db.commit()
+    url = "/api/v1/agent/session-defaults"
+    result = await agent_config_client.put(url, json={"permission_mode": "approval-required"})
+    assert result.json()["agent_id"] == fallback.id
+    assert (await agent_config_client.get(url)).json()["permission_mode"] == "approval-required"
+    async with db_factory() as db:
+        assert (await AgentRepository(db).get_default()).id == original.id
+
+
+@pytest.mark.parametrize("pin", ["anthropic", None])
+async def test_model_only_switch_respects_protocol_pin(agent_config_app, agent_config_client, db_factory, pin):
+    from lib.agent.session_config import (
+        InvalidAgentSelectionError,
+        resolve_agent_session_defaults,
+        resolve_switch_target,
+    )
+    from lib.db.repositories.agent_repo import AgentRepository
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+
+    registry = DriverRegistry({"pi": FakeEngineDriver(engine_kind="pi")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    async with db_factory() as db:
+        provider = await CustomProviderRepository(db).create_provider(
+            "Relay",
+            "openai",
+            "https://example.invalid",
+            "fixture",
+            models=[
+                {"model_id": "a", "display_name": "A", "endpoint": "anthropic-messages"},
+                {"model_id": "b", "display_name": "B", "endpoint": "openai-responses"},
+            ],
+        )
+        repo = AgentRepository(db)
+        agent = await repo.create(
+            display_name="Pi",
+            engine_kind="pi",
+            source_kind="provider",
+            provider_id=provider.provider_id,
+            wire_protocol=pin,
+            model="a",
+        )
+        await repo.set_default(agent.id)
+        await db.commit()
+
+    async with db_factory() as db:
+        session_config, _, _ = await resolve_agent_session_defaults(db)
+        with pytest.raises(InvalidAgentSelectionError):
+            await resolve_switch_target(db, session_config, model_provided=True, model="b")
+
+    url = "/api/v1/agent/session-defaults"
+    response = await agent_config_client.put(url, json={"model": "b"})
+    assert response.status_code == (400 if pin else 200), response.text
+    saved = (await agent_config_client.get(url)).json()
+    assert saved["model"] == ("a" if pin else "b")
+
+
 async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_key_deletion(
     agent_config_app, agent_config_client
 ):
@@ -366,6 +432,9 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     assert edited.json()["eligible_models"] == [second]
     defaults = "/api/v1/agent/session-defaults"
     assert (await client.put(defaults, json={"agent_id": copy["id"], "model": first})).status_code == 400
+    automatic = await client.put(defaults, json={"agent_id": copy["id"]})
+    assert automatic.json()["model"] == second
+    assert (await client.get(url)).json()["agents"][1]["model"] is None
     selected = (await client.put(defaults, json={"agent_id": copy["id"], "model": second})).json()
     assert selected["agent_id"] == copy["id"]
     old, new = (await client.get(url)).json()["agents"]
@@ -665,6 +734,25 @@ async def test_oauth_stream_auth_and_send_failures(agent_config_app, agent_confi
 
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: DriverRegistry()
     assert (await agent_config_client.post(url)).json()["diagnosis"] == "cli_missing"
+
+
+async def test_slow_close_does_not_time_out_completed_reply(agent_config_app, agent_config_client, monkeypatch):
+    async def delay_close(handle):
+        close = handle.close
+
+        async def slow_close(**kwargs):
+            await asyncio.sleep(0.3)
+            await close(**kwargs)
+
+        monkeypatch.setattr(handle, "close", slow_close)
+
+    driver = FakeEngineDriver(before_start=delay_close)
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver)
+    monkeypatch.setattr(agent_config, "_PROBE_TIMEOUT_SECONDS", 0.2)
+    result = (await agent_config_client.post(url)).json()
+    assert result["overall"] == "ok"
+    assert result["reply"] == driver.default_reply
+    assert not driver.opened_specs[0].project_cwd.exists()
 
 
 async def test_timeout_interrupts_live_session(agent_config_app, agent_config_client, monkeypatch):

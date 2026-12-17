@@ -81,7 +81,7 @@ from lib.db.models.agent import Agent
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
-from lib.infra.async_thread import run_sync_transaction, settle_transaction
+from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.video_runtime.model_test import classify_model_test_exception
@@ -96,6 +96,7 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineError,
+    EngineSessionHandle,
     EngineSessionSpec,
     OAuthLoginStart,
 )
@@ -279,7 +280,7 @@ async def get_agent_model_options(
                                 engine_kind=opt.engine_kind,
                                 wire_protocol=opt.wire_protocol,
                             )
-                            for opt in model.engine_options
+                            for opt in model.all_routes
                         ],
                     )
                     for model in group.models
@@ -1205,6 +1206,7 @@ async def update_agent_session_defaults(
             session,
             current,
             enabled_drivers=registry.engine_kinds,
+            from_defaults=True,
             agent_id_provided="agent_id" in body.model_fields_set,
             agent_id=body.agent_id,
             model_provided="model" in body.model_fields_set,
@@ -1228,7 +1230,8 @@ async def update_agent_session_defaults(
     await save_agent_session_defaults(
         session,
         resolved.config,
-        save_model="model" in body.model_fields_set or resolved.config.agent_id != current.agent_id,
+        save_agent=bool(body.model_fields_set & {"agent_id", "model", "reasoning_effort"}),
+        save_model="model" in body.model_fields_set,
     )
     await session.commit()
     engine_kind = resolved.config.engine_kind or (
@@ -1317,6 +1320,7 @@ class TestAgentResponseModel(BaseModel):
 
 
 _PROBE_TIMEOUT_SECONDS = 45
+_PROBE_CLEANUP_SECONDS = 10
 _TEST_MESSAGE = "Reply briefly to confirm the connection is working. Do not use tools."
 
 
@@ -1415,34 +1419,37 @@ class _MessageProbe:
 
     async def send(self, target: _ProbeTarget) -> None:
         conn, source = target.connection, target.source
-        account = None if conn.source_kind == "provider" else await self.verify_login(target)
-        model = source.config.model
-        tmp = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="arcreel-probe-")
+        tmp = handle = None
+        finished = False
         try:
-            spec = EngineSessionSpec(
-                session_id=str(uuid.uuid4()),
-                project_name="connection-test",
-                project_cwd=Path(tmp.name),
-                data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
-                user_id=conn.user_id,
-                role="review",
-                permission_mode="approval-required",
-                max_turns=1,
-                connection=source.connection,
-                api_binding=source.api_binding,
-                model=model,
-                reasoning_effort=source.config.reasoning_effort,
-                explicit_cli_path=target.cli_path,
-                verified_account_ref=account,
-                pricing=source.pricing,
-                env_overrides=build_process_env_overrides(api_binding=source.api_binding, model=model, role="review"),
-                allow_review_tools=False,
-                on_approval=_deny_probe_approval,
-                on_question=_decline_probe_question,
-            )
-            handle = await target.driver.open_session(spec)
-            finished = False
-            try:
+            async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+                account = None if conn.source_kind == "provider" else await self.verify_login(target)
+                model = source.config.model
+                tmp = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="arcreel-probe-")
+                spec = EngineSessionSpec(
+                    session_id=str(uuid.uuid4()),
+                    project_name="connection-test",
+                    project_cwd=Path(tmp.name),
+                    data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
+                    user_id=conn.user_id,
+                    role="review",
+                    permission_mode="approval-required",
+                    max_turns=1,
+                    connection=source.connection,
+                    api_binding=source.api_binding,
+                    model=model,
+                    reasoning_effort=source.config.reasoning_effort,
+                    explicit_cli_path=target.cli_path,
+                    verified_account_ref=account,
+                    pricing=source.pricing,
+                    env_overrides=build_process_env_overrides(
+                        api_binding=source.api_binding, model=model, role="review"
+                    ),
+                    allow_review_tools=False,
+                    on_approval=_deny_probe_approval,
+                    on_question=_decline_probe_question,
+                )
+                handle = await target.driver.open_session(spec)
                 await handle.start()
                 self.queue.put_nowait(("status", {"phase": "sending"}))
                 await handle.send_message(_TEST_MESSAGE, message_uuid=str(uuid.uuid4()))
@@ -1468,10 +1475,24 @@ class _MessageProbe:
                                 await self.delta(frame["result"])
                             return
                 raise EngineError("Session ended before the test completed")
-            finally:
-                await settle_transaction(handle.close(interrupt_first=not finished))
         finally:
-            await run_sync_transaction(tmp.cleanup)
+            await settle_transaction(self.cleanup(handle, tmp, interrupt=not finished))
+
+    @staticmethod
+    async def cleanup(handle: EngineSessionHandle | None, tmp: tempfile.TemporaryDirectory | None, *, interrupt: bool):
+        try:
+            if handle is not None:
+                async with asyncio.timeout(_PROBE_CLEANUP_SECONDS):
+                    await handle.close(interrupt_first=interrupt)
+        except TimeoutError:
+            logger.warning("Agent 测试会话关闭超时")
+        finally:
+            if tmp is not None:
+                try:
+                    async with asyncio.timeout(_PROBE_CLEANUP_SECONDS):
+                        await asyncio.to_thread(tmp.cleanup)
+                except TimeoutError:
+                    logger.warning("Agent 测试临时目录清理超时")
 
     async def run(self, target: _ProbeTarget | _ProbeFailure, _t: Translator) -> None:
         started = time.monotonic()
@@ -1479,10 +1500,9 @@ class _MessageProbe:
         try:
             if isinstance(target, _ProbeFailure):
                 raise target
-            async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
-                await self.send(target)
-                if not self.reply.strip():
-                    raise _ProbeFailure("empty_reply", "No assistant text returned")
+            await self.send(target)
+            if not self.reply.strip():
+                raise _ProbeFailure("empty_reply", "No assistant text returned")
         except _ProbeFailure as exc:
             diagnosis, error = exc.diagnosis, str(exc)
         except TimeoutError, TextWaitTimeout:

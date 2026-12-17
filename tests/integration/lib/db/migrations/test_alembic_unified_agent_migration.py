@@ -392,6 +392,17 @@ async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migrati
                     "INSERT INTO api_calls(user_id,project_name,call_type,model,status,started_at,provider,created_at,updated_at) VALUES ('default','demo','text','test','success',CURRENT_TIMESTAMP,'agent-93',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
                 )
             )
+            data = json.loads(await asyncio.to_thread((Path("tests/fixtures/catalog.json")).read_bytes))
+            data["dataset_version"] = "2099-01-01T00:00:00Z"
+            models = data["builtin_providers"]["anthropic"]["models"]
+            models.append({**models[0], "api_model_name": "synced-only"})
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO catalog_official_sync(id,catalog,created_at,updated_at) "
+                    "VALUES (1,:catalog,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                ),
+                {"catalog": json.dumps(data).encode()},
+            )
             favorites = ["direct:17", "provider:anthropic:foo:bar"]
             await conn.execute(
                 sa.text("INSERT INTO system_setting(key,value,updated_at) VALUES (:key,:val,CURRENT_TIMESTAMP)"),
@@ -400,6 +411,7 @@ async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migrati
                     for k, v in {
                         "agent_default_source_kind": "provider",
                         "agent_default_provider_id": "anthropic",
+                        "agent_default_model": "synced-only",
                         "agent_default_connection_id": "17",
                         "agent_default_permission_mode": "auto",
                         "agent_model_favorites": json.dumps({"favorites": favorites}),
@@ -411,6 +423,7 @@ async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migrati
         async with engine.begin() as conn:
             aid = await conn.scalar(sa.text("SELECT id FROM agents WHERE is_default AND provider_id='anthropic'"))
             assert aid > 93
+            assert await conn.scalar(sa.text("SELECT model FROM agents WHERE is_default")) == "synced-only"
             assert (
                 await conn.execute(
                     sa.text("SELECT agent_id,credential_id,state_namespace FROM agent_sessions ORDER BY id")
@@ -440,3 +453,35 @@ async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migrati
                 )
                 > aid
             )
+
+
+async def test_disabled_favorite_keeps_agent_without_becoming_default(alembic_at, migration_revisions):
+    import json
+
+    revision, parent = migration_revisions("*_unified_agents.py")
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO custom_provider(id,display_name,discovery_format,base_url,api_key,created_at,updated_at) "
+                    "VALUES(9,'Relay','openai','https://example.invalid','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO custom_provider_model(provider_id,model_id,display_name,endpoint,is_enabled,is_default,created_at,updated_at) "
+                    "VALUES(9,'paused','Paused','openai-chat',false,false,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting(key,value,updated_at) VALUES ('agent_model_favorites',:value,CURRENT_TIMESTAMP)"
+                ),
+                {"value": json.dumps({"favorites": ["provider:custom-9:paused"]})},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        async with engine.begin() as conn:
+            aid = await conn.scalar(sa.text("SELECT id FROM agents WHERE provider_id='custom-9' AND NOT is_default"))
+            assert aid is not None
+            saved = await conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_model_favorites'"))
+            assert json.loads(saved)["favorites"] == [f"agent:{aid}:paused"]

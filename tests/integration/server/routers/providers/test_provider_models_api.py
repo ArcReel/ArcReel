@@ -154,6 +154,14 @@ async def test_disabling_default_model_takes_effect_immediately(
     assert missing.status_code == 404
 
 
+def test_builtin_model_survives_starter_seed_conflict(models_client, monkeypatch):
+    conflict = IntegrityError(None, None, Exception("duplicate default"))
+    monkeypatch.setattr(provider_models, "seed_starter_agent", AsyncMock(side_effect=conflict))
+    response = models_client.post("/api/v1/providers/ark/models", json={"model_id": "extra", "media_type": "text"})
+    assert response.status_code == 201
+    assert "extra" in _models(models_client, "ark")
+
+
 def test_add_unlisted_model_as_user_added_then_remove(models_client: TestClient) -> None:
     resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "my-private-ep", "media_type": "text"})
 

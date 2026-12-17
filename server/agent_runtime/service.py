@@ -673,6 +673,7 @@ class AssistantService:
             resolved = await resolve_switch_target(
                 db,
                 defaults,
+                from_defaults=True,
                 enabled_drivers=self.session_manager.drivers.engine_kinds,
                 agent_id_provided=agent_id_provided,
                 agent_id=agent_id,

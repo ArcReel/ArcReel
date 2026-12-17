@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import suppress
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
@@ -102,6 +103,7 @@ def _reserve_ids(bind, old, new):
 
 
 def _groups(bind):
+    from arcreel_catalog_core import parse_catalog
     from lib.agent.session_config import builtin_model_options_for_channel, custom_model_options_for_provider
     from lib.catalog import query as catalog
     from lib.config.registry import PROVIDER_REGISTRY
@@ -110,10 +112,13 @@ def _groups(bind):
     from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
     from lib.i18n import DEFAULT_LOCALE
 
-    # Alembic runs before startup installs user-added text models.
-    synced = catalog.get_catalog_runtime().synced_data()
+    # Alembic runs before startup loads the persisted catalog and user-added models.
     with Session(bind) as session, catalog.bind_catalog_runtime() as runtime:
-        runtime.install_synced_data(synced)
+        stored = bind.scalar(sa.text("SELECT catalog FROM catalog_official_sync WHERE id=1"))
+        if stored is not None:
+            # Match startup's factory snapshot fallback for unreadable data.
+            with suppress(ValueError):
+                runtime.install_synced_data(parse_catalog(json.loads(stored)))
         states = list(session.scalars(sa.select(BuiltinProviderModelState).order_by(BuiltinProviderModelState.id)))
         runtime.install_user_added_models(
             catalog.UserAddedModel(
@@ -154,7 +159,53 @@ def _groups(bind):
                 yield group
 
 
-def _favorites(bind, providers, *, reverse=False):
+def _favorite_provider_agent(bind, agents, pid):
+    """Keep disabled favorites addressable without promoting an unavailable Agent."""
+    from lib.config.registry import PROVIDER_REGISTRY
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.models.custom_provider import CustomProvider
+
+    if pid in PROVIDER_REGISTRY:
+        meta = PROVIDER_REGISTRY[pid]
+        name = meta.display_name
+        billing = (
+            bind.scalar(
+                sa.select(ProviderCredential.billing_mode).where(
+                    ProviderCredential.provider == pid, ProviderCredential.is_active
+                )
+            )
+            or meta.default_billing_mode
+        )
+    elif re.fullmatch(r"custom-[0-9]+", pid):
+        row = bind.execute(
+            sa.select(CustomProvider.display_name, CustomProvider.billing_mode).where(
+                sa.cast(CustomProvider.id, sa.String) == pid[7:]
+            )
+        ).first()
+        if row is None:
+            return None
+        name, billing = row
+    else:
+        return None
+
+    # Pi supports all provider protocols, including mixed custom endpoints.
+    now = datetime.now(UTC)
+    return bind.scalar(
+        agents.insert()
+        .values(
+            display_name=name,
+            provider_id=pid,
+            source_kind="provider",
+            engine_kind="pi",
+            billing_mode=billing,
+            created_at=now,
+            updated_at=now,
+        )
+        .returning(agents.c.id)
+    )
+
+
+def _favorites(bind, providers, *, agents=None):
     raw = bind.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_model_favorites'"))
     if not raw:
         return
@@ -164,6 +215,7 @@ def _favorites(bind, providers, *, reverse=False):
         return
     if not isinstance(data, dict) or not isinstance(data.get("favorites"), list):
         return
+    reverse = agents is None
     keys = []
     for key in data["favorites"]:
         if not isinstance(key, str):
@@ -174,7 +226,12 @@ def _favorites(bind, providers, *, reverse=False):
             key = (f"provider:{providers[source]}" if source in providers else f"direct:{source}") + sep + model
         elif not reverse and kind == "direct":
             key = f"agent:{rest}"
-        elif not reverse and kind == "provider" and source in providers:
+        elif not reverse and kind == "provider":
+            if source not in providers:
+                aid = _favorite_provider_agent(bind, agents, source)
+                if aid is None:
+                    continue
+                providers[source] = aid
             key = f"agent:{providers[source]}" + sep + model
         else:
             continue
@@ -282,7 +339,7 @@ def upgrade():
             .where(agents.c.id == default_id)
             .values(is_default=True, model=model, reasoning_effort=effort)
         )
-    _favorites(bind, providers)
+    _favorites(bind, providers, agents=agents)
     bind.execute(
         sa.text("DELETE FROM system_setting WHERE key=:key"), [{"key": "agent_default_" + k} for k in _DEFAULTS]
     )
@@ -311,7 +368,6 @@ def downgrade():
             str(aid): pid
             for aid, pid in bind.execute(sa.text("SELECT id,provider_id FROM agents WHERE source_kind='provider'"))
         },
-        reverse=True,
     )
     row = bind.execute(sa.text("SELECT * FROM agents WHERE user_id='default' AND is_default")).mappings().first()
     if row:

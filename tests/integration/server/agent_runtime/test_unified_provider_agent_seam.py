@@ -108,6 +108,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     {
                         "model_id": "relay-resp-model",
                         "display_name": "Relay Resp",
+                        "multiplier": 1.75,
                         "endpoint": "openai-responses",
                         "is_default": True,
                         "is_enabled": True,
@@ -353,7 +354,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                     mode="async",
                     title="Codex review",
                     agent_id=review.id,
-                    model="relay-resp-model",
+                    model="  relay-resp-model  ",
                 ),
                 scope=scope,
                 caller=CallerContext(
@@ -394,7 +395,11 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             for spec in claude.opened_specs
         )
         assert any(
-            spec.role == "review" and spec.api_binding is not None and spec.api_binding.provider_id == cp_provider_id
+            spec.role == "review"
+            and spec.api_binding is not None
+            and spec.api_binding.provider_id == cp_provider_id
+            and spec.model == "relay-resp-model"
+            and spec.pricing.model_multiplier == 1.75
             for spec in codex.opened_specs
         )
         for spec in [*claude.opened_specs, *codex.opened_specs]:

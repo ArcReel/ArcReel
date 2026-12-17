@@ -141,8 +141,10 @@ export function CredentialsSection() {
   async function save(patch: AgentSessionConfigPatch) {
     return run(async () => {
       const updated = await API.updateAgentSessionDefaults(patch);
-      if ("agent_id" in patch || "reasoning_effort" in patch) await load(updated);
-      else setData(old => old && { ...old, defaults: updated });
+      if ("agent_id" in patch || "reasoning_effort" in patch || updated.agent_id !== defaults.agent_id ||
+          (updated.agent_id !== null && !agents.some(agent => agent.id === updated.agent_id))) {
+        await load(updated);
+      } else setData(old => old && { ...old, defaults: updated });
       voidCall(useConfigStatusStore.getState().refresh());
     });
   }
@@ -496,7 +498,7 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onClone, onD
   const { tray, send, dismiss, running } = useAgentTest(agent.id);
   const actions = (
     <div className="ml-auto flex flex-wrap items-center gap-1.5">
-      {health !== "ready" ? (
+      {!running && health !== "ready" ? (
         <Link className={buttonVariants({ variant: "destructive", size: "sm" })} href={repairPath(agent)}>
           {t(`agent_repair_${health}`)}
         </Link>
@@ -567,15 +569,30 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const selected = choices.find(m => m.model_id === model)?.model_id;
-  // A missing group has no valid route to re-submit. PATCH only the editable name.
-  const apply = () => !group ? save({ display_name: name.trim() }) : save({
-    display_name: name.trim() || group.provider_name, provider_id: group.provider_id, model: selected ?? null,
-    models: subset ? choices.map(m => m.model_id) : null, engine_kind: kind,
-    wire_protocol: group.provider_id === agent?.provider_id ? agent.wire_protocol : null, reasoning_effort: effort,
-  });
-  const dirty = name !== (agent?.display_name ?? "") || model !== (agent?.model ?? "") || engine !== agent?.engine_kind ||
-    subset !== (agent?.models ?? null) || provider !== agent?.provider_id || effort !== (agent?.reasoning_effort ?? null);
-  const canSave = group ? choices.length > 0 : !!name.trim();
+  const providerChanged = provider !== agent?.provider_id;
+  const subsetChanged = subset !== (agent?.models ?? null) &&
+    (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
+  const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
+  const fields: CreateAgentRequest = {};
+  if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
+  if (!agent || effort !== agent.reasoning_effort) fields.reasoning_effort = effort;
+  if (group && (!agent || routeChanged)) {
+    if (!agent || providerChanged) fields.provider_id = group.provider_id;
+    if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
+    if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
+    if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
+    const pin = agent?.wire_protocol;
+    const supportsPin = (m: AgentProviderGroup["models"][number]) =>
+      m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
+    // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
+    const compatible = subset ? choices.every(supportsPin)
+      : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
+    if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
+  }
+  const apply = () => save(fields);
+  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!effort;
+  const renameOnly = agent && !routeChanged && effort === agent.reasoning_effort;
+  const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id, model: selected } : { preset: group.provider_id, model: selected });

@@ -106,7 +106,18 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
   await user.type(screen.getByLabelText("显示名"), " 2");
   await user.click(screen.getByRole("button", { name: "保存" }));
-  expect(update).toHaveBeenCalledWith(12, expect.objectContaining({ provider_id: "custom-8", wire_protocol: "openai_chat" }));
+  expect(update).toHaveBeenCalledWith(12, { display_name: "#8 Twin 2" });
+
+  await user.click(within(await screen.findByRole("article", { name: "#8 Twin" })).getByRole("button", { name: /更多操作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
+  await user.click(screen.getByRole("combobox", { name: "Harness" }));
+  await user.click(await screen.findByRole("option", { name: "Claude Code" }));
+  expect(screen.queryByRole("button", { name: "Model Y" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Model X" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(update).toHaveBeenLastCalledWith(12, {
+    engine_kind: "claude_code", wire_protocol: null, model: null, models: ["model-x"],
+  });
 });
 
 const alternative: AgentProviderGroup = {
@@ -117,6 +128,23 @@ const alternative: AgentProviderGroup = {
     engine_options: [{ engine_kind: "claude_code", wire_protocol: "anthropic" }],
   }],
 };
+
+it("原模型已停用时仍可仅改名，保留模型和协议", async () => {
+  const user = userEvent.setup();
+  const agent: Agent = { ...first, provider_id: "anthropic", model: "paused", models: ["paused"],
+    eligible_models: [], wire_protocol: "anthropic", health_status: "no_eligible_models" };
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [agent], provider_groups: [alternative] });
+  const update = vi.spyOn(API, "updateAgent").mockResolvedValue(agent);
+  render(<CredentialsSection />);
+  await user.click(await screen.findByRole("button", { name: /更多操作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
+  await user.type(screen.getByLabelText("显示名"), " 2");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(update).toHaveBeenCalledWith(11, { display_name: "#37 Twin 2" });
+});
 
 it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清除协议", async () => {
   const user = userEvent.setup();
@@ -287,7 +315,13 @@ it("订阅 Agent 停止后忽略迟到的回复，卸载卡片时取消重试", 
   const oauth: Agent = { ...first, source_kind: "oauth", provider_id: null, billing_mode: "subscription" };
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
-  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [oauth], provider_groups: [] });
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "getAgentModelOptions")
+    .mockResolvedValueOnce({ agents: [oauth], provider_groups: [] })
+    .mockResolvedValue({ agents: [{ ...oauth, health_status: "engine_unavailable" }, second], provider_groups: [] });
+  vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({
+    ...defaults, agent_id: second.id, model: second.model, permission_mode: "approval-required",
+  });
   const send = vi.spyOn(API, "streamTestAgent").mockImplementation((_, { signal }) =>
     new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())));
   const page = render(<CredentialsSection />);
@@ -300,6 +334,9 @@ it("订阅 Agent 停止后忽略迟到的回复，卸载卡片时取消重试", 
   expect(screen.queryByText("stale")).not.toBeInTheDocument();
   const current = send.mock.calls[1][1].signal;
   expect(current.aborted).toBe(false);
+  await user.click(screen.getByRole("button", { name: "每次审批" }));
+  expect(await screen.findByRole("button", { name: /默认模型.*#8 Twin/ })).toBeVisible();
+  expect(within(screen.getByRole("article", { name: oauth.display_name })).getByRole("button", { name: "停止" })).toBeVisible();
   page.unmount();
   expect(current.aborted).toBe(true);
 });
