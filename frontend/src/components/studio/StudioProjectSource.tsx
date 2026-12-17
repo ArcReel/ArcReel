@@ -58,7 +58,8 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
   const position = metadata.split_position;
   const [confirm, setConfirm] = useState(false);
   const modelPrice = ` · ${t("agent_approval_estimate_unknown")}`;
-  const storyPrice = willGenerateStory(metadata) ? modelPrice : "";
+  // null 表示不生成故事设定，空串表示尚无报价。
+  const storyPrice: string | null = willGenerateStory(metadata) ? "" : null;
   useEffect(() => {
     if (busy || stale) return;
     let active = true;
@@ -140,7 +141,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
     dirty: !!draft,
     saving: busy,
     save: () => upload(),
-    saveLabel: t("common:save_and_leave") + storyPrice,
+    saveLabel: t("common:save_and_leave") + (storyPrice ?? ""),
     discard: () => setDraft(""),
   });
 
@@ -203,7 +204,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata }: { me
             draft={draft} setDraft={setDraft}
             kind={kind} setKind={setKind} dragging={dragging} receive={receive} />
           <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
-            {storyPrice && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
+            {storyPrice !== null && <p className="min-w-0 flex-[1_1_14rem] text-xs leading-relaxed text-muted-foreground">
               {t("source_story")}{storyPrice}
             </p>}
             <div className="ml-auto flex flex-wrap justify-end gap-2">

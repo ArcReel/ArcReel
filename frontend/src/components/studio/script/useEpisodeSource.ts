@@ -66,7 +66,8 @@ export function useEpisodeSource() {
   const kindChanged = !!base && sourceKind !== base.source_kind;
   const editingText = textChanged || !!patch;
   const dirty = editingText || kindChanged;
-  const storyPrice = !base?.text && willGenerateStory(metadata) ? ` · ${t("agent_approval_estimate_unknown")}` : "";
+  // null 表示不生成故事设定，空串表示尚无报价。
+  const storyPrice: string | null = !base?.text && willGenerateStory(metadata) ? "" : null;
 
   function load(source: EpisodeSource) {
     setBase(source);
@@ -126,7 +127,7 @@ export function useEpisodeSource() {
     dirty,
     saving: busy,
     save,
-    saveLabel: t("common:save_and_leave") + storyPrice,
+    saveLabel: t("common:save_and_leave") + (storyPrice ?? ""),
     allowNavigation,
     discard: () => base && load(base),
   });

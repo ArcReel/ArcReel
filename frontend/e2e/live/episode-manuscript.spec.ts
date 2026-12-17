@@ -75,7 +75,7 @@ test("项目页管理分集，旧资产书签能返回原集", async ({ page, re
   const stage = page.getByTestId("studio-stage");
   const stages = page.getByRole("navigation", { name: "阶段", exact: true });
   await expect(stages).toHaveCount(0);
-  await expect(stage.getByRole("button", { name: "跳过切分，直接建第 1 集" })).toBeVisible();
+  await expect(stage.getByRole("button", { name: "直接新建第 1 集" })).toBeVisible();
   await sidebar.getByRole("button", { name: "项目资产" }).click();
   await expect(page).toHaveURL(root + "/assets");
   await sidebar.getByRole("button", { name: "新建一集" }).click();
@@ -83,7 +83,7 @@ test("项目页管理分集，旧资产书签能返回原集", async ({ page, re
   await expect(stages.getByRole("button")).toHaveCount(3);
   await expect(stage.getByRole("button", { name: "直接手写第一镜" })).toBeEnabled();
   await sidebar.getByRole("button", { name: "原文与分集" }).click();
-  await expect(stage.getByRole("button", { name: "跳过切分，直接建第 1 集" })).toHaveCount(0);
+  await expect(stage.getByRole("button", { name: "直接新建第 1 集" })).toHaveCount(0);
   await page.getByRole("button", { name: "新建一集" }).click();
   await expect(page).toHaveURL(root + "/episodes/2/script");
   await page.goto(root + "/episodes/2/assets?asset=character%3AAlice");
@@ -122,7 +122,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await page.goto(`/app/studio/${name}/source`);
   const stage = page.getByTestId("studio-stage");
   const inspector = page.getByTestId("studio-inspector");
-  await expect(inspector.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(inspector.getByRole("heading", { name: "故事设定与分集" })).toBeVisible();
   const resize = page.getByRole("separator", { name: "检查器" });
   const width = (await inspector.boundingBox())!.width;
   await resize.press("ArrowLeft");
@@ -131,7 +131,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   const synopsis = inspector.getByRole("textbox", { name: "故事梗概" });
   await synopsis.fill("一场雨。");
   await page.setViewportSize({ width: 1100, height: 760 });
-  const openOverview = page.getByRole("button", { name: "打开项目概览" });
+  const openOverview = page.getByRole("button", { name: "打开故事设定与分集" });
   await openOverview.click();
   await expect(inspector).toHaveAttribute("data-overlay", "true");
   await expect(synopsis).toHaveValue("一场雨。");
@@ -140,7 +140,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await page.keyboard.press("Escape");
   await expect(inspector).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  const manuscript = stage.getByRole("textbox", { name: "导入原文" });
+  const manuscript = stage.getByRole("textbox", { name: "导入", exact: true });
   const footer = stage.locator("footer");
   await expect(manuscript).toBeVisible();
   await expect(stage.locator("header").filter({ hasText: "原文与分集" })).toHaveCSS("height", "48px");
@@ -149,14 +149,14 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   expect(await manuscript.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   expect((await footer.boundingBox())!.y).toBe(dock!.y);
   await manuscript.fill("🌧雨落。\n\n天晴。");
-  await stage.getByRole("button", { name: "导入原文" }).click();
+  await stage.getByRole("button", { name: "导入", exact: true }).click();
   await stage.getByRole("button", { name: "AI 自动分集" }).click();
   await expect(stage.getByText(/价格未知/)).toBeVisible();
   await stage.getByRole("button", { name: "取消" }).click();
   await expect(stage.getByRole("heading", { name: "book.txt" })).toBeVisible();
   await expect(stage).not.toContainText("source/");
   await expect(stage.getByText("待分集 · 约 9 字")).toBeVisible();
-  await stage.getByRole("button", { name: "导入原文" }).click();
+  await stage.getByRole("button", { name: "导入", exact: true }).click();
   await expect(stage.getByText(/排在待分集的原文之后/)).toBeVisible();
   await stage.getByRole("button", { name: "取消" }).click();
   await expect(inspector.getByText("book.txt")).toBeVisible();
@@ -198,8 +198,8 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await selectFirst();
   await stage.getByRole("button", { name: "切到此处，建第 2 集" }).click();
   await expect(stage.getByText("原文已全部分集")).toBeVisible();
-  await stage.getByRole("button", { name: "导入原文" }).click();
-  await stage.getByRole("textbox", { name: "导入原文" }).fill("星光。");
-  await stage.getByRole("button", { name: "导入原文" }).click();
+  await stage.getByRole("button", { name: "导入", exact: true }).click();
+  await stage.getByRole("textbox", { name: "导入", exact: true }).fill("星光。");
+  await stage.getByRole("button", { name: "导入", exact: true }).click();
   await expect(stage.locator(".paper")).toContainText("星光。");
 });

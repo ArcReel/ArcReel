@@ -98,7 +98,7 @@ export default function EpisodeSourceView() {
               {t("common:save")}
             </Button>
           </div>}
-          {storyPrice && <p className="text-sm text-muted-foreground">{t("source_story")}{storyPrice}</p>}
+          {storyPrice !== null && <p className="text-sm text-muted-foreground">{t("source_story")}{storyPrice}</p>}
           {edit ? <Textarea className="min-h-64 leading-relaxed" aria-label={t("source_episode")} readOnly={!!patch}
             value={text} placeholder={t("source_drop") + " · " + SOURCE_FILE_FORMATS_LABEL}
             onChange={event => { setText(event.target.value); select(""); setMessage(""); }}

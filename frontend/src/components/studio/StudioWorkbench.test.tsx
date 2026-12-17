@@ -50,19 +50,19 @@ async function openWorkbench(path: string) {
 it("导入原文解释改编方式，按字符计数并保护未提交的稿件", async () => {
   vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
   await openWorkbench("live/source");
-  const draft = await screen.findByRole("textbox", { name: "导入原文" });
+  const draft = await screen.findByRole("textbox", { name: "导入" });
   const stage = within(screen.getByTestId("studio-stage"));
-  const start = stage.getByRole("button", { name: "跳过切分，直接建第 1 集" });
-  expect(stage.getByRole("heading", { name: "导入项目原文" })).toBeVisible();
-  expect(stage.getByText(/脚本 → 分镜 → 剪辑/)).toBeVisible();
-  expect(stage.getByText("导入整本原文，再按集切分")).toBeVisible();
+  const start = stage.getByRole("button", { name: "直接新建第 1 集" });
+  expect(stage.getByRole("heading", { name: "导入小说或剧本" })).toBeVisible();
+  expect(stage.getByText(/「脚本」「分镜」「剪辑」/)).toBeVisible();
+  expect(stage.getByText("导入长篇并分集")).toBeVisible();
   expect(start).toBeEnabled();
-  expect(stage.getByText("首次导入时，AI 会根据原文生成故事设定 · 价格未知")).toBeVisible();
+  expect(stage.getByText("首次导入会自动生成故事设定")).toBeVisible();
   expect(stage.getByText(/由 AI 改编为脚本/)).toBeVisible();
   fireEvent.click(stage.getByRole("button", { name: "剧本" }));
   expect(stage.getByText(/台词与画外音逐字保留/)).toBeVisible();
   const pick = stage.getByRole("button", { name: "选择文件" });
-  const submit = stage.getByRole("button", { name: "导入原文" });
+  const submit = stage.getByRole("button", { name: "导入" });
   fireEvent.change(draft, { target: { value: "🌧雨落。" } });
   expect(stage.getByText("4 字")).toBeVisible();
   expect(pick).toBeDisabled();
