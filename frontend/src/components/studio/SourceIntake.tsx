@@ -16,7 +16,7 @@ function Welcome({ children, story }: { children: ReactNode; story: ReactNode })
   const stages = STUDIO_STAGES.map(stage => t(`studio_stage_${stage}`));
   return <div className="sb-source-page min-h-0 flex-1 overflow-y-auto">
     <div className="mx-auto flex w-full max-w-[66rem] flex-1 flex-col gap-5 px-6 py-6 @min-[48rem]/desk:px-8 @min-[48rem]/desk:py-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-2">
         <h2 className="text-2xl font-semibold tracking-tight">{t("source_import_project")}</h2>
         <ol aria-label={t("source_workflow")} className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <li aria-current="step" className="flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 font-medium text-primary">
@@ -81,7 +81,7 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
       onChange={event => { receive(event.target.files?.[0]); event.target.value = ""; }} />
     <button type="button" disabled={!!draft} aria-label={t("studio_new_source_pick")} data-dragging={dragging && !draft}
       className={cn("flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-dashed px-4 transition-colors enabled:hover:border-primary/60 enabled:hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed data-[dragging=true]:border-primary",
-        welcome ? "min-h-48 flex-col justify-center border-primary/40 bg-primary/[0.04] py-5 data-[dragging=true]:bg-primary/10" : "flex-wrap border-border/80 bg-muted/35 py-3.5 text-left data-[dragging=true]:bg-primary/8")}
+        welcome ? "flex-col justify-center border-primary/40 bg-primary/[0.04] py-5 data-[dragging=true]:bg-primary/10" : "flex-wrap border-border/80 bg-muted/35 py-3.5 text-left data-[dragging=true]:bg-primary/8")}
       onClick={() => file.current?.click()}>
       <span className={cn("grid shrink-0 place-items-center rounded-xl text-primary", welcome ?
         "size-12 border bg-(image:--sg-btn-glass) shadow-sm" : "size-9 bg-primary/10")}>
@@ -123,7 +123,7 @@ export function SourceIntake({ adding, welcome, draft, setDraft, kind, setKind, 
       <Textarea ref={paper} aria-label={t("source_import")} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={welcome ? t("source_paste") : undefined}
         className={cn("field-sizing-fixed max-h-none resize-none rounded-none border-0 bg-transparent px-4 py-3.5 text-[1.04rem] leading-[1.9] shadow-none focus-visible:ring-0 dark:bg-transparent",
-          welcome ? ["mr-10 mb-7 w-auto pr-0 pb-0", expanded ? "min-h-[18rem]" : "min-h-[8.5rem]"] : "min-h-0 flex-1")} />
+          welcome ? ["mr-10 mb-7 w-auto pr-0 pb-0", expanded ? "min-h-[18rem]" : "min-h-[6.5rem]"] : "min-h-0 flex-1")} />
     </div>
   </>;
 
