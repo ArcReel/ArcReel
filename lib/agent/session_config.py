@@ -151,6 +151,7 @@ class AgentOption:
         "ready", "provider_deleted", "credential_missing", "no_eligible_models", "engine_unavailable"
     ]
     eligible_models: tuple[str, ...] = ()
+    provider_display_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,6 +475,14 @@ async def list_agent_model_options(
             option = AgentOption(agent, "ready" if models else "no_eligible_models", models)
         else:
             option = AgentOption(agent, "ready", tuple(agent.models or ()))
+        if pid:
+            if pid in known:
+                name = known[pid].display_name
+            elif pid in PROVIDER_REGISTRY:
+                name = translate_or(f"provider_name_{pid}", PROVIDER_REGISTRY[pid].display_name, locale)
+            else:
+                name = translate_or("deleted_provider_display_name", "Deleted provider", locale)
+            option = replace(option, provider_display_name=name)
         options.append(option)
     return AgentModelOptions(tuple(options), tuple(groups))
 
@@ -976,14 +985,19 @@ async def resolve_agent_session_defaults(
     return empty, evaluate_agent_model_capability(model=None), None
 
 
-async def save_agent_session_defaults(session: AsyncSession, config: AgentSessionConfig) -> None:
+async def save_agent_session_defaults(
+    session: AsyncSession, config: AgentSessionConfig, *, save_model: bool = True
+) -> None:
     if config.agent_id is not None:
         repo = AgentRepository(session)
         agent = await repo.get(config.agent_id)
         if not agent or config.provider_id != agent.provider_id or agent.engine_kind != config.engine_kind:
             return
         await repo.set_default(config.agent_id)
-        await repo.update(config.agent_id, model=config.model, reasoning_effort=config.reasoning_effort)
+        # A resolved first available model is not an explicit model preference.
+        if save_model:
+            agent.model = config.model
+        agent.reasoning_effort = config.reasoning_effort
     await SystemSettingRepository(session).upsert(DEFAULT_PERMISSION_MODE_SETTING_KEY, config.permission_mode)
 
 

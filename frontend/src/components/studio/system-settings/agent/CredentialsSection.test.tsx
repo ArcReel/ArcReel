@@ -48,7 +48,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
     health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
     plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
   };
-  const second = { ...first, id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false,
+  const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false,
     model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce({ agents: [first], provider_groups: groups }).mockResolvedValue({ agents: [first, second], provider_groups: groups });
@@ -75,4 +75,49 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   await user.click(within(selected).getByRole("button", { name: "编辑" }));
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
+  const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
+  await user.type(screen.getByLabelText("显示名"), " 2");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(update).toHaveBeenCalledWith(12, expect.objectContaining({ provider_id: "custom-8", wire_protocol: "openai_chat" }));
+});
+
+it("缺少凭证时保留原供应商与协议，仅显式切换供应商才清除协议", async () => {
+  const user = userEvent.setup();
+  const agent: Agent = {
+    id: 23, display_name: "Review", source_kind: "provider", provider_id: "openai", provider_display_name: "OpenAI",
+    engine_kind: "codex", wire_protocol: "openai_responses", billing_mode: "metered", model: "gpt-5",
+    models: ["gpt-5"], eligible_models: [], health_status: "credential_missing", reasoning_effort: null,
+    preset_id: null, account_ref: null, account_label: null, plan_tier: null, cli_path: null,
+    state_dir: null, created_at: null, is_default: false,
+  };
+  const alternative: AgentProviderGroup = {
+    vendor_id: "anthropic", vendor_name: "Anthropic", provider_id: "anthropic", provider_name: "Anthropic",
+    credential_type: "builtin", credential_id: 2, plan_label: null, credential_label: null, billing_mode: "metered",
+    models: [{
+      model_id: "claude", display_name: "Claude", default_engine_kind: "claude_code", default_wire_protocol: "anthropic",
+      engine_options: [{ engine_kind: "claude_code", wire_protocol: "anthropic" }],
+    }],
+  };
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
+    agent_id: null, model: null, permission_mode: "auto", reasoning_effort: null,
+    reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
+  });
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [agent], provider_groups: [alternative] });
+  const update = vi.spyOn(API, "updateAgent").mockResolvedValue(agent);
+  render(<CredentialsSection />);
+  const card = await screen.findByRole("article", { name: "Review" });
+  expect(within(card).getByText("OpenAI")).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: "编辑" }));
+  expect(screen.getByRole("combobox", { name: "供应商" })).toHaveTextContent("OpenAI");
+  await user.type(screen.getByLabelText("显示名"), " 2");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(update).toHaveBeenCalledWith(23, { display_name: "Review 2" });
+
+  await user.click(await screen.findByRole("button", { name: "编辑" }));
+  await user.click(screen.getByRole("combobox", { name: "供应商" }));
+  await user.click(await screen.findByRole("option", { name: "Anthropic" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(update).toHaveBeenLastCalledWith(23, expect.objectContaining({ provider_id: "anthropic", wire_protocol: null }));
 });

@@ -165,7 +165,7 @@ export default {
   agent_health_provider_deleted: "Nhà cung cấp đã bị xóa",
   agent_health_credential_missing: "Thiếu thông tin xác thực",
   agent_health_no_eligible_models: "Không có mô hình tương thích",
-  agent_health_engine_unavailable: "Động cơ không khả dụng",
+  agent_health_engine_unavailable: "Harness không khả dụng",
   agent_runtime_settings: "Cài đặt chạy",
   settings_nav_general: "Chung",
   settings_nav_providers: "Nhà cung cấp và mô hình",

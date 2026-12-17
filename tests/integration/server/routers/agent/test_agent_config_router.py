@@ -1,5 +1,6 @@
 """Agent config router tests (OAuth/local ACP direct connections, unified model-options, OAuth, defaults, guards)."""
 
+import asyncio
 import sys
 
 import pytest
@@ -263,6 +264,77 @@ async def test_direct_model_choices_round_trip_and_switch(agent_config_client, a
     assert (await client.get(f"{base}/agents")).json()["agents"][0]["models"] is None
 
 
+@pytest.mark.parametrize(("source", "engine"), [("oauth", "claude_code"), ("local_acp", "acp")])
+async def test_direct_agent_keeps_harness_and_resumes_bound_session(
+    agent_config_app, agent_config_client, db_factory, tmp_path, source, engine
+):
+    from server.agent_runtime.event_log import EventLogStore
+    from server.agent_runtime.service import AssistantService
+    from server.agent_runtime.session_store import SessionMetaStore
+
+    driver = FakeEngineDriver(engine_kind=engine)
+    registry = DriverRegistry({engine: driver, "codex": FakeEngineDriver(engine_kind="codex")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    url = "/api/v1/agent/agents"
+    created = await agent_config_client.post(
+        url,
+        json={
+            "source_kind": source,
+            "engine_kind": engine,
+            "cli_path": sys.executable,
+            "account_ref": driver.current_account_ref,
+            "account_label": "Studio",
+        },
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["id"]
+    store = SessionMetaStore(session_factory=db_factory)
+    meta = await store.create(
+        "demo",
+        "existing",
+        agent_id=agent_id,
+        engine_kind=engine,
+        account_ref=driver.current_account_ref,
+        engine_thread_id="original",
+    )
+    rejected = await agent_config_client.patch(f"{url}/{agent_id}", json={"engine_kind": "codex", "account_ref": None})
+    assert rejected.status_code == 400
+    assert "Harness" in rejected.text
+    (saved,) = (await agent_config_client.get(url)).json()["agents"]
+    assert saved["account_ref"] == driver.current_account_ref
+
+    await asyncio.to_thread((tmp_path / "projects" / "demo").mkdir, parents=True)
+    service = AssistantService(
+        project_root=tmp_path,
+        data_root=tmp_path,
+        drivers=registry,
+        meta_store=store,
+        event_log_store=EventLogStore(session_factory=db_factory),
+    )
+    try:
+        await service.update_session_config("demo", meta.id, model_provided=True, model="new")
+        await service.send_or_create("demo", "Continue", session_id=meta.id)
+        assert driver.opened_specs[-1].resume_thread_id == "original"
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.parametrize("patch", [{"permission_mode": "auto"}, {"reasoning_effort": "high"}])
+async def test_partial_defaults_keep_starter_model_automatic(agent_config_app, agent_config_client, patch):
+    from server.routers.providers import providers
+
+    agent_config_app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    registry = DriverRegistry({"claude_code": FakeEngineDriver()})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    client = agent_config_client
+    await client.post("/api/v1/providers/anthropic/credentials", json={"name": "Primary", "api_key": "fixture"})
+    saved = await client.put("/api/v1/agent/session-defaults", json=patch)
+    assert saved.status_code == 200, saved.text
+    (starter,) = (await client.get("/api/v1/agent/agents")).json()["agents"]
+    assert saved.json()["model"] == starter["eligible_models"][0]
+    assert starter["model"] is None
+
+
 async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_key_deletion(
     agent_config_app, agent_config_client
 ):
@@ -301,6 +373,10 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     (remaining,) = (await client.get(url)).json()["agents"]
     assert remaining["id"] == starter["id"]
     assert remaining["health_status"] == "credential_missing"
+    assert remaining["provider_display_name"] == "Anthropic"
+    result = (await client.post(f"{url}/{starter['id']}/test")).json()
+    assert result["overall"] == "fail"
+    assert result["diagnosis"] == "credential_missing"
     assert (await client.get(defaults)).json()["agent_id"] is None
 
 
@@ -313,7 +389,10 @@ async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, a
     for router in (custom_providers.router, provider_models.router):
         agent_config_app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     registry = DriverRegistry(
-        {"pi": FakeEngineDriver(engine_kind="pi"), "claude_code": FakeEngineDriver(engine_kind="claude_code")}
+        {
+            "pi": FakeEngineDriver(engine_kind="pi", logged_in=False),
+            "claude_code": FakeEngineDriver(engine_kind="claude_code"),
+        }
     )
     agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
     client = agent_config_client
@@ -334,6 +413,11 @@ async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, a
     assert starter["health_status"] == "ready"
     assert starter["provider_id"] == f"custom-{pid}"
     assert starter["engine_kind"] == "pi"
+    test_url = f"{url}/{starter['id']}/test"
+    result = (await client.post(test_url)).json()
+    assert result["overall"] == "ok"
+    assert result["messages_probe"]["success"]
+    assert result["diagnosis"] is None
     direct = (
         await client.post(
             url,
@@ -355,5 +439,7 @@ async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, a
     toggle = f"/api/v1/providers/custom-{pid}/models/enabled"
     assert (await client.put(toggle, json={"model_id": "a", "enabled": False})).status_code == 200
     assert (await client.get(url)).json()["agents"][0]["health_status"] == "no_eligible_models"
+    assert (await client.post(test_url)).json()["diagnosis"] == "no_eligible_models"
     assert (await client.delete(f"{providers}/{pid}")).status_code == 204
+    assert (await client.post(test_url)).json()["diagnosis"] == "provider_deleted"
     assert (await client.get(url)).json()["agents"][0]["health_status"] == "provider_deleted"

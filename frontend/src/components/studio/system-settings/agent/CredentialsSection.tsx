@@ -121,7 +121,7 @@ export function CredentialsSection() {
     const edit = dialog?.edit;
     if (edit) {
       await API.updateAgent(edit.id, {
-        engine_kind: req.engine_kind, reasoning_effort: req.reasoning_effort, display_name: req.display_name, models: req.models, model: req.model ?? null,
+        reasoning_effort: req.reasoning_effort, display_name: req.display_name, models: req.models, model: req.model ?? null,
         cli_path: req.cli_path, cli_args: req.cli_args,
         account_ref: req.account_ref, account_label: req.account_label, plan_tier: req.plan_tier,
       });
@@ -179,7 +179,7 @@ export function CredentialsSection() {
         <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
           onConnect={(initial, registry) => setDialog({ initial, registry })} />
       )}
-      {(editor === "provider" || editing) && (groups.length
+      {(editor === "provider" || editing) && (groups.length || editing
         ? <ProviderTarget groups={groups} agent={editing} busy={busy} save={req => run(async () => {
             if (editing) await API.updateAgent(editing.id, req);
             else await API.createAgent({ ...req, source_kind: "provider" });
@@ -194,14 +194,15 @@ export function CredentialsSection() {
           const local = item.source_kind === "local_acp";
           const provider = item.source_kind === "provider";
           const ready = item.health_status === "ready";
-          const account = [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
+          const metadata = local ? [item.cli_path, ...(item.cli_args ?? [])].join(" ")
+            : [item.account_label, item.plan_tier].filter(Boolean).join(" · ");
           return (
             <AgentCard key={item.id} title={item.display_name} active={item.is_default}
-              source={provider ? groups.find(g => g.provider_id === item.provider_id)?.provider_name ?? item.provider_id ?? t("providers")
+              source={provider ? groups.find(g => g.provider_id === item.provider_id)?.provider_name ?? item.provider_display_name ?? t("providers")
                 : local ? t("agent_local") : t("agent_subscription")}
               status={<>{harness(item.engine_kind)}
                 <Badge variant={ready ? "outline" : "destructive"}>{t(`agent_health_${item.health_status}`)}</Badge>
-                {local ? <span translate="no">{[item.cli_path, ...(item.cli_args ?? [])].join(" ")}</span> : account}</>}
+                {metadata && <span translate="no" title={metadata} className="min-w-0 flex-1 truncate">{metadata}</span>}</>}
               model={provider ? defaultModel(item) ?? "—" : item.model} models={item.eligible_models}
               actions={<>
                 {!item.is_default && <Button size="sm" variant="outline" disabled={busy || !ready}
@@ -370,9 +371,9 @@ function AgentCard({ title, active, source, model, models, status, actions, chil
   const { t } = useTranslation("dashboard");
   const count = models.filter((id) => id !== model).length;
   return (
-    <article aria-label={title} className="surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
+    <article aria-label={title} className="surface-raised flex min-w-0 flex-col gap-3 p-4 ring-1 ring-border/60">
+      <div className="flex flex-col gap-3 @2xl/page:flex-row @2xl/page:items-center">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 wrap-anywhere">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-medium">{title}</h3>
             {active && <Badge>{t("agent_is_default")}</Badge>}
@@ -380,11 +381,11 @@ function AgentCard({ title, active, source, model, models, status, actions, chil
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {status}
-            <span translate="no">{model || t("agent_cli_default")}</span>
+            <span translate="no" className="max-w-full truncate" title={model ?? undefined}>{model || t("agent_cli_default")}</span>
             {count > 0 && <span title={models.join(", ")}>{t("agent_model_more", { count })}</span>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1">{actions}</div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>
       </div>
       {children}
     </article>
@@ -404,59 +405,69 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const [engine, setEngine] = useState(agent?.engine_kind);
   const [subset, setSubset] = useState(agent?.models ?? null);
   const [effort, setEffort] = useState(agent?.reasoning_effort ?? null);
-  const group = groups.find(item => item.provider_id === provider) ?? groups[0];
-  const kinds = [...new Set(group.models.flatMap(m => m.engine_options.map(r => r.engine_kind)))];
-  const kind = engine && kinds.includes(engine) ? engine : group.models[0].default_engine_kind;
-  const models = group.models.filter(m => m.engine_options.some(r => r.engine_kind === kind));
+  const group = provider ? groups.find(item => item.provider_id === provider) : groups[0];
+  const providers = groups.map(item => ({ value: item.provider_id, label: item.provider_name }));
+  if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
+    providers.unshift({ value: agent.provider_id, label: agent.provider_display_name ?? t("providers") });
+  }
+  const kinds = [...new Set(group?.models.flatMap(m => m.engine_options.map(r => r.engine_kind)))];
+  const kind = engine && kinds.includes(engine) ? engine : group?.models[0].default_engine_kind;
+  const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const selected = choices.find(m => m.model_id === model)?.model_id;
-  const apply = () => save({
+  // A missing group has no valid route to re-submit. PATCH only the editable name.
+  const apply = () => !group ? save({ display_name: name.trim() }) : save({
     display_name: name.trim() || group.provider_name, provider_id: group.provider_id, model: selected ?? null,
-    models: subset ? choices.map(m => m.model_id) : null, engine_kind: kind, wire_protocol: null, reasoning_effort: effort,
+    models: subset ? choices.map(m => m.model_id) : null, engine_kind: kind,
+    wire_protocol: group.provider_id === agent?.provider_id ? agent.wire_protocol : null, reasoning_effort: effort,
   });
   const dirty = name !== (agent?.display_name ?? "") || model !== (agent?.model ?? "") || engine !== agent?.engine_kind ||
     subset !== (agent?.models ?? null) || provider !== agent?.provider_id || effort !== (agent?.reasoning_effort ?? null);
-  useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: apply });
-  const link = providerSettingsPath(group.credential_type === "custom"
+  const canSave = group ? choices.length > 0 : !!name.trim();
+  useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
+  const link = !group ? settingsSectionPath("providers", { cap: "text" }) : providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id, model: selected } : { preset: group.provider_id, model: selected });
 
   return (
     <div className="sg-settings-enter surface-raised flex min-w-0 flex-col gap-4 p-4 ring-1 ring-border/60">
       <label className="text-sm font-medium">{t("display_name")}
-        <Input value={name} placeholder={group.provider_name} onChange={e => setName(e.target.value)} />
+        <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
       </label>
-      <AgentChoice label={t("providers")} value={group.provider_id} disabled={busy || groups.length === 1}
-        items={groups.map(item => ({ value: item.provider_id, label: item.provider_name }))}
+      <AgentChoice label={t("providers")} value={provider ?? group?.provider_id ?? ""} disabled={busy || providers.length === 1}
+        items={providers}
         onChange={id => { setProvider(id); setModel(""); setEngine(undefined); setSubset(null); }} />
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="text-muted-foreground wrap-anywhere">
-          {[group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")}
+          {group ? [group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")
+            : agent && t(`agent_health_${agent.health_status}`)}
         </span>
         <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
       </div>
-      <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({ value, label: engines[value] ?? value }))}
-        onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
-          onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
-        {models.map(({ model_id: id, display_name }) => {
-          const included = !!subset?.includes(id);
-          return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
-            onClick={() => {
-              const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
-              setSubset(next?.length ? next : null);
-              if (!next?.includes(model)) setModel("");
-            }}>{display_name || id}</Button>;
-        })}
-      </div>
-      <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
-        items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
-        onChange={setModel} />
-      <AgentChoice label={t("agent_reasoning_effort_label")} value={effort ?? "default"}
-        items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-        onChange={id => setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+      {group && kind && <>
+        <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({ value, label: engines[value] ?? value }))}
+          onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
+            onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
+          {models.map(({ model_id: id, display_name }) => {
+            const included = !!subset?.includes(id);
+            return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
+              onClick={() => {
+                const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
+                setSubset(next?.length ? next : null);
+                if (!next?.includes(model)) setModel("");
+              }}>{display_name || id}</Button>;
+          })}
+        </div>
+        <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
+          items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
+          onChange={setModel} />
+        <AgentChoice label={t("agent_reasoning_effort_label")} value={effort ?? "default"}
+          items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
+          onChange={id => setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+      </>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={busy || !choices.length} onClick={() => void apply()}>{t(agent ? "common:save" : "common:add")}</Button>
+        <Button disabled={busy || !canSave} onClick={() => void apply()}>{t(agent ? "common:save" : "common:add")}</Button>
         <p className="text-xs text-muted-foreground">{t("agent_defaults_hint")}</p>
       </div>
     </div>

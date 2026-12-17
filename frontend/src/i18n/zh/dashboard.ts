@@ -165,7 +165,7 @@ export default {
   agent_health_provider_deleted: "供应商已删除",
   agent_health_credential_missing: "缺少凭证",
   agent_health_no_eligible_models: "没有兼容模型",
-  agent_health_engine_unavailable: "引擎不可用",
+  agent_health_engine_unavailable: "Harness 不可用",
   agent_runtime_settings: "运行设置",
   settings_nav_general: "通用",
   settings_nav_providers: "供应商与模型",

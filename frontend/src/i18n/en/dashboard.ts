@@ -164,7 +164,7 @@ export default {
   agent_health_provider_deleted: "Provider deleted",
   agent_health_credential_missing: "Missing credential",
   agent_health_no_eligible_models: "No compatible models",
-  agent_health_engine_unavailable: "Engine unavailable",
+  agent_health_engine_unavailable: "Harness unavailable",
   agent_runtime_settings: "Runtime settings",
   settings_nav_general: "General",
   settings_nav_providers: "Providers & Models",

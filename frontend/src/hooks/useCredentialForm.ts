@@ -6,7 +6,7 @@ export function useCredentialForm(
   initial: Partial<CreateAgentRequest> | undefined,
 ) {
   const authMode: AgentAuthMode = initial?.source_kind === "local_acp" ? "local_acp" : "oauth";
-  const [engineKind, setEngineKind] = useState(initial?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code"));
+  const engineKind = initial?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code");
   const [effort, setEffort] = useState(initial?.reasoning_effort ?? null);
   const [presetId, setPresetId] = useState<string>(initial?.preset_id ?? "");
   const [cliPath, setCliPath] = useState<string>(initial?.cli_path ?? "");
@@ -17,7 +17,7 @@ export function useCredentialForm(
   const [models, setModels] = useState<string[]>(initial?.models ?? []);
 
   const isDirty = (init: Partial<CreateAgentRequest> | undefined): boolean =>
-    effort !== (init?.reasoning_effort ?? null) || engineKind !== (init?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code")) ||
+    effort !== (init?.reasoning_effort ?? null) ||
     presetId !== (init?.preset_id ?? "") ||
     cliPath !== (init?.cli_path ?? "") ||
     JSON.stringify(cliArgs) !== JSON.stringify(init?.cli_args ?? []) ||
@@ -40,7 +40,7 @@ export function useCredentialForm(
 
   return {
     authMode,
-    engineKind, setEngineKind, effort, setEffort,
+    engineKind, effort, setEffort,
     presetId,
     cliPath,
     cliArgs,

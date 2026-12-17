@@ -54,6 +54,7 @@ export interface Agent {
   display_name: string;
   source_kind: AgentAuthMode | "provider";
   provider_id: string | null;
+  provider_display_name?: string | null;
   wire_protocol: AgentWireProtocol | null;
   reasoning_effort: ReasoningEffort | null;
   health_status: "ready" | "provider_deleted" | "credential_missing" | "no_eligible_models" | "engine_unavailable";
@@ -165,6 +166,7 @@ export type DiagnosisCode =
   | "cli_missing"
   | "oauth_not_logged_in"
   | "acp_handshake_failed"
+  | Exclude<Agent["health_status"], "ready">
   | "unknown";
 
 export interface SuggestionAction {

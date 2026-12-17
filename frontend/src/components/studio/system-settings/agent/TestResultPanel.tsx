@@ -29,7 +29,7 @@ export function TestResultPanel({ result }: Props) {
         {t(ok ? "test_ok" : "test_fail")}
       </p>
 
-      {diagnosis && <p className="text-subtle-foreground">{t(`diagnosis_${diagnosis}`)}</p>}
+      {diagnosis && <p className="text-subtle-foreground">{t([`diagnosis_${diagnosis}`, `agent_health_${diagnosis}`])}</p>}
 
       <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
         <span>{t("messages_url")}</span>

@@ -165,7 +165,7 @@ export default {
   agent_health_provider_deleted: "Поставщик удалён",
   agent_health_credential_missing: "Нет учётных данных",
   agent_health_no_eligible_models: "Нет совместимых моделей",
-  agent_health_engine_unavailable: "Движок недоступен",
+  agent_health_engine_unavailable: "Harness недоступен",
   agent_runtime_settings: "Настройки запуска",
   settings_nav_general: "Общие",
   settings_nav_providers: "Поставщики и модели",

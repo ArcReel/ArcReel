@@ -48,6 +48,7 @@ describe("AddCredentialModal", () => {
       </LeaveGuardProvider>,
     );
 
+    expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重新检测" }));
     await screen.findByText(/Account B/);
     await user.click(screen.getByRole("button", { name: "取消" }));

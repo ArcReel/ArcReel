@@ -52,6 +52,8 @@ Open **Settings → Agent → Harness** to check installation, version, path sou
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
 3. Click **Set as default** on a card and adjust reasoning effort and permissions under **New session defaults**. Existing sessions and production models stay unchanged.
 
+Agents using a subscription or a local ACP program keep their original Harness so existing sessions can resume. Add a new Agent to use another Harness. You can change the Harness for a provider-backed Agent. Existing sessions keep their original configuration.
+
 Multiple Agents can share a provider. Select **Clone Agent** on a card and edit the copy’s name, models or reasoning effort. The composer groups models and favorites by Agent. Choosing an Agent, model or reasoning effort for a new session updates Settings. Deleting the default Agent promotes the oldest remaining ready Agent. Chat history is retained.
 
 To connect an external agent, open **Settings → Agent → External Access**. Access to `/mcp` requires a token starting with `arc-`. Save the full token when you create it. The token list shows only the prefix.

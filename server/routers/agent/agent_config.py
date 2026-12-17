@@ -174,6 +174,7 @@ class AgentResponse(BaseModel):
     display_name: str
     source_kind: Literal["provider", "oauth", "local_acp"]
     provider_id: str | None
+    provider_display_name: str | None
     wire_protocol: str | None
     reasoning_effort: str | None
     health_status: str
@@ -510,6 +511,7 @@ def _agent_response(option: AgentOption) -> AgentResponse:
         display_name=conn.display_name,
         source_kind="provider" if conn.provider_id else normalize_auth_mode(conn.source_kind),
         provider_id=conn.provider_id,
+        provider_display_name=option.provider_display_name,
         wire_protocol=conn.wire_protocol,
         reasoning_effort=conn.reasoning_effort,
         health_status=option.health_status,
@@ -802,13 +804,9 @@ async def update_agent(
         return result
     if body.provider_id is not None or body.wire_protocol:
         raise UnprocessableError("request_invalid")
-    fields["engine_kind"] = _direct_engine(
-        normalize_auth_mode(existing.source_kind), body.engine_kind or existing.engine_kind, _t, registry
-    )
-    if fields["engine_kind"] != existing.engine_kind:
-        fields["preset_id"] = ANTIGRAVITY_PRESET_ID if fields["engine_kind"] == "acp" else None
-        for key in ("account_ref", "account_label", "plan_tier", "cli_path", "cli_args", "state_dir"):
-            fields.setdefault(key, None)
+    # Direct sessions resume through this Agent's account and native thread.
+    if "engine_kind" in fields and body.engine_kind != existing.engine_kind:
+        raise BadRequestError("agent_direct_harness_fixed")
     if "state_dir" in fields:
         fields["state_dir"] = _validated_state_dir(body.state_dir, _t)
     if "cli_args" in fields:
@@ -818,7 +816,7 @@ async def update_agent(
             body.cli_path,
             _t,
             cli_args=fields.get("cli_args", existing.cli_args),
-            allow_bare_command=(fields["engine_kind"] == "acp"),
+            allow_bare_command=(existing.engine_kind == "acp"),
         )
         if existing.source_kind == "local_acp" and not fields["cli_path"]:
             raise HTTPException(status_code=422, detail=_t("acp_command_required"))
@@ -1208,7 +1206,11 @@ async def update_agent_session_defaults(
     except UnsupportedAgentReasoningEffortError as exc:
         raise_unsupported_agent_effort(exc)
 
-    await save_agent_session_defaults(session, resolved.config)
+    await save_agent_session_defaults(
+        session,
+        resolved.config,
+        save_model="model" in body.model_fields_set or resolved.config.agent_id != current.agent_id,
+    )
     await session.commit()
     engine_kind = resolved.config.engine_kind or (
         resolved.connection.engine_kind if resolved.connection is not None else "claude_code"
@@ -1309,6 +1311,18 @@ async def run_connection_test(
     conn = await AgentRepository(session).get(agent_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+    if conn.source_kind == "provider":
+        # Configuration readiness only. No OAuth login or billable upstream request.
+        health = (await _response(session, registry, agent_id)).health_status
+        ready = health == "ready"
+        return TestAgentResponseModel(
+            overall="ok" if ready else "fail",
+            messages_probe=ProbeResultModel(
+                success=ready, status_code=None, latency_ms=None, error=None if ready else health
+            ),
+            diagnosis=None if ready else health,
+            messages_url="",
+        )
     driver = registry.get(conn.engine_kind)
     if driver is None:
         return TestAgentResponseModel(
