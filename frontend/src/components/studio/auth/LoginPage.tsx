@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
 import { useStudioGlassReduced } from "@/studio-glass";
+import { setThemePreference } from "@/theme";
 import { useAutoFocus } from "@/hooks/useAutoFocus";
 import { errMsg, voidPromise } from "@/utils/async";
 import { ROUTE_APP_STUDIO } from "@/app-routes";
@@ -15,10 +16,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export function LoginPage() {
-  const { t, i18n } = useTranslation(["common", "auth"]);
+  const { t, i18n } = useTranslation(["common", "auth", "dashboard"]);
   const reduced = useStudioGlassReduced("motion");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [, setLocation] = useLocation();
@@ -65,18 +67,38 @@ export function LoginPage() {
   };
 
   return (
-    <main data-testid="login-page" className="surface-canvas flex h-dvh overflow-y-auto p-4">
-      <div className="surface-island m-auto flex w-full max-w-md flex-col gap-7 p-6 sm:p-10">
-        <div className="flex flex-col items-center gap-1.5 text-center">
-          <h1 className="flex flex-col items-center gap-3 font-editorial text-4xl tracking-tight">
-            <img src={reduced ? "/logo-light.svg" : "/logo-animated-light.svg"} alt="" className="size-14 dark:hidden" />
-            <img src={reduced ? "/logo.svg" : "/logo-animated.svg"} alt="" className="hidden size-14 dark:block" />
-            <span>{BRAND.name}</span>
-          </h1>
-          <p className="text-sm text-muted-foreground">{t("auth:login_subtitle")}</p>
+    <main data-testid="login-page" className="surface-canvas relative flex min-h-dvh items-center justify-center overflow-y-auto p-4 sm:p-6">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="absolute top-2 right-3 z-10 rounded-full text-muted-foreground"
+        aria-label={t("dashboard:settings_theme")}
+        onClick={() => setThemePreference(document.documentElement.classList.contains("dark") ? "light" : "dark")}
+      >
+        <Moon className="dark:hidden" aria-hidden />
+        <Sun className="hidden dark:block" aria-hidden />
+      </Button>
+
+      <div className="surface-island my-6 grid w-full max-w-[880px] overflow-hidden md:grid-cols-[1.08fr_1fr]">
+        <div className="m-2 flex flex-col items-center justify-center gap-6 overflow-hidden rounded-xl bg-muted/45 p-8 text-center ring-1 ring-border/50 sm:p-10 dark:bg-muted/30">
+          <div className="relative size-[128px] sm:size-[160px]">
+            <div className="absolute inset-0 rounded-full bg-primary/12 blur-3xl" />
+            <img src={reduced ? "/logo-light.svg" : "/logo-animated-light.svg"} alt="" className="relative size-full dark:hidden" />
+            <img src={reduced ? "/logo.svg" : "/logo-animated.svg"} alt="" className="relative hidden size-full dark:block" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-editorial text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{BRAND.name}</div>
+            <p className="text-sm text-muted-foreground">{t("auth:login_brand_tagline")}</p>
+          </div>
         </div>
 
-        <form onSubmit={voidPromise(handleSubmit)} className="flex flex-col gap-4">
+        <form onSubmit={voidPromise(handleSubmit)} className="flex flex-col justify-center gap-6 p-6 sm:p-10">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight">{t("auth:login")}</h1>
+            <p className="text-sm text-muted-foreground">{t("auth:login_subtitle")}</p>
+          </div>
+
           <div className="flex flex-col gap-2">
             <Label htmlFor="login-username">{t("auth:username")}</Label>
             <Input
@@ -94,15 +116,28 @@ export function LoginPage() {
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="login-password">{t("auth:password")}</Label>
-            <Input
-              id="login-password"
-              type="password"
-              className="h-10"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <div className="relative">
+              <Input
+                id="login-password"
+                type={visible ? "text" : "password"}
+                className="h-10 pr-12"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="absolute top-1 right-1 text-muted-foreground"
+                aria-label={t(visible ? "hide" : "show")}
+                aria-controls="login-password"
+                onClick={() => setVisible(!visible)}
+              >
+                {visible ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+              </Button>
+            </div>
           </div>
 
           {error && (
@@ -111,21 +146,21 @@ export function LoginPage() {
             </p>
           )}
 
-          <Button type="submit" size="lg" className="mt-1 h-10 rounded-full" disabled={loading}>
+          <Button type="submit" size="lg" className="mt-1 h-10 w-full rounded-full sg-press" disabled={loading}>
             {loading && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {loading ? t("auth:logging_in") : t("auth:login")}
+            {t("auth:login")}
           </Button>
-        </form>
 
-        <a
-          href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="focus-ring -mt-2 inline-flex items-center gap-1 self-center rounded-sm text-center text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-        >
-          {t("auth:first_login_help")}
-          <ExternalLink className="size-3" aria-hidden />
-        </a>
+          <a
+            href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="focus-ring -mt-2 inline-flex items-center gap-1 self-center rounded-sm text-center text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+          >
+            {t("auth:first_login_help")}
+            <ExternalLink className="size-3" aria-hidden />
+          </a>
+        </form>
       </div>
     </main>
   );

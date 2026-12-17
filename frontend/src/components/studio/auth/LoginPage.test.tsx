@@ -114,8 +114,66 @@ describe("LoginPage first-login guidance", () => {
     await user.tab();
     expect(screen.getByLabelText("密码")).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole("button", { name: "显示" })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole("button", { name: "登录" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("link", { name: "如何获取默认账号与密码" })).toHaveFocus();
+  });
+});
+
+describe("LoginPage controls", () => {
+  it("reveals and conceals the password without submitting or duplicating the field label", async () => {
+    const user = userEvent.setup();
+    renderLoginAt("/login");
+    const submit = vi.fn();
+    const password = screen.getByLabelText<HTMLInputElement>(/密码/);
+    password.form!.addEventListener("submit", submit);
+    await user.type(screen.getByLabelText("用户名"), "alice");
+    await user.type(password, "secret");
+    expect(password).toHaveAttribute("type", "password");
+
+    await user.click(screen.getByRole("button", { name: "显示" }));
+    expect(screen.getByLabelText(/密码/)).toHaveAttribute("type", "text");
+    await user.click(screen.getByRole("button", { name: "隐藏" }));
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveValue("secret");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("switches the active palette and persists the preference", () => {
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    const stored = localStorage.getItem("arcreel_theme");
+    try {
+      root.classList.add("dark");
+      renderLoginAt("/login");
+      const toggle = screen.getByRole("button", { name: "主题" });
+      fireEvent.click(toggle);
+      expect(root).not.toHaveClass("dark");
+      expect(localStorage.getItem("arcreel_theme")).toBe("light");
+      fireEvent.click(toggle);
+      expect(root).toHaveClass("dark");
+    } finally {
+      root.classList.toggle("dark", dark);
+      if (stored === null) localStorage.removeItem("arcreel_theme");
+      else localStorage.setItem("arcreel_theme", stored);
+    }
+  });
+
+  it.each([false, true])("chooses both logo variants with reduced motion set to %s", (reduced) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: reduced && query === "(prefers-reduced-motion: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      const { container } = renderLoginAt("/login");
+      expect(Array.from(container.querySelectorAll("img"), (img) => img.getAttribute("src"))).toEqual(
+        reduced ? ["/logo-light.svg", "/logo.svg"] : ["/logo-animated-light.svg", "/logo-animated.svg"],
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

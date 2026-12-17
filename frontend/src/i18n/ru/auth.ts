@@ -2,7 +2,7 @@ import type enAuth from '../en/auth';
 
 export default {
   'login': 'Войти',
-  'logging_in': 'Вход…',
+  'login_brand_tagline': 'Студия создания AI-видео',
   'login_failed': 'Не удалось войти',
   'username': 'Имя пользователя',
   'password': 'Пароль',

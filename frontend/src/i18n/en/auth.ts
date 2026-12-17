@@ -1,7 +1,7 @@
 
 export default {
   'login': 'Login',
-  'logging_in': 'Logging in...',
+  'login_brand_tagline': 'AI video creation studio',
   'login_failed': 'Login failed',
   'username': 'Username',
   'password': 'Password',
