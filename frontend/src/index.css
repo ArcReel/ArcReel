@@ -9,6 +9,12 @@
 @import "./css/studio-glass.css";
 @source "../node_modules/streamdown/dist/*.js";
 
+:root[data-theme-switching] {
+    &, *, *::before, *::after {
+        transition: none !important;
+    }
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 /* 剪辑视图矮于 36rem 时（如 1024×600、1280×600）压紧标签行与轨道，把高度留给播放器；
    剪辑视图根节点用 @container-size/edit-view 声明尺寸容器。 */

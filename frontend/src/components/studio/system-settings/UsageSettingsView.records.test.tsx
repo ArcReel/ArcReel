@@ -55,6 +55,28 @@ describe("UsageSettingsView records", () => {
     vi.useRealTimers();
   });
 
+  it.each(["section=usage", "section=usage&u_view=agent"])(
+    "waits for the first response before showing empty usage for %s",
+    async (search) => {
+      const { applyFilters } = useUsageRecordsStore.getState();
+      const start = createDeferred<void>();
+      useUsageRecordsStore.setState({
+        applyFilters: async (...args) => {
+          await start.promise;
+          await applyFilters(...args);
+        },
+      });
+      vi.spyOn(API, "getUsageSessions").mockResolvedValue({ items: [], next_cursor: null, total: 0 });
+      renderUsageRecordsSection(search);
+      expect(screen.getByRole("status")).toHaveTextContent("加载中");
+      expect(screen.queryByText(/这段时间还没有|还没有使用记录/)).not.toBeInTheDocument();
+
+      start.resolve();
+      expect(await screen.findByText("这段时间还没有调用。")).toBeInTheDocument();
+      expect(await screen.findByText(search.includes("agent") ? /还没有 Agent 会话/ : /还没有使用记录/)).toBeInTheDocument();
+    },
+  );
+
   it("keeps each currency, including explicit zero, separate from subscription usage in a session", async () => {
     vi.spyOn(API, "getUsageSessions").mockResolvedValue({
       items: [makeUsageAgentSession({

@@ -24,9 +24,18 @@ function systemPrefersDark(): boolean {
   return typeof window.matchMedia !== "function" || window.matchMedia(SYSTEM_DARK_QUERY).matches;
 }
 
-function applyTheme() {
+function applyTheme(initial = false) {
   const preference = getThemePreference();
-  document.documentElement.classList.toggle("dark", preference === "dark" || (preference === "system" && systemPrefersDark()));
+  const dark = preference === "dark" || (preference === "system" && systemPrefersDark());
+  const root = document.documentElement;
+  if (root.classList.contains("dark") === dark) return;
+  if (!initial) root.dataset.themeSwitching = "1";
+  root.classList.toggle("dark", dark);
+  if (!initial) {
+    // Commit the new palette before restoring hover transitions.
+    void window.getComputedStyle(root).opacity;
+    delete root.dataset.themeSwitching;
+  }
 }
 
 function applyAndNotify() {
@@ -49,11 +58,11 @@ export function useThemePreference(): ThemePreference {
 }
 
 export function initTheme() {
-  applyTheme();
+  applyTheme(true);
   window.addEventListener("storage", (event) => {
     if (event.key === STORAGE_KEY || event.key === null) applyAndNotify();
   });
   if (typeof window.matchMedia === "function") {
-    window.matchMedia(SYSTEM_DARK_QUERY).addEventListener("change", applyTheme);
+    window.matchMedia(SYSTEM_DARK_QUERY).addEventListener("change", () => applyTheme());
   }
 }

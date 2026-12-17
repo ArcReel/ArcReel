@@ -64,11 +64,11 @@ export function UsageSettingsView() {
   );
   const recordId = useMemo(() => parseUsageRecordId(search), [search]);
 
-  const summary = useUsageRecordsStore((s) => s.summary);
+  const summary = useUsageRecordsStore((s) => s.filters.view === view ? s.summary : null);
   const records = useUsageRecordsStore((s) => s.records);
   const sessions = useUsageRecordsStore((s) => s.sessions);
   const pendingRecords = useUsageRecordsStore((s) => s.pendingRecords);
-  const recordsLoading = useUsageRecordsStore((s) => s.recordsLoading);
+  const recordsLoading = useUsageRecordsStore((s) => s.filters.view !== view || s.recordsLoading);
   const recordsFailed = useUsageRecordsStore((s) => s.recordsFailed);
   const summaryLoading = useUsageRecordsStore((s) => s.summaryLoading);
   const summaryFailed = useUsageRecordsStore((s) => s.summaryFailed);
@@ -235,18 +235,24 @@ export function UsageSettingsView() {
 
       <UsageSubscriptionCard summary={summary} />
 
-      <UsageTrendCard summary={summary} />
+      {summary ? (
+        <>
+          <UsageTrendCard summary={summary} />
 
-      <div className="grid grid-cols-1 gap-4 @4xl/page:grid-cols-12">
-        <div className={cn("flex min-w-0 flex-col", hasAttention ? "@4xl/page:col-span-7" : "@4xl/page:col-span-12")}>
-          <UsageBreakdownCard summary={summary} filters={filters} onChange={onFiltersChange} />
-        </div>
-        {hasAttention && summary && (
-          <div className="flex min-w-0 flex-col @4xl/page:col-span-5">
-            <UsageAttentionCard summary={summary} onChange={onFiltersChange} />
+          <div className="grid grid-cols-1 gap-4 @4xl/page:grid-cols-12">
+            <div className={cn("flex min-w-0 flex-col", hasAttention ? "@4xl/page:col-span-7" : "@4xl/page:col-span-12")}>
+              <UsageBreakdownCard summary={summary} filters={filters} onChange={onFiltersChange} />
+            </div>
+            {hasAttention && (
+              <div className="flex min-w-0 flex-col @4xl/page:col-span-5">
+                <UsageAttentionCard summary={summary} onChange={onFiltersChange} />
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      ) : !summaryFailed && (
+        <p role="status" className="text-sm text-muted-foreground">{t("common:loading")}</p>
+      )}
 
       {showInProgress && truncated && <p role="status" className="text-sm text-warn">{t("usage_active_incomplete")}</p>}
       {filters.view === "agent" ? (
