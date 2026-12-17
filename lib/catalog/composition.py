@@ -37,7 +37,11 @@ def retain_entries(newest: CatalogData, older: CatalogData) -> CatalogData:
 def merge_official(snapshot: CatalogData, synced: CatalogData) -> CatalogData:
     """出厂快照与官方同步合成的官方数据：取数据集版本较新的一份（相同时取快照），保留另一份独有的条目。"""
     newest = newest_official((snapshot, synced))
-    return retain_entries(newest, synced if newest is snapshot else snapshot)
+    merged = retain_entries(newest, synced if newest is snapshot else snapshot)
+    # 应用新增内置通道时，同步目录可能尚未收录。只补整家缺失的清单，不恢复已从某家清单移除的模型。
+    if newest is synced and snapshot.builtin_providers.keys() - synced.builtin_providers.keys():
+        return replace(merged, builtin_providers={**snapshot.builtin_providers, **synced.builtin_providers})
+    return merged
 
 
 @dataclass(frozen=True)

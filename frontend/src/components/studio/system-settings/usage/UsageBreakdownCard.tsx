@@ -1,0 +1,257 @@
+import { useState, type CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "cn";
+
+import { TruncatedText } from "@/components/shared/TruncatedText";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import type { UsageStatsBlock, UsageSummary } from "@/types";
+import { viewPatch } from "@/stores/usage-records-store";
+import type { UsageRecordsFilters } from "@/stores/usage-records-store";
+import { UsageCostCell } from "./UsageCostCell";
+import { usageCostParts } from "../../shared/usage-cost";
+import { formatRatio, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
+
+type BreakdownDim = "project" | "provider" | "model";
+
+const DIMS: { value: BreakdownDim; labelKey: string }[] = [
+  { value: "project", labelKey: "usage_filter_project" },
+  { value: "provider", labelKey: "usage_filter_provider" },
+  { value: "model", labelKey: "usage_filter_model" },
+];
+
+const NAME_COL_KEYS: Record<BreakdownDim, string> = {
+  project: "usage_col_project",
+  provider: "usage_col_provider",
+  model: "usage_col_model",
+};
+
+const LOW_SUCCESS_RATE = 0.85;
+
+const GRID_CLS = "grid grid-cols-[minmax(0,1fr)_4rem_5rem_8rem] items-center gap-x-2";
+
+interface BreakdownRowView {
+  key: string;
+  name: string;
+  sub: string | null;
+  stats: UsageStatsBlock;
+  filters: Partial<UsageRecordsFilters> | null;
+  active: boolean;
+}
+
+interface UsageBreakdownCardProps {
+  summary: UsageSummary | null;
+  filters: UsageRecordsFilters;
+  onChange: (patch: Partial<UsageRecordsFilters>) => void;
+}
+
+export function UsageBreakdownCard({
+  summary,
+  filters,
+  onChange,
+}: UsageBreakdownCardProps) {
+  const { t, i18n } = useTranslation("dashboard");
+  const [dim, setDim] = useState<BreakdownDim>("provider");
+  const providerLabel = providerLabelResolver(summary);
+  const titleOf = projectTitleResolver(summary);
+  const primary = summary?.primary_currency ?? null;
+
+  const rows = buildRows(dim, summary, filters, {
+    providerLabel,
+    projectLabel: (name: string) => usageProjectLabel(name, t, i18n.language, titleOf(name)),
+    other: (count: number) => t("usage_breakdown_other", { count }),
+    agentSessions: t("usage_breakdown_agent_sessions"),
+  });
+  const totalCalls = Math.max(1, summary?.kpi.calls ?? 0);
+
+  return (
+    <section aria-label={t("usage_breakdown_title")} className="flex min-w-0 flex-col gap-3 surface-raised ring-1 ring-border/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{t("usage_breakdown_title")}</h3>
+        <SegmentedControl
+          className="shot-seg"
+          label={t("usage_breakdown_dim_label")}
+          options={DIMS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
+          value={dim}
+          onChange={setDim}
+        />
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{t("usage_breakdown_empty")}</p>
+      ) : (
+        <div className="flex flex-col">
+          <div className={cn(GRID_CLS, "border-b border-border px-2 pb-1.5 text-xs font-medium wrap-anywhere text-muted-foreground")}>
+            <span>{t(NAME_COL_KEYS[dim])}</span>
+            <span className="text-right">{t("usage_breakdown_col_calls")}</span>
+            <span className="text-right">{t("usage_kpi_success_rate")}</span>
+            <span className="text-right">{t("usage_col_cost")}</span>
+          </div>
+          {rows.map((row) => (
+            <BreakdownRow
+              key={row.key}
+              row={row}
+              share={row.stats.calls / totalCalls}
+              primary={primary}
+              onChange={onChange}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BreakdownRow({
+  row,
+  share,
+  primary,
+  onChange,
+}: {
+  row: BreakdownRowView;
+  share: number;
+  primary: string | null;
+  onChange: (patch: Partial<UsageRecordsFilters>) => void;
+}) {
+  const { i18n } = useTranslation("dashboard");
+  const content = (
+    <>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-1 left-0 w-(--share) rounded-r-xs bg-primary/10"
+        style={{ "--share": `${share * 100}%` } as CSSProperties}
+      />
+      <span className="relative flex min-w-0 items-baseline gap-1.5 text-left">
+        <TruncatedText text={row.name} focusable={row.filters === null} />
+        {row.sub && <span className="max-w-1/2 truncate text-xs text-muted-foreground" title={row.sub}>{row.sub}</span>}
+      </span>
+      <span className="num relative text-right wrap-anywhere">{row.stats.calls}</span>
+      <span
+        className={cn(
+          "num relative text-right",
+          row.stats.success_rate !== null && row.stats.success_rate < LOW_SUCCESS_RATE && "text-destructive",
+        )}
+      >
+        {formatRatio(row.stats.success_rate, i18n.language)}
+      </span>
+      <UsageCostCell {...usageCostParts(row.stats, primary)} />
+    </>
+  );
+
+  const shared = cn(GRID_CLS, "relative w-full border-b border-border px-2 py-1.5 text-sm last:border-b-0");
+
+  const patch = row.filters;
+  if (patch === null) {
+    return <div className={cn(shared, "text-muted-foreground")}>{content}</div>;
+  }
+
+  return (
+    <button
+      type="button"
+      aria-pressed={row.active}
+      onClick={() => onChange(patch)}
+      className={cn(
+        shared,
+        "rounded-md transition-colors outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50",
+        row.active ? "text-foreground" : "text-subtle-foreground",
+      )}
+    >
+      {content}
+    </button>
+  );
+}
+
+interface RowLabels {
+  providerLabel: (provider: string | null) => string;
+  projectLabel: (name: string) => string;
+  other: (count: number) => string;
+  agentSessions: string;
+}
+
+function buildRows(
+  dim: BreakdownDim,
+  summary: UsageSummary | null,
+  filters: UsageRecordsFilters,
+  labels: RowLabels,
+): BreakdownRowView[] {
+  if (!summary) return [];
+  const breakdown = summary.breakdown[dim];
+  const rows: BreakdownRowView[] = [];
+
+  if (dim === "project") {
+    for (const row of summary.breakdown.project.rows) {
+      rows.push({
+        key: `project:${row.project_name}`,
+        name: labels.projectLabel(row.project_name),
+        sub: null,
+        stats: row,
+        active: filters.project === row.project_name,
+        filters:
+          filters.project === row.project_name
+            ? { project: null }
+            : { project: row.project_name },
+      });
+    }
+  } else if (dim === "provider") {
+    for (const row of summary.breakdown.provider.rows) {
+      if (row.agent) {
+        const active = filters.view === "agent";
+        rows.push({
+          key: "provider:agent",
+          name: labels.agentSessions,
+          sub: null,
+          stats: row,
+          active,
+          filters: viewPatch(active ? "generation" : "agent"),
+        });
+        continue;
+      }
+      const active = filters.provider === row.provider;
+      rows.push({
+        key: `provider:${row.provider}`,
+        name: labels.providerLabel(row.provider),
+        sub: null,
+        stats: row,
+        active,
+        filters: active
+          ? { provider: null, model: null }
+          : { provider: row.provider, model: null },
+      });
+    }
+  } else {
+    for (const row of summary.breakdown.model.rows) {
+      if (row.agent) {
+        const active = filters.view === "agent" && filters.model === row.model;
+        rows.push({
+          key: `model:agent/${row.model}`,
+          name: row.model,
+          sub: labels.agentSessions,
+          stats: row,
+          active,
+          filters: active ? { model: null } : { ...viewPatch("agent"), model: row.model },
+        });
+        continue;
+      }
+      const active = filters.provider === row.provider && filters.model === row.model;
+      rows.push({
+        key: `model:${row.provider}/${row.model}`,
+        name: row.model,
+        sub: labels.providerLabel(row.provider),
+        stats: row,
+        active,
+        filters: active ? { model: null } : { provider: row.provider, model: row.model },
+      });
+    }
+  }
+
+  if (breakdown.other) {
+    rows.push({
+      key: "other",
+      name: labels.other(breakdown.other.groups),
+      sub: null,
+      stats: breakdown.other,
+      active: false,
+      filters: null,
+    });
+  }
+  return rows;
+}

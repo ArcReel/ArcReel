@@ -315,6 +315,8 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toHaveCount(0);
 
   await page.getByRole("link", { name: "全局设置" }).click();
+  await page.getByRole("link", { name: "存储与回收站" }).click();
+  await page.getByRole("link", { name: "回收站", exact: true }).click();
   const restoreProjectReply = page.waitForResponse(
     (resp) =>
       resp.request().method() === "POST" &&

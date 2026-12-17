@@ -48,8 +48,8 @@ flowchart TB
 
 | 改动对象 | 入口 |
 | --- | --- |
-| 页面布局和滚动 | `components/shared/page-shell`、`components/shared/master-detail` 与 `components/studio/StudioWorkbench.tsx` |
-| 设置页深链和返回目标 | 项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/studio/settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本机记下的同一项目最近工作台位置。本地存储不可用时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。全局设置的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/shared/page-shell/return-to.ts`，项目文件与回收站组件在 `components/studio/settings/files/`，旧的项目 `/files` 地址只做重定向 |
+| 页面布局和滚动 | 大厅、资产库和全局设置共用 `components/studio/shared/GlobalShell.tsx` 中的常驻顶栏，设置分区与保存栏由 `components/studio/system-settings/` 管理，项目工作台由 `components/studio/StudioWorkbench.tsx` 管理 |
+| 设置页深链和返回目标 | 项目设置挂在 `/app/studio/:project/settings?tab=`，由 `components/studio/settings/` 渲染基础、风格、模型、配音、项目记忆、文件与备份六部分，四个表单分区共用 `components/studio/settings/useProjectSettingsEditor.tsx` 的编辑单元；侧栏「返回工作台」回到本机记下的同一项目最近工作台位置。本地存储不可用时，返回地址仅保留在内存中，刷新项目设置后从当前项目入口返回。全局设置的深链与返回目标见 `frontend/src/app-routes.ts` 与 `components/studio/shared/return-to.ts`，项目文件与回收站组件在 `components/studio/settings/files/`，旧的项目 `/files` 地址只做重定向 |
 | 项目刷新和配置问题 | `frontend/src/stores/projects-store.ts` 负责合并刷新，写入操作后通过 `components/canvas/shared/refreshAfterWrite.ts` 触发刷新；`frontend/src/stores/config-status-store.ts` 按设置分区提供配置问题状态。 |
 | 工作台「分镜」阶段 | `components/studio/shots/`：`episode-shots.ts` 提供当前集的镜头读模型、修订号与浏览状态（筛选、全集网格、勾选），胶片条、检查器、全集网格和查看器共用；`shot-draft.ts` 按项目、集、镜号保存单镜草稿，同镜修订冲突时保留草稿，作者采用最新版后只提交仍有差异的字段。付费按钮与批量清单共用 `generation/estimate`，提交只经 `actions/generation.ts` 入队，估价与逐项回执文案在 `components/shared/generation/generation-text.ts`。 |
 
@@ -91,14 +91,14 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行。引擎执行对话，ArcReel 负责委派和只读评审。参见 [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。
+内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行。Harness 执行对话，ArcReel 负责委派和只读评审。参见 [ADR 0017](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0017-engine-and-session-binding.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。
 
 | 职责 | 入口 |
 | --- | --- |
 | 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md)、[ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md) |
 | 项目状态与下一步 | 工作台和 Agent 按同一份项目事实判断待处理事项。参见 [ADR 0009](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0009-action-admission.md)。 |
 | 创作技能 | `agent_runtime_profile/.agents/skills/` 维护共享的创作方法和判断标准，发布到 `ArcReel/skills` 供外部 Agent 使用。 |
-| 跨引擎单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
+| 跨 Harness 单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
 | 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
@@ -176,7 +176,7 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 
 只读工具 `get_project_cost` 默认汇总当前项目已结束的生成与 Agent 调用，传 `view="usage"` 可分页查明细。
 
-调用通道和 Agent 引擎按实际请求报告用量。1.0 的用量视图按模型目录中的 API 价格估算费用，订阅内用量不计入金额。查不到价格时仍可生成。参见 [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md)。
+调用通道和 Harness 按实际请求报告用量。1.0 的用量视图按模型目录中的 API 价格估算费用，订阅内用量不计入金额。查不到价格时仍可生成。参见 [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md)。
 
 ## 剪辑、成片与导出 {#video-composition-and-export}
 
@@ -200,7 +200,7 @@ Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素
 
 工作台以用户名与密码登录并取得 JWT。外部 Agent 使用可撤销的 `arc-` 访问令牌，通过 `/mcp` 调用工具。创建时返回完整令牌，服务端保存其哈希。设置页提供指向当前实例 `/agent-installation-guide.md` 的接入指引。参见 [ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md)。
 
-内嵌会话提供四档权限。1.0 的权限模型由 ArcReel 声明工具风险。智能放行优先使用引擎的原生判断。评审子会话只可使用只读创作工具。参见 [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。部署限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)和[部署与运维](../ops/deployment.md)。
+内嵌会话提供四档权限。1.0 的权限模型由 ArcReel 声明工具风险。智能放行优先使用 Harness 的原生判断。评审子会话只可使用只读创作工具。参见 [ADR 0001](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0001-project-write-boundary.md)、[ADR 0019](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0019-tool-risk-and-authorization.md)。部署限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)和[部署与运维](../ops/deployment.md)。
 
 ## 扩展入口 {#related-docs}
 

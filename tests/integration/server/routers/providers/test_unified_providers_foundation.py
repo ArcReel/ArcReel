@@ -39,8 +39,25 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert resp.status_code == 200
         by_id = {p["id"]: p for p in resp.json()["providers"]}
 
-        assert len({p["vendor_id"] for p in by_id.values()}) == 14
-        assert len(by_id) == 21
+        assert len({p["vendor_id"] for p in by_id.values()}) == 15
+        assert len(by_id) == 22
+        modelgo = by_id["modelgo"]
+        assert modelgo["vendor_id"] == modelgo["vendor_icon"] == "modelgo"
+        assert set(modelgo["media_types"]) == {"text", "image", "video", "audio"}
+        sponsor = modelgo["sponsor"]
+        assert sponsor == {
+            "url": "https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=app&campaign_id=arcreel&ad_group_id=app",
+            "order": 0,
+            "tagline": "一个 API Key 调用多款 AI 模型",
+            "benefit": "新用户首充最高赠 25 美元",
+        }
+        assert by_id["openai"]["sponsor"] is None
+        detail = client.get("/api/v1/providers/modelgo/config", headers={"accept-language": "zh"}).json()
+        assert detail["sponsor"] == sponsor
+        assert detail["default_base_url"] == "https://api.modelgo.ai/v1"
+        assert detail["secret_field_groups"] == [["api_key"]]
+        english = client.get("/api/v1/providers/modelgo/config", headers={"accept-language": "en"}).json()
+        assert english["sponsor"]["tagline"] == "One API key for multiple AI models"
         openai_models = by_id["openai"]["models"]
         for model_id in ("o3-pro", "gpt-5.3-codex", "gpt-5.4-pro", "gpt-5.5-pro"):
             assert openai_models[model_id]["agent_protocols"] == ["openai_responses"]

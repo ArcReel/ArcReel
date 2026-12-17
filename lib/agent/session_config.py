@@ -168,6 +168,7 @@ class AgentDirectConnectionOption:
     model: str | None
     cli_path: str | None
     is_active: bool
+    models: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +471,7 @@ async def list_agent_model_options(
             account_label=conn.account_label,
             plan_tier=conn.plan_tier,
             model=conn.model,
+            models=tuple(conn.models) if conn.models else None,
             cli_path=conn.cli_path,
             is_active=bool(conn.is_active),
         )

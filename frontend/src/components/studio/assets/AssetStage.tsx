@@ -228,7 +228,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       next.selection.asset_type === type && splitDerivativeReference(next.selection.asset_id)[0] === owner;
   };
   const catalog = (
-    <div ref={scroll} className="sg-content-enter relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+    <div ref={scroll} className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
       {retry && <div role="alert" className="flex items-center gap-2 text-sm">
         {t("common:load_failed")}<Button size="sm" variant="outline" onClick={retry}>{t("retry")}</Button>
       </div>}

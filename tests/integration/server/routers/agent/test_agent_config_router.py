@@ -226,3 +226,40 @@ async def test_model_favorites_persist_in_order_without_duplicates(agent_config_
     assert saved.json() == {"favorites": ["provider:openai:gpt-5", "direct:3"]}
     options = await agent_config_client.get("/api/v1/agent/model-options")
     assert options.json()["favorites"] == ["provider:openai:gpt-5", "direct:3"]
+
+
+@pytest.mark.parametrize("engine_kind", ["claude_code", "codex", "acp"])
+async def test_direct_model_choices_round_trip_and_switch(agent_config_client, agent_config_app, engine_kind):
+    client = agent_config_client
+    registry = DriverRegistry({engine_kind: FakeEngineDriver(engine_kind=engine_kind)})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    base = "/api/v1/agent"
+    created = await client.post(
+        f"{base}/connections",
+        json={
+            "engine_kind": engine_kind,
+            "account_ref": "account",
+            "account_label": "account",
+            "model": "first",
+            "models": ["first", " second ", "second", ""],
+        },
+    )
+    assert created.status_code == 201, created.text
+    conn = created.json()
+    assert conn["models"] == ["first", "second"]
+    assert (await client.get(f"{base}/session-defaults")).json()["model"] == "first"
+    options = (await client.get(f"{base}/model-options")).json()
+    assert len(options["direct_connections"]) == 1
+    assert options["direct_connections"][0]["models"] == ["first", "second"]
+    switched = await client.put(
+        f"{base}/session-defaults", json={"source_kind": "direct", "connection_id": conn["id"], "model": "second"}
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["model"] == "second"
+    url = f"{base}/connections/{conn['id']}"
+    updated = (await client.patch(url, json={"models": ["third"]})).json()
+    assert (updated["model"], updated["models"]) == ("first", ["third"])
+    updated = (await client.patch(url, json={"model": None})).json()
+    assert (updated["model"], updated["models"]) == (None, ["third"])
+    assert (await client.patch(url, json={"models": None})).json()["models"] is None
+    assert (await client.get(f"{base}/connections")).json()["connections"][0]["models"] is None

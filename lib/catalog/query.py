@@ -8,7 +8,7 @@
 （``lib/catalog/snapshot/``，加载时过 ``arcreel_catalog_core`` 的实例侧校验）与官方同步取回的数据
 （``lib.catalog.official_sync``）中较新的一份，用户修改的条目副本整条替换官方条目。
 价格是条目的价目表，见 :func:`provider_model_price`。
-生命周期（可用、即将下线、已下线）按当天日期现算（:func:`lib.catalog.lifecycle.entry_lifecycle`），不进索引缓存：已下线的模型仍在
+生命周期（可用、即将下线、已下线）按当天日期计算（:func:`lib.catalog.lifecycle.entry_lifecycle`），排序缓存按 UTC 日期更新：已下线的模型仍在
 清单里（:func:`list_models` 标 ``hidden``），但不作默认模型（:func:`default_model`），也不能调用（:func:`require_callable`）。
 应用版本低于最低应用版本的官方收录模型不进清单，只经 :func:`version_gated_models` 供设置页列出（ADR 0013）。
 供应商模型一级的查询返回目录自己的值对象（:class:`CatalogModel`、:class:`CatalogSearchHit`）；按名字对应条目的
@@ -17,9 +17,11 @@
 
 import contextlib
 import logging
+import re
 import threading
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 from typing import Literal, assert_never, cast
 
@@ -42,6 +44,7 @@ from arcreel_catalog_core import (
     normalize_model_name,
 )
 from lib.app_version import app_version
+from lib.catalog import lifecycle
 from lib.catalog.composition import ComposedCatalog, EntrySource, compose_catalog, merge_official
 from lib.catalog.entry_matching import match_entry
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
@@ -112,6 +115,8 @@ class CatalogRuntime:
         self.user_entries_reloads = LatestReadWins()
         self.user_added_reloads = LatestReadWins()
         self._composed_cache: tuple[CatalogData, ComposedCatalog] | None = None
+        self._ranked: dict[str, _ProviderIndex] = {}
+        self._ranked_day: date | None = None
         self._index_cache: tuple[CatalogData, str, dict[str, _ProviderIndex]] | None = None
 
     def factory_snapshot(self, default_snapshot_dir: Path) -> CatalogData:
@@ -175,7 +180,15 @@ class CatalogRuntime:
                 else:
                     built = _build_index(data, self._user_added, current_version)
                 self._index_cache = (data, current_version, built)
-            return self._index_cache[2].get(provider_id)
+                self._ranked.clear()
+            today = lifecycle.utc_today()
+            if today != self._ranked_day:
+                self._ranked.clear()
+                self._ranked_day = today
+            provider = self._index_cache[2].get(provider_id)
+            if provider is not None and provider_id not in self._ranked:
+                self._ranked[provider_id] = _rank_provider(provider, today)
+            return self._ranked.get(provider_id)
 
 
 _PURE_INDEX_LOCK = threading.RLock()
@@ -295,7 +308,6 @@ def _to_catalog_model(
     entry: CatalogEntry,
     api_model_name: str,
     key: str,
-    default: bool,
     *,
     provider_resolutions: tuple[str, ...] | None = None,
     agent_protocols: tuple[str, ...] | None = None,
@@ -350,7 +362,6 @@ def _to_catalog_model(
         display_name=entry.display_name,
         media_type=entry.media_type,
         capabilities=capabilities,
-        default=default,
         supported_durations=durations,
         duration_resolution_constraints=by_resolution,
         reference_image_durations=reference_durations,
@@ -475,13 +486,11 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
             logger.warning("内置供应商 %s 的模型键 %s 重复，已跳过后一个", provider_id, key)
             continue
         callable_here = meets_min_app_version(model.min_app_version, current_version)
-        default = callable_here and listing.defaults.get(entry.media_type) == model.api_model_name
         (models if callable_here else version_gated)[key] = _IndexedModel(
             _to_catalog_model(
                 entry,
                 model.api_model_name,
                 key,
-                default,
                 provider_resolutions=model.resolutions,
                 agent_protocols=model.agent_protocols,
                 default_agent_protocol=model.default_agent_protocol,
@@ -495,6 +504,61 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
             provider_resolutions=model.resolutions,
         )
     return _ProviderIndex(models, version_gated)
+
+
+_VERSION = re.compile(r"(?<!\d)\d{1,3}(?!\d)(?:[.-]\d{1,3}(?!\d))*")
+_SPECIALIZED = re.compile(
+    r"(?:^|[-_.])(?:preview|beta|alpha|exp|healthcare|codex|deep-research|audio|realtime|search|edit|pro-theta)(?=$|[-_.])"
+)
+_LIGHT = re.compile(r"(?:^|[-_.])(?:mini|lite|nano|turbo)(?=$|[-_.])")
+
+
+def _rank_provider(provider: _ProviderIndex, today: date) -> _ProviderIndex:
+    """仅为可见的官方清单排名。版本受限的模型单列，用户添加的模型按原顺序附后。"""
+    official = {key: item for key, item in provider.models.items() if item.official}
+    # 同系列仅旧版有日期时，未标日期的新主版本可按版本号参与比较。
+    latest: dict[tuple[str, str], tuple[int, int]] = {}
+    ranks = {}
+    for key, item in official.items():
+        entry = item.entry
+        assert entry is not None
+        state = entry_lifecycle(entry, today)
+        health = 2 if state.discontinued else int(entry.shutdown_date is not None or entry.successor is not None)
+        name = key.lower()
+        match = _VERSION.search(name) or _VERSION.search(entry.name.lower())
+        version = tuple(map(int, re.split(r"[.-]", match[0]))) if match else ()
+        family = (entry.media_type, match.string[: match.start()] if match else name)
+        special = _SPECIALIZED.search(name)
+        tier = 2 if special else int(bool(_LIGHT.search(name)))
+        released = entry.release_date
+        # 专用变体晚于同名通用版发布时，以通用版的发布日期比较，避免专用版抢占首位。
+        if special and released:
+            base = official.get(key[: special.start()])
+            if base and base.entry and base.entry.release_date:
+                released = min(released, base.entry.release_date)
+        ordinal = released.toordinal() if released else 0
+        if ordinal and version and not health:
+            latest[family] = max(latest.get(family, (0, 0)), (version[0], ordinal))
+        ranks[key] = health, ordinal, version, tier, family
+
+    def rank(key: str) -> tuple[int, int, tuple[int, ...], int]:
+        health, ordinal, version, tier, family = ranks[key]
+        if not ordinal and version and family in latest and version[0] > latest[family][0]:
+            ordinal = latest[family][1]
+        return -health, ordinal, version, -tier
+
+    models = {}
+    selected: set[str] = set()
+    # 稳定排序，同分时沿用目录顺序。排名与默认标记共享同一份结果。
+    for key in sorted(official, key=rank, reverse=True):
+        item = official[key]
+        media = item.model.media_type
+        if media not in selected and ranks[key][0] < 2:
+            selected.add(media)
+            item = replace(item, model=replace(item.model, default=True))
+        models[key] = item
+    models.update((key, item) for key, item in provider.models.items() if not item.official)
+    return _ProviderIndex(models, provider.version_gated)
 
 
 def _toggle(capabilities: list[ModelCapability], capability: ModelCapability, value: object) -> list[ModelCapability]:
@@ -555,9 +619,7 @@ def _user_added_model(data: CatalogData, user: UserAddedModel) -> _IndexedModel:
     binding = binding_key(user.entry_binding, user.media_type)
     entry = match_entry(data.entries, user.model_id, media_type=user.media_type, binding=binding)
     base = (
-        _to_catalog_model(entry, user.model_id, user.model_id, default=False)
-        if entry is not None
-        else _unmatched_catalog_model(user)
+        _to_catalog_model(entry, user.model_id, user.model_id) if entry is not None else _unmatched_catalog_model(user)
     )
     model = _with_model_fact_overrides(base, user.capability_overrides) if user.capability_overrides else base
     return _IndexedModel(
@@ -759,7 +821,7 @@ def provider_model_entry(provider_id: str, model_id: str, media_type: str) -> Ca
 
 
 def list_models(provider_id: str) -> dict[str, CatalogModel]:
-    """列出供应商的全部模型（按清单顺序，含 ``hidden`` 的模型）；供应商不在目录中时为空。"""
+    """列出供应商的全部模型（按供应商模型排名顺序，含 ``hidden`` 的模型）；供应商不在目录中时为空。"""
     return _provider_models(provider_id)
 
 
@@ -824,7 +886,7 @@ def callable_model_view(
 
 
 def provider_models(provider_id: str) -> list[ProviderModelView]:
-    """列出内置供应商的全部供应商模型：官方收录的按清单顺序在前，用户添加的随后。
+    """列出内置供应商的全部供应商模型：官方收录的按生命周期、发布日期、版本与用途排序在前，用户添加的随后。
 
     低于最低应用版本的官方收录模型不在其中，见 :func:`version_gated_models`。启用状态不在目录里，由内置供应商
     模型表决定。已下线的模型仍在其中，``lifecycle`` 标明状态。
@@ -861,9 +923,9 @@ def provider_model_endpoint(provider_id: str, model_id: str, media_type: str) ->
 
 
 def default_model(provider_id: str, media_type: str) -> str | None:
-    """供应商在该媒体类型下的默认模型键；没有指定、或指定的模型已下线时返回 ``None``（按没有默认处理）。"""
-    for model_id, model in _provider_models(provider_id).items():
-        if model.media_type == media_type and model.default:
+    """供应商在该媒体类型下的默认模型键；没有可调用的官方模型时返回 ``None``（按没有默认处理）。"""
+    for model_id, indexed in _indexed_models(provider_id).items():
+        if indexed.model.media_type == media_type and indexed.model.default:
             return model_id
     return None
 
@@ -871,14 +933,17 @@ def default_model(provider_id: str, media_type: str) -> str | None:
 def default_model_in(data: CatalogData, provider_id: str, media_type: str, app_version: str) -> str | None:
     """应用版本为 ``app_version`` 的实例读这份目录数据时，供应商在该媒体类型下的默认模型键。
 
-    与 :func:`default_model` 同一口径：低于最低应用版本与今天已下线的默认模型按没有默认处理。用于还原
-    另一个版本、另一份数据下的结果（升级固化），不读用户的条目副本与用户添加的模型。
+    仅用于升级固化，沿用历史目录指定的默认值。模型已下线或应用版本不满足要求时返回 ``None``。
     """
     if provider_id not in data.builtin_providers:
         return None
+    pinned = data.builtin_providers[provider_id].defaults.get(media_type)
     for key, indexed in _official_models(data, provider_id, app_version).models.items():
-        model = _current_model(indexed)
-        if model.media_type == media_type and model.default:
+        if (
+            indexed.model.media_type == media_type
+            and indexed.api_model_name == pinned
+            and not entry_lifecycle(indexed.entry).discontinued
+        ):
             return key
     return None
 

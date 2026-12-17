@@ -3,7 +3,7 @@ import { Redirect, useLocation, useRouter } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications";
-import { NotFoundPage } from "@/components/pages/NotFoundPage";
+import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";

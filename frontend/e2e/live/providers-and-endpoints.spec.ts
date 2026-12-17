@@ -170,6 +170,7 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   );
   await deleteDialog.getByRole("button", { name: "删除供应商" }).click();
   expect((await deleteReply).ok()).toBe(true);
+  await expect(page.getByRole("searchbox", { name: "搜索厂商或方案" })).toBeVisible();
 
   await page.reload();
   const listed = (await (await request.get(`${API}/custom-providers`)).json()) as { providers: { id: number }[] };

@@ -6,7 +6,7 @@ import {
   makeUsageAgentSession,
   makeUsageRecord,
   makeUsageSummary,
-} from "@/components/usage/usage-fixtures";
+} from "@/components/studio/system-settings/usage/usage-fixtures";
 import { createDeferred } from "@/test/deferred";
 import type { UsageAgentSession, UsageRecord } from "@/types";
 import { DEFAULT_USAGE_FILTERS, rangeSince, useUsageRecordsStore, viewPatch } from "./usage-records-store";

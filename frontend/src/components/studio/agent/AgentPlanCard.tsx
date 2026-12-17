@@ -21,7 +21,7 @@ export function AgentPlanCard({ todos }: { todos: TodoItem[] }) {
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="w-full justify-start" />}>
           {current ? (
-            <span aria-hidden className="size-1.5 shrink-0 motion-safe:in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
+            <span aria-hidden className="size-1.5 shrink-0 in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
           ) : finished ? (
             <Check aria-hidden className="text-muted-foreground" />
           ) : (
@@ -68,7 +68,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
         {status === "completed" ? (
           <Check aria-label={t("todo_status_completed")} className="size-3.5 text-muted-foreground" />
         ) : status === "in_progress" ? (
-          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 motion-safe:in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
+          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
         ) : (
           <Circle aria-label={t("todo_status_pending")} className="size-3 text-muted-foreground" />
         )}

@@ -7,8 +7,8 @@ import { Link } from "wouter";
 
 import { API, ApiRequestError } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
-import { providerAssetStatusLabelKey, siteLabelKey } from "@/components/pages/settings/asset-library/asset-library-labels";
-import { RequestErrorNotice } from "@/components/shared/RequestErrorNotice";
+import { providerAssetStatusLabelKey, siteLabelKey } from "@/components/studio/shared/asset-library-labels";
+import { StudioErrorBanner } from "@/components/studio/shared/StudioErrorBanner";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
@@ -240,7 +240,7 @@ function BrowserBody({
   if (accounts.status === "error") {
     return (
       <DialogBody>
-        <RequestErrorNotice error={accounts.error} action={{ label: t("common:retry"), onClick: () => void fetchAccounts() }} />
+        <StudioErrorBanner error={accounts.error} action={{ label: t("common:retry"), onClick: () => void fetchAccounts() }} />
       </DialogBody>
     );
   }
@@ -293,12 +293,12 @@ function BrowserBody({
           </Select>
         </div>
 
-        {importError !== null && <RequestErrorNotice error={importError} />}
+        {importError !== null && <StudioErrorBanner error={importError} />}
 
         {page.status === "loading" || page.status === "idle" ? (
           <AssetRowsSkeleton />
         ) : page.status === "error" ? (
-          <RequestErrorNotice
+          <StudioErrorBanner
             error={page.error}
             action={{
               label: t("common:retry"),

@@ -29,7 +29,7 @@ _DELETED_NAME_RE = re.compile(r"^([A-Za-z0-9-]+)#deleted-(\d{8}T\d{6}Z)$")
 def _deleted_project_name(project_name: str, deleted_at: datetime) -> str:
     """项目在 ``deleted_at``（UTC）删除后，其记录改挂的墓碑名，如 ``demo#deleted-20261002T034309Z``。
 
-    前端用量页按这个形式解析出原名与删除日期，改格式时同步 ``frontend/src/components/usage/usage-record-format.ts``。
+    前端用量页按这个形式解析出原名与删除日期，改格式时同步 ``frontend/src/components/studio/system-settings/usage/usage-record-format.ts``。
     """
     return f"{project_name}{_DELETED_MARKER}{deleted_at:%Y%m%dT%H%M%SZ}"
 

@@ -1,6 +1,6 @@
 # 使用记录趋势图的图表库选型实测
 
-2026-09-07，针对 [#2393](https://github.com/ArcReel/ArcReel/issues/2393) 对堆叠柱状图、整桶提示和折线图原型进行了选型实测。调研阶段原本推荐 visx，前端在后续随 shadcn/ui 重构时最终采用了备选方案 Recharts。现行入口见[图表组件](../../frontend/src/components/ui/chart.tsx)与[使用记录趋势图](../../frontend/src/components/usage/UsageTrendChart.tsx)。
+2026-09-07，针对 [#2393](https://github.com/ArcReel/ArcReel/issues/2393) 对堆叠柱状图、整桶提示和折线图原型进行了选型实测。调研阶段原本推荐 visx，前端在后续随 shadcn/ui 重构时最终采用了备选方案 Recharts。现行入口见[图表组件](../../frontend/src/components/ui/chart.tsx)与[使用记录趋势图](../../frontend/src/components/studio/system-settings/usage/UsageTrendChart.tsx)。
 
 调研中的权衡是体积、可定制性和组件复用。visx 的 SVG 原语体积较小，需自行处理整桶提示。Recharts 内建提示和键盘交互，圆角只画在非零的堆叠顶层、段间留缝则需要定制柱形。这里的体积属于实验小包，不能作为站点产物的大小。
 

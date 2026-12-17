@@ -4,13 +4,7 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 import resourcesToBackend from 'i18next-resources-to-backend';
 import { BRAND } from '@/branding';
 
-const loaders = import.meta.glob<{ default: Record<string, string> }>(
-  './{en,zh,vi,ru}/*.ts',
-);
-
-function pathFor(lang: string, ns: string): string {
-  return `./${lang}/${ns}.ts`;
-}
+const loaders = import.meta.glob<Record<string, Record<string, unknown>>>('./{en,zh,vi,ru}.ts');
 
 export const SUPPORTED_LANGUAGES = ['zh', 'en', 'vi', 'ru'] as const;
 export type SupportedLanguage = typeof SUPPORTED_LANGUAGES[number];
@@ -62,16 +56,16 @@ i18n.on('languageChanged', (language) => {
 export const i18nReady = i18n
   .use(
     resourcesToBackend(async (lang: string, ns: string) => {
-      const loader = loaders[pathFor(lang, ns)];
+      const loader = loaders[`./${lang}.ts`];
       if (!loader) {
         // LanguageDetector 可能解析出 zh-CN / en-GB 等带区域的 BCP47 代码，
         // i18next 会先按完整代码请求一次再 fallback 到 zh/en。这是预期路径，
         // 不应该升级成异常。返回空对象让 i18next 走 fallback 链。
-        console.warn(`i18n: no resource for ${pathFor(lang, ns)}, falling back`);
+        console.warn(`i18n: no resource for ${lang}/${ns}, falling back`);
         return {};
       }
       const mod = await loader();
-      return applyBrandPlaceholders(mod.default) as Record<string, string>;
+      return applyBrandPlaceholders(mod[ns]) as Record<string, string>;
     }),
   )
   .use(LanguageDetector)

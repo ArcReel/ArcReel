@@ -6,6 +6,7 @@
 ``arcreel_catalog_core`` 的构建侧校验把关，这里不断言。
 """
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from arcreel_catalog_core import CATALOG_FILENAME, MANIFEST_FILENAME, check_cata
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.specs import builtin_model_spec, get_provider_spec
 from lib.catalog import query as catalog
+from lib.catalog.composition import merge_official
 from lib.catalog.query import SNAPSHOT_DIR, factory_snapshot
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
@@ -37,6 +39,17 @@ def test_snapshot_passes_build_side_check():
 
     assert check_catalog_files(manifest, data) == []
     assert catalog.factory_snapshot().dataset_version
+
+
+def test_newer_sync_without_a_new_builtin_keeps_its_starter_models():
+    snapshot = factory_snapshot()
+    providers = dict(snapshot.builtin_providers)
+    starter = providers.pop("modelgo")
+    providers["openai"] = replace(providers["openai"], models=())
+    synced = replace(snapshot, dataset_version="2099-01-01T00:00:00Z", builtin_providers=providers)
+    merged = merge_official(snapshot, synced)
+    assert merged.builtin_providers["modelgo"] == starter
+    assert merged.builtin_providers["openai"].models == ()
 
 
 def test_snapshot_lists_exactly_the_registry_providers():

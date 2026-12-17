@@ -16,6 +16,7 @@ const gzip = {
   StudioLobby: total(/^StudioLobby-.*\.js$/),
   StudioWorkbench: total(/^StudioWorkbench-.*\.js$/),
   AssetLibraryPage: total(/^AssetLibraryPage-.*\.js$/),
+  SystemSettings: total(/^SystemSettingsLayout-.*\.js$/),
   js: total(/\.js$/),
   css: total(/\.css$/),
   ExportCompositionDialog: total(/^ExportCompositionDialog-.*\.js$/),
@@ -24,4 +25,17 @@ const gzip = {
     .map(({ file, bytes }) => [file, bytes])),
 };
 console.log(JSON.stringify({ gzipBytes: gzip }, null, 2));
-if (gzip.StudioLobby > 25_000 || gzip.StudioWorkbench > 190_000 || gzip.AssetLibraryPage > 18_000 || gzip.css > 43_000) process.exitCode = 1;
+const caps = {
+  StudioLobby: 25_000,
+  StudioWorkbench: 180_000,
+  AssetLibraryPage: 18_000,
+  SystemSettings: 150_000,
+  css: 42_000,
+  js: 1_342_100,
+};
+for (const [name, cap] of Object.entries(caps)) {
+  if (gzip[name] > cap) {
+    console.error(`${name} exceeds gzip budget: ${gzip[name]} > ${cap} B`);
+    process.exitCode = 1;
+  }
+}

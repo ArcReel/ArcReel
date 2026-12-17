@@ -170,7 +170,7 @@ export default function RevisionPair({ file, cache }: Props) {
         {versions.slice(0, limit).map((rev, index) => (
           <button key={rev.number} type="button" aria-current={rev.number === right ? "true" : undefined}
             className={cn(
-              "block w-full cursor-pointer rounded-xl px-3 py-2.5 text-left transition-[background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+              "block w-full cursor-pointer rounded-xl px-3 py-2.5 text-left transition-[background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring in-data-[sg-motion=reduce]:transition-none",
               rev.number === right ? "bg-card shadow-xs ring-1 ring-primary/30" : "hover:bg-card/60",
             )}
             onClick={() => {

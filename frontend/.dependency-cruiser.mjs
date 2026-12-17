@@ -64,7 +64,7 @@ export default {
         pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
-        path: '^src/(components/(pages|canvas|layout|workflow|copilot|assets|usage|agent-memory|agent-settings)|stores|api|actions|onboarding|router)',
+        path: '^src/(components/studio|stores|api|actions|onboarding|router)',
         pathNot: '^src/onboarding/demo-(project|placeholder)\\.ts$',
         reachable: true,
       },
@@ -78,7 +78,7 @@ export default {
         pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
-        path: '^src/(components/(pages|canvas|layout|workflow|copilot|assets|usage|agent-memory|agent-settings)|router)',
+        path: '^src/(components/studio|router)',
         reachable: true,
       },
     },

@@ -70,6 +70,7 @@ export function GlobalTopBar() {
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const [path] = useLocation();
   const current = path.replace(/\/$/, "");
+  const settings = current === ROUTE_APP_SETTINGS;
   const { group, thumb } = useSegmentThumb<HTMLElement>(current, 2);
   const projects = useProjectsStore((s) => s.projects);
   const { labels, episodeOrders } = useMemo(() => projectIndex(
@@ -89,7 +90,7 @@ export function GlobalTopBar() {
         <span className="hidden text-base font-semibold lg:inline">{BRAND.name}</span>
       </div>
       <nav ref={group} aria-label={t("studio_lobby_nav")} className="sg-seg relative flex shrink-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
-        <span ref={thumb} aria-hidden className="sg-seg-thumb" />
+        <span ref={thumb} aria-hidden hidden={settings} className="sg-seg-thumb" />
         {([
           [ROUTE_APP_STUDIO, FolderOpen, t("studio_lobby_projects")],
           [ROUTE_APP_ASSETS, Library, t("studio_lobby_assets")],
@@ -106,9 +107,12 @@ export function GlobalTopBar() {
       <TaskCenterPopover labels={labels} />
       <Link
         href={ROUTE_APP_SETTINGS}
+        aria-current={settings ? "page" : undefined}
+        onClick={settings ? (event) => event.preventDefault() : undefined}
         aria-label={t("studio_global_settings")}
         title={t("studio_global_settings")}
-        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "relative")}
+        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "relative rounded-full",
+          settings && "bg-primary/12 text-primary ring-1 ring-primary/25 hover:bg-primary/15")}
       >
         <Settings aria-hidden />
         {!configComplete && (
@@ -162,7 +166,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
             <span className="inline-flex items-center gap-2.5 max-sm:gap-1.5">
               {statuses.map(({ state, text, count }) => (
                 <span key={state} className={cn("inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap tabular-nums max-sm:gap-1", agentStyles[state].color)}>
-                  <span aria-hidden className={cn("size-1.5 rounded-full bg-current", state === "running" && "shadow-[0_0_6px_var(--primary)] motion-safe:in-data-[sg-motion=full]:animate-pulse")} />
+                  <span aria-hidden className={cn("size-1.5 rounded-full bg-current", state === "running" && "shadow-[0_0_6px_var(--primary)] in-data-[sg-motion=full]:animate-pulse")} />
                   <span className="hidden sm:inline">{text}</span>
                   <span className="sm:hidden">{count}</span>
                 </span>
@@ -214,7 +218,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                     }}
                   >
                     <span className={cn("grid size-7 shrink-0 place-items-center rounded-full", color, well)}>
-                      <Icon aria-hidden className={cn("size-3.5", group === "running" && "motion-safe:animate-spin")} />
+                      <Icon aria-hidden className={cn("size-3.5", group === "running" && "in-data-[sg-motion=full]:animate-spin")} />
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[13px] font-medium text-foreground">
@@ -229,7 +233,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                         </span>
                       </span>
                     </span>
-                    <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform group-hover:text-foreground motion-safe:in-data-[sg-motion=full]:group-hover:translate-x-0.5" />
+                    <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform group-hover:text-foreground in-data-[sg-motion=full]:group-hover:translate-x-0.5" />
                   </button>
                 </li>
               );

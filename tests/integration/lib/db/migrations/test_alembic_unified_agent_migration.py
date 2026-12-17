@@ -54,6 +54,30 @@ async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, 
         await engine.dispose()
 
 
+async def test_direct_model_choices_migration_preserves_default(alembic_at, migration_revisions):
+    revision, parent = migration_revisions("*_agent_connection_models.py")
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO agent_connections (user_id, display_name, model, is_active, created_at, updated_at) "
+                    "VALUES ('default', 'OAuth', 'sonnet', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        async with engine.begin() as conn:
+            row = (await conn.execute(sa.text("SELECT model, models FROM agent_connections"))).one()
+            assert tuple(row) == ("sonnet", None)
+            await conn.execute(
+                sa.text("UPDATE agent_connections SET models = :choices").bindparams(
+                    sa.bindparam("choices", ["sonnet", "opus"], type_=sa.JSON())
+                )
+            )
+        await asyncio.to_thread(command.downgrade, cfg, parent)
+        async with engine.begin() as conn:
+            assert await conn.scalar(sa.text("SELECT model FROM agent_connections")) == "sonnet"
+
+
 def _seed_v040_fixture(conn: sa.Connection) -> None:
     conn.execute(
         sa.text(

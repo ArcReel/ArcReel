@@ -11,5 +11,6 @@
 - [grok](grok.md)
 - [kling](kling.md)
 - [minimax](minimax.md)
+- [modelgo](modelgo.md)
 - [openai](openai.md)
 - [vidu](vidu.md)

@@ -195,7 +195,7 @@ const INITIAL = {
   summaryFailed: false,
   records: [],
   sessions: [],
-  recordsLoading: false,
+  recordsLoading: true,
   recordsFailed: false,
   total: 0,
   cursors: [null] as (string | null)[],
@@ -404,7 +404,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
       const first = get().summary === null && !get().summaryLoading;
       set({
         filters, pageIndex: 0, cursors: [null], nextCursor: null,
-        ...(previous.view !== filters.view ? { records: [], sessions: [], total: 0, pendingRecords: [] } : {}),
+        ...(previous.view !== filters.view ? { summary: null, recordsLoading: true, records: [], sessions: [], total: 0, pendingRecords: [] } : {}),
       });
       await Promise.all([
         summaryStale || first || options.refetchSummary

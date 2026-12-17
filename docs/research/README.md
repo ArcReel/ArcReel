@@ -10,5 +10,5 @@
 | 声明式调用端点 | [视频协议取样](arcreel-video-api-protocol-research.md) | [声明式端点 ADR](../adr/0014-portable-endpoint-definitions.md) |
 | 创作 Agent 记忆 | [Claude 官方材料](agent-memory-definition-and-practice.md)、[Agent SDK 固定版本调查](agent-auto-memory-under-sdk.md)、[OpenClaw 取样](openclaw-text-memory.md) | [创作技能与记忆 ADR](../adr/0020-portable-agent-context.md)、[项目与实例边界 ADR](../adr/0023-portable-projects.md) |
 | 供应商素材与对象存储 | [上传链路源码取样](create-asset-local-upload-research.md)、[正式存储改造范围](material-object-storage-scope.md) | [素材存储与供应商关联 ADR](../adr/0022-provider-asset-scope.md) |
-| 使用记录趋势图 | [图表库选型实测](chart-library.md) | [趋势图组件](../../frontend/src/components/usage/UsageTrendChart.tsx) |
+| 使用记录趋势图 | [图表库选型实测](chart-library.md) | [趋势图组件](../../frontend/src/components/studio/system-settings/usage/UsageTrendChart.tsx) |
 | 方舟 Agent Plan 使用限制 | [使用边界与影响评估](ark-agent-plan-usage-restriction.md) | [厂商收纳与条款提示 #3992](https://github.com/ArcReel/ArcReel/pull/3992)、[供应商配置指南](../../website/docs/guide/providers.md) |

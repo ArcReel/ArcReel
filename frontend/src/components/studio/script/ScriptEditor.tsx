@@ -66,7 +66,7 @@ function Manuscript() {
     const card = Array.from(scroll.current?.querySelectorAll<HTMLElement>("[data-shot-id]") ?? [])
       .find(node => node.dataset.shotId === jump.id);
     if (!card) return;
-    const reduce = document.documentElement.dataset.sgMotion === "reduce" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduce = document.documentElement.dataset.sgMotion === "reduce";
     card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
     const target = jump.id === "new" ? card.querySelector("textarea") : card;
     target?.focus({ preventScroll: true });

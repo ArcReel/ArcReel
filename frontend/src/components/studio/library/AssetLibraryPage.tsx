@@ -226,11 +226,11 @@ function LibraryPanel({
   }
   if (items.length === 0) {
     return searchTerm ? (
-      <p className="sg-content-enter py-24 text-center text-sm text-muted-foreground">
+      <p className="py-24 text-center text-sm text-muted-foreground">
         {t("library_no_match", { type: t(`type.${type}`), query: searchTerm })}
       </p>
     ) : (
-      <div className="sg-content-enter flex flex-col items-center gap-3 rounded-lg border border-dashed border-border py-20 text-center">
+      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border py-20 text-center">
         <span className="flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary">
           <Icon aria-hidden className="size-5" />
         </span>
@@ -240,7 +240,7 @@ function LibraryPanel({
     );
   }
   return (
-    <div className="sg-content-enter flex flex-col gap-4" inert={pending} aria-busy={pending || pages.loading}>
+    <div className="flex flex-col gap-4" inert={pending} aria-busy={pending || pages.loading}>
       {ASSET_TYPES.map(kind => {
         const group = items.filter(item => item.type === kind);
         if (!group.length) return null;

@@ -96,13 +96,13 @@ deploy/projects/               数据根
 └── runtime/                   迁移完成标记、生成准入锁、图片缩略图缓存等运行时状态
 ```
 
-只有在 `projects/` 下、名称由英文字母、数字或中划线组成且包含 `project.json` 的目录才会被识别为项目，数据根中的其他条目不会出现在项目列表中。在「设置 → 通用」下载的诊断包会列出数据根及上述各类数据的实际路径。
+只有在 `projects/` 下、名称由英文字母、数字或中划线组成且包含 `project.json` 的目录才会被识别为项目，数据根中的其他条目不会出现在项目列表中。在「设置 → 存储与回收站 → 诊断」下载的诊断包会列出数据根及上述各类数据的实际路径。
 
 > 备份时归档整个数据根，不要只备份数据库而忽略项目文件。数据库保存任务、配置和索引信息，项目目录保存原始素材和生成文件，两者需要保持一致。
 
 项目回收站位于 `projects/<项目名>/.arcreel/trash/`。完整的数据根备份会保留其中的删除记录，但项目 ZIP 导出不包含它。删除记录自删除起保留 30 天，应用启动时及运行期间会定期清理；恢复备份不会重置记录的保留期。
 
-已删除的项目会连同其项目回收站一起整体移至 `deleted_projects/<项目名>#deleted-<删除时间>/`，同样保留 30 天并按相同方式清理。你可以在「设置 → 通用」的「已删除项目」中恢复或彻底删除；恢复时若原名已被占用，项目会自动附加后缀以新名称恢复。
+已删除的项目会连同其项目回收站一起整体移至 `deleted_projects/<项目名>#deleted-<删除时间>/`，同样保留 30 天并按相同方式清理。你可以在「设置 → 存储与回收站 → 回收站」的「已删除项目」中恢复或彻底删除；恢复时若原名已被占用，项目会自动附加后缀以新名称恢复。
 
 ## 2. 生产部署：PostgreSQL {#postgresql-deployment}
 
@@ -171,7 +171,7 @@ curl http://localhost:1241/health
 
 ### 2.3 数据库迁移 {#database-migrations}
 
-ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先手动执行 `alembic upgrade head`，再启动应用。迁移会先记录升级前的数据库版本，以便[保留原来使用的模型](#project-schema-migrations)。写入失败时先修复数据库，再重试。SQLite 在首次创建全局设置表后写入失败时，重试可以继续，但旧版本视为未知，需在「全局设置 → 供应商 → 默认模型」检查并重新选择。请通过实际数据库执行迁移，`alembic upgrade --sql` 离线模式不受支持。
+ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先手动执行 `alembic upgrade head`，再启动应用。迁移会先记录升级前的数据库版本，以便[保留原来使用的模型](#project-schema-migrations)。写入失败时先修复数据库，再重试。SQLite 在首次创建全局设置表后写入失败时，重试可以继续，但旧版本视为未知，需在「全局设置 → 供应商与模型 → 默认模型」检查并重新选择。请通过实际数据库执行迁移，`alembic upgrade --sql` 离线模式不受支持。
 
 升级前仍需备份数据库与数据根，见[备份与恢复](#backup-and-restore)。
 
@@ -203,7 +203,7 @@ ArcReel 启动时会自动运行 Alembic 升级数据库结构；你也可以先
 - 文件日志固定写入数据根下的 `logs/`。旧变量 `ARCREEL_LOG_DIR` 已失效，若仍配置，启动日志会输出一次提示；如只需 stdout 日志，可设置 `ARCREEL_LOG_FILE_DISABLED=true`。
 - 第三方模型 API Key 通常在 ArcReel 设置页中管理，不要写入公开文档。
 
-远程 MCP 端点为 `/mcp`，始终要求使用 `arc-` 前缀的 API Key，即使设置了 `AUTH_ENABLED=false` 也不会允许匿名访问。外部接入无需额外的 `MCP_*` 配置：只需将设置页「外部 Agent 接入」中提供的端点地址，以及在「访问令牌」中创建的 API Key 填入客户端，并通过支持 SSE 长连接的 HTTPS 反向代理、VPN 或安全隧道访问即可。
+远程 MCP 端点为 `/mcp`，始终要求使用 `arc-` 前缀的 API Key，即使设置了 `AUTH_ENABLED=false` 也不会允许匿名访问。外部接入无需额外的 `MCP_*` 配置：只需将设置页「Agent → 外部接入」中提供的端点地址，以及在「访问令牌」中创建的 API Key 填入客户端，并通过支持 SSE 长连接的 HTTPS 反向代理、VPN 或安全隧道访问即可。
 
 服务端不校验请求的 `Host` 头，接口访问边界由每次请求强制校验的 API Key 承担；域名归属由部署层控制，请在反向代理上限定 `server_name`（Nginx）或等价规则，仅将预期域名的请求转发给 ArcReel。
 
@@ -390,7 +390,7 @@ image: arcreel/arcreel:X.Y.Z
 
 ## 6. 备份与恢复 {#backup-and-restore}
 
-ArcReel 的会话历史存储在数据库的 `agent_session_event_log` 中，各智能体引擎的 OAuth 登录态与原生冷恢复状态保存在各自的状态目录（Docker 默认为 `claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`，原生部署或连接中自定义了 `state_dir` 时为其实际配置的目录）。如果任何 OAuth 接入将 `state_dir` 设在四个默认目录之外，或 Compose 将状态目录挂载到了其他宿主机路径，请先核对生效的 `docker compose config` 与各接入实际使用的 `state_dir`，在迁移或跨主机恢复时将这些实际挂载目录一并归档，并在恢复时还原到对应路径。
+ArcReel 的会话历史存储在数据库的 `agent_session_event_log` 中，各 Harness 的 OAuth 登录态与原生冷恢复状态保存在各自的状态目录（Docker 默认为 `claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`，原生部署或连接中自定义了 `state_dir` 时为其实际配置的目录）。如果任何 OAuth 接入将 `state_dir` 设在四个默认目录之外，或 Compose 将状态目录挂载到了其他宿主机路径，请先核对生效的 `docker compose config` 与各接入实际使用的 `state_dir`，在迁移或跨主机恢复时将这些实际挂载目录一并归档，并在恢复时还原到对应路径。
 
 在「新增图片保存位置」中启用对象存储后，远端图片的实际内容仅保存在你的 S3 兼容对象存储桶中，数据根与数据库备份只包含其记录及可清理的本地缓存。恢复备份时，连接配置仍须指向原来的存储桶，桶内对象也需一并保留。由于 ArcReel 会清理不再使用的图片对象，备份后被删除的项目或版本，其对应对象可能已从桶中移除，恢复较早备份后这些图片将无法读取。如需支持恢复到较早时间点，请在停止写入期间一并备份桶内 `arcreel-materials/` 下的对象（或为存储桶开启版本控制），恢复时再放回原桶与原对象键，详见[新增图片保存到对象存储](../guide/asset-storage.md#remote-image-storage)。
 
@@ -398,7 +398,7 @@ ArcReel 的会话历史存储在数据库的 `agent_session_event_log` 中，各
 
 ### 6.1 SQLite 部署备份 {#backup-sqlite}
 
-备份整个数据根，其中包括项目、默认 SQLite 数据库、日志、托管 CLI 和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）也要一并归档。
+备份整个数据根，其中包括项目、默认 SQLite 数据库、日志、托管 CLI 和 Vertex 凭据。当前使用的 Compose 文件、`.env` 和各 Harness 状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）也要一并归档。
 
 在当前 Compose 目录执行。首次部署默认位于 `deploy/`，使用同目录下的 `projects/`。先确认宿主机上的实际数据根目录，再停止写入。如果使用了 `ARCREEL_DATA_DIR` 与自定义挂载，请将 `data_dir` 设为该挂载对应的宿主机绝对路径：
 
@@ -409,7 +409,7 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-备份（以下脚本在子 shell 中执行，默认归档当前目录下实际存在的默认引擎状态目录，兼容升级前仅有 `claude_data` 的旧部署；若 `docker compose config` 显示某些引擎状态卷或自定义 `state_dir` 挂载在当前目录之外，或需一并备份对象存储中的图片对象，请在执行下一步重启服务前于停服状态下完成这些归档，并核对所有命令成功退出）：
+备份（以下脚本在子 shell 中执行，默认归档当前目录下实际存在的默认 Harness 状态目录，兼容升级前仅有 `claude_data` 的旧部署；若 `docker compose config` 显示某些 Harness 状态卷或自定义 `state_dir` 挂载在当前目录之外，或需一并备份对象存储中的图片对象，请在执行下一步重启服务前于停服状态下完成这些归档，并核对所有命令成功退出）：
 
 ```bash
 (
@@ -451,7 +451,7 @@ docker compose start arcreel
 
 下面的数据库命令仅适用于 ArcReel 连接到同一套 Compose 的 `postgres` 服务。连接其他 PostgreSQL 时，按[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)操作。示例的数据库名和用户均为 `arcreel`，密码取 PostgreSQL 容器的 `POSTGRES_PASSWORD`。若修改了库名或用户，请按实际连接调整备份和恢复命令的 `-d`、`-U` 与认证配置。
 
-在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，在全部备份（SQL 转储、配置与默认状态目录归档、数据根归档，以及任何额外自定义 `state_dir`/宿主机挂载目录与对象存储对象备份）都成功完成后再重启 ArcReel，以确保 PostgreSQL、各项目版本库、引擎状态与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。
+在当前生产 Compose 目录执行。首次部署默认位于 `deploy/production/`。即使实例数据库使用 PostgreSQL，各项目的版本历史仍保存在数据根下的 `projects/<项目名>/versions/history.sqlite3`（SQLite WAL 模式）中，`pg_dump` 不包含项目版本历史。备份时先停止 ArcReel 应用并保持 PostgreSQL 运行，在全部备份（SQL 转储、配置与默认状态目录归档、数据根归档，以及任何额外自定义 `state_dir`/宿主机挂载目录与对象存储对象备份）都成功完成后再重启 ArcReel，以确保 PostgreSQL、各项目版本库、Harness 状态与媒体文件处于同一备份时间点，并避免在写入期间打包活动 `history.sqlite3` 造成 `-wal` 错配或损坏。
 
 1. 停止 ArcReel（保持 PostgreSQL 运行）：
 
@@ -459,7 +459,7 @@ docker compose start arcreel
 docker compose stop arcreel
 ```
 
-2. 在子 shell 中执行数据库与文件归档（自动跳过旧部署中尚未创建的新引擎状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，或启用了图片对象存储，请在执行第 3 步重启服务前于停服状态下完成这些额外归档）：
+2. 在子 shell 中执行数据库与文件归档（自动跳过旧部署中尚未创建的新 Harness 状态目录；若 `docker compose config` 显示状态目录或自定义 `state_dir` 位于当前目录之外，或启用了图片对象存储，请在执行第 3 步重启服务前于停服状态下完成这些额外归档）：
 
 ```bash
 (
@@ -504,7 +504,7 @@ SQL、配置和数据根归档使用同一时间标签，须配套保存和恢�
 
 本节恢复同一套 Compose 管理的 `postgres` 服务。外部数据库见[外部 PostgreSQL 的备份与恢复](#external-postgresql-backup-restore)。
 
-请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和各引擎状态目录挂载到新部署目录中解包后的 `projects/`、`claude_data/`、`codex_data/`、`gemini_data/` 与 `pi_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
+请使用[同一时间戳的归档和 SQL 备份](#backup-postgresql)。在当前生产 Compose 目录下执行，恢复至全新的相邻目录，以便保留原目录中的数据库与文件用于回滚。以下步骤适用于默认的相对挂载路径；若使用自定义挂载，请先修改备份配置，让数据根和各 Harness 状态目录挂载到新部署目录中解包后的 `projects/`、`claude_data/`、`codex_data/`、`gemini_data/` 与 `pi_data/`，并将 PostgreSQL 挂载到新部署目录下尚未创建的 `pgdata/`。若启用了图片对象存储，请提前准备好[同一备份时点的对象](#backup-and-restore)，确保恢复后的连接能正常读取原存储桶中的对应图片。
 
 先将归档解压到空目录，核对恢复配置和凭证。文件归档已经包含 `projects/` 时，直接使用其中的数据根。替换命令中的时间戳，并在同一 shell 中完成本节各步。
 
@@ -526,7 +526,7 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-# 保留归档中已恢复的引擎状态目录；旧版归档不含新引擎目录时补建空目录，兼容旧备份恢复
+# 保留归档中已恢复的 Harness 状态目录；旧版归档不含新 Harness 目录时补建空目录，兼容旧备份恢复
 for state_dir in claude_data codex_data gemini_data pi_data; do
   mkdir -p "${restore_dir}/${state_dir}"
 done
@@ -652,11 +652,11 @@ ArcReel 1.0.0 面向单用户与小团队自托管定位，已移除旧版对 `b
 
 安全防护与运行边界由以下机制承担：
 
-- **内嵌会话权限**。新会话默认使用「智能放行」（`auto`）。Claude Code 和 Codex 优先使用原生判断。没有原生判断时，智能放行只询问删除或覆盖。「每次审批」只放行只读操作，「自动接受编辑」还放行编辑，「完全访问」放行全部操作。批次按最高风险审批。只有项目编辑（`edit`）和引擎文件写入（`file_write`）可选「本会话都允许」。两类分别授权，同类操作在当前会话内共享许可，收紧档位后需要重新授权。生成、删除覆盖、命令和其他请求触发审批时，每次都需单独决定。
-- **引擎限制与委派**。所选档位不可用时，对话栏显示引擎支持的最接近且更严格的档位。没有可用的更严格档位时，会话无法启动。官方容器默认以 root 运行，Claude Code 在此环境下只支持「每次审批」和「自动接受编辑」，默认请求会回退到「自动接受编辑」。子 Agent 的权限上限由父会话决定，需要审批时回到父会话处理。评审子 Agent 只读。
+- **内嵌会话权限**。新会话默认使用「智能放行」（`auto`）。Claude Code 和 Codex 优先使用原生判断。没有原生判断时，智能放行只询问删除或覆盖。「每次审批」只放行只读操作，「自动接受编辑」还放行编辑，「完全访问」放行全部操作。批次按最高风险审批。只有项目编辑（`edit`）和 Harness 文件写入（`file_write`）可选「本会话都允许」。两类分别授权，同类操作在当前会话内共享许可，收紧档位后需要重新授权。生成、删除覆盖、命令和其他请求触发审批时，每次都需单独决定。
+- **Harness 限制与委派**。所选档位不可用时，对话栏显示 Harness 支持的最接近且更严格的档位。没有可用的更严格档位时，会话无法启动。官方容器默认以 root 运行，Claude Code 在此环境下只支持「每次审批」和「自动接受编辑」，默认请求会回退到「自动接受编辑」。子 Agent 的权限上限由父会话决定，需要审批时回到父会话处理。评审子 Agent 只读。
 - **进程环境密钥隔离**：媒体供应商密钥禁止进入服务端与子进程环境变量，第三方 MCP 子进程不会通过环境变量获得 `ARCREEL_API_TOKEN` 或媒体供应商密钥；注意环境变量过滤不构成文件级隔离，`stdio` 第三方 MCP 子进程与 ArcReel 服务以同一操作系统用户运行，可以读取该用户可读的文件（例如数据根下的 Vertex 凭据文件），请仅启用受信任的第三方 MCP 服务，详见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)；
 - **显式 CLI 路径守卫**：自定义智能体 CLI 路径经 `realpath` 校验，禁止指向项目目录或 `runtime/managed-cli` 之外的数据目录；
-- **多引擎状态卷持久化**：容器按引擎分别挂载 `.claude`、`.codex`、`.gemini`、`.pi`，确保无桌面浏览器环境下完成的远端 OAuth 登录态在容器重建后持续生效。
+- **多 Harness 状态卷持久化**：容器按 Harness 分别挂载 `.claude`、`.codex`、`.gemini`、`.pi`，确保无桌面浏览器环境下完成的远端 OAuth 登录态在容器重建后持续生效。
 
 生产部署建议：
 

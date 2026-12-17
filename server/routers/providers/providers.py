@@ -117,6 +117,13 @@ class ModelInfoResponse(BaseModel):
     default_agent_protocol: str | None = None
 
 
+class SponsorResponse(BaseModel):
+    url: str
+    order: int
+    tagline: str | None
+    benefit: str | None
+
+
 class ProviderSummary(BaseModel):
     id: str
     display_name: str
@@ -129,6 +136,7 @@ class ProviderSummary(BaseModel):
     vendor_id: str
     vendor_name: str
     vendor_icon: str
+    sponsor: SponsorResponse | None = None
     plan_label: str | None = None
     default_billing_mode: BillingMode = "metered"
     site_presets: list[SitePresetResponse] = []
@@ -177,6 +185,7 @@ class ProviderConfigResponse(BaseModel):
     vendor_id: str
     vendor_name: str
     vendor_icon: str
+    sponsor: SponsorResponse | None = None
     plan_label: str | None = None
     default_billing_mode: BillingMode = "metered"
     default_base_url: str | None = None
@@ -353,7 +362,16 @@ def _vendor_metadata(provider_id: str, locale: Locale, *, fallback_name: str | N
             "plan_risk_hint": False,
         }
     vendor = VENDOR_REGISTRY[meta.vendor_id]
+    sponsor = meta.sponsor
     return {
+        "sponsor": SponsorResponse(
+            url=sponsor.url,
+            order=sponsor.order,
+            tagline=translate_or(sponsor.tagline_key, "", locale) if sponsor.tagline_key else None,
+            benefit=translate_or(sponsor.benefit_key, "", locale) if sponsor.benefit_key else None,
+        )
+        if sponsor
+        else None,
         "vendor_id": vendor.id,
         "vendor_name": translate_or(f"provider_vendor_{vendor.id}", vendor.display_name, locale),
         "vendor_icon": vendor.icon_key,

@@ -5,13 +5,13 @@ export const ROUTE_APP_ASSETS = "/app/assets";
 export const ROUTE_APP_STUDIO = "/app/studio";
 export const MEMORY_FILE_PARAM = "file";
 
-/**
- * 设置深链的目的地（`?section=`）。全局设置只有六页（SETTINGS_PAGES），供应商与 Agent 两页内含多个分区，
- * 通用页内的 media-storage 保留原链接，focus=deleted-projects 定位到已删除项目；旧链接按 settingsPageOf() 落到所属页。
- */
+/** 设置深链的目的地。parseSettingsSection 兼容旧地址，settingsPageOf 解析所属页面。 */
 export const SETTINGS_SECTIONS = [
   "general",
+  "storage",
   "media-storage",
+  "deleted-projects",
+  "diagnostics",
   "appearance",
   "providers",
   "default-models",
@@ -19,6 +19,8 @@ export const SETTINGS_SECTIONS = [
   "endpoints",
   "market",
   "arcreel-agent",
+  "agent-harness",
+  "agent-tools-memory",
   "mcp-servers",
   "agent-memory",
   "external-agent",
@@ -28,19 +30,24 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-export const SETTINGS_PAGES = ["general", "appearance", "providers", "agent", "usage", "about"] as const;
+export const SETTINGS_PAGES = ["providers", "agent", "usage", "general", "storage", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 const SETTINGS_SECTION_PAGE: Record<SettingsSection, SettingsPage> = {
   general: "general",
-  "media-storage": "general",
-  appearance: "appearance",
+  "media-storage": "storage",
+  "deleted-projects": "storage",
+  diagnostics: "storage",
+  storage: "storage",
+  appearance: "general",
   providers: "providers",
   "default-models": "providers",
   "asset-library": "providers",
   endpoints: "providers",
   market: "providers",
   "arcreel-agent": "agent",
+  "agent-harness": "agent",
+  "agent-tools-memory": "agent",
   "mcp-servers": "agent",
   "agent-memory": "agent",
   "external-agent": "agent",
@@ -54,7 +61,11 @@ export function settingsPageOf(section: SettingsSection): SettingsPage {
 }
 
 export function parseSettingsSection(search: string): SettingsSection {
-  const value = new URLSearchParams(search).get("section");
+  const params = new URLSearchParams(search);
+  const value = params.get("section");
+  if ((value === "general" || value === "storage") && params.get("focus") === "deleted-projects") return "deleted-projects";
+  if (value === "storage") return "media-storage";
+  if (value === "agent-tools-memory") return "mcp-servers";
   return SETTINGS_SECTIONS.find((section) => section === value) ?? "general";
 }
 

@@ -23,7 +23,7 @@ ArcReel talks to ComfyUI over HTTP and nothing else. Assets are uploaded through
 
 ### 1.1 Create a comfyui Provider {#create-provider}
 
-Under Settings → Providers → Vendors and plans, select ComfyUI on the left. If a connection already exists, choose **New connection** to add another server. Enter a name and a base URL reachable from the ArcReel server. Leave the key blank if the server requires no authentication. If a reverse proxy handles authentication, follow its configuration.
+Under Settings → Providers & Models → Providers, select the ComfyUI card. If a connection already exists, choose **New connection** to add another server. Enter a name and a base URL reachable from the ArcReel server. Leave the key blank if the server requires no authentication. If a reverse proxy handles authentication, follow its configuration.
 
 Test Connection (free read-only probe) requests `/system_stats`, with `Authorization: Bearer` when an API key is set. A proxy requiring a custom header or query parameter can block that check. Use the endpoint's [Request Preview and Trial Run](#test) to verify the authentication in the endpoint definition.
 
@@ -46,7 +46,7 @@ Import steps:
 
 If the workflow was saved but the list failed to load, select **Retry** to reload just the list. If you’ve left the Providers page, retry from the notification. Once the list loads, select **Open endpoint** to see the saved workflow.
 
-To review the bindings again, select the model, expand **Advanced · Catalog, bindings and endpoints** and select **Open in Endpoints**. You can also manage saved workflows under Settings → Providers → Advanced → Endpoints.
+To review the bindings again, select the model, expand **Advanced · Catalog, bindings and endpoints** and select **Open in Endpoints**. You can also manage saved workflows under Settings → Providers & Models → Custom Endpoints.
 
 Each provider model selects one workflow. The workflow holds fixed values such as checkpoints, LoRAs, and samplers. To change them, edit the workflow in ComfyUI, export it again, and update the endpoint with Re-import. When you open an endpoint or re-import a workflow, check nodes marked **Rematched** and choose new targets for any lost bindings. Save to use the new bindings for generation. **Discard changes** restores the saved bindings.
 
@@ -154,7 +154,7 @@ Test runs appear in the ComfyUI queue as `endpoint-test-…`, with a random suff
 
 - Uploaded assets are stored under ComfyUI's `input/arcreel/`, separate from images you upload yourself. ArcReel **does not clean them up automatically** and they accumulate with use; monitor disk space according to your own retention policy and delete the directory's contents when needed.
 - Default concurrency is 1. On a single-GPU ComfyUI instance, raising it usually only creates a longer remote queue; increase it only when the machine has capacity.
-- **The video poll timeout is configurable** under Settings → Providers → Default models → Video poll timeout (seconds), minimum 60, applying to tasks that start processing after the change. ComfyUI runs on your own GPU and queues work, so the default may be too short for large graphs — set it from your real generation times. Image tasks have no such setting and use a fixed, generous limit.
+- **The video poll timeout is configurable** under Settings → Providers & Models → Default models → Video poll timeout (seconds), minimum 60, applying to tasks that start processing after the change. ComfyUI runs on your own GPU and queues work, so the default may be too short for large graphs — set it from your real generation times. Image tasks have no such setting and use a fixed, generous limit.
 - After submitting a video task, ArcReel stores its ComfyUI `prompt_id`. Following an ArcReel restart, it resumes polling that task without uploading assets or submitting the workflow again.
 - Image tasks cannot resume after a restart: there is nowhere to persist the `prompt_id`, so a restart mid-generation marks the task lost rather than making your GPU render the same image twice.
 - When a run emits several files, both channels take the first artifact whose extension matches the endpoint's media type; video tasks additionally attach a warning to the result, while image tasks only log it.

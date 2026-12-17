@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from lib.backends.kling_shared import kling_auth_mode
 from lib.backends.minimax_shared import MINIMAX_BASE_URL, resolve_minimax_api_key
 from lib.backends.provider_assets import InferenceCredentialRef
+from lib.config.registry import MODELGO_ROOT
 from lib.custom_provider.builtin_definitions import builtin_definitions
 
 if TYPE_CHECKING:
@@ -77,11 +78,12 @@ def build_builtin_text(
             registry,
             model=model,
             api_key=api_key,
-            base_url=credentials.get("base_url") or default_base_url,
+            base_url=MODELGO_ROOT if provider_id == "modelgo" else credentials.get("base_url") or default_base_url,
             provider_name=provider_id,
         )
     if provider_id in {
         "openai",
+        "modelgo",
         "dashscope",
         "minimax",
         "minimax-coding-plan",
@@ -166,13 +168,13 @@ def build_builtin_image(
     api_key = credentials.get("api_key")
     default_base_url = config.provider_meta.default_base_url if config.provider_meta else None
     base_url = credentials.get("base_url") or default_base_url
-    if provider_id in {"gemini-aistudio", "gemini-vertex"}:
+    if registry == "gemini":
         vertex = provider_id == "gemini-vertex"
         return image_backends.create_backend(
             registry,
             backend_type="vertex" if vertex else "aistudio",
             api_key=api_key,
-            base_url=credentials.get("base_url"),
+            base_url=MODELGO_ROOT if provider_id == "modelgo" else credentials.get("base_url"),
             rate_limiter=config.rate_limiter,
             image_model=model,
             **({"credentials_path": credentials.get("credentials_path")} if vertex else {}),
@@ -213,8 +215,12 @@ def build_builtin_video(
     api_key = credentials.get("api_key")
     default_base_url = config.provider_meta.default_base_url if config.provider_meta else None
     base_url = credentials.get("base_url") or default_base_url
+    if provider_id == "modelgo":
+        base_url = f"{MODELGO_ROOT}/api/v3"
     if definition is not None:
         decl_base_url, decl_api_key = builtin_declarative_credentials(config)
+        if provider_id == "modelgo":
+            decl_base_url = f"{MODELGO_ROOT}/minimax"
         return DeclarativeVideoBackend(
             api_key=decl_api_key,
             base_url=decl_base_url,
@@ -260,7 +266,12 @@ def declarative_definition(spec: ProviderSpec) -> Mapping[str, Any] | None:
     """经随版声明式定义调用的端点的定义；Python backend 实现的端点为 ``None``。"""
     if spec.registry_backend != "declarative":
         return None
-    return builtin_definitions()[spec.endpoint]
+    definition = builtin_definitions()[spec.endpoint]
+    if spec.provider_id == "modelgo" and spec.endpoint == "minimax-h3":
+        # ModelGo 查询任务用提交路径加任务 ID，原厂查询路径还含一段 /query。
+        poll = {**definition["poll"], "url": "{{ base_url }}/v2/video_generation/{{ task_id }}"}
+        return {**definition, "poll": poll}
+    return definition
 
 
 def build_builtin_backend(spec: ProviderSpec, config: LoadedConfig, model: str | None) -> Any:

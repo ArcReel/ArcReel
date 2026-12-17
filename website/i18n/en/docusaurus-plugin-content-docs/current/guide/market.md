@@ -10,7 +10,7 @@ The market lets you browse call endpoints that others have already adapted, from
 
 ## 1. What Are the Market and Market Sources {#what-is-market}
 
-- **Market**: the "Market" section of global settings, with three tabs: "Browse", "My shares", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from an official service you can turn off; see [Install Counts, Ratings, and the Official Service](#official-service). In the first release, the only market entry type is call endpoints.
+- **Market**: the "Providers & Models → Endpoint Market" section of global settings, with three tabs: "Browse", "My shares", and "Settings". Browsing and installing run only on your local ArcReel and the market source repositories. They do not depend on any central service, and no account is required. Install counts and ratings come from an official service you can turn off; see [Install Counts, Ratings, and the Official Service](#official-service). In the first release, the only market entry type is call endpoints.
 - **Market source**: a GitHub repository (or an equivalent `https://` direct link) whose root index file `arcreel-market.json` lists its market entries. The ArcReel backend fetches the index and definitions on your behalf and only accesses raw file URLs.
 - **Official market source**: [`ArcReel/arcreel-market`](https://github.com/ArcReel/arcreel-market) ships preconfigured. It can be disabled, renamed, and reordered, but not deleted. Every other source you add yourself is a third-party market source.
 - **Market entry**: an installable item in an index, whose payload is a call endpoint definition, either a declarative endpoint or a ComfyUI endpoint. An entry is uniquely identified by its slug within its market source. The same slug in different market sources does not mean the same definition; such entries are displayed side by side.
@@ -19,7 +19,7 @@ The market is a user feature: the embedded Agent does not browse or install mark
 
 ## 2. Manage Market Sources {#manage-sources}
 
-Open the "Settings" tab in the "Market" section; the "Market sources" list is where you manage sources. The list order is the display order of the entry grid. Each row shows the status, display name (the official source carries an "Official" badge), address, and last successful refresh time.
+Open the "Settings" tab in the "Endpoint Market" section; the "Market sources" list is where you manage sources. The list order is the display order of the entry grid. Each row shows the status, display name (the official source carries an "Official" badge), address, and last successful refresh time.
 
 ### 2.1 Add a Market Source {#add-source}
 
@@ -51,17 +51,17 @@ A market entry determines where your API key is sent, so only add market sources
 - **Delete**: choose "Delete" from the "More actions" menu; it runs after confirmation. The official market source cannot be deleted; disable it instead if needed.
 - **Homepage**: when the index provides a homepage, the "More actions" menu shows "Open homepage".
 
-When you open the "Market" section, enabled market sources last refreshed more than 1 hour ago are refreshed automatically in the background, while the page shows cached content first. If a refresh fails, the last successful snapshot is kept, and a banner above the grid lists each affected source's status, error, and snapshot time. Market source statuses are "OK", "Not refreshed yet", "Unreachable", "Invalid index", and "Requires a newer ArcReel".
+When you open the "Endpoint Market" section, enabled market sources last refreshed more than 1 hour ago are refreshed automatically in the background, while the page shows cached content first. If a refresh fails, the last successful snapshot is kept, and a banner above the grid lists each affected source's status, error, and snapshot time. Market source statuses are "OK", "Not refreshed yet", "Unreachable", "Invalid index", and "Requires a newer ArcReel".
 
 ### 2.3 GitHub Access Proxy {#github-proxy-prefix}
 
-If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
+If your deployment cannot reach `raw.githubusercontent.com` directly, find "GitHub access proxy" on the "Settings" tab in the "Providers & Models → Endpoint Market" section of global settings and enter a proxy prefix. When set, ArcReel prepends the prefix to every `raw.githubusercontent.com` address, covering index, definition, and icon fetches as well as the model catalog's official sync. Leave it empty to connect directly.
 
 This is a single global setting, empty by default, and ArcReel does not preconfigure any proxy address. Once set, failed requests do not fall back to a direct connection. The proxy can see the requests passing through it, so only use a proxy you trust.
 
 ## 3. Browse and Install {#browse-and-install}
 
-You can also enter the "Market" section by clicking "Get from market" in the "Endpoints" section.
+You can also enter the "Endpoint Market" section by clicking "Get from market" in the "Endpoints" section.
 
 ### 3.1 Browse Entries {#browse-entries}
 
@@ -155,11 +155,11 @@ After you install an entry from the official market source for the **first** tim
 
 The instance ID is a randomly generated UUID, created the first time it is needed and stored locally. It is not tied to your machine or any account, and the official service stores only its hash.
 
-The first time you open the "Market" section with the official service on, a notice at the top explains what is reported. Click "Got it", or click "Turn off official service" right away.
+The first time you open the "Endpoint Market" section with the official service on, a notice at the top explains what is reported. Click "Got it", or click "Turn off official service" right away.
 
 ### 6.3 Turn Off the Official Service and Reset the Instance ID {#turn-off-official-service}
 
-On the "Settings" tab of the "Market" section, the "Official service" block provides:
+On the "Settings" tab of the "Endpoint Market" section, the "Official service" block provides:
 
 - **Use the official service**: when turned off, the market page no longer shows install counts, ratings, or the notice, and the local server sends nothing to the official service.
 - **Reset instance ID**: deletes the current instance ID; a new one is created the next time the official service is contacted. The official service then treats this ArcReel as a new instance, and earlier install reports and ratings are no longer linked to it. Entries installed before the reset must be reinstalled before you can rate them again.
@@ -177,7 +177,7 @@ When the official service is on, your own declarative and ComfyUI endpoints unde
 
 Endpoint definitions contain no credentials; the `auth` section holds only placeholders. The submitted content appears publicly in the PR. Anything that looks like a secret written in directly blocks the submission: literal credentials in the `auth` section, literal values named `api_key`, `token`, `secret`, `Authorization`, `Cookie`, and similar at any depth of a ComfyUI workflow, or in the request headers, body, or URL query parameters of a declarative endpoint, and request header values that look like keys. Clear them before sharing. Submitting the same slug again while the PR is open pushes your changes to the same PR; submitting after the PR is merged or closed opens a new PR for review.
 
-The endpoint header and the "My shares" tab in the "Market" section show the status of each endpoint's latest submission (In review / Accepted / Rejected) with a PR link, refreshed once when you open the page. When the official service is unreachable, the last known status is shown.
+The endpoint header and the "My shares" tab in the "Endpoint Market" section show the status of each endpoint's latest submission (In review / Accepted / Rejected) with a PR link, refreshed once when you open the page. When the official service is unreachable, the last known status is shown.
 
 ## 7. Contribute and Host Your Own Market Source {#contribute-and-host}
 
@@ -186,4 +186,4 @@ The official market source repository documentation is authoritative for the con
 - [Official market source README](https://github.com/ArcReel/arcreel-market/blob/main/README.en.md): browsing entries and hosting your own market source;
 - [Official market source CONTRIBUTING](https://github.com/ArcReel/arcreel-market/blob/main/CONTRIBUTING.md): contribution workflow and content guidelines.
 
-"Read the contribution guide" on the "My shares" tab of the "Market" section, and "Contribute to market" next to "Export" in endpoint details, also point to the CONTRIBUTING document above.
+"Read the contribution guide" on the "My shares" tab of the "Endpoint Market" section, and "Contribute to market" next to "Export" in endpoint details, also point to the CONTRIBUTING document above.

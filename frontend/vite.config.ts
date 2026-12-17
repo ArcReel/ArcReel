@@ -1,12 +1,14 @@
-import { defineConfig } from "vite";
+import { statSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import path from "path";
 
 export default defineConfig({
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), localeBundles()],
     resolve: {
-        alias: { "@": path.resolve(__dirname, "src") },
+        alias: { "@": path.resolve(import.meta.dirname, "src") },
         extensions: [".mjs", ".mts", ".ts", ".tsx", ".js", ".jsx", ".json"],
     },
     server: {
@@ -32,3 +34,47 @@ export default defineConfig({
         emptyOutDir: true,
     },
 });
+
+// 译文源文件只包含类型导入和数据。生产构建按命名空间共用一份键名，
+// 各语言仍按需加载，语言特有的复数形式单独保留。
+function localeBundles(): Plugin {
+    const prefix = "virtual:locale-keys/";
+    const root = path.join(import.meta.dirname, "src/i18n");
+    async function messages(file: string): Promise<Record<string, unknown>> {
+        const url = pathToFileURL(file);
+        url.search = String(statSync(file).mtimeMs);
+        return (await import(url.href)).default;
+    }
+
+    return {
+        name: "locale-bundles",
+        apply: "build",
+        resolveId(id) {
+            if (id.startsWith(prefix)) return "\0" + id;
+        },
+        async load(id) {
+            const shared = id.startsWith("\0" + prefix);
+            const name = shared ? id.slice(prefix.length + 1) : /\/src\/i18n\/(?:zh|en|vi|ru)\/(\w+)\.ts$/.exec(id)?.[1];
+            if (!name) return;
+            const reference = path.join(root, "en", name + ".ts");
+            this.addWatchFile(reference);
+            const schema = await messages(reference);
+            const keys = Object.keys(schema).sort();
+            if (shared) {
+                return `const keys = ${JSON.stringify(keys)};
+                    export default function unpack(values, extra) {
+                        for (let i = 0; i < keys.length; i++) extra[keys[i]] = values[i];
+                        return extra;
+                    }`;
+            }
+            const data = await messages(id);
+            const values = keys.map((key) => {
+                if (!Object.hasOwn(data, key)) throw new Error(`Missing ${key} in ${id}`);
+                return data[key];
+            });
+            const extra = Object.fromEntries(Object.entries(data).filter(([key]) => !Object.hasOwn(schema, key)));
+            return `import unpack from "${prefix}${name}";
+                export default unpack(${JSON.stringify(values)}, ${JSON.stringify(extra)});`;
+        },
+    };
+}

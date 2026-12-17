@@ -18,7 +18,7 @@ function Skeleton({ className, children }: { className: string; children: ReactN
 }
 
 function Bar({ className = "h-3 w-full" }: { className?: string }) {
-  return <div aria-hidden className={`rounded-lg bg-foreground/10 motion-safe:in-data-[sg-motion=full]:animate-pulse ${className}`} />;
+  return <div aria-hidden className={`rounded-lg bg-foreground/10 in-data-[sg-motion=full]:animate-pulse ${className}`} />;
 }
 
 function Toolbar({ height, children }: { height: string; children?: ReactNode }) {
@@ -293,7 +293,26 @@ export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) 
   </div>;
 }
 
-export function GlobalBodySkeleton({ assets = false }: { assets?: boolean }) {
+export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
+  if (settings) return (
+    <Skeleton className="flex min-h-0 flex-1 gap-2">
+      <div className="surface-island w-14 shrink-0 space-y-2 overflow-hidden p-2 min-[1180px]:w-[224px]">
+        <Bar className="h-9 w-full" />
+        <div className="hidden space-y-2 px-2 py-3 min-[1180px]:block">
+          <Bar className="h-5 w-16" /><Bar className="h-3 w-32" />
+        </div>
+        {[1, 2, 3, 4, 5, 6].map(row => <div key={row} className="flex h-9 items-center gap-2 px-2">
+          <Bar className="size-4 shrink-0" /><Bar className="hidden h-3 w-20 min-[1180px]:block" />
+        </div>)}
+      </div>
+      <div className="surface-island min-w-0 flex-1 overflow-hidden p-4 sm:p-6 xl:p-8">
+        <div className="mx-auto max-w-3xl space-y-6">
+          <Bar className="h-7 w-24" /><Bar className="h-3 w-1/2" />
+          <Bar className="h-16 w-full" /><Bar className="h-56 w-full" /><Bar className="h-32 w-full" />
+        </div>
+      </div>
+    </Skeleton>
+  );
   if (!assets) return <Skeleton className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
     <LobbyCardsSkeleton />
   </Skeleton>;
@@ -310,10 +329,10 @@ export function GlobalBodySkeleton({ assets = false }: { assets?: boolean }) {
   </Skeleton>;
 }
 
-export function StudioLobbySkeleton({ assets = false }: { assets?: boolean }) {
+export function StudioLobbySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
   return <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
     <TopBar />
-    <GlobalBodySkeleton assets={assets} />
+    <GlobalBodySkeleton assets={assets} settings={settings} />
   </div>;
 }
 

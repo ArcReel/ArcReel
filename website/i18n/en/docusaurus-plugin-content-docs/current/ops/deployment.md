@@ -96,13 +96,13 @@ deploy/projects/               data root
 └── runtime/                   migration markers, generation admission locks, image thumbnail cache, and other runtime state
 ```
 
-Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → General lists the actual locations of the data root and each kind of data above.
+Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → Storage & Trash → Diagnostics lists the actual locations of the data root and each kind of data above.
 
 > Back up the entire data root, not just the database. The database stores tasks, configuration, and index information, while the project directories store source media and generated files. They must remain consistent.
 
 The project trash is stored in `projects/<project-name>/.arcreel/trash/`. A full data-root backup keeps its deletion records; a project ZIP export does not include it. Deletion records are kept for 30 days from deletion and are cleared at application startup and periodically while it runs. Restoring a backup does not reset a record's retention period.
 
-A deleted project moves as a whole, together with its project trash, to `deleted_projects/<project-name>#deleted-<deletion-time>/`. It is also kept for 30 days and cleared the same way. You can restore or permanently delete it from Deleted projects in Settings → General. If the original name is already taken, the project is restored under a new name with a suffix.
+A deleted project moves as a whole, together with its project trash, to `deleted_projects/<project-name>#deleted-<deletion-time>/`. It is also kept for 30 days and cleared the same way. You can restore or permanently delete it from Deleted projects in Settings → Storage & Trash → Trash. If the original name is already taken, the project is restored under a new name with a suffix.
 
 ## 2. Production Deployment: PostgreSQL {#postgresql-deployment}
 
@@ -171,7 +171,7 @@ curl http://localhost:1241/health
 
 ### 2.3 Database Migrations {#database-migrations}
 
-ArcReel runs Alembic at startup to upgrade the database schema. You can also run `alembic upgrade head` before starting the app. The migration records the previous database version first so ArcReel can [preserve the models in use](#project-schema-migrations). If the write fails, repair database access and retry. If it fails on SQLite just after creating the global settings table for the first time, a retry can proceed with the previous version treated as unknown. Check and reselect models in Global Settings → Providers → Default models. Run the migration against the live database. The offline `alembic upgrade --sql` mode is unsupported.
+ArcReel runs Alembic at startup to upgrade the database schema. You can also run `alembic upgrade head` before starting the app. The migration records the previous database version first so ArcReel can [preserve the models in use](#project-schema-migrations). If the write fails, repair database access and retry. If it fails on SQLite just after creating the global settings table for the first time, a retry can proceed with the previous version treated as unknown. Check and reselect models in Global Settings → Providers & Models → Default models. Run the migration against the live database. The offline `alembic upgrade --sql` mode is unsupported.
 
 [Back up the database and data root](#backup-and-restore) before upgrading.
 
@@ -203,7 +203,7 @@ Notes:
 - File logs are always written to `logs/` under the data root. The old `ARCREEL_LOG_DIR` variable no longer takes effect; if it is still set, startup logs a one-time notice. Set `ARCREEL_LOG_FILE_DISABLED=true` if you only want logs on stdout.
 - Third-party model API keys are normally managed on the ArcReel Settings page. Do not include them in public documentation.
 
-The remote MCP endpoint is `/mcp` and always requires an API Key with an `arc-` prefix; it never permits anonymous access, even when `AUTH_ENABLED=false`. Remote access needs no extra `MCP_*` configuration: paste the endpoint URL shown under "External agent access" in Settings, together with an API Key created under "Access tokens", into your client, and connect through an HTTPS reverse proxy, VPN, or secure tunnel that preserves long-lived SSE connections.
+The remote MCP endpoint is `/mcp` and always requires an API Key with an `arc-` prefix; it never permits anonymous access, even when `AUTH_ENABLED=false`. Remote access needs no extra `MCP_*` configuration: paste the endpoint URL shown under "Agent → External Access" in Settings, together with an API Key created under "Access tokens", into your client, and connect through an HTTPS reverse proxy, VPN, or secure tunnel that preserves long-lived SSE connections.
 
 The server does not validate the request `Host` header; the endpoint boundary rests on the API Key enforced on every request. Host ownership belongs to the deployment: restrict `server_name` (Nginx) or the equivalent rule on your reverse proxy so only requests for the expected domain reach ArcReel.
 
@@ -390,7 +390,7 @@ Explicitly changing the version when upgrading reduces the risk of unintentional
 
 ## 6. Backup and Restore {#backup-and-restore}
 
-ArcReel stores UI session history in `agent_session_event_log` inside the database, while each agent engine's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` by default for Docker, or each engine's default directory / configured `state_dir` for native or customized deployments). If any OAuth connection sets `state_dir` outside those four defaults or Compose mounts engine state directories to custom host paths, inspect the effective `docker compose config` and each connection's actual `state_dir`, include those mounted directories in your backup, and restore them to their configured paths when migrating or restoring to another host.
+ArcReel stores UI session history in `agent_session_event_log` inside the database, while each Harness's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` by default for Docker, or each Harness's default directory / configured `state_dir` for native or customized deployments). If any OAuth connection sets `state_dir` outside those four defaults or Compose mounts Harness state directories to custom host paths, inspect the effective `docker compose config` and each connection's actual `state_dir`, include those mounted directories in your backup, and restore them to their configured paths when migrating or restoring to another host.
 
 After object storage is enabled under **Save new images to**, the content of remote images lives only in your S3-compatible object storage bucket; backups of the data root and the database contain only their records and a local cache that can be cleaned up. When restoring a backup, the connection must still point to the original bucket, and the objects in the bucket must be kept as well. ArcReel deletes image objects that are no longer used, so objects of projects or versions deleted after the backup may already be gone from the bucket, and those images cannot be read after restoring an older backup. If you need to restore to an earlier point in time, back up the objects under `arcreel-materials/` while writes are stopped (or enable versioning on the bucket), and put them back into the original bucket under the same keys when restoring; see [Save New Images to Object Storage](../guide/asset-storage.md#remote-image-storage).
 
@@ -398,7 +398,7 @@ Before backing up, use `docker compose config` to confirm which database and dat
 
 ### 6.1 Back Up a SQLite Deployment {#backup-sqlite}
 
-Back up the entire data root, including projects, the default SQLite database, logs, managed CLIs, and Vertex credentials. Also archive the active Compose files, `.env`, and the per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/`).
+Back up the entire data root, including projects, the default SQLite database, logs, managed CLIs, and Vertex credentials. Also archive the active Compose files, `.env`, and the per-Harness state directories (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/`).
 
 Run the commands from the active Compose directory. The initial deployment uses `deploy/` and its `projects/` subdirectory by default. Find the actual data root on the host, then stop writes. For a custom mount with `ARCREEL_DATA_DIR`, set `data_dir` to the corresponding absolute host path:
 
@@ -409,7 +409,7 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-Create the backup (the script runs in a subshell and archives whichever default engine state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any engine state volume or custom `state_dir` mounted outside the current directory, or if you also back up object-storage images, complete those archives while ArcReel is still stopped and verify every command succeeds before restarting the service):
+Create the backup (the script runs in a subshell and archives whichever default Harness state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any Harness state volume or custom `state_dir` mounted outside the current directory, or if you also back up object-storage images, complete those archives while ArcReel is still stopped and verify every command succeeds before restarting the service):
 
 ```bash
 (
@@ -451,7 +451,7 @@ To restore:
 
 These database commands apply only when ArcReel connects to the `postgres` service in the same Compose project. For any other PostgreSQL deployment, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore). The examples use `arcreel` as both the database name and user, and read the password from `POSTGRES_PASSWORD` in the PostgreSQL container. If you changed the database name or user, adjust `-d`, `-U`, and authentication in the backup and restore commands to match.
 
-Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running, and keep ArcReel stopped until every backup completes (the SQL dump, configuration and engine state archives, data root archive, plus any extra custom `state_dir`/host-mount or object-storage backups) so PostgreSQL, every project's SQLite version database, engine state, and media files represent the same point in time and live `history.sqlite3` files are never archived with mismatched `-wal` state.
+Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running, and keep ArcReel stopped until every backup completes (the SQL dump, configuration and Harness state archives, data root archive, plus any extra custom `state_dir`/host-mount or object-storage backups) so PostgreSQL, every project's SQLite version database, Harness state, and media files represent the same point in time and live `history.sqlite3` files are never archived with mismatched `-wal` state.
 
 1. Stop ArcReel while leaving PostgreSQL running:
 
@@ -526,7 +526,7 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-# Keep restored engine state directories intact and create empty directories for any new engines absent from legacy archives
+# Keep restored Harness state directories intact and create empty directories for any new Harnesses absent from legacy archives
 for state_dir in claude_data codex_data gemini_data pi_data; do
   mkdir -p "${restore_dir}/${state_dir}"
 done
@@ -652,8 +652,8 @@ ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and
 
 Runtime safety relies on the following explicit controls:
 
-- **Embedded session permissions**. New sessions default to Auto (`auto`). Claude Code and Codex use native review when available. Without native review, Auto asks only before deleting or overwriting. Approval required allows only reads without asking. Auto-accept edits also allows edits. Full access allows all actions. The highest risk in a batch determines approval for the whole batch. Allow for session is available only for project edits (`edit`) and engine file writes (`file_write`). Each grant covers one category across tools in the current session. Tightening permissions clears conflicting grants. When generation, deletion, overwrites, commands or other actions trigger a prompt, decide each request separately.
-- **Engine limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container runs as root by default. Claude Code supports only Approval required and Auto-accept edits in this environment, so the default falls back to Auto-accept edits. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests. Review agents are read-only.
+- **Embedded session permissions**. New sessions default to Auto (`auto`). Claude Code and Codex use native review when available. Without native review, Auto asks only before deleting or overwriting. Approval required allows only reads without asking. Auto-accept edits also allows edits. Full access allows all actions. The highest risk in a batch determines approval for the whole batch. Allow for session is available only for project edits (`edit`) and Harness file writes (`file_write`). Each grant covers one category across tools in the current session. Tightening permissions clears conflicting grants. When generation, deletion, overwrites, commands or other actions trigger a prompt, decide each request separately.
+- **Harness limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container runs as root by default. Claude Code supports only Approval required and Auto-accept edits in this environment, so the default falls back to Auto-accept edits. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests. Review agents are read-only.
 - **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
 - **Explicit CLI path guard**: configured CLI paths are resolved via `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`;
 - **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.
