@@ -1,3 +1,4 @@
+import { createParser } from "eventsource-parser";
 import type {
   ActiveAgentSession,
   ActiveAgentSessionsResponse,
@@ -40,6 +41,7 @@ import type {
   EngineAuthProbe,
   OAuthLoginStart,
   ProtocolsResponse,
+  AgentTestResult,
   TestConnectionResponse,
   UpdateAgentRequest,
 } from "@/types/agent/agent-connection";
@@ -50,6 +52,7 @@ import type {
 import { isSessionAttention, isSessionStatus } from "@/types/agent/assistant";
 import i18n from "@/i18n";
 import {
+  consumeSseBody,
   openSseStream,
   type SseStreamHandle,
 } from "@/utils/sse-stream";
@@ -492,6 +495,44 @@ export const agentApi = {
 
   async testAgent(id: number): Promise<TestConnectionResponse> {
     return apiTransport.request(`/agent/agents/${id}/test`, { method: "POST" });
+  },
+
+  // This POST starts a real request. Reconnecting would submit a second test.
+  async streamTestAgent(id: number, options: {
+    signal: AbortSignal;
+    onStatus: (phase: "probing" | "sending") => void;
+    onDelta: (text: string) => void;
+    onDone: (result: AgentTestResult) => void;
+  }): Promise<void> {
+    const { signal, onStatus, onDelta, onDone } = options;
+    const response = await fetch(`${API_BASE}/agent/agents/${id}/test/stream`, withAuth({
+      method: "POST", signal, headers: { Accept: "text/event-stream" },
+    }));
+    await throwIfNotOk(response, i18n.t("errors:event_stream_connect_failed"));
+    if (!response.body) throw new Error(i18n.t("errors:event_stream_ended"));
+    let finished = false;
+    const parser = createParser({
+      onEvent({ event, data }) {
+        if (finished || signal.aborted) return;
+        const payload = parseSseJson(data, "agent test");
+        if (!payload) return;
+        if (event === "status" && (payload.phase === "probing" || payload.phase === "sending")) {
+          onStatus(payload.phase);
+        } else if (event === "delta" && typeof payload.text === "string") {
+          onDelta(payload.text);
+        } else if (event === "done" && (payload.overall === "ok" || payload.overall === "fail")
+          && typeof payload.reply === "string" && typeof payload.latency_ms === "number") {
+          finished = true;
+          onDone({
+            overall: payload.overall, reply: payload.reply, latency_ms: payload.latency_ms,
+            diagnosis: payload.diagnosis as AgentTestResult["diagnosis"],
+            error: typeof payload.error === "string" ? payload.error : null,
+          });
+        }
+      },
+    });
+    await consumeSseBody(response.body, parser, () => signal.aborted || finished);
+    if (!signal.aborted && !finished) throw new Error(i18n.t("errors:event_stream_ended"));
   },
 
   async probeAgentOAuth(

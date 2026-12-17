@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, CircleAlert, Copy, Ellipsis, Gauge, KeyRound, Loader2, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck } from "lucide-react";
+import { Bot, Check, ChevronDown, CircleAlert, Copy, Ellipsis, Gauge, KeyRound, Loader2, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
 import type {
-  AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, TestConnectionResponse,
+  AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, AgentTestResult,
 } from "@/types/agent/agent-connection";
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { errMsg, voidCall } from "@/utils/async";
@@ -35,7 +35,6 @@ import { createProviderLabel } from "@/utils/providers/provider-models";
 import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker, useAcpRegistry } from "./AcpLocalCommandEditor";
 import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
-import { TestResultPanel } from "./TestResultPanel";
 
 interface Sources {
   agents: Agent[];
@@ -58,11 +57,8 @@ export function CredentialsSection() {
   const [data, setData] = useState<Sources | null>(null);
   const [editor, setEditor] = useState<Source | Agent | null>(null);
   const [statuses, setStatuses] = useState<CliEngineStatus[] | null>(null);
-  const [testAgent, setTestAgent] = useState<Agent | null>(null);
-  const [testMessage, setTestMessage] = useState<{ id: number; message: string; success: boolean } | null>(null);
   const [dialog, setDialog] = useState<{ edit?: Agent; registry?: AcpRegistryEntry[]; initial: CreateAgentRequest } | null>(null);
   const [remove, setRemove] = useState<Agent | null>(null);
-  const [result, setResult] = useState<{ id: number; response: TestConnectionResponse } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const confirmLeave = useConfirmLeave();
@@ -119,8 +115,6 @@ export function CredentialsSection() {
 
   async function afterChange() {
     setEditor(null);
-    setResult(null);
-    setTestMessage(null);
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }
@@ -164,21 +158,10 @@ export function CredentialsSection() {
     return (
       <AgentCard key={agent.id} agent={agent} active={agent.id === defaults.agent_id}
         group={groups.find(g => g.provider_id === agent.provider_id)} busy={busy}
-        onTest={() => provider ? setTestAgent(agent) : void run(async () => {
-          setResult(null);
-          setResult({ id: agent.id, response: await API.testAgent(agent.id) });
-        })}
         onEdit={() => provider ? changeEditor(agent) : setDialog({ edit: agent, initial: agent })}
         onPromote={() => void run(async () => { await API.setDefaultAgent(agent.id); await afterChange(); })}
         onClone={() => void run(async () => { await API.cloneAgent(agent.id); await afterChange(); })}
-        onDelete={() => setRemove(agent)}>
-        {result?.id === agent.id && <TestResultPanel result={result.response} />}
-        {testMessage?.id === agent.id && (
-          <p role="status" className={cn("text-sm wrap-anywhere", testMessage.success ? "text-good" : "text-destructive")}>
-            {testMessage.message}
-          </p>
-        )}
-      </AgentCard>
+        onDelete={() => setRemove(agent)} />
     );
   }
 
@@ -214,28 +197,6 @@ export function CredentialsSection() {
       ) : (
         <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
       ))}
-      <AlertDialog open={!!testAgent} onOpenChange={(open) => { if (!open) setTestAgent(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("pm_test_confirm_title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {testAgent && defaultModel(testAgent)} · {t("pm_test_confirm_billing_note")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void run(async () => {
-              if (!testAgent) return;
-              setTestAgent(null);
-              const id = testAgent.id;
-              const model = defaultModel(testAgent);
-              setTestMessage(null);
-              const response = await API.testTextModel({ backend: testAgent.provider_id + "/" + model });
-              setTestMessage({ id, message: response.message, success: response.success });
-            })}>{t("pm_test_confirm_action")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial} registry={dialog.registry}
         onSubmit={saveDirect} onClose={() => setDialog(null)} />}
       <AlertDialog open={!!remove} onOpenChange={(open) => { if (!open && !busy) setRemove(null); }}>
@@ -428,17 +389,88 @@ function modelName(group: AgentProviderGroup | undefined, model: string | null) 
   return group?.models.find(m => m.model_id === model)?.display_name || model;
 }
 
-function AgentCard({ agent, group, active, busy, onTest, onEdit, onPromote, onClone, onDelete, children }: {
+interface TestTray {
+  phase: "probing" | "sending" | "done";
+  reply: string;
+  result?: AgentTestResult;
+  error?: string;
+}
+
+function useAgentTest(id: number) {
+  const [tray, setTray] = useState<TestTray | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  function dismiss() {
+    request.current?.abort();
+    request.current = null;
+    setTray(null);
+  }
+
+  function send() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setTray({ phase: "probing", reply: "" });
+    void API.streamTestAgent(id, {
+      signal,
+      onStatus(phase) {
+        if (!signal.aborted) setTray(prev => prev && { ...prev, phase });
+      },
+      onDelta(text) {
+        if (!signal.aborted) setTray(prev => prev && { ...prev, reply: prev.reply + text });
+      },
+      onDone(result) {
+        if (!signal.aborted) setTray({ phase: "done", reply: result.reply, result });
+      },
+    }).catch((err: unknown) => {
+      if (!signal.aborted) setTray(prev => prev && { ...prev, phase: "done", error: errMsg(err) });
+    });
+  }
+
+  return { tray, send, dismiss, running: tray !== null && tray.phase !== "done" };
+}
+
+function TestReply({ tray, dismiss }: { tray: TestTray; dismiss: () => void }) {
+  const { t } = useTranslation("dashboard");
+  const { phase, result, reply } = tray;
+  const success = result?.overall === "ok";
+  const code = result?.diagnosis;
+  const diagnosis = code && code !== "unknown"
+    ? t([`diagnosis_${code}`, `agent_health_${code}`, `pm_test_error_hint_${code}`], { defaultValue: "" }) : "";
+  const error = tray.error ?? result?.error;
+  return (
+    <div role="status" className="surface-well rounded-xl px-3 py-2.5 text-xs wrap-anywhere">
+      {phase === "done" ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className={cn("font-medium tabular-nums", success ? "text-good" : "text-destructive")}>
+            {success ? t("cred_test_connected", { seconds: (result.latency_ms / 1000).toFixed(1) }) : t("test_fail")}
+          </span>
+          <Button variant="ghost" size="icon-xs" aria-label={t("common:close")} onClick={dismiss}><X /></Button>
+        </div>
+      ) : (
+        <span className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 aria-hidden className="size-3 animate-spin" />
+          {t(phase === "probing" ? "cred_test_probing" : "pm_test_status_running")}
+        </span>
+      )}
+      {reply && <p className="mt-1 whitespace-pre-wrap">{reply}</p>}
+      {diagnosis && <p className="mt-1">{diagnosis}</p>}
+      {error && error !== code && error !== diagnosis && <p className="mt-1 text-muted-foreground">{error}</p>}
+    </div>
+  );
+}
+
+function AgentCard({ agent, group, active, busy, onEdit, onPromote, onClone, onDelete }: {
   agent: Agent;
   group?: AgentProviderGroup;
   active: boolean;
   busy: boolean;
-  onTest: () => void;
   onEdit: () => void;
   onPromote: () => void;
   onClone: () => void;
   onDelete: () => void;
-  children: React.ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
   const { health_status: health, reasoning_effort: effort } = agent;
@@ -461,7 +493,7 @@ function AgentCard({ agent, group, active, busy, onTest, onEdit, onPromote, onCl
       <CircleAlert aria-hidden className="size-3.5 shrink-0" />{t(`agent_health_${health}`)}
     </span>
   );
-  const testLabel = t(provider ? "pm_test_message" : "cred_test_label");
+  const { tray, send, dismiss, running } = useAgentTest(agent.id);
   const actions = (
     <div className="ml-auto flex flex-wrap items-center gap-1.5">
       {health !== "ready" ? (
@@ -469,7 +501,9 @@ function AgentCard({ agent, group, active, busy, onTest, onEdit, onPromote, onCl
           {t(`agent_repair_${health}`)}
         </Link>
       ) : (
-        <Button variant="outline" size="sm" disabled={busy} onClick={onTest}><Play aria-hidden />{testLabel}</Button>
+        <Button variant="outline" size="sm" disabled={busy && !running} onClick={running ? dismiss : send}>
+          {running ? t("pm_test_stop") : <><Play aria-hidden />{t("cred_test_send_label")}</>}
+        </Button>
       )}
       <DropdownMenu>
         <DropdownMenuTrigger disabled={busy} aria-label={t("credential_more_actions", { name: agent.display_name })}
@@ -505,7 +539,7 @@ function AgentCard({ agent, group, active, busy, onTest, onEdit, onPromote, onCl
         {status || <span className="truncate text-xs text-muted-foreground" title={source}>{source}</span>}
         {actions}
       </div>
-      {children}
+      {tray && <TestReply tray={tray} dismiss={dismiss} />}
     </article>
   );
 }

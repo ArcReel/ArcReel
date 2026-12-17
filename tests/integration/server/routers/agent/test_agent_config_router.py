@@ -1,6 +1,7 @@
 """Agent config router tests (OAuth/local ACP direct connections, unified model-options, OAuth, defaults, guards)."""
 
 import asyncio
+import json
 import sys
 
 import pytest
@@ -118,6 +119,7 @@ async def test_oauth_uses_instance_cli_path_without_request_override(
         ("POST", "/oauth/login/x/callback", {"code": "c"}),
         ("PUT", "/session-defaults", {}),
         ("POST", "/agents/1/test", None),
+        ("POST", "/agents/1/test/stream", None),
         ("GET", "/limits", None),
         ("GET", "/agents/1/limits", None),
     ],
@@ -380,7 +382,11 @@ async def test_starter_and_cloned_agents_keep_independent_defaults_and_survive_k
     assert (await client.get(defaults)).json()["agent_id"] is None
 
 
-async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, agent_config_client, db_factory):
+async def test_provider_health_and_deleted_agent_usage_label(
+    agent_config_app, agent_config_client, db_factory, monkeypatch
+):
+    from lib.backends.text_backends.base import TextGenerationResult
+    from lib.custom_provider.backends import CustomTextBackend
     from lib.db.base import utc_now
     from lib.db.models.api_call import ApiCall
     from lib.db.repositories.display_names import provider_display_names
@@ -414,10 +420,41 @@ async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, a
     assert starter["provider_id"] == f"custom-{pid}"
     assert starter["engine_kind"] == "pi"
     test_url = f"{url}/{starter['id']}/test"
+
+    async def generate(self, request):
+        assert self.model == "a"
+        assert 0 < request.max_output_tokens <= 64
+        await request.on_body("Still ")
+        await request.on_body("here!")
+        return TextGenerationResult("Still here!", self.name, self.model)
+
+    monkeypatch.setattr(CustomTextBackend, "generate", generate)
+    _assert_live_reply(await client.post(test_url + "/stream"))
+
+    # A non-streaming backend returns the whole answer, even beyond the settings preview limit.
+    answer = "Connection established. " * 6
+
+    async def complete(self, request):
+        return TextGenerationResult(answer, self.name, self.model)
+
+    monkeypatch.setattr(CustomTextBackend, "generate", complete)
+    *_, delta, (_, final) = _events(await client.post(test_url + "/stream"))
+    assert delta == ("delta", {"text": answer})
+    assert final["reply"] == answer
     result = (await client.post(test_url)).json()
+    assert result["reply"] == answer
+    assert result["messages_probe"]["latency_ms"] >= 0
     assert result["overall"] == "ok"
     assert result["messages_probe"]["success"]
     assert result["diagnosis"] is None
+
+    async def thinking_only(self, request):
+        return TextGenerationResult("<think>private", self.name, self.model, truncated=True)
+
+    monkeypatch.setattr(CustomTextBackend, "generate", thinking_only)
+    failed = await client.post(test_url + "/stream")
+    assert "private" not in failed.text
+    assert _events(failed)[-1][1]["diagnosis"] == "empty_reply"
     direct = (
         await client.post(
             url,
@@ -443,3 +480,132 @@ async def test_provider_health_and_deleted_agent_usage_label(agent_config_app, a
     assert (await client.delete(f"{providers}/{pid}")).status_code == 204
     assert (await client.post(test_url)).json()["diagnosis"] == "provider_deleted"
     assert (await client.get(url)).json()["agents"][0]["health_status"] == "provider_deleted"
+
+
+def _events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["x-accel-buffering"] == "no"
+    assert response.headers["cache-control"] == "no-cache"
+    return [
+        (name.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
+        for name, data in (frame.splitlines() for frame in response.text.strip().split("\n\n"))
+    ]
+
+
+def _assert_live_reply(response):
+    *frames, (event, done) = _events(response)
+    assert frames == [
+        ("status", {"phase": "probing"}),
+        ("status", {"phase": "sending"}),
+        ("delta", {"text": "Still "}),
+        ("delta", {"text": "here!"}),
+    ]
+    assert event == "done"
+    assert done.pop("latency_ms") >= 0
+    assert done == {"overall": "ok", "reply": "Still here!", "diagnosis": None, "error": None}
+
+
+async def _direct_test_url(app, client, driver):
+    registry = DriverRegistry({driver.engine_kind: driver})
+    app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    source = "local_acp" if driver.engine_kind == "acp" else "oauth"
+    created = await client.post(
+        "/api/v1/agent/agents",
+        json={
+            "source_kind": source,
+            "engine_kind": driver.engine_kind,
+            "display_name": "Direct",
+            "cli_path": sys.executable,
+        },
+    )
+    assert created.status_code == 201
+    return f"/api/v1/agent/agents/{created.json()['id']}/test"
+
+
+@pytest.mark.parametrize("engine", ["claude_code", "acp"])
+async def test_direct_stream_only_emits_assistant_body_once(agent_config_app, agent_config_client, engine):
+    async def turn(ctx):
+        for kind, text in [("thinking_delta", "private"), ("text_delta", "Still "), ("text_delta", "here!")]:
+            ctx.emit(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": kind, "text": text},
+                    },
+                }
+            )
+        ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "Still here!"}]})
+        ctx.emit({"type": "result", "subtype": "success", "result": "Still here!"})
+
+    driver = FakeEngineDriver(engine_kind=engine, turn_handler=turn)
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver)
+    _assert_live_reply(await agent_config_client.post(url + "/stream"))
+    (spec,) = driver.opened_specs
+    assert spec.role == "review"
+    assert spec.permission_mode == "approval-required"
+    assert not spec.project_cwd.exists()
+    driver.turn_handler = None
+    assert (await agent_config_client.post(url)).json()["reply"] == driver.default_reply
+
+
+async def test_oauth_stream_auth_and_send_failures(agent_config_app, agent_config_client):
+    driver = FakeEngineDriver(engine_kind="codex")
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver)
+    driver.logged_in = False
+    probing, (name, done) = _events(await agent_config_client.post(url + "/stream"))
+    assert probing == ("status", {"phase": "probing"})
+    assert name == "done"
+    assert done["diagnosis"] == "oauth_not_logged_in"
+    assert not driver.handles
+    driver.logged_in = True
+    driver.fail_next_send = RuntimeError("engine stopped")
+    result = (await agent_config_client.post(url)).json()
+    assert result["overall"] == "fail"
+    assert "engine stopped" in result["messages_probe"]["error"]
+    assert not driver.opened_specs[0].project_cwd.exists()
+
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: DriverRegistry()
+    assert (await agent_config_client.post(url)).json()["diagnosis"] == "cli_missing"
+
+
+@pytest.mark.parametrize("disconnect_during_send", [True, False])
+async def test_disconnect_closes_live_session(agent_config_app, agent_config_client, disconnect_during_send):
+    disconnected = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def turn(ctx):
+        try:
+            ctx.emit(
+                {
+                    "type": "stream_event",
+                    "event": {
+                        "type": "content_block_delta",
+                        "delta": {"type": "text_delta", "text": "first"},
+                    },
+                }
+            )
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    driver = FakeEngineDriver(turn_handler=turn)
+    url = await _direct_test_url(agent_config_app, agent_config_client, driver)
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if b"event: delta" in message.get("body", b""):
+            disconnected.set()
+            if disconnect_during_send:
+                await asyncio.Event().wait()
+
+    scope = {"type": "http", "method": "POST", "path": url + "/stream", "headers": [], "query_string": b""}
+    async with asyncio.timeout(3):
+        await agent_config_app(scope, receive, send)
+    assert disconnected.is_set()
+    assert stopped.is_set()
+    assert not driver.opened_specs[0].project_cwd.exists()

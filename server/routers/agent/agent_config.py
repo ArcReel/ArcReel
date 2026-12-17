@@ -4,14 +4,20 @@ Route prefix: /api/v1/agent
 """
 
 import asyncio
+import json
 import logging
 import os
-from collections.abc import Generator
-from contextlib import contextmanager
+import tempfile
+import time
+import uuid
+from collections.abc import AsyncGenerator, Generator
+from contextlib import aclosing, contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,26 +68,35 @@ from lib.agent.session_config import (
     resolve_switch_target,
     save_agent_session_defaults,
 )
+from lib.backends.connectivity import safe_error_summary
+from lib.backends.http_status_errors import TextWaitTimeout
 from lib.config.repository import SystemSettingRepository
+from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.custom_provider import is_custom_provider, parse_provider_id
-from lib.db import get_async_session
+from lib.db import async_session_factory, get_async_session
 from lib.db.base import dt_to_iso
 from lib.db.models.agent import Agent
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.async_thread import run_sync_transaction, settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.video_runtime.model_test import classify_model_test_exception
+from lib.video_runtime.text import run_text_model_test
 from server.agent_runtime.cli_manager import get_cli_lifecycle_manager, get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     DriverRegistry,
     EngineAuthProbe,
     EngineCapabilities,
+    EngineCLINotFoundError,
     EngineError,
+    EngineSessionSpec,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
+from server.agent_runtime.session_models import content_text
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator
 
@@ -1294,6 +1309,210 @@ class TestAgentResponseModel(BaseModel):
     messages_probe: ProbeResultModel | None
     diagnosis: str | None
     messages_url: str
+    reply: str
+
+
+_TEST_MESSAGE = "Reply briefly to confirm the connection is working. Do not use tools."
+
+
+class _ProbeFailure(Exception):
+    def __init__(self, diagnosis: str, message: str):
+        super().__init__(message)
+        self.diagnosis = diagnosis
+
+
+class _ProbeDone(BaseModel):
+    overall: Literal["ok", "fail"]
+    reply: str
+    latency_ms: int
+    diagnosis: str | None
+    error: str | None
+    messages_url: str = Field(exclude=True)
+
+
+type _ProbeEvent = tuple[str, dict[str, str]] | _ProbeDone
+
+
+class _MessageProbe:
+    def __init__(self) -> None:
+        self.queue = asyncio.Queue[_ProbeEvent | None]()
+        self.reply = ""
+        self.messages_url = ""
+
+    async def delta(self, text: str) -> None:
+        if text:
+            self.reply += text
+            self.queue.put_nowait(("delta", {"text": text}))
+
+    async def provider(self, conn: Agent, session: AsyncSession, registry: DriverRegistry) -> None:
+        agent = await _response(session, registry, conn.id)
+        if agent.health_status != "ready":
+            raise _ProbeFailure(agent.health_status, agent.health_status)
+        if not agent.provider_id or not agent.eligible_models:
+            raise _ProbeFailure("no_eligible_models", "No eligible text model")
+        model = agent.model if agent.model in agent.eligible_models else agent.eligible_models[0]
+        self.queue.put_nowait(("status", {"phase": "sending"}))
+        await run_text_model_test(
+            ConfigResolver(async_session_factory, _bound_session=session),
+            ProviderModel(agent.provider_id, model),
+            prompt=_TEST_MESSAGE,
+            max_output_tokens=64,
+            on_body=self.delta,
+        )
+
+    async def direct(self, conn: Agent, registry: DriverRegistry, cli_paths: dict[str, str]) -> None:
+        driver = registry.get(conn.engine_kind)
+        if driver is None:
+            raise _ProbeFailure("cli_missing", f"Engine {conn.engine_kind!r} unavailable")
+        path = conn.cli_path or cli_paths.get(conn.engine_kind)
+        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
+            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir, cli_args=conn.cli_args)
+        else:
+            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir)
+        self.messages_url = auth.cli_path or ""
+        if not auth.cli_installed:
+            raise _ProbeFailure("cli_missing", "CLI executable not found")
+        if not auth.logged_in:
+            if conn.source_kind == "local_acp":
+                raise _ProbeFailure("acp_handshake_failed", "Local ACP session handshake failed")
+            raise _ProbeFailure("oauth_not_logged_in", "CLI not logged in")
+        if conn.account_ref and conn.account_ref != auth.account_ref:
+            raise _ProbeFailure("oauth_not_logged_in", "CLI account differs from the configured account")
+
+        tmp = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="arcreel-probe-")
+        try:
+            spec = EngineSessionSpec(
+                session_id=str(uuid.uuid4()),
+                project_name="connection-test",
+                project_cwd=Path(tmp.name),
+                data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
+                user_id=conn.user_id,
+                role="review",
+                permission_mode="approval-required",
+                max_turns=1,
+                connection=conn,
+                model=conn.model,
+                explicit_cli_path=path,
+                verified_account_ref=auth.account_ref,
+            )
+            handle = await driver.open_session(spec)
+            finished = False
+            try:
+                await handle.start()
+                self.queue.put_nowait(("status", {"phase": "sending"}))
+                await handle.send_message(_TEST_MESSAGE, message_uuid=str(uuid.uuid4()))
+                async for frame in handle.events():
+                    if frame.get("parent_tool_use_id"):
+                        continue
+                    match frame:
+                        case {
+                            "type": "stream_event",
+                            "event": {
+                                "type": "content_block_delta",
+                                "delta": {"type": "text_delta", "text": str(text)},
+                            },
+                        }:
+                            await self.delta(text)
+                        case {"type": "assistant", "content": content} if not self.reply and not frame.get("error"):
+                            await self.delta(content_text(content))
+                        case {"type": "result"}:
+                            finished = True
+                            if frame.get("is_error") or frame.get("subtype", "success") != "success":
+                                raise EngineError(frame.get("result") or "Test message failed")
+                            if not self.reply and isinstance(frame.get("result"), str):
+                                await self.delta(frame["result"])
+                            return
+                raise EngineError("Session ended before the test completed")
+            finally:
+                await settle_transaction(handle.close(interrupt_first=not finished))
+        finally:
+            await run_sync_transaction(tmp.cleanup)
+
+    async def run(
+        self, conn: Agent, registry: DriverRegistry, cli_paths: dict[str, str], session: AsyncSession, _t: Translator
+    ) -> None:
+        started = time.monotonic()
+        diagnosis = error = None
+        try:
+            async with asyncio.timeout(30):
+                if conn.source_kind == "provider":
+                    await self.provider(conn, session, registry)
+                else:
+                    await self.direct(conn, registry, cli_paths)
+                if not self.reply.strip():
+                    raise _ProbeFailure("empty_reply", "No assistant text returned")
+        except _ProbeFailure as exc:
+            diagnosis, error = exc.diagnosis, str(exc)
+        except TimeoutError, TextWaitTimeout:
+            diagnosis, error = "timeout", _t("text_model_test_timeout")
+        except (EngineCLINotFoundError, CliPathInvalidError, CliPathUnsafeError) as exc:
+            diagnosis, error = "cli_missing", safe_error_summary(exc)
+        except Exception as exc:
+            if conn.source_kind == "provider":
+                diagnosis, error = classify_model_test_exception(exc, media_type="text", _t=_t)
+            else:
+                diagnosis, error = "unknown", safe_error_summary(exc)
+        self.queue.put_nowait(
+            _ProbeDone(
+                overall="fail" if diagnosis else "ok",
+                reply=self.reply,
+                latency_ms=round((time.monotonic() - started) * 1000),
+                diagnosis=diagnosis,
+                error=error,
+                messages_url=self.messages_url,
+            )
+        )
+
+
+async def _probe_events(
+    conn: Agent, registry: DriverRegistry, cli_paths: dict[str, str], session: AsyncSession, _t: Translator
+) -> AsyncGenerator[_ProbeEvent]:
+    yield "status", {"phase": "probing"}
+    probe = _MessageProbe()
+    task = asyncio.create_task(probe.run(conn, registry, cli_paths, session, _t))
+    task.add_done_callback(lambda _: probe.queue.put_nowait(None))
+    try:
+        while (event := await probe.queue.get()) is not None:
+            yield event
+        task.result()
+    finally:
+        # Starlette cancels the stream task on disconnect. Wait for driver teardown before releasing the DB session.
+        with CancelScope(shield=True):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def _agent_probe(
+    registry: RegistryDep,
+    cli_paths: InstanceCliPaths,
+    agent_id: int,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> AsyncGenerator[AsyncGenerator[_ProbeEvent]]:
+    conn = await AgentRepository(session).get(agent_id)
+    if conn is None:
+        raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
+    # A disconnect can also occur during ASGI send, while the generator is suspended at yield.
+    async with aclosing(_probe_events(conn, registry, cli_paths, session, _t)) as events:
+        yield events
+
+
+ProbeEvents = Annotated[AsyncGenerator[_ProbeEvent], Depends(_agent_probe)]
+
+
+@router.post("/agents/{agent_id}/test/stream", dependencies=[Depends(reject_embedded_agent)])
+async def stream_connection_test(events: ProbeEvents) -> StreamingResponse:
+    async def stream() -> AsyncGenerator[str]:
+        async for event in events:
+            if isinstance(event, _ProbeDone):
+                yield f"event: done\ndata: {event.model_dump_json()}\n\n"
+            else:
+                name, payload = event
+                yield f"event: {name}\ndata: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 
 @router.post(
@@ -1301,72 +1520,17 @@ class TestAgentResponseModel(BaseModel):
     response_model=TestAgentResponseModel,
     dependencies=[Depends(reject_embedded_agent)],
 )
-async def run_connection_test(
-    registry: RegistryDep,
-    cli_paths: InstanceCliPaths,
-    agent_id: int,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
-) -> TestAgentResponseModel:
-    conn = await AgentRepository(session).get(agent_id)
-    if conn is None:
-        raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    if conn.source_kind == "provider":
-        # Configuration readiness only. No OAuth login or billable upstream request.
-        health = (await _response(session, registry, agent_id)).health_status
-        ready = health == "ready"
-        return TestAgentResponseModel(
-            overall="ok" if ready else "fail",
-            messages_probe=ProbeResultModel(
-                success=ready, status_code=None, latency_ms=None, error=None if ready else health
-            ),
-            diagnosis=None if ready else health,
-            messages_url="",
-        )
-    driver = registry.get(conn.engine_kind)
-    if driver is None:
-        return TestAgentResponseModel(
-            overall="fail",
-            messages_probe=ProbeResultModel(
-                success=False,
-                status_code=None,
-                latency_ms=None,
-                error=f"engine {conn.engine_kind!r} unavailable",
-            ),
-            diagnosis="cli_missing",
-            messages_url="",
-        )
-    effective_cli_path = conn.cli_path or cli_paths.get(conn.engine_kind)
-    with _cli_path_errors_as_422(_t):
-        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
-            probe = await driver.probe_auth(
-                cli_path=effective_cli_path,
-                state_dir=conn.state_dir,
-                cli_args=conn.cli_args,
+async def run_connection_test(events: ProbeEvents) -> TestAgentResponseModel:
+    async for event in events:
+        if isinstance(event, _ProbeDone):
+            ok = event.overall == "ok"
+            return TestAgentResponseModel(
+                overall=event.overall,
+                reply=event.reply,
+                messages_url=event.messages_url,
+                diagnosis=event.diagnosis,
+                messages_probe=ProbeResultModel(
+                    success=ok, status_code=200 if ok else None, latency_ms=event.latency_ms, error=event.error
+                ),
             )
-        else:
-            probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
-    ok = probe.cli_installed and probe.logged_in
-    diagnosis: str | None = None
-    error_msg: str | None = None
-    if not probe.cli_installed:
-        diagnosis = "cli_missing"
-        error_msg = "CLI executable not found"
-    elif not ok:
-        if conn.source_kind == "local_acp":
-            diagnosis = "acp_handshake_failed"
-            error_msg = "Local ACP session handshake failed; check CLI arguments or configuration"
-        else:
-            diagnosis = "oauth_not_logged_in"
-            error_msg = "CLI not logged in"
-    return TestAgentResponseModel(
-        overall="ok" if ok else "fail",
-        messages_probe=ProbeResultModel(
-            success=ok,
-            status_code=200 if ok else None,
-            latency_ms=None,
-            error=error_msg,
-        ),
-        diagnosis=diagnosis,
-        messages_url=probe.cli_path or "",
-    )
+    raise RuntimeError("Agent test ended without a result")

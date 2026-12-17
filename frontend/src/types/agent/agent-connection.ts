@@ -1,3 +1,4 @@
+import type { ConnectivityErrorCode } from "../providers/provider";
 import type { ReasoningEffort } from "../system/system";
 export type AgentAuthMode = "oauth" | "local_acp";
 export type AgentBillingMode = "metered" | "subscription";
@@ -155,30 +156,27 @@ export interface ProbeResult {
   error: string | null;
 }
 
-export type DiagnosisCode =
-  | "openai_compat_only"
-  | "auth_failed"
-  | "model_not_found"
-  | "model_required"
-  | "rate_limited"
-  | "network"
-  | "timeout"
+type DiagnosisCode =
+  | ConnectivityErrorCode
+  | "empty_reply"
   | "cli_missing"
   | "oauth_not_logged_in"
   | "acp_handshake_failed"
-  | Exclude<Agent["health_status"], "ready">
-  | "unknown";
+  | Exclude<Agent["health_status"], "ready">;
 
-export interface SuggestionAction {
-  kind: "check_api_key" | "run_discovery" | "see_docs";
-  suggested_value: string | null;
+export interface AgentTestResult {
+  overall: "ok" | "fail";
+  reply: string;
+  latency_ms: number;
+  error: string | null;
+  diagnosis: DiagnosisCode | null;
 }
 
 export interface TestConnectionResponse {
   overall: "ok" | "fail";
+  reply: string;
   messages_probe: ProbeResult;
   diagnosis: DiagnosisCode | null;
-  suggestion: SuggestionAction | null;
   messages_url: string;
 }
 

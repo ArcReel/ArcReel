@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -83,12 +83,21 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(screen.getByRole("heading", { name: "我的 Agent · 2" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "新会话" }).compareDocumentPosition(firstRow))
     .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  const send = vi.spyOn(API, "testTextModel").mockResolvedValue({ success: true, message: "Model Y OK" });
+  const send = vi.spyOn(API, "streamTestAgent").mockImplementation(async () => {});
   await user.click(within(selected).getByRole("button", { name: "发送测试消息" }));
-  expect(send).not.toHaveBeenCalled();
-  await user.click(await screen.findByRole("button", { name: "开始测试" }));
-  expect(send).toHaveBeenCalledWith({ backend: "custom-8/model-y" });
-  expect(await within(selected).findByRole("status")).toHaveTextContent("Model Y OK");
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(send).toHaveBeenCalledWith(12, expect.anything());
+  const { onDelta, onDone } = send.mock.calls[0][1];
+  act(() => onDelta("Model "));
+  expect(await within(selected).findByText("Model")).toBeVisible();
+  act(() => onDelta("Y OK"));
+  expect(await within(selected).findByText("Model Y OK")).toBeVisible();
+  expect(within(firstRow).queryByRole("status")).not.toBeInTheDocument();
+  act(() => onDone({ overall: "ok", reply: "Model Y OK", latency_ms: 1234, error: null, diagnosis: null }));
+  expect(await within(selected).findByText("已连通 · 1.2s")).toBeVisible();
+  expect(within(selected).getByRole("status")).toHaveTextContent("Model Y OK");
+  await user.click(within(selected).getByRole("button", { name: "关闭" }));
+  expect(within(selected).queryByRole("status")).not.toBeInTheDocument();
   await user.click(within(selected).getByRole("button", { name: /更多操作/ }));
   expect(await screen.findByRole("menuitem", { name: "设为默认" })).toBeVisible();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));
@@ -136,7 +145,7 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   expect(await screen.findByRole("link", { name: "去启用模型" })).toHaveAttribute("href", "/app/settings?section=providers&custom=8");
   expect(screen.getByRole("link", { name: "去供应商设置" })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
   expect(screen.getByRole("link", { name: "去安装 Harness" })).toHaveAttribute("href", "/app/settings?section=agent-harness");
-  expect(screen.queryByRole("button", { name: "测试连接" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "发送测试消息" })).not.toBeInTheDocument();
   const card = await screen.findByRole("article", { name: "Review" });
   expect(within(card).getByRole("link", { name: "去补密钥" })).toHaveAttribute("href", "/app/settings?section=providers&provider=openai");
   expect(within(card).getByText("缺少密钥")).toBeVisible();
@@ -211,15 +220,15 @@ it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型"
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [first, local], provider_groups: [] });
   const promote = vi.spyOn(API, "setDefaultAgent").mockResolvedValue({ agent_id: 42 });
   const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue(localDefaults);
-  const test = vi.spyOn(API, "testAgent").mockResolvedValue({
-    overall: "ok", messages_url: "local", diagnosis: null, suggestion: null,
-    messages_probe: { success: true, status_code: 200, latency_ms: 12, error: null },
+  const test = vi.spyOn(API, "streamTestAgent").mockImplementation(async (_, { onDone }) => {
+    onDone({ overall: "fail", reply: "", error: "Handshake rejected", diagnosis: "acp_handshake_failed", latency_ms: 10 });
   });
   render(<CredentialsSection />);
   const card = within(await screen.findByRole("article", { name: "Local" }));
-  await user.click(card.getByRole("button", { name: "测试连接" }));
-  expect(test).toHaveBeenCalledWith(42);
-  expect(await card.findByRole("status")).toHaveTextContent("连通正常");
+  await user.click(card.getByRole("button", { name: "发送测试消息" }));
+  expect(test).toHaveBeenCalledWith(42, expect.anything());
+  expect(await card.findByRole("status")).toHaveTextContent("本地 ACP 会话握手失败");
+  expect(card.getByRole("status")).toHaveTextContent("Handshake rejected");
   await user.click(card.getByRole("button", { name: /更多操作/ }));
   await user.click(await screen.findByRole("menuitem", { name: "设为默认" }));
   expect(promote).toHaveBeenCalledWith(42);
@@ -270,4 +279,26 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   await user.click(permissions.getByRole("button", { name: "每次审批" }));
   expect(patch).toHaveBeenLastCalledWith({ permission_mode: "approval-required" });
   expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
+});
+
+it("订阅 Agent 停止后忽略迟到的回复，卸载卡片时取消重试", async () => {
+  const user = userEvent.setup();
+  const oauth: Agent = { ...first, source_kind: "oauth", provider_id: null, billing_mode: "subscription" };
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [oauth], provider_groups: [] });
+  const send = vi.spyOn(API, "streamTestAgent").mockImplementation((_, { signal }) =>
+    new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())));
+  const page = render(<CredentialsSection />);
+  await user.click(await screen.findByRole("button", { name: "发送测试消息" }));
+  const previous = send.mock.calls[0][1];
+  await user.click(screen.getByRole("button", { name: "停止" }));
+  expect(previous.signal.aborted).toBe(true);
+  await user.click(screen.getByRole("button", { name: "发送测试消息" }));
+  act(() => previous.onDelta("stale"));
+  expect(screen.queryByText("stale")).not.toBeInTheDocument();
+  const current = send.mock.calls[1][1].signal;
+  expect(current.aborted).toBe(false);
+  page.unmount();
+  expect(current.aborted).toBe(true);
 });

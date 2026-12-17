@@ -627,6 +627,30 @@ describe("API", () => {
       vi.useRealTimers();
     });
 
+    it("posts an Agent probe once and delivers split SSE frames before completion", async () => {
+      const fake = stubSseFetch();
+      const options = { signal: new AbortController().signal, onStatus: vi.fn(), onDelta: vi.fn(), onDone: vi.fn() };
+      const stream = API.streamTestAgent(12, options);
+      expect(fake.fetchMock).toHaveBeenCalledWith("/api/v1/agent/agents/12/test/stream",
+        expect.objectContaining({ method: "POST", signal: options.signal }));
+      fake.latest.emit("status", { phase: "sending" });
+      fake.latest.write('event: delta\ndata: {"text":"Hel');
+      fake.latest.write('lo"}\n\n');
+      await flushStream();
+      expect(options.onStatus).toHaveBeenCalledWith("sending");
+      expect(options.onDelta).toHaveBeenCalledWith("Hello");
+      expect(options.onDone).not.toHaveBeenCalled();
+      const done = { overall: "ok", reply: "Hello", latency_ms: 47, diagnosis: null, error: null };
+      fake.latest.emit("done", done);
+      fake.latest.end();
+      await stream;
+      expect(options.onDone).toHaveBeenCalledWith(done);
+      const dropped = API.streamTestAgent(12, options);
+      fake.latest.end();
+      await expect(dropped).rejects.toThrow();
+      expect(fake.connections).toHaveLength(2);
+    });
+
     it("openProjectEventStream subscribes with bearer header, dispatches named events, and ignores malformed JSON", async () => {
       setToken("jwt-1");
       const fake = stubSseFetch();

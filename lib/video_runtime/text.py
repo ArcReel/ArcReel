@@ -17,6 +17,7 @@ from lib.backends.backend_assembly.specs import get_provider_spec
 from lib.backends.text_backends.base import (
     TEXT_TASK_TIERS,
     VISION_REQUIRED_TASKS,
+    StreamingBodyCounter,
     TextBackend,
     TextCapability,
     TextGenerationRequest,
@@ -215,6 +216,9 @@ async def run_text_model_test(
     *,
     reasoning_effort: str | None = None,
     ledger: Ledger | None = None,
+    prompt: str = "Reply with OK.",
+    max_output_tokens: int = 16,
+    on_body: Callable[[str], Awaitable[None]] | None = None,
 ) -> TextModelTestOutcome:
     """使用正式文本请求与费用记账路径对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
     from lib.backends.providers import CallPurpose
@@ -242,17 +246,30 @@ async def run_text_model_test(
         custom_model=isinstance(spec, CustomTextSpec),
         reasoning_effort=validated_effort,
     )
+    emitted = False
+
+    async def emit(text: str) -> None:
+        nonlocal emitted
+        if on_body and text:
+            emitted = True
+            await on_body(text)
+
     started = time.monotonic()
     result = await generator.generate(
         TextGenerationRequest(
-            prompt="Reply with OK.",
-            max_output_tokens=16,
+            prompt=prompt,
+            max_output_tokens=max_output_tokens,
+            on_body=emit if on_body else None,
             reasoning_effort=validated_effort,
             task_type="text_connection_test",
         ),
         require_complete=False,
     )
     latency_ms = max(1, int((time.monotonic() - started) * 1000))
+    if on_body and not emitted:
+        # Non-streaming adapters only return a final result. Never forward unfinished thinking as a reply.
+        body, _ = StreamingBodyCounter().consume(result.text or "")
+        await emit(body)
     preview = (result.text or "").strip()[:120]
     return TextModelTestOutcome(
         provider_id=spec.snapshot.provider_id,
