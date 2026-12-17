@@ -8,6 +8,19 @@ import type { AgentSessionDefaultsResponse } from "@/types";
 import type { Agent, AgentProviderGroup } from "@/types/agent/agent-connection";
 import { CredentialsSection } from "./CredentialsSection";
 
+const defaults: AgentSessionDefaultsResponse = {
+  agent_id: 11, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
+  permission_mode: "auto", reasoning_effort: null, reasoning_efforts_known: true, allowed_reasoning_efforts: ["low", "high"], hide_reasoning_effort: false,
+};
+const first: Agent = {
+  id: 11, display_name: "#37 Twin", source_kind: "provider", provider_id: "custom-37", engine_kind: "claude_code",
+  wire_protocol: null, billing_mode: "metered", model: null, models: null, eligible_models: ["model-x"],
+  health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
+  plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
+};
+const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false, reasoning_effort: "high",
+  model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
+
 it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选中后按 ID 保存并显示默认来源", async () => {
   const user = userEvent.setup();
   const providers = [37, 8, 19].map((id) => ({
@@ -39,27 +52,15 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
       { engine_kind: "pi", wire_protocol: "openai_chat" },
     ],
   });
-  const defaults: AgentSessionDefaultsResponse = {
-    agent_id: 11, provider_id: "custom-37", model: "model-x", engine_kind: "claude_code", wire_protocol: "anthropic",
-    permission_mode: "auto", reasoning_effort: null, reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
-  };
-  const first: Agent = {
-    id: 11, display_name: "#37 Twin", source_kind: "provider", provider_id: "custom-37", engine_kind: "claude_code",
-    wire_protocol: null, billing_mode: "metered", model: "model-x", models: null, eligible_models: ["model-x"],
-    health_status: "ready", reasoning_effort: null, preset_id: null, account_ref: null, account_label: null,
-    plan_tier: null, cli_path: null, state_dir: null, created_at: null, is_default: true,
-  };
-  const second: Agent = { ...first, wire_protocol: "openai_chat", id: 12, display_name: "#8 Twin", provider_id: "custom-8", is_default: false, reasoning_effort: "high",
-    model: "model-y", engine_kind: "pi", models: ["model-y"], eligible_models: ["model-y"] };
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce({ agents: [first], provider_groups: groups }).mockResolvedValue({ agents: [second, first], provider_groups: groups });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
   const save = vi.spyOn(API, "createAgent").mockResolvedValue(second);
 
   render(<CredentialsSection />);
-  expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认 Agent")).toBeVisible();
+  expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
-  expect(screen.queryByRole("heading", { name: "新会话默认权限" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "新会话" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
@@ -73,33 +74,24 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(screen.getByRole("button", { name: "添加" }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ provider_id: "custom-8", model: "model-y", engine_kind: "pi", models: ["model-y"], source_kind: "provider" }));
   expect(await screen.findByRole("heading", { name: "#8 Twin" })).toBeVisible();
-  expect(screen.queryByText("#37 Twin · model-x")).not.toBeInTheDocument();
-  expect(screen.queryByRole("group", { name: "推理强度" })).not.toBeInTheDocument();
-  const permissions = within(screen.getByRole("group", { name: "新会话默认权限" }));
-  const patch = vi.spyOn(API, "updateAgentSessionDefaults")
-    .mockResolvedValue({ ...defaults, permission_mode: "approval-required" });
-  await user.click(permissions.getByRole("button", { name: "每次审批" }));
-  expect(patch).toHaveBeenCalledWith({ permission_mode: "approval-required" });
-  expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   const firstRow = screen.getByRole("article", { name: "#37 Twin" });
   expect(selected).toHaveTextContent("推理 高");
   expect(firstRow).not.toHaveTextContent("推理");
-  expect(firstRow).toHaveTextContent("Model X · 1 个模型 · Claude Code");
+  expect(firstRow).toHaveTextContent("#37 Twin · Claude Code · 1 个模型");
   expect(within(firstRow).getByRole("button", { name: "发送测试消息" })).toBeVisible();
-  expect(firstRow.compareDocumentPosition(selected)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(screen.getByRole("heading", { name: "其他 Agent · 1" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "新会话默认权限" }).compareDocumentPosition(firstRow))
+  expect(screen.getByRole("heading", { name: "我的 Agent · 2" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "新会话" }).compareDocumentPosition(firstRow))
     .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   const send = vi.spyOn(API, "testTextModel").mockResolvedValue({ success: true, message: "Model Y OK" });
-  await user.click(within(selected).getByRole("button", { name: /更多操作/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "发送测试消息" }));
+  await user.click(within(selected).getByRole("button", { name: "发送测试消息" }));
   expect(send).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: "开始测试" }));
   expect(send).toHaveBeenCalledWith({ backend: "custom-8/model-y" });
   expect(await within(selected).findByRole("status")).toHaveTextContent("Model Y OK");
   await user.click(within(selected).getByRole("button", { name: /更多操作/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
+  expect(await screen.findByRole("menuitem", { name: "设为默认" })).toBeVisible();
+  await user.click(screen.getByRole("menuitem", { name: "编辑" }));
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
   await user.type(screen.getByLabelText("显示名"), " 2");
@@ -148,7 +140,7 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   const card = await screen.findByRole("article", { name: "Review" });
   expect(within(card).getByRole("link", { name: "去补密钥" })).toHaveAttribute("href", "/app/settings?section=providers&provider=openai");
   expect(within(card).getByText("缺少密钥")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "其他 Agent · 4" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "我的 Agent · 4" })).toBeVisible();
   await user.click(within(card).getByRole("button", { name: /更多操作/ }));
   expect(await screen.findByRole("menuitem", { name: "复制 Agent" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "删除" })).toBeVisible();
@@ -159,9 +151,10 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(update).toHaveBeenCalledWith(23, { display_name: "Review 2" });
 
-  expect(await screen.findByText("默认 Agent")).toBeVisible();
-  expect(screen.getByRole("link", { name: "去补密钥" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "编辑" }));
+  expect(await screen.findByRole("link", { name: "去补密钥" })).toBeVisible();
+  expect(screen.queryByText("默认")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /更多操作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
   await user.click(screen.getByRole("combobox", { name: "供应商" }));
   await user.click(await screen.findByRole("option", { name: "Anthropic" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
@@ -179,24 +172,28 @@ it("首次配置时可直达文本供应商或打开订阅登录，已有供应�
   const previous = useConfigStatusStore.getState();
   useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: false });
   const page = render(<CredentialsSection />);
-  expect(await screen.findByRole("link", { name: "接入 API 供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
-  expect(screen.queryByRole("heading", { name: "新会话默认权限" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "配置供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
+  expect(screen.queryByRole("heading", { name: "新会话" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "添加你的第一个 Agent" })).toBeVisible();
+  expect(screen.getByText("接入后即可在项目里协助写脚本、做分镜与剪辑。")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "使用 API 密钥" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "登录订阅账号或本地工具" })).toBeVisible();
   expect(screen.queryByRole("note")).not.toBeInTheDocument();
   for (const name of ["Claude Code", "Codex", "Antigravity", "Pi"]) {
     expect(within(screen.getByRole("img", { name })).getByTestId("lobehub-stub-icon")).toBeVisible();
   }
-  await user.click(screen.getByRole("button", { name: "连接订阅或本地 Agent" }));
+  await user.click(screen.getByRole("button", { name: "直接接入" }));
   expect(screen.getByRole("button", { name: "订阅账号（OAuth）", pressed: true })).toBeVisible();
   page.unmount();
   useConfigStatusStore.setState(previous);
 
   options.mockResolvedValue({ agents: [], provider_groups: [alternative] });
   render(<CredentialsSection />);
-  await user.click(await screen.findByRole("button", { name: "接入 API 供应商" }));
+  await user.click(await screen.findByRole("button", { name: "添加供应商 Agent" }));
   expect(screen.getByRole("combobox", { name: "供应商" })).toHaveTextContent("Anthropic");
 });
 
-it("直连 Agent 从菜单测试连接，结果留在原卡片，切换默认后可直接测试", async () => {
+it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型", async () => {
   const user = userEvent.setup();
   const local: Agent = {
     id: 42, display_name: "Local", source_kind: "local_acp", engine_kind: "acp", preset_id: "antigravity",
@@ -205,26 +202,72 @@ it("直连 Agent 从菜单测试连接，结果留在原卡片，切换默认后
     state_dir: null, created_at: null, is_default: false,
   };
   vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
-  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
-    agent_id: null, model: null, permission_mode: "auto", reasoning_effort: null,
-    reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
-  });
+  const localDefaults: AgentSessionDefaultsResponse = {
+    agent_id: 42, model: null, permission_mode: "auto", reasoning_effort: null,
+    reasoning_efforts_known: true, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
+  };
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValueOnce(defaults).mockResolvedValue(localDefaults);
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
-  vi.spyOn(API, "getAgentModelOptions")
-    .mockResolvedValueOnce({ agents: [local], provider_groups: [] })
-    .mockResolvedValue({ agents: [{ ...local, is_default: true }], provider_groups: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [first, local], provider_groups: [] });
   const promote = vi.spyOn(API, "setDefaultAgent").mockResolvedValue({ agent_id: 42 });
+  const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue(localDefaults);
   const test = vi.spyOn(API, "testAgent").mockResolvedValue({
     overall: "ok", messages_url: "local", diagnosis: null, suggestion: null,
     messages_probe: { success: true, status_code: 200, latency_ms: 12, error: null },
   });
   render(<CredentialsSection />);
   const card = within(await screen.findByRole("article", { name: "Local" }));
-  await user.click(card.getByRole("button", { name: /更多操作/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "测试连接" }));
+  await user.click(card.getByRole("button", { name: "测试连接" }));
   expect(test).toHaveBeenCalledWith(42);
   expect(await card.findByRole("status")).toHaveTextContent("连通正常");
-  await user.click(card.getByRole("button", { name: "设为默认" }));
+  await user.click(card.getByRole("button", { name: /更多操作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "设为默认" }));
   expect(promote).toHaveBeenCalledWith(42);
-  expect(await screen.findByRole("button", { name: "测试连接" })).toBeVisible();
+  expect(await card.findByText("默认")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /推理强度/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /默认模型.*Local/ }));
+  await user.click(await screen.findByRole("button", { name: "使用 CLI 默认模型" }));
+  expect(patch).toHaveBeenCalledWith({ agent_id: 42, model: null });
+});
+
+it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认值刷新卡片", async () => {
+  const user = userEvent.setup();
+  const other: Agent = { ...second, models: null, eligible_models: ["model-y", "opus"] };
+  const broken: Agent = { ...first, id: 3, display_name: "Offline", is_default: false, health_status: "credential_missing" };
+  const high = { ...defaults, reasoning_effort: "high" as const };
+  const next = {
+    ...defaults, agent_id: 12, provider_id: "custom-8", engine_kind: "pi", wire_protocol: "openai_chat" as const,
+    model: "opus", hide_reasoning_effort: true, allowed_reasoning_efforts: [],
+  };
+  vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
+  vi.spyOn(API, "getAgentModelOptions")
+    .mockResolvedValueOnce({ agents: [first, other, broken], provider_groups: [] })
+    .mockResolvedValueOnce({ agents: [{ ...first, reasoning_effort: "high" }, other, broken], provider_groups: [] })
+    .mockResolvedValue({ agents: [first, { ...other, model: "opus" }, broken], provider_groups: [] });
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValueOnce(high).mockResolvedValueOnce(next)
+    .mockResolvedValue({ ...next, permission_mode: "approval-required" });
+  render(<CredentialsSection />);
+  await user.click(await screen.findByRole("button", { name: /推理强度.*由 Harness 决定/ }));
+  expect(screen.queryByRole("menuitemradio", { name: "中" })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("menuitemradio", { name: "高" }));
+  expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: "high" });
+  expect(await screen.findByRole("button", { name: /推理强度.*高/ })).toBeVisible();
+  expect(screen.getByRole("article", { name: "#37 Twin" })).toHaveTextContent("推理 高");
+  await user.click(screen.getByRole("button", { name: /默认模型.*#37 Twin · model-x/ }));
+  const picker = within(await screen.findByRole("dialog", { name: "默认模型" }));
+  expect(picker.queryByText("Offline")).not.toBeInTheDocument();
+  const group = within(picker.getByRole("group", { name: "#8 Twin" }));
+  await user.click(group.getByRole("button", { name: "opus" }));
+  expect(patch).toHaveBeenLastCalledWith({ agent_id: 12, model: "opus" });
+  expect(await screen.findByRole("button", { name: /默认模型.*#8 Twin · opus/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /推理强度/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("article", { name: "#8 Twin" })).toHaveTextContent("默认");
+  expect(screen.getByRole("article", { name: "#8 Twin" })).toHaveTextContent("opus");
+  expect(screen.getByRole("article", { name: "#37 Twin" })).not.toHaveTextContent("默认");
+  const permissions = within(screen.getByRole("group", { name: "权限" }));
+  await user.click(permissions.getByRole("button", { name: "每次审批" }));
+  expect(patch).toHaveBeenLastCalledWith({ permission_mode: "approval-required" });
+  expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
 });
