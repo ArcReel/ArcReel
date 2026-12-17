@@ -109,6 +109,7 @@ describe("Unified model connection testing", () => {
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
     render(<ProviderModelList providerId="acme" providerName="Acme" />);
     const search = await screen.findByRole("searchbox");
+    expect(screen.queryByRole("button", { name: /测试已选/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "勾选「Image One」" }));
     await user.click(screen.getByRole("button", { name: "图片" }));
     await user.type(search, "STUDIO");
@@ -121,6 +122,8 @@ describe("Unified model connection testing", () => {
     await user.clear(search);
     await user.type(search, "IMG-1");
     expect(screen.getByRole("checkbox", { name: "勾选「Image One」" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "清空勾选" }));
+    expect(screen.queryByRole("button", { name: /测试已选/ })).not.toBeInTheDocument();
   });
 
   it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {

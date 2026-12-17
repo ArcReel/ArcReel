@@ -379,10 +379,13 @@ export function ProviderModelList({
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 id={headingId} className="text-base font-semibold">
-        {t("pm_heading")}
-      </h3>
-      <div className="flex flex-wrap items-center gap-2">
+      <div>
+        <h3 id={headingId} className="text-base font-semibold">
+          {t("pm_heading")}
+        </h3>
+        <p className="text-xs text-muted-foreground">{t(subscription ? "provider_included" : "provider_estimate")}</p>
+      </div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {comfyui && (
           <ComfyuiWorkflowImport onImported={(record) => {
             setWorkflow(record);
@@ -410,8 +413,9 @@ export function ProviderModelList({
     </>
   );
 
+  const barClass = "surface-well sg-settings-enter flex flex-wrap items-center justify-between gap-2 px-3 py-2";
   const runningControls = testRunner.running ? (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={barClass}>
       {testRunner.batchProgress && (
         <span className="text-xs text-muted-foreground tabular-nums">
           {t("pm_test_batch_progress", {
@@ -420,7 +424,7 @@ export function ProviderModelList({
           })}
         </span>
       )}
-      <Button size="sm" variant="outline" onClick={testRunner.stop}>
+      <Button className="ml-auto" size="sm" variant="outline" onClick={testRunner.stop}>
         <Square aria-hidden data-icon="inline-start" />
         {t("pm_test_stop")}
       </Button>
@@ -479,10 +483,8 @@ export function ProviderModelList({
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
-      <p className="text-xs text-muted-foreground">{t(subscription ? "provider_included" : "provider_estimate")}</p>
-      {models.length === 0 && runningControls}
       {models.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl<Filter>
             label={t("pm_filter_label")}
             value={filter}
@@ -492,41 +494,6 @@ export function ProviderModelList({
             ]}
             onChange={setFilter}
           />
-
-          <div className="flex flex-wrap items-center gap-2">
-            {runningControls ?? (
-              <>
-                {hiddenSelectedCount > 0 && (
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {t("pm_test_hidden_selected", { count: hiddenSelectedCount })}
-                  </span>
-                )}
-                {selectedModels.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setSelectedIds(new Set())}
-                  >
-                    {t("pm_test_clear_selection")}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={selectedModels.length === 0}
-                  onClick={() => requestTest(selectedModels, { isBatch: true })}
-                >
-                  <Play aria-hidden data-icon="inline-start" />
-                  {t("pm_test_selected", { count: selectedModels.length })}
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {(mediaOptions.length > 1 || showSearch) && (
-        <div className="flex flex-wrap items-center gap-2">
           {mediaOptions.length > 1 && (
             <SegmentedControl
               className="max-w-full overflow-x-auto"
@@ -545,10 +512,29 @@ export function ProviderModelList({
           )}
           {showSearch && (
             <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
-              className="ml-auto max-w-64 min-w-36 flex-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+              className="ml-auto w-48 sm:w-56" value={query} onChange={(e) => setQuery(e.target.value)} />
           )}
         </div>
       )}
+
+      {runningControls ?? (selectedModels.length > 0 && (
+        <div className={barClass}>
+          {hiddenSelectedCount > 0 && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("pm_test_hidden_selected", { count: hiddenSelectedCount })}
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+              {t("pm_test_clear_selection")}
+            </Button>
+            <Button size="sm" variant="default" onClick={() => requestTest(selectedModels, { isBatch: true })}>
+              <Play aria-hidden data-icon="inline-start" />
+              {t("pm_test_selected", { count: selectedModels.length })}
+            </Button>
+          </div>
+        </div>
+      ))}
 
       {visible.length === 0 && (
         <p className="rounded-lg border border-dashed border-input px-4 py-6 text-center text-sm text-muted-foreground">
