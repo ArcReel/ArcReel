@@ -1,6 +1,7 @@
-import type {
-  StatusBridge,
-  BootStatusSnapshot,
+import {
+  probeErrors,
+  type StatusBridge,
+  type StatusSnapshot,
 } from "../shared/desktop-bridge";
 declare global {
   interface Window {
@@ -39,7 +40,66 @@ el("#copy").onclick = async () => {
     el("#copy").textContent = copy;
   }, 1600);
 };
-function render(state: BootStatusSnapshot) {
+const input = document.querySelector("input")!;
+const form = document.querySelector("form")!;
+el("#remote-title").textContent = text(
+  "无法连接到远程工作区",
+  "Cannot connect to remote workspace",
+);
+el("#local").textContent = text("切换回本机模式", "Switch to Local");
+el("#local").onclick = () => api.switchToLocal();
+el("#edit").textContent = text("修改地址", "Edit Address");
+el("#edit").onclick = () => {
+  form.hidden = !form.hidden;
+  if (!form.hidden) input.select();
+};
+input.ariaLabel = text("工作区地址", "Workspace address");
+el("#save").textContent = text("保存并连接", "Save and connect");
+const retry = text("重试连接", "Retry");
+el("#reconnect").textContent = retry;
+async function reconnect(action: () => Promise<void>) {
+  const controls =
+    document.querySelectorAll<HTMLButtonElement>("#reconnect, #save");
+  controls.forEach((button) => (button.disabled = true));
+  el("#reconnect").textContent = text("连接中…", "Connecting…");
+  try {
+    await action();
+  } catch {
+    el("#cause").textContent = text(
+      "无法保存，请检查地址是否有效或已存在。",
+      "Could not save. Check for an invalid or duplicate address.",
+    );
+  } finally {
+    controls.forEach((button) => (button.disabled = false));
+    el("#reconnect").textContent = retry;
+  }
+}
+el("#reconnect").onclick = () => reconnect(() => api.retry());
+form.onsubmit = (event) => {
+  event.preventDefault();
+  void reconnect(() => api.updateRemoteUrl(input.value));
+};
+function render(state: StatusSnapshot) {
+  if ("mode" in state) {
+    el("#boot").hidden = true;
+    el("#maintenance").hidden = true;
+    el("#remote-error").hidden = false;
+    el("#workspace").textContent = state.label;
+    el("#address").textContent = input.value = state.baseUrl;
+    const cause =
+      state.error === probeErrors.timeout
+        ? text("连接超时，请稍后重试。", probeErrors.timeout)
+        : state.error === probeErrors.server
+          ? text("此地址没有返回有效的 ArcReel 服务响应。", probeErrors.server)
+          : text(
+              "请检查地址和网络，并确认远程服务已启动。",
+              probeErrors.unreachable,
+            );
+    el("#cause").textContent =
+      cause + (state.error.startsWith("ERR_") ? " (" + state.error + ")" : "");
+    return;
+  }
+  el("#remote-error").hidden = true;
   const failed = state.state === "maintenance";
   el("#maintenance").hidden = !failed;
   el("#boot").hidden = failed;

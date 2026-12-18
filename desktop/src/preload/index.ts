@@ -1,10 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
   LOCAL_APP_ORIGIN,
-  createLocalCapabilities,
   type DesktopHost,
   type StatusBridge,
-  type BootStatusSnapshot,
+  type StatusSnapshot,
 } from "../shared/desktop-bridge";
 import {
   channel,
@@ -12,6 +11,7 @@ import {
   NAVIGATE_EVENT,
   DOWNLOAD_EVENT,
   HOST_INFO,
+  STATUS_INFO,
   BOOT_EVENT,
   type Commands,
   type HostInfo,
@@ -30,10 +30,7 @@ function subscribe<T>(event: string, callback: (value: T) => void) {
     ipcRenderer.removeListener(event, listener);
   };
 }
-const unavailable = async (): Promise<never> => {
-  throw Error("Unavailable in this release");
-};
-function exposeHost({ os, target, insets }: HostInfo) {
+function exposeHost({ os, target, insets, mode, capabilities }: HostInfo) {
   // Reserve the native controls until the React shell supplies its own title bar.
   window.addEventListener(
     "DOMContentLoaded",
@@ -64,9 +61,9 @@ function exposeHost({ os, target, insets }: HostInfo) {
   const host: DesktopHost = {
     bridgeVersion: 1,
     os,
-    mode: "local",
+    mode,
     target,
-    capabilities: createLocalCapabilities(),
+    capabilities,
     app: {
       getVersions: () => invoke("versions"),
       getUpdateState: (...args) => invoke("getUpdateState", ...args),
@@ -76,6 +73,7 @@ function exposeHost({ os, target, insets }: HostInfo) {
       openExternal: (url) => invoke("external", url),
     },
     window: {
+      setRemoteSession: (...args) => invoke("setRemoteSession", ...args),
       getChromeInsets: () => insets,
       setTheme: (pref, dark) => {
         void invoke("theme", pref, dark);
@@ -105,27 +103,38 @@ function exposeHost({ os, target, insets }: HostInfo) {
       exportBundle: (...args) => invoke("exportBundle", ...args),
     },
     connections: {
-      list: async () => [],
-      probeRemote: async () => ({ ok: false, error: "Unavailable" }),
-      switchToLocal: async () => {},
-      switchToRemote: unavailable,
-      remove: unavailable,
+      list: () => invoke("list"),
+      probeRemote: (url) => invoke("probeRemote", url),
+      switchToLocal: () => invoke("switchToLocal"),
+      switchToRemote: (conn) => invoke("switchToRemote", conn),
+      remove: (id) => invoke("remove", id),
     },
   };
   contextBridge.exposeInMainWorld("arcreelDesktop", host);
 }
-if (process.isMainFrame && location.origin === LOCAL_APP_ORIGIN) {
+if (
+  process.isMainFrame &&
+  (location.origin === LOCAL_APP_ORIGIN ||
+    location.protocol === "http:" ||
+    location.protocol === "https:")
+) {
   const info: HostInfo | null = ipcRenderer.sendSync(HOST_INFO);
   if (info) exposeHost(info);
 }
-if (process.isMainFrame && location.protocol === "file:") {
+if (
+  process.isMainFrame &&
+  location.protocol === "file:" &&
+  ipcRenderer.sendSync(STATUS_INFO)
+) {
   const status: StatusBridge = {
+    updateRemoteUrl: (url) => invoke("updateRemoteUrl", url),
+    switchToLocal: () => invoke("switchToLocal"),
     getBootState: () => invoke("state"),
     retry: () => invoke("retry"),
     openLogsDir: () => invoke("logs"),
     copyDiagnostics: () => invoke("copy"),
     onBootState(cb) {
-      const listener = (_: unknown, state: BootStatusSnapshot) => cb(state);
+      const listener = (_: unknown, state: StatusSnapshot) => cb(state);
       ipcRenderer.on(BOOT_EVENT, listener);
       return () => {
         ipcRenderer.removeListener(BOOT_EVENT, listener);

@@ -34,6 +34,12 @@ export type DesktopUpdateState =
     }
   | { status: "error"; error: string };
 export type SavedConnection = { id: string; label: string; baseUrl: string };
+export const probeErrors = {
+  invalid: "Enter an HTTP or HTTPS address without credentials.",
+  timeout: "Connection timed out. Please try again.",
+  server: "This address did not return a valid ArcReel response.",
+  unreachable: "Check the address, network and server availability.",
+};
 export type RemoteProbeResult =
   { ok: true; authEnabled: boolean } | { ok: false; error: string };
 
@@ -82,6 +88,10 @@ export interface DesktopHost {
       preference: "light" | "dark" | "system",
       resolvedDark: boolean,
     ): void;
+    setRemoteSession?(
+      authenticated: boolean,
+      token: string | null,
+    ): Promise<void>;
     onNavigateRequest(cb: (path: string) => void): () => void;
   };
 
@@ -143,7 +153,7 @@ export function createLocalCapabilities(): DesktopCapabilities {
     localDataDir: true,
     localDiagnostics: true,
     externalAgentLoopback: true,
-    remoteConnections: false,
+    remoteConnections: true,
   };
 }
 export function createRemoteCapabilities(): DesktopCapabilities {
@@ -156,9 +166,16 @@ export function createRemoteCapabilities(): DesktopCapabilities {
   };
 }
 
+export type RemoteError = SavedConnection & {
+  mode: "remote-error";
+  error: string;
+};
+export type StatusSnapshot = BootStatusSnapshot | RemoteError;
 export interface StatusBridge {
-  getBootState(): Promise<BootStatusSnapshot>;
-  onBootState(cb: (state: BootStatusSnapshot) => void): () => void;
+  updateRemoteUrl(url: string): Promise<void>;
+  switchToLocal(): Promise<void>;
+  getBootState(): Promise<StatusSnapshot>;
+  onBootState(cb: (state: StatusSnapshot) => void): () => void;
   retry(): Promise<void>;
   openLogsDir(): Promise<void>;
   copyDiagnostics(): Promise<void>;

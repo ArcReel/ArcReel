@@ -90,7 +90,8 @@ h1 {
     width: 100%;
   }
 }
-#maintenance {
+#maintenance,
+#remote-error {
   margin-top: 32px;
   text-align: left;
   width: 490px;
@@ -151,7 +152,37 @@ button:hover {
   box-shadow: 0 3px 10px var(--line);
   border-color: var(--brand);
 }
-#retry {
+#retry,
+#reconnect {
   color: var(--contrast);
   background: var(--brand);
+}
+
+#workspace {
+  margin-top: 18px;
+  font-weight: 600;
+}
+#address {
+  color: var(--muted);
+}
+#workspace,
+#address {
+  overflow-wrap: anywhere;
+}
+footer {
+  flex-wrap: wrap;
+}
+form:not([hidden]) {
+  display: flex;
+  gap: 10px;
+}
+input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  font: inherit;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--canvas);
 }

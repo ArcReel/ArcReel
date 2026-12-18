@@ -48,9 +48,10 @@ export function decideActivity(
   return { busy, notices };
 }
 
-async function readLocal<T>(url: string): Promise<T> {
+async function readActivity<T>(url: string, token?: string): Promise<T> {
   const result = await fetch(url, {
     redirect: "error",
+    headers: token ? { Authorization: "Bearer " + token } : {},
     signal: AbortSignal.timeout(2500),
   });
   if (!result.ok) throw Error(String(result.status));
@@ -64,6 +65,7 @@ export class ActivityMonitor {
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
   private origin?: string;
+  private token?: string;
   private generation = 0;
   constructor(
     private deps: {
@@ -90,9 +92,10 @@ export class ActivityMonitor {
       this.blockerId = undefined;
     }
   }
-  start(origin: string) {
+  start(origin: string, token?: string) {
     this.stop();
     this.origin = origin;
+    this.token = token;
     void this.refresh();
     this.timer = setInterval(() => void this.refresh(), 3000);
   }
@@ -101,6 +104,7 @@ export class ActivityMonitor {
     this.generation++;
     this.pending = undefined;
     this.origin = undefined;
+    this.token = undefined;
     this.previous = undefined;
     this.busy = false;
     this.syncPower();
@@ -112,16 +116,26 @@ export class ActivityMonitor {
     const base = this.origin + "/api/v1";
     // Preserve the last known state of each endpoint independently on transient failures.
     this.pending = Promise.all([
-      readLocal<{ stats: Stats }>(base + "/tasks/stats").catch(() => undefined),
-      readLocal<{ sessions: Session[] }>(base + "/agent/sessions/active").catch(
+      readActivity<{ stats: Stats }>(base + "/tasks/stats", this.token).catch(
         () => undefined,
       ),
+      readActivity<{ sessions: Session[] }>(
+        base + "/agent/sessions/active",
+        this.token,
+      ).catch(() => undefined),
     ])
       .then(([tasks, agent]) => {
         if (gen !== this.generation) return;
         const next = {
           stats: tasks?.stats ?? this.previous?.stats,
-          sessions: agent?.sessions ?? this.previous?.sessions,
+          sessions: Array.isArray(agent?.sessions)
+            ? agent.sessions.filter(
+                (s) =>
+                  s &&
+                  typeof s.id === "string" &&
+                  typeof s.project_name === "string",
+              )
+            : this.previous?.sessions,
         };
         const decision = decideActivity(
           this.previous,

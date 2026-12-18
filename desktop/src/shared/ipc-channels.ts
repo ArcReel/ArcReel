@@ -4,7 +4,9 @@ export const UPDATE_EVENT = "arcreel:update";
 export const NAVIGATE_EVENT = "arcreel:navigate";
 export const DOWNLOAD_EVENT = "arcreel:download";
 
-export interface Commands {
+export type Commands = DesktopHost["connections"] & {
+  setRemoteSession: NonNullable<DesktopHost["window"]["setRemoteSession"]>;
+  updateRemoteUrl: StatusBridge["updateRemoteUrl"];
   getUpdateState: DesktopHost["app"]["getUpdateState"];
   checkForUpdates: DesktopHost["app"]["checkForUpdates"];
   restartToUpdate: DesktopHost["app"]["restartToUpdate"];
@@ -25,10 +27,14 @@ export interface Commands {
   state: StatusBridge["getBootState"];
   retry: StatusBridge["retry"];
   copy: StatusBridge["copyDiagnostics"];
-}
+};
 export const channel = (key: keyof Commands) => "arcreel:" + key;
 export const BOOT_EVENT = "arcreel:boot";
+export const STATUS_INFO = "arcreel:status-info";
 export const HOST_INFO = "arcreel:host";
-export type HostInfo = Pick<DesktopHost, "target" | "os"> & {
+export type HostInfo = Pick<
+  DesktopHost,
+  "target" | "os" | "mode" | "capabilities"
+> & {
   insets: ReturnType<DesktopHost["window"]["getChromeInsets"]>;
 };

@@ -1,3 +1,4 @@
+import { seed, exportDraft, python } from "./draft";
 import { expectSingleHeader } from "./window-chrome";
 import { _electron, test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -5,11 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { unzipSync } from "fflate";
 import axe from "axe-core";
 
@@ -23,11 +23,6 @@ const output =
   process.platform === "win32"
     ? join(tmpdir(), "arcreel-phase3-e2e")
     : "/tmp/arcreel-phase3-e2e";
-const python = resolve(
-  "..",
-  ".venv",
-  process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
-);
 mkdirSync(output, { recursive: true });
 test.setTimeout(180000);
 
@@ -75,64 +70,6 @@ async function capture(page: Page, name: string, windowId?: string) {
   } else {
     await page.screenshot({ path, animations: "disabled" });
   }
-}
-
-async function seed(page: Page, data: string) {
-  const origin = await page.evaluate(
-    () => window.arcreelDesktop.target.loopbackUrl,
-  );
-  const project = "/api/v1/projects/phase3";
-  async function post(path: string, body?: object) {
-    const response = await page.request.post(origin + path, { data: body });
-    expect(response.ok(), await response.text()).toBe(true);
-    return response.json();
-  }
-  await post("/api/v1/onboarding/seen", {});
-  await post("/api/v1/projects", {
-    name: "phase3",
-    title: "雨停了",
-    content_mode: "narration",
-    generation_mode: "storyboard",
-  });
-  await post(project + "/episodes", {
-    title: "雨停了",
-    source_text: "雨停了。",
-  });
-  await post(project + "/episodes/1/blank-script");
-  const script = await (
-    await page.request.get(origin + project + "/scripts/episode_1.json")
-  ).json();
-  await post(project + "/script-items", {
-    script_file: "episode_1.json",
-    base_revision: script.revision,
-    novel_text: "雨停了。",
-  });
-  execFileSync(
-    python,
-    [
-      "-c",
-      [
-        "import sys",
-        "from pathlib import Path",
-        "from tests.factories import install_uploaded_video",
-        "install_uploaded_video(Path(sys.argv[1]), 'videos', 'E1S01', seconds=1)",
-      ].join("\n"),
-      join(data, "projects", "phase3"),
-    ],
-    {
-      cwd: "..",
-      env: {
-        ...process.env,
-        ARCREEL_DATA_DIR: data,
-        PYTHON_DOTENV_DISABLED: "1",
-      },
-    },
-  );
-  const { timeline } = await post(project + "/episodes/1/edit-timelines", {
-    from: "script",
-    name: "初剪",
-  });
-  return { origin, timeline: timeline.id };
 }
 
 test("React chrome, native theme, storage, agent, updates and draft installation", async () => {
@@ -183,7 +120,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       }
     }
     const snapshot = (name: string) => capture(page, name, windowId);
-    const { origin, timeline } = await seed(page, data);
+    const { origin, timeline } = await seed(page, data, await page.evaluate(() => window.arcreelDesktop.target.loopbackUrl!));
     await page.evaluate(() => {
       localStorage.setItem("i18nextLng", "zh");
       localStorage.setItem("arcreel_theme", "light");
@@ -264,29 +201,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     await page.getByRole("button", { name: "收起侧栏" }).click();
     await snapshot("phase3-workbench-rail");
     await page.getByRole("button", { name: "展开侧栏" }).click();
-    await button.click();
-    await page.getByText("剪映草稿", { exact: true }).click();
-    await app.evaluate(({ dialog }, dir) => {
-      Object.assign(dialog, {
-        showOpenDialog: async () => ({ canceled: false, filePaths: [dir] }),
-      });
-    }, drafts);
-    await page.getByText("选择目录", { exact: true }).click();
-    await expect(page.getByLabel("草稿目录路径")).toHaveValue(drafts);
-    await page
-      .getByRole("button", { name: "导出剪映草稿", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "写入剪映草稿目录" })
-      .click({ timeout: 30000 });
-    await expect(
-      page.getByText(/在访达中显示|在资源管理器中显示/),
-    ).toBeVisible();
-    const installed = readdirSync(drafts);
-    expect(installed).toHaveLength(1);
-    expect(
-      readFileSync(join(drafts, installed[0], "draft_info.json"), "utf8"),
-    ).toContain("materials");
+    await exportDraft(page, app, drafts);
     await snapshot("phase3-jianying");
     await page.waitForTimeout(1000);
   } catch (error) {

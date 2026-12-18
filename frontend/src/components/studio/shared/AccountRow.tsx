@@ -1,3 +1,4 @@
+import { DesktopConnections } from "@/desktop/DesktopConnections";
 import { useDesktopHost } from "@/desktop/host";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -28,6 +29,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
       </PopoverTrigger>
       <PopoverContent side={global ? "bottom" : "right"} align="end" className="glass-surface w-56 gap-1 rounded-2xl">
         <PopoverTitle className="truncate px-2 py-1">{name}</PopoverTitle>
+        {desktop?.capabilities.remoteConnections && <DesktopConnections desktop={desktop} compact />}
         <Link href={ROUTE_APP_SETTINGS} className={buttonVariants({ variant: "ghost", className: "justify-start" })}>
           <Settings aria-hidden />{t("studio_global_settings")}
         </Link>

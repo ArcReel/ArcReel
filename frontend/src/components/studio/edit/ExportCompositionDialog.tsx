@@ -1,3 +1,4 @@
+import { useAuthStore } from "@/stores/auth-store";
 import { useDesktopHost } from "@/desktop/host";
 import { RevealFile } from "@/desktop/RevealFile";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -271,7 +272,7 @@ function RenderPanel({
       }
       const url = API.getRenderDownloadUrl(projectName, timelineId, file, token.download_token);
       if (direct && desktop && file.kind === "jianying_draft") {
-        const result = await desktop.export.installJianyingDraft({ downloadUrl: url, draftRootDir: file.draft_path });
+        const result = await desktop.export.installJianyingDraft({ downloadUrl: url, draftRootDir: file.draft_path, authToken: useAuthStore.getState().token });
         setInstalled(result.installedPath);
       } else {
         downloadExport(url, token.expires_in, failed);

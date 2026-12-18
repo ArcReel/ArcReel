@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { settingsSectionPath } from "@/app-routes";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import { onFileDownloaded } from "@/utils/download";
 import { useDesktopHost, useDesktopUpdateState } from "./host";
@@ -10,6 +11,14 @@ export function DesktopWindowBridge() {
   const desktop = useDesktopHost();
   const { t } = useTranslation("dashboard");
   const [, navigate] = useLocation();
+  useEffect(() => {
+    if (desktop?.mode !== "remote" || !desktop.window.setRemoteSession) return;
+    const sync = ({ isAuthenticated, token }: ReturnType<typeof useAuthStore.getState>) => {
+      void desktop.window.setRemoteSession?.(isAuthenticated, token);
+    };
+    sync(useAuthStore.getState());
+    return useAuthStore.subscribe(sync);
+  }, [desktop]);
   useEffect(() => desktop?.window.onNavigateRequest(path => navigate(path)), [desktop, navigate]);
   useEffect(() => onFileDownloaded((path, reveal) => {
     useAppStore.getState().pushToast(path, "success", {

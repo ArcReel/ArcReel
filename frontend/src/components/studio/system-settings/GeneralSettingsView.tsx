@@ -1,3 +1,4 @@
+import { DesktopConnections } from "@/desktop/DesktopConnections";
 import { RevealFile } from "@/desktop/RevealFile";
 import { DataDirectory, KeepAwake } from "@/desktop/DesktopSettings";
 import { useDesktopHost } from "@/desktop/host";
@@ -71,6 +72,7 @@ export function GeneralSettingsView() {
         </div>
       </SettingCard>
       {desktop?.capabilities.keepAwake && <KeepAwake desktop={desktop} />}
+      {desktop?.capabilities.remoteConnections && <DesktopConnections desktop={desktop} />}
       {desktop?.mode !== "local" && <SettingCard title={t("settings_login_title")}><LoginRow /></SettingCard>}
     </div>
   );

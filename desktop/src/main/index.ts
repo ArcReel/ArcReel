@@ -1,4 +1,7 @@
 import { createRequire } from "node:module";
+import { TargetStore, normalizeRemoteUrl } from "./target-store";
+import { probeRemote } from "./remote-probe";
+import { installMenu } from "./menu";
 import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
 import { DesktopUpdater } from "./updater";
@@ -31,6 +34,12 @@ import { join, resolve, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   LOCAL_APP_ORIGIN,
+  createLocalCapabilities,
+  createRemoteCapabilities,
+  probeErrors,
+  type RemoteError,
+  type RemoteProbeResult,
+  type SavedConnection,
   LOCAL_APP_SCHEME,
   WINDOWS_OVERLAY_HEIGHT,
 } from "../shared/desktop-bridge";
@@ -40,6 +49,7 @@ import {
   NAVIGATE_EVENT,
   DOWNLOAD_EVENT,
   HOST_INFO,
+  STATUS_INFO,
   BOOT_EVENT,
   type Commands,
   type HostInfo,
@@ -92,22 +102,49 @@ const boundsPath = join(profile, "window.json");
 const mac = process.platform === "darwin";
 let win: BrowserWindow;
 let machine: BootStateMachine;
+const targets = new TargetStore(profile);
+const active = targets.getActive();
+let remote =
+  active.kind === "remote"
+    ? targets.list().find((c) => c.id === active.id)
+    : undefined;
+let remoteError: RemoteError | undefined;
+let switching = false;
 let quitting = false;
+const trustedTargetOrigin = () =>
+  remote ? new URL(remote.baseUrl).origin : LOCAL_APP_ORIGIN;
+function trustedURL(value: string) {
+  if (!remote) return trustedLocalURL(value);
+  const url = URL.parse(value);
+  return (
+    !!url &&
+    ["http:", "https:"].includes(url.protocol) &&
+    url.origin === trustedTargetOrigin()
+  );
+}
 let confirming = false;
 let updater: DesktopUpdater;
 const loopback = () => "http://127.0.0.1:" + machine.snapshot.port;
 const zh = () => app.getLocale().startsWith("zh");
-const activity = new ActivityMonitor({
-  mode: "local",
-  enabled: () => config.keepAwakeEnabled,
-  blocker: powerSaveBlocker,
-  background: () =>
-    !win.isDestroyed() && (!win.isFocused() || win.isMinimized()),
-  notify,
-});
+function monitor() {
+  return new ActivityMonitor({
+    mode: remote ? "remote" : "local",
+    enabled: () => config.keepAwakeEnabled,
+    blocker: powerSaveBlocker,
+    background: () =>
+      !win.isDestroyed() && (!win.isFocused() || win.isMinimized()),
+    notify,
+  });
+}
+let activity = monitor();
 
 function send(event: string, value: unknown) {
-  if (!win.isDestroyed() && trustedLocalURL(win.webContents.getURL()))
+  if (
+    win &&
+    !win.isDestroyed() &&
+    trustedURL(win.webContents.getURL()) &&
+    win.webContents.mainFrame.origin === trustedTargetOrigin()
+  )
     win.webContents.send(event, value);
 }
 function notify({ kind, path }: Notice) {
@@ -118,12 +155,13 @@ function notify({ kind, path }: Notice) {
     approval: ["Agent 等待审批", "Agent needs approval"],
     question: ["Agent 等待回答", "Agent has a question"],
   };
+  const owner = win;
   const notice = new Notification({
     title: "ArcReel",
     body: messages[kind][zh() ? 0 : 1],
   });
   notice.on("click", () => {
-    if (win.isDestroyed()) return;
+    if (owner !== win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -138,23 +176,37 @@ async function shutdown() {
   await machine.stop();
 }
 
+async function confirmActiveWork(switchTarget: boolean) {
+  await activity.refresh();
+  if (!activity.hasActiveWork() || win.isDestroyed()) return true;
+  const action = switchTarget
+    ? zh()
+      ? "切换"
+      : "Switch"
+    : zh()
+      ? "退出"
+      : "Quit";
+  const answer = await dialog.showMessageBox(win, {
+    type: "warning",
+    message: switchTarget
+      ? zh()
+        ? "仍有任务或 Agent 会话正在进行，确定切换工作区？"
+        : "Tasks or agent sessions are active. Switch workspace?"
+      : zh()
+        ? "仍有任务或 Agent 会话正在进行，确定退出？"
+        : "Tasks or agent sessions are active. Quit anyway?",
+    buttons: [zh() ? "取消" : "Cancel", action],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return answer.response === 1;
+}
+
 async function requestQuit() {
   if (quitting || confirming) return;
   confirming = true;
   try {
-    await activity.refresh();
-    if (activity.hasActiveWork() && !win.isDestroyed()) {
-      const answer = await dialog.showMessageBox(win, {
-        type: "warning",
-        message: zh()
-          ? "仍有任务或 Agent 会话正在进行，确定退出？"
-          : "Tasks or agent sessions are active. Quit anyway?",
-        buttons: zh() ? ["取消", "退出"] : ["Cancel", "Quit"],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (answer.response !== 1) return;
-    }
+    if (!(await confirmActiveWork(false))) return;
     await shutdown();
     app.quit();
   } finally {
@@ -174,9 +226,11 @@ if (
     win.show();
     win.focus();
   });
-  app.on("window-all-closed", () => app.quit());
+  app.on("window-all-closed", () => {
+    if (!switching) app.quit();
+  });
   app.on("before-quit", (event) => {
-    if (!machine || machine.snapshot.state === "stopped") return;
+    if (!machine || quitting) return;
     event.preventDefault();
     void requestQuit();
   });
@@ -217,65 +271,10 @@ async function launch() {
   local.protocol.handle(LOCAL_APP_SCHEME, (request) =>
     localProxy(request, machine.snapshot.port),
   );
-  const { isMaximized, ...bounds } = restoreWindowState(boundsPath, [
-    screen.getPrimaryDisplay().workArea,
-    ...screen.getAllDisplays().map((d) => d.workArea),
-  ]);
-  win = new BrowserWindow({
-    ...bounds,
-    minWidth: minimum.width,
-    minHeight: minimum.height,
-    backgroundColor: canvasColor(),
-    ...(mac
-      ? ({
-          titleBarStyle: "hiddenInset",
-          trafficLightPosition: { x: 18, y: 19 },
-        } as const)
-      : ({ titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay() } as const)),
-    autoHideMenuBar: true,
-    webPreferences: {
-      session: local,
-      preload: join(import.meta.dirname, "../preload/index.cjs"),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-    },
-  });
-  if (isMaximized) win.maximize();
-  win.on("close", (event) => {
-    if (!quitting && machine) {
-      event.preventDefault();
-      void requestQuit();
-    }
-  });
-  win.on("close", () =>
-    saveWindowState(boundsPath, {
-      ...win.getNormalBounds(),
-      isMaximized: win.isMaximized(),
-    }),
-  );
   nativeTheme.on("updated", () => {
-    if (win.isDestroyed()) return;
+    if (!win || win.isDestroyed()) return;
     win.setBackgroundColor(canvasColor());
     if (!mac) win.setTitleBarOverlay(titleBarOverlay());
-  });
-  const contents = win.webContents;
-  contents.on("will-navigate", (event) => {
-    if (!trustedLocalURL(event.url)) event.preventDefault();
-  });
-  contents.on("will-redirect", (event) => {
-    if (!trustedLocalURL(event.url)) event.preventDefault();
-  });
-  contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) void openExternal(url).catch(console.error);
-    return { action: "deny" };
-  });
-  local.on("will-download", (_, item, source) => {
-    if (source !== contents || !trustedLocalURL(contents.getURL())) return;
-    item.once("done", (_, state) => {
-      if (state === "completed") send(DOWNLOAD_EVENT, item.getSavePath());
-    });
   });
   updater = new DesktopUpdater(
     (state) => send(UPDATE_EVENT, state),
@@ -303,7 +302,8 @@ async function launch() {
     },
     spawn: (report) => spawnSidecar(runtime, dataDir, logs, report),
     publish(snapshot) {
-      if (quitting || win.isDestroyed()) return;
+      if (quitting || remote || win.isDestroyed()) return;
+      const contents = win.webContents;
       if (snapshot.state === "ready") activity.start(loopback());
       else activity.stop();
       if (snapshot.state === "ready")
@@ -319,8 +319,178 @@ async function launch() {
     },
   });
   registerIPC();
-  await win.loadURL(statusURL);
-  if (!quitting) await machine.start();
+  await openTarget();
+}
+
+function rememberWindow(window: BrowserWindow) {
+  saveWindowState(boundsPath, {
+    ...window.getNormalBounds(),
+    isMaximized: window.isMaximized(),
+  });
+}
+
+function createMainWindow(partitionName: string) {
+  const partition = session.fromPartition(partitionName);
+  const { isMaximized, ...bounds } = restoreWindowState(boundsPath, [
+    screen.getPrimaryDisplay().workArea,
+    ...screen.getAllDisplays().map((d) => d.workArea),
+  ]);
+  const window = new BrowserWindow({
+    ...bounds,
+    minWidth: minimum.width,
+    minHeight: minimum.height,
+    backgroundColor: canvasColor(),
+    ...(mac
+      ? ({
+          titleBarStyle: "hiddenInset",
+          trafficLightPosition: { x: 18, y: 19 },
+        } as const)
+      : ({
+          titleBarStyle: "hidden",
+          titleBarOverlay: titleBarOverlay(),
+        } as const)),
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: partition,
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    },
+  });
+  if (isMaximized) window.maximize();
+  window.on("close", (event) => {
+    if (!quitting && machine) {
+      event.preventDefault();
+      void requestQuit();
+    }
+  });
+  window.on("close", () => rememberWindow(window));
+  const contents = window.webContents;
+  const external = (url: string) => {
+    if (/^https?:/i.test(url)) void openExternal(url).catch(console.error);
+  };
+  const guard = (
+    event: Electron.Event & { url: string; isMainFrame: boolean },
+  ) => {
+    if (trustedURL(event.url)) return;
+    event.preventDefault();
+    external(event.url);
+    if (event.isMainFrame && remote && !trustedURL(contents.getURL()))
+      void showRemoteError(remote, probeErrors.server);
+  };
+  contents.on("will-navigate", guard);
+  contents.on("will-redirect", guard);
+  contents.setWindowOpenHandler(({ url }) => {
+    external(url);
+    return { action: "deny" };
+  });
+  contents.on("did-navigate", () => {
+    if (window === win && remote) activity.stop();
+  });
+  contents.on("did-fail-load", (_, code, description, url, main) => {
+    if (window === win && remote && main && code !== -3 && url !== statusURL)
+      void showRemoteError(remote, description || probeErrors.unreachable);
+  });
+  const download = (
+    _: Electron.Event,
+    item: Electron.DownloadItem,
+    source: Electron.WebContents,
+  ) => {
+    if (source !== contents || !trustedURL(contents.getURL())) return;
+    item.once("done", (_, state) => {
+      if (window === win && state === "completed")
+        send(DOWNLOAD_EVENT, item.getSavePath());
+    });
+  };
+  partition.on("will-download", download);
+  window.once("closed", () => partition.off("will-download", download));
+  return window;
+}
+
+function rebuildMenu() {
+  installMenu(zh(), remote, targets.list(), (next) => {
+    if (remote?.id === next?.id) return;
+    void switchWorkspace(next).catch(console.error).finally(rebuildMenu);
+  });
+}
+
+async function showRemoteError(connection: SavedConnection, error: string) {
+  if (remote !== connection || quitting || win.isDestroyed()) return;
+  activity.stop();
+  remoteError = { ...connection, mode: "remote-error", error };
+  if (win.webContents.getURL() === statusURL)
+    win.webContents.send(BOOT_EVENT, remoteError);
+  else await win.loadURL(statusURL).catch(console.error);
+}
+
+async function connect(connection: SavedConnection, probe?: RemoteProbeResult) {
+  const result = probe ?? (await probeRemote(connection.baseUrl));
+  if (remote !== connection || quitting || win.isDestroyed()) return;
+  if (!result.ok) return showRemoteError(connection, result.error);
+  remoteError = undefined;
+  // did-fail-load owns the error page. An aborted navigation can also be a normal redirect.
+  await win.loadURL(connection.baseUrl).catch(() => {});
+}
+
+async function openTarget(probe?: RemoteProbeResult) {
+  const previous = win;
+  if (previous) rememberWindow(previous);
+  win = createMainWindow(
+    remote ? "persist:remote-" + remote.id : "persist:local",
+  );
+  previous?.destroy();
+  rebuildMenu();
+  if (remote) {
+    // A slow remote document must never lock the native workspace menu.
+    void connect(remote, probe);
+    return;
+  }
+  const owner = win;
+  await owner.loadURL(statusURL);
+  if (!quitting && owner === win) await machine.start();
+}
+
+async function switchWorkspace(
+  next?: Omit<SavedConnection, "id">,
+  removeActive = false,
+) {
+  if (switching || quitting || confirming || (!remote && !next)) return;
+  switching = true;
+  try {
+    const baseUrl = next && normalizeRemoteUrl(next.baseUrl);
+    const result = baseUrl ? await probeRemote(baseUrl) : undefined;
+    // Keep a new, mistyped address out of the profile. Saved connections can
+    // still be selected offline so that the recovery page can repair them.
+    if (
+      result &&
+      !result.ok &&
+      !targets.list().some((c) => c.baseUrl === baseUrl)
+    )
+      throw Error(result.error);
+    if (quitting || confirming) return;
+    confirming = true;
+    try {
+      if (!(await confirmActiveWork(true))) return;
+      const wasLocal = !remote;
+      if (next) remote = targets.upsertAndActivate(next);
+      else {
+        if (removeActive && remote) targets.remove(remote.id);
+        else targets.setLocal();
+        remote = undefined;
+      }
+      remoteError = undefined;
+      activity.stop();
+      if (wasLocal) await machine.stop();
+      activity = monitor();
+    } finally {
+      confirming = false;
+    }
+    await openTarget(result);
+  } finally {
+    switching = false;
+  }
 }
 
 function registerIPC() {
@@ -339,8 +509,9 @@ function registerIPC() {
     return (
       (scope !== "app" && frame.url === statusURL) ||
       (scope !== "status" &&
-        trustedLocalURL(frame.url) &&
-        machine.snapshot.state === "ready")
+        trustedURL(frame.url) &&
+        frame.origin === trustedTargetOrigin() &&
+        (!!remote || machine.snapshot.state === "ready"))
     );
   }
   function handle<K extends keyof Commands>(
@@ -350,20 +521,42 @@ function registerIPC() {
   ) {
     ipcMain.handle(channel(key), (event, ...args) => {
       if (!allowed(event, scope)) throw Error("Untrusted sender");
+      if (
+        remote &&
+        [
+          "data",
+          "changeDataDir",
+          "logs",
+          "copy",
+          "exportBundle",
+          "getKeepAwakeEnabled",
+          "setKeepAwakeEnabled",
+        ].includes(key)
+      )
+        throw Error("Local workspace only");
       return Reflect.apply(fn, null, args);
     });
   }
+  ipcMain.on(STATUS_INFO, (event) => {
+    event.returnValue = allowed(event, "status");
+  });
   ipcMain.on(HOST_INFO, (event) => {
     event.returnValue = allowed(event, "app")
       ? ({
           os: mac ? "darwin" : "win32",
           insets: getChromeInsets(process.platform),
-          target: {
-            id: "local",
-            label: "ArcReel",
-            baseUrl: null,
-            loopbackUrl: loopback(),
-          },
+          mode: remote ? "remote" : "local",
+          capabilities: remote
+            ? createRemoteCapabilities()
+            : createLocalCapabilities(),
+          target: remote
+            ? { ...remote, loopbackUrl: null }
+            : {
+                id: "local",
+                label: "ArcReel",
+                baseUrl: null,
+                loopbackUrl: loopback(),
+              },
         } satisfies HostInfo)
       : null;
   });
@@ -371,7 +564,7 @@ function registerIPC() {
     releaseVersion: app.isPackaged
       ? app.getVersion()
       : (machine.snapshot.engineVersion ?? app.getVersion()),
-    engineVersion: machine.snapshot.engineVersion ?? null,
+    engineVersion: remote ? null : (machine.snapshot.engineVersion ?? null),
   });
   handle("versions", async () => versions());
   handle("getUpdateState", async () => updater.state);
@@ -379,7 +572,7 @@ function registerIPC() {
   handle("restartToUpdate", async () => {
     if (!activity.hasActiveWork()) await activity.refresh();
     return updater.restart(
-      activity.hasActiveWork() || confirming || quitting,
+      activity.hasActiveWork() || switching || confirming || quitting,
       shutdown,
     );
   });
@@ -393,6 +586,7 @@ function registerIPC() {
       await activity.refresh();
       if (
         quitting ||
+        switching ||
         confirming ||
         machine.snapshot.state !== "ready" ||
         activity.hasActiveWork()
@@ -410,7 +604,7 @@ function registerIPC() {
     detectJianyingDraftDir(process.platform, app.getPath("home"), env),
   );
   handle("installJianyingDraft", (params) =>
-    installJianyingDraft(params, loopback()),
+    installJianyingDraft(params, remote ? trustedTargetOrigin() : loopback()),
   );
   handle("exportBundle", async () => {
     try {
@@ -476,10 +670,38 @@ function registerIPC() {
     },
     "both",
   );
-  handle("state", async () => machine.snapshot, "status");
+  handle("list", async () => targets.list());
+  handle("probeRemote", probeRemote);
+  handle("switchToRemote", ({ label, baseUrl }) =>
+    switchWorkspace({ label, baseUrl }),
+  );
+  handle("switchToLocal", () => switchWorkspace(), "both");
+  handle("remove", async (id) => {
+    if (remote && remote.id === id) return switchWorkspace(undefined, true);
+    targets.remove(id);
+    rebuildMenu();
+  });
+  handle("setRemoteSession", async (authenticated, token) => {
+    if (!remote) throw Error("Remote workspace only");
+    if (authenticated)
+      activity.start(trustedTargetOrigin(), token ?? undefined);
+    else activity.stop();
+  });
+  handle("state", async () => remoteError ?? machine.snapshot, "status");
+  handle(
+    "updateRemoteUrl",
+    async (url) => {
+      if (!remote || !remoteError) throw Error("No failed connection");
+      remote = targets.updateUrl(remote.id, url);
+      rebuildMenu();
+      await connect(remote);
+    },
+    "status",
+  );
   handle(
     "retry",
     async () => {
+      if (remote) return connect(remote);
       if (machine.snapshot.state === "maintenance") await machine.retry();
     },
     "status",

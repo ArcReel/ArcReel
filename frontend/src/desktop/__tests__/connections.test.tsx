@@ -1,0 +1,88 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { API } from "@/api";
+import { AccountRow } from "@/components/studio/shared/AccountRow";
+import { GeneralSettingsView, StorageSettingsView } from "@/components/studio/system-settings/GeneralSettingsView";
+import { ExternalAgentSection } from "@/components/studio/system-settings/agent-access/ExternalAgentSection";
+import { createRemoteCapabilities, probeErrors } from "../../../../desktop/src/shared/desktop-bridge";
+import { getDesktopHost } from "../host";
+
+const current = { id: "a", label: "Studio A", baseUrl: "https://a" };
+const other = { id: "b", label: "Studio B", baseUrl: "https://b" };
+function remote() {
+  const connections = {
+    list: vi.fn().mockResolvedValue([current, other]),
+    probeRemote: vi.fn().mockResolvedValue({ ok: true, authEnabled: true }),
+    switchToLocal: vi.fn(), switchToRemote: vi.fn(), remove: vi.fn(),
+  };
+  vi.stubGlobal("arcreelDesktop", {
+    bridgeVersion: 1, mode: "remote", capabilities: createRemoteCapabilities(),
+    target: { ...current, loopbackUrl: "http://127.0.0.1:12410" }, connections,
+  });
+  return connections;
+}
+beforeEach(() => {
+  vi.spyOn(API, "getAuthStatus").mockResolvedValue({ enabled: false });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("leaves the browser settings and account menu unchanged", async () => {
+  expect(getDesktopHost()).toBeNull();
+  render(<><GeneralSettingsView /><AccountRow global /></>);
+  await userEvent.click(screen.getByTestId("lobby-account"));
+  expect(await screen.findByText(/AUTH_ENABLED=true/)).toBeVisible();
+  expect(screen.queryByText("工作区连接")).not.toBeInTheDocument();
+  expect(screen.queryByText("管理连接…")).not.toBeInTheDocument();
+});
+
+it("keeps remote auth guidance and switches from the account popover", async () => {
+  const connections = remote();
+  render(<AccountRow global />);
+  await userEvent.click(screen.getByTestId("lobby-account"));
+  expect(await screen.findByText("远程 · Studio A")).toBeVisible();
+  expect(screen.getByText(/AUTH_ENABLED/)).toBeVisible();
+  expect(screen.getByText("管理连接…")).toHaveAttribute("href", "/app/settings?section=general#desktop-connections");
+  await userEvent.click(await screen.findByText("Studio B"));
+  expect(connections.switchToRemote).toHaveBeenCalledWith(other);
+  await userEvent.click(screen.getByText("切回本机"));
+  expect(connections.switchToLocal).toHaveBeenCalled();
+});
+
+it("probes, connects and removes workspaces without exposing local power controls", async () => {
+  const connections = remote();
+  const user = userEvent.setup();
+  render(<GeneralSettingsView />);
+  const card = within(await screen.findByRole("region", { name: "工作区连接" }));
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  await user.type(card.getByLabelText("连接名称"), "C");
+  await user.type(card.getByLabelText("远程实例地址"), "https://c");
+  connections.probeRemote.mockResolvedValueOnce({ ok: false, error: probeErrors.timeout });
+  await user.click(card.getByText("测试连接"));
+  expect(await card.findByRole("alert")).toHaveTextContent("连接超时");
+  await user.click(card.getByText("测试连接"));
+  expect(connections.probeRemote).toHaveBeenCalledWith("https://c");
+  expect(await card.findByRole("status")).toHaveTextContent("需要登录");
+  await user.click(card.getByText("连接并切换"));
+  expect(connections.switchToRemote).toHaveBeenCalledWith({ label: "C", baseUrl: "https://c" });
+  await user.click(card.getByText("切换"));
+  expect(connections.switchToRemote).toHaveBeenLastCalledWith(other);
+  connections.list.mockResolvedValue([current]);
+  await user.click(card.getAllByText("删除")[1]);
+  expect(connections.remove).toHaveBeenCalledWith("b");
+  expect(card.queryByText("Studio B")).not.toBeInTheDocument();
+  await user.click(card.getByText("切回本机"));
+  expect(connections.switchToLocal).toHaveBeenCalled();
+});
+
+it("uses web diagnostics and the page origin for remote MCP", async () => {
+  remote();
+  vi.spyOn(API, "listApiKeys").mockResolvedValue([]);
+  render(<><StorageSettingsView section="diagnostics" /><ExternalAgentSection focusTokens={false} /></>);
+  expect(screen.queryByText(/本地数据目录|打开日志目录|导出合并诊断包/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText("手动配置"));
+  expect(screen.getByText(window.location.origin + "/mcp")).toBeVisible();
+});
