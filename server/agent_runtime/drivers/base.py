@@ -4,13 +4,15 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import shutil
+import subprocess
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.infra.async_thread import run_noninterruptible_async
+from lib.infra.async_thread import run_noninterruptible_async, settle_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.driver import (
     EngineError,
@@ -18,6 +20,7 @@ from server.agent_runtime.driver import (
     EngineSessionHandle,
     EngineSessionSpec,
 )
+from server.agent_runtime.process_registry import register_process, terminate_group
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +45,47 @@ async def iter_json_object_lines(
             yield frame
 
 
+_leases: dict[asyncio.subprocess.Process, Path | None] = {}
+
+
+async def spawn_cli(
+    *args: str, engine: str, spec: EngineSessionSpec | None = None, **kwargs: Any
+) -> asyncio.subprocess.Process:
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    proc = await asyncio.create_subprocess_exec(*args, **kwargs)
+    if getattr(proc, "pid", None) is None:
+        return proc
+
+    async def register() -> None:
+        _leases[proc] = await asyncio.to_thread(
+            register_process, proc.pid, spec.data_root if spec else None, spec.session_id if spec else "probe", engine
+        )
+
+    _leases[proc] = None
+    try:
+        await settle_transaction(register())
+    except BaseException:
+        await run_noninterruptible_async(terminate_subprocess(proc))
+        raise
+    return proc
+
+
 async def terminate_subprocess(proc: asyncio.subprocess.Process, *, grace_seconds: float = 2.0) -> None:
     """Terminate a child process gracefully, escalating to SIGKILL on timeout."""
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError, OSError):
-            proc.terminate()
+    if proc in _leases:
+        await asyncio.to_thread(terminate_group, proc.pid, grace_seconds)
+        await proc.wait()
+        lease = _leases.pop(proc, None)
+        if lease is not None:
+            await asyncio.to_thread(lease.unlink, missing_ok=True)
+        return
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.terminate()
     try:
         async with asyncio.timeout(grace_seconds):
             await proc.wait()
@@ -73,12 +112,14 @@ async def shutdown_subprocess(
     """Close stdin, optionally wait for clean exit, then terminate/kill if still alive."""
     if proc is None:
         return
+    if os.name == "nt" and proc in _leases:
+        await terminate_subprocess(proc, grace_seconds=terminate_grace)
+        return
     close_subprocess_stdin(proc)
     if close_stdin_wait is not None:
         try:
             async with asyncio.timeout(close_stdin_wait):
                 await proc.wait()
-            return
         except TimeoutError:
             pass
     await terminate_subprocess(proc, grace_seconds=terminate_grace)
@@ -115,12 +156,15 @@ async def probe_cli_version(
     *,
     args: Sequence[str] = ("--version",),
     timeout_seconds: float = 10.0,
+    engine: str | None = None,
 ) -> str | None:
     """Run ``<cli_path> --version`` and return the first non-empty output line."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_cli(
             cli_path,
             *args,
+            engine=engine or Path(cli_path).name,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=dict(env),
@@ -131,11 +175,9 @@ async def probe_cli_version(
         async with asyncio.timeout(timeout_seconds):
             out, err = await proc.communicate()
     except TimeoutError:
-        await run_noninterruptible_async(terminate_subprocess(proc))
         return None
-    except BaseException:
+    finally:
         await run_noninterruptible_async(terminate_subprocess(proc))
-        raise
     if proc.returncode != 0:
         return None
     text = (out or err).decode("utf-8", errors="replace").strip()
@@ -245,5 +287,6 @@ __all__ = [
     "fail_pending_futures",
     "probe_cli_version",
     "shutdown_subprocess",
+    "spawn_cli",
     "terminate_subprocess",
 ]

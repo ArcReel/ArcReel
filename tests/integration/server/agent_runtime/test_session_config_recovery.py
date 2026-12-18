@@ -181,6 +181,7 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
         await waiting.wait()
     [listed] = await service.list_sessions("demo")
     assert (listed.status, listed.attention) == ("running", "approval")
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("waiting", None, "resident")
 
     await service.respond_approval(meta.id, "gen", ApprovalResolution(decision="allow_once"))
     async with asyncio.timeout(5):
@@ -188,8 +189,15 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
         await completed.wait()
     [listed] = await service.list_sessions("demo")
     assert (listed.status, listed.attention) == ("completed", None)
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("idle", "completed", "resident")
+    await service.session_manager.close_session(meta.id)
+    [listed] = await service.list_sessions("demo")
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("idle", "completed", "detached")
     assert {project for project, _ in activity} == {"demo"}
-    assert [(p["status"], p["attention"]) for _, p in activity][-2:] == [("running", None), ("completed", None)]
+    assert [(p["status"], p["attention"]) for _, p in activity if p["process_status"] == "resident"][-2:] == [
+        ("running", None),
+        ("completed", None),
+    ]
 
 
 async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_projects(runtime, tmp_path, file_db_factory):
@@ -245,10 +253,11 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     async with asyncio.timeout(5):
         await asyncio.gather(approval.wait(), completed.wait())
     assert await active() == expected
-    # 驻留会话出错后仍需从大厅定位；恢复后立刻从错误计数中移除。
+    # 驻留进程上次出错或已完成，都不计入活跃会话。
     resident = service.session_manager.sessions[finished.id]
     resident.status = "error"
-    assert await active() == expected | {("demo", finished.id, "已结束", "error", None)}
+    assert await active() == expected
+    assert (await service.get_session(finished.id)).last_outcome == "error"
     resident.status = "completed"
     assert await active() == expected
 

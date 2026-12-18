@@ -8,8 +8,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.permissions import SESSION_ALLOWABLE_CATEGORIES, ApprovalCategory, PermissionMode
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
@@ -69,39 +67,25 @@ class SessionLifecycle:
     def __init__(self, host: SessionManager) -> None:
         self._host = host
 
-    async def resolve_max_sessions(self) -> int:
-        if self._host.max_sessions is not None:
-            return max(1, self._host.max_sessions)
-        try:
-            factory = self._host._db_session_factory()
-            async with factory() as db:
-                raw = await SystemSettingRepository(db).get("agent_max_concurrent_sessions")
-            return max(1, int(raw)) if raw else 5
-        except SQLAlchemyError, OSError, ValueError, TypeError:
-            logger.warning("读取 agent_max_concurrent_sessions 配置失败，使用默认值 5", exc_info=True)
-            return 5
-
-    async def resolve_idle_timeout_seconds(self) -> float:
-        if self._host.idle_timeout_seconds is not None:
-            return float(self._host.idle_timeout_seconds)
-        try:
-            factory = self._host._db_session_factory()
-            async with factory() as db:
-                raw = await SystemSettingRepository(db).get("agent_session_cleanup_delay_seconds")
-            return float(max(10, int(raw))) if raw else 300.0
-        except SQLAlchemyError, OSError, ValueError, TypeError:
-            logger.warning("读取 agent_session_cleanup_delay_seconds 配置失败，使用默认值 300", exc_info=True)
-            return 300.0
+    def _idle_cutoff(self, managed: ManagedSession) -> float:
+        timeout = self._host.idle_timeout_seconds
+        if timeout is None:
+            if managed.channel.subscriber_count:
+                timeout = 12 * 60 * 60
+            else:
+                timeout = 120 if managed.handle.capabilities.supports_cold_resume else 1800
+        return time.monotonic() - timeout
 
     async def evict_idle_sessions(self) -> None:
-        idle_timeout = await self.resolve_idle_timeout_seconds()
-        cutoff = time.monotonic() - idle_timeout
         for managed in list(self._host.sessions.values()):
-            if managed.can_evict(idle_before=cutoff):
-                await self.close_resident(managed, reason="idle timeout", only_if_idle=True, idle_before=cutoff)
+            if managed.can_evict(idle_before=self._idle_cutoff(managed)):
+                await self.close_resident(managed, reason="idle timeout", only_if_idle=True, check_timeout=True)
 
     async def evict_if_at_capacity(self, *, excluding: str | None = None) -> None:
-        max_sessions = await self.resolve_max_sessions()
+        # An explicit host limit is optional. Legacy persisted settings are ignored.
+        max_sessions = self._host.max_sessions
+        if max_sessions is None:
+            return
         while len(self._host.sessions) >= max_sessions:
             candidates = (m for sid, m in self._host.sessions.items() if sid != excluding and m.can_evict())
             oldest = min(candidates, key=lambda m: m.last_activity, default=None)
@@ -322,6 +306,7 @@ class SessionLifecycle:
         permissions = SessionPermissions(mode=effective_permission, prompt=on_approval, ready=False)
         mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions)
         handle = None
+        self._host.starting.add(session_id)
         try:
             effective_mcp_servers = await load_session_mcp_servers(
                 self._host._db_session_factory(),
@@ -432,6 +417,8 @@ class SessionLifecycle:
                 session_id=session_id,
                 sdk_stderr="\n".join(stderr_lines),
             ) from exc
+        finally:
+            self._host.starting.discard(session_id)
 
         return managed
 
@@ -580,6 +567,7 @@ class SessionLifecycle:
             existing_channel=resident.channel if resident else None,
             existing_allowed_rules=resident.session_allowed_rules if resident else None,
         )
+        managed.last_outcome = meta.last_outcome
         try:
             conn = runtime_source.connection
             account_changed = (
@@ -657,7 +645,7 @@ class SessionLifecycle:
             return
         if managed.attention():
             self._cancel_interactions(managed)
-            self._host.notify_activity(sid)
+        self._host.notify_activity(sid, detached=True)
         self._host.sessions.pop(sid)
         if managed.channel.has_subscribers:
             self._host._pending_channels[sid] = managed.channel
@@ -675,12 +663,14 @@ class SessionLifecycle:
         *,
         reason: str,
         only_if_idle: bool = False,
-        idle_before: float | None = None,
+        check_timeout: bool = False,
     ) -> None:
         async with managed.send_lock:
             if self._host.sessions.get(managed.session_id) is not managed:
                 return
-            if only_if_idle and not managed.can_evict(idle_before=idle_before):
+            if only_if_idle and not managed.can_evict(
+                idle_before=self._idle_cutoff(managed) if check_timeout else None
+            ):
                 return
             was_running = managed.status == "running"
             await self._host._event_loop.settle_disconnected_turn(managed)

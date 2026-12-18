@@ -413,20 +413,20 @@ class AssistantService:
         offset: int = 0,
     ) -> list[SessionMeta]:
         sessions = await self.meta_store.list(project_name=project_name, status=status, limit=limit, offset=offset)
-        updated: list[SessionMeta] = []
-        for meta in sessions:
-            resident = self.session_manager.sessions.get(meta.id)
-            if resident is not None:
-                meta = meta.model_copy(update={"status": resident.status, "attention": resident.attention()})
-            updated.append(meta)
-        return await self._enrich_sessions(updated)
+        return await self._enrich_sessions([self._with_runtime(meta) for meta in sessions])
+
+    def _with_runtime(self, meta: SessionMeta) -> SessionMeta:
+        resident = self.session_manager.sessions.get(meta.id)
+        status = resident.status if resident else meta.status
+        state = self.session_manager.session_state(meta.id, status)
+        return meta.model_copy(
+            update={"status": status, "attention": resident.attention() if resident else None, **state.model_dump()}
+        )
 
     async def list_active_sessions(self, user_id: str) -> list[ActiveSession]:
         """以驻留会话为准。落库的 running 可能来自上次启动。"""
         candidates = {
-            sid: managed
-            for sid, managed in self.session_manager.sessions.items()
-            if managed.status in {"running", "error"} or managed.attention()
+            sid: managed for sid, managed in self.session_manager.sessions.items() if managed.state().activity != "idle"
         }
         sessions = await self.meta_store.active_candidates(user_id, list(candidates))
         # 删除会把数据库记录转到墓碑名。先核对归属，不能把墓碑名当项目目录或跟到同名新项目。
@@ -453,7 +453,8 @@ class AssistantService:
             if self.session_manager.sessions.get(meta.id) is not managed or managed.project_name != meta.project_name:
                 continue
             attention = managed.attention()
-            if meta.project_name in existing and (managed.status in {"running", "error"} or attention):
+            state = managed.state()
+            if meta.project_name in existing and state.activity != "idle":
                 active.append(
                     ActiveSession(
                         id=meta.id,
@@ -461,6 +462,7 @@ class AssistantService:
                         title=meta.title,
                         updated_at=meta.updated_at,
                         status=managed.status,
+                        **state.model_dump(),
                         attention=attention,
                         episode_id=managed.active_episode
                         if find_episode(existing[meta.project_name], managed.active_episode)
@@ -485,10 +487,7 @@ class AssistantService:
                 if meta is None:
                     return None
                 meta = await self._ensure_session_config_initialized(meta)
-        if session_id in self.session_manager.sessions:
-            managed = self.session_manager.sessions[session_id]
-            meta = meta.model_copy(update={"status": managed.status, "attention": managed.attention()})
-        return (await self._enrich_sessions([meta]))[0]
+        return (await self._enrich_sessions([self._with_runtime(meta)]))[0]
 
     async def delete_session(self, session_id: str) -> bool:
         async with self._admission_locks.lock_for(session_id):
@@ -1346,7 +1345,7 @@ class AssistantService:
                 }
             )
         return {
-            "session": updated.model_dump(mode="json"),
+            "session": self._with_runtime(updated).model_dump(mode="json"),
             "switch_mode": switch_mode,
             "config_epoch": config_epoch,
             "config_revision": config_revision,
@@ -1403,6 +1402,7 @@ class AssistantService:
         return {
             "session_id": session_id,
             "status": status,
+            **self.session_manager.session_state(session_id, status).model_dump(),
             "entries": entries,
             "draft": draft_state["draft"],
             "draft_rev": draft_state["rev"],
@@ -1646,8 +1646,8 @@ class AssistantService:
     def _sse_event(event: str, data: dict[str, Any]) -> ServerSentEvent:
         return ServerSentEvent(event=event, data=data)
 
-    @staticmethod
     def _build_status_event_payload(
+        self,
         status: SessionStatus,
         session_id: str,
         result_message: dict[str, Any] | None = None,
@@ -1662,6 +1662,7 @@ class AssistantService:
             is_error = True
         payload: dict[str, Any] = {
             "status": status,
+            **self.session_manager.session_state(session_id, status).model_dump(),
             "subtype": subtype,
             "stop_reason": stop_reason,
             "is_error": is_error,

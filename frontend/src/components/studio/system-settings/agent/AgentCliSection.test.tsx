@@ -5,6 +5,7 @@ import { API } from "@/api";
 import { LeaveGuardProvider, useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import type { CliEngineStatus } from "@/types";
 import { AgentCliSection } from "./AgentCliSection";
+import { AgentConfigTab } from "./AgentConfigTab";
 
 function engine(name: string, overrides: Partial<CliEngineStatus> = {}): CliEngineStatus {
   return {
@@ -78,4 +79,14 @@ it("keeps the edited path when save-and-leave fails and permits a successful ret
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存并离开" }));
   await act(async () => {});
   expect(left).toHaveBeenCalledTimes(1);
+});
+
+it("shows Harness configuration without fetching or rendering obsolete runtime limits", async () => {
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
+  const config = vi.spyOn(API, "getSystemConfig");
+  render(<AgentConfigTab />);
+  expect(await screen.findByText("codex")).toBeVisible();
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  expect(screen.queryByText("运行设置")).not.toBeInTheDocument();
+  expect(config).not.toHaveBeenCalled();
 });

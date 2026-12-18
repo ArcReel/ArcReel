@@ -1,3 +1,4 @@
+import { readSessionRuntime } from "@/types/agent/assistant";
 import { API } from "@/api";
 import type { useAssistantStore } from "@/stores/assistant-store";
 import type {
@@ -112,6 +113,11 @@ export function createAssistantStreamController(deps: {
 
       status = nextStatus;
       store.getState().setSessionStatus(nextStatus);
+      const runtime = readSessionRuntime(data);
+      const session = store.getState().sessions.find((row) => row.id === sessionId);
+      if (session && runtime.activity) {
+        store.getState().updateSessionMeta({ ...session, status: nextStatus, ...runtime });
+      }
 
       if (TERMINAL_SESSION_STATUSES.has(nextStatus)) {
         store.getState().setInterrupting(false);

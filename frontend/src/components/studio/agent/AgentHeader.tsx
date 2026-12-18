@@ -67,7 +67,13 @@ export function AgentHeader({ child, onClose }: {
   const { location } = useStudio();
   const { t } = useTranslation("dashboard");
   const session = useAssistantStore(s => s.sessions.find(row => row.id === location.session));
-  const status = useAssistantStore(s => s.pendingQuestion ? "attention" : s.pendingApprovals.length ? null : s.sessionStatus);
+  const status = useAssistantStore(s => {
+    if (s.pendingQuestion || s.pendingApprovals.length || session?.activity === "waiting") return "attention";
+    const current = session?.activity ?? s.sessionStatus;
+    if (current === "running") return "running";
+    if (session?.last_outcome === "error" || current === "error") return "error";
+    return null;
+  });
   const title = child ? deriveDescription(child) || t("subagent_card_label")
     : location.session === NEW_SESSION ? t("studio_session_new") : session ? sessionTitle(session, t) : t("studio_session_untitled");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -76,8 +82,8 @@ export function AgentHeader({ child, onClose }: {
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 px-3">
       <h2 ref={heading} tabIndex={-1} title={title} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none">{title}</h2>
-      {status && !child && <span role="status" className={cn("flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs",
-        status === "attention" ? "text-warn" : status === "error" ? "text-destructive" : status === "running" ? "text-primary" : "text-muted-foreground")}>
+      {status && !child && <span role="status" className={cn("flex items-center gap-1 shrink-0 rounded-full px-2 py-1 text-xs font-medium",
+        status === "attention" ? "bg-warn/14 text-warn" : status === "error" ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary")}>
         <span aria-hidden className="size-1.5 rounded-full bg-current" />{t(`studio_session_status_${status}`)}
       </span>}
       {!child && <ContextUsage key={location.session} />}

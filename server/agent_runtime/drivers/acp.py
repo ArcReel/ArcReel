@@ -59,7 +59,9 @@ from server.agent_runtime.drivers.base import (
     cancel_and_drain_tasks,
     fail_pending_futures,
     iter_json_object_lines,
+    probe_cli_version,
     shutdown_subprocess,
+    spawn_cli,
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -876,9 +878,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
         env = await asyncio.to_thread(build_env)
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_cli(
                 executable,
                 *literal_args,
+                engine="acp",
+                spec=self._spec,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -1716,22 +1720,7 @@ class AcpEngineDriver:
             env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
         cli_version: str | None = None
         if is_ag:
-            try:
-                ver_proc = await asyncio.create_subprocess_exec(
-                    resolved_exe,
-                    "--version",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
-                )
-                async with asyncio.timeout(5.0):
-                    ver_out, _ = await ver_proc.communicate()
-                text = ver_out.decode("utf-8", errors="replace").strip()
-                if text:
-                    cli_version = text.splitlines()[0].strip()[:120]
-            except (OSError, TimeoutError, ValueError) as exc:
-                logger.debug("ACP --version probe failed for %s: %s", resolved_exe, exc)
-                cli_version = None
+            cli_version = await probe_cli_version(resolved_exe, env, timeout_seconds=5.0)
 
         tmp_dir_holder: list[str] = []
 
@@ -1747,10 +1736,11 @@ class AcpEngineDriver:
         try:
             tmp_dir = await run_sync_transaction(_create_probe_dir)
             try:
-                proc = await asyncio.create_subprocess_exec(
+                proc = await spawn_cli(
                     resolved_exe,
                     *probe_args,
                     stdin=asyncio.subprocess.PIPE,
+                    engine="acp",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=tmp_dir,
@@ -1890,9 +1880,10 @@ class AcpEngineDriver:
         cmd = [resolved.executable_path, "acp", "--login"]
         cmd.extend(_antigravity_state_args(state_dir))
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_cli(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
+            engine="acp",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=env,

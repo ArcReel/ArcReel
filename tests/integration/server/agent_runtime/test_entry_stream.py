@@ -10,7 +10,7 @@ from fastapi.sse import ServerSentEvent
 
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.event_log import EventLogService, EventLogStore
-from server.agent_runtime.models import Heartbeat, LiveMessage, SubscriptionReady
+from server.agent_runtime.models import Heartbeat, LiveMessage, SessionState, SubscriptionReady, turn_outcome
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -33,6 +33,9 @@ class _FakeEntrySessionManager:
         self.queue: asyncio.Queue = asyncio.Queue()
         self.draft_state = draft_state or {"draft": None, "rev": 0}
         self.pending = pending or []
+
+    def session_state(self, session_id, status):
+        return SessionState(activity="running" if status == "running" else "idle", last_outcome=turn_outcome(status))
 
     async def get_status(self, session_id):
         return self.status_value
