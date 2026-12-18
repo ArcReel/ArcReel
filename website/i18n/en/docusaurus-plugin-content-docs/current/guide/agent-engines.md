@@ -69,9 +69,11 @@ To connect an external agent, open **Settings → Agent → External Access**. A
   - **Cursor** — Add the configuration to `.cursor/mcp.json`.
   - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 
-The Docker runtime image pre-bundles the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js so unified provider API-key users work out of the box. Claude Code, Codex, Antigravity, and other local ACP agents reuse executables on the runtime environment's `PATH` (the host for source deployments, or binaries installed/mounted inside the container for Docker deployments) or an explicit configured path (local ACP presets also discover and cache entries from the official ACP Registry). For a manual npm installation of Pi in source deployments, run `npm install -g @earendil-works/pi-coding-agent`.
+The Docker image includes the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js. For a source deployment, install Pi with `npm install -g @earendil-works/pi-coding-agent`. You can discover other local ACP programs through the official ACP Registry.
 
-ArcReel checks explicit paths first, then the matching environment variable, then the login shell `PATH`. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
+On Linux or macOS, open **Settings → Agent → Harness** and select **Install** or **Update** beside Claude Code, Codex or Antigravity. ArcReel runs the official installer on the server and checks the version before switching. You can cancel during installation. Keep the Docker data volume when rebuilding the container. It stores command links in `runtime/cli-bin` and installation files in `runtime/managed-cli`.
+
+ArcReel checks explicit paths first, then the matching environment variable, then the managed directory and the system and login shell `PATH`. Update explicit paths manually or clear the override to use the managed version. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -79,11 +81,11 @@ Subscription sign-in strictly delegates to each Harness's official unmodified CL
 
 ### 2.1 Local Browser Sign-In {#oauth-local}
 
-On a workstation with a desktop browser, open Settings → Agent, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
+Add a subscription account in **Settings → Agent → My Agents**. ArcReel detects an existing CLI sign-in on the server. Otherwise select **Get authorization link**, then **Open authorization page**, or copy the link into your browser. Sign-in finishes automatically when the browser can reach the local CLI callback.
 
 ### 2.2 Headless Remote and Docker Sign-In {#oauth-remote}
 
-On a headless Linux server or inside a Docker container, ArcReel presents a device-code flow or an "Open authorization page → paste callback URL" flow directly in the web UI, requiring no SSH terminal access.
+If your browser cannot reach localhost after authorization, copy the entire URL from the address bar, paste it in ArcReel and select **Complete login**. Codex requires the full callback URL. Claude Code and Antigravity also accept a code if the authorization page provides one. If a device code appears, enter it on the authorization page.
 
 To preserve sign-in state across container rebuilds, mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`); if any connection configures a custom `state_dir` outside those four defaults, mount and persist that directory as well (Antigravity multi-profile isolation separates `--gemini-dir`, `--app-data-dir`, and file-backed token storage; see [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore)). On cold resume, if the signed-in subscription account differs from the one that created the session, the composer shows a non-blocking notice and continuing uses the currently signed-in account.
 

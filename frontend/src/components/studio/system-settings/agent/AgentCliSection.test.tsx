@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { LeaveGuardProvider, useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
+import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
+import { createDeferred } from "@/test/deferred";
 import type { CliEngineStatus } from "@/types";
 import { AgentCliSection } from "./AgentCliSection";
 
@@ -78,4 +80,57 @@ it("keeps the edited path when save-and-leave fails and permits a successful ret
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存并离开" }));
   await act(async () => {});
   expect(left).toHaveBeenCalledTimes(1);
+});
+
+it("starts a managed install and cancels only the displayed job", async () => {
+  const job = { action: "install", id: "one", phase: "download", error: null } as const;
+  const missing = engine("codex", { can_install: true });
+  const cancelled = { ...missing, job: { ...job, phase: "cancelled" } } as const;
+  const list = vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [missing] })
+    .mockResolvedValue({ engines: [cancelled] });
+  const start = vi.spyOn(API, "startAgentCliJob").mockResolvedValue(job);
+  const cancel = vi.spyOn(API, "cancelAgentCliJob").mockResolvedValue({ ...job, phase: "cancelled" });
+  const view = render(<><StudioToastOverlay /><AgentCliSection /></>);
+  const card = await screen.findByRole("article", { name: "codex" });
+  fireEvent.click(within(card).getByRole("button", { name: "安装" }));
+  expect(await screen.findByText("正在下载安装程序")).toBeVisible();
+  expect(start).toHaveBeenCalledWith("codex", "install");
+  expect(screen.getByRole("button", { name: "配置路径" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(await screen.findByText("操作已取消")).toBeVisible();
+  expect(cancel).toHaveBeenCalledWith("codex", "one");
+  expect(screen.getByRole("article", { name: "codex" })).not.toHaveTextContent("操作已取消");
+  view.unmount();
+
+  const refresh = createDeferred<{ engines: CliEngineStatus[] }>();
+  list.mockReturnValueOnce(refresh.promise);
+  render(<AgentCliSection />);
+  expect(screen.getByRole("article", { name: "codex" })).not.toHaveTextContent("操作已取消");
+  await act(async () => refresh.resolve({ engines: [{ ...cancelled, installed: true, version: "2.0" }] }));
+  expect(screen.getByText("2.0")).toBeVisible();
+  expect(screen.queryByText("操作已取消")).not.toBeInTheDocument();
+});
+
+it("resumes polling after remount and refreshes the version after publication", async () => {
+  const job = { action: "update", id: "two", phase: "verify", error: null } as const;
+  const current = engine("codex", { can_install: true, installed: true, job, version: "1.0" });
+  const completed = { ...job, phase: "completed" } as const;
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [current] })
+    .mockResolvedValue({ engines: [{ ...current, version: "2.0", job: completed }] });
+  vi.spyOn(API, "getAgentCliJob").mockResolvedValue(completed);
+  render(<AgentCliSection />);
+  expect(await screen.findByText("正在验证版本")).toBeVisible();
+  expect(await screen.findByText("2.0", {}, { timeout: 3000 })).toBeVisible();
+  expect(screen.getByRole("button", { name: "更新" })).toBeEnabled();
+});
+
+it("explains timeouts and permits an update retry", async () => {
+  const job = { action: "update", id: "three", phase: "failed", error: "timeout" } as const;
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("acp", { installed: true, can_install: true, job })] });
+  const retry = vi.spyOn(API, "startAgentCliJob").mockResolvedValue({ ...job, phase: "install", error: null });
+  render(<AgentCliSection />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("操作超时");
+  fireEvent.click(screen.getByRole("button", { name: "更新" }));
+  expect(await screen.findByText("正在安装")).toBeVisible();
+  expect(retry).toHaveBeenCalledWith("acp", "update");
 });

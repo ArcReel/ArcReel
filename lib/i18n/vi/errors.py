@@ -1,4 +1,6 @@
 MESSAGES = {
+    "agent_login_expired": "Phiên đăng nhập đã hết hạn. Hãy lấy liên kết ủy quyền mới.",
+    "agent_callback_invalid": "Kiểm tra xem URL chuyển hướng hoặc mã có đầy đủ và thuộc phiên đăng nhập này không.",
     "cli_operation_failed": "Thao tác CLI thất bại. Hãy xem chi tiết chẩn đoán.",
     "cli_operation_timeout": "Thao tác CLI đã hết thời gian chờ. Hãy thử lại.",
     "cli_operation_cancelled": "Thao tác CLI đã bị hủy.",

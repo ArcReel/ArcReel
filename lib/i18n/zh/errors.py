@@ -1,4 +1,6 @@
 MESSAGES = {
+    "agent_login_expired": "登录已过期，请重新获取授权链接",
+    "agent_callback_invalid": "无法完成登录。请检查回调地址或授权码，确认来自本次登录。",
     "cli_operation_failed": "CLI 操作失败，请查看诊断详情",
     "cli_operation_timeout": "CLI 操作超时，请重试",
     "cli_operation_cancelled": "CLI 操作已取消",
