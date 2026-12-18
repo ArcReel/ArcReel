@@ -262,6 +262,26 @@ async def test_grid_planner_rejects_same_group_resolution_mismatch_and_isolates_
             )
     assert exc_info.value.key == "grid_image_config_mismatch"
 
+    _enable_grid(fake_ctx, groups=1, per_group=10)
+    for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
+        seg["image_resolution"] = "2K" if idx < 9 else "4K"
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        with pytest.raises(GridImageModelMismatch) as exc_9_plus_1:
+            await grid_submission.plan_grid_submission(
+                project=fake_ctx.pm.project_payload,
+                project_path=fake_ctx.project_path,
+                script=fake_ctx.pm.script_payload,
+                script_file="episode_1.json",
+                episode=1,
+                scene_ids=None,
+                missing_only=False,
+                section=section,
+                active_grid_tasks=no_active,
+                large_grid_gate=fake_gate,
+            )
+    assert exc_9_plus_1.value.key == "grid_image_config_mismatch"
+
     _enable_grid(fake_ctx, groups=2, per_group=10)
     for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
         seg["image_resolution"] = "4K" if idx < 10 else "2K"

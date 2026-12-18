@@ -614,14 +614,15 @@ class _Planner:
         )
 
     def _plan_members(self, index: int, members: list[dict[str, Any]], *, missing_only: bool) -> None:
+        from lib.script.shot_models import resolve_grid_spec
+
+        resolve_grid_spec(self._project, self._script, tuple(self._id(item) for item in members))
         # 客户端只提交估算放行的镜头。去掉整块也会移动后续 25 镜的边界，改变通道和参考图上限。
         # 保留跳过和受阻的结论，只重排仍需生成的镜头。每轮要么结束，要么严格缩小选区。
         while members:
             start = len(self._chunks)
             for chunk, layout in self._chunks_of(members):
                 ids = tuple(self._id(item) for item in chunk)
-                from lib.script.shot_models import resolve_grid_spec
-
                 resolve_grid_spec(self._project, self._script, ids)
                 self._add_chunk(index, chunk, layout, ids, missing_only=missing_only)
             planned = self._chunks[start:]

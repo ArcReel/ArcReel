@@ -425,11 +425,23 @@ async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_
         )
     assert exc_info.value.key == "file_view_delete_not_allowed"
 
+    from lib.script.reference_video.execution_checkpoint import FreeVideoSubmissionCheckpoint
+
+    checkpoint = FreeVideoSubmissionCheckpoint(
+        task_id=task_id,
+        scope_kind="project",
+        project_name="demo",
+        provider_id="p",
+        provider_model_id="v",
+        endpoint_guard="guard-1",
+        spec=spec,
+    )
     async with bound_db_factory() as session:
         task_row = await session.get(Task, task_id)
         assert task_row is not None
         task_row.status = "running"
-        task_row.execution_checkpoint_json = {"spec": spec.model_dump(mode="json"), "job_id": "job-1"}
+        task_row.provider_id = "p"
+        task_row.execution_checkpoint_json = checkpoint.to_dict()
         await session.commit()
 
     async with bound_db_factory() as session:
@@ -443,4 +455,64 @@ async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_
         assert restored is not None
         assert restored.project_name == "demo-restored"
         assert restored.payload_json["spec"]["project_name"] == "demo-restored"
+        assert restored.execution_checkpoint_json["project_name"] == "demo-restored"
         assert restored.execution_checkpoint_json["spec"]["project_name"] == "demo-restored"
+        loaded = FreeVideoSubmissionCheckpoint.load(
+            {
+                "task_id": restored.task_id,
+                "task_type": restored.task_type,
+                "project_name": restored.project_name,
+                "scope_kind": restored.scope_kind,
+                "script_file": restored.script_file,
+                "provider_id": restored.provider_id,
+                "execution_checkpoint_json": restored.execution_checkpoint_json,
+            }
+        )
+        assert loaded.project_name == "demo-restored"
+        assert loaded.spec.project_name == "demo-restored"
+
+
+async def test_embedded_agent_cannot_view_or_control_global_tasks(monkeypatch, tmp_path, bound_db_factory):
+    from lib.generation.spec import GenerationSpec
+    from lib.project.project_manager import ProjectManager
+    from server.http.auth import EMBEDDED_AGENT_SUB
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.generation import tasks as tasks_router
+
+    pm = ProjectManager(tmp_path / "projects")
+    use_project_manager(monkeypatch, pm)
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+    use_generation_queue(monkeypatch, queue)
+    monkeypatch.setattr(tasks_router, "get_task_queue", lambda: queue)
+
+    spec = GenerationSpec(
+        scope_kind="global",
+        project_name=None,
+        media_type="image",
+        task_type="free_image",
+        model="p/m",
+        prompt="sunset",
+        count=1,
+    )
+    receipt = await queue.submit_free(spec, "default", None)
+    task_id = receipt["tasks"][0]["task_id"]
+
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
+    )
+    app.include_router(tasks_router.router, prefix="/api/v1")
+    register_error_handlers(app)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/v1/tasks?scope=global")).status_code == 403
+        assert (await client.get("/api/v1/tasks")).json()["items"] == []
+        assert (await client.get("/api/v1/tasks/active")).json()["items"] == []
+        lookup = await client.post("/api/v1/tasks/lookup", json={"task_ids": [task_id]})
+        assert lookup.status_code == 200
+        assert lookup.json()["items"] == []
+        assert lookup.json()["missing_ids"] == [task_id]
+        assert (await client.get(f"/api/v1/tasks/{task_id}")).status_code == 403
+        assert (await client.get(f"/api/v1/tasks/{task_id}/cancel-preview")).status_code == 403
+        assert (await client.post(f"/api/v1/tasks/{task_id}/cancel")).status_code == 403
+        assert (await client.post(f"/api/v1/tasks/{task_id}/retry-download")).status_code == 403
