@@ -477,6 +477,7 @@ async def test_embedded_agent_cannot_view_or_control_global_tasks(monkeypatch, t
     from lib.project.project_manager import ProjectManager
     from server.http.auth import EMBEDDED_AGENT_SUB
     from server.http.error_handlers import register_error_handlers
+    from server.routers.generation import storyboard_batches
     from server.routers.generation import tasks as tasks_router
 
     pm = ProjectManager(tmp_path / "projects")
@@ -502,9 +503,11 @@ async def test_embedded_agent_cannot_view_or_control_global_tasks(monkeypatch, t
         id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
     )
     app.include_router(tasks_router.router, prefix="/api/v1")
+    app.include_router(storyboard_batches.router, prefix="/api/v1")
     register_error_handlers(app)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/v1/tasks/stats")).json()["stats"]["total"] == 0
         assert (await client.get("/api/v1/tasks?scope=global")).status_code == 403
         assert (await client.get("/api/v1/tasks")).json()["items"] == []
         assert (await client.get("/api/v1/tasks/active")).json()["items"] == []
@@ -516,3 +519,9 @@ async def test_embedded_agent_cannot_view_or_control_global_tasks(monkeypatch, t
         assert (await client.get(f"/api/v1/tasks/{task_id}/cancel-preview")).status_code == 403
         assert (await client.post(f"/api/v1/tasks/{task_id}/cancel")).status_code == 403
         assert (await client.post(f"/api/v1/tasks/{task_id}/retry-download")).status_code == 403
+        assert (
+            await client.post(
+                "/api/v1/projects/demo/generation/submit",
+                json={"scope": "batch", "action": "free_image", "prompt": "hi"},
+            )
+        ).status_code == 403

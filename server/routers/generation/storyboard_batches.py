@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
@@ -10,7 +10,7 @@ from lib.generation.generation_queue import GenerationBatchNotFound, get_generat
 from lib.generation.generation_result import GenerationProblemCode
 from lib.infra.api_errors import ApiError
 from lib.project.project_manager import get_project_manager
-from server.http.auth import CurrentUser
+from server.http.auth import CurrentUser, reject_embedded_agent
 from server.services.media.batch_submission import generation_structured
 from server.services.media.generation import (
     GenerationRequest,
@@ -19,7 +19,7 @@ from server.services.media.generation import (
 )
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 
-router = APIRouter(prefix="/projects/{project_name}/generation")
+router = APIRouter(prefix="/projects/{project_name}/generation", dependencies=[Depends(reject_embedded_agent)])
 
 
 async def _run(project_name: str, user_id: str, request: GenerationRequest, *, preview: bool) -> dict[str, Any]:

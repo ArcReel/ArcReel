@@ -1551,8 +1551,12 @@ class TaskRepository(BaseRepository):
         for task_id, model in (await self.session.execute(stmt)).all():
             running[task_id]["model"] = model
 
-    async def get_stats(self, *, project_name: str | None = None, user_id: str | None = None) -> dict[str, int]:
+    async def get_stats(
+        self, *, project_name: str | None = None, user_id: str | None = None, scope_kind: str | None = None
+    ) -> dict[str, int]:
         filters = []
+        if scope_kind:
+            filters.append(Task.scope_kind == scope_kind)
         if user_id:
             filters.append((Task.scope_kind != "global") | (Task.user_id == user_id))
         if project_name:

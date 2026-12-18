@@ -1346,10 +1346,12 @@ class GenerationQueue:
                 page_size=page_size,
             )
 
-    async def get_task_stats(self, project_name: str | None = None, *, user_id: str | None = None) -> dict[str, int]:
+    async def get_task_stats(
+        self, project_name: str | None = None, *, user_id: str | None = None, scope_kind: str | None = None
+    ) -> dict[str, int]:
 
         async with self._task_repo() as repo:
-            return await repo.get_stats(project_name=project_name, user_id=user_id)
+            return await repo.get_stats(project_name=project_name, user_id=user_id, scope_kind=scope_kind)
 
     async def acquire_or_renew_worker_lease(
         self,
