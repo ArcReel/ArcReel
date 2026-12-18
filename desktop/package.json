@@ -1,7 +1,9 @@
 {
   "name": "arcreel-desktop",
   "productName": "ArcReel",
-  "version": "0.0.0",
+  "description": "ArcReel video creation workspace",
+  "author": "ArcReel",
+  "version": "0.40.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.29.0",
@@ -11,7 +13,11 @@
     "test": "vitest run src",
     "build": "node scripts/build.mjs",
     "dev": "pnpm build && node scripts/launch-electron.mjs",
-    "e2e": "playwright test e2e --workers=1 --output=out/test-results"
+    "e2e": "playwright test e2e --workers=1 --output=out/test-results",
+    "package:runtime": "pnpm --dir ../frontend build && uv run --no-project --python 3.14 python scripts/bundle_runtime.py --out-dir staging/runtime --include-frontend",
+    "package": "pnpm build && electron-builder --config electron-builder.cjs --publish never",
+    "verify:packaged": "node scripts/verify-packaged-artifacts.mjs",
+    "smoke:packaged": "node scripts/smoke-packaged.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
@@ -19,9 +25,12 @@
     "@types/yauzl": "^3.4.0",
     "axe-core": "^4.14.1",
     "electron": "^42.0.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "resedit": "1.7.2",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

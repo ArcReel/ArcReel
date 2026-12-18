@@ -88,7 +88,7 @@ def install(python: Path) -> None:
 
 def copy_backend(dest: Path, include_frontend: bool) -> bool:
     frontend = include_frontend and (ROOT / "frontend/dist/index.html").is_file()
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", ".gitkeep")
     names = (*BACKEND_FILES, "frontend/dist") if frontend else BACKEND_FILES
     for name in names:
         src = ROOT / name

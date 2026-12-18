@@ -78,7 +78,9 @@ deploy/production/pgdata/
 
 docs/verification-reports/
 
-desktop/build/
+!desktop/build/
+desktop/build/runtime/
+desktop/staging/
 desktop/resources/runtime/
 desktop/.cache/
 desktop/node_modules/

@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "allowJs": true,
     "types": ["node"],
     "skipLibCheck": true,
     "noEmit": true,
