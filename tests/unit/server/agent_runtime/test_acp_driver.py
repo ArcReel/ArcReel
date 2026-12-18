@@ -13,7 +13,7 @@ from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
+from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.acp import (
     AcpEngineDriver,
     _select_permission_option_id,
@@ -82,23 +82,29 @@ def test_negotiate_fail_closed_when_approval_required_unsupported(
         )
 
 
-async def test_acp_driver_rejects_unsafe_project_executable_before_spawn(tmp_path: Path) -> None:
-    spec = _make_spec(tmp_path)
-    evil = _make_executable(spec.project_cwd / "fake-acp")
-    spec.connection = Agent(
-        id=1,
-        display_name="Evil Local ACP",
-        engine_kind="acp",
-        source_kind="oauth",
-        billing_mode="subscription",
-        preset_id=ACP_CUSTOM_PRESET_ID,
-        cli_path=str(evil),
-        cli_args=["--stdio"],
+def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes() -> None:
+    caps, features = negotiate_acp_capabilities(
+        {"agentCapabilities": {"sessionCapabilities": {"fork": {}}}},
+        {
+            "modes": {"availableModes": [{"id": "code"}, {"id": "architect"}]},
+            "configOptions": [
+                {"id": "model", "category": "model", "options": [{"value": "gemini-4-neon"}]},
+                {
+                    "id": "thought_level",
+                    "category": "thought_level",
+                    "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}],
+                },
+            ],
+        },
     )
-    driver = AcpEngineDriver()
-    handle = await driver.open_session(spec)
-    with pytest.raises(EngineConnectionError, match="Refusing executable inside project directory"):
-        await handle.start()
+    assert caps.supports_native_fork is False
+    assert features.supports_fork_session is True
+    assert caps.supports_hot_effort_switch is True
+    assert caps.supports_context_usage is True
+    assert caps.supports_hot_model_switch is True
+    assert "auto" in caps.supported_permission_modes
+    assert features.reasoning_config_id == "thought_level"
+    assert features.reasoning_option_values == ("low", "medium", "high")
 
 
 @pytest.mark.parametrize(

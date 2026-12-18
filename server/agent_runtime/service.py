@@ -385,7 +385,11 @@ class AssistantService:
                         "permission_mode": resident.permission_mode if resident else mode,
                         "permission_fallback_reason": resident.permissions.fallback_reason
                         if resident
-                        else permission_fallback_reason(meta.permission_mode, mode),
+                        else (
+                            capabilities.fallback_reason(meta.permission_mode, mode)
+                            if capabilities
+                            else permission_fallback_reason(meta.permission_mode, mode)
+                        ),
                         "reasoning_efforts_known": False if missing else cap.reasoning_efforts_known,
                         "allowed_reasoning_efforts": list(cap.allowed_reasoning_efforts),
                         "hide_reasoning_effort": False if missing else cap.hide_reasoning_effort,
@@ -1304,7 +1308,7 @@ class AssistantService:
                     "permission_mode": resident.permission_mode if resident else updated.permission_mode,
                     "permission_fallback_reason": resident.permissions.fallback_reason
                     if resident
-                    else permission_fallback_reason(resolved.config.permission_mode, updated.permission_mode),
+                    else driver.capabilities.fallback_reason(resolved.config.permission_mode, updated.permission_mode),
                 }
             )
         return {

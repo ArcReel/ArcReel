@@ -80,8 +80,17 @@ def normalize_permission_mode(raw: str | None, *, default: PermissionMode = DEFA
     return cast(PermissionMode, cleaned)
 
 
-def permission_fallback_reason(requested: PermissionMode, effective: PermissionMode) -> str | None:
-    return "unsupported_mode" if requested != effective else None
+def permission_fallback_reason(
+    requested: PermissionMode,
+    effective: PermissionMode,
+    *,
+    root_prohibits_full_access: bool = False,
+) -> str | None:
+    if requested == effective:
+        return None
+    if requested == "full-access" and root_prohibits_full_access:
+        return "root_prohibits_full_access"
+    return "unsupported_mode"
 
 
 def resolve_effective_permission_mode(

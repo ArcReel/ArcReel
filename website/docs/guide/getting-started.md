@@ -119,11 +119,11 @@ http://localhost:1241
 
 ### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → 供应商与模型」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 供应商与模型 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像未预装 Claude Code、Codex 或 Pi CLI；若准备用供应商文本模型驱动 ArcReel Agent，需先按第 3.2 节确认对应智能体 CLI 已安装并就绪。
+在「设置 → 供应商与模型」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 供应商与模型 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像已预装 Pi CLI，仅配置统一供应商 API 密钥即可开箱即用；若需使用 Claude Code、Codex 或 Antigravity，请在宿主机安装对应 CLI 并在第 3.2 节确认探测状态。
 
 ### 3.2 确认智能体 CLI 就绪与可选直连设置 {#configure-assistant}
 
-在「设置 → Agent → 我的 Agent」点击「添加 Agent」。选择供应商模型、订阅账号（OAuth）或本地 ACP 程序，再设置新会话的默认模型、推理强度和权限。需要[安装托管版本](./agent-engines.md#cli-lifecycle)时，打开「Agent → Harness」。
+在「设置 → Agent → 我的 Agent」点击「添加 Agent」。选择供应商模型、订阅账号（OAuth）或本地 ACP 程序，再设置新会话的默认模型、推理强度和权限。如需查看本机 CLI 探测状态或指定可执行文件路径，打开「Agent → Harness」（见[CLI 探测与路径配置](./agent-engines.md#cli-lifecycle)）。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 

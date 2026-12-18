@@ -80,7 +80,7 @@ docker compose up -d --force-recreate
 
 这些提示表示底层智能体 CLI 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
 
-1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。Claude Code、Codex、Pi 和 Antigravity 均可在「设置 → Agent」[安装托管版本](./agent-engines.md#cli-lifecycle)。
+1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。可在「设置 → Agent → Harness」查看本机 CLI 探测状态并[配置路径](./agent-engines.md#cli-lifecycle)（Docker 镜像已内置 Pi CLI）。
 2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
 3. OAuth 接入在容器重建后是否挂载了对应 Harness 的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
 4. 在「设置 → 存储与回收站 → 诊断」下载诊断包，查看报错时间点附近的具体上游状态码。

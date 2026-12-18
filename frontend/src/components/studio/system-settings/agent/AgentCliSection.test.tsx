@@ -3,28 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { LeaveGuardProvider, useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
-import { useAppStore } from "@/stores/app-store";
-import { createDeferred } from "@/test/deferred";
-import type { CliEngineStatus, CliJobStatus } from "@/types";
+import type { CliEngineStatus } from "@/types";
 import { AgentCliSection } from "./AgentCliSection";
 
-function job(engine: string): CliJobStatus {
-  return {
-    engine_kind: engine,
-    job_id: engine + "-install",
-    action: "install",
-    status: "running",
-    stage: "downloading",
-    progress_percent: 10,
-    version: null,
-    error: null,
-    message: null,
-    started_at: "",
-    finished_at: null,
-  };
-}
-
-function engine(name: string, activeJob: CliJobStatus | null = null): CliEngineStatus {
+function engine(name: string, overrides: Partial<CliEngineStatus> = {}): CliEngineStatus {
   return {
     engine_kind: name,
     display_name: name,
@@ -34,56 +16,38 @@ function engine(name: string, activeJob: CliJobStatus | null = null): CliEngineS
     resolved_source: "none",
     explicit_path: null,
     version: null,
-    install_channel: "none",
-    update_policy: "managed_verified",
-    supports_managed_distribution: true,
-    managed_version: null,
-    managed_versions: [],
-    active_lease_count: 0,
-    update_command: null,
-    manual_install_hint: "",
-    active_job: activeJob,
+    manual_install_hint: `npm install -g ${name}`,
+    ...overrides,
   };
 }
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-async function tick() {
-  await act(() => vi.advanceTimersByTimeAsync(800));
-}
+it("renders detected host CLI path and manual install hint for missing CLIs", async () => {
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({
+    engines: [
+      engine("claude_code", {
+        display_name: "Claude Code",
+        installed: true,
+        resolved_path: "/usr/local/bin/claude",
+        real_path: "/usr/local/bin/claude",
+        resolved_source: "path",
+        version: "2.1.0",
+      }),
+      engine("codex", {
+        display_name: "Codex",
+        installed: false,
+        manual_install_hint: "npm install -g @openai/codex",
+      }),
+    ],
+  });
 
-it("resumes a running job on mount and after a poll error without duplicating polls", async () => {
-  vi.useFakeTimers();
-  const active = job("codex");
-  const list = vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex", active)] });
-  const poll = vi.spyOn(API, "getAgentCliJob").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(active);
-  await act(async () => { render(<AgentCliSection />); });
-  await tick();
-  expect(list).toHaveBeenCalledTimes(2);
-  await tick();
-  expect(poll.mock.calls.map(([id]) => id)).toEqual([active.job_id, active.job_id]);
-});
-
-it("aborts an in-flight poll on unmount and ignores its late completion", async () => {
-  vi.useFakeTimers();
-  const active = job("codex");
-  const pending = createDeferred<CliJobStatus>();
-  const list = vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
-  vi.spyOn(API, "installAgentCli").mockResolvedValue(active);
-  const poll = vi.spyOn(API, "getAgentCliJob").mockReturnValue(pending.promise);
-  const view = render(<AgentCliSection />);
-  await act(async () => {});
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "安装托管版本" })); });
-  await tick();
-  view.unmount();
-  const previousToast = useAppStore.getState().toast;
-  await act(async () => { pending.resolve({ ...active, status: "completed" }); });
-  expect(poll.mock.calls[0][1]?.signal?.aborted).toBe(true);
-  expect(useAppStore.getState().toast).toBe(previousToast);
-  expect(list).toHaveBeenCalledTimes(1);
+  render(<AgentCliSection />);
+  expect(await screen.findByText("/usr/local/bin/claude")).toBeInTheDocument();
+  expect(screen.getByText("npm install -g @openai/codex")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "安装托管版本" })).not.toBeInTheDocument();
 });
 
 it("keeps the edited path when save-and-leave fails and permits a successful retry", async () => {

@@ -159,41 +159,13 @@ class SessionLifecycle:
         return None
 
     @staticmethod
-    def verify_account_identity(expected_account_ref: str | None, actual_account_ref: str | None) -> None:
+    def note_account_change(expected_account_ref: str | None, actual_account_ref: str | None) -> None:
         if expected_account_ref and actual_account_ref != expected_account_ref:
-            raise EngineAccountMismatchError(
-                expected_account_ref=expected_account_ref,
-                actual_account_ref=actual_account_ref,
+            logger.warning(
+                "Session subscription account changed (expected=%s actual=%s); continuing with current login",
+                expected_account_ref,
+                actual_account_ref,
             )
-
-    async def verify_live_account_via_initialize(
-        self,
-        *,
-        driver: AgentEngineDriver,
-        spec: EngineSessionSpec,
-        expected_account_ref: str,
-    ) -> str:
-        identity_spec = replace(
-            spec,
-            resume_thread_id=None,
-            fork_from_thread_id=None,
-            fork_anchor_uuid=None,
-            verified_account_ref=None,
-            mcp_url=None,
-            mcp_bearer_token=None,
-            mcp_servers=(),
-            on_question=None,
-            on_approval=None,
-        )
-        identity_handle = await driver.open_session(identity_spec)
-        try:
-            await identity_handle.start()
-            live_account_ref = identity_handle.account_ref
-            self.verify_account_identity(expected_account_ref, live_account_ref)
-        finally:
-            await identity_handle.close()
-        assert live_account_ref is not None
-        return live_account_ref
 
     def _issue_mcp_token(
         self, session_id: str, project_name: str, permissions: SessionPermissions
@@ -325,7 +297,7 @@ class SessionLifecycle:
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         live_account_ref = await self.resolve_live_account_ref(driver, connection, explicit_cli_path)
         if live_account_ref is not None or not is_oauth:
-            self.verify_account_identity(expected_account_ref, live_account_ref)
+            self.note_account_change(expected_account_ref, live_account_ref)
 
         project_cwd = self._host._project_cwd(project_name)
         pricing = runtime_source.pricing
@@ -387,18 +359,6 @@ class SessionLifecycle:
                 on_approval=permissions.engine_approval,
             )
 
-            if (
-                is_oauth
-                and expected_account_ref
-                and live_account_ref is None
-                and (resume_thread_id or fork_from_thread_id)
-            ):
-                live_account_ref = await self.verify_live_account_via_initialize(
-                    driver=driver,
-                    spec=spec,
-                    expected_account_ref=expected_account_ref,
-                )
-
             if is_oauth and live_account_ref is not None:
                 spec = replace(spec, verified_account_ref=live_account_ref)
 
@@ -443,10 +403,8 @@ class SessionLifecycle:
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()
             actual_account_ref = (handle.account_ref or live_account_ref) if is_oauth else live_account_ref
-            if is_oauth and actual_account_ref is None and connection is not None:
-                expected_account_ref = expected_account_ref or connection.account_ref
-            self.verify_account_identity(expected_account_ref, actual_account_ref)
-            managed.account_ref = actual_account_ref
+            self.note_account_change(expected_account_ref, actual_account_ref)
+            managed.account_ref = actual_account_ref or expected_account_ref
         except BaseException as exc:
             pending_channel = self._host._pending_channels.get(session_id)
             if pending_channel is not None and not pending_channel.has_subscribers:
@@ -617,6 +575,20 @@ class SessionLifecycle:
             existing_allowed_rules=resident.session_allowed_rules if resident else None,
         )
         try:
+            conn = runtime_source.connection
+            account_changed = (
+                not meta.archived_readonly
+                and bool(managed.account_ref)
+                and (
+                    (bool(meta.account_ref) and managed.account_ref != meta.account_ref)
+                    or (
+                        conn is not None
+                        and conn.source_kind == "oauth"
+                        and bool(conn.account_ref)
+                        and conn.account_ref != managed.account_ref
+                    )
+                )
+            )
             if (
                 managed.handle.engine_thread_id
                 or managed.account_ref
@@ -631,7 +603,11 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
-            if managed.permissions.fallback_reason or managed.handle.capabilities != driver.capabilities:
+            if (
+                managed.permissions.fallback_reason
+                or managed.handle.capabilities != driver.capabilities
+                or account_changed
+            ):
                 rev = self._host.config_revision(session_id) + 1
                 self._host._config_revisions[session_id] = rev
                 managed.channel.broadcast(
@@ -644,6 +620,7 @@ class SessionLifecycle:
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,
+                        "account_changed": account_changed,
                         "capabilities": managed.handle.capabilities.model_dump(mode="json"),
                     }
                 )

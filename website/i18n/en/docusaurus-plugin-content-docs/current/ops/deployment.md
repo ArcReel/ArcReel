@@ -75,11 +75,11 @@ The default Compose configuration mounts:
 | Host Path | Container Path | Contents |
 |---|---|---|
 | `deploy/.env` | `/app/.env` | Authentication and runtime configuration |
-| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, managed CLIs, Vertex AI credentials, and all other runtime data |
-| `deploy/claude_data/` | `/root/.claude` | Claude Code sign-in and runtime state |
-| `deploy/codex_data/` | `/root/.codex` | Codex sign-in and runtime state |
-| `deploy/gemini_data/` | `/root/.gemini` | Antigravity / Gemini sign-in and runtime state |
-| `deploy/pi_data/` | `/root/.pi` | Pi runtime state |
+| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, Vertex AI credentials, and all other runtime data |
+| `deploy/claude_data/` | `/home/arcreel/.claude` | Claude Code sign-in and runtime state (legacy `/root/.claude` mounts remain compatible) |
+| `deploy/codex_data/` | `/home/arcreel/.codex` | Codex sign-in and runtime state (legacy `/root/.codex` mounts remain compatible) |
+| `deploy/gemini_data/` | `/home/arcreel/.gemini` | Antigravity / Gemini sign-in and runtime state (legacy `/root/.gemini` mounts remain compatible) |
+| `deploy/pi_data/` | `/home/arcreel/.pi` | Pi runtime state (legacy `/root/.pi` mounts remain compatible) |
 
 `deploy/projects/` is ArcReel's data root (`ARCREEL_DATA_DIR`, `/app/projects` inside the container). Projects live in its `projects/` subdirectory, and all other runtime data sits alongside it:
 
@@ -653,9 +653,9 @@ ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and
 Runtime safety relies on the following explicit controls:
 
 - **Embedded session permissions**. New sessions default to Auto (`auto`). Claude Code and Codex use native review when available. Without native review, Auto asks only before deleting or overwriting. Approval required allows only reads without asking. Auto-accept edits also allows edits. Full access allows all actions. The highest risk in a batch determines approval for the whole batch. Allow for session is available only for project edits (`edit`) and Harness file writes (`file_write`). Each grant covers one category across tools in the current session. Tightening permissions clears conflicting grants. When generation, deletion, overwrites, commands or other actions trigger a prompt, decide each request separately.
-- **Harness limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container runs as root by default. Claude Code supports only Approval required and Auto-accept edits in this environment, so the default falls back to Auto-accept edits. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests. Review agents are read-only.
-- **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
-- **Explicit CLI path guard**: configured CLI paths are resolved via `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`;
+- **Harness limits and delegation**. If a mode is unavailable, the composer shows the closest supported stricter mode. If none is available, the session cannot start. The official container fixes mounted volume permissions on startup and drops privileges to the non-root `arcreel` user (UID 1000), allowing all four Claude Code modes including Full access. If you explicitly run ArcReel as root, Claude Code disables only Full access with a root-specific notice while keeping Auto (`auto`) available. Child agents cannot exceed the parent session’s permissions. The parent session handles their approval requests. Review agents are read-only.
+- **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and denylist filtering prevents agent and third-party MCP subprocesses from inheriting `ARCREEL_*` internal tokens or media provider secrets. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
+- **Explicit CLI path validation**: configured explicit CLI paths must be existing absolute paths, and local ACP commands are passed as literal argv arrays without shell expansion;
 - **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.
 
 Production recommendations:
@@ -665,7 +665,7 @@ Production recommendations:
 - Do not mount unnecessary host directories;
 - Restrict access to administrative pages and enable authentication plus HTTPS on remote hosts;
 - For team-shared instances, prefer metered unified provider API keys rather than sharing a single personal OAuth subscription;
-- Keep ArcReel, managed agent CLIs, and base images up to date;
+- Keep ArcReel, local agent CLIs, and base images up to date;
 - Treat project input from unknown sources with caution.
 
 ## 9. Monitoring Recommendations {#monitoring}

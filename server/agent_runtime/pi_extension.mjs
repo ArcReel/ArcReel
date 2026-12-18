@@ -171,10 +171,40 @@ class StreamableHttpMcpClient {
   async close() {}
 }
 
+const BLOCKED_STDIO_MCP_ENV_KEYS = new Set([
+  "SSH_AUTH_SOCK",
+  "DATABASE_URL",
+  "POSTGRES_PASSWORD",
+  "AUTH_PASSWORD",
+  "AUTH_TOKEN_SECRET",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "PI_CODING_AGENT_DIR",
+]);
+const BLOCKED_STDIO_MCP_SECRET_PATTERNS = [
+  "API_KEY",
+  "AUTH_TOKEN",
+  "ACCESS_KEY",
+  "ACCESS_TOKEN",
+  "SECRET_KEY",
+  "CREDENTIAL",
+  "CLIENT_SECRET",
+];
+
+function isBlockedStdioMcpHostEnv(key) {
+  const upper = key.toUpperCase();
+  if (upper.startsWith("ARCREEL_") || BLOCKED_STDIO_MCP_ENV_KEYS.has(upper)) {
+    return true;
+  }
+  return BLOCKED_STDIO_MCP_SECRET_PATTERNS.some((pattern) => upper.includes(pattern));
+}
+
 class StdioMcpClient {
-  constructor(command, args) {
+  constructor(command, args, options = {}) {
     this.command = command;
     this.args = args;
+    this.cwd = options.cwd || undefined;
+    this.extraEnv = options.env || {};
     this.proc = null;
     this.nextId = 1;
     this.pending = new Map();
@@ -182,9 +212,17 @@ class StdioMcpClient {
   }
 
   async initialize(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
+    const childEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (!isBlockedStdioMcpHostEnv(k) && v !== undefined) {
+        childEnv[k] = v;
+      }
+    }
+    Object.assign(childEnv, this.extraEnv);
     this.proc = spawn(this.command, this.args, {
       stdio: ["pipe", "pipe", "ignore"],
-      env: process.env,
+      cwd: this.cwd,
+      env: childEnv,
     });
     const onProcError = (err) => {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -412,7 +450,12 @@ export default async function arcreelPiExtension(pi) {
             return headers;
           });
         } else if (srv.transport === "stdio" && srv.command && Array.isArray(srv.args)) {
-          client = new StdioMcpClient(srv.command, srv.args);
+          const env = {};
+          for (const [envKey, envVar] of Object.entries(srv.envVars || {})) {
+            const val = process.env[envVar];
+            if (val !== undefined) env[envKey] = val;
+          }
+          client = new StdioMcpClient(srv.command, srv.args, { cwd: srv.cwd, env });
         }
         if (!client) return;
         await client.initialize(startupDeadline - Date.now());
