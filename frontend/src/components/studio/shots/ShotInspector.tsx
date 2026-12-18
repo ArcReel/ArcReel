@@ -78,7 +78,7 @@ export function ShotInspectorTitle() {
   return <>
     <span data-testid="shot-inspector-id" className="shrink-0 rounded-lg bg-primary/10 px-2 py-1 font-mono text-xs font-semibold text-primary">{id}</span>
     <input aria-label={t("studio_shot_title", { id })} value={value.note ?? ""} readOnly={readOnly}
-      placeholder={shot.excerpt || t("shots_title")} className="min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-sm font-medium placeholder:text-muted-foreground focus:bg-muted"
+      placeholder={t("shots_title")} className="min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-sm font-medium placeholder:text-muted-foreground focus:bg-muted"
       onChange={(e) => { if (!readOnly) editShotDraft(target, shot.row, read.revision!, { note: e.target.value || null }); }} />
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("shots_more")} />}><Ellipsis /></PopoverTrigger>

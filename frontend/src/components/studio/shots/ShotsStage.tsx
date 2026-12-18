@@ -42,6 +42,14 @@ export function ShotsStage() {
   const ready = read.status === "ready";
   const [instantGrid, setInstantGrid] = useState(false);
   const covered = view.grid || view.viewing;
+  const visible = useMemo(() => read.shots.filter(shot => matchesShot(shot, view)), [read.shots, view]);
+  const index = visible.findIndex(shot => location.selection?.kind === "shot" && shot.id === location.selection.shot_id);
+  const first = visible[0]?.id;
+  useLayoutEffect(() => {
+    if (ready && first && index < 0) {
+      go({ ...location, selection: { kind: "shot", shot_id: first } }, { replace: true });
+    }
+  }, [ready, first, index, go, location]);
 
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {
@@ -79,8 +87,6 @@ export function ShotsStage() {
         || view.viewing || !read.shots.length) return;
       if (event.target instanceof Element && event.target.closest("[role=dialog],[role=alertdialog],[role=listbox],[role=menu],[aria-expanded=true],[aria-roledescription]")) return;
       if (document.querySelector('[data-slot="popover-content"], [role="alertdialog"], [role="menu"]')) return;
-      const visible = read.shots.filter((shot) => matchesShot(shot, view));
-      const index = visible.findIndex((shot) => location.selection?.kind === "shot" && shot.id === location.selection.shot_id);
       const shot = visible[index];
       if (event.key === "Escape" && view.grid) {
         event.preventDefault();
@@ -106,7 +112,7 @@ export function ShotsStage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [read.shots, go, location, updateView, view]);
+  }, [visible, index, read.shots.length, go, location, updateView, view]);
 
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
@@ -114,7 +120,9 @@ export function ShotsStage() {
   if (!ready || !read.shots.length) {
     const status = <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />;
     if (read.status === "loading") return <ShotsStageSkeleton status={status} />;
-    return <>{status}<StudioFailureCanvas scriptOnly /></>;
+    return <div className="flex min-h-0 flex-col gap-3 p-5">
+      {read.status === "error" ? status : <StudioFailureCanvas scriptOnly fallback={status} />}
+    </div>;
   }
   return <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onPointerDownCapture={() => setInstantGrid(false)}>
     <div inert={view.grid} className="contents">
@@ -228,7 +236,7 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
       <div className="mr-auto flex min-w-0 flex-1 items-center gap-2 text-sm">
         <b className="rounded-lg bg-muted px-2 py-1 font-mono text-xs">{shot?.id}</b>
-        <span className="truncate">{shot?.row.note || shot?.excerpt}</span>
+        <span className="truncate">{shot?.row.note || (read.kind === "segments" && shot?.excerpt.slice(0, 80))}</span>
       </div>
       {!reference && <SegmentedControl className="shot-seg" label={t("shots_preview_media")} value={preview}
         onChange={(mode) => {

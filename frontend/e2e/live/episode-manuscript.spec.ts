@@ -18,7 +18,11 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await expect(stage.getByRole("button", { name: "保存" })).toHaveCount(0);
   await stage.locator("[data-par]").first().focus();
   await page.keyboard.press("Control+f");
-  await expect(stage.getByRole("searchbox")).toBeFocused();
+  const search = stage.getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS("outline-style", "none");
+  await expect(search.locator("..")).not.toHaveCSS("box-shadow", "none");
+  expect((await search.locator("..").boundingBox())!.width).toBeLessThan((await stage.boundingBox())!.width);
   await stage.getByRole("searchbox").fill("雨");
   await expect(stage.locator("mark")).toHaveCount(2);
   await click("下一处");
@@ -212,6 +216,14 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await selectFirst();
   await stage.getByRole("button", { name: "切到此处，建第 2 集" }).click();
   await expect(stage.getByText("原文已全部分集")).toBeVisible();
+  await expect(stage.locator(".paper")).toContainText("雨落。");
+  await expect(stage.locator(".paper")).toContainText("天晴。");
+  await expect(footer).toHaveCount(0);
+  const search = stage.getByRole("searchbox");
+  await search.fill("雨落");
+  await expect(search).toHaveCSS("outline-style", "none");
+  await expect(search.locator("..")).not.toHaveCSS("box-shadow", "none");
+  await expect(stage.locator("mark")).toHaveText("雨落");
   await stage.getByRole("button", { name: "导入", exact: true }).click();
   await stage.getByRole("textbox", { name: "导入", exact: true }).fill("星光。");
   await stage.getByRole("button", { name: "导入", exact: true }).click();

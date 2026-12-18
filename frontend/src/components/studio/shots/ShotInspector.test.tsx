@@ -51,6 +51,7 @@ it("protects a filtered-out shot until the editor explicitly resumes", () => {
 it("counts narration as speech even without a dialogue row", async () => {
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
   inspector();
+  expect(screen.getByPlaceholderText("分镜标题")).toHaveValue("");
   expect(await screen.findByText(/旁白约 8s/)).toBeVisible();
   expect(screen.queryByText(/纯画面/)).not.toBeInTheDocument();
 });

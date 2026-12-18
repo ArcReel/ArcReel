@@ -59,7 +59,7 @@ export function shotFacts(row: Shot, kind: Kind): ShotFacts {
     video,
     thumbnail: image || media?.video_thumbnail || null,
     gridId: media?.grid_id || null,
-    excerpt: textFor(row, kind).replace(/\s+/g, " ").trim(),
+    excerpt: (kind === "segments" ? row.novel_text ?? "" : textFor({ ...row, image_prompt: null }, kind)).replace(/\s+/g, " ").trim(),
   };
 }
 
@@ -219,5 +219,5 @@ export function matchesShot(shot: ShotFacts, view: Pick<ShotsView, "query" | "fi
   if (view.filter === "no_image" && !missingImage) return false;
   if (view.filter === "no_video" && !missingVideo) return false;
   if (view.filter === "has_video" && missingVideo) return false;
-  return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.excerpt });
+  return matchesEpisodeItemSearch(view.query, { id: shot.id, text: shot.excerpt || shot.row.image_prompt || "" });
 }

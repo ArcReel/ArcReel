@@ -44,6 +44,10 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         modelgo = by_id["modelgo"]
         assert modelgo["vendor_id"] == modelgo["vendor_icon"] == "modelgo"
         assert set(modelgo["media_types"]) == {"text", "image", "video", "audio"}
+        assert "首充最高赠25$" in modelgo["description"]
+        for locale, bonus in (("en", "Up to $25"), ("vi", "Tặng tới $25"), ("ru", "Бонус до $25")):
+            listing = client.get("/api/v1/providers", headers={"accept-language": locale}).json()
+            assert bonus in next(p["description"] for p in listing["providers"] if p["id"] == "modelgo")
         sponsor = modelgo["sponsor"]
         assert sponsor == {
             "url": "https://modelgo.ai/?utm_source=arcreel&utm_medium=sponsorship&utm_content=app&campaign_id=arcreel&ad_group_id=app",

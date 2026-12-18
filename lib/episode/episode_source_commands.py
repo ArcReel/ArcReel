@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -228,7 +228,13 @@ def set_episode_source_text(
     return result
 
 
+class ExhaustedSource(BaseModel):
+    exhausted: Literal[True] = True
+    text: str
+
+
 class Remainder(BaseModel):
+    exhausted: Literal[False] = False
     source_file: str
     offset: int
     text: str
@@ -249,10 +255,14 @@ def remainder(project: dict, docs: list[SourceDoc]) -> Remainder | None:
     return Remainder(source_file=doc.rel_path, offset=offset, text=doc.text, source_kind=kind, revision=revision)
 
 
-def read_remainder(pm: ProjectManager, name: str) -> Remainder | None:
+def read_whole_source(pm: ProjectManager, name: str) -> Remainder | ExhaustedSource | None:
     with pm.locked_source_mutation(name) as folder:
         project = pm.load_project(name)
-        return remainder(project, discover_sources(folder.parent, project))
+        docs = discover_sources(folder.parent, project)
+        current = remainder(project, docs)
+        if current or not docs:
+            return current
+        return ExhaustedSource(text="\n\n".join(doc.text for doc in docs))
 
 
 def cut_episodes(

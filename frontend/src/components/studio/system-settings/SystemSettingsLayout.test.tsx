@@ -133,10 +133,11 @@ describe("SystemSettingsLayout", () => {
     const sponsor = { url: "https://example.org/key", order: 1, tagline: "ModelGo API", benefit: null };
     vi.mocked(API.getProviders).mockResolvedValue({ providers: [
       ...makeProviders({ sponsor, media_types: ["image", "video"] }).providers,
-      ...makeProviders({ id: "modelgo", display_name: "ModelGo", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
+      ...makeProviders({ id: "modelgo", display_name: "ModelGo", description: "多模型平台。首充最高赠25$", status: "unconfigured", sponsor, media_types: ["audio"] }).providers,
     ] });
     renderPage("/app/settings", "section=providers&cap=audio");
     const notice = await screen.findByRole("note", { name: "配置不完整" });
+    expect(await screen.findByText("多模型平台。首充最高赠25$")).toBeVisible();
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(within(notice).getByRole("link", { name: "未配置支持文本生成的供应商" }));

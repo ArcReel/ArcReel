@@ -53,7 +53,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   const [showImport, setShowImport] = useState(false);
   const [dragging, setDragging] = useState(false);
   const length = useMemo(() => book && end ? episodeSourceCharCount(book.text.slice(0, end)) : 0, [book, end]);
-  const remaining = useMemo(() => book ? episodeSourceCharCount(book.text) : 0, [book]);
+  const remaining = useMemo(() => book && !book.exhausted ? episodeSourceCharCount(book.text) : 0, [book]);
   const next = metadata.episodes.length + 1;
   const files = metadata.whole_source_files?.length ?? 0;
   const first = story !== null;
@@ -112,7 +112,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
   }
 
   function split(mode: "manual" | "assisted") {
-    if (!book || !canAddEpisode()) return;
+    if (!book || book.exhausted || !canAddEpisode()) return;
     void run(async () => {
       if (mode === "manual") {
         await episodesApi.cutEpisode(project, book.revision, length);
@@ -157,7 +157,8 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
     }
   }
 
-  const filename = (book?.source_file ?? metadata.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
+  const filename = book?.exhausted ? undefined
+    : (book?.source_file ?? metadata.whole_source_files?.at(-1)?.source_file)?.split("/").pop();
   const importLabel = t("source_import");
   if (!importing && book === undefined && !message && !readError) return <SourceDeskSkeleton />;
   return (
@@ -183,13 +184,17 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
           <h2 className="min-w-0 truncate text-sm font-semibold" title={filename}>
             {filename ?? t("studio_source")}
           </h2>
-          {book && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {book?.exhausted ? (
+            <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+              <BookCheck className="size-4" />{t("source_done")}
+            </span>
+          ) : book && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {t("source_remaining", { length: remaining })}
           </span>}
         </div>
         {book && <div ref={setSearchTarget} hidden={importing}
           className="ml-auto w-32 max-w-full shrink-0 has-[output]:w-48 @min-[40rem]/desk:w-48 @min-[40rem]/desk:has-[output]:w-56" />}
-        {!!files && book !== null && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel}
+        {!!files && !importing && <Button variant="outline" size="sm" aria-label={importLabel} title={importLabel}
           onClick={() => { setShowImport(true); setConfirm(false); }}>
           <Upload /><span className="@max-[34rem]/desk:hidden">{importLabel}</span>
         </Button>}
@@ -224,19 +229,13 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
             </div>
           </footer>}
         </>
-      ) : book === null ? (
-        <div className="sb-source-page m-auto flex flex-col items-center gap-4 py-12">
-          <BookCheck className="size-7 text-primary" />
-          <h3 className="text-base font-semibold">{t("source_done")}</h3>
-          <Button variant="outline" onClick={() => setShowImport(true)}><Upload />{importLabel}</Button>
-        </div>
       ) : null}
       {book && <div hidden={importing} data-dragging={dragging}
         className="sb-source-page min-h-0 flex-1 overflow-y-auto px-5 py-7 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
         <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget}
-          cutEnd={end} onSelect={(_, offset) => setEnd(offset)} />
+          cutEnd={book.exhausted ? undefined : end} onSelect={book.exhausted ? undefined : (_, offset) => setEnd(offset)} />
       </div>}
-      {book && !importing && (
+      {book && !book.exhausted && !importing && (
         <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
           {confirm && !planning ? <>
             <p role="alert" className="min-w-0 flex-[1_1_14rem] text-sm">{t("source_assist_scope")}{modelPrice}</p>

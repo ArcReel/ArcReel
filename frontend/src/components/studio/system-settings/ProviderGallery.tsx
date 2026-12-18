@@ -109,7 +109,7 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
   const { sponsor, configured } = plan;
   const label = sponsor ? plan.displayName ?? plan.label : vendor.label;
   const icon = sponsor ? plan.id : vendor.icon;
-  const detail = sponsor ? sponsor.tagline : vendor.plans.length > 1
+  const detail = sponsor ? plan.description || sponsor.tagline : vendor.plans.length > 1
     ? configured ? plan.label : t("provider_plan_count", { count: vendor.plans.length })
     : configured && t("provider_model_count", { count: plan.models });
   return (
@@ -127,9 +127,9 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
           {sponsor && <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
             className="relative z-10 ml-auto shrink-0 text-xs text-muted-foreground hover:text-primary">{t("provider_website")} ↗</a>}
         </div>
-        <div className="flex h-4 items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-h-4 items-center gap-2 text-xs text-muted-foreground">
           <Capabilities media={sponsor ? plan.media : vendor.plans.flatMap((p) => p.media)} />
-          <span className="truncate" title={detail || undefined}>{detail}</span>
+          <span className={sponsor ? "wrap-anywhere" : "truncate"} title={detail || undefined}>{detail}</span>
         </div>
       </div>
       {!sponsor && <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />}

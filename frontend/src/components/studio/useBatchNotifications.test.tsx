@@ -210,3 +210,21 @@ it("HTTP 同号重画按集提示，按镜提交的联合图只标记真实成�
   useAppStore.getState().toast?.action?.onClick();
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: "episode", episode_id: 2 }), "shots");
 });
+
+it("从大厅反复进入项目时只通知首个快照之后完成的批次", async () => {
+  const history = { ...grid, status: "succeeded" as const };
+  const fresh = { ...history, task_id: "fresh", batch_id: "new" };
+  vi.spyOn(API, "batchesForTasks").mockImplementation(async (_, ids) =>
+    [history, fresh].filter(task => ids.includes(task.task_id)).map(task => batch(task, task.batch_id!, "E1S1")));
+  for (let visit = 0; visit < 2; visit++) {
+    seedTaskState({ refreshScope: { projectName: null }, tasks: [], connected: true });
+    const view = renderHook(() => useBatchNotifications("proj", vi.fn(), vi.fn()));
+    useTasksStore.getState().setRefreshScope({ projectName: "proj" });
+    await act(async () => seedTaskState({ connected: true, tasks: [history] }));
+    expect(notifications()).toHaveLength(0);
+    await act(async () => seedTasks([fresh, history]));
+    expect(notifications()).toHaveLength(1);
+    view.unmount();
+    useAppStore.getState().clearWorkspaceNotifications();
+  }
+});

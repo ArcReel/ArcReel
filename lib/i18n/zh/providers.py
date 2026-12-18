@@ -24,7 +24,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_kling": "可灵 Kling",
     "provider_name_modelgo": "ModelGo",
     "provider_vendor_modelgo": "ModelGo",
-    "provider_desc_modelgo": "支持文本、图片、视频和语音生成的多模型平台。",
+    "provider_desc_modelgo": "支持文本、图片、视频和语音生成的多模型平台。首充最高赠25$",
     "provider_sponsor_modelgo_tagline": "一个 API Key 调用多款 AI 模型",
     "provider_sponsor_modelgo_benefit": "新用户首充最高赠 25 美元",
     "provider_name_agnes": "Agnes",
