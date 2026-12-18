@@ -7,6 +7,40 @@ ARCREEL_HOME="/home/arcreel"
 if [ "$(id -u)" -eq 0 ]; then
     mkdir -p /app/projects "$ARCREEL_HOME/.local/bin"
 
+    # Match the non-root host owner of /app/projects (or explicit PUID/PGID) so bind-mounted
+    # host directories (including 0700 temp dirs) keep their host ownership and remain readable
+    # from both inside and outside the container.
+    current_uid="$(id -u "$ARCREEL_USER")"
+    current_gid="$(id -g "$ARCREEL_USER")"
+    projects_uid="$(stat -c '%u' /app/projects 2>/dev/null || echo 0)"
+    projects_gid="$(stat -c '%g' /app/projects 2>/dev/null || echo 0)"
+
+    target_uid="${PUID:-}"
+    target_gid="${PGID:-}"
+    if [ -z "$target_uid" ]; then
+        if [ "$projects_uid" -gt 0 ] 2>/dev/null; then
+            target_uid="$projects_uid"
+        else
+            target_uid="$current_uid"
+        fi
+    fi
+    if [ -z "$target_gid" ]; then
+        if [ "$projects_gid" -gt 0 ] 2>/dev/null; then
+            target_gid="$projects_gid"
+        else
+            target_gid="$current_gid"
+        fi
+    fi
+
+    if [ "$target_gid" != "$current_gid" ] && [ "$target_gid" -gt 0 ] 2>/dev/null; then
+        groupmod -o -g "$target_gid" "$ARCREEL_USER" 2>/dev/null || true
+    fi
+    if [ "$target_uid" != "$current_uid" ] && [ "$target_uid" -gt 0 ] 2>/dev/null; then
+        usermod -o -u "$target_uid" "$ARCREEL_USER" 2>/dev/null || true
+    fi
+    active_uid="$(id -u "$ARCREEL_USER")"
+    active_gid="$(id -g "$ARCREEL_USER")"
+
     # Preserve backward compatibility for deployments that still mount /root/.{claude,codex,gemini,pi}.
     for dotdir in .claude .codex .gemini .pi; do
         legacy_dir="/root/$dotdir"
@@ -19,7 +53,7 @@ if [ "$(id -u)" -eq 0 ]; then
                     rmdir "$target_dir" 2>/dev/null || true
                     ln -s "$legacy_dir" "$target_dir"
                     chmod 0755 /root 2>/dev/null || true
-                    chown -R "$ARCREEL_USER:$ARCREEL_USER" "$legacy_dir" 2>/dev/null || true
+                    chown -R "$active_uid:$active_gid" "$legacy_dir" 2>/dev/null || true
                 fi
             fi
         fi
@@ -28,16 +62,21 @@ if [ "$(id -u)" -eq 0 ]; then
         fi
     done
 
-    chown "$ARCREEL_USER:$ARCREEL_USER" /app/projects "$ARCREEL_HOME" 2>/dev/null || true
-    chown -R "$ARCREEL_USER:$ARCREEL_USER" /app/projects "$ARCREEL_HOME" 2>/dev/null || true
+    if [ "$projects_uid" != "$active_uid" ] || [ "$projects_gid" != "$active_gid" ]; then
+        chown -R "$active_uid:$active_gid" /app/projects 2>/dev/null || true
+    fi
+    chown -R "$active_uid:$active_gid" "$ARCREEL_HOME" 2>/dev/null || true
 
     # Keep /app/.env writable by the non-root runtime so first-launch AUTH_PASSWORD writeback succeeds.
     if [ -f /app/.env ]; then
-        chown "$ARCREEL_USER:$ARCREEL_USER" /app/.env 2>/dev/null || true
+        env_uid="$(stat -c '%u' /app/.env 2>/dev/null || echo 0)"
+        if [ "$env_uid" != "$active_uid" ]; then
+            chown "$active_uid:$active_gid" /app/.env 2>/dev/null || true
+        fi
     elif [ -z "${AUTH_PASSWORD:-}" ] && [ "${AUTH_ENABLED:-true}" != "false" ]; then
         touch /app/.env 2>/dev/null || true
         chmod 0600 /app/.env 2>/dev/null || true
-        chown "$ARCREEL_USER:$ARCREEL_USER" /app/.env 2>/dev/null || true
+        chown "$active_uid:$active_gid" /app/.env 2>/dev/null || true
     fi
 
     export HOME="$ARCREEL_HOME"
