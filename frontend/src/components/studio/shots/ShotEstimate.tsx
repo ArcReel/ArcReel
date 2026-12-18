@@ -6,6 +6,8 @@ import { useGenerationEstimate, type EstimateState } from "@/hooks/useGeneration
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { GenerationEstimateRequest } from "@/types";
+import { estimateTotalText } from "@/components/shared/generation/generation-text";
+import { CandidateEstimate } from "../shared/CandidateControls";
 import { useStudio } from "../studio-context";
 
 /** 估算返回这些原因时，视频操作改为「需要视频模型」并给出配置入口。 */
@@ -47,11 +49,19 @@ export function useShotEstimate(selection: GenerationEstimateRequest | null, cho
   return { request, state, tiers };
 }
 
+export function ShotEstimateFacts({ state, count }: { state: EstimateState | null; count: number }) {
+  if (state?.status !== "ready") return null;
+  const estimate = state.estimate;
+  const perTarget = estimate.count_per_target ?? count;
+  return <CandidateEstimate targets={estimate.target_count ?? estimate.targets.length} count={perTarget}
+    calls={estimate.total_calls ?? (estimate.calls?.length ?? estimate.targets.length) * perTarget} cost={estimateTotalText(state)} />;
+}
+
 export function ShotEstimateFailure({ failure }: { failure: Extract<EstimateState, { status: "failed" }> }) {
   const { t } = useTranslation("dashboard");
   return (
     <span className="flex flex-wrap items-center gap-2 text-xs">
-      <span role="status" className="min-w-0 text-destructive wrap-anywhere">
+      <span role="alert" className="min-w-0 text-destructive wrap-anywhere">
         {t("cost_estimate_failed", { message: failure.message })}
       </span>
       <Button size="xs" variant="outline" onClick={failure.retry}>{t("common:retry")}</Button>

@@ -1,4 +1,5 @@
-import { useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
+import { groupedVersions, GroupHeading, VersionActions } from "../shared/CandidateVersions";
+import { useActiveCandidateGroup, useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
 import { useRef, useState } from "react";
 import { ChevronDown, Film } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -13,25 +14,26 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 
-type Resource = "storyboards" | "videos" | "reference_videos";
+type Resource = "grids" | "storyboards" | "videos" | "reference_videos";
 
 export function useRestore(resource: Resource, id: string, disabled: boolean, versions: VersionInfo[]) {
   const { t } = useTranslation("dashboard");
   const { location: { project, episode } } = useStudio();
-  const task = resource === "storyboards" ? "storyboard" : resource === "videos" ? "video" : "reference_video";
+  const task = resource === "grids" ? "grid" : resource === "storyboards" ? "storyboard" : resource === "videos" ? "video" : "reference_video";
   const active = useActiveResourceIds(task, project);
   const [writing, setWriting] = useState(false);
   const writingRef = useRef(false);
-  const blocked = disabled || writing || active.has(id);
+  const group = useActiveCandidateGroup(project, task, id);
+  const blocked = (info: VersionInfo) => disabled || writing || (active.has(id) && !(group && info.candidate_group_id === group));
   const restore = async (target: VersionInfo, undo = false) => {
-    if (writingRef.current || target.restorable === false || isResourceBusy(task, project, id)) return;
+    if (writingRef.current || target.restorable === false || (isResourceBusy(task, project, id) && !(group && group === target.candidate_group_id))) return;
     if (undo) {
       const liveDraft = episode ? useShotDrafts.getState().drafts[shotDraftKey({ project, episode, id })] : undefined;
       if (isDirty(liveDraft) || isShotDraftPending(liveDraft)) {
         useAppStore.getState().pushToast(t("shots_unsaved"), "warning");
         return;
       }
-    } else if (blocked) {
+    } else if (blocked(target)) {
       return;
     }
     const previous = versions.find((v) => v.is_current && v.restorable !== false);
@@ -41,6 +43,7 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
     try {
       const result = await API.restoreVersion(project, resource, id, target.version);
       if (result.asset_fingerprints) useProjectsStore.getState().updateAssetFingerprints(result.asset_fingerprints);
+      if (resource === "grids") useAppStore.getState().invalidateGrids();
       await refreshAfterWrite(project, t, { scope: { episodes: episode ? [episode] : [] } });
       toast(t("shots_restored", { version: target.version }), "success", !undo && previous ? {
         action: { label: t("script_action_undo"), onClick: () => void restore(previous, true) },
@@ -56,7 +59,7 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
 }
 
 export function ShotVersionPopover({ id, resource, history, disabled, compare }: {
-  id: string; resource: Resource; history: ReturnType<typeof useVersions>; disabled: boolean; compare: () => void;
+  id: string; resource: Resource; history: ReturnType<typeof useVersions>; disabled: boolean; compare: (group?: string) => void;
 }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
@@ -67,7 +70,7 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
   const thumb = (v: VersionInfo, mini: boolean) => {
     const url = versionUrl(location.project, v);
     return <span key={v.version} className={mini ? "-ml-1 grid h-6 w-4 place-items-center overflow-hidden rounded border bg-muted" : "surface-media grid h-14 w-16 shrink-0 place-items-center overflow-hidden rounded-lg"}>
-      {url && resource === "storyboards" ? <img alt="" loading="lazy" className="size-full object-cover" src={url} />
+      {url && (resource === "storyboards" || resource === "grids") ? <img alt="" loading="lazy" className="size-full object-cover" src={url} />
         : url ? <video aria-hidden muted preload="metadata" className="size-full object-cover" src={url} /> : <Film className="size-3" />}
     </span>;
   };
@@ -80,7 +83,10 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
       <b>{id} · {t("history_versions")}</b>
       <div className="max-h-80 space-y-1 overflow-y-auto">
         {history.retry && <VersionReadFailure retry={history.retry} />}
-        {list.map((v) => <button key={v.version} type="button" disabled={blocked || v.is_current || v.restorable === false}
+        {groupedVersions(list).map(group => <div key={group[0].candidate_group_id || group[0].version}>
+          <GroupHeading group={group} compare={id => { setOpen(false); compare(id); }} />
+          {group.map((v) => <div key={v.version}>
+          <button type="button" disabled={blocked(v) || v.is_current || v.restorable === false}
           aria-current={v.is_current} className="flex w-full items-center gap-3 rounded-xl p-1.5 text-left enabled:hover:bg-accent aria-current:bg-primary/10"
           onClick={() => { setOpen(false); void restore(v); }}>
           {thumb(v, false)}
@@ -89,7 +95,10 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
             <time className="block text-xs text-muted-foreground">{new Date(v.created_at).toLocaleString()}</time>
             <span className="block truncate text-xs">{v.generation_prompt ?? v.prompt}</span>
           </span>
-        </button>)}
+        </button>
+          <VersionActions project={location.project} resource={resource} id={id} info={v} />
+          </div>)}
+        </div>)}
       </div>
       {list.length >= 2 && <Button variant="ghost" size="sm" onClick={() => { setOpen(false); compare(); }}>{t("shots_compare_in_viewer")}</Button>}
     </PopoverContent>

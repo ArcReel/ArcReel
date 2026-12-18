@@ -607,6 +607,7 @@ MESSAGES = {
     "invalid_script_file": "脚本文件名 '{name}' 非法",
     "grid_not_found": "多宫格分镜图 '{grid_id}' 不存在",
     "grid_image_not_ready": "多宫格分镜 '{grid_id}' 尚无宫格图，请先生成或上传后再拆分",
+    "grid_target_conflict": "联合图内的镜头设置不一致。请统一图像模型和分辨率，或重新分组。 {settings}",
     "grid_image_config_mismatch": "同一张联合图中的镜头分辨率不同。请统一分辨率或分组生成。",
     "grid_image_model_mismatch": "同一张联合图中的镜头选择了不同的图像模型。请为这些镜头选择相同的图像模型，或按模型分组生成。",
     "grid_review_conflict": "联合图已切分或不再可用。未改动任何镜头，请刷新后核对分镜图。",

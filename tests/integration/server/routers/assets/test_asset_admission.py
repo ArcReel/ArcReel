@@ -563,3 +563,16 @@ async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_proj
     assert reread.value is not None
     assert reread.value.done
     assert next(member.problem for member in reread.value.members if member.unit_id == "character/Héro") == busy
+
+
+async def test_only_siblings_can_finish_while_selecting_an_asset_candidate(file_db_factory):
+    async with file_db_factory() as session:
+        receipt = await TaskRepository(session).enqueue(
+            project_name="demo", task_type="character", media_type="image", resource_id="Alice", count=3
+        )
+        target = AssetTarget("character", "Alice", "image")
+        await require_asset_idle(session, "demo", target, restoring_group=receipt["candidate_group_id"])
+        with pytest.raises(AssetResourceBusy):
+            await require_asset_idle(session, "demo", target, restoring_group="different")
+        with pytest.raises(AssetResourceBusy):
+            await require_asset_idle(session, "demo", target)

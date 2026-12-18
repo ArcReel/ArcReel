@@ -1,3 +1,6 @@
+import { ShotVersionPopover, useRestore } from "./ShotVersionPopover";
+import { ImageComparison } from "./ShotViewer";
+import { useVersions } from "../shared/versions";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LayoutGrid, Scissors } from "lucide-react";
@@ -106,6 +109,7 @@ export function ShotGridSplit({ shot, shots, disabled }: { shot: ShotFacts; shot
               {t("shots_grid_members", { ids: grid.scene_ids.join(t("shots_id_separator")) })}
               {grids.length > 1 ? ` ${t("shots_grid_created", { time: new Date(grid.created_at).toLocaleString() })}` : ""}
             </p>
+            <GridVersions project={location.project} id={grid.id} disabled={disabled || busy} />
             <Button size="sm" variant="outline" disabled={disabled || busy || active.has(grid.id)} onClick={() => { if (!generating(grid)) setOpen(grid); }}>{t("shots_grid_review")}</Button>
           </li>
         ))}
@@ -183,4 +187,17 @@ function GridReview({ project, grid, shots, disabled, busy, unavailable, close, 
       </DialogContent>
     </Dialog>
   );
+}
+
+function GridVersions({ project, id, disabled }: { project: string; id: string; disabled: boolean }) {
+  const history = useVersions(project, "grids", id);
+  const [comparison, compare] = useState<string>();
+  const list = history.list ?? [];
+  const { blocked, restore } = useRestore("grids", id, disabled, list);
+  if (!list.length) return null;
+  return <>
+    <ShotVersionPopover id={id} resource="grids" history={history} disabled={disabled} compare={group => compare(group ?? "")} />
+    {comparison !== undefined && <ImageComparison project={project} resource="grids" id={id} list={list}
+      initialGroup={comparison} blocked={blocked} restore={restore} onClose={() => compare(undefined)} />}
+  </>;
 }

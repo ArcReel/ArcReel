@@ -52,7 +52,8 @@ export function useBatchReceipt<T>(project: string, key: string, episode?: numbe
     const delivery: { notify?: () => void } = {};
     pending.current = delivery;
     try {
-      const value = describe(await enqueueGeneration(project, request));
+      const result = await enqueueGeneration(project, request);
+      const value = describe(result);
       const notify = () => {
         const { text, target } = notice(value);
         const app = useAppStore.getState();
@@ -65,6 +66,7 @@ export function useBatchReceipt<T>(project: string, key: string, episode?: numbe
         delivery.notify = notify;
         setReceipt({ key, value });
       } else notify();
+      return pending.current === delivery && result.generation_batch.members.some(m => m.receipt === "submitted" && m.task_id);
     } catch (error) {
       const app = useAppStore.getState();
       if (pending.current === delivery) app.pushToast(errMsg(error), "error");

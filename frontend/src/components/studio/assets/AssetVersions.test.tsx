@@ -108,3 +108,23 @@ describe("AssetVersions", () => {
     });
   });
 });
+
+it("compares only the selected sheet group, wipes and restores a usable sibling", async () => {
+  vi.spyOn(API, "getVersions").mockResolvedValue({ resource_type: "characters", resource_id: "Alice", current_version: 3,
+    versions: [1, 2, 3].map(version => ({ version, filename: "a", file_url: "/" + version, file_size: 1,
+      created_at: "2026-02-01", is_current: version === 3, candidate_group_id: version < 3 ? "g" : null,
+      candidate_index: version - 1, candidate_failed_count: version < 3 ? 1 : 0 })),
+  });
+  const restore = vi.spyOn(API, "restoreVersion").mockResolvedValue({ success: true });
+  render(<History />);
+  expect(await screen.findByText(/1 个失败或取消/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "比较同组" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.querySelectorAll("img")).toHaveLength(2);
+  expect(dialog).toHaveTextContent("A · v1");
+  expect(dialog).toHaveTextContent("B · v2");
+  fireEvent.click(screen.getByRole("button", { name: "卷帘" }));
+  expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "50");
+  fireEvent.click(screen.getByRole("button", { name: /B · 将此版设为当前/ }));
+  await waitFor(() => expect(restore).toHaveBeenCalledWith("demo", "characters", "Alice", 2));
+});

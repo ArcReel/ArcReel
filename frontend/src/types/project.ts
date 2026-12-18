@@ -11,13 +11,18 @@ export interface ProjectOverview {
   generated_at?: string;
 }
 
-export interface CharacterDerivative {
+interface ImageOverrides {
+  image_model?: string | null;
+  image_resolution?: string | null;
+}
+
+export interface CharacterDerivative extends ImageOverrides {
   description: string;
   character_sheet?: string;
   referenced?: boolean | null;
 }
 
-export interface Character {
+export interface Character extends ImageOverrides {
   description: string;
   character_sheet?: string;
   voice_style?: string;
@@ -29,19 +34,19 @@ export interface Character {
   aliases?: string[];
 }
 
-export interface Scene {
+export interface Scene extends ImageOverrides {
   description: string;
   scene_sheet?: string;
   aliases?: string[];
 }
 
-export interface Prop {
+export interface Prop extends ImageOverrides {
   description: string;
   prop_sheet?: string;
   aliases?: string[];
 }
 
-export interface Product {
+export interface Product extends ImageOverrides {
   description: string;
   product_sheet?: string;
   brand?: string;

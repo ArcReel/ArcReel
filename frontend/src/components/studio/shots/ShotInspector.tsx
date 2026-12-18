@@ -16,10 +16,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
 import { useShotOrder } from "./ShotFilmstripDock";
-import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
+import { TargetCatalog, TargetOverrideControls } from "../shared/TargetOverrideControls";
+import { CandidateCount } from "../shared/CandidateControls";
 import { Button } from "@/components/ui/button";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
-import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
+import { ShotEstimateFacts, NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
@@ -113,13 +114,6 @@ export function ShotInspectorTitle() {
   </>;
 }
 
-function modelFullLabel(fullValue: string, options: SystemConfigOptions): string {
-  const idx = fullValue.indexOf("/");
-  if (idx === -1) return options.provider_names?.[fullValue] || fullValue;
-  const provider = fullValue.slice(0, idx);
-  return `${options.provider_names?.[provider] || provider} · ${options.model_names?.[fullValue] || fullValue.slice(idx + 1)}`;
-}
-
 export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
@@ -156,7 +150,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const noImageModel = !value.image_model && !defaultImage && options?.image_backends.length === 0;
   const checkVideo = !!specifiedVideo || (options !== undefined && !noVideoModel);
   const caps = useModelCapabilities({
-    projectName: location.project, videoBackend: value.video_model ?? null, enabled: !!shot && checkVideo,
+    projectName: location.project, videoBackend: value.video_model ?? null, videoResolution: value.video_resolution, enabled: !!shot && checkVideo,
     usesReferenceImages: reference, usesEndFrame: !!value.end_frame_image,
   });
 
@@ -172,7 +166,12 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const videoReady = checkVideo && !caps.videoModelUnresolved && !caps.loading && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
   const patch = (fields: Shot) => {
-    if (!readOnly && read.revision !== null) editShotDraft(target, shot.row, read.revision, fields);
+    if (readOnly || read.revision === null) return;
+    editShotDraft(target, shot.row, read.revision, fields);
+    // A standalone override can be persisted now. Never implicitly commit other edits.
+    if (!dirty && Object.keys(fields).some(key => key.endsWith("_model") || key.endsWith("_resolution"))) {
+      void saveShotDraft(target);
+    }
   };
   const fields = { kind: read.kind, value, patch, caps };
   const needsBoard = !reference && !shot.video && (!shot.image || shot.status?.storyboard_status === "stale");
@@ -202,7 +201,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   };
 
   return (
-    <>
+    <TargetCatalog>
       <div className="relative min-h-0 flex-1 overflow-y-auto p-3">
         {outside && (
           <div role="status" data-testid="shot-filtered-out" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
@@ -275,7 +274,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
               <Duration {...fields} />
             </fieldset>
             <MediaActionDock
-              media="video"
+              key={shotDraftKey(target)} media="video"
               {...modelMeta}
               value={value}
               patch={patch}
@@ -313,7 +312,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           </footer>
         )}
       </ShotAction>
-    </>
+    </TargetCatalog>
   );
 }
 
@@ -403,7 +402,7 @@ function StoryboardFields({
         {extra.map((item, i) => <Button key={i} size="sm" variant="secondary" disabled={disabled}
           onClick={() => setExtra(extra.filter((_, j) => j !== i))}>{item.name} ×</Button>)}
       </div>
-      {bothMissing ? (
+      {bothMissing && !value.image_resolution ? (
         <GenerateButton extraIds={extraIds} setupShown noImageModel resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
       ) : (
         <MediaActionDock extraIds={extraIds} media="image" {...dock} />
@@ -616,46 +615,27 @@ function MediaActionDock({
   const { location, go } = useStudio();
   const video = media === "video";
   const field = video ? "video_model" : "image_model";
-  const defaultModel = video ? defaultVideo : defaultImage;
+  const defaultModel = video ? defaultVideo : extraIds?.length
+    ? defaultMediaModel("image", project, settings, false, true) : defaultImage;
   const activeModel = value[field] || defaultModel;
   const missing = video ? unresolved : noImageModel;
   const openModels = () => go({ ...location, view: "settings", settingsTab: "models" });
 
   const setting = activeModel ? project?.model_settings?.[activeModel] : undefined;
-  const legacyModelId = activeModel.includes("/") ? activeModel.slice(activeModel.indexOf("/") + 1) : activeModel;
-  const resolution = setting?.resolution || (video ? project?.video_model_settings?.[legacyModelId]?.resolution : undefined);
   const audio = project?.video_generate_audio ?? settings?.video_generate_audio;
   const aspectRatio = typeof project?.aspect_ratio === "string" ? project.aspect_ratio : null;
   const params = (video
-    ? [resolution, audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
-    : [aspectRatio, resolution, setting?.quality]
+    ? [audio !== undefined && audio !== null ? t(audio ? "shots_param_audio_on" : "shots_param_audio_off") : null]
+    : [aspectRatio, setting?.quality]
   ).filter((item): item is string => Boolean(item));
 
-  const needsSetup = missing && !value[field];
+  const needsSetup = missing && !value[field] && !value[`${media}_resolution`];
   return (
     <div className="space-y-2 border-t border-border/45 pt-2.5 empty:hidden">
       {!needsSetup && (options || params.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {options && (
-            <fieldset disabled={disabled} className="min-w-0 flex-1">
-              <ProviderModelSelect
-                className="model-chip w-auto max-w-full min-w-0"
-                aria-label={t(video ? "shots_video_model" : "shots_image_model")}
-                value={value[field] ?? ""}
-                options={video ? options.video_backends : options.image_backends}
-                providerNames={options.provider_names ?? {}}
-                modelNames={options.model_names}
-                compactTrigger
-                allowDefault={Boolean(defaultModel) || Boolean(value[field])}
-                defaultLabel={t("shots_model_inherit")}
-                defaultHint={defaultModel ? modelFullLabel(defaultModel, options) : undefined}
-                fallbackValue={defaultModel || undefined}
-                fallbackLabel={t("shots_model_default")}
-                placeholder={t(video ? "shots_select_video_model" : "shots_select_image_model")}
-                onChange={(next) => patch({ [field]: next || null })}
-              />
-            </fieldset>
-          )}
+          {options && <TargetOverrideControls media={media} options={options} project={project} defaultModel={defaultModel}
+            disabled={disabled} value={value} patch={patch} />}
           {params.length > 0 && (
             <Button size="xs" variant="ghost" aria-label={t("shots_project_params")} title={t("shots_project_params")}
               className="shrink-0 gap-1 rounded-full px-2 text-xs text-muted-foreground tabular-nums hover:text-foreground"
@@ -707,13 +687,14 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   const existing = action === "storyboard" ? !!shot.image : !!shot.video;
   const running = useActiveResourceIds(resource, project).has(shot.id);
   const [busy, setBusy] = useState(false);
+  const [count, setCount] = useState(1);
   const stale = shot.status?.storyboard_status === "stale";
   const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
-    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing,
+    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing, ...(count > 1 ? { count } : {}),
       ...(action === "storyboard" && extraIds?.length ? { extra_ref_material_ids: extraIds } : {}) }),
-    [action, extraIds, disabled, dirty, episode, existing, needsFreshImage, shot.id],
+    [action, count, extraIds, disabled, dirty, episode, existing, needsFreshImage, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
   const estimate = state?.status === "ready" ? state.estimate : null;
@@ -732,11 +713,16 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   ) : null;
 
   const submit = async () => {
-    if (!request || busy || isResourceBusy(resource, project, shot.id)) return;
+    if (!request || busy) return;
+    if (isResourceBusy(resource, project, shot.id)) {
+      useAppStore.getState().pushToast(t("candidate_conflict"), "info");
+      return;
+    }
     setBusy(true);
     const { pushToast } = useAppStore.getState();
     try {
       const { generation_batch: batch } = await enqueueGeneration(project, request);
+      if (batch.members.some(m => m.receipt === "submitted" && m.task_id)) setCount(1);
       const member = batch.members[0];
       const submitted = member?.receipt === "submitted" && !!member.task_id;
       pushToast(`${shot.id} · ${member ? memberReceiptText(member, (reason) => shotSkipReasonText(reason, action)) : skipReasonText("reuse")}`, submitted ? "success" : "info");
@@ -748,6 +734,7 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   };
   const blocked = needsFreshImage || disabled || dirty || running || busy || !estimate?.targets.length;
   const hints = <>
+    {count > 1 && !running && <ShotEstimateFacts state={state} count={count} />}
     {needsFreshImage && <p className="text-xs text-muted-foreground">{t("shots_video_needs_fresh_image")}</p>}
     {tiers && !running && <ShotDurationConfirmation tiers={tiers} snap={snap} />}
     {!running && state?.status === "failed" && <ShotEstimateFailure failure={state} />}
@@ -758,18 +745,21 @@ export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap
   const actionButton = (
     <div className={footer ? "mt-auto flex w-full flex-col gap-2.5" : "min-w-28 flex-1 space-y-1"}>
       {footer && hints}
-      <Button
-        variant={secondary ? "outline" : "default"}
-        className={cn("h-auto min-h-9 w-full flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
-        disabled={blocked}
-        title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
-        onClick={() => void submit()}
-      >
-        <span>{running ? t("shots_generating") : label}</span>
-        {!running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
-          <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
-        )}
-      </Button>
+      <div className="flex items-center gap-1.5">
+        {!retry && <CandidateCount count={count} change={setCount} disabled={disabled || running || busy} />}
+        <Button
+          variant={secondary ? "outline" : "default"}
+          className={cn("h-auto min-h-9 min-w-0 flex-1 flex-wrap justify-center px-2 whitespace-normal", footer && "py-2 disabled:opacity-90")}
+          disabled={blocked}
+          title={needsFreshImage ? t("shots_video_needs_fresh_image") : undefined}
+          onClick={() => void submit()}
+        >
+          <span>{running ? t("shots_generating") : label}</span>
+          {!running && state && state.status !== "failed" && (!skipped || skipped.request_duration_seconds) && (
+            <span className="tabular-nums">{skipped ? quotedCostText(skipped) : estimateTotalText(state)}</span>
+          )}
+        </Button>
+      </div>
       {!footer && hints}
     </div>
   );

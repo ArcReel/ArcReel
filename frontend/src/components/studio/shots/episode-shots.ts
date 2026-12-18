@@ -169,6 +169,7 @@ export interface ShotsView {
   viewerMode?: "image" | "video";
   /** 查看器对比同类媒体的两个版本，独立于舞台的图像与视频对照。 */
   compareVersions?: boolean;
+  candidateGroup?: string;
 }
 
 /** 只为当前镜头回退，不改写用户选中的对照模式。 */

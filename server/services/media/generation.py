@@ -854,7 +854,12 @@ async def _run(
     except StoryboardBatchEpisodeNotFound, AssetBatchEpisodeNotFound:
         problem = ToolProblem("episode_not_found", "episode_not_found", params={"episode": args.episode_id})
     except ApiError as exc:
-        problem = ToolProblem(exc.key, exc.key, params=dict(exc.params))
+        from lib.script.shot_models import GridImageModelMismatch
+
+        if isinstance(exc, GridImageModelMismatch):
+            problem = ToolProblem("grid_target_conflict", exc.key, params={"settings": exc.settings})
+        else:
+            problem = ToolProblem(exc.key, exc.key, params=dict(exc.params))
     except StoryboardBatchRouteMismatch:
         problem = ToolProblem("video_route_is_reference_video", "video_route_is_reference_video")
     except FileNotFoundError:

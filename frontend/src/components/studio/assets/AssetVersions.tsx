@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Trash2 } from "lucide-react";
 import type { AssetSheetType } from "@/types";
+import { groupedVersions, GroupHeading, VersionActions } from "../shared/CandidateVersions";
+import { ImageComparison } from "../shots/ShotViewer";
 import { ShotPresence } from "../shots/ShotPresence";
 import { assetAspect } from "./model/asset-type-icons";
 import { API, type VersionInfo } from "@/api";
@@ -13,7 +15,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave } from "@/utils/inline-confirm";
 import { AssetRowsSkeleton } from "../shared/StudioSkeleton";
-import { type useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
+import { useActiveCandidateGroup, type useVersions, VersionReadFailure, versionUrl } from "../shared/versions";
 import { useTrackWrite } from "./model/useAssetWrites";
 
 interface VersionDeleteButtonProps {
@@ -91,9 +93,13 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
 }) {
   const { t } = useTranslation("dashboard");
   const { list, retry, refresh } = history;
+  const [comparison, compare] = useState<string>();
   const [selected, setSelected] = useState<number>();
   const [writing, setWriting] = useState(false);
   const track = useTrackWrite();
+  const activeGroup = useActiveCandidateGroup(projectName, resourceType === "character_derivatives" ? "character_derivative" : assetType, resourceId);
+  const sibling = (info: VersionInfo) => !!activeGroup && info.candidate_group_id === activeGroup;
+  const blocked = (info: VersionInfo) => !!busy || writing || (!sibling(info) && checkBusy());
   if (retry) return <VersionReadFailure retry={retry} />;
   if (!list) return <AssetRowsSkeleton rows={1} />;
   if (!list.length) return null;
@@ -102,7 +108,7 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
 
   async function write(info: VersionInfo, action: "switch" | "delete") {
     if (busy || writing || info.is_current) return;
-    if (checkBusy()) {
+    if (!(action === "switch" && sibling(info)) && checkBusy()) {
       toast(t(action === "switch" ? "version_restore_busy_hint" : "version_delete_busy_hint"), "error");
       return;
     }
@@ -135,7 +141,10 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
 
   return <section aria-label={t("assets:gallery_menu_versions")}>
     <div className="scroll-fade-x flex gap-2 overflow-x-auto p-1">
-      {list.map(v => <div key={v.version} className="group/version w-20 shrink-0">
+      {groupedVersions(list).map(group => <div className="shrink-0 space-y-1" key={group[0].candidate_group_id || group[0].version}>
+        <GroupHeading group={group} compare={compare} />
+        <div className="flex gap-2">
+      {group.map(v => <div key={v.version} className="group/version w-20 shrink-0">
         <button type="button" aria-label={`v${v.version}`} aria-current={v.is_current} aria-expanded={v.version === selected}
           onClick={() => setSelected(v.version === selected ? undefined : v.version)}
           className="focus-ring relative block w-full overflow-hidden rounded-lg border bg-muted aria-expanded:ring-2 aria-expanded:ring-primary">
@@ -151,7 +160,12 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
           </div>}
         </div>
       </div>)}
+        </div>
+      </div>)}
     </div>
+    {comparison !== undefined && <ImageComparison project={projectName} resource={resourceType} id={resourceId}
+      list={list} initialGroup={comparison} onClose={() => compare(undefined)} blocked={blocked}
+      restore={info => track(write(info, "switch"))} />}
     <ShotPresence className="asset-version-preview">
       {preview && <div className="min-h-0 overflow-hidden">
         <div className="mt-2 space-y-2 rounded-xl bg-muted p-2">
@@ -164,6 +178,8 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
           <p className="line-clamp-4 text-xs wrap-anywhere">
             {preview.prompt || t(preview.source === "manual_upload" ? "version_manual_upload" : "version_no_notes")}
           </p>
+          {list.length > 1 && <Button size="sm" variant="ghost" onClick={() => compare("")}>{t("shots_compare_in_viewer")}</Button>}
+          {(!preview.is_current || resourceType === "character_derivatives") && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
           {!preview.is_current && preview.restorable !== false && <Button size="sm" variant="outline" disabled={busy || writing}
             onClick={() => void track(write(preview, "switch"))}>{t("switch_to_version")}</Button>}
         </div>

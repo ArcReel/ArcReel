@@ -274,6 +274,7 @@ class ModelResponse(BaseModel):
     is_default: bool
     is_enabled: bool
     resolution: str | None = None
+    resolutions: list[str] = []
     system_capabilities: dict[str, object] | None = None
     audio_track: VideoAudioMode | None = None
     reference_route_audio_track: VideoAudioMode | None = None
@@ -418,6 +419,7 @@ def _model_to_response(
         media_type = endpoint_spec.media_type if endpoint_spec is not None else static_media_type(m.endpoint)
     except ValueError:
         media_type = None
+    resolutions: list[str] = []
     audio_caps = None
     system = None
     applied = None
@@ -430,6 +432,7 @@ def _model_to_response(
                 endpoint_spec=endpoint_spec,
                 entry_binding=m.entry_binding,
             )
+            resolutions = list(snapshot.effective.get("resolutions") or ())
             audio_caps = projected_video_capabilities(snapshot)
             system = {
                 k: v
@@ -439,10 +442,25 @@ def _model_to_response(
             applied = snapshot.override_dict() or None
         except ValueError:
             logger.warning("无法判定视频能力: endpoint=%r model_id=%r", m.endpoint, m.model_id)
+    elif media_type == "image":
+        try:
+            snapshot = custom_image_snapshot(
+                endpoint=m.endpoint,
+                model_id=m.model_id,
+                overrides=m.capability_overrides,
+                endpoint_spec=endpoint_spec,
+                entry_binding=m.entry_binding,
+            )
+            resolutions = list(snapshot.effective.get("resolutions") or ())
+            applied = snapshot.override_dict() or None
+        except ValueError:
+            logger.warning("无法判定图像能力: endpoint=%r model_id=%r", m.endpoint, m.model_id)
     else:
         applied = _effective_overrides_for_response(
             m.endpoint, m.model_id, m.capability_overrides, endpoint_spec, m.entry_binding
         )
+    if endpoint_spec and endpoint_spec.size_fixed:
+        resolutions = [endpoint_spec.native_resolution] if endpoint_spec.native_resolution else []
     wire_protocol = endpoint_to_wire_protocol(m.endpoint)
     return ModelResponse(
         audio_track=audio_caps.audio_track_for_route("i2v") if audio_caps else None,
@@ -466,6 +484,7 @@ def _model_to_response(
         is_default=m.is_default,
         is_enabled=m.is_enabled,
         resolution=m.resolution,
+        resolutions=resolutions,
         multiplier=m.multiplier,
         entry_binding=m.entry_binding,
         matched_entry=(
