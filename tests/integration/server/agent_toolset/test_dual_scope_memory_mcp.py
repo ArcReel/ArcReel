@@ -86,6 +86,10 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
         assert not saved.is_error
         fact = saved.structured_content["memory"]
         assert fact["origin"] == "agent"
+        updated = await _call_session_mcp(session_host, tok_a.token, "memory_save", {**args, "kind": "preference"})
+        assert updated.structured_content["memory"]["id"] == fact["id"]
+        fact = updated.structured_content["memory"]
+        assert fact["kind"] == "preference"
         assert (await _call_session_mcp(session_host, tok_general.token, "memory_save", args)).is_error
         assert (
             await _call_session_mcp(session_host, tok_general.token, "memory_search", {"query": "雨季"})
@@ -127,7 +131,7 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
             ) as remote_client,
             Client(streamable_http_client("http://127.0.0.1/", http_client=remote_client)) as remote_mcp,
         ):
-            query = {"project": "proj-a", "query": "青灰", "scope": "project", "limit": 1, "kind": "style"}
+            query = {"project": "proj-a", "query": "青灰", "scope": "project", "limit": 1, "kind": "preference"}
             assert (await remote_mcp.call_tool("memory_search", query)).structured_content["memories"] == [fact]
             await asyncio.to_thread(memory.project_store.set_enabled, False)
             assert (await remote_mcp.call_tool("memory_search", query)).is_error

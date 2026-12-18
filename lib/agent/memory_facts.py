@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.agent.agent_memory_store import AgentMemoryStore, parse_memory_frontmatter, strip_memory_frontmatter
-from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_json
 
@@ -147,7 +147,9 @@ class FactStore:
     def active(self) -> list[ScopedFact]:
         return [self._scoped(f) for f in self.load().facts if f.status == "active"]
 
-    def save(self, data: FactInput, origin: Origin, fact_id: str | None = None) -> ScopedFact:
+    def save(
+        self, data: FactInput, origin: Origin, fact_id: str | None = None, *, allow_overwrite: bool = True
+    ) -> ScopedFact:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.legacy.mutation_lock():
             state = self._load_locked()
@@ -161,6 +163,10 @@ class FactStore:
                     raise NotFoundError("memory_not_found")
                 if duplicate and duplicate.id != fact.id:
                     raise BadRequestError("memory_duplicate")
+            elif duplicate and not allow_overwrite:
+                raise ConflictError("memory_duplicate").with_diagnostic(
+                    {"code": "memory_duplicate", "existing_id": duplicate.id}
+                )
             now = datetime.now(UTC)
             if fact:
                 fact.text, fact.kind = data.text, data.kind

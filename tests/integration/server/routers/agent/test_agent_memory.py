@@ -298,7 +298,10 @@ def test_atomic_fact_crud_and_toggles(client, base):
     assert fact["text"] == "Quiet scene"
     assert fact["origin"] == "user"
     assert fact["project_name"] == ("demo" if base == PROJECT_BASE else None)
-    assert client.post(url, json={"text": "quiet  SCENE", "kind": "decision"}).json()["id"] == fact["id"]
+    duplicate = client.post(url, json={"text": "quiet  SCENE", "kind": "decision", "why": None, "pinned": False})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["diagnostic"] == {"code": "memory_duplicate", "existing_id": fact["id"]}
+    assert client.get(url).json()["facts"] == [fact]
     item = f"{url}/{fact['id']}"
     edited = client.put(item, json={**data, "text": "Quiet night"}).json()
     assert client.get(url).json()["facts"] == [edited]

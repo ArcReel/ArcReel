@@ -108,7 +108,7 @@ If you have saved permission rules, review them after upgrading. Use `estimate_g
 
 ## 4. Global and project memory {#llm-wiki-memory}
 
-Use **Settings → Agent → Memory** for preferences that apply across projects. Keep decisions specific to one production in **Project settings → Project memory**. Add one note at a time, choose its kind and optionally explain why. Search the text or reason, filter by kind or pin status, and edit or delete individual notes. Deletion archives the note.
+Use **Settings → Agent → Memory** for preferences that apply across projects. Keep decisions specific to one production in **Project settings → Project memory**. Add one note at a time, choose its kind and optionally explain why. If the same text already exists in that scope, choose **Edit existing memory** to review the original kind, reason and pin status. Changes take effect only when you save. Search the text or reason, filter by kind or pin status, and edit or delete individual notes. Deletion archives the note.
 
 Both switches default to on. Turning off either switch keeps saved notes but removes the startup digest and memory tools for that project. The global switch applies to all projects. Previously sent context stays in existing conversations. Start a new conversation for a clean context.
 

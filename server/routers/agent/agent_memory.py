@@ -252,7 +252,7 @@ async def set_memory(request: Request, user: CurrentUser, data: MemorySettings):
 @user_router.post("/facts")
 @project_router.post("/facts")
 async def add_fact(request: Request, user: CurrentUser, data: FactInput):
-    return await run_sync_transaction(lambda: _fact_store(request, user).save(data, "user"))
+    return await run_sync_transaction(lambda: _fact_store(request, user).save(data, "user", allow_overwrite=False))
 
 
 @user_router.put("/facts/{fact_id}")
