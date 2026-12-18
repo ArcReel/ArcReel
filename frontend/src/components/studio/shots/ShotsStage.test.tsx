@@ -72,17 +72,13 @@ it("selects the first visible shot on entry and keeps image prompts out of the p
   const selected = expect.objectContaining({ selection: { kind: "shot", shot_id: "B" } });
   expect(go).toHaveBeenCalledWith(selected, { replace: true });
   go.mockClear();
-  rerender(stage("A"));
+  rerender(stage("deleted"));
   expect(go).toHaveBeenCalledWith(selected, { replace: true });
-  rerender(stage("B"));
-  expect(screen.queryByText("镜头追随人物")).not.toBeInTheDocument();
-
   go.mockClear();
-  useStudioStore.getState().setViewState(shotsViewKey(1), {
-    query: "B", filter: "all", grid: false, selecting: false, picked: [], preview: "image", viewing: true,
-  });
   rerender(stage("A"));
   expect(go).not.toHaveBeenCalled();
+  rerender(stage("B"));
+  expect(screen.queryByText("镜头追随人物")).not.toBeInTheDocument();
 
   const narration = shotFacts(
     { segment_id: "E1S01", novel_text: "旁白", utterances: [{ kind: "dialogue", speaker: "角色", text: "你好世界" }] },

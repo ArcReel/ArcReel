@@ -46,12 +46,12 @@ export function ShotsStage() {
   const selectedId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const selectedExists = selectedId !== null && read.shots.some(shot => shot.id === selectedId);
   const index = visible.findIndex(shot => shot.id === selectedId);
-  const first = visible[0]?.id;
+  const first = visible[0]?.id ?? read.shots[0]?.id;
   useLayoutEffect(() => {
-    if (ready && first && index < 0 && !(view.viewing && selectedExists)) {
+    if (ready && first && !selectedExists) {
       go({ ...location, selection: { kind: "shot", shot_id: first } }, { replace: true });
     }
-  }, [ready, first, index, view.viewing, selectedExists, go, location]);
+  }, [ready, first, selectedExists, go, location]);
 
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {
