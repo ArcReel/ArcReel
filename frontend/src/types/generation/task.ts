@@ -71,6 +71,7 @@ export interface BatchProgress {
 }
 
 export interface TaskItem {
+  scope_kind?: "global" | "project";
   batch_id?: string | null;
   progress?: TaskProgress;
   task_id: string;

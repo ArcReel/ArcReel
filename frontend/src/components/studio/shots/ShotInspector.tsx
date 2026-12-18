@@ -1,3 +1,7 @@
+import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
+import type { LibraryItem, MaterialRecord } from "@/types/materials";
+import { materialsApi } from "@/api/materials";
+import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Clapperboard, Copy, Download, Ellipsis, Film, ImageIcon, Plus, Scissors, Settings2, Trash2, X } from "lucide-react";
@@ -17,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, useShotEstimate } from "./ShotEstimate";
 import { useModelCapabilities, type ModelCapabilities } from "@/hooks/useModelCapabilities";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest, ProjectData, SystemConfigOptions, SystemConfigSettings, Utterance } from "@/types";
@@ -284,7 +289,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             />
           </section>
         ) : (
-          <StoryboardFields
+          <StoryboardFields key={shotDraftKey(target)} file={target.file}
             {...fields}
             {...modelMeta}
             shot={shot}
@@ -332,8 +337,9 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  kind, value, patch, disabled, caps, shot, dirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
+  file, kind, value, patch, disabled, caps, shot, dirty, videoReady, capsLoading, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & {
+  file: string;
   disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean; capsLoading: boolean;
   statusFailed?: boolean; onRefreshStatus?: () => void;
 }) {
@@ -346,6 +352,16 @@ function StoryboardFields({
   const well = "rounded-xl border border-border/50 bg-background/85 leading-relaxed focus-visible:border-primary/50 dark:bg-background/85";
   const dock = { ...modelMeta, value, patch, shot, disabled, dirty, videoReady, capsLoading };
   const { location, go } = useStudio();
+  const [extra, setExtra] = useState<MaterialRecord[]>([]);
+  const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
+  const project = location.project;
+  const endFingerprint = useProjectsStore(s => value.end_frame_image ? s.getAssetFingerprint(value.end_frame_image) : null);
+  const apply = async (target_kind: "storyboard" | "end_frame", item?: LibraryItem) => {
+    if (!item) await materialsApi.clearEnd(project, shot.id, file);
+    else if ("id" in item) await materialsApi.apply(project, item.id, { target_kind, unit_id: shot.id, script_file: file });
+    else await materialsApi.selectEnd(project, shot.id, file, item.relative_path);
+    await refreshAfterWrite(project, t);
+  };
   const bothMissing = modelMeta.noImageModel && modelMeta.unresolved && !value.video_model;
   const bodyText = value[body] ?? "";
   const speech = [
@@ -377,16 +393,34 @@ function StoryboardFields({
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
         <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled} />
       </fieldset>
+      <div className="flex flex-wrap gap-1">
+        <PickerButton projectName={project} purpose="storyboard" disabled={disabled || dirty} onPick={([item]) => apply("storyboard", item)} />
+        <PickerButton projectName={project} purpose="extra_ref" multiple disabled={disabled}
+          onPick={items => {
+            if (!items.every((item): item is MaterialRecord => "id" in item)) throw new Error(t("mat_invalid"));
+            setExtra(previous => [...previous, ...items]);
+          }} />
+        {extra.map((item, i) => <Button key={i} size="sm" variant="secondary" disabled={disabled}
+          onClick={() => setExtra(extra.filter((_, j) => j !== i))}>{item.name} ×</Button>)}
+      </div>
       {bothMissing ? (
-        <GenerateButton setupShown noImageModel resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+        <GenerateButton extraIds={extraIds} setupShown noImageModel resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
       ) : (
-        <MediaActionDock media="image" {...dock} />
+        <MediaActionDock extraIds={extraIds} media="image" {...dock} />
       )}
     </section>
     <section className={cardClass} aria-label={t("shots_preview_video")}>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold">
         <Film aria-hidden className="size-4" />{t("shots_preview_video")}
       </h3>
+      <div className="flex flex-wrap items-center gap-1">
+        <PickerButton projectName={project} purpose="end_frame" disabled={disabled || dirty} onPick={([item]) => apply("end_frame", item)} />
+        {value.end_frame_image && <>
+          <img className="h-10 rounded-md" src={API.getFileUrl(project, value.end_frame_image, endFingerprint, { width: 160 })} alt={t("mat_end_frame")} />
+          <Button variant="ghost" size="sm" disabled={disabled || dirty} onClick={() => void apply("end_frame")
+            .catch((e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"))}>{t("mat_clear_end")}</Button>
+        </>}
+      </div>
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_video_prompt")} placeholder={t("script_video_prompt")} className={`${well} min-h-[4.25rem]`}
           value={value.video_prompt ?? ""} onChange={(e) => patch({ video_prompt: e.target.value || null })} />
@@ -564,9 +598,10 @@ function ModelSetupStrip({ media, onConfigure }: { media: "image" | "video" | "b
 }
 
 function MediaActionDock({
-  media, options, settings, project, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
+  extraIds, media, options, settings, project, value, patch, defaultImage, defaultVideo, noImageModel, unresolved,
   shot, disabled, dirty, videoReady, capsLoading, reference, snap, setupShown,
 }: ModelProps & Pick<EditorProps, "value" | "patch"> & {
+  extraIds?: string[];
   media: "image" | "video";
   shot: ShotFacts;
   disabled: boolean;
@@ -649,13 +684,14 @@ function MediaActionDock({
           ))}
         </ShotAction>
       ) : (
-        <GenerateButton noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
+        <GenerateButton extraIds={extraIds} noImageModel={noImageModel} secondary={videoReady} resource="storyboard" shot={shot} disabled={disabled} dirty={dirty} />
       )}
     </div>
   );
 }
 
-export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer, setupShown }: {
+export function GenerateButton({ extraIds, resource, shot, disabled, dirty, snap, retry, secondary, noImageModel, footer, setupShown }: {
+  extraIds?: string[];
   footer?: boolean;
   setupShown?: boolean;
   noImageModel?: boolean;
@@ -675,8 +711,9 @@ export function GenerateButton({ resource, shot, disabled, dirty, snap, retry, s
   const needsFreshImage = resource === "video" && stale;
   // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
-    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing }),
-    [action, disabled, dirty, episode, existing, needsFreshImage, shot.id],
+    () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing,
+      ...(action === "storyboard" && extraIds?.length ? { extra_ref_material_ids: extraIds } : {}) }),
+    [action, extraIds, disabled, dirty, episode, existing, needsFreshImage, shot.id],
   );
   const { request, state, tiers } = useShotEstimate(selection);
   const estimate = state?.status === "ready" ? state.estimate : null;

@@ -149,6 +149,7 @@ test("applying library assets reports a busy item and still applies an idle matc
   const { task_id } = await post<{ task_id: string }>(request, `${projectApi}/generate/character/${busy}`);
 
   await page.goto("/app/assets");
+  await page.getByRole("button", { name: "资产", exact: true }).click();
   await assetMenu(page, busy).click();
   await page.getByRole("menuitem", { name: "应用到项目…" }).click();
   const dialog = page.getByRole("dialog", { name: `把「${busy}」应用到项目` });

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { selectNeedsFastPolling, useTasksStore } from "@/stores/tasks-store";
+import { materialsApi } from "@/api/materials";
 import { voidCall } from "@/utils/async";
 
 const FAST_POLL_INTERVAL_MS = 3000;
@@ -12,6 +13,14 @@ function isDocumentHidden(): boolean {
 export function useTaskRefresh(projectName?: string | null, enabled = true): void {
   const setRefreshScope = useTasksStore((s) => s.setRefreshScope);
   const refreshTasks = useTasksStore((s) => s.refreshTasks);
+  useEffect(() => {
+    if (!enabled || projectName) return;
+    const stream = materialsApi.subscribe(() => {
+      voidCall(refreshTasks());
+      window.dispatchEvent(new Event("global-materials-change"));
+    });
+    return () => stream.close();
+  }, [enabled, projectName, refreshTasks]);
   const needsFastPolling = useTasksStore(selectNeedsFastPolling);
   const prevNeedsFastPollingRef = useRef(true);
   const pendingVisiblePollRef = useRef(false);

@@ -29,7 +29,7 @@ type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
 /** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
 export type GenerationEstimateRequest =
   | { scope: "batch"; action: "free_image" | "free_video" | "image_edits" | "narration_audio"; episode_id?: number; unit_ids?: string[]; force?: boolean }
-  | (GenerationSelection & { action: "storyboard"; episode_id: number; storyboard_method?: "single" | "grid" })
+  | (GenerationSelection & { action: "storyboard"; episode_id: number; extra_ref_material_ids?: string[]; storyboard_method?: "single" | "grid" })
   | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
   | (GenerationSelection & { action: "asset"; episode_id?: number; asset_type?: never })
   | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })

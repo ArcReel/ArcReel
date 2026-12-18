@@ -156,7 +156,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
-      {stage === "settings" ? <ProjectSettingsSkeleton /> : (
+      {stage === "materials" ? <LibraryGridSkeleton type="all" /> : stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
           {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
             {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}

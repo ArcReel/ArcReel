@@ -93,9 +93,12 @@ function StudioProject({
   const go = useCallback<StudioContextValue["go"]>(
     (next, options) => {
       const target = buildStudioPath(next);
+      if (next.view === "materials" && location.view === "workbench" && location.episode !== null) {
+        useStudioStore.getState().pushReturnPoint(href);
+      }
       if (target !== href) navigate(target, next.review && appLinkId !== undefined ? { ...options, state: { appLinkId } } : options);
     },
-    [appLinkId, href, navigate],
+    [appLinkId, href, location.view, location.episode, navigate],
   );
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);

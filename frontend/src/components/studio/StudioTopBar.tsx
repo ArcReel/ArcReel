@@ -34,13 +34,13 @@ export function StudioTopBar() {
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
   const episode = episodes.find((entry) => entry.episode === location.episode);
-  const heading = location.view === "assets" ? t("studio_assets") : location.view === "source" ? t("studio_source") :
+  const heading = location.view === "materials" ? t("studio_materials") : location.view === "assets" ? t("studio_assets") : location.view === "source" ? t("studio_source") :
     location.view === "settings"
       ? t("studio_project_settings")
       : episode
         ? episodeDisplayName(episodes, episode.episode, t, true)
         : "";
-  const showInspectorToggle = layout.inspector === "drawer" && !drawerOpen;
+  const showInspectorToggle = location.view !== "materials" && layout.inspector === "drawer" && !drawerOpen;
   const inspectorLabel = t(location.view === "source" ? "source_open_overview" : "studio_inspector_open");
 
   return (

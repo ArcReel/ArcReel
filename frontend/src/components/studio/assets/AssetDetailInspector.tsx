@@ -1,3 +1,6 @@
+import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
+import { materialsApi } from "@/api/materials";
+import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useVersions } from "../shared/versions";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -259,6 +262,12 @@ export function AssetDetailInspector({
                 className="absolute top-2 left-2"
               />}
             </div>
+            <PickerButton purpose="asset_sheet" projectName={projectName} disabled={imageBusy || unit.dirty}
+              onPick={async ([item]) => {
+                if (!("id" in item) || rejectIfAssetBusy("image", assetType, projectName, name, t, "assets:gallery_busy_hint")) return;
+                await materialsApi.apply(projectName, item.id, { target_kind: "asset_sheet", asset_type: assetType, asset_name: name });
+                await refreshAfterWrite(projectName, t, { invalidateKeys: [buildEntityRevisionKey(assetType, name)] });
+              }} />
             <AssetVersions assetType={assetType} history={history} projectName={projectName} resourceType={VERSION_RESOURCE[assetType]} resourceId={name}
               busy={imageBusy || unit.dirty} checkBusy={() => isAssetBusy("image", assetType, projectName, name)} />
             <div className="flex flex-col gap-1.5">

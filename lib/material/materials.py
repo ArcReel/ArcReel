@@ -276,7 +276,7 @@ def list_project_materials(
         and (since is None or m.created_at >= since)
         and (until is None or m.created_at <= until)
         and (favorite is None or m.favorite == favorite)
-        and (not q or q.casefold() in m.name.casefold())
+        and (not q or q.casefold() in m.name.casefold() or q.casefold() in (m.prompt or "").casefold())
     ]
     items.sort(key=lambda m: m.id)
     if sort == "name":

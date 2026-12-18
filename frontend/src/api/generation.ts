@@ -157,6 +157,7 @@ export const generationApi = {
     options: { signal?: AbortSignal } = {},
   ): Promise<{ items: TaskItem[]; total: number; page: number; page_size: number }> {
     const params = new URLSearchParams();
+    if (filters.scope) params.set("scope", filters.scope);
     if (filters.projectName) params.append("project_name", filters.projectName);
     if (filters.status) params.append("status", filters.status);
     if (filters.resourceId) params.append("resource_id", filters.resourceId);
