@@ -24,6 +24,7 @@ from server.http.auth import (
     get_current_user,
     is_auth_enabled,
     oauth2_scheme_optional,
+    reject_embedded_agent,
     require_bearer_user,
 )
 from server.http.i18n import Translator
@@ -249,7 +250,7 @@ async def delete_project(project: Project, material_id: str):
     return {"success": True, "trash_id": record.id}
 
 
-@router.delete(GLOBAL + "/{material_id}")
+@router.delete(GLOBAL + "/{material_id}", dependencies=[Depends(reject_embedded_agent)])
 async def delete_global(root: Root, material_id: str):
     await global_materials.delete_global_material(root, material_id)
     return {"success": True}
@@ -276,7 +277,7 @@ async def batch_project(project: Project, body: DeleteBatch):
     return await _batch(project, body, scope="project")
 
 
-@router.post(GLOBAL + "/batch-delete")
+@router.post(GLOBAL + "/batch-delete", dependencies=[Depends(reject_embedded_agent)])
 async def batch_global(root: Root, body: DeleteBatch):
     return await _batch(root, body, scope="global")
 
