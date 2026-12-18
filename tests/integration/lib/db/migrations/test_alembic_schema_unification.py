@@ -829,9 +829,22 @@ async def test_generation_scopes_round_trip(isolated_db: _IsolatedDb):
             ddl = await conn.scalar(text("SELECT sql FROM sqlite_master WHERE name='idx_tasks_dedupe_active'"))
             assert "candidate_index" in ddl
             assert "free_image" in ddl
+        await conn.execute(
+            text("""INSERT INTO tasks(task_id,batch_id,project_name,task_type,media_type,resource_id,status,candidate_index,queued_at,updated_at)
+            VALUES('t2','b','demo','grid','image','g','queued',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO batch_tasks(batch_id,task_id,unit_id,deduped,candidate_index) VALUES('b','t2','a',false,1)"
+            )
+        )
     await migrate("downgrade", "f627eacd412b")
     async with db.engine.begin() as conn:
         assert await conn.scalar(text("SELECT count(*) FROM batch_tasks")) == 2
+        assert (await conn.execute(text("SELECT task_id, status FROM tasks ORDER BY task_id"))).all() == [
+            ("t", "queued"),
+            ("t2", "cancelled"),
+        ]
         assert await conn.scalar(text("SELECT count(*) FROM api_calls WHERE project_name=''")) == 1
         if not db.postgres:
             assert await conn.scalar(text("SELECT sql FROM sqlite_master WHERE name='idx_tasks_dedupe_active'"))

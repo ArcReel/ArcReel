@@ -113,7 +113,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     _membership(False)
-    op.execute("UPDATE tasks SET status='cancelled' WHERE status IN ('pending', 'running') AND candidate_index > 0")
+    op.execute("UPDATE tasks SET status='cancelled' WHERE status IN ('queued', 'running') AND candidate_index > 0")
     for idx in ("idx_tasks_dedupe_active", "ix_tasks_candidate_group_id", "idx_tasks_scope_user_updated"):
         op.drop_index(idx, table_name="tasks")
     op.drop_index("uq_batches_client_request", table_name="batches")
