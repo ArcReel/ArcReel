@@ -4,10 +4,11 @@ set -eu
 ARCREEL_USER="arcreel"
 ARCREEL_HOME="/home/arcreel"
 
+# Isolate root-phase command lookup (including `id` and `gosu`) from arcreel-writable PATH entries.
+ORIG_PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 if [ "$(id -u)" -eq 0 ]; then
-    # Isolate root-phase command lookup from arcreel-writable directories in PATH.
-    ORIG_PATH="$PATH"
-    export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     mkdir -p /app/projects "$ARCREEL_HOME/.local/bin"
 
     # Match the non-root host owner of /app/projects (or explicit PUID/PGID) so bind-mounted
@@ -85,9 +86,11 @@ if [ "$(id -u)" -eq 0 ]; then
         chown "$active_uid:$active_gid" /app/.env 2>/dev/null || true
     fi
 
+    GOSU_BIN="$(command -v gosu)"
     export HOME="$ARCREEL_HOME"
     export PATH="$ORIG_PATH"
-    exec gosu "$ARCREEL_USER" "$@"
+    exec "$GOSU_BIN" "$ARCREEL_USER" "$@"
 fi
 
+export PATH="$ORIG_PATH"
 exec "$@"
