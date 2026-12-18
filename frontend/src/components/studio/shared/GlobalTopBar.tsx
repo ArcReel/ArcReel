@@ -1,3 +1,4 @@
+import { useDesktopHost } from "@/desktop/host";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
@@ -67,6 +68,7 @@ type EpisodeOrders = ReadonlyMap<string, readonly number[]>;
 
 export function GlobalTopBar() {
   const { t } = useTranslation(["dashboard", "common", "assets"]);
+  const desktop = useDesktopHost();
   const configComplete = useConfigStatusStore((s) => s.isComplete);
   const [path] = useLocation();
   const current = path.replace(/\/$/, "");
@@ -84,11 +86,11 @@ export function GlobalTopBar() {
 
   return (
     <header data-testid="lobby-topbar" className="glass-surface flex h-[52px] shrink-0 items-center gap-0.5 rounded-[1.125rem] px-1 sm:gap-2 sm:px-3">
-      <div className="hidden shrink-0 items-center gap-2 px-1 sm:flex">
+      {!desktop?.capabilities.windowChrome && <div className="hidden shrink-0 items-center gap-2 px-1 sm:flex">
         <img src="/logo-light.svg" alt="" className="size-7 dark:hidden" />
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
         <span className="hidden text-base font-semibold lg:inline">{BRAND.name}</span>
-      </div>
+      </div>}
       <nav ref={group} aria-label={t("studio_lobby_nav")} className="sg-seg relative flex shrink-0 items-center gap-0.5 rounded-full bg-accent/75 p-[3px]">
         <span ref={thumb} aria-hidden hidden={settings} className="sg-seg-thumb" />
         {([

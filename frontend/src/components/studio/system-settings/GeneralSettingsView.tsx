@@ -1,3 +1,6 @@
+import { RevealFile } from "@/desktop/RevealFile";
+import { DataDirectory, KeepAwake } from "@/desktop/DesktopSettings";
+import { useDesktopHost } from "@/desktop/host";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
 import { useEffect, useId, useRef, useState } from "react";
@@ -27,6 +30,7 @@ function isSupportedLanguage(value: unknown): value is SupportedLanguage {
 
 export function GeneralSettingsView() {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
   const theme = useThemePreference();
   return (
     <div className="flex flex-col gap-6">
@@ -66,7 +70,8 @@ export function GeneralSettingsView() {
           </RadioGroup>
         </div>
       </SettingCard>
-      <SettingCard title={t("settings_login_title")}><LoginRow /></SettingCard>
+      {desktop?.capabilities.keepAwake && <KeepAwake desktop={desktop} />}
+      {desktop?.mode !== "local" && <SettingCard title={t("settings_login_title")}><LoginRow /></SettingCard>}
     </div>
   );
 }
@@ -108,6 +113,7 @@ function ThemePreview({ theme }: { theme: (typeof THEME_PREFERENCES)[number] }) 
 
 export function StorageSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
   const items: SubnavItem[] = [
     { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
     { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },
@@ -115,6 +121,7 @@ export function StorageSettingsView({ section }: { section: SettingsSection }) {
   ];
   return (
     <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
+      {desktop?.capabilities.localDataDir && section !== "deleted-projects" && <DataDirectory desktop={desktop} />}
       {section === "deleted-projects" ? <DeletedProjectsSection />
         : section === "diagnostics" ? (
           <div className="flex flex-col gap-3">
@@ -201,6 +208,8 @@ function LoginRow() {
 
 function DiagnosticsRow() {
   const { t } = useTranslation("dashboard");
+  const desktop = useDesktopHost();
+  const [saved, setSaved] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -215,6 +224,12 @@ function DiagnosticsRow() {
     setDownloading(true);
     setDownloadError(null);
     try {
+      if (desktop?.capabilities.localDiagnostics) {
+        const result = await desktop.diagnostics.exportBundle();
+        setSaved(result.savedPath);
+        if (result.error) setDownloadError(result.error);
+        return;
+      }
       const { blob, filename } = await API.downloadDiagnostics();
       downloadBlob(blob, filename);
     } catch (err) {
@@ -235,10 +250,14 @@ function DiagnosticsRow() {
         )
       }
     >
+      {desktop?.capabilities.localDiagnostics && (
+        <Button className="mr-2" variant="outline" onClick={() => void desktop.diagnostics.openLogsDir()}>{t("desktop_logs")}</Button>
+      )}
       <Button variant="outline" onClick={() => void download()} disabled={downloading}>
         {downloading ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Download aria-hidden data-icon="inline-start" />}
-        {downloading ? t("diagnostics_downloading") : t("diagnostics_download")}
+        {downloading ? t("diagnostics_downloading") : t(desktop?.capabilities.localDiagnostics ? "desktop_bundle" : "diagnostics_download")}
       </Button>
+      {desktop && saved && <RevealFile desktop={desktop} path={saved} />}
     </SettingRow>
   );
 }

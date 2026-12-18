@@ -1,3 +1,5 @@
+import { DesktopVersions } from "@/desktop/DesktopSettings";
+import { useDesktopHost } from "@/desktop/host";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +23,7 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
 
 export function AboutSettingsView() {
   const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
+  const desktop = useDesktopHost();
   const startTour = useOnboardingStore((s) => s.start);
   const [data, setData] = useState<GetSystemVersionResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,8 +59,8 @@ export function AboutSettingsView() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
-    void fetchVersion();
-  }, [fetchVersion]);
+    if (!desktop?.capabilities.appUpdater) void fetchVersion();
+  }, [desktop, fetchVersion]);
 
   const latest = data?.latest ?? null;
   const checkError = error ?? data?.update_check_error;
@@ -73,7 +76,7 @@ export function AboutSettingsView() {
         </div>
       </header>
 
-      <section aria-labelledby={versionLabelId} className="flex flex-col surface-raised ring-1 ring-border/60">
+      {desktop?.capabilities.appUpdater ? <DesktopVersions desktop={desktop} /> : <section aria-labelledby={versionLabelId} className="flex flex-col surface-raised ring-1 ring-border/60">
         <div className="flex flex-wrap items-start justify-between gap-4 p-4">
           <div className="flex min-w-0 flex-col gap-2">
             <p id={versionLabelId} className="text-xs font-medium text-muted-foreground">
@@ -152,7 +155,7 @@ export function AboutSettingsView() {
             </CollapsibleContent>
           </Collapsible>
         </div>
-      </section>
+      </section>}
 
       <section className="flex flex-col items-start gap-2 surface-raised ring-1 ring-border/60 p-4">
         <h3 className="text-sm font-medium">{t("common:documentation")}</h3>

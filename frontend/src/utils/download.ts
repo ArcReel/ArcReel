@@ -1,3 +1,4 @@
+import { getDesktopHost } from "@/desktop/host";
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   try {
@@ -20,4 +21,10 @@ export function triggerBrowserDownload(url: string, filename?: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+export function onFileDownloaded(notify: (path: string, reveal: () => void) => void) {
+  const host = getDesktopHost();
+  if (!host?.capabilities.revealFile) return;
+  return host.fs.onDownloadComplete?.(path => notify(path, () => { void host.fs.revealInFileManager(path); }));
 }

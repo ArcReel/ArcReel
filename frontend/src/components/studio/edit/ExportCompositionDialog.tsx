@@ -1,3 +1,5 @@
+import { useDesktopHost } from "@/desktop/host";
+import { RevealFile } from "@/desktop/RevealFile";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -86,6 +88,15 @@ export function ExportCompositionDialog({
   const { t } = useTranslation("dashboard");
   const [kind, setKind] = useState<RenderKind>("final_cut");
   const [draftPath, setDraftPath] = useState(() => localStorage.getItem(DRAFT_PATH_STORAGE_KEY) ?? "");
+  const desktop = useDesktopHost();
+  useEffect(() => {
+    if (!open || !desktop?.capabilities.jianyingDirectExport || localStorage.getItem(DRAFT_PATH_STORAGE_KEY)) return;
+    let cancelled = false;
+    void desktop.export.detectJianyingDraftDir().then(({ path }) => {
+      if (!cancelled && path) setDraftPath(current => current || path);
+    }).catch(() => { /* Manual selection remains available. */ });
+    return () => { cancelled = true; };
+  }, [desktop, open]);
   const [jianyingVersion, setJianyingVersion] = useState<JianyingVersion>(() =>
     localStorage.getItem(JIANYING_VERSION_STORAGE_KEY) === "5" ? "5" : "6",
   );
@@ -211,6 +222,9 @@ function RenderPanel({
   useLayoutEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   const isDraft = kind === "jianying_draft";
+  const desktop = useDesktopHost();
+  const direct = isDraft && desktop?.capabilities.jianyingDirectExport;
+  const [installed, setInstalled] = useState<string | null>(null);
   const boards = kind !== "final_cut" && kind !== "jianying_draft";
   const missing = artifact && "missing" in artifact ? artifact.missing : [];
   const blockedReason = !boards ? videoBlock : reference ? t("export_reference")
@@ -231,6 +245,7 @@ function RenderPanel({
   const handleDownload = async () => {
     if (!artifact || artifact.version === null || !canDownload) return;
     setDownloadError(null);
+    setInstalled(null);
     setDownloading(true);
     try {
       const failed = () => setDownloadError(t("export_file_unavailable"));
@@ -255,7 +270,12 @@ function RenderPanel({
         localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, file.jianying_version);
       }
       const url = API.getRenderDownloadUrl(projectName, timelineId, file, token.download_token);
-      downloadExport(url, token.expires_in, failed);
+      if (direct && desktop && file.kind === "jianying_draft") {
+        const result = await desktop.export.installJianyingDraft({ downloadUrl: url, draftRootDir: file.draft_path });
+        setInstalled(result.installedPath);
+      } else {
+        downloadExport(url, token.expires_in, failed);
+      }
     } catch (err) {
       setDownloadError(errMsg(err));
     } finally {
@@ -281,7 +301,8 @@ function RenderPanel({
       ) : (
         <Download data-icon="inline-start" aria-hidden />
       )}
-      {t(revision && artifact?.status === "stale" ? "export_download_old" : "edit_render_download")}
+      {direct ? t(downloading ? "desktop_installing" : artifact?.status === "stale" ? "desktop_install_old" : "desktop_install")
+        : t(revision && artifact?.status === "stale" ? "export_download_old" : "edit_render_download")}
     </Button>
   );
   const renderButton = (
@@ -380,8 +401,15 @@ function RenderPanel({
                       : t("draft_path_default_mac")
                   }
                 />
+                {direct && desktop && (
+                  <Button className="self-start" variant="outline" disabled={busy} onClick={() => {
+                    void desktop.fs.pickDirectory({ defaultPath: draftPath || undefined }).then(path => {
+                      if (path) onDraftPathChange(path);
+                    }).catch(e => setDownloadError(errMsg(e)));
+                  }}>{t("desktop_pick")}</Button>
+                )}
                 <p id={draftHintId} className="text-xs text-muted-foreground">
-                  {t("edit_render_draft_fields_hint")}
+                  {t(direct ? "desktop_draft_hint" : "edit_render_draft_fields_hint")}
                 </p>
               </div>
               <ChoiceRow
@@ -406,6 +434,7 @@ function RenderPanel({
               task={state.task?.status === "succeeded" && !downloadIsPrimary ? null : state.task} />
           )}
           {state.submitError && <ErrorLine text={t("edit_render_submit_failed", { message: state.submitError })} />}
+          {installed && desktop && <RevealFile desktop={desktop} path={installed} />}
           {downloadError !== null && <ErrorLine text={t("edit_render_download_failed", { message: downloadError })} />}
         </div>
       </DialogBody>
