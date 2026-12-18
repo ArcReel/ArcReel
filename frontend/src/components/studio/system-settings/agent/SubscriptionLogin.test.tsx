@@ -91,6 +91,25 @@ describe("subscription login", () => {
     expect(await callback.mock.calls[0][0].json()).toMatchObject({ code: "abc123" });
   });
 
+  it("keeps a rejected callback visible across pending polls until the input changes", async () => {
+    vi.useFakeTimers();
+    respondAt("POST", "/agent/oauth/login/login-1/callback", null).mockRejectedValue(new Error("Invalid callback"));
+    const poll = respondAt("GET", "/agent/oauth/login/login-1", pending);
+    openSubscription();
+    await act(async () => browserLogin());
+    const input = screen.getByPlaceholderText("粘贴回调 URL 或授权码…");
+    fireEvent.change(input, { target: { value: "http://localhost:1455/auth/callback?code=wrong" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "完成登录" })));
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid callback");
+    await act(async () => vi.advanceTimersByTimeAsync(4100));
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid callback");
+    expect(input).toHaveAccessibleDescription("Invalid callback");
+    fireEvent.change(input, { target: { value: "new code" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).not.toBeInvalid();
+  });
+
   it("requires a complete loopback URL for Codex", async () => {
     start.mockResolvedValue({ ...pending, engine_kind: "codex" });
     const callback = respondAt("POST", "/agent/oauth/login/login-1/callback", completed);

@@ -7,6 +7,7 @@ import {
   Terminal,
   Download,
   ArrowUpCircle,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -28,9 +29,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
 import type { CliEngineStatus, CliJob, CliResolutionSource } from "@/types";
 import { errMsg } from "@/utils/async";
+import { StableButtonLabel } from "./StableButtonLabel";
 
 function sourceBadgeKey(source: CliResolutionSource): string {
   switch (source) {
@@ -62,6 +65,7 @@ function CliRow({ engine, loading, onPath, reload }: {
   const kind = engine.engine_kind;
   const Icon = ({ claude_code: Claude, codex: Codex, acp: Antigravity, pi: Pi })[kind] ?? Terminal;
   const active = running(job);
+  const ActionIcon = active ? X : engine.installed ? ArrowUpCircle : Download;
   const version = engine.version?.match(/v?\d+(?:\.\d+)+/)?.[0] ?? engine.version;
 
   useEffect(() => {
@@ -102,6 +106,7 @@ function CliRow({ engine, loading, onPath, reload }: {
         ? await API.cancelAgentCliJob(kind, job.id)
         : await API.startAgentCliJob(kind, engine.installed ? "update" : "install");
       setJob(next);
+      if (next.phase === "cancelled") useAppStore.getState().pushToast(t("dashboard:agent_cli_cancelled"));
       if (!running(next)) void reload();
     } catch (err) {
       setError(errMsg(err));
@@ -146,7 +151,6 @@ function CliRow({ engine, loading, onPath, reload }: {
           {(error || job?.error) && <p role="alert" className="text-sm text-destructive">
             {error || (job?.error && t(`dashboard:agent_cli_error_${job.error}`))}
           </p>}
-          {job?.phase === "cancelled" && <p role="status" className="text-xs text-muted-foreground">{t("dashboard:agent_cli_cancelled")}</p>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -155,12 +159,11 @@ function CliRow({ engine, loading, onPath, reload }: {
           {t("dashboard:agent_cli_configure_path")}
         </Button>
         {(engine.can_install || active) && (
-          <Button variant={active || engine.installed ? "outline" : "default"} size="sm"
+          <Button variant={active || engine.installed ? "outline" : "default"} size="sm" className="min-w-20"
             onClick={() => void act()} disabled={pending || job?.phase === "publish" || (loading && !active)}>
-            {pending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : !active && (
-              engine.installed ? <ArrowUpCircle aria-hidden /> : <Download aria-hidden />
-            )}
-            {active ? t("common:cancel") : t(engine.installed ? "dashboard:agent_cli_update" : "dashboard:agent_cli_install_managed")}
+            {pending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <ActionIcon aria-hidden />}
+            <StableButtonLabel active={active} alternate={t("common:cancel")}
+              label={t(engine.installed ? "dashboard:agent_cli_update" : "dashboard:agent_cli_install_managed")} />
           </Button>
         )}
       </div>
@@ -168,9 +171,16 @@ function CliRow({ engine, loading, onPath, reload }: {
   );
 }
 
+// Retain the last probe while this session navigates between settings pages.
+let lastProbe: { session: number; engines: CliEngineStatus[] } | undefined;
+
 export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => void }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const [statuses, setStatuses] = useState<CliEngineStatus[]>([]);
+  const [session] = useState(() => useAuthStore.getState().sessionVersion);
+  const [statuses, setStatuses] = useState<CliEngineStatus[]>(() => lastProbe?.session === session ? lastProbe.engines : []);
+  useEffect(() => {
+    lastProbe = { session, engines: statuses };
+  }, [session, statuses]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
@@ -254,7 +264,7 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
         <p className="text-sm text-muted-foreground">{t("dashboard:agent_cli_storage")}</p>
       )}
       {statuses.map((engine) => (
-        <CliRow key={`${engine.engine_kind}-${engine.job?.id ?? ""}`} engine={engine} loading={loading}
+        <CliRow key={`${engine.engine_kind}-${engine.job?.id ?? ""}-${engine.job?.phase ?? ""}`} engine={engine} loading={loading}
           onPath={() => openPathDialog(engine)} reload={reload} />
       ))}
 
