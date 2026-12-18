@@ -195,7 +195,9 @@ function buildRows(
           sub: null,
           stats: row,
           active,
-          filters: active ? { scopeKind: null } : { project: null, scopeKind: scope },
+          filters: active
+            ? { scopeKind: null }
+            : { ...(filters.view === "agent" ? viewPatch("generation") : {}), project: null, scopeKind: scope },
         });
         continue;
       }

@@ -764,6 +764,7 @@ async def submit_generation_batch(
                     original.operation == operation
                     and not blocked
                     and not requested.skipped
+                    and not original.skipped
                     and {m.unit_id for m in original.members} == {r.unit_id for r in requested.requested}
                 ):
                     await queue.discard_duplicate_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)

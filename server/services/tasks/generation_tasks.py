@@ -1627,16 +1627,11 @@ async def execute_grid_task(
 
     candidate = CandidateSelection.current()
     if grid.status == "completed":
-        already_committed = candidate is None or (
-            task_id is not None
-            and any(
-                v.get("task_id") == task_id
-                for v in (await asyncio.to_thread(VersionManager(project_path).get_versions, "grids", resource_id))[
-                    "versions"
-                ]
-            )
-        )
-        if already_committed:
+        matched_version: dict[str, Any] | None = None
+        if candidate is not None and task_id is not None:
+            versions_data = await asyncio.to_thread(VersionManager(project_path).get_versions, "grids", resource_id)
+            matched_version = next((v for v in versions_data["versions"] if v.get("task_id") == task_id), None)
+        if candidate is None or matched_version is not None:
             grid_path = f"grids/{resource_id}.png"
             resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
             comparison = await asyncio.to_thread(
@@ -1645,6 +1640,14 @@ async def execute_grid_task(
             if not comparison.usable:
                 raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
             logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
+            if matched_version is not None:
+                return {
+                    "version": matched_version.get("version"),
+                    "file_path": matched_version.get("file") or grid_path,
+                    "created_at": matched_version.get("created_at"),
+                    "resource_type": "grids",
+                    "resource_id": resource_id,
+                }
             return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
     script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
     script_input = await asyncio.to_thread(
@@ -1663,11 +1666,12 @@ async def execute_grid_task(
     try:
 
         def _mark_generating() -> None:
-            current = grid_manager.get(resource_id) or grid
-            if current.status != "completed":
-                current.status = "generating"
-                current.error_message = None
-                grid_manager.save(current)
+            def _mutate(current: Any) -> None:
+                if current.status != "completed":
+                    current.status = "generating"
+                    current.error_message = None
+
+            grid_manager.update(resource_id, _mutate)
 
         await run_sync_transaction(_mark_generating)
 
@@ -1749,10 +1753,11 @@ async def execute_grid_task(
                 )
 
             def _save_refs() -> None:
-                current = grid_manager.get(resource_id) or grid
-                if current.status != "completed":
-                    current.reference_images = list(grid_refs)
-                    grid_manager.save(current)
+                def _mutate(current: Any) -> None:
+                    if current.status != "completed":
+                        current.reference_images = list(grid_refs)
+
+                grid_manager.update(resource_id, _mutate)
 
             await run_sync_transaction(_save_refs)
 
@@ -1792,12 +1797,13 @@ async def execute_grid_task(
             aspect_ratio = grid_aspect_ratio
 
             def _save_execution_meta() -> None:
-                current = grid_manager.get(resource_id) or grid
-                if current.status != "completed":
-                    current.provider = ctx.image.provider_model.provider_id
-                    current.model = ctx.image.backend_model
-                    current.prompt = prompt_text
-                    grid_manager.save(current)
+                def _mutate(current: Any) -> None:
+                    if current.status != "completed":
+                        current.provider = ctx.image.provider_model.provider_id
+                        current.model = ctx.image.backend_model
+                        current.prompt = prompt_text
+
+                grid_manager.update(resource_id, _mutate)
 
             await run_sync_transaction(_save_execution_meta)
             image_size = grid_image_size(
@@ -1845,11 +1851,12 @@ async def execute_grid_task(
     except DispatchProviderChanged:
 
         def _restore_status_before_claim() -> None:
-            restored = grid_manager.get(resource_id) or grid
-            if restored.status != "completed":
-                restored.status = status_before_claim
-                restored.error_message = error_before_claim
-                grid_manager.save(restored)
+            def _mutate(restored: Any) -> None:
+                if restored.status != "completed":
+                    restored.status = status_before_claim
+                    restored.error_message = error_before_claim
+
+            grid_manager.update(resource_id, _mutate)
 
         await run_sync_transaction(_restore_status_before_claim)
         raise
@@ -1859,11 +1866,12 @@ async def execute_grid_task(
         failure_text = encode_grid_task_failure(exc)
 
         def _record_failure() -> None:
-            failed = grid_manager.get(resource_id) or grid
-            if failed.status != "completed":
-                failed.status = "failed"
-                failed.error_message = failure_text
-                grid_manager.save(failed)
+            def _mutate(failed: Any) -> None:
+                if failed.status != "completed":
+                    failed.status = "failed"
+                    failed.error_message = failure_text
+
+            grid_manager.update(resource_id, _mutate)
 
         await run_sync_transaction(_record_failure)
         raise

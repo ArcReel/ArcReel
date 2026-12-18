@@ -106,7 +106,7 @@ async def delete_project_file(
     matched = next((m for m in await asyncio.to_thread(read_index, project_dir) if m.relative_path == path), None)
     if matched is not None:
         try:
-            record = await delete_project_material(project_dir, matched.id)
+            record = await delete_project_material(project_dir, matched.id, require_unreferenced=True)
             return ToolOutcome(value={"record": record.to_dict()})
         except ValueError, FileNotFoundError:
             return _problem(NotFoundError("file_not_found", path=path))
