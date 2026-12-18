@@ -19,9 +19,9 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from desktop.scripts.runtime_manifest import PI_VERSION, check_runtime, host_target
+from desktop.scripts.runtime_manifest import MAX_RUNTIME_FILES, PI_VERSION, check_runtime, host_target
 
-FLAGS = ["-s", "-E", "-u", "-X", "utf8"]
+FLAGS = ["-s", "-E", "-B", "-u", "-X", "utf8"]
 STAGES = ("boot", "importing", "migrating", "starting_workers", "ready")
 PREFIX = "__ARCREEL_BOOT__:"
 IMPORT_CHECK = """
@@ -118,7 +118,7 @@ def monitor_tree(proc: subprocess.Popen[str]) -> Generator[Callable[[], bool]]:
         kernel.CloseHandle(job)
 
 
-def read_boot(proc: subprocess.Popen[str], start: float) -> int:
+def read_boot(proc: subprocess.Popen[str], start: float, *, allow_trampoline_pid: bool = False) -> int:
     events: queue.Queue[tuple[float, str]] = queue.Queue()
     tail: deque[str] = deque(maxlen=24)
 
@@ -144,8 +144,12 @@ def read_boot(proc: subprocess.Popen[str], start: float) -> int:
             raise RuntimeError(f"Expected {expected}, got {event}: {''.join(tail)}")
         times[expected] = now - start
         print(f"{expected}: {times[expected] * 1000:.1f} ms", flush=True)
-        if expected == "boot" and event["pid"] != proc.pid:
-            raise RuntimeError("Wrong sidecar pid")
+        if expected == "boot":
+            reported_pid = event.get("pid")
+            if not isinstance(reported_pid, int) or reported_pid <= 0:
+                raise RuntimeError(f"Invalid sidecar pid: {reported_pid!r}")
+            if not allow_trampoline_pid and reported_pid != proc.pid:
+                raise RuntimeError(f"Wrong sidecar pid: expected {proc.pid}, got {reported_pid}")
     if times["migrating"] - times["importing"] < 0.01:
         raise RuntimeError("Boot events buffered until after import")
     if event["host"] != "127.0.0.1" or not event["engineVersion"] or not 0 < event["port"] <= 65535:
@@ -171,10 +175,22 @@ def check_health(port: int) -> None:
             conn.close()
 
 
-def verify_sidecar(python: Path, backend: Path, cwd: Path, env: dict[str, str]) -> None:
-    command = [str(python), *FLAGS, str(backend / "server/desktop_entry.py"), "--preferred-port", "0"]
-    if os.name == "posix":
-        command.append("--own-process-group")
+def verify_sidecar(
+    python: Path,
+    backend: Path,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    allow_trampoline_pid: bool = False,
+) -> None:
+    command = [
+        str(python),
+        *FLAGS,
+        str(backend / "server/desktop_entry.py"),
+        "--preferred-port",
+        "0",
+        "--own-process-group",
+    ]
     start = time.monotonic()
     proc = subprocess.Popen(
         command,
@@ -189,7 +205,7 @@ def verify_sidecar(python: Path, backend: Path, cwd: Path, env: dict[str, str]) 
     )
     try:
         with monitor_tree(proc) as alive:
-            port = read_boot(proc, start)
+            port = read_boot(proc, start, allow_trampoline_pid=allow_trampoline_pid)
             check_health(port)
             assert proc.stdin is not None
             eof = time.monotonic()
@@ -213,26 +229,32 @@ def verify_sidecar(python: Path, backend: Path, cwd: Path, env: dict[str, str]) 
             proc.stdout.close()
 
 
-def verify(root: Path) -> None:
+def verify(root: Path, max_files: int = MAX_RUNTIME_FILES) -> None:
     target = host_target()
     python = root / target.python
     pi = root / target.pi
-    count, size = check_runtime(root, target)
+    count, size = check_runtime(root, target, max_files)
     print(f"{target.name}: {count} files, {size} bytes, 0 editable paths", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
         env = {**smoke_env(cwd), "ARCREEL_PI_CLI_PATH": str(pi)}
-        subprocess.run([python, *FLAGS, "-B", "-c", IMPORT_CHECK, root], cwd=cwd, env=env, check=True, timeout=120)
+        subprocess.run([python, *FLAGS, "-c", IMPORT_CHECK, root], cwd=cwd, env=env, check=True, timeout=120)
         print("Relocated imports, ffmpeg and S3: PASS")
         version = subprocess.check_output([pi, "--version"], cwd=cwd, env=env, timeout=30, encoding="utf-8").strip()
         if version != PI_VERSION:
             raise RuntimeError(f"Unexpected pi version: {version}")
         print(f"pi --version (empty PATH): {version}")
         verify_sidecar(python, root / "backend", cwd, env)
+    after_count, _ = check_runtime(root, target, max_files)
+    if after_count != count:
+        raise RuntimeError(f"Runtime mutated during smoke: {count} -> {after_count} files")
+    print(f"Runtime immutability: PASS ({after_count} files unchanged)")
     print("Runtime smoke: PASS")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
-    verify(parser.parse_args().runtime_dir.resolve())
+    parser.add_argument("--max-files", type=int, default=MAX_RUNTIME_FILES)
+    args = parser.parse_args()
+    verify(args.runtime_dir.resolve(), args.max_files)

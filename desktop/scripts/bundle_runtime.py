@@ -116,15 +116,42 @@ def prune(root: Path, target: RuntimeTargetSpec) -> PruneSummary:
             else:
                 path.unlink()
             summary.removed_paths += 1
-    # Generated console wrappers embed the absolute build interpreter path.
-    # The sidecar imports these packages directly, so only ship the interpreter.
-    for pattern in ("bin/*", "Scripts/*", "DLLs/_tkinter*"):
+    # Remove build-only headers, Tcl/Tk assets, static import libs, and generated console wrappers.
+    for rel in ("include", "tcl", "libs", "share"):
+        extra = root / "python" / rel
+        if extra.is_dir():
+            shutil.rmtree(extra)
+            summary.removed_paths += 1
+    for pattern in ("bin/*", "Scripts/*", "DLLs/_tkinter*", "lib/tcl*", "lib/tk*"):
         for path in (root / "python").glob(pattern):
-            if path.name.startswith("python") or path.is_dir():
+            if path.name.startswith("python"):
+                continue
+            if path.is_dir():
+                if pattern.startswith("lib/"):
+                    shutil.rmtree(path)
+                    summary.removed_paths += 1
                 continue
             path.unlink()
             summary.removed_paths += 1
     return summary
+
+
+def extract_pi(archive_path: Path, root: Path, target: RuntimeTargetSpec) -> None:
+    pi_dest = root / "pi"
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        stage = Path(tmp) / "stage"
+        stage.mkdir()
+        if target.pi_archive.endswith(".zip"):
+            with zipfile.ZipFile(archive_path) as zipped:
+                zipped.extractall(stage)
+        else:
+            with tarfile.open(archive_path) as archive:
+                archive.extractall(stage, filter="data")
+        nested = stage / "pi"
+        source = nested if nested.is_dir() and (nested / Path(target.pi).name).is_file() else stage
+        source.rename(pi_dest)
+    if os.name != "nt":
+        (root / target.pi).chmod(0o755)
 
 
 def build(root: Path, target: RuntimeTargetSpec, args: argparse.Namespace) -> None:
@@ -145,13 +172,7 @@ def build(root: Path, target: RuntimeTargetSpec, args: argparse.Namespace) -> No
             [python, "-I", "-B", "-m", "compileall", "-q", "-s", backend, backend / "lib", backend / "server"],
             check=True,
         )
-    if target.pi_archive.endswith(".zip"):
-        with zipfile.ZipFile(pi) as zipped:
-            zipped.extractall(root)
-    else:
-        with tarfile.open(pi) as archive:
-            archive.extractall(root, filter="data")
-        (root / target.pi).chmod(0o755)
+    extract_pi(pi, root, target)
     if (
         not (root / target.pi).is_file()
         or json.loads((root / "pi/package.json").read_text(encoding="utf-8"))["version"] != PI_VERSION

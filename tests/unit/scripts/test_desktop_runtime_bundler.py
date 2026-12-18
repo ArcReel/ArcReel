@@ -1,3 +1,5 @@
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -50,8 +52,42 @@ def test_prune_preserves_s3_metadata_and_ordinary_packages(tmp_path, name):
         path = lib / name_
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+    (tmp_path / "python/include/Python.h").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "python/include/Python.h").touch()
+    (tmp_path / "python/tcl/init.tcl").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "python/tcl/init.tcl").touch()
+    (tmp_path / "python/libs/python314.lib").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "python/libs/python314.lib").touch()
     assert bundle.prune(tmp_path, target).removed_services == 1
     assert sorted(p.relative_to(lib).as_posix() for p in lib.rglob("*") if p.is_file()) == sorted(retained)
+    assert not (tmp_path / "python/include").exists()
+    assert not (tmp_path / "python/tcl").exists()
+    assert not (tmp_path / "python/libs").exists()
+
+
+def test_extract_pi_handles_flat_zip_and_nested_tarball(tmp_path):
+    flat_zip = tmp_path / "pi-windows-x64.zip"
+    with zipfile.ZipFile(flat_zip, "w") as zf:
+        zf.writestr("pi.exe", "bin")
+        zf.writestr("package.json", '{"version": "1.10.0"}')
+    win_root = tmp_path / "win"
+    win_root.mkdir()
+    bundle.extract_pi(flat_zip, win_root, TARGETS["win32-x64"])
+    assert (win_root / "pi/pi.exe").is_file()
+    assert (win_root / "pi/package.json").is_file()
+
+    nested_tar = tmp_path / "pi-darwin-arm64.tar.gz"
+    src_pi = tmp_path / "src_pi" / "pi"
+    src_pi.mkdir(parents=True)
+    (src_pi / "pi").write_text("#!/bin/sh\n", encoding="utf-8")
+    (src_pi / "package.json").write_text('{"version": "1.10.0"}', encoding="utf-8")
+    with tarfile.open(nested_tar, "w:gz") as tf:
+        tf.add(src_pi, arcname="pi")
+    mac_root = tmp_path / "mac"
+    mac_root.mkdir()
+    bundle.extract_pi(nested_tar, mac_root, TARGETS["darwin-arm64"])
+    assert (mac_root / "pi/pi").is_file()
+    assert (mac_root / "pi/package.json").is_file()
 
 
 @pytest.mark.parametrize(
