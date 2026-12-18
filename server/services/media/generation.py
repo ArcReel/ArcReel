@@ -28,11 +28,11 @@ from lib.generation.generation_result import (
     GenerationSelectionMode,
     artifact_is_reusable,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, find_episode, resolve_episode_script_binding
 from lib.script.script_editor import resolve_items
-from lib.script.shot_models import shot_project
 from server.services.admission.asset_sheet_batch import (
     DERIVATIVE_OWNER_SHEET_MISSING,
     AssetBatchEpisodeNotFound,
@@ -71,6 +71,7 @@ from server.services.tasks.formal_image_commit import get_aspect_ratio
 
 
 class GenerationRequest(BaseModel):
+    count: int = Field(default=1, ge=1, le=8, strict=True)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     scope: Literal["single", "batch", "export"]
@@ -198,7 +199,7 @@ def _selection(groups: list[list[str]], redo: set[str] | frozenset[str]) -> dict
     return {"targets": targets, "calls": [{"unit_ids": group} for group in groups]}
 
 
-type ImageCall = tuple[str | None, ImageLane, str, int | None]
+type ImageCall = tuple[str | None, ImageLane, str, int | None, str | None]
 
 
 async def _image_price(project: dict, calls: list[ImageCall], services: Services) -> dict[str, Any]:
@@ -206,10 +207,10 @@ async def _image_price(project: dict, calls: list[ImageCall], services: Services
 
     total: dict[str, float] = {}
     unknown = 0
-    for (model, lane, ratio, references), count in Counter(calls).items():
+    for (model, lane, ratio, references, resolution), count in Counter(calls).items():
         lanes: list[ImageLane] = [lane]
         price = await estimate_image_batch_cost(
-            shot_project(project, {"image_model": model}),
+            resolve_target_settings(project, {"image_model": model, "image_resolution": resolution}),
             lanes * count,
             aspect_ratio=ratio,
             resolver=services.capabilities,
@@ -258,7 +259,15 @@ async def _grids(
             if chunk.action is GridChunkAction.GENERATE and not refused:
                 model = chunk.scenes[0].get("image_model")
                 lane: ImageLane = "i2i" if chunk.reference_count else "t2i"
-                calls.append((model, lane, chunk.layout.grid_aspect_ratio, chunk.reference_count))
+                calls.append(
+                    (
+                        model,
+                        lane,
+                        chunk.layout.grid_aspect_ratio,
+                        chunk.reference_count,
+                        chunk.scenes[0].get("image_resolution"),
+                    )
+                )
                 groups.append(list(chunk.report_ids))
             elif chunk.action in (GridChunkAction.IN_FLIGHT, GridChunkAction.UNSPLIT) and chunk.grid:
                 reason = "generating" if chunk.action is GridChunkAction.IN_FLIGHT else "unsplit"
@@ -283,6 +292,7 @@ async def _images(
 ) -> ToolOutcome[GenerationToolValue]:
     plan: StoryboardImageBatchPlan | AssetSheetBatchPlan
     lanes: dict[str, ImageLane]
+    views: dict[str, dict] = {}
     if args.action == "asset":
         project, plan = await load_asset_sheet_batch_plan(
             services.projects,
@@ -298,9 +308,19 @@ async def _images(
         )
         lanes = {key: "i2i" if plan.units[key].image_to_image else "t2i" for key in plan.target_ids}
         dependencies = plan.dependencies
-        problems = {
-            lane: await image_lane_problem(project, lane, services.capabilities) for lane in set(lanes.values())
-        }
+        from lib.generation.spec import asset_settings
+
+        views = {}
+        problems = {}
+        lane_problems = {}
+        for key, lane in lanes.items():
+            unit = plan.units[key]
+            view = asset_settings(project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name)
+            views[key] = view
+            slot = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"))
+            if slot not in lane_problems:
+                lane_problems[slot] = await image_lane_problem(view, lane, services.capabilities)
+            problems[key] = lane_problems[slot]
         # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
         pending = plan.generating if preview else frozenset()
         if any(problems.values()) or (dependencies and pending):
@@ -308,7 +328,7 @@ async def _images(
             accepted = []
             for target in plan.targets:
                 key = target.unit_id
-                issue = problems[lanes[key]]
+                issue = problems[key]
                 owner = dependencies.get(key)
                 if not issue and owner and (owner in builder.recorded_ids or (owner in pending and key not in pending)):
                     issue = GenerationProblem(
@@ -354,17 +374,24 @@ async def _images(
         )
         return ToolOutcome(value=submitted.batch)
     ratio = get_aspect_ratio(project, "characters" if args.action == "asset" else "storyboards")
-    asset_cost = (
-        await estimate_image_batch_cost(
-            project,
-            [lanes[key] for key in plan.new_task_ids],
-            aspect_ratio=ratio,
-            resolver=services.capabilities,
-            session_factory=services.sessions,
-        )
-        if isinstance(plan, AssetSheetBatchPlan)
-        else None
-    )
+    asset_prices = {}
+    totals: dict[str, float] = {}
+    unknown = 0
+    if isinstance(plan, AssetSheetBatchPlan):
+        prices = {}
+        for key in plan.new_task_ids:
+            view = views[key]
+            lane = lanes[key]
+            slot = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"))
+            if slot not in prices:
+                prices[slot] = await estimate_image_batch_cost(
+                    view, [lane], aspect_ratio=ratio, resolver=services.capabilities, session_factory=services.sessions
+                )
+            cost = prices[slot]
+            asset_prices[key] = cost.image_price(lane)
+            unknown += cost.unpriced_count
+            for currency, amount in cost.total.items():
+                totals[currency] = round(totals.get(currency, 0) + amount, 6)
 
     def row(key: str, reason: str | None = None) -> dict[str, Any]:
         data: dict[str, Any] = {"unit_id": key}
@@ -372,13 +399,16 @@ async def _images(
             data["reason"] = reason
         if isinstance(plan, AssetSheetBatchPlan):
             data.update(shots=plan.shots.get(key, ()), depends_on=plan.dependencies.get(key))
-            if not reason and asset_cost is not None:
-                data.update(asset_cost.image_price(lanes[key]))
+            if not reason and key in asset_prices:
+                data.update(asset_prices[key])
         return data
 
     if isinstance(plan, StoryboardImageBatchPlan):
         states = plan.states
-        calls: list[ImageCall] = [(plan.models.get(key), lanes[key], ratio, None) for key in plan.new_task_ids]
+        resolutions = {item[plan.id_field]: item.get("image_resolution") for item in plan.items}
+        calls: list[ImageCall] = [
+            (plan.models.get(key), lanes[key], ratio, None, resolutions.get(key)) for key in plan.new_task_ids
+        ]
         body: dict[str, Any] = {
             **_selection(
                 [[key] for key in plan.new_task_ids],
@@ -387,11 +417,10 @@ async def _images(
             **await _image_price(project, calls, services),
         }
     else:
-        assert asset_cost is not None
         body = {
             "targets": [row(key) for key in plan.new_task_ids],
-            "estimated_cost": asset_cost.total or None,
-            "unpriced_count": asset_cost.unpriced_count,
+            "estimated_cost": totals or None,
+            "unpriced_count": unknown,
         }
     return ToolOutcome(
         value={
@@ -631,7 +660,21 @@ async def _run(
     args = request.value
     try:
         handle = _videos if args.action == "video" else _grids if args.storyboard_method == "grid" else _images
-        return await handle(args, scope, caller, services, preview=preview)
+        from lib.generation.generation_queue import candidate_count
+
+        with candidate_count.set(args.count):
+            result = await handle(args, scope, caller, services, preview=preview)
+        if preview and isinstance(result.value, dict):
+            data = result.value
+            calls = len(data.get("calls", data.get("targets", [])))
+            data.update(
+                target_count=len(data.get("targets", [])), count_per_target=args.count, total_calls=calls * args.count
+            )
+            if price := data.get("estimated_cost"):
+                data["estimated_cost"] = {c: a * args.count for c, a in price.items()}
+            if "unpriced_count" in data:
+                data["unpriced_count"] *= args.count
+        return result
     except StoryboardBatchEpisodeNotFound, AssetBatchEpisodeNotFound:
         problem = ToolProblem("episode_not_found", "episode_not_found", params={"episode": args.episode_id})
     except ApiError as exc:

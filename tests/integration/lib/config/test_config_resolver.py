@@ -9,7 +9,7 @@ from lib.config.resolver import (
 from lib.config.service import (
     ConfigService,
 )
-from lib.script.shot_models import shot_project
+from lib.generation.spec import resolve_target_settings
 from lib.video_runtime.image_resolution import ImageRuntime
 from lib.video_runtime.resolution import VideoRuntime
 
@@ -127,7 +127,7 @@ class TestLayeredBackendSkeleton:
             )
             await session.commit()
 
-        project = shot_project({}, {"image_model": f"{provider.provider_id}/chosen"})
+        project = resolve_target_settings({}, {"image_model": f"{provider.provider_id}/chosen"})
         with pytest.raises(ModelNotInCatalogError) as exc:
             await ImageRuntime(ConfigResolver(db_factory)).resolve(project, None, bucket="t2i")
         assert exc.value.params == {"provider": provider.provider_id, "model": "chosen"}

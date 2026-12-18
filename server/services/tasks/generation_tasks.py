@@ -62,6 +62,7 @@ from lib.generation.generation_queue import (
 from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.request_identity import video_request_basis
+from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
@@ -110,7 +111,7 @@ from lib.script.reference_video.execution_checkpoint import (
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
-from lib.script.shot_models import GridImageModelMismatch, image_project, shot_project
+from lib.script.shot_models import GridImageModelMismatch, resolve_grid_spec
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
@@ -437,7 +438,7 @@ async def execute_storyboard_task(
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
         return _StoryboardImageInputs(
-            project=image_project(_project, _script, [resource_id]),
+            project=resolve_grid_spec(_project, _script, [resource_id]),
             project_path=_project_path,
             currency_resolver=_currency_resolver,
             script_claim=_script_input.claim,
@@ -1001,7 +1002,7 @@ async def execute_video_task(
     project, project_path, item, content_mode, script_kind, script_input, request_basis = await run_sync_transaction(
         _load
     )
-    project = shot_project(project, item)
+    project = resolve_target_settings(project, item)
     if is_pending_authoring(item):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=resource_id)
     current_prompt = item.get("video_prompt") if isinstance(item, dict) else None
@@ -1457,7 +1458,9 @@ async def execute_asset_sheet_task(
         )
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
-        return _project, _project_path, _generation_input
+        from lib.generation.spec import asset_settings
+
+        return asset_settings(_project, kind, resource_id), _project_path, _generation_input
 
     project, project_path, generation_input = await asyncio.to_thread(_load)
     context = await resolve_generation_context(
@@ -1656,7 +1659,7 @@ async def execute_grid_task(
             raise ValueError(f"grid scenes are no longer present in the bound script: {missing_members}")
 
         try:
-            project = image_project(project, script, grid.scene_ids)
+            project = resolve_grid_spec(project, script, grid.scene_ids)
         except GridImageModelMismatch as exc:
             raise QueuedGenerationError(
                 GenerationProblem(code=exc.key, detail=translate(exc.key), action=GenerationAction.FIX_INPUT)
@@ -1868,6 +1871,10 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     queue_task_id = task.get("task_id")
     video_poll_timeout_seconds = int(task.get("video_poll_timeout_seconds", DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS))
 
+    if task_type in ("free_image", "free_video"):
+        from lib.generation.free_generation import execute_free
+
+        return await execute_free(task)
     if not project_name:
         raise ValueError("task.project_name is required")
     if not task_type:

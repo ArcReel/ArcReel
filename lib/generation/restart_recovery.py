@@ -130,9 +130,14 @@ class RestartRecovery:
         return row is not None and row["status"] == "running"
 
     async def _restore_committed(self, task: dict[str, Any]) -> bool:
-        if task.get("task_type") not in ("video", "reference_video"):
+        if task.get("task_type") in ("free_image", "free_video"):
+            from lib.generation.result_sink import MaterialSink
+
+            result = await MaterialSink.committed(task)
+        elif task.get("task_type") in ("video", "reference_video"):
+            result = await run_sync_transaction(_committed_video_result, task)
+        else:
             return False
-        result = await run_sync_transaction(_committed_video_result, task)
         if result is None:
             return False
         written = await run_noninterruptible_async(
@@ -217,7 +222,7 @@ class RestartRecovery:
         task_type = task.get("task_type")
         if task.get("media_type"):
             media_type = task["media_type"]
-        elif task_type in ("video", "reference_video"):
+        elif task_type in ("video", "reference_video", "free_video"):
             media_type = "video"
         elif task_type == "tts":
             media_type = "audio"
@@ -256,7 +261,7 @@ class RestartRecovery:
             return None
 
         checkpoint = None
-        if task_type in ("video", "reference_video"):
+        if task_type in ("video", "reference_video", "free_video"):
             resume_state, checkpoint = classify_video_resume_state(task)
             if resume_state is not VideoResumeState.READY:
                 if resume_state is VideoResumeState.NO_CHECKPOINT_NO_JOB:

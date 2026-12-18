@@ -146,7 +146,7 @@ class InterruptedCallSettlement:
     """启动收口翻掉的一行：调用 id、所属项目与翻成的终态，供上层发项目事件。"""
 
     call_id: int
-    project_name: str
+    project_name: str | None
     status: CallStatus
 
 
@@ -228,7 +228,8 @@ class UsageRepository(BaseRepository):
     async def start_call(
         self,
         *,
-        project_name: str,
+        project_name: str | None,
+        scope_kind: str = "project",
         call_type: CallType,
         model: str,
         prompt: str | None = None,
@@ -255,7 +256,12 @@ class UsageRepository(BaseRepository):
         )
 
         initial_cost: Any = null() if resolved_billing_mode == "subscription" else 0.0
+        if scope_kind not in ("global", "project", "endpoint_trial") or (
+            not project_name if scope_kind == "project" else project_name is not None
+        ):
+            raise ValueError("invalid usage scope")
         row = ApiCall(
+            scope_kind=scope_kind,
             project_name=project_name,
             call_type=call_type,
             model=model,
@@ -488,10 +494,10 @@ class UsageRepository(BaseRepository):
             await self.session.commit()
         return affected
 
-    async def get_call_project_name(self, call_id: int) -> str:
-        """取该调用所属项目名；行不存在时返回空串（调用方据此不发事件）。"""
+    async def get_call_project_name(self, call_id: int) -> str | None:
+        """取该调用所属项目名；行不存在时返回 None（调用方据此不发事件）。"""
         result = await self.session.execute(select(ApiCall.project_name).where(ApiCall.id == call_id))
-        return result.scalar_one_or_none() or ""
+        return result.scalar_one_or_none()
 
     async def settle_interrupted_pending_calls(
         self, *, taskless_started_before: datetime | None
@@ -558,9 +564,7 @@ class UsageRepository(BaseRepository):
                 update(ApiCall).where(ApiCall.id == row.id, ApiCall.status == CallStatus.PENDING).values(**values)
             )
             if rowcount(result) > 0:
-                settled.append(
-                    InterruptedCallSettlement(call_id=row.id, project_name=row.project_name or "", status=status)
-                )
+                settled.append(InterruptedCallSettlement(call_id=row.id, project_name=row.project_name, status=status))
 
         if settled:
             await self.session.commit()
@@ -800,6 +804,7 @@ class UsageRepository(BaseRepository):
         stmt = select(
             ApiCall.id,
             ApiCall.project_name,
+            ApiCall.scope_kind,
             ApiCall.call_type,
             ApiCall.provider,
             ApiCall.model,
@@ -824,6 +829,7 @@ class UsageRepository(BaseRepository):
             UsageSummaryRow(
                 id=row.id,
                 project_name=row.project_name,
+                scope_kind=row.scope_kind,
                 media_type=row.call_type,
                 provider=row.provider,
                 model=row.model,
@@ -853,7 +859,9 @@ class UsageRepository(BaseRepository):
         ``None`` 不分视图。
         """
         view = _view_clauses(agent)
-        projects_stmt = self._scope_query(select(ApiCall.project_name).where(*view).distinct(), ApiCall)
+        projects_stmt = self._scope_query(
+            select(ApiCall.project_name).where(*view, ApiCall.project_name.is_not(None)).distinct(), ApiCall
+        )
         models_stmt = self._scope_query(select(ApiCall.provider, ApiCall.model).where(*view).distinct(), ApiCall)
 
         projects = sorted({row[0] for row in (await self.session.execute(projects_stmt)).all()})
@@ -1023,6 +1031,7 @@ class UsageFilters:
     ``since`` / ``until`` 是作用于 ``started_at`` 的半开区间 ``[since, until)``。
     """
 
+    scope_kind: str | None = None
     project_name: str | None = None
     providers: tuple[str, ...] = ()
     models: tuple[str, ...] = ()
@@ -1044,10 +1053,11 @@ def _view_clauses(agent: bool | None) -> list[ColumnElement[bool]]:
 def usage_filter_clauses(filters: UsageFilters) -> list[ColumnElement[bool]]:
     """把 ``UsageFilters`` 展开成 WHERE 子句。
 
-    ``project_name`` 用 ``is not None`` 而非真值判断：端点试跑的记录以 ``""`` 落库，
-    ``project_name=""`` 要能筛出它们，只有 ``None`` 表示不筛这一维。
+    非项目调用按 scope_kind 筛选。
     """
     clauses: list[ColumnElement[bool]] = []
+    if filters.scope_kind:
+        clauses.append(ApiCall.scope_kind == filters.scope_kind)
     if filters.project_name is not None:
         clauses.append(ApiCall.project_name == filters.project_name)
     if filters.providers:
@@ -1152,6 +1162,7 @@ def _record_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
     return {
         "id": row.id,
         "project_name": row.project_name,
+        "scope_kind": row.scope_kind,
         "purpose": row.purpose,
         "task_id": row.task_id,
         "task_type": task_type,

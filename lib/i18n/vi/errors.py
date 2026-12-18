@@ -658,6 +658,7 @@ MESSAGES = {
     "invalid_script_file": "Tên tệp kịch bản '{name}' không hợp lệ",
     "grid_not_found": "Phân cảnh đa lưới '{grid_id}' không tồn tại",
     "grid_image_not_ready": "Phân cảnh đa lưới '{grid_id}' chưa có ảnh ghép; hãy tạo hoặc tải lên trước khi tách",
+    "grid_image_config_mismatch": "Các cảnh trong ảnh ghép phải có cùng độ phân giải.",
     "grid_image_model_mismatch": "Các cảnh trong ảnh ghép này dùng các mô hình tạo ảnh khác nhau. Hãy chọn cùng một mô hình cho tất cả các cảnh hoặc nhóm các cảnh theo mô hình.",
     "grid_review_conflict": "Ảnh ghép đã được tách hoặc không còn khả dụng. Không có cảnh nào bị sửa. Hãy tải lại để kiểm tra ảnh phân cảnh.",
     "grid_image_changed": "Ảnh ghép đã thay đổi. Không có cảnh nào bị sửa. Hãy mở lại và kiểm tra ảnh ghép trước khi tách.",

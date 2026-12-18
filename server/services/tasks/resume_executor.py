@@ -16,8 +16,8 @@ from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.project.project_change_hints import project_change_source
 from lib.script.reference_video.execution_checkpoint import (
+    FormalVideoSubmissionCheckpoint,
     ReferenceExecutionIdentityError,
-    VideoSubmissionCheckpoint,
     checkpoint_version_metadata,
     cleanup_staged_provider_media_async,
     load_task_video_checkpoint,
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 def _ensure_checkpoint_endpoint_unchanged(
-    checkpoint: VideoSubmissionCheckpoint,
+    checkpoint: FormalVideoSubmissionCheckpoint,
     current_endpoint: str | None,
     *,
     job_id: str,
@@ -59,7 +59,7 @@ def _ensure_checkpoint_endpoint_unchanged(
     )
 
 
-def _validate_resolved_checkpoint_identity(checkpoint: VideoSubmissionCheckpoint, video: Any) -> None:
+def _validate_resolved_checkpoint_identity(checkpoint: FormalVideoSubmissionCheckpoint, video: Any) -> None:
     actual = (
         video.provider_model.provider_id,
         video.provider_model.model_id,
@@ -114,10 +114,15 @@ async def execute_resume_video_task(
     poll_timeout_seconds = int(task.get("video_poll_timeout_seconds", DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS))
     user_id = task.get("user_id", DEFAULT_USER_ID)
 
+    if task_type == "free_video":
+        from lib.generation.free_generation import execute_free
+
+        return await execute_free(task, job_id=job_id)
     if task_type not in ("video", "reference_video"):
         raise NotImplementedError(f"resume not supported for task_type={task_type}")
 
     checkpoint = load_task_video_checkpoint(task)
+    assert isinstance(checkpoint, FormalVideoSubmissionCheckpoint)
     video_request = SubmittedVideoLaneRequest(
         ProviderModel(checkpoint.provider_id, checkpoint.provider_model_id), checkpoint.endpoint_guard, job_id
     )

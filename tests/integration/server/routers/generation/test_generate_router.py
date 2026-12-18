@@ -905,3 +905,29 @@ async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
     assert (await queue.list_tasks(project_name="demo"))["items"] == []
     assert len(http_mock.calls) == 0
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 8
+
+
+async def test_extra_composition_material_counts_with_character(tmp_path, monkeypatch, bound_db_factory):
+    from lib.material.materials import create_project_material_from_file
+
+    pm, path = _seed_project(tmp_path)
+    source = tmp_path / "composition.png"
+    Image.new("RGB", (64, 64)).save(source)
+    material = await create_project_material_from_file(path, source)
+
+    def attach(script):
+        shot = script["segments"][0]
+        shot.update(characters_in_segment=["Alice"], extra_reference_materials=[material.id])
+
+    from tests.integration.server.services.tasks.generation_tasks_support import mutate_script_json
+
+    mutate_script_json(path, attach)
+    use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=1))
+    app, queue = _build_app(monkeypatch, pm, bound_db_factory)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(
+            "/api/v1/projects/demo/generate/storyboard/E1S01", json={"prompt": "scene", "script_file": "episode_1.json"}
+        )
+    assert result.status_code == 400, result.text
+    assert result.json()["diagnostic"]["params"]["count"] == 2
+    assert (await queue.list_tasks())["items"] == []

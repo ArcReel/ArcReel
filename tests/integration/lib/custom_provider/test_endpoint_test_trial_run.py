@@ -159,6 +159,8 @@ class TestTrialRun:
         assert rows[0].call_type == "video"
         assert rows[0].task_id is None
         assert rows[0].purpose == "endpoint_trial"
+        assert rows[0].scope_kind == "endpoint_trial"
+        assert rows[0].project_name is None
         assert rows[0].provider == "relay.test"
 
     async def test_a_backend_that_cannot_be_built_is_not_billed(

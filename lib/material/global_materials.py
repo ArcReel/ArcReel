@@ -4,9 +4,10 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from lib.db.base import as_utc, utc_now
+from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.material import GlobalMaterial
 from lib.db.repositories.material_repo import MaterialRepository
+from lib.generation.user_events import emit_user_event
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.material.formal_objects import add_reference, formal_commit, global_material_holder, release_holder
 from lib.material.global_library import ensure_global_material_file, library_entry_lock
@@ -76,6 +77,10 @@ async def delete_global_material(data_root: Path, material_id: str) -> None:
             item = _record(row)
             await session.delete(row)
             await session.commit()
+            emit_user_event(
+                item.created_by_user_id or DEFAULT_USER_ID,
+                {"entity_type": "material", "action": "material_deleted", "entity_id": item.id},
+            )
             await release_holder(global_material_holder(material_id))
             await asyncio.to_thread((data_root / item.relative_path).unlink, missing_ok=True)
 
@@ -105,6 +110,10 @@ async def _publish(root: Path, item: MaterialRecord, source: Path | None) -> Mat
             async with async_session_factory() as session:
                 session.add(GlobalMaterial(**item.model_dump(exclude={"scope"})))
                 await session.commit()
+            emit_user_event(
+                item.created_by_user_id or DEFAULT_USER_ID,
+                {"entity_type": "material", "action": "material_created", "entity_id": item.id},
+            )
             return item
         except BaseException:
             await release_holder(holder)

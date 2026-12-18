@@ -34,6 +34,7 @@ from lib.generation.generation_queue import (
     without_reference_video_execution_identity,
 )
 from lib.generation.request_identity import video_request_components
+from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFacts,
@@ -80,7 +81,6 @@ from lib.script.reference_video.units import reference_video_bucket
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
 from lib.script.script_models import ReferenceResource, is_pending_authoring
-from lib.script.shot_models import shot_project
 from lib.speech.character_voice import character_voice_binding
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
@@ -363,7 +363,7 @@ async def execute_reference_video_task(
         request_components,
     ) = await run_sync_transaction(_load)
 
-    project = shot_project(project, unit)
+    project = resolve_target_settings(project, unit)
     execution_generation_type = reference_video_bucket(
         with_references=bool(hydration.available or hydration.unreadable_files)
     )

@@ -47,6 +47,7 @@ from lib.generation.generation_result import (
     observe_artifact_status,
     select_observed_targets,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import (
     VideoRequestCostFacts,
     VideoRequestFacts,
@@ -72,7 +73,6 @@ from lib.script.reference_video.request_projection import (
     resolve_reference_assets,
 )
 from lib.script.script_models import get_generated_assets, is_pending_authoring
-from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
@@ -667,8 +667,8 @@ async def admit_reference_video_batch(
             expansion = await asyncio.to_thread(ReferenceExpansionCache, project, project_path)
         unit_options = request_options_for_unit(request_options, unit_id, confirmed_request_durations)
         try:
-            model = unit.get("video_model")
-            effective = shot_project(project, unit)
+            model = unit.get("video_model"), unit.get("video_resolution")
+            effective = resolve_target_settings(project, unit)
             if model not in lookups:
                 lookups[model] = configured_reference_request_facts(effective, resolver)
             projection = await project_reference_unit_request(

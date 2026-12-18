@@ -1076,6 +1076,13 @@ class VersionManager:
                 if not isinstance(prior_current, int) or isinstance(prior_current, bool) or prior_current < 0:
                     prior_current = 0
                     resource_data["current_version"] = 0
+                from lib.generation.result_sink import CandidateSelection
+
+                sink = CandidateSelection.current()
+                if sink:
+                    metadata.update(sink.metadata())
+                    if not sink.may_select(resource_data):
+                        select_current = False
                 version = _append_snapshot(staged_file, prompt, metadata)
                 if isinstance(data, ResourceBatch):
                     journal = active_journal(self.project_path)
@@ -1129,6 +1136,8 @@ class VersionManager:
                 track_write(current_file)
                 os.replace(staged_file, current_file)
                 resource_data["current_version"] = version
+                if sink:
+                    records[-1]["group_auto_selected"] = True
                 self._save_versions(data)
                 if on_select is not None:
                     on_select()
@@ -1145,6 +1154,7 @@ class VersionManager:
                 except OSError as exc:
                     selection_rollback_errors.append(exc)
                 resource_data["current_version"] = prior_current
+                records[-1].pop("group_auto_selected", None)
                 try:
                     self._save_versions(data)
                 except OSError as exc:
@@ -1752,6 +1762,7 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 _install_snapshot(target_file, current_file)
                 resource_data["current_version"] = version
+                resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
                 self._save_versions(data)
                 if on_restore is not None:
                     on_restore(dict(target_version))

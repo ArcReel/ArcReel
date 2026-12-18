@@ -46,13 +46,13 @@ from lib.generation.generation_result import (
     record_batch_outcomes,
     select_observed_targets,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, is_reference_video_project
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton, resolve_script_kind
-from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import get_storyboard_items
 from lib.speech.speech_composition import (
     SpeechAdmissionError,
@@ -1031,13 +1031,14 @@ class _StoryboardBatch:
         """整批准入后提交；准入未通过则零任务入队地转述拒绝，预检则只报价。"""
 
         items_by_id = {str(storyboard_item_id(item, self.screening.id_field) or ""): item for item in items}
-        groups: dict[str | None, list[TaskSpec]] = {}
+        groups: dict[tuple[str | None, str | None], list[TaskSpec]] = {}
         for spec in specs:
-            groups.setdefault(items_by_id[spec.resource_id].get("video_model"), []).append(spec)
+            item = items_by_id[spec.resource_id]
+            groups.setdefault((item.get("video_model"), item.get("video_resolution")), []).append(spec)
         tickets = list(extra_tickets)
         facts_by_id = {}
-        for model, group in groups.items():
-            effective = shot_project(self.sb.project, {"video_model": model})
+        for group in groups.values():
+            effective = resolve_target_settings(self.sb.project, items_by_id[group[0].resource_id])
             members = [items_by_id[spec.resource_id] for spec in group]
             facts, end_frame_facts = await storyboard_video_request_facts(
                 effective,

@@ -43,6 +43,7 @@ from lib.generation.generation_result import (
     artifact_state_problem,
     select_generation_targets,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.infra.api_errors import BadRequestError
 from lib.prompts.prompt_style import normalize_style_value
 from lib.references.reference_admission import admit_storyboard_items
@@ -55,7 +56,6 @@ from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import build_grid_prompt, pending_grid_prompt_ids
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import SkeletonRouteMismatchError, ensure_route_skeleton
-from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.services.admission.image_references import (
     check_grid_image_limit,
@@ -319,7 +319,7 @@ async def plan_grid_submission(
             continue
         model = item.get("image_model")
         if model not in settings:
-            effective = shot_project(project, item)
+            effective = resolve_target_settings(project, item)
             settings[model] = _ImageSettings(
                 limit=await reference_image_limit(project_path.name, effective, project_path),
                 large_t2i=await large_grid_gate(effective),
@@ -613,6 +613,9 @@ class _Planner:
             start = len(self._chunks)
             for chunk, layout in self._chunks_of(members, settings):
                 ids = tuple(self._id(item) for item in chunk)
+                from lib.script.shot_models import resolve_grid_spec
+
+                resolve_grid_spec(self._project, self._script, ids)
                 self._add_chunk(index, chunk, layout, ids, missing_only=missing_only)
             planned = self._chunks[start:]
             # 初排的大块可能覆盖上次拆出的多个在途任务。此时先剔除输入受阻的块，再用新边界判断

@@ -159,7 +159,7 @@ def build_reference_catalog(project: object) -> ReferenceCatalog:
     dict）按空表处理——其结构错误由 :class:`lib.project.data_validator.DataValidator` 另行报告，
     目录构造不重复报错也不抛异常。
     """
-    payload: dict[str, Any] = project if isinstance(project, dict) else {}
+    payload: Mapping[str, Any] = project if isinstance(project, Mapping) else {}
     return ReferenceCatalog(
         {spec.asset_type: _reference_bucket(payload.get(spec.bucket_key)) for spec in ASSET_SPECS.values()}
     )

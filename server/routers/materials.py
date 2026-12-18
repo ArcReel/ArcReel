@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
+from lib.generation.user_events import subscribe_user_events
 from lib.infra.async_thread import run_sync_transaction
 from lib.material import global_materials, materials
 from lib.material.sources import list_project_sources, save_target_version_as_material
@@ -19,6 +21,7 @@ from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.project.reference_index import inspect_material_impact
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.i18n import Translator
+from server.routers.generation import free_generation
 from server.services.project.end_frame import EndFrameError
 from server.services.project.material_apply import apply_material_to_target
 
@@ -252,3 +255,14 @@ async def batch_project(project: Project, body: DeleteBatch):
 @router.post(GLOBAL + "/batch-delete")
 async def batch_global(root: Root, body: DeleteBatch):
     return await _batch(root, body, scope="global")
+
+
+@router.get("/events/stream", response_class=EventSourceResponse)
+async def user_stream(user: User):
+    with subscribe_user_events(user.id) as events:
+        yield ServerSentEvent(event="ready", data={})
+        while True:
+            yield ServerSentEvent(event="change", data=await events.get())
+
+
+router.include_router(free_generation.router)

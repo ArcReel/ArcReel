@@ -21,6 +21,7 @@ from lib.config.resolver import (
     VideoGenerationType,
     video_capability_satisfied,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestCostFacts,
@@ -71,7 +72,6 @@ from lib.script.reference_video.reference_assets import (
 )
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
-from lib.script.shot_models import shot_project
 from lib.video_runtime.resolution import read_video_request_facts
 
 if TYPE_CHECKING:
@@ -656,7 +656,7 @@ async def project_reference_unit_request(
 
         resolver = ConfigResolver(async_session_factory)
     if request_facts_lookup is None:
-        request_facts_lookup = configured_reference_request_facts(shot_project(project, unit), resolver)
+        request_facts_lookup = configured_reference_request_facts(resolve_target_settings(project, unit), resolver)
     if not check_asset_links:
         asset_links = None
     elif asset_links is None:

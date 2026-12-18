@@ -200,8 +200,10 @@ def _load(project_name: str, owner_name: str, derivative_name: str) -> _Derivati
     )
     if (refusal := generation_input.refusal) is not None:
         raise input_refusal_error(refusal)
+    from lib.generation.spec import resolve_target_settings
+
     return _DerivativeSheetInputs(
-        project=project,
+        project=resolve_target_settings(project, _locate_derivative(project, owner_name, derivative_name)),
         project_path=project_path,
         target=target,
         generation_input=generation_input,

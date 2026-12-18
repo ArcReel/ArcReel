@@ -445,7 +445,7 @@ def reference_limits_from_config(cfg: Mapping[str, str | None]) -> tuple[int, in
     return total, single
 
 
-def project_resolution(project: dict, provider_id: str, model_id: str) -> str | None:
+def project_resolution(project: dict, provider_id: str, model_id: str, media_type: str = "image") -> str | None:
     """project.model_settings（``provider/model`` 复合 key）> legacy video_model_settings > None。
 
     逐层用 ``_safe_dict`` 防御非 dict 中间层（见 ``_safe_dict`` docstring）；叶子值同样按
@@ -453,6 +453,8 @@ def project_resolution(project: dict, provider_id: str, model_id: str) -> str | 
     project.json 或历史脏数据留下的 int / list / dict 会在那里抛 ``AttributeError``。非字符串
     与空白串一律按「未配置」继续回退，与写入侧的档位语义一致。
     """
+    if override := project.get(f"_target_{media_type}_resolution"):
+        return override
     key = f"{provider_id}/{model_id}"
     model_settings = _safe_dict(project.get("model_settings"), field="model_settings")
     override = _safe_dict(model_settings.get(key), field=f"model_settings.{key}").get("resolution")

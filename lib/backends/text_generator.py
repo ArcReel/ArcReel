@@ -126,7 +126,12 @@ class TextGenerator:
         task = current_text_task()
         async with self.ledger.record(
             task_id=task.task_id if task else None,
-            project_name=project_name or "",
+            project_name=project_name,
+            scope_kind="project"
+            if project_name
+            else "endpoint_trial"
+            if self._purpose == CallPurpose.ENDPOINT_TRIAL
+            else "global",
             call_type="text",
             model=self.backend.model,
             prompt=request.prompt,

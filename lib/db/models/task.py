@@ -14,7 +14,11 @@ class Task(UserOwnedMixin, Base):
 
     task_id: Mapped[str] = mapped_column(String, primary_key=True)
     batch_id: Mapped[str | None] = mapped_column(ForeignKey("batches.batch_id"), index=True)
-    project_name: Mapped[str] = mapped_column(String, nullable=False)
+    scope_kind: Mapped[str] = mapped_column(String, server_default="project")
+    project_name: Mapped[str | None] = mapped_column(String)
+    client_request_id: Mapped[str | None] = mapped_column(String)
+    candidate_group_id: Mapped[str | None] = mapped_column(String, index=True)
+    candidate_index: Mapped[int | None] = mapped_column(Integer)
     task_type: Mapped[str] = mapped_column(String, nullable=False)
     media_type: Mapped[str] = mapped_column(String, nullable=False)
     resource_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -40,6 +44,7 @@ class Task(UserOwnedMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (
+        Index("idx_tasks_scope_user_updated", "scope_kind", "user_id", "updated_at"),
         Index("idx_tasks_status_queued_at", "status", "queued_at"),
         Index("idx_tasks_project_updated_at", "project_name", "updated_at"),
         Index("idx_tasks_dependency_task_id", "dependency_task_id"),
@@ -52,9 +57,14 @@ class Task(UserOwnedMixin, Base):
             "resource_id",
             text("COALESCE(script_file, '')"),
             text("COALESCE(resource_type, '')"),
+            text("COALESCE(candidate_index, 0)"),
             unique=True,
-            sqlite_where=text("status IN ('queued', 'running')"),
-            postgresql_where=text("status IN ('queued', 'running')"),
+            sqlite_where=text(
+                "status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
+            ),
+            postgresql_where=text(
+                "status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
+            ),
         ),
     )
 
@@ -63,7 +73,9 @@ class GenerationBatch(UserOwnedMixin, Base):
     __tablename__ = "batches"
 
     batch_id: Mapped[str] = mapped_column(String, primary_key=True)
-    project_name: Mapped[str] = mapped_column(String, nullable=False)
+    scope_kind: Mapped[str] = mapped_column(String, server_default="project")
+    project_name: Mapped[str | None] = mapped_column(String)
+    client_request_id: Mapped[str | None] = mapped_column(String)
     operation: Mapped[str] = mapped_column(String, nullable=False)
     requested_json: Mapped[Any] = mapped_column(JSON, nullable=False)
     blocked_json: Mapped[list[Any]] = mapped_column(JSON, nullable=False)
@@ -76,16 +88,31 @@ class GenerationBatch(UserOwnedMixin, Base):
     origin_input_command: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
+    __table_args__ = (
+        Index(
+            "uq_batches_client_request",
+            "user_id",
+            "scope_kind",
+            text("COALESCE(project_name, '')"),
+            "client_request_id",
+            unique=True,
+            sqlite_where=text("client_request_id IS NOT NULL"),
+            postgresql_where=text("client_request_id IS NOT NULL"),
+        ),
+    )
+
 
 class BatchTask(Base):
     __tablename__ = "batch_tasks"
 
     batch_id: Mapped[str] = mapped_column(ForeignKey("batches.batch_id", ondelete="CASCADE"), primary_key=True)
     task_id: Mapped[str] = mapped_column(ForeignKey("tasks.task_id"), primary_key=True)
-    unit_id: Mapped[str] = mapped_column(String, primary_key=True)
+    unit_id: Mapped[str] = mapped_column(String)
+    additional_unit_ids: Mapped[list[str] | None] = mapped_column(JSON)
+    candidate_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     deduped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
-    __table_args__ = (UniqueConstraint("batch_id", "unit_id", name="uq_batch_tasks_batch_unit"),)
+    __table_args__ = (UniqueConstraint("batch_id", "unit_id", "candidate_index", name="uq_batch_tasks_batch_unit"),)
 
 
 class WorkerLease(Base):

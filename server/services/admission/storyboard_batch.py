@@ -30,6 +30,7 @@ from lib.generation.generation_result import (
     artifact_is_reusable,
     select_generation_targets,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
 from lib.prompts.prompt_builders import render_storyboard_image_prompt
@@ -38,7 +39,6 @@ from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from lib.script.shot_models import shot_project
 from lib.script.storyboard_sequence import (
     build_storyboard_dependency_plan,
     get_storyboard_items,
@@ -246,12 +246,14 @@ async def plan_storyboard_image_batch(
                 if visuals:
                     if model not in limits:
                         limits[model] = await reference_image_limit(
-                            project_name, shot_project(project, item), project_path
+                            project_name, resolve_target_settings(project, item), project_path
                         )
                     maximum, name = limits[model]
                     require_reference_image_limit(visuals, maximum, model=name)
                 if (model, lane) not in problems:
-                    problems[model, lane] = await image_lane_problem(shot_project(project, item), lane, capabilities)
+                    problems[model, lane] = await image_lane_problem(
+                        resolve_target_settings(project, item), lane, capabilities
+                    )
                 problem = problems[model, lane]
                 if problem is None:
                     lanes[state.unit_id] = lane

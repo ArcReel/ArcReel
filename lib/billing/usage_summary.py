@@ -31,7 +31,7 @@ class UsageSummaryRow:
     """一次调用在汇总里用得到的全部字段；仓储的轻投影按此形状取行。"""
 
     id: int
-    project_name: str
+    project_name: str | None
     media_type: str
     provider: str
     model: str
@@ -42,6 +42,7 @@ class UsageSummaryRow:
     segment_id: str | None
     error_code: str | None
     agent: bool = False
+    scope_kind: str = "project"
     billing_mode: str = "metered"
     api_equivalent_cost: float | None = None
     input_tokens: int = 0
@@ -271,8 +272,8 @@ def _breakdown(rows: list[UsageSummaryRow]) -> dict[str, object]:
     return {
         "project": _breakdown_dimension(
             rows,
-            key_of=lambda row: (row.project_name,),
-            fields_of=lambda key: {"project_name": key[0]},
+            key_of=lambda row: (row.scope_kind, row.project_name or row.scope_kind),
+            fields_of=lambda key: {"project_name": key[1] if key[0] == "project" else None, "scope_kind": key[0]},
         ),
         "provider": _breakdown_dimension(
             rows,
@@ -350,7 +351,7 @@ def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[dict[str
     """
     grouped: dict[tuple[str, str, str], list[UsageSummaryRow]] = defaultdict(list)
     for row in rows:
-        if row.segment_id:
+        if row.project_name and row.segment_id:
             grouped[(row.project_name, row.media_type, row.segment_id)].append(row)
 
     items: list[dict[str, object]] = []

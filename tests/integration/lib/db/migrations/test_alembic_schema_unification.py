@@ -173,7 +173,7 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
         await conn.execute(
             text(
                 "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
-                "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                 "WHERE status IN ('queued')"
             )
         )
@@ -714,8 +714,8 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
             await conn.execute(
                 text(
                     "CREATE INDEX idx_tasks_dedupe_active ON tasks "
-                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
-                    "WHERE status IN ('queued', 'running')"
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
+                    "WHERE status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
         async with eng_idx.connect() as conn:
@@ -728,7 +728,7 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
             await conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
-                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                     "WHERE status IN ('queued')"
                 )
             )
@@ -743,7 +743,7 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, '')) "
-                    "WHERE status IN ('queued', 'running')"
+                    "WHERE status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
         async with eng_idx.connect() as conn:
@@ -756,7 +756,7 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
             await conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
-                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
                     "WHERE status IN ('\"queued\"', 'running')"
                 )
             )
@@ -770,8 +770,8 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
             await conn.execute(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
-                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
-                    "WHERE status IN ('queued', 'running')"
+                    "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
+                    "WHERE status IN ('queued', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
         from lib.db.base import Base
@@ -787,3 +787,51 @@ async def test_sqlite_parity_guard_catches_injected_schema_regressions(tmp_path:
             orm_idx.unique = original_unique
     finally:
         await eng_idx.dispose()
+
+
+async def test_generation_scopes_round_trip(isolated_db: _IsolatedDb):
+    db = isolated_db
+
+    async def migrate(direction, revision):
+        await db.engine.dispose()
+        await asyncio.to_thread(_run_alembic, db.url, direction, revision)
+
+    await migrate("upgrade", "f627eacd412b")
+    async with db.engine.begin() as conn:
+        await conn.execute(
+            text("""INSERT INTO api_calls(project_name,call_type,model,status,started_at,created_at,updated_at) VALUES
+            ('','image','m','success',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+            ('demo','video','m','success',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+        )
+        await conn.execute(
+            text("""INSERT INTO batches(batch_id,project_name,operation,requested_json,blocked_json,source,created_at)
+            VALUES('b','demo','grid','{}','[]','webui',CURRENT_TIMESTAMP)""")
+        )
+        await conn.execute(
+            text("""INSERT INTO tasks(task_id,batch_id,project_name,task_type,media_type,resource_id,status,queued_at,updated_at)
+            VALUES('t','b','demo','grid','image','g','queued',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO batch_tasks(batch_id,task_id,unit_id,deduped) VALUES('b','t','a',false),('b','t','b',false)"
+            )
+        )
+    await migrate("upgrade", "head")
+    async with db.engine.begin() as conn:
+        assert (await conn.execute(text("SELECT scope_kind,project_name FROM api_calls ORDER BY id"))).all() == [
+            ("endpoint_trial", None),
+            ("project", "demo"),
+        ]
+        assert (await conn.execute(text("SELECT scope_kind FROM tasks"))).scalar_one() == "project"
+        assert (await conn.execute(text("SELECT scope_kind FROM batches"))).scalar_one() == "project"
+        assert (await conn.execute(text("SELECT candidate_index FROM batch_tasks"))).scalar_one() == 0
+        if not db.postgres:
+            ddl = await conn.scalar(text("SELECT sql FROM sqlite_master WHERE name='idx_tasks_dedupe_active'"))
+            assert "candidate_index" in ddl
+            assert "free_image" in ddl
+    await migrate("downgrade", "f627eacd412b")
+    async with db.engine.begin() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM batch_tasks")) == 2
+        assert await conn.scalar(text("SELECT count(*) FROM api_calls WHERE project_name=''")) == 1
+        if not db.postgres:
+            assert await conn.scalar(text("SELECT sql FROM sqlite_master WHERE name='idx_tasks_dedupe_active'"))

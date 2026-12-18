@@ -107,7 +107,7 @@ async def require_asset_idle(
     if new_task_id is not None:
         query = query.where(Task.task_id != new_task_id)
     for task_project, task_id, kind, resource_type, resource_id, legacy_payload in await session.execute(query):
-        if task_project.strip() != project_name:
+        if not task_project or task_project.strip() != project_name:
             continue
         if isinstance(legacy_payload, dict):
             resource_type = legacy_payload.get("resource_type")

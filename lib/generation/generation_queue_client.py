@@ -478,6 +478,7 @@ class EnqueuedTask:
     task_id: str
     deduped: bool
     unit_id: str | None = None
+    original_batch_id: str | None = None
 
 
 async def _enqueue_sequentially(
@@ -556,6 +557,16 @@ async def _enqueue_sequentially(
             failures.append(BatchTaskResult(resource_id=spec.resource_id, task_id="", status="skipped"))
             continue
         except ActiveTaskRequestConflict as exc:
+            from lib.generation.generation_queue import candidate_count
+            from lib.infra.api_errors import ConflictError
+
+            existing = await (queue or get_generation_queue()).get_task(exc.existing_task_id)
+            if (
+                candidate_count.get() > 1
+                or (spec.payload or {}).get("count", 1) > 1
+                or (existing and (existing.get("payload") or {}).get("count", 1) > 1)
+            ):
+                raise ConflictError("generation_active_task_conflict", task_id=exc.existing_task_id) from exc
             non_busy_error = True
             code = "generation_active_task_conflict"
             problem = GenerationProblem(
@@ -632,6 +643,7 @@ async def _enqueue_sequentially(
                 resource_id=spec.resource_id,
                 task_id=enqueue_result["task_id"],
                 deduped=deduped,
+                original_batch_id=enqueue_result.get("batch_id") if enqueue_result.get("candidate_group_id") else None,
                 unit_id=spec.unit_id,
             )
         )
@@ -744,6 +756,19 @@ async def submit_generation_batch(
             batch_id=batch_id,
             queue=queue,
         )
+        if enqueued and not failures and not origin_session_id and all(item.deduped for item in enqueued):
+            owners = {item.original_batch_id for item in enqueued}
+            if len(owners) == 1 and (owner := owners.pop()):
+                original = await queue.get_generation_batch(project_name=project_name, batch_id=owner, user_id=user_id)
+                if (
+                    original.operation == operation
+                    and not blocked
+                    and not requested.skipped
+                    and {m.unit_id for m in original.members} == {r.unit_id for r in requested.requested}
+                ):
+                    await queue.discard_duplicate_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
+                    members = [m.model_copy(update={"deduped": True, "receipt": "existing"}) for m in original.members]
+                    return original.model_copy(update={"members": members}), enqueued, failures
         await save_generation_batch_enqueue_problems(
             queue,
             project_name=project_name,

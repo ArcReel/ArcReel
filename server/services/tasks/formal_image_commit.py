@@ -78,6 +78,7 @@ class FormalImageCommitOutcome:
 
     version: int
     created_at: str
+    historical_path: str | None = None
 
 
 type StagedImageCommit = Callable[[Path, Path, Mapping[str, Any]], int]
@@ -176,6 +177,52 @@ def _commit_staged_formal_image(
                 on_commit=_register,
                 **committed_metadata,
             )
+        )
+
+    from lib.generation.result_sink import CandidateSelection, FormalTargetSink
+
+    if CandidateSelection.current():
+
+        def matches() -> bool:
+            if basis is None:
+                return True
+            try:
+                from lib.generation.generation_queue import claimed_media_task
+                from lib.generation.request_identity import request_input
+
+                task = claimed_media_task.get()
+                assert task
+                current, _ = request_input(
+                    None, task["project_name"], task["task_type"], resource_id, task.get("script_file"), task["payload"]
+                )
+                return current == basis.digest
+            except ValueError, KeyError, FileNotFoundError:
+                return False
+
+        metadata = dict(version_metadata)
+        if isinstance(basis, ArtifactBasis):
+            metadata[IMAGE_ARTIFACT_BASIS_FIELD] = basis.to_evidence_dict()
+        resolved_basis_box.append(basis)
+        sink = FormalTargetSink(
+            versions,
+            resource_type,
+            resource_id,
+            prompt,
+            current_file,
+            metadata,
+            select_current=matches,
+            on_select=lambda: commit_metadata(_register),
+        )
+        paid = sink.publish(staged_file)
+        record = next(
+            row
+            for row in versions.get_versions(resource_type, resource_id)["versions"]
+            if row["version"] == paid.version
+        )
+        return FormalImageCommitOutcome(
+            version=paid.version,
+            created_at=record["created_at"],
+            historical_path=None if paid.selected else record["file"],
         )
 
     commit_metadata(_activate)
@@ -477,7 +524,7 @@ async def run_formal_image_task(
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {
         "version": outcome.version,
-        "file_path": plan.artifact_path,
+        "file_path": outcome.historical_path or plan.artifact_path,
         "created_at": outcome.created_at,
         "resource_type": plan.resource_type,
         "resource_id": plan.resource_id,

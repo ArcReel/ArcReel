@@ -38,7 +38,8 @@ async def _run(project_name: str, user_id: str, request: GenerationRequest, *, p
             404
             if problem.code.endswith("_not_found")
             else 409
-            if problem.code in {"video_route_is_reference_video", "edit_timeline_revision_conflict"}
+            if problem.code
+            in {"generation_active_task_conflict", "video_route_is_reference_video", "edit_timeline_revision_conflict"}
             else 400
         )
         raise ApiError(problem.code, status_code=status, **(problem.params or {}))

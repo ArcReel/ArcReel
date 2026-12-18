@@ -160,6 +160,9 @@ class NarrationSegment(BaseModel):
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
     image_model: SkipJsonSchema[ShotModel | None] = None
     video_model: SkipJsonSchema[ShotModel | None] = None
+    image_resolution: SkipJsonSchema[str | None] = None
+    video_resolution: SkipJsonSchema[str | None] = None
+    extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -229,6 +232,9 @@ class DramaScene(BaseModel):
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
     image_model: SkipJsonSchema[ShotModel | None] = None
     video_model: SkipJsonSchema[ShotModel | None] = None
+    image_resolution: SkipJsonSchema[str | None] = None
+    video_resolution: SkipJsonSchema[str | None] = None
+    extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
     utterances: list[Utterance] = Field(
@@ -296,6 +302,9 @@ class AdShot(BaseModel):
     products_in_shot: list[str] = Field(default_factory=list, description="出场商品名称列表，非空即商品分镜")
     image_model: SkipJsonSchema[ShotModel | None] = None
     video_model: SkipJsonSchema[ShotModel | None] = None
+    image_resolution: SkipJsonSchema[str | None] = None
+    video_resolution: SkipJsonSchema[str | None] = None
+    extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -413,6 +422,9 @@ class ReferenceVideoUnit(BaseModel):
     model_config = _STRICT_CONFIG
 
     video_model: SkipJsonSchema[ShotModel | None] = None
+    image_resolution: SkipJsonSchema[str | None] = None
+    video_resolution: SkipJsonSchema[str | None] = None
+    extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     unit_id: str = Field(description="格式 E{集}U{序号}")
     text: str = Field(description="单元正文，可包含 @[商品]/@[角色]/@[场景]/@[道具] 引用；迁移问题壳可为空")
     duration_seconds: int | None = Field(default=None, strict=True, ge=0, description="按语速和动作估算的秒数，可暂缺")

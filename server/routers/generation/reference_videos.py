@@ -31,6 +31,7 @@ from lib.generation.generation_result import (
     GenerationSelectionMode,
     normalize_requested_ids,
 )
+from lib.generation.spec import resolve_target_settings
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
@@ -49,7 +50,6 @@ from lib.script.reference_video.script_preview import build_script_preview
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_batch_edit import ScriptBatchEditResult, script_revision
 from lib.script.script_editor import ScriptEditError
-from lib.script.shot_models import shot_project
 from lib.speech.speech_composition import admit_script_unit
 from server.http.auth import CurrentUser
 from server.http.error_handlers import script_edit_detail
@@ -108,6 +108,7 @@ class AddUnitRequest(BaseModel):
 
 
 class GenerateUnitRequest(BaseModel):
+    count: int = Field(default=1, ge=1, le=8, strict=True)
     model_config = ConfigDict(extra="forbid")
 
     confirmed_request_duration_seconds: int | None = Field(default=None, gt=0)
@@ -117,6 +118,7 @@ class GenerateUnitRequest(BaseModel):
 
 
 class GenerateUnitsBatchRequest(BaseModel):
+    count: int = Field(default=1, ge=1, le=8, strict=True)
     """批量视频生成请求。
 
     ``unit_ids`` 省略时只补齐缺失项；指定 id 则重新生成对应单元。
@@ -238,12 +240,12 @@ async def _unit_capabilities(
 ) -> dict[str, dict[str, object]]:
     """逐单元按可用参考图定桶的服务端结论，随单元一起回给画布。"""
     project_path = await _project_path(project_name)
-    groups: dict[str | None, list[dict]] = {}
+    groups: dict[tuple[str | None, str | None], list[dict]] = {}
     for unit in units:
-        groups.setdefault(unit.get("video_model"), []).append(unit)
+        groups.setdefault((unit.get("video_model"), unit.get("video_resolution")), []).append(unit)
     capabilities: dict[str, dict[str, object]] = {}
-    for model, group in groups.items():
-        effective = shot_project(project, {"video_model": model})
+    for group in groups.values():
+        effective = resolve_target_settings(project, group[0])
         capabilities.update(
             await reference_unit_capabilities(
                 effective,
@@ -323,6 +325,9 @@ class PatchUnitRequest(BaseModel):
     prompt: str | None = None
     duration_seconds: int | None = Field(default=None, ge=1)
     video_model: str | None = None
+    video_resolution: str | None = None
+    image_resolution: str | None = None
+    extra_reference_materials: list[str] | None = None
     note: str | None = None
 
 
@@ -426,7 +431,7 @@ async def precheck_unit_duration(
     project, script, _script_file = await _read_episode_script(project_name, episode, _t)
     unit = _find_unit(script, unit_id, _t)
     _require_unit_ready(unit)
-    effective = shot_project(project, unit)
+    effective = resolve_target_settings(project, unit)
     projection = await project_reference_unit_request(
         request_facts_lookup=configured_reference_request_facts(effective, ConfigResolver(async_session_factory)),
         project=effective,
@@ -475,7 +480,7 @@ async def preview_unit_prompt(
     project, script, _sf = await _read_episode_script(project_name, episode, _t)
     unit = {**_find_unit(script, unit_id, _t), "text": req.prompt}
     project_path = await _project_path(project_name)
-    effective = shot_project(project, unit)
+    effective = resolve_target_settings(project, unit)
     projection = await project_reference_unit_request(
         project=effective,
         script=script,
@@ -543,7 +548,7 @@ async def generate_unit(
     _require_unit_ready(unit)
     guard_prompt = str(unit.get("text") or "")
     request_options = (req or GenerateUnitRequest()).projection_options()
-    effective = shot_project(project, unit)
+    effective = resolve_target_settings(project, unit)
     projection = await project_reference_unit_request(
         request_facts_lookup=configured_reference_request_facts(effective, ConfigResolver(async_session_factory)),
         project=effective,
@@ -566,7 +571,7 @@ async def generate_unit(
     except TaskSpecValidationError as exc:
         raise HTTPException(status_code=400, detail=_t(exc.code, **exc.params)) from exc
 
-    result = await submit_web_task(get_generation_queue(), project_name, user.id, spec)
+    result = await submit_web_task(get_generation_queue(), project_name, user.id, spec, count=req.count if req else 1)
     return {
         **result,
         "projection": {**projection.to_advisory_payload(), "problems": _problem_payload(projection, _t, names)},
@@ -673,7 +678,12 @@ async def preview_units_batch(
     return {
         **localized_admission_payload(admission, _t, names),
         "skipped_unit_ids": _skipped_unit_ids(selection),
-        **BatchCostEstimate(total=total, unpriced_count=unpriced).to_payload(),
+        "target_count": len(admission.unit_ids),
+        "count_per_target": req.count,
+        "total_calls": len(admission.unit_ids) * req.count,
+        **BatchCostEstimate(
+            total={c: a * req.count for c, a in total.items()}, unpriced_count=unpriced * req.count
+        ).to_payload(),
     }
 
 
@@ -726,7 +736,9 @@ async def generate_units_batch(
     for state in selection.skipped:
         builder.skip(state)
     admission.record_blocked_units(builder)
-    batch = await submit_web_tasks(get_generation_queue(), project_name, user.id, specs, preflight=builder.build())
+    batch = await submit_web_tasks(
+        get_generation_queue(), project_name, user.id, specs, preflight=builder.build(), count=req.count
+    )
     payload["generation_batch"] = batch
     payload["enqueue_failures"] = [
         {"unit_id": m.unit_id, "problem": {**m.problem.model_dump(exclude={"detail"}), "message": _t(m.problem.code)}}

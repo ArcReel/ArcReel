@@ -49,6 +49,7 @@ from lib.billing.ledger import Ledger
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.deleted_target import trash_result_if_target_deleted
+from lib.generation.spec import GenerationSpec, ReferenceInput
 from lib.generation.video_request_facts import DEFAULT_PLANNED_DURATION_SECONDS
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -870,10 +871,21 @@ class MediaGenerator:
 
         from lib.backends.image_capabilities import gate_image_request
 
+        spec = GenerationSpec.formal(
+            project_name=self.project_name,
+            media_type="image",
+            task_type=resource_type,
+            model=f"{self._image_provider_id}/{self._image_backend.model}",
+            prompt=prompt,
+            aspect_ratio=aspect_ratio,
+            resolution=image_size,
+            quality=quality,
+            references=tuple(ReferenceInput(kind="project_path", locator=ref.path) for ref in ref_images),
+        )
         await gate_image_request(
             self._image_backend,
             provider_id=cast(str, self._image_provider_id),
-            reference_count=len(ref_images),
+            reference_count=len(spec.references),
             reference_paths=((reference_sources or {}).get(str(ref.path), ref.path) for ref in ref_images),
             snapshot=self._image_snapshot,
         )
@@ -925,12 +937,12 @@ class MediaGenerator:
                 def _call_image(compressed: list[CompressedRef]):
                     return image_backend.generate(
                         ImageGenerationRequest(
-                            prompt=prompt,
+                            prompt=spec.prompt,
                             output_path=backend_output_path,
                             reference_images=[ReferenceImage(path=str(c.path)) for c in compressed],
-                            aspect_ratio=aspect_ratio,
-                            image_size=image_size,
-                            quality=quality,
+                            aspect_ratio=spec.aspect_ratio,
+                            image_size=spec.resolution,
+                            quality=spec.quality,
                             project_name=self.project_name,
                             task_id=task_id,
                         )
@@ -1304,6 +1316,18 @@ class MediaGenerator:
 
             effective_generate_audio = ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
 
+        resolved_spec = GenerationSpec.formal(
+            project_name=self.project_name,
+            media_type="video",
+            task_type=resource_type,
+            model=f"{self._video_provider_id}/{model_name}",
+            prompt=prompt,
+            aspect_ratio=request_aspect_ratio,
+            resolution=resolution,
+            duration_seconds=duration_int,
+            generate_audio=effective_generate_audio,
+            references=tuple(ReferenceInput(kind="project_path", locator=str(ref)) for ref in reference_images or ()),
+        )
         staged_output_owned = before_submit is None
         staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_video_output,
@@ -1385,11 +1409,11 @@ class MediaGenerator:
                     [c.path for c in compressed[ref_start_idx:]] if ref_start_idx is not None else reference_images
                 )
                 request = VideoGenerationRequest(
-                    prompt=prompt,
+                    prompt=resolved_spec.prompt,
                     output_path=backend_output_path,
-                    aspect_ratio=request_aspect_ratio,
-                    duration_seconds=duration_int,
-                    resolution=resolution,
+                    aspect_ratio=resolved_spec.aspect_ratio,
+                    duration_seconds=resolved_spec.duration_seconds or duration_int,
+                    resolution=resolved_spec.resolution,
                     start_image=start_arg,
                     end_image=end_arg,
                     reference_images=ref_arg,

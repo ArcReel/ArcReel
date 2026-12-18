@@ -3,7 +3,7 @@
 import logging
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import Any, Literal
@@ -21,6 +21,7 @@ from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 from lib.db.repositories.base import BaseRepository, rowcount
 from lib.episode.episode_ids import parse_episode_resource_id
+from lib.generation.spec import GenerationSpec
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction, settle_transaction
@@ -98,6 +99,10 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
     return {
         "task_id": row.task_id,
         "batch_id": row.batch_id,
+        "scope_kind": row.scope_kind,
+        "candidate_group_id": row.candidate_group_id,
+        "candidate_index": row.candidate_index,
+        "client_request_id": row.client_request_id,
         "project_name": row.project_name,
         "task_type": row.task_type,
         "media_type": row.media_type,
@@ -123,6 +128,19 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
         "finished_at": dt_to_iso(row.finished_at),
         "updated_at": as_utc(row.updated_at).isoformat(timespec="microseconds"),
         "user_id": row.user_id,
+    }
+
+
+def _receipt(tasks: Sequence[Task], deduped: bool) -> dict[str, Any]:
+    first = tasks[0]
+    return {
+        "batch_id": first.batch_id,
+        "task_id": first.task_id,
+        "status": first.status,
+        "existing_task_id": first.task_id if deduped else None,
+        "candidate_group_id": first.candidate_group_id,
+        "deduped": deduped,
+        "tasks": [{"task_id": t.task_id, "status": t.status, "candidate_index": t.candidate_index} for t in tasks],
     }
 
 
@@ -158,7 +176,9 @@ class TaskRepository(BaseRepository):
                 "status": status,
                 "task_type": task.task_type,
             }
-            if task.media_type == "render":
+            if task.scope_kind == "global":
+                event.update(scope_kind="global", user_id=task.user_id)
+            if task.media_type == "render" and project_name:
                 self.finished_renders.append((project_name, task_id, _as_dict(task.payload_json)))
             if (episode := _task_episode(task)) is not None:
                 event["episode"] = episode
@@ -218,6 +238,86 @@ class TaskRepository(BaseRepository):
         key = int.from_bytes(uuid.UUID(hex=task_id).bytes[:8], signed=True)
         return bool(await self.session.scalar(select(func.pg_try_advisory_xact_lock(key))))
 
+    async def free_receipt(
+        self, project_name: str | None, user_id: str, client_request_id: str | None
+    ) -> dict[str, Any] | None:
+        if client_request_id is None:
+            return None
+        batch = await self.session.scalar(
+            select(GenerationBatch).where(
+                GenerationBatch.scope_kind == ("project" if project_name else "global"),
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+                GenerationBatch.client_request_id == client_request_id,
+            )
+        )
+        if batch is None:
+            return None
+        tasks = (
+            await self.session.scalars(
+                select(Task).where(Task.batch_id == batch.batch_id).order_by(Task.candidate_index)
+            )
+        ).all()
+        return _receipt(tasks, True)
+
+    async def submit_free(self, spec: GenerationSpec, user_id: str, client_request_id: str | None) -> dict[str, Any]:
+        if existing := await self.free_receipt(spec.project_name, user_id, client_request_id):
+            return existing
+        now = utc_now()
+        group = "cg_" + uuid.uuid4().hex[:16]
+        batch_id = uuid.uuid4().hex
+        common = {
+            "batch_id": batch_id,
+            "project_name": spec.project_name,
+            "user_id": user_id,
+            "scope_kind": spec.scope_kind,
+            "client_request_id": client_request_id,
+            "source": "webui",
+        }
+        self.session.add(
+            GenerationBatch(
+                **common,
+                operation=spec.task_type,
+                created_at=now,
+                submission_state="submitted",
+                requested_json={"selection": "explicit", "requested": [{"unit_id": group}]},
+                blocked_json=[],
+            )
+        )
+        try:
+            await self.session.flush()
+        except IntegrityError:
+            await self.session.rollback()
+            if existing := await self.free_receipt(spec.project_name, user_id, client_request_id):
+                return existing
+            raise
+        tasks = [
+            Task(
+                **common,
+                task_id=uuid.uuid4().hex,
+                task_type=spec.task_type,
+                media_type=spec.media_type,
+                provider_id=spec.provider_id,
+                candidate_group_id=group,
+                candidate_index=i,
+                resource_id=group,
+                status="queued",
+                payload_json={"spec": spec.model_dump(mode="json")},
+                queued_at=now,
+                updated_at=now,
+            )
+            for i in range(spec.count)
+        ]
+        self.session.add_all(tasks)
+        await self.session.flush()
+        self.session.add_all(
+            BatchTask(batch_id=batch_id, task_id=t.task_id, unit_id=group, candidate_index=i)
+            for i, t in enumerate(tasks)
+        )
+        receipt = _receipt(tasks, False)
+        await self.session.commit()
+        return receipt
+
     async def enqueue(
         self,
         *,
@@ -239,6 +339,7 @@ class TaskRepository(BaseRepository):
         batch_unit_ids: tuple[str, ...] = (),
         commit_guard: TaskCommitGuard | None = None,
         new_task_guard: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
+        count: int = 1,
         dedupe_guard: Callable[[dict[str, Any], str], None] | None = None,
     ) -> dict[str, Any]:
         unit_ids = tuple(dict.fromkeys((*(batch_unit_ids or ()), *((batch_unit_id,) if batch_unit_id else ()))))
@@ -255,8 +356,86 @@ class TaskRepository(BaseRepository):
             )
         now = utc_now()
 
+        # Lock the whole slot, including when candidate zero has already finished.
+        if media_type in ("image", "video"):
+            slot = (
+                *_active_dedupe_clauses(
+                    project_name=project_name,
+                    user_id=user_id,
+                    task_type=task_type,
+                    script_file=script_file,
+                    resource_type=resource_type,
+                ),
+                Task.resource_id == resource_id,
+            )
+            if self.session.get_bind().dialect.name == "postgresql":
+                key = repr((project_name, user_id, task_type, script_file or "", resource_type or "", resource_id))
+                await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+            else:
+                await self.session.execute(update(Task).where(literal(False)).values(status="queued"))
+            active = await self.session.scalar(select(Task).where(*slot).limit(1).with_for_update())
+            if active and (active.candidate_group_id or count > 1):
+                if dedupe_guard:
+                    dedupe_guard(_as_dict(active.payload_json), active.task_id)
+                if not active.candidate_group_id:
+                    raise ValueError("candidate count conflict")
+                candidates = (
+                    await self.session.scalars(
+                        select(Task)
+                        .where(Task.candidate_group_id == active.candidate_group_id)
+                        .order_by(Task.candidate_index)
+                    )
+                ).all()
+                receipt = _receipt(candidates, True)
+                if batch_id and batch_id != active.batch_id:
+                    self.session.add_all(
+                        BatchTask(
+                            batch_id=batch_id,
+                            task_id=t.task_id,
+                            unit_id=unit_ids[0],
+                            additional_unit_ids=list(unit_ids[1:]),
+                            candidate_index=t.candidate_index,
+                            deduped=True,
+                        )
+                        for t in candidates
+                    )
+                    await self.session.flush()
+                    await self.session.commit()
+                return receipt
+            if count > 1 and batch_id is None:
+                batch_id = uuid.uuid4().hex
+                unit_ids = (resource_id,)
+                self.session.add(
+                    GenerationBatch(
+                        batch_id=batch_id,
+                        project_name=project_name,
+                        user_id=user_id,
+                        source=source,
+                        operation=task_type,
+                        created_at=now,
+                        submission_state="submitted",
+                        requested_json={"selection": "explicit", "requested": [{"unit_id": resource_id}]},
+                        blocked_json=[],
+                    )
+                )
+                await self.session.flush()
+
+        formal = task_type in (
+            "storyboard",
+            "grid",
+            "character",
+            "character_derivative",
+            "scene",
+            "prop",
+            "product",
+            "video",
+            "reference_video",
+        )
+        group = "cg_" + uuid.uuid4().hex[:16] if count > 1 or (formal and batch_id) else None
         task_id = uuid.uuid4().hex
         task = Task(
+            candidate_group_id=group,
+            candidate_index=0 if group else None,
             task_id=task_id,
             batch_id=batch_id,
             project_name=project_name,
@@ -323,9 +502,32 @@ class TaskRepository(BaseRepository):
                 await new_task_guard(self.session, task_id)
             status = "queued"
 
+        receipt = None
+        ids = [task_id]
+        if group and not deduped:
+            candidates = [task]
+            for index in range(1, count):
+                values = {
+                    col.name: getattr(task, col.name)
+                    for col in Task.__table__.columns
+                    if col.name not in ("task_id", "candidate_index", "execution_checkpoint_json", "result_json")
+                }
+                ids.append(uuid.uuid4().hex)
+                candidates.append(Task(**values, task_id=ids[-1], candidate_index=index))
+            self.session.add_all(candidates[1:])
+            await self.session.flush()
+            receipt = _receipt(candidates, False)
         if batch_id is not None:
             self.session.add_all(
-                BatchTask(batch_id=batch_id, task_id=task_id, unit_id=unit_id, deduped=deduped) for unit_id in unit_ids
+                BatchTask(
+                    batch_id=batch_id,
+                    task_id=tid,
+                    unit_id=unit_ids[0],
+                    additional_unit_ids=list(unit_ids[1:]),
+                    candidate_index=i,
+                    deduped=deduped,
+                )
+                for i, tid in enumerate(ids)
             )
             await self.session.flush()
 
@@ -341,7 +543,7 @@ class TaskRepository(BaseRepository):
 
             await run_sync_transaction(guarded_commit)
 
-        return {
+        return receipt or {
             "task_id": task_id,
             "status": status,
             "deduped": deduped,
@@ -475,7 +677,7 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
 
     async def get_batch(
-        self, *, project_name: str, batch_id: str, user_id: str = DEFAULT_USER_ID
+        self, *, project_name: str | None, batch_id: str, user_id: str = DEFAULT_USER_ID
     ) -> dict[str, Any] | None:
         result = await self.session.execute(
             select(GenerationBatch).where(
@@ -504,6 +706,7 @@ class TaskRepository(BaseRepository):
                 item["origin_window_id"] = window_id
             item.update(unit_id=membership.unit_id, deduped=membership.deduped)
             memberships.append(item)
+            memberships.extend({**item, "unit_id": u} for u in membership.additional_unit_ids or [])
 
         task_types = {item["task_type"] for item in memberships}
         depth: dict[str, int] = {}
@@ -534,6 +737,23 @@ class TaskRepository(BaseRepository):
             "memberships": memberships,
             "queue_depth": depth,
         }
+
+    async def discard_duplicate_batch(self, *, project_name: str, batch_id: str, user_id: str) -> None:
+        # Only a local submitting batch that owns no work may be collapsed.
+        result = await self.session.execute(
+            sa_delete(GenerationBatch).where(
+                GenerationBatch.batch_id == batch_id,
+                GenerationBatch.user_id == user_id,
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.origin_session_id.is_(None),
+                GenerationBatch.submission_state == "submitting",
+                ~select(Task.task_id).where(Task.batch_id == batch_id).exists(),
+                ~select(BatchTask.task_id).where(BatchTask.batch_id == batch_id, BatchTask.deduped.is_(False)).exists(),
+            )
+        )
+        if rowcount(result) != 1:
+            raise ValueError("not a duplicate batch")
+        await self.session.commit()
 
     async def delete_fresh_batch(self, *, project_name: str, batch_id: str, user_id: str) -> int:
         scope = (
@@ -1011,7 +1231,7 @@ class TaskRepository(BaseRepository):
             update(Task)
             .where(
                 Task.task_id == task_id,
-                Task.task_type.in_(("video", "reference_video")),
+                Task.task_type.in_(("video", "reference_video", "free_video")),
                 Task.status == "running",
                 Task.execution_checkpoint_json.is_(None),
                 Task.provider_job_id.is_(None),
@@ -1165,7 +1385,9 @@ class TaskRepository(BaseRepository):
         task = result.scalar_one_or_none()
         return _task_to_dict(task) if task else None
 
-    async def get_active_snapshot(self, *, project_name: str | None = None) -> tuple[list[dict[str, Any]], bool]:
+    async def get_active_snapshot(
+        self, *, project_name: str | None = None, user_id: str | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
         latest_model = (
             select(ApiCall.model)
             .where(ApiCall.task_id == Task.task_id)
@@ -1174,6 +1396,8 @@ class TaskRepository(BaseRepository):
             .scalar_subquery()
         )
         stmt = select(Task, case((Task.status == "running", latest_model)))
+        if user_id:
+            stmt = stmt.where((Task.scope_kind != "global") | (Task.user_id == user_id))
         if project_name is None:
             stmt = stmt.where(Task.status.in_(ACTIVE_TASK_STATUSES)).order_by(Task.status, Task.queued_at, Task.task_id)
         else:
@@ -1198,6 +1422,8 @@ class TaskRepository(BaseRepository):
         self,
         *,
         project_name: str | None = None,
+        scope_kind: str | None = None,
+        user_id: str | None = None,
         status: str | None = None,
         task_type: str | None = None,
         resource_id: str | None = None,
@@ -1212,6 +1438,10 @@ class TaskRepository(BaseRepository):
         filters = []
         if project_name:
             filters.append(Task.project_name == project_name)
+        if scope_kind:
+            filters.append(Task.scope_kind == scope_kind)
+        if user_id:
+            filters.append((Task.scope_kind != "global") | (Task.user_id == user_id))
         if status:
             filters.append(Task.status == status)
         if task_type:
@@ -1262,8 +1492,10 @@ class TaskRepository(BaseRepository):
         for task_id, model in (await self.session.execute(stmt)).all():
             running[task_id]["model"] = model
 
-    async def get_stats(self, *, project_name: str | None = None) -> dict[str, int]:
+    async def get_stats(self, *, project_name: str | None = None, user_id: str | None = None) -> dict[str, int]:
         filters = []
+        if user_id:
+            filters.append((Task.scope_kind != "global") | (Task.user_id == user_id))
         if project_name:
             filters.append(Task.project_name == project_name)
 
