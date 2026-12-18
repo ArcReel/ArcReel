@@ -1,4 +1,6 @@
 MESSAGES = {
+    "agent_login_expired": "Sign-in expired. Get a new authorization link.",
+    "agent_callback_invalid": "Check that the callback URL or code is complete and belongs to this sign-in.",
     "cli_operation_failed": "The CLI operation failed. Check the diagnostic details.",
     "cli_operation_timeout": "The CLI operation timed out. Try again.",
     "cli_operation_cancelled": "The CLI operation was cancelled.",

@@ -1,4 +1,4 @@
-import { CheckCircle, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +22,7 @@ import type {
   EngineAuthProbe,
   OAuthLoginStart,
 } from "@/types/agent/agent-connection";
+import { copyText } from "@/utils/clipboard";
 import { errMsg } from "@/utils/async";
 
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
@@ -179,10 +180,12 @@ export function AddCredentialModal({
     }
   };
 
-  const handleStartOAuth = (loginMode: "browser" | "remote_callback") => {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
+  const handleStartOAuth = () => {
+    setCopyState("idle");
     setOauthLogin(null);
     setOauthCallbackInput("");
-    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: loginMode }));
+    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: "remote_callback" }));
   };
 
   const handleCompleteOAuthCallback = () => {
@@ -196,6 +199,11 @@ export function AddCredentialModal({
     );
   };
 
+  const link = oauthLogin?.authorize_url;
+  const authorization = link && URL.canParse(link) && new URL(link).protocol === "https:" ? new URL(link) : null;
+  const callbackReady = isCodexOAuth
+    ? /^https?:\/\/(localhost|127\.0\.0\.1):\d+\/[^?#]*\?.+/i.test(oauthCallbackInput.trim())
+    : !!oauthCallbackInput.trim();
   const completedLogin = oauthLogin?.status === "completed" ? oauthLogin : null;
   const detectedAccount = oauthProbe ? (oauthProbe.logged_in ? oauthProbe : null) : completedLogin;
   const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
@@ -347,92 +355,67 @@ export function AddCredentialModal({
                         {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                       </span>
                     </div>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      {oauthProbeError ? (
-                        <p role="alert" className="text-xs text-destructive">
-                          {oauthProbeError}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">
-                          {oauthProbe && !oauthProbe.cli_installed
-                            ? t(
-                                isCodexOAuth
-                                  ? "agent_oauth_codex_cli_missing"
-                                  : isAntigravity
-                                    ? "agent_oauth_antigravity_cli_missing"
-                                    : "agent_oauth_cli_missing",
-                              )
-                            : t(
-                                isCodexOAuth
-                                  ? "agent_oauth_codex_not_logged_in"
-                                  : isAntigravity
-                                    ? "agent_oauth_antigravity_not_logged_in"
-                                    : "agent_oauth_not_logged_in",
-                              )}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={oauthBusy}
-                          onClick={() => void handleStartOAuth("browser")}
-                        >
-                          {t("agent_oauth_login_browser")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={oauthBusy}
-                          onClick={() => void handleStartOAuth("remote_callback")}
-                        >
-                          {t("agent_oauth_login_remote")}
+                  ) : pendingLoginId && oauthLogin ? (
+                    <div className="flex flex-col gap-4 rounded-xl bg-card/75 p-4 ring-1 ring-border/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span role="status" className="inline-flex items-center gap-2 text-sm font-medium">
+                          <Loader2 aria-hidden className="size-4 text-primary motion-safe:animate-spin" />
+                          {t("agent_oauth_waiting")}
+                        </span>
+                        <Button variant="ghost" size="sm" disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
+                          {t("agent_oauth_restart")}
                         </Button>
                       </div>
-                    </div>
-                  )}
-
-                  {oauthLogin && oauthLogin.status === "pending" && (
-                    <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
-                      {oauthLogin.user_code && (
-                        <p className="text-muted-foreground">
-                          {t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}
-                        </p>
-                      )}
-                      {oauthLogin.authorize_url && (
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
-                          <a
-                            href={oauthLogin.authorize_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="break-all font-mono text-primary underline-offset-4 hover:underline"
-                          >
-                            {oauthLogin.authorize_url}
+                      {authorization && link && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a href={link} target="_blank" rel="noopener noreferrer"
+                            className="inline-flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-lg text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                            <ExternalLink aria-hidden className="size-4 shrink-0" />
+                            <span>{t("agent_oauth_open_url_hint")}</span>
+                            <span className="truncate text-xs text-muted-foreground" translate="no">{authorization.host}</span>
                           </a>
+                          <Button variant="outline" size="sm" onClick={() => void copyText(link).then(
+                            () => setCopyState("copied"), () => setCopyState("manual"),
+                          )}>
+                            {copyState === "copied" ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
+                            {copyState === "copied" ? t("common:copied") : t("agent_oauth_copy")}
+                          </Button>
+                          {copyState === "manual" && (
+                            <Input readOnly aria-label={t("agent_oauth_copy")} value={link} onFocus={(event) => event.target.select()} />
+                          )}
                         </div>
                       )}
-                      <div className="flex items-center gap-2">
-                        <Input
-                          mono
-                          value={oauthCallbackInput}
-                          onChange={(e) => setOauthCallbackInput(e.target.value)}
-                          placeholder={t("agent_oauth_callback_placeholder")}
-                          disabled={oauthBusy}
-                          className="h-8 flex-1"
-                        />
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={oauthBusy || !oauthCallbackInput.trim()}
-                          onClick={() => void handleCompleteOAuthCallback()}
-                        >
-                          {t("agent_oauth_submit_callback")}
+                      {oauthLogin.user_code ? (
+                        <p className="text-sm">{t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}</p>
+                      ) : authorization && (
+                        <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
+                          <label htmlFor="oauth-callback" className="text-sm/6 text-muted-foreground">
+                            {t(isCodexOAuth ? "agent_oauth_callback_codex" : "agent_oauth_callback_help")}
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input id="oauth-callback" autoComplete="off" spellCheck={false}
+                              value={oauthCallbackInput} onChange={(e) => setOauthCallbackInput(e.target.value)}
+                              placeholder={t(isCodexOAuth ? "agent_oauth_url_placeholder" : "agent_oauth_callback_placeholder")}
+                              disabled={oauthBusy} className="min-w-0 flex-1 basis-48" />
+                            <Button disabled={oauthBusy || !callbackReady} onClick={() => void handleCompleteOAuthCallback()}>
+                              {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                              {t("agent_oauth_submit_callback")}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-start gap-2">
+                      {oauthProbeError && <p role="alert" className="text-xs text-destructive">{oauthProbeError}</p>}
+                      {oauthProbe && !oauthProbe.cli_installed ? (
+                        <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
+                      ) : (
+                        <Button disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
+                          {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                          {t("agent_oauth_login_remote")}
                         </Button>
-                      </div>
+                      )}
                     </div>
                   )}
                 </>

@@ -1,6 +1,7 @@
 """Agent CLI resolution REST API (status and explicit executable path)."""
 
-from typing import Annotated
+import asyncio
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -13,7 +14,8 @@ from lib.agent.cli_lifecycle import (
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
-from lib.infra.api_errors import NotFoundError, UnprocessableError
+from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
+from server.agent_runtime.cli_installer import CliJob, supports_install
 from server.agent_runtime.cli_manager import (
     CliEngineStatus,
     CliLifecycleManager,
@@ -45,6 +47,8 @@ class CliEngineStatusResponse(BaseModel):
     version: str | None = None
     manual_install_hint: str = ""
     node_available: bool | None = None
+    can_install: bool
+    job: CliJob | None = None
 
 
 class CliStatusListResponse(BaseModel):
@@ -67,6 +71,8 @@ def _status_to_response(item: CliEngineStatus) -> CliEngineStatusResponse:
         version=item.version,
         manual_install_hint=item.manual_install_hint,
         node_available=item.node_available,
+        can_install=item.can_install,
+        job=item.job,
     )
 
 
@@ -105,6 +111,35 @@ async def set_explicit_cli_path(
 
     refreshed = await manager.get_engine_status(engine_kind, explicit_path=cleaned or None)
     return _status_to_response(refreshed)
+
+
+@router.post("/{engine_kind}/jobs/{action}", status_code=202, dependencies=[Depends(reject_embedded_agent)])
+async def start_cli_job(
+    engine_kind: str, action: Literal["install", "update"], db: DbDep, manager: CliManagerDep
+) -> CliJob:
+    _require_engine_spec(engine_kind)
+    paths = get_explicit_cli_paths_from_settings(await SystemSettingRepository(db).get_all())
+    resolved = await asyncio.to_thread(manager.resolve, engine_kind, explicit_path=paths.get(engine_kind))
+    if not supports_install(engine_kind) or resolved.source == "explicit":
+        raise UnprocessableError("cli_manual_required")
+    job = manager.start_job(engine_kind, action)
+    if not job:
+        raise ConflictError("cli_job_conflict")
+    return job
+
+
+@router.get("/{engine_kind}/job", dependencies=[Depends(reject_embedded_agent)])
+async def get_cli_job(engine_kind: str, manager: CliManagerDep) -> CliJob | None:
+    _require_engine_spec(engine_kind)
+    return manager.jobs.get(engine_kind)
+
+
+@router.delete("/{engine_kind}/jobs/{job_id}", dependencies=[Depends(reject_embedded_agent)])
+async def cancel_cli_job(engine_kind: str, job_id: str, manager: CliManagerDep) -> CliJob:
+    job = await manager.cancel_job(engine_kind, job_id)
+    if not job:
+        raise NotFoundError("cli_job_missing")
+    return job
 
 
 __all__ = ["get_cli_manager", "router"]

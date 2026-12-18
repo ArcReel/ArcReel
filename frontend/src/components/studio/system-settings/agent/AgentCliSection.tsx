@@ -5,14 +5,18 @@ import {
   Loader2,
   RefreshCw,
   Terminal,
-  XCircle,
+  Download,
+  ArrowUpCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import Antigravity from "@lobehub/icons/es/Antigravity/components/Mono";
+import Claude from "@lobehub/icons/es/Claude/components/Color";
+import Codex from "@lobehub/icons/es/Codex/components/Color";
+import Pi from "@lobehub/icons/es/Pi/components/Mono";
 import { API } from "@/api";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,18 +29,143 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app-store";
-import type { CliEngineStatus, CliResolutionSource } from "@/types";
+import type { CliEngineStatus, CliJob, CliResolutionSource } from "@/types";
 import { errMsg } from "@/utils/async";
 
 function sourceBadgeKey(source: CliResolutionSource): string {
   switch (source) {
     case "explicit":
       return "agent_cli_source_explicit";
+    case "managed":
+      return "agent_cli_source_managed";
     case "path":
       return "agent_cli_source_path";
     default:
       return "agent_cli_source_none";
   }
+}
+
+function running(job?: CliJob | null) {
+  return !!job && !["completed", "cancelled", "failed"].includes(job.phase);
+}
+
+function CliRow({ engine, loading, onPath, reload }: {
+  engine: CliEngineStatus;
+  loading: boolean;
+  onPath: () => void;
+  reload: () => Promise<unknown>;
+}) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [job, setJob] = useState(engine.job);
+  const kind = engine.engine_kind;
+  const Icon = ({ claude_code: Claude, codex: Codex, acp: Antigravity, pi: Pi })[kind] ?? Terminal;
+  const active = running(job);
+  const version = engine.version?.match(/v?\d+(?:\.\d+)+/)?.[0] ?? engine.version;
+
+  useEffect(() => {
+    if (!active || pending) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await API.getAgentCliJob(kind, controller.signal);
+        if (controller.signal.aborted) return;
+        setError("");
+        setJob(next);
+        if (!running(next)) {
+          if (next?.phase === "completed") {
+            useAppStore.getState().pushToast(t("dashboard:agent_cli_job_completed", { name: engine.display_name }), "success");
+          }
+          void reload();
+          return;
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(errMsg(err));
+      }
+      timer = setTimeout(() => void poll(), 1000);
+    };
+    timer = setTimeout(() => void poll(), 700);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [active, engine.display_name, kind, pending, reload, t]);
+
+  const act = async () => {
+    setPending(true);
+    setError("");
+    try {
+      const next = active && job
+        ? await API.cancelAgentCliJob(kind, job.id)
+        : await API.startAgentCliJob(kind, engine.installed ? "update" : "install");
+      setJob(next);
+      if (!running(next)) void reload();
+    } catch (err) {
+      setError(errMsg(err));
+      void reload();
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <article aria-label={engine.display_name} className="surface-raised flex flex-wrap items-center justify-between gap-4 p-5 ring-1 ring-border/60">
+      <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <Icon aria-hidden className="size-6" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 className="font-semibold">{engine.display_name}</h3>
+            <span role="status" className={`inline-flex items-center gap-1 text-xs ${active ? "text-primary" : engine.installed ? "text-good" : "text-muted-foreground"}`}>
+              {active && job ? (
+                <><Loader2 aria-hidden className="size-3.5 motion-safe:animate-spin" />{t(`dashboard:agent_cli_phase_${job.phase}`)}</>
+              ) : engine.installed ? (
+                <><CheckCircle2 aria-hidden className="size-3.5" />{t("dashboard:agent_cli_installed")}</>
+              ) : t("dashboard:agent_cli_not_installed")}
+            </span>
+            {version && <span title={engine.version ?? undefined} className="text-xs text-muted-foreground tabular-nums">{version}</span>}
+          </div>
+          {engine.resolved_path ? (
+            <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+              <span className="shrink-0">{t(`dashboard:${sourceBadgeKey(engine.resolved_source)}`)}</span>
+              <TruncatedText text={engine.resolved_path} className="min-w-0" />
+            </div>
+          ) : engine.can_install ? (
+            <p className="text-xs text-muted-foreground">{t("dashboard:agent_cli_official")}</p>
+          ) : engine.manual_install_hint && (
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">{t("dashboard:agent_cli_channel_manual")}</summary>
+              <p className="mt-2 break-all" translate="no">{engine.manual_install_hint}</p>
+            </details>
+          )}
+          {engine.node_available === false && <p className="text-xs text-warn">{t("dashboard:agent_node_missing")}</p>}
+          {(error || job?.error) && <p role="alert" className="text-sm text-destructive">
+            {error || (job?.error && t(`dashboard:agent_cli_error_${job.error}`))}
+          </p>}
+          {job?.phase === "cancelled" && <p role="status" className="text-xs text-muted-foreground">{t("dashboard:agent_cli_cancelled")}</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={onPath} disabled={loading || active || pending}>
+          <FolderCog aria-hidden data-icon="inline-start" />
+          {t("dashboard:agent_cli_configure_path")}
+        </Button>
+        {(engine.can_install || active) && (
+          <Button variant={active || engine.installed ? "outline" : "default"} size="sm"
+            onClick={() => void act()} disabled={pending || job?.phase === "publish" || (loading && !active)}>
+            {pending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : !active && (
+              engine.installed ? <ArrowUpCircle aria-hidden /> : <Download aria-hidden />
+            )}
+            {active ? t("common:cancel") : t(engine.installed ? "dashboard:agent_cli_update" : "dashboard:agent_cli_install_managed")}
+          </Button>
+        )}
+      </div>
+    </article>
+  );
 }
 
 export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => void }) {
@@ -121,56 +250,12 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
       </div>
       {loadError && <p role="alert" className="text-sm text-destructive">{t("dashboard:load_failed", { message: loadError })}</p>}
       {loading && statuses.length === 0 && <p role="status" className="text-sm text-muted-foreground">{t("common:loading")}</p>}
+      {statuses.some((engine) => engine.can_install) && (
+        <p className="text-sm text-muted-foreground">{t("dashboard:agent_cli_storage")}</p>
+      )}
       {statuses.map((engine) => (
-        <div key={engine.engine_kind} className="flex flex-col gap-3 surface-raised ring-1 ring-border/60 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Terminal aria-hidden className="size-4 text-muted-foreground" />
-                <span className="font-medium">{engine.engine_kind === "acp" ? "Antigravity / ACP" : engine.display_name}</span>
-                {engine.installed ? (
-                  <Badge variant="secondary">
-                    <CheckCircle2 aria-hidden />
-                    {t("dashboard:agent_cli_installed")}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline">
-                    <XCircle aria-hidden />
-                    {t("dashboard:agent_cli_not_installed")}
-                  </Badge>
-                )}
-                {engine.installed && (
-                  <Badge variant="outline">{t(`dashboard:${sourceBadgeKey(engine.resolved_source)}`)}</Badge>
-                )}
-              </div>
-
-              {engine.version && (
-                <p className="text-xs text-muted-foreground">
-                  {t("dashboard:agent_cli_version_label", { version: engine.version })}
-                </p>
-              )}
-
-              {engine.resolved_path ? (
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="shrink-0">{t("dashboard:agent_cli_path_label")}</span>
-                  <TruncatedText text={engine.resolved_path} className="min-w-0" />
-                </div>
-              ) : engine.manual_install_hint ? (
-                <p className="text-xs font-mono text-muted-foreground break-all" translate="no">
-                  {engine.manual_install_hint}
-                </p>
-              ) : null}
-              {engine.node_available === false && <p className="text-xs text-warn">{t("dashboard:agent_node_missing")}</p>}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => openPathDialog(engine)} disabled={loading}>
-                <FolderCog aria-hidden data-icon="inline-start" />
-                {t("dashboard:agent_cli_configure_path")}
-              </Button>
-            </div>
-          </div>
-        </div>
+        <CliRow key={`${engine.engine_kind}-${engine.job?.id ?? ""}`} engine={engine} loading={loading}
+          onPath={() => openPathDialog(engine)} reload={reload} />
       ))}
 
       <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}>

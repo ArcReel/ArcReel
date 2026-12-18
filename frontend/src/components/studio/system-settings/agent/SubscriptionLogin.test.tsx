@@ -43,7 +43,7 @@ function openSubscription() {
 }
 
 function browserLogin() {
-  fireEvent.click(screen.getByRole("button", { name: "打开浏览器登录" }));
+  fireEvent.click(screen.getByRole("button", { name: /获取授权链接|重新获取链接/ }));
 }
 
 describe("subscription login", () => {
@@ -72,6 +72,38 @@ describe("subscription login", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("opens the official link in this browser, copies it and submits an authorization code", async () => {
+    const callback = respondAt("POST", "/agent/oauth/login/login-1/callback", completed);
+    const user = userEvent.setup();
+    openSubscription();
+    expect(screen.queryByRole("button", { name: "打开浏览器登录" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "获取授权链接" }));
+    expect(await start.mock.calls[0][0].json()).toMatchObject({ mode: "remote_callback" });
+    const link = await screen.findByRole("link", { name: /打开官方授权页/ });
+    expect(link).toHaveAttribute("href", pending.authorize_url);
+    expect(link).toHaveAttribute("target", "_blank");
+    await user.click(screen.getByRole("button", { name: "复制链接" }));
+    expect(await navigator.clipboard.readText()).toBe(pending.authorize_url);
+    await user.type(screen.getByPlaceholderText("粘贴回调 URL 或授权码…"), "abc123");
+    await user.click(screen.getByRole("button", { name: "完成登录" }));
+    expect(await callback.mock.calls[0][0].json()).toMatchObject({ code: "abc123" });
+  });
+
+  it("requires a complete loopback URL for Codex", async () => {
+    start.mockResolvedValue({ ...pending, engine_kind: "codex" });
+    const callback = respondAt("POST", "/agent/oauth/login/login-1/callback", completed);
+    render(<AddCredentialModal open initial={{ engine_kind: "codex", source_kind: "oauth" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
+    await act(async () => browserLogin());
+    const input = screen.getByPlaceholderText("粘贴完整的 localhost 回调网址");
+    const submit = screen.getByRole("button", { name: "完成登录" });
+    fireEvent.change(input, { target: { value: "abc" } });
+    expect(submit).toBeDisabled();
+    const url = "http://localhost:1455/auth/callback?code=abc&state=state";
+    fireEvent.change(input, { target: { value: url } });
+    await act(async () => fireEvent.click(submit));
+    expect(await callback.mock.calls[0][0].json()).toMatchObject({ callback_url: url });
   });
 
   it("combines probed and custom candidates with an independent new-session default", async () => {
