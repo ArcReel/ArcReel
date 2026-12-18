@@ -565,6 +565,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         try:
             await self._initialize(cmd, env)
         except (EngineConnectionError, EngineProcessError) as exc:
+            if self._stderr_task is not None:
+                await asyncio.wait({self._stderr_task}, timeout=0.5)
             if not self._spec.reasoning_effort or not (self._effort_rejected or self._rejects_effort(str(exc))):
                 raise
             await shutdown_subprocess(self._process, close_stdin_wait=1.0)

@@ -995,7 +995,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         if levels and effort not in levels:
             effort = "medium" if "medium" in levels else next(iter(levels))
         if self.can_hot_switch_reasoning_effort(effort):
-            await self.set_reasoning_effort(effort)
+            with contextlib.suppress(_AcpJsonRpcError):
+                await self.set_reasoning_effort(effort)
 
     async def _send_rpc(
         self,
@@ -1545,15 +1546,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         target_value = levels.get(effort) if levels is not None else effort
         if not target_value:
             raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
-        try:
-            resp = await self._send_rpc(
-                "session/set_config_option",
-                {"sessionId": self._engine_thread_id, "configId": config_id, "value": target_value},
-                timeout_s=_RPC_CONTROL_TIMEOUT_S,
-            )
-        except _AcpJsonRpcError:
-            logger.info("ACP rejected effort %s, keeping the active level", effort)
-            return
+        resp = await self._send_rpc(
+            "session/set_config_option",
+            {"sessionId": self._engine_thread_id, "configId": config_id, "value": target_value},
+            timeout_s=_RPC_CONTROL_TIMEOUT_S,
+        )
         self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:

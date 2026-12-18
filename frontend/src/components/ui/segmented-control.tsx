@@ -34,8 +34,8 @@ export function useSegmentThumb<T extends HTMLElement>(value: string, count: num
         indicator.style.width = "0";
         return;
       }
-      const { left: itemLeft, width } = active.getBoundingClientRect();
-      const left = itemLeft - root.getBoundingClientRect().left - root.clientLeft + root.scrollLeft;
+      const left = active.offsetLeft;
+      const width = active.offsetWidth;
       const initial = !indicator.style.transform;
       if (initial) indicator.style.transition = "none";
       indicator.style.transform = `translateX(${left}px)`;

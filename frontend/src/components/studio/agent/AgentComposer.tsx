@@ -246,7 +246,7 @@ export function AgentComposer({
         mention.setIndex((matches.indexOf(active) + step + matches.length) % matches.length);
         return;
       }
-      if (event.key === "Enter" || (active && event.key === "Tab")) {
+      if ((event.key === "Enter" && !event.shiftKey) || (active && event.key === "Tab")) {
         event.preventDefault();
         if (active) selectReference(active.ref);
         return;

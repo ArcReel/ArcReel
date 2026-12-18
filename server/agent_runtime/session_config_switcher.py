@@ -175,7 +175,12 @@ class SessionConfigSwitcher:
             if resolved_engine_kind == "claude_code" and not same_permission and effective_permission == "full-access":
                 can_hot_switch = False
             # Direct Pi sessions (without custom api_binding) pass --model only at process launch.
-            if not same_model and resolved_engine_kind == "pi" and api_binding is None:
+            # Custom-bound model aliases also need a reconnect so models.json reflects the target's entry_binding.
+            if (
+                not same_model
+                and resolved_engine_kind == "pi"
+                and (api_binding is None or runtime_source.pricing.entry_binding != managed.agent_pricing.entry_binding)
+            ):
                 can_hot_switch = False
             if can_hot_switch:
                 switch_mode = "hot"

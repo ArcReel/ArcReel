@@ -404,6 +404,9 @@ class SessionLifecycle:
             managed_holder.append(managed)
 
             await handle.start()
+            native_efforts = handle.capabilities.native_reasoning_efforts
+            if native_efforts and managed.reasoning_effort not in native_efforts:
+                managed.reasoning_effort = "medium" if "medium" in native_efforts else next(iter(native_efforts))
             permissions.activate(permission_mode, handle.capabilities)
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()

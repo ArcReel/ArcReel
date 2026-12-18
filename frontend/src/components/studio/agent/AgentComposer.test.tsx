@@ -77,6 +77,10 @@ describe("AgentComposer 草稿", () => {
     await user.click(screen.getByRole("option", { name: /Tea/ }));
     await user.click(screen.getByRole("button", { name: /不附上.*Alice/ }));
     expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
+    await user.type(input, "@Pen{Shift>}{Enter}{/Shift}");
+    expect(input).toHaveValue("修改 @Pen\n");
+    expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
+    await user.clear(input);
     await user.type(input, "@Pen{Escape}");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(send).not.toHaveBeenCalled();

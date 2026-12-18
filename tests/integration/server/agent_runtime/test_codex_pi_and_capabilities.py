@@ -1108,7 +1108,8 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
     await pi_handle.set_reasoning_effort("high")
     assert sent_commands == [{"type": "set_thinking_level", "level": "high"}]
 
-    await pi_handle.set_reasoning_effort("xhigh")
+    with pytest.raises(EngineConnectionError):
+        await pi_handle.set_reasoning_effort("xhigh")
     assert (await pi_handle.send_message("continue", message_uuid="u-eff-2")).accepted_by_engine
     assert sent_commands[-1]["type"] == "prompt"
 
@@ -1165,7 +1166,7 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
         ("gemini", "/v1alpha", "/v1alpha"),
         ("gemini", "/v1beta1", "/v1beta1"),
         ("anthropic", "/proxy/v1/messages", "/proxy"),
-        ("anthropic", "/v1", ""),
+        ("anthropic", "/proxy/v1", "/proxy/v1"),
         ("openai_chat", "", "/v1"),
         ("openai_chat", "/v1/chat/completions", "/v1"),
         ("openai_responses", "/gateway/responses", "/gateway"),

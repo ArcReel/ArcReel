@@ -146,8 +146,6 @@ def _normalize_pi_base_url(raw: str, protocol: str | None) -> str:
         cleaned = cleaned[: -len("/responses")].rstrip("/")
     elif proto == "anthropic" and cleaned.endswith("/v1/messages"):
         cleaned = cleaned[: -len("/v1/messages")].rstrip("/")
-    elif proto == "anthropic" and cleaned.endswith("/v1"):
-        return cleaned[:-3]
     elif proto in {"openai_chat", "openai_responses"} and not urlsplit(cleaned).path:
         return f"{cleaned}/v1"
     return cleaned
@@ -605,7 +603,12 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
 
         if self._spec.reasoning_effort:
-            await self.set_reasoning_effort(self._spec.reasoning_effort)
+            try:
+                await self.set_reasoning_effort(self._spec.reasoning_effort)
+            except EngineConnectionError:
+                logger.info(
+                    "Pi rejected initial thinking level %s, keeping the active level", self._spec.reasoning_effort
+                )
         state_resp = await self._rpc_command({"type": "get_state"})
         data = state_resp.get("data")
         if isinstance(data, Mapping):
@@ -1009,6 +1012,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 explicit_key_ref=self._explicit_key_ref,
                 base_url=api_binding.base_url,
                 model_ids=[cleaned],
+                entry_binding=self._spec.pricing.entry_binding,
             )
             models_path = self._agent_dir / "models.json"
             await run_sync_transaction(
@@ -1026,10 +1030,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         level = _pi_thinking_level(effort) or "off"
-        try:
-            await self._rpc_command({"type": "set_thinking_level", "level": level})
-        except EngineConnectionError:
-            logger.info("Pi rejected thinking level %s, keeping the active level", level)
+        await self._rpc_command({"type": "set_thinking_level", "level": level})
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(
