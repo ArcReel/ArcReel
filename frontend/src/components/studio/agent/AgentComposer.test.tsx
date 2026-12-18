@@ -81,6 +81,10 @@ describe("AgentComposer 草稿", () => {
     expect(input).toHaveValue("修改 @Pen\n");
     expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
     await user.clear(input);
+    await user.type(input, "@unknown{Enter}");
+    expect(send).toHaveBeenCalledWith("@unknown", undefined);
+    send.mockClear();
+    await user.clear(input);
     await user.type(input, "@Pen{Escape}");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(send).not.toHaveBeenCalled();

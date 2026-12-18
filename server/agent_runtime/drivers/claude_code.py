@@ -396,6 +396,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
         self._effort_rejected = False
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
@@ -575,6 +576,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             flag = "--thinking" if self._spec.reasoning_effort == "off" else "--effort"
             index = cmd.index(flag)
             del cmd[index : index + 2]
+            self._active_reasoning_effort = None
             await self._initialize(cmd, env)
 
     @staticmethod

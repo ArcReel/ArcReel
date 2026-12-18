@@ -246,9 +246,9 @@ export function AgentComposer({
         mention.setIndex((matches.indexOf(active) + step + matches.length) % matches.length);
         return;
       }
-      if ((event.key === "Enter" && !event.shiftKey) || (active && event.key === "Tab")) {
+      if (active && !event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
         event.preventDefault();
-        if (active) selectReference(active.ref);
+        selectReference(active.ref);
         return;
       }
     }
@@ -415,7 +415,7 @@ export function AgentComposer({
               onPaste={handlePaste}
               onBlur={closeMenus}
               onSelect={event => {
-                if (mention.token && event.currentTarget.selectionStart !== mention.token.end) mention.setToken(null);
+                if (mention.token && event.currentTarget.selectionStart !== mention.token.cursor) mention.setToken(null);
               }}
               placeholder={placeholder}
               aria-label={t("assistant_input")}

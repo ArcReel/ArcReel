@@ -384,6 +384,11 @@ class AssistantService:
                         "connection_missing": missing,
                         "account_changed": account_changed,
                         "capabilities": capabilities,
+                        "reasoning_effort": (
+                            resident.reasoning_effort
+                            if resident and resident.reasoning_effort is not None
+                            else meta.reasoning_effort
+                        ),
                         "permission_mode": resident.permission_mode if resident else mode,
                         "permission_fallback_reason": resident.permissions.fallback_reason
                         if resident

@@ -817,6 +817,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._active_model: str | None = spec.model
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._context_usage: dict[str, Any] | None = None
         self._active_turn: _TurnAccumulator | None = None
         self._system_prompt_pending: bool = bool(
@@ -995,8 +996,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         if levels and effort not in levels:
             effort = "medium" if "medium" in levels else next(iter(levels))
         if self.can_hot_switch_reasoning_effort(effort):
-            with contextlib.suppress(_AcpJsonRpcError):
+            try:
                 await self.set_reasoning_effort(effort)
+            except _AcpJsonRpcError:
+                self._active_reasoning_effort = None
+        elif levels is not None:
+            self._active_reasoning_effort = None
 
     async def _send_rpc(
         self,
@@ -1551,6 +1556,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             {"sessionId": self._engine_thread_id, "configId": config_id, "value": target_value},
             timeout_s=_RPC_CONTROL_TIMEOUT_S,
         )
+        self._active_reasoning_effort = effort
         self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:

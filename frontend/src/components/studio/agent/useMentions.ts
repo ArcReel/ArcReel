@@ -6,6 +6,7 @@ import { identity, kindOf, rows, textFor } from "../script/content";
 
 interface MentionToken {
   start: number;
+  cursor: number;
   end: number;
   query: string;
 }
@@ -60,7 +61,8 @@ export function useMentions(draftKey: string, current: DraftRef | null) {
 
   function update(value: string, cursor: number) {
     const match = value.slice(0, cursor).match(/(?:^|[^\w@])@([^\s@]*)$/u);
-    setToken(match ? { start: cursor - match[1].length - 1, end: cursor, query: match[1] } : null);
+    const suffix = match ? value.slice(cursor).match(/^[^\s@]*/u)?.[0] ?? "" : "";
+    setToken(match ? { start: cursor - match[1].length - 1, cursor, end: cursor + suffix.length, query: match[1] } : null);
     setIndex(0);
     return !!match;
   }

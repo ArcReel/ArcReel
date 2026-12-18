@@ -404,9 +404,7 @@ class SessionLifecycle:
             managed_holder.append(managed)
 
             await handle.start()
-            native_efforts = handle.capabilities.native_reasoning_efforts
-            if native_efforts and managed.reasoning_effort not in native_efforts:
-                managed.reasoning_effort = "medium" if "medium" in native_efforts else next(iter(native_efforts))
+            managed.reasoning_effort = getattr(handle, "active_reasoning_effort", managed.reasoning_effort)
             permissions.activate(permission_mode, handle.capabilities)
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()
@@ -611,10 +609,12 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
+            effort_changed = managed.reasoning_effort is not None and managed.reasoning_effort != meta.reasoning_effort
             if (
                 managed.permissions.fallback_reason
                 or managed.handle.capabilities != driver.capabilities
                 or account_changed
+                or effort_changed
             ):
                 rev = self._host.config_revision(session_id) + 1
                 self._host._config_revisions[session_id] = rev
@@ -625,6 +625,9 @@ class SessionLifecycle:
                         "config_epoch": self._host.config_epoch,
                         "config_revision": rev,
                         **meta.config_payload(),
+                        "reasoning_effort": (
+                            managed.reasoning_effort if managed.reasoning_effort is not None else meta.reasoning_effort
+                        ),
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,

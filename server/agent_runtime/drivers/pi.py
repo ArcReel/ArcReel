@@ -392,6 +392,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._is_streaming = False
         self._current_stream_msg_id: str | None = None
         self._last_stop_reason: str | None = None
@@ -606,6 +607,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             try:
                 await self.set_reasoning_effort(self._spec.reasoning_effort)
             except EngineConnectionError:
+                self._active_reasoning_effort = None
                 logger.info(
                     "Pi rejected initial thinking level %s, keeping the active level", self._spec.reasoning_effort
                 )
@@ -1031,6 +1033,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         level = _pi_thinking_level(effort) or "off"
         await self._rpc_command({"type": "set_thinking_level", "level": level})
+        self._active_reasoning_effort = effort
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(

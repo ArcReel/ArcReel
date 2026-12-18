@@ -121,7 +121,8 @@ class SessionConfigSwitcher:
         effective_permission = caps.resolve_permission_mode(target_permission_mode)
         same_permission = effective_permission == meta.permission_mode
 
-        if same_source and same_model and same_effort and same_permission:
+        same_persisted_effort = target_reasoning_effort == meta.reasoning_effort
+        if same_source and same_model and same_effort and same_persisted_effort and same_permission:
             if defaults is not None:
                 await self._host.meta_store.update_config(
                     session_id,
