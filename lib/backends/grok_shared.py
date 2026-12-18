@@ -13,29 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 from lib.infra.retry import BASE_RETRYABLE_ERRORS, should_retry
 
-_GRPC_RETRYABLE_CODES: set | None = None
-_GRPC_REJECTION_STATUS: dict | None = None
-
-try:
-    import grpc
-
-    _GRPC_RETRYABLE_CODES = {
-        grpc.StatusCode.UNAVAILABLE,
-        grpc.StatusCode.DEADLINE_EXCEEDED,
-        grpc.StatusCode.RESOURCE_EXHAUSTED,
-        grpc.StatusCode.ABORTED,
-    }
-    _GRPC_REJECTION_STATUS = {
-        grpc.StatusCode.INVALID_ARGUMENT: 400,
-        grpc.StatusCode.FAILED_PRECONDITION: 400,
-        grpc.StatusCode.OUT_OF_RANGE: 400,
-        grpc.StatusCode.UNAUTHENTICATED: 401,
-        grpc.StatusCode.PERMISSION_DENIED: 403,
-        grpc.StatusCode.NOT_FOUND: 404,
-    }
-except ImportError:
-    pass
-
 if TYPE_CHECKING:
     import xai_sdk
     from xai_sdk.aio import chat, image, video
@@ -43,14 +20,18 @@ if TYPE_CHECKING:
 
 def grok_should_retry(exc: Exception) -> bool:
     """Grok 专用重试谓词：精确匹配 gRPC 瞬态状态码，其余回退默认模式匹配。"""
-    if _GRPC_RETRYABLE_CODES is not None:
-        try:
-            from grpc.aio import AioRpcError
-
-            if isinstance(exc, AioRpcError):
-                return exc.code() in _GRPC_RETRYABLE_CODES
-        except ImportError:
-            pass
+    try:
+        from grpc import StatusCode
+        from grpc.aio import AioRpcError
+    except ImportError:
+        return should_retry(exc, BASE_RETRYABLE_ERRORS)
+    if isinstance(exc, AioRpcError):
+        return exc.code() in {
+            StatusCode.UNAVAILABLE,
+            StatusCode.DEADLINE_EXCEEDED,
+            StatusCode.RESOURCE_EXHAUSTED,
+            StatusCode.ABORTED,
+        }
     return should_retry(exc, BASE_RETRYABLE_ERRORS)
 
 
@@ -61,15 +42,21 @@ def grpc_rejection(exc: BaseException) -> tuple[int, str | None] | None:
     直接落进任务失败原因用户读不懂。换算后落库侧按 ``provider_rejected`` 结构化编码。
     认证失败的详情讲的就是凭证本身，与 HTTP 401 同口径不透传。
     """
-    if _GRPC_REJECTION_STATUS is None:
-        return None
     try:
+        from grpc import StatusCode
         from grpc.aio import AioRpcError
     except ImportError:
         return None
     if not isinstance(exc, AioRpcError):
         return None
-    status = _GRPC_REJECTION_STATUS.get(exc.code())
+    status = {
+        StatusCode.INVALID_ARGUMENT: 400,
+        StatusCode.FAILED_PRECONDITION: 400,
+        StatusCode.OUT_OF_RANGE: 400,
+        StatusCode.UNAUTHENTICATED: 401,
+        StatusCode.PERMISSION_DENIED: 403,
+        StatusCode.NOT_FOUND: 404,
+    }.get(exc.code())
     if status is None:
         return None
     if status == 401:

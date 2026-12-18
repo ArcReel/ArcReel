@@ -11,9 +11,7 @@ import base64
 import logging
 import re
 from pathlib import Path
-from typing import Any, ClassVar
-
-from openai.types.chat import ChatCompletion, ChatCompletionContentPartImageParam, ChatCompletionContentPartParam
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE
 from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
@@ -27,7 +25,6 @@ from lib.backends.image_backends.base import (
     download_image_to_path,
     per_image_usage,
 )
-from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS, create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
@@ -37,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 _IMAGE_SIZE_TIERS = {k.lower(): k for k in IMAGE_TIER_SHORT_EDGE}
 _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)\s*\)")
+
+
+if TYPE_CHECKING:
+    from openai.types.chat import ChatCompletion, ChatCompletionContentPartImageParam, ChatCompletionContentPartParam
 
 
 def _image_config(request: ImageGenerationRequest | ImageRequestFacts) -> dict[str, str]:
@@ -91,6 +92,8 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
         transport_layer: TransportLayer | None = None,
         provider_name: str = PROVIDER_OPENAI,
     ):
+        from lib.backends.openai_shared import create_openai_client
+
         self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._model = model
         self._provider_name = provider_name
@@ -161,6 +164,8 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
     async def _complete(
         self, content: list[ChatCompletionContentPartParam], request: ImageGenerationRequest
     ) -> ChatCompletion:
+        from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
+
         return await submit_sdk(
             lambda: self._client.chat.completions.create(
                 model=self._model,

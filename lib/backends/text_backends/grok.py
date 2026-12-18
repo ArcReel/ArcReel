@@ -8,11 +8,6 @@ from dataclasses import asdict
 from typing import cast
 
 import httpx2
-from grpc import StatusCode
-from grpc.aio import AioRpcError
-from xai_sdk import chat as xai_chat
-from xai_sdk.chat import Chunk, Response
-from xai_sdk.proto import chat_pb2
 
 from lib.backends.grok_shared import create_grok_client
 from lib.backends.providers import PROVIDER_GROK
@@ -44,7 +39,10 @@ class GrokTextBackend:
     def __init__(
         self, *, api_key: str | None = None, model: str | None = None, connect_timeout: float = CONNECT_TIMEOUT
     ):
+        from xai_sdk import chat
+
         self._client = create_grok_client(api_key=api_key)
+        self._chat = chat
         self._model = model or DEFAULT_MODEL
         self._connect_timeout = connect_timeout
         self._capabilities: set[TextCapability] = {
@@ -69,6 +67,11 @@ class GrokTextBackend:
         return await execute_stream(request, self._stream, provider=self.name, protocol="grok", model=self.model)
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        from grpc import StatusCode
+        from grpc.aio import AioRpcError
+        from xai_sdk.chat import Chunk, Response
+        from xai_sdk.proto import chat_pb2
+
         effort = validate_reasoning_effort(
             request.reasoning_effort,
             endpoint="grok-chat",
@@ -89,7 +92,7 @@ class GrokTextBackend:
         chat = self._client.chat.create(**chat_kwargs)
 
         if request.system_prompt:
-            chat.append(xai_chat.system(request.system_prompt))
+            chat.append(self._chat.system(request.system_prompt))
 
         user_parts: list = []
 
@@ -99,11 +102,11 @@ class GrokTextBackend:
                     from lib.backends.image_backends.base import image_to_base64_data_uri
 
                     data_uri = await asyncio.to_thread(image_to_base64_data_uri, img_input.path)
-                    user_parts.append(xai_chat.image(image_url=data_uri))
+                    user_parts.append(self._chat.image(image_url=data_uri))
                 elif img_input.url:
-                    user_parts.append(xai_chat.image(image_url=img_input.url))
+                    user_parts.append(self._chat.image(image_url=img_input.url))
 
-        chat.append(xai_chat.user(request.prompt, *user_parts))
+        chat.append(self._chat.user(request.prompt, *user_parts))
 
         try:
             async with asyncio.timeout(self._connect_timeout):

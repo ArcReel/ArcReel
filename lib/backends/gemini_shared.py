@@ -64,19 +64,22 @@ VERTEX_SCOPES = [
     "https://www.googleapis.com/auth/generative-language",
 ]
 
-RETRYABLE_ERRORS: tuple[type[Exception], ...] = BASE_RETRYABLE_ERRORS
 GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
 
-try:
-    from google import genai
+if TYPE_CHECKING:
+    RETRYABLE_ERRORS: tuple[type[Exception], ...]
 
-    RETRYABLE_ERRORS = (
-        *RETRYABLE_ERRORS,
-        genai.errors.ClientError,
-        genai.errors.ServerError,
-    )
-except ImportError:
-    logger.debug("google.genai 未安装，跳过对应可重试错误，沿用基础集合")
+
+def __getattr__(name: str) -> tuple[type[Exception], ...]:
+    # Preserve the public error tuple without loading the SDK for rate limiting or config.
+    if name != "RETRYABLE_ERRORS":
+        raise AttributeError(name)
+    try:
+        from google.genai.errors import ClientError, ServerError
+    except ImportError:
+        return BASE_RETRYABLE_ERRORS
+    return (*BASE_RETRYABLE_ERRORS, ClientError, ServerError)
+
 
 try:
     from google.auth import exceptions as _google_auth_exceptions

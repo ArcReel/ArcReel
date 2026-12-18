@@ -8,12 +8,10 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import asdict
+from typing import TYPE_CHECKING
 
 import httpx2
-from openai import BadRequestError, UnprocessableEntityError
-from openai.types.responses import ResponseUsage
 
-from lib.backends.openai_shared import create_openai_client
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.text_backends.base import (
     RequestTokens,
@@ -34,6 +32,9 @@ from lib.backends.text_backends.streaming import (
 )
 from lib.backends.transport_layer import TransportLayer
 
+if TYPE_CHECKING:
+    from openai.types.responses import ResponseUsage
+
 
 class OpenAIResponsesTextBackend:
     """OpenAI Responses 文本后端：原生 ``text.format`` 优先，不合规时降级到 prompt 注入。"""
@@ -47,6 +48,8 @@ class OpenAIResponsesTextBackend:
         transport_layer: TransportLayer | None = None,
         provider_name: str = PROVIDER_OPENAI,
     ):
+        from lib.backends.openai_shared import create_openai_client
+
         self._client = create_openai_client(
             api_key=api_key,
             base_url=base_url,
@@ -79,6 +82,8 @@ class OpenAIResponsesTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        from openai import BadRequestError, UnprocessableEntityError
+
         effort = validate_reasoning_effort(
             request.reasoning_effort,
             endpoint="openai-responses",
