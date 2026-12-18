@@ -136,13 +136,17 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     dataDir: data(),
     versions: { engineVersion: expect.any(String) },
   });
+  await expect(page.locator('[data-desktop-chrome="1"]')).toHaveCSS(
+    "height",
+    "38px",
+  );
   expect(
     await page.evaluate(
       () =>
         getComputedStyle(document.querySelector("#app-root")!, "::before")
-          .height,
+          .content,
     ),
-  ).toBe("38px");
+  ).toBe("none");
   await expect(
     page.locator('[data-slot="empty-content"] button'),
   ).toBeVisible();
@@ -156,6 +160,7 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
   });
   await page.evaluate(() => {
     localStorage.setItem("restart-test", "saved");
+    localStorage.setItem("arcreel_theme", "dark");
     window.arcreelDesktop.window.setTheme("dark", true);
   });
   const range = await page.evaluate(async () => {
@@ -259,4 +264,64 @@ test("diagnose invalid data folder and recover on retry", async () => {
   await page.locator("#retry").click();
   await ready(page);
   await finish(page, "maintenance-recovery");
+});
+
+test("saves and reveals a normal download and restarts in a new data folder", async () => {
+  const page = await launch(0, false);
+  const initial = await ready(page);
+  const destination = join(root, "storyboard.svg");
+  await app!.evaluate(({ session }, path) => {
+    session
+      .fromPartition("persist:local")
+      .once("will-download", (_, item) => item.setSavePath(path));
+  }, destination);
+  const saved = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        setTimeout(() => resolve("timeout"), 12000);
+        const unsubscribe = window.arcreelDesktop.fs.onDownloadComplete(
+          (path) => {
+            unsubscribe();
+            resolve(path);
+          },
+        );
+        const link = document.createElement("a");
+        link.download = "storyboard.svg";
+        link.href = "/logo.svg";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }),
+  );
+  expect(saved).toBe(destination);
+  expect(readFileSync(saved, "utf8")).toContain("<svg");
+  await app!.evaluate(({ shell }, expected) => {
+    Object.assign(shell, {
+      showItemInFolder: (file: string) => {
+        if (file !== expected) throw Error("Unexpected download path");
+      },
+    });
+  }, destination);
+  expect(
+    await page.evaluate(
+      (file) => window.arcreelDesktop.fs.revealInFileManager(file),
+      saved,
+    ),
+  ).toBe(true);
+  const next = join(root, "新目录");
+  mkdirSync(next);
+  writeFileSync(join(data(), "old.txt"), "existing");
+  const stopping = page.waitForURL(/^file:/, { timeout: 15000 });
+  await page.evaluate((path) => {
+    void window.arcreelDesktop.fs.changeDataDir(path);
+  }, next);
+  await stopping;
+  const changed = await ready(page);
+  expect(changed.dataDir).toBe(next);
+  expect(changed.url).not.toBe(initial.url);
+  expect(readFileSync(join(data(), "old.txt"), "utf8")).toBe("existing");
+  expect(
+    JSON.parse(readFileSync(join(profile(), "desktop-config.json"), "utf8"))
+      .dataDir,
+  ).toBe(next);
 });
