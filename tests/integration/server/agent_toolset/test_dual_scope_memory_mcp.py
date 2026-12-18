@@ -1,5 +1,6 @@
-"""Integration tests for dual-scope LLM Wiki memory tools across loopback session MCP and external /mcp."""
+"""Integration tests for atomic memory tools across loopback session MCP and external /mcp."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from lib.agent.memory_facts import SessionMemory
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.authorization import SessionPermissions
 from server.mcp.remote_mcp import build_remote_mcp_server, remote_mcp_app
@@ -47,7 +49,7 @@ async def _call_session_mcp(host: SessionMCPHost, token: str, tool: str, args: d
         return await mcp_session.call_tool(tool, args)
 
 
-async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_trash_and_general_boundary(
+async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_general_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for env_key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
@@ -78,82 +80,48 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
     remote_app = remote_mcp_app(remote_server)
 
     async with session_host.run(), remote_server.session_manager.run():
-        write_proj = await _call_session_mcp(
-            session_host,
-            tok_a.token,
-            "write_project_memory",
-            {
-                "filename": "visual-style.md",
-                "content": "---\nname: 视觉风格\ndescription: 青灰水墨\ntype: project\n---\n全片使用青灰水墨调，见 [[pacing]]。\n",
-            },
-        )
-        assert not write_proj.is_error
-        assert write_proj.structured_content["project_memory_file"]["links"] == ["pacing"]
+        memory = SessionMemory(pm.layout, "default", pm.layout.projects_dir / "proj-a")
+        args = {"text": "青灰水墨", "kind": "style", "scope": "project", "why": "雨季"}
+        saved = await _call_session_mcp(session_host, tok_a.token, "memory_save", args)
+        assert not saved.is_error
+        fact = saved.structured_content["memory"]
+        assert fact["origin"] == "agent"
+        updated = await _call_session_mcp(session_host, tok_a.token, "memory_save", {**args, "kind": "preference"})
+        assert updated.structured_content["memory"]["id"] == fact["id"]
+        fact = updated.structured_content["memory"]
+        assert fact["kind"] == "preference"
+        assert (await _call_session_mcp(session_host, tok_general.token, "memory_save", args)).is_error
+        assert (
+            await _call_session_mcp(session_host, tok_general.token, "memory_search", {"query": "雨季"})
+        ).structured_content["memories"] == [fact]
+        assert not (
+            await _call_session_mcp(session_host, tok_a.token, "memory_save", {**args, "scope": "global"})
+        ).is_error
+        hits = (
+            await _call_session_mcp(session_host, tok_b.token, "memory_search", {"query": "水墨"})
+        ).structured_content["memories"]
+        assert [h["scope"] for h in hits] == ["global"]
 
-        append_log = await _call_session_mcp(
-            session_host,
-            tok_a.token,
-            "write_project_memory",
-            {"filename": "log.md", "content": "- 2026-12-07 Ingest visual-style.md\n", "mode": "append"},
-        )
-        assert not append_log.is_error
-
-        write_user = await _call_session_mcp(
-            session_host,
-            tok_a.token,
-            "write_user_memory",
-            {
-                "filename": "creator-prefs.md",
-                "content": "---\nname: 节奏偏好\ndescription: 台词精炼\ntype: user\n---\n偏好紧凑台词与短镜头。\n",
-            },
-        )
-        assert not write_user.is_error
-
-        search_user_from_b = await _call_session_mcp(
-            session_host,
-            tok_b.token,
-            "search_user_memory",
-            {"query": "紧凑台词"},
-        )
-        assert not search_user_from_b.is_error
-        assert [h["filename"] for h in search_user_from_b.structured_content["user_memory_search"]["hits"]] == [
-            "creator-prefs.md"
-        ]
-
-        search_proj_from_b = await _call_session_mcp(
-            session_host,
-            tok_b.token,
-            "search_project_memory",
-            {"query": "青灰水墨"},
-        )
-        assert search_proj_from_b.structured_content["project_memory_search"]["hits"] == []
-
-        general_read = await _call_session_mcp(
-            session_host,
-            tok_general.token,
-            "search_project_memory",
-            {"query": "青灰水墨"},
-        )
-        assert not general_read.is_error
-        assert [h["filename"] for h in general_read.structured_content["project_memory_search"]["hits"]] == [
-            "visual-style.md"
-        ]
-
-        general_write_proj = await _call_session_mcp(
-            session_host,
-            tok_general.token,
-            "write_project_memory",
-            {"filename": "forbidden.md", "content": "nope"},
-        )
-        assert general_write_proj.is_error
-
-        general_write_user = await _call_session_mcp(
-            session_host,
-            tok_general.token,
-            "write_user_memory",
-            {"filename": "forbidden.md", "content": "nope"},
-        )
-        assert general_write_user.is_error
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=session_host),
+                base_url="http://127.0.0.1",
+                headers={"Authorization": f"Bearer {tok_a.token}"},
+            ) as client,
+            Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
+        ):
+            names = {"memory_save", "memory_search", "memory_forget"}
+            assert {t.name for t in (await session.list_tools()).tools if "memory" in t.name} == names
+            for store in (memory.project_store, memory.global_store):
+                await asyncio.to_thread(store.set_enabled, False)
+                assert not any("memory" in t.name for t in (await session.list_tools()).tools)
+                for name, payload in [
+                    ("memory_save", args),
+                    ("memory_search", {"query": ""}),
+                    ("memory_forget", {"id": fact["id"]}),
+                ]:
+                    assert (await session.call_tool(name, payload)).is_error
+                await asyncio.to_thread(store.set_enabled, True)
 
         async with (
             httpx2.AsyncClient(
@@ -163,35 +131,35 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
             ) as remote_client,
             Client(streamable_http_client("http://127.0.0.1/", http_client=remote_client)) as remote_mcp,
         ):
-            ext_search = await remote_mcp.call_tool("search_project_memory", {"project": "proj-a", "query": "青灰水墨"})
-            assert not ext_search.is_error
-            assert [h["filename"] for h in ext_search.structured_content["project_memory_search"]["hits"]] == [
-                "visual-style.md"
-            ]
+            query = {"project": "proj-a", "query": "青灰", "scope": "project", "limit": 1, "kind": "preference"}
+            assert (await remote_mcp.call_tool("memory_search", query)).structured_content["memories"] == [fact]
+            await asyncio.to_thread(memory.project_store.set_enabled, False)
+            assert (await remote_mcp.call_tool("memory_search", query)).is_error
+            await asyncio.to_thread(memory.project_store.set_enabled, True)
+            deleted = await remote_mcp.call_tool("memory_forget", {"project": "proj-a", "id": fact["id"]})
+            assert not deleted.is_error
+            assert (await remote_mcp.call_tool("memory_search", query)).structured_content["memories"] == []
+            await asyncio.to_thread(memory.global_store.set_enabled, False)
+            assert not any("memory" in t.name for t in (await remote_mcp.list_tools()).tools)
+            assert (await remote_mcp.call_tool("memory_search", query)).is_error
 
-            ext_user = await remote_mcp.call_tool("read_user_memory", {"filename": "creator-prefs.md"})
-            assert not ext_user.is_error
-            assert "紧凑台词" in ext_user.structured_content["user_memory_file"]["content"]
 
-            ext_delete = await remote_mcp.call_tool(
-                "delete_project_memory", {"project": "proj-a", "filename": "visual-style.md"}
-            )
-            assert not ext_delete.is_error
-            assert ext_delete.structured_content["project_memory_file"]["moved_to_trash"] is True
+def test_disabled_startup_prompt_equals_empty_prompt(tmp_path):
+    from lib.agent.memory_facts import FactInput
+    from server.agent_runtime.session_models import build_append_system_prompt
 
-            ext_after_delete = await remote_mcp.call_tool(
-                "search_project_memory", {"project": "proj-a", "query": "青灰水墨"}
-            )
-            assert ext_after_delete.structured_content["project_memory_search"]["hits"] == []
+    pm = _seed_projects(tmp_path)
+    project = pm.get_project_path("proj-a")
+    memory = SessionMemory(pm.layout, "default", project)
 
-            trash_list = await remote_mcp.call_tool("list_trash_records", {"project": "proj-a"})
-            record_id = trash_list.structured_content["trash_records"]["records"][0]["id"]
-            restored = await remote_mcp.call_tool("restore_trash_record", {"project": "proj-a", "record_id": record_id})
-            assert not restored.is_error
+    def prompt():
+        return build_append_system_prompt(project_name="proj-a", project_cwd=project, data_root=tmp_path, locale="en")
 
-            ext_after_restore = await remote_mcp.call_tool(
-                "search_project_memory", {"project": "proj-a", "query": "青灰水墨"}
-            )
-            assert [h["filename"] for h in ext_after_restore.structured_content["project_memory_search"]["hits"]] == [
-                "visual-style.md"
-            ]
+    empty = prompt()
+    assert "memory" not in empty.lower().replace(str(project).lower(), "")
+    for store in [memory.global_store, memory.project_store]:
+        store.save(FactInput(text="sensitive", kind="fact"), "user")
+        assert "sensitive" in prompt()
+        store.set_enabled(False)
+        assert prompt() == empty
+        store.set_enabled(True)

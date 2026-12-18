@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # Harness、MCP 与记忆 {#agent-engines}
 
-ArcReel 1.0.0 将内嵌 ArcReel Agent 的运行时与创作能力层解耦，支持在多个 Harness 之间自由选型，并为全部 Harness 提供一致的回环 MCP 工具集、统一第三方 MCP 服务注册表、跨 Harness 共享技能与双作用域 LLM Wiki 记忆。
+ArcReel 1.0.0 将内嵌 ArcReel Agent 的运行时与创作能力层解耦，支持在多个 Harness 之间自由选型，并为全部 Harness 提供一致的回环 MCP 工具集、统一第三方 MCP 服务注册表、跨 Harness 共享技能与全局和项目记忆。
 
 ## 1. Harness 与四协议路由 {#engines-and-routing}
 
@@ -106,11 +106,10 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 - **本机 CLI 只读发现与导入**：支持只读扫描本机 Claude Code、Codex、Antigravity 已有 MCP 配置并一键导入，绝不回写外部 CLI 配置文件；导入时会按常见敏感键名/请求头名与凭据前缀规则自动剥离硬编码密钥，但未命中内置规则的自定义密钥头（如非标准鉴权头）仍可能保留在普通字段中，导入后请核对环境变量与请求头，将敏感值移入加密密钥字段。
 - **隔离边界**：进程环境变量过滤确保第三方 MCP 子进程不会通过环境变量收到 `ARCREEL_API_TOKEN` 或媒体供应商密钥；但已启用的第三方 MCP 自身凭据对所属会话的 CLI/MCP 运行环境可见，且 `stdio` 子进程与 ArcReel 服务以同一操作系统用户运行，可读取该用户有权限访问的文件（含磁盘凭据文件），详细边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)与[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)。子会话继承父会话的权限上限，无法再次委派。
 
-## 4. 双作用域 LLM Wiki 记忆 {#llm-wiki-memory}
+## 4. 全局和项目记忆 {#llm-wiki-memory}
 
-ArcReel 内置项目记忆（`<项目目录>/.arcreel/memory/`）与用户记忆（`<数据根>/users/<user_id>/memory/`）两套作用域，采用纯 Markdown 真相源的 LLM Wiki 模型，对全部 Harness 与外部 `/mcp` 开放，无需额外配置 LLM 或 Embedding API 密钥，也无需部署外部向量数据库进程：
+在「设置 → Agent → 记忆」里记录跨项目的创作偏好。只适用于一部作品的约定放在「项目设置 → 项目记忆」。每次添加一条，选择类型，按需填写原因。如果同一范围内已有相同内容，点击「编辑已有记忆」即可查看原来的类型、原因和置顶状态，保存后才会更改。可以搜索正文或原因、按类型和置顶状态筛选，也可以逐条编辑或删除。删除会归档这条记忆。
 
-- **目录结构**：每套作用域包含目录索引 `index.md`（兼容既有 `MEMORY.md` 的 L0 一句话摘要目录）、追加式更新与健康检查日志 `log.md`，以及带轻量 frontmatter 与 `[[wiki-links]]` 互链的主题页面。
-- **10 个双作用域 MCP 工具**：内置 `list/search/read/write/delete` 两组共 10 个工具，分别覆盖项目记忆与用户记忆；由当前已认证智能体按共享 `AGENTS.md` 中的 Ingest / Query / Lint 规程自主维护。
-- **跨数据库即时检索**：检索索引落在可移植表 `agent_memory_search_docs`，在 SQLite 与 PostgreSQL 上表现一致。在 Web 界面记忆面板编辑、通过工具写入、手动修改磁盘文件或从回收站恢复后自动增量刷新，随时可从 Markdown 完整重建。
-- **项目回收站语义**：删除项目记忆条目会移入项目回收站并可在 30 天内恢复；项目记忆不随项目 ZIP 归档导出。
+两个开关默认开启。关闭任一开关后，已保存的记忆保留，该项目的会话不再加载启动摘要，也不提供记忆工具。全局开关影响所有项目。已发送的内容仍在原对话里，需要清空上下文时请新建对话。
+
+开启记忆时，启动摘要优先选用置顶条目，最多 1800 个字符。Agent 用 `memory_search` 搜索、`memory_save` 保存、`memory_forget` 按 ID 归档。外部 `/mcp` 调用即使访问全局记忆也要指定项目。工具发现时检查全局开关，调用时还会检查目标项目。

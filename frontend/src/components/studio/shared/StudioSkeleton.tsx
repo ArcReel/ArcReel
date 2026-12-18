@@ -39,6 +39,25 @@ function Paragraphs() {
   </div>;
 }
 
+export function MemorySkeleton() {
+  return <Skeleton className="flex h-full flex-col gap-5 overflow-hidden">
+    <div className="surface-island flex items-center gap-4 p-5">
+      <Bar className="size-10 shrink-0 rounded-xl" />
+      <div className="flex-1 space-y-3"><Bar className="h-4 w-24" /><Bar className="h-3 w-3/4" /></div>
+      <Bar className="h-5 w-9 rounded-full" />
+    </div>
+    <div className="space-y-3">
+      <div className="flex gap-3"><Bar className="h-9 flex-1" /><Bar className="h-9 w-28" /></div>
+      <Bar className="h-8 w-2/3" />
+      {[1, 2, 3, 4].map(row => (
+        <div key={row} className="surface-island flex items-center gap-3 p-4">
+          <Bar className="h-6 w-12" /><Bar className="h-4 w-1/2" /><Bar className="ml-auto h-7 w-24" />
+        </div>
+      ))}
+    </div>
+  </Skeleton>;
+}
+
 export function EpisodeSourceSkeleton() {
   return <Skeleton className="space-y-5 p-4">
     <Bar className="h-10 w-full" />

@@ -68,7 +68,6 @@ export function MemoryConfirmDialog({
             <AlertDialogDescription render={<div />}>
               <div className="flex flex-col gap-2">
                 <p>{shown?.description}</p>
-                <p>{t("agent_memory_session_notice")}</p>
               </div>
             </AlertDialogDescription>
             {error && (

@@ -192,6 +192,17 @@ class TestReadWriteDelete:
 
 
 class TestClear:
+    def test_clear_removes_facts_and_prevents_reimport_without_enabling_memory(self, client, base):
+        client.put(f"{base}/files/notes.md", content=b"legacy")
+        assert client.post(f"{base}/facts", json={"text": "new", "kind": "fact"}).status_code == 200
+        assert len(client.get(f"{base}/facts").json()["facts"]) == 2
+        client.put(f"{base}/settings", json={"enabled": False})
+
+        assert client.post(f"{base}/clear").json() == {"cleared": True}
+        assert client.get(f"{base}/facts").json()["enabled"] is False
+        client.put(f"{base}/files/notes.md", content=b"restored")
+        assert client.put(f"{base}/settings", json={"enabled": True}).json()["facts"] == []
+
     def test_clear_empties_the_directory_without_an_index(self, client, base, demo_data_root):
         client.put(f"{base}/files/tone.md", content=b"body")
         client.put(f"{base}/files/{INDEX_FILENAME}", content=b"- tone.md\n")
@@ -289,3 +300,26 @@ class TestAuthentication:
 
         with TestClient(app) as client:
             assert client.get(USER_BASE).status_code == 401
+
+
+def test_atomic_fact_crud_and_toggles(client, base):
+    url = f"{base}/facts"
+    data = {"text": "  Quiet scene ", "kind": "style", "why": "space", "pinned": True}
+    fact = client.post(url, json=data).json()
+    assert fact["text"] == "Quiet scene"
+    assert fact["origin"] == "user"
+    assert fact["project_name"] == ("demo" if base == PROJECT_BASE else None)
+    duplicate = client.post(url, json={"text": "quiet  SCENE", "kind": "decision", "why": None, "pinned": False})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["diagnostic"] == {"code": "memory_duplicate", "existing_id": fact["id"]}
+    assert client.get(url).json()["facts"] == [fact]
+    item = f"{url}/{fact['id']}"
+    edited = client.put(item, json={**data, "text": "Quiet night"}).json()
+    assert client.get(url).json()["facts"] == [edited]
+    assert client.post(url, json={**data, "text": " "}).status_code == 422
+    assert client.put(f"{base}/settings", json={"enabled": False}).json()["facts"] == []
+    assert client.get(f"{PROJECT_BASE}/facts").json()["global_enabled"] == (base == PROJECT_BASE)
+    assert client.put(f"{base}/settings", json={"enabled": True}).json()["facts"] == [edited]
+    assert client.delete(item).status_code == 200
+    assert client.get(url).json()["facts"] == []
+    assert client.delete(item).status_code == 404
