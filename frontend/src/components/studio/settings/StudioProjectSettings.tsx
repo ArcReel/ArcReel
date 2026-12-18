@@ -129,10 +129,7 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     content = (
       <Scroll>
         <div className="flex flex-col gap-3">
-          <ProjectMemoryCard
-            projectName={projectName}
-            pageHref={buildStudioPath({ ...location, view: "settings", settingsTab: "memory" })}
-          />
+          <ProjectMemoryCard projectName={projectName} />
         </div>
       </Scroll>
     );

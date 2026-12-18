@@ -57,3 +57,29 @@ export interface AgentMemorySearchResponse {
 }
 
 export type AgentMemoryScope = { level: "user" } | { level: "project"; projectName: string };
+
+export const MEMORY_KINDS = ["preference", "fact", "decision", "constraint", "style"] as const;
+export type MemoryKind = typeof MEMORY_KINDS[number];
+
+export interface MemoryInput {
+  text: string;
+  kind: MemoryKind;
+  why: string | null;
+  pinned: boolean;
+}
+
+export interface MemoryFact extends MemoryInput {
+  id: string;
+  scope: "global" | "project";
+  project_name: string | null;
+  origin: "user" | "agent" | "migrated";
+  status: "active" | "archived";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryOverview {
+  enabled: boolean;
+  global_enabled: boolean;
+  facts: MemoryFact[];
+}

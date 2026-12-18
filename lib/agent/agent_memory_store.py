@@ -239,7 +239,7 @@ class AgentMemoryStore:
         return self._write(filename, content, append=True)
 
     @contextmanager
-    def _mutation_lock(self) -> Generator[None]:
+    def mutation_lock(self) -> Generator[None]:
         if self.project_dir is not None:
             with project_metadata_lock(self.project_dir):
                 yield
@@ -249,7 +249,7 @@ class AgentMemoryStore:
 
     def _write(self, filename: str, content: bytes, *, append: bool) -> bytes:
         path = self._resolve(filename, ensure_directory=True)
-        with self._mutation_lock():
+        with self.mutation_lock():
             if path.is_dir():
                 raise BadRequestError("memory_invalid_filename", filename=filename)
             if append and path.is_file():
@@ -266,7 +266,7 @@ class AgentMemoryStore:
         """删除单个记忆文件；项目记忆进项目回收站，用户记忆直接删除。"""
         path = self._resolve(filename)
         try:
-            with self._mutation_lock():
+            with self.mutation_lock():
                 if not path.is_file():
                     raise NotFoundError("memory_file_not_found", filename=filename)
                 if self.project_dir is None:
@@ -281,7 +281,7 @@ class AgentMemoryStore:
     def clear(self) -> None:
         """清空整个记忆目录后重建空目录，不生成空索引。"""
         self.directory.parent.mkdir(parents=True, exist_ok=True)
-        with self._mutation_lock():
+        with self.mutation_lock():
             if self.project_dir is not None and self.directory.is_dir() and not self.directory.is_symlink():
                 files = [
                     self._project_rel(self.project_dir, path.relative_to(self.directory).as_posix())

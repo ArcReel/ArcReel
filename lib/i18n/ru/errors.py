@@ -681,6 +681,8 @@ MESSAGES = {
     "project_config_invalid": "Недопустимая конфигурация проекта; проверьте параметры и повторите попытку",
     "invalid_discovery_format": "Неподдерживаемый формат обнаружения моделей: {discovery_format}",
     "request_invalid": "Недопустимый запрос; проверьте данные и повторите попытку",
+    "memory_not_found": "Запись не найдена",
+    "memory_duplicate": "Запись с таким текстом уже существует",
     "memory_invalid_filename": "Недопустимое имя файла памяти «{filename}»: разрешены только .md-файлы верхнего уровня",
     "memory_file_not_found": "Файл памяти «{filename}» не существует",
     "memory_file_too_large": "Файл памяти «{filename}» превышает лимит размера (максимум {limit_kib} KiB)",

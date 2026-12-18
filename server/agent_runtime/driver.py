@@ -243,6 +243,8 @@ class EngineSessionSpec:
     fork_anchor_uuid: str | None = None
     verified_account_ref: str | None = None
     append_system_prompt: str = ""
+    # Some engines only accept the system prompt at the first turn, long after open.
+    deferred_system_prompt: Callable[[], str] | None = None
     max_turns: int | None = None
     env_overrides: dict[str, str] = field(default_factory=dict)
     pricing: AgentPricing = field(default_factory=AgentPricing)

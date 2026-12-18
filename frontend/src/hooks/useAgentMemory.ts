@@ -1,31 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { API } from "@/api";
-import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
+import type { MemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 export interface AgentMemoryState {
-  overview: AgentMemoryOverview | null;
+  overview: MemoryOverview | null;
   loading: boolean;
   error: string | null;
   scope: AgentMemoryScope;
   reload: () => Promise<void>;
-  forget: (filename?: string) => void;
-}
-
-function withoutMemoryFile(data: AgentMemoryOverview, filename?: string): AgentMemoryOverview {
-  const kept = (name: string) => filename !== undefined && name !== filename;
-  return {
-    ...data,
-    files: data.files.filter((file) => kept(file.name)),
-    index: kept(data.index.filename ?? "MEMORY.md") ? data.index : { ...data.index, exists: false },
-    log: data.log && !kept(data.log.filename || "log.md") ? { ...data.log, exists: false } : data.log,
-  };
+  replace: (data: MemoryOverview) => void;
 }
 
 interface LoadedMemory {
   target: AgentMemoryScope;
-  data: AgentMemoryOverview | null;
+  data: MemoryOverview | null;
   error: string | null;
 }
 
@@ -50,7 +40,7 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
       const token = ++tokenRef.current;
       if (trackReloading) setReloadingToken(token);
       try {
-        const next = await API.getAgentMemory(target, { signal: controller.signal });
+        const next = await API.getMemoryFacts(target, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setLoaded({ target, data: next, error: null });
       } catch (err) {
@@ -66,17 +56,6 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
 
   const reload = useCallback(() => fetchMemory(true), [fetchMemory]);
 
-  const forget = useCallback(
-    (filename?: string) => {
-      setLoaded((previous) =>
-        previous?.target === target && previous.data
-          ? { ...previous, data: withoutMemoryFile(previous.data, filename) }
-          : previous,
-      );
-    },
-    [target],
-  );
-
   useEffect(() => {
     void fetchMemory(false);
     return () => abortRef.current?.abort();
@@ -89,6 +68,6 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
     error: current?.error ?? null,
     scope: target,
     reload,
-    forget,
+    replace: (data) => setLoaded({ target, data, error: null }),
   };
 }

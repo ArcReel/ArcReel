@@ -289,3 +289,23 @@ class TestAuthentication:
 
         with TestClient(app) as client:
             assert client.get(USER_BASE).status_code == 401
+
+
+def test_atomic_fact_crud_and_toggles(client, base):
+    url = f"{base}/facts"
+    data = {"text": "  Quiet scene ", "kind": "style", "why": "space", "pinned": True}
+    fact = client.post(url, json=data).json()
+    assert fact["text"] == "Quiet scene"
+    assert fact["origin"] == "user"
+    assert fact["project_name"] == ("demo" if base == PROJECT_BASE else None)
+    assert client.post(url, json={"text": "quiet  SCENE", "kind": "decision"}).json()["id"] == fact["id"]
+    item = f"{url}/{fact['id']}"
+    edited = client.put(item, json={**data, "text": "Quiet night"}).json()
+    assert client.get(url).json()["facts"] == [edited]
+    assert client.post(url, json={**data, "text": " "}).status_code == 422
+    assert client.put(f"{base}/settings", json={"enabled": False}).json()["facts"] == []
+    assert client.get(f"{PROJECT_BASE}/facts").json()["global_enabled"] == (base == PROJECT_BASE)
+    assert client.put(f"{base}/settings", json={"enabled": True}).json()["facts"] == [edited]
+    assert client.delete(item).status_code == 200
+    assert client.get(url).json()["facts"] == []
+    assert client.delete(item).status_code == 404

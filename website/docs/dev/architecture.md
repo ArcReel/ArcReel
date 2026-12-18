@@ -100,7 +100,7 @@ flowchart TB
 | 创作技能 | `agent_runtime_profile/.agents/skills/` 维护共享的创作方法和判断标准，发布到 `ArcReel/skills` 供外部 Agent 使用。 |
 | 单层委派 | 回环 MCP 的 `delegate_task` 只向主会话开放。子会话继承父会话的连接、模型与权限上限。 |
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
-| 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
+| 全局和项目记忆 | 按作用域加锁并原子写入 `users/<user_id>/memory-facts.json` 和 `.arcreel/memory-facts.json`，直接检索条目。首次快照同时提交旧 Markdown 导入结果。 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
 `agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 

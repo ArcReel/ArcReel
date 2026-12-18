@@ -26,6 +26,7 @@ import type {
 } from "@/types";
 import type {
   AgentMemoryOverview,
+  MemoryFact, MemoryInput, MemoryOverview,
   AgentMemoryScope,
   AgentMemorySearchResponse,
 } from "@/types/agent/agent-memory";
@@ -91,6 +92,25 @@ function isActiveAgentSession(value: unknown): value is ActiveAgentSession {
 }
 
 export const agentApi = {
+  async getMemoryFacts(scope: AgentMemoryScope, options: { signal?: AbortSignal } = {}): Promise<MemoryOverview> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/facts`, options);
+  },
+
+  async setMemoryEnabled(scope: AgentMemoryScope, enabled: boolean): Promise<MemoryOverview> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/settings`, {
+      method: "PUT", body: JSON.stringify({ enabled }),
+    });
+  },
+
+  async saveMemoryFact(scope: AgentMemoryScope, input: MemoryInput, id?: string): Promise<MemoryFact> {
+    const path = `${agentMemoryBase(scope)}/facts${id ? "/" + encodeURIComponent(id) : ""}`;
+    return apiTransport.request(path, { method: id ? "PUT" : "POST", body: JSON.stringify(input) });
+  },
+
+  async deleteMemoryFact(scope: AgentMemoryScope, id: string): Promise<{ archived: string }> {
+    return apiTransport.request(`${agentMemoryBase(scope)}/facts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
   async getAgentMemory(
     scope: AgentMemoryScope,
     options: { signal?: AbortSignal } = {}

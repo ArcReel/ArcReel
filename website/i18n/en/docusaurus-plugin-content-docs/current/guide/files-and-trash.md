@@ -111,7 +111,7 @@ When you delete an edit timeline, all of its revisions, its rendered final cuts,
 
 ### Project memory and Agent configuration {#memory-and-profile}
 
-- When you delete a project memory file or clear the memory, the content becomes deletion records. Clearing puts all memory files into a single record.
+- Legacy project memory files can still be restored from trash. Deleting a new memory entry archives it outside project trash.
 - When you restore the built-in configuration from the **Agent profile** row in **Project Settings → Project memory**, the customized files that are overwritten and the skills unique to the project become one deletion record. Files identical to the built-in configuration are not recorded.
 
 For both, a restore returns the file to its original location if that is free; if a file is already there, it is restored under a new file name in the form `name (n)`.

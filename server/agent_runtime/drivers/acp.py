@@ -818,7 +818,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._context_usage: dict[str, Any] | None = None
         self._active_turn: _TurnAccumulator | None = None
         self._system_prompt_pending: bool = bool(
-            spec.append_system_prompt and not spec.resume_thread_id and not spec.fork_from_thread_id
+            (spec.append_system_prompt or spec.deferred_system_prompt)
+            and not spec.resume_thread_id
+            and not spec.fork_from_thread_id
         )
         self._injected_mcp_servers: list[dict[str, Any]] = []
         self._spawned_argv: tuple[str, ...] = ()
@@ -846,6 +848,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     @property
     def spawned_argv(self) -> tuple[str, ...]:
         return self._spawned_argv
+
+    async def _resolve_system_prompt(self) -> str:
+        if self._spec.deferred_system_prompt:
+            return await asyncio.to_thread(self._spec.deferred_system_prompt)
+        return self._spec.append_system_prompt
 
     async def start(self) -> None:
         try:
@@ -956,10 +963,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 "cwd": str(self._spec.project_cwd),
                 "mcpServers": mcp_servers,
             }
-            if self._spec.append_system_prompt and self._features.supports_antigravity_system_prompt_append:
+            if self._system_prompt_pending and self._features.supports_antigravity_system_prompt_append:
                 new_params["_meta"] = {
                     "antigravity": {
-                        "systemPrompt": {"append": self._spec.append_system_prompt},
+                        "systemPrompt": {"append": await self._resolve_system_prompt()},
                     }
                 }
                 self._system_prompt_pending = False
@@ -1380,8 +1387,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._active_turn = turn
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
             prefix = ""
-            if self._system_prompt_pending and self._spec.append_system_prompt:
-                prefix = self._spec.append_system_prompt
+            if self._system_prompt_pending:
+                prefix = await self._resolve_system_prompt()
                 self._system_prompt_pending = False
 
             prompt_blocks = _content_to_acp_blocks(content, prefix=prefix)

@@ -13,15 +13,17 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.agent_memory_paths import project_memory_dir
+from lib.agent.memory_facts import SessionMemory
 from lib.agent.permissions import ApprovalCategory, PermissionMode
 from lib.agent.pricing import AgentPricing, UpstreamApiBinding, build_anthropic_env
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.billing.metering import Usage, token_usage
 from lib.config.env_keys import ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, PROVIDER_SECRET_KEYS
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.db.repositories.usage_repo import AgentModelCall
+from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.authorization import SessionPermissions
@@ -197,14 +199,17 @@ def default_driver_registry() -> DriverRegistry:
 
 
 def build_append_system_prompt(*, project_name: str, project_cwd: Path, data_root: Path, locale: str) -> str:
-    del data_root
-    mem_dir = project_memory_dir(project_cwd)
     parts = [
         f"Current ArcReel project: `{project_name}` (workspace directory: `{project_cwd}`).",
-        f"Project memory directory: `{mem_dir}`.",
         f"Preferred user response locale: `{locale}`.",
-        "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines, generation tasks, and dual-scope LLM Wiki memory (`list/search/read/write/delete_project_memory` and `list/search/read/write/delete_user_memory`).",
+        "Use the bound `arcreel` MCP tools to inspect and update project assets, scripts, storyboards, timelines and generation tasks.",
     ]
+    try:
+        digest = SessionMemory(DataRootLayout(data_root), DEFAULT_USER_ID, project_cwd).digest()
+        if digest:
+            parts.append(digest)
+    except OSError, ValueError:
+        logging.getLogger(__name__).warning("Skipping unavailable session context", exc_info=True)
     return "\n".join(parts)
 
 

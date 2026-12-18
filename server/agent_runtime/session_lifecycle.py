@@ -5,6 +5,7 @@ import contextlib
 import logging
 import time
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -326,6 +327,14 @@ class SessionLifecycle:
                 user_id=DEFAULT_USER_ID,
             )
 
+            prompt = partial(
+                build_append_system_prompt,
+                project_name=project_name,
+                project_cwd=project_cwd,
+                data_root=self._host.data_root,
+                locale=locale,
+            )
+            deferred = driver.engine_kind == "acp"
             spec = EngineSessionSpec(
                 session_id=session_id,
                 project_name=project_name,
@@ -346,12 +355,8 @@ class SessionLifecycle:
                 resume_thread_id=resume_thread_id,
                 fork_from_thread_id=fork_from_thread_id,
                 fork_anchor_uuid=fork_anchor_uuid,
-                append_system_prompt=build_append_system_prompt(
-                    project_name=project_name,
-                    project_cwd=project_cwd,
-                    data_root=self._host.data_root,
-                    locale=locale,
-                ),
+                append_system_prompt="" if deferred else await asyncio.to_thread(prompt),
+                deferred_system_prompt=prompt if deferred else None,
                 env_overrides=env_overrides,
                 pricing=pricing,
                 on_stderr=_on_stderr,

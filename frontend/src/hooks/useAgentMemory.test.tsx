@@ -3,19 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { useAgentMemory } from "@/hooks/useAgentMemory";
-import type { AgentMemoryOverview } from "@/types/agent/agent-memory";
+import type { MemoryOverview } from "@/types/agent/agent-memory";
 
-const OVERVIEW: AgentMemoryOverview = {
-  path: "/data/users/default/memory",
-  index: { exists: true, line_count: 3, byte_size: 120, over_limit: false },
-  files: [
-    {
-      name: "tone.md",
-      size: 128,
-      modified_at: "2026-09-01T03:58:41.123456+00:00",
-      frontmatter: { name: "tone", description: "配音口味", type: "user" },
-    },
-  ],
+const OVERVIEW: MemoryOverview = {
+  enabled: true, global_enabled: true, facts: [],
 };
 
 afterEach(() => {
@@ -25,13 +16,13 @@ afterEach(() => {
 describe("useAgentMemory", () => {
 
   it("换项目后新目录响应到达前不露出旧目录的内容", async () => {
-    const other: AgentMemoryOverview = { ...OVERVIEW, path: "/projects/b/.arcreel/memory", files: [] };
-    let resolveB: ((value: AgentMemoryOverview) => void) | null = null;
-    vi.spyOn(API, "getAgentMemory")
+    const other: MemoryOverview = { ...OVERVIEW, enabled: false };
+    let resolveB: ((value: MemoryOverview) => void) | null = null;
+    vi.spyOn(API, "getMemoryFacts")
       .mockResolvedValueOnce(OVERVIEW)
       .mockImplementationOnce(
         () =>
-          new Promise<AgentMemoryOverview>((resolve) => {
+          new Promise<MemoryOverview>((resolve) => {
             resolveB = resolve;
           }),
       );
@@ -53,7 +44,7 @@ describe("useAgentMemory", () => {
   });
 
   it("拉取失败时给出可读说明，重试成功后清空错误", async () => {
-    vi.spyOn(API, "getAgentMemory")
+    vi.spyOn(API, "getMemoryFacts")
       .mockRejectedValueOnce(new Error("boom"))
       .mockResolvedValueOnce(OVERVIEW);
     const { result } = renderHook(() => useAgentMemory({ level: "user" }));
@@ -69,26 +60,4 @@ describe("useAgentMemory", () => {
     expect(result.current.overview).toEqual(OVERVIEW);
   });
 
-  it("删除或清空成功后即使刷新失败也不再列出已移除的文件", async () => {
-    vi.spyOn(API, "getAgentMemory")
-      .mockResolvedValueOnce(OVERVIEW)
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockRejectedValueOnce(new Error("offline"));
-    const { result } = renderHook(() => useAgentMemory({ level: "user" }));
-    await waitFor(() => expect(result.current.overview).toEqual(OVERVIEW));
-
-    await act(async () => {
-      result.current.forget("tone.md");
-      await result.current.reload();
-    });
-    expect(result.current.error).toBe("offline");
-    expect(result.current.overview?.files).toEqual([]);
-    expect(result.current.overview?.index.exists).toBe(true);
-
-    await act(async () => {
-      result.current.forget();
-      await result.current.reload();
-    });
-    expect(result.current.overview?.index.exists).toBe(false);
-  });
 });

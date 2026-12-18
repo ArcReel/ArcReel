@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from lib.agent.agent_memory_search import (
     search_scope_with_factory,
@@ -14,6 +15,7 @@ from lib.agent.agent_memory_search import (
     sync_user_memory_search_best_effort,
 )
 from lib.agent.agent_memory_store import AgentMemoryStore
+from lib.agent.memory_facts import FactInput, FactStore, ranked
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import get_project_manager
@@ -208,3 +210,59 @@ async def clear_project_memory(project_name: str):
     if project_dir is not None:
         await sync_project_memory_search_best_effort(project_name, project_dir)
     return {"cleared": True}
+
+
+class MemorySettings(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
+def _fact_store(request: Request, user: CurrentUserInfo) -> FactStore:
+    project = request.path_params.get("project_name")
+    store = _project_store(project) if project else _user_store(user)
+    return FactStore(store.directory, store.project_dir)
+
+
+def _overview(store: FactStore, user: CurrentUserInfo) -> dict[str, Any]:
+    enabled = store.enabled()
+    global_enabled = FactStore(_user_store(user).directory).enabled() if store.project_name else enabled
+    return {
+        "enabled": enabled,
+        "global_enabled": global_enabled,
+        "facts": ranked(store.active()) if enabled and global_enabled else [],
+    }
+
+
+@user_router.get("/facts")
+@project_router.get("/facts")
+async def list_facts(request: Request, user: CurrentUser):
+    return await run_sync_transaction(lambda: _overview(_fact_store(request, user), user))
+
+
+@user_router.put("/settings")
+@project_router.put("/settings")
+async def set_memory(request: Request, user: CurrentUser, data: MemorySettings):
+    def change():
+        store = _fact_store(request, user)
+        store.set_enabled(data.enabled)
+        return _overview(store, user)
+
+    return await run_sync_transaction(change)
+
+
+@user_router.post("/facts")
+@project_router.post("/facts")
+async def add_fact(request: Request, user: CurrentUser, data: FactInput):
+    return await run_sync_transaction(lambda: _fact_store(request, user).save(data, "user"))
+
+
+@user_router.put("/facts/{fact_id}")
+@project_router.put("/facts/{fact_id}")
+async def edit_fact(request: Request, user: CurrentUser, data: FactInput, fact_id: str):
+    return await run_sync_transaction(lambda: _fact_store(request, user).save(data, "user", fact_id))
+
+
+@user_router.delete("/facts/{fact_id}")
+@project_router.delete("/facts/{fact_id}")
+async def delete_fact(request: Request, user: CurrentUser, fact_id: str):
+    await run_sync_transaction(lambda: _fact_store(request, user).archive(fact_id))
+    return {"archived": fact_id}
