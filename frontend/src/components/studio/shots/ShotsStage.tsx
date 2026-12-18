@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Expand, Grid2X2 } from "lucide-react";
+import { Expand, FileText, Grid2X2 } from "lucide-react";
 import { API } from "@/api";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -119,9 +119,44 @@ export function ShotsStage() {
   const [viewerMounted, setViewerMounted] = useState(view.viewing);
   if (view.viewing && !viewerMounted) setViewerMounted(true);
 
+  const { t } = useTranslation("dashboard");
   if (!ready || !read.shots.length) {
     const status = <ScriptStatus status={read.status} shots={read.shots} retry={read.retry} />;
     if (read.status === "loading") return <ShotsStageSkeleton status={status} />;
+    if (read.status === "missing") {
+      return (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-8">
+          <div className="surface-raised flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl p-7 text-center ring-1 ring-border/60">
+            <span
+              aria-hidden
+              className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15"
+            >
+              <FileText className="size-5" />
+            </span>
+            <div className="space-y-1.5">
+              {location.episode !== null && (
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("studio_episode_number", { episode: location.episode })}
+                </p>
+              )}
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                {t("studio_script_missing")}
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground text-pretty">
+                {t("shots_missing_script_hint")}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              className="rounded-full px-4"
+              onClick={() => go({ ...location, stage: "script", selection: null })}
+            >
+              {t("pending_write_script")}
+            </Button>
+          </div>
+        </div>
+      );
+    }
     return <div className="flex min-h-0 flex-col gap-3 p-5">
       {read.status === "error" ? status : <StudioFailureCanvas scriptOnly fallback={status} />}
     </div>;

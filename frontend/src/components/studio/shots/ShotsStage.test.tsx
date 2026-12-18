@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { projectsApi } from "@/api/projects";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioPendingProvider } from "../StudioPendingItems";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -88,20 +87,19 @@ it("selects the first visible shot on entry and keeps image prompts out of the p
   expect(matchesShot(narration, { query: "你好", filter: "all" })).toBe(true);
 });
 
-it("shows the missing script once with its action", async () => {
-  vi.spyOn(projectsApi, "getPendingItems").mockResolvedValue({ pending_items: [
-    { stage: "script", target: { kind: "episode", episode_id: 1 }, reason: "missing_script", action: "write_script", shot_number: null },
-  ] });
+it("shows a centered missing-script empty state once and navigates to script", async () => {
+  const go = vi.fn();
   useProjectsStore.getState().setCurrentProject("demo", {
     title: "Demo", content_mode: "drama", style: "", episodes: [], characters: {},
   });
-  const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
+  const context = { go, location: { project: "demo", episode: 1, stage: "shots" } } as unknown as StudioContextValue;
   const read: EpisodeScriptRead = { status: "missing", file: null, revision: null, kind: "scenes", shots: [] };
   render(<StudioContext.Provider value={context}>
     <StudioPendingProvider>
       <ShotReadContext.Provider value={read}><ShotsStage /></ShotReadContext.Provider>
     </StudioPendingProvider>
   </StudioContext.Provider>);
-  expect(await screen.findByRole("button", { name: /本集还没有脚本/ })).toBeVisible();
   expect(screen.getAllByText("本集还没有脚本")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "编写脚本" }));
+  expect(go).toHaveBeenCalledWith(expect.objectContaining({ stage: "script", selection: null }));
 });

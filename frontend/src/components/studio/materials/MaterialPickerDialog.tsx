@@ -205,7 +205,7 @@ export function PickerButton({
       <Button
         type="button"
         variant={compact ? "secondary" : "outline"}
-        className={compact ? "h-8 rounded-full text-xs" : undefined}
+        className={compact ? "h-8 rounded-full border-foreground/15 bg-background text-xs dark:border-border/70 dark:bg-transparent" : undefined}
         size="sm"
         disabled={disabled}
         onClick={() => toggle(true)}

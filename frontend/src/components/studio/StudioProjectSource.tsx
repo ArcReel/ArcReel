@@ -297,14 +297,16 @@ function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard,
   const { t } = useTranslation("dashboard");
   const empty = !STORY_FIELDS.some(field => overview[field]);
   const start = () => setEdit({ base: overview, draft: overview });
-  return <section className={welcome ? "surface-raised flex flex-col gap-3 rounded-2xl p-5 text-sm ring-1 ring-border/60" : "space-y-3"}>
-    <header className={welcome ? "flex flex-wrap items-center justify-between gap-2" : "flex items-center justify-between"}>
-      <h2 className={welcome ? "flex items-center gap-2 text-lg font-semibold" : "font-semibold"}>
-        {welcome && <Sparkles aria-hidden className="size-5 shrink-0 text-primary" />}
+  return <section className={welcome
+    ? "surface-raised flex flex-col gap-3 rounded-2xl p-5 text-sm ring-1 ring-border/60"
+    : "space-y-3 rounded-2xl bg-muted/40 p-3.5 ring-1 ring-border/50"}>
+    <header className={welcome ? "flex flex-wrap items-center justify-between gap-2" : "flex items-center justify-between gap-2"}>
+      <h2 className={welcome ? "flex items-center gap-2 text-lg font-semibold" : "flex items-center gap-1.5 text-sm font-semibold"}>
+        <Sparkles aria-hidden className={welcome ? "size-5 shrink-0 text-primary" : "size-3.5 shrink-0 text-primary"} />
         {t("project_settings_story_title")}
       </h2>
       {autoAnalyze && <span className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">{t("source_auto_analysis")}</span>}
-      {!edit && !(welcome && empty) && <Button variant="ghost" size="xs" onClick={start}>
+      {!edit && !empty && <Button variant="ghost" size="xs" className="h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground" onClick={start}>
         {t("common:edit")}
       </Button>}
     </header>
@@ -319,12 +321,20 @@ function StoryOverview({ overview, edit, setEdit, busy, error, changed, discard,
         <Button variant="ghost" size="sm" onClick={discard}>{t("common:cancel")}</Button>
         <Button size="sm" disabled={!changed.length} onClick={() => void save()}>{t("common:save")}</Button>
       </div>
-    </fieldset> : empty ? <>
-      <p className={welcome ? "leading-relaxed text-muted-foreground" : "text-muted-foreground"}>{t(autoAnalyze ? "source_analysis_hint" : "source_empty_story")}</p>
-      {welcome && <Button variant="link" size="sm" className="self-start px-0 text-muted-foreground" onClick={start}>
-        {t("source_manual_story")}
-      </Button>}
-    </> : <>
+    </fieldset> : empty ? <div className="space-y-2.5">
+      <p className={welcome ? "leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-muted-foreground"}>
+        {t(autoAnalyze ? "source_analysis_hint" : "source_empty_story")}
+      </p>
+      {welcome ? (
+        <Button variant="link" size="sm" className="self-start px-0 text-muted-foreground" onClick={start}>
+          {t("source_manual_story")}
+        </Button>
+      ) : (
+        <Button variant="outline" size="xs" className="w-full justify-center rounded-xl border-border/60 bg-background/65 text-xs" onClick={start}>
+          {t("common:edit")}
+        </Button>
+      )}
+    </div> : <>
       {overview.synopsis && <Synopsis text={overview.synopsis} />}
       <dl className="space-y-2">
         {STORY_FIELDS.filter(field => field !== "synopsis" && overview[field]).map(field =>
@@ -359,9 +369,12 @@ function Synopsis({ text }: { text: string }) {
 function Progress({ label, progress }: { label: string; progress: EpisodeMeta["storyboards"] }) {
   const { available = 0, total = 0 } = progress ?? {};
   return <span className="grid min-w-0 flex-1 gap-1.5">
-    <span className="flex flex-wrap justify-between gap-x-1 wrap-anywhere">{label} <span>{available}/{total}</span></span>
-    <span className="h-0.5 overflow-hidden rounded-full bg-foreground/10">
-      <span className="block h-full bg-primary" style={{ width: total ? `${available / total * 100}%` : 0 }} />
+    <span className="flex flex-wrap justify-between gap-x-1 text-[11px] wrap-anywhere">
+      <span>{label}</span>
+      <span className="font-mono tabular-nums">{available}/{total}</span>
+    </span>
+    <span className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
+      <span className="block h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: total ? `${available / total * 100}%` : 0 }} />
     </span>
   </span>;
 }
@@ -370,37 +383,44 @@ function EpisodeLedger({ episodes }: { episodes: EpisodeMeta[] }) {
   const { t } = useTranslation("dashboard");
   const { go, location } = useStudio();
   const shots = episodes.reduce((sum, ep) => sum + (ep.item_count ?? 0), 0);
-  return <section className="space-y-2 border-t pt-4">
-    <header className="flex flex-wrap items-center justify-between gap-1">
-      <h2 className="font-semibold">{t("source_progress")}</h2>
-      <span className="text-xs text-muted-foreground tabular-nums">
+  return <section className="space-y-3 rounded-2xl bg-muted/40 p-3.5 ring-1 ring-border/50">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold">{t("source_progress")}</h2>
+      <span className="rounded-full bg-background/75 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums ring-1 ring-border/40">
         {t("lobby_card_episode_count", { count: episodes.length })} · {t("source_shots", { count: shots })}
       </span>
     </header>
-    {!episodes.length && <p className="text-sm leading-relaxed text-muted-foreground">{t("source_empty_episodes")}</p>}
-    <ol>
-      {episodes.map((ep, index) => (
-        <li key={ep.episode} className="group flex items-center">
-          <button className="block min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-2.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => go(switchEpisode(location, ep.episode))}>
-            <span className="flex items-center gap-2">
-              <span aria-hidden className="font-mono text-xs text-muted-foreground">
-                {String(index + 1).padStart(2, "0")}
+    {!episodes.length && <p className="text-xs leading-relaxed text-muted-foreground">{t("source_empty_episodes")}</p>}
+    <ol className="space-y-2">
+      {episodes.map((ep, index) => {
+        const hasProgress = (ep.storyboards?.total ?? 0) > 0 || (ep.videos?.total ?? 0) > 0;
+        return (
+          <li key={ep.episode} className="group flex items-center gap-1 rounded-xl bg-background/65 pr-1 ring-1 ring-border/40 transition-colors hover:bg-background hover:ring-border/80">
+            <button className="block min-w-0 flex-1 cursor-pointer rounded-xl px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => go(switchEpisode(location, ep.episode))}>
+              <span className="flex items-center gap-2">
+                <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-lg bg-muted font-mono text-[11px] font-medium text-muted-foreground">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: index + 1 })}</span>}
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={ep.title}>
+                  {episodeDisplayName(episodes, ep.episode, t)}
+                </span>
+                <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 text-[11px] text-muted-foreground">
+                  {t(`episode_status_label_${ep.status ?? "draft"}`)}
+                </span>
               </span>
-              {ep.title && <span className="sr-only">{t("studio_episode_number", { episode: index + 1 })}</span>}
-              <span className="min-w-0 flex-1 truncate font-medium" title={ep.title}>
-                {episodeDisplayName(episodes, ep.episode, t)}
-              </span>
-              <span className="text-xs text-muted-foreground">{t(`episode_status_label_${ep.status ?? "draft"}`)}</span>
-            </span>
-            <span className="mt-2 flex gap-3 text-xs text-muted-foreground tabular-nums">
-              <Progress label={t("storyboard")} progress={ep.storyboards} />
-              <Progress label={t("video")} progress={ep.videos} />
-            </span>
-          </button>
-          <EpisodeActions episodes={episodes} index={index} />
-        </li>
-      ))}
+              {hasProgress && (
+                <span className="mt-2.5 flex gap-3 text-muted-foreground tabular-nums">
+                  <Progress label={t("storyboard")} progress={ep.storyboards} />
+                  <Progress label={t("video")} progress={ep.videos} />
+                </span>
+              )}
+            </button>
+            <EpisodeActions episodes={episodes} index={index} />
+          </li>
+        );
+      })}
     </ol>
   </section>;
 }
@@ -408,14 +428,19 @@ function EpisodeLedger({ episodes }: { episodes: EpisodeMeta[] }) {
 function ProjectSourceInspector({ project, story }: { project: ProjectData; story: ReturnType<typeof useStoryEditor> }) {
   const { t } = useTranslation("dashboard");
   const { episodes, whole_source_files: files = [] } = project;
-  return <div className="space-y-5 text-sm">
+  return <div className="space-y-3.5 text-sm">
     <StoryOverview {...story} />
     <EpisodeLedger episodes={episodes} />
-    {!!files.length && <section className="space-y-3 border-t pt-4">
-      <h2 className="font-semibold">{t("source_files")}</h2>
-      <ul className="space-y-2 text-muted-foreground">
-        {files.map(({ source_file }) => <li key={source_file} className="flex items-center gap-2 wrap-anywhere">
-          <FileText className="size-4 shrink-0" />{source_file.split("/").pop()}
+    {!!files.length && <section className="space-y-2.5 rounded-2xl bg-muted/40 p-3.5 ring-1 ring-border/50">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{t("source_files")}</h2>
+        <span className="rounded-full bg-background/75 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums ring-1 ring-border/40">
+          {files.length}
+        </span>
+      </header>
+      <ul className="space-y-1.5">
+        {files.map(({ source_file }) => <li key={source_file} className="flex items-center gap-2 rounded-xl bg-background/65 px-2.5 py-2 text-xs text-foreground/90 ring-1 ring-border/40 wrap-anywhere">
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" />{source_file.split("/").pop()}
         </li>)}
       </ul>
     </section>}
