@@ -5,7 +5,11 @@ import type { LibraryItem, MaterialRecord } from "@/types/materials";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { bounded, Slider, Zoomable, zoomAtPoint } from "../shots/ShotViewer";
-import { control } from "./Gallery";
+import { Columns2, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useMediaModelConfig } from "../shared/useMediaModelConfig";
+import { StudioSelect } from "../shared/StudioSelect";
+import { durationLabel } from "./Gallery";
 
 export function MaterialDarkroomModal({
   project,
@@ -23,6 +27,8 @@ export function MaterialDarkroomModal({
   reuse: (item: MaterialRecord) => Promise<boolean>;
 }) {
   const { t } = useTranslation("dashboard");
+  const [open, setOpen] = useState(true);
+  const config = useMediaModelConfig("materials");
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [attempted, attempt] = useState(false);
   const [compare, pick] = useState("");
@@ -72,10 +78,16 @@ export function MaterialDarkroomModal({
           "id" in i && i.relative_path !== item.relative_path && i.generation_params?.candidate_group_id === group,
       )
     : [];
+  const compareLabel = t("mat_compare_candidates", { n: others.length });
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
   const pane = (url: string) => (
-    <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-black">
+    <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
+      {second && (
+        <span className="glass-media pointer-events-none absolute top-3 left-3 z-10 rounded-lg px-2 py-1 text-xs">
+          {url === src ? "A" : "B"}
+        </span>
+      )}
       {item.media_type === "image" ? (
         <Zoomable src={url} view={zoom} onView={setZoom} />
       ) : item.media_type === "video" ? (
@@ -89,18 +101,21 @@ export function MaterialDarkroomModal({
   );
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(visible) => {
+        if (!visible) close();
       }}
     >
       <DialogContent
         size="viewer"
+        showCloseButton={false}
         onKeyDown={(e) => {
           if (
             item.media_type !== "image" ||
             !(e.target instanceof HTMLElement) ||
-            e.target.closest("select,[role=slider]")
+            e.defaultPrevented ||
+            e.target.closest("[role=combobox],[role=listbox],[role=slider],.sg-seg")
           )
             return;
           const delta = (
@@ -115,101 +130,163 @@ export function MaterialDarkroomModal({
             setZoom(bounded({ ...zoom, x: zoom.x + delta[0], y: zoom.y + delta[1] }, pane));
           }
         }}
-        className="shot-darkroom surface-media gap-3 rounded-none p-4 text-white"
+        className="mat-darkroom shot-darkroom w-screen max-w-none gap-3 rounded-none p-3 text-white md:p-4"
       >
-        <DialogTitle className="truncate pr-10">{item.name}</DialogTitle>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
-          {second && wipe && item.media_type === "image" ? (
-            <Slider a={src} b={second} labelA="A" labelB="B" view={zoom} onView={setZoom} />
-          ) : (
-            <>
-              {pane(src)}
-              {second && pane(second)}
-            </>
+        <header className="flex flex-wrap items-center gap-2">
+          <DialogTitle className="mr-auto min-w-0 flex-1 basis-24 truncate px-2">{item.name}</DialogTitle>
+          {others.length > 0 && (
+            <StudioSelect
+              label={compareLabel}
+              icon={<Columns2 aria-hidden />}
+              value={compare}
+              onChange={pick}
+              className="glass-media max-w-[40vw]"
+              options={[
+                { value: "", label: second ? t("shots_viewer_compare_off") : compareLabel },
+                ...others.map((i) => ({
+                  value: i.id,
+                  label: "B · #" + i.generation_params?.candidate_index + " " + i.name,
+                })),
+              ]}
+            />
           )}
-          <aside className="glass-surface max-h-[32vh] space-y-3 overflow-y-auto rounded-xl p-4 text-foreground md:max-h-full md:w-72">
+          {second && item.media_type === "image" && (
+            <SegmentedControl
+              className="shot-seg glass-media"
+              label={t("shots_viewer_compare")}
+              value={wipe ? "slide" : "side"}
+              onChange={(v) => slide(v === "slide")}
+              options={[
+                { value: "side", label: t("shots_viewer_compare_side") },
+                { value: "slide", label: t("shots_viewer_compare_slide") },
+              ]}
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="glass-media rounded-full"
+            aria-label={t("common:close")}
+            onClick={() => setOpen(false)}
+          >
+            <X />
+          </Button>
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+          <div className="relative flex min-h-0 min-w-0 flex-1 gap-1">
+            {second && wipe && item.media_type === "image" ? (
+              <Slider a={src} b={second} labelA="A" labelB="B" view={zoom} onView={setZoom} />
+            ) : (
+              <>
+                {pane(src)}
+                {second && pane(second)}
+              </>
+            )}
+            {item.media_type === "image" && (
+              <div
+                role="group"
+                aria-label={t("shots_viewer_zoom")}
+                className="glass-media absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center rounded-full p-1"
+              >
+                <Button
+                  size="icon"
+                  className="rounded-full"
+                  variant="ghost"
+                  aria-label={t("shots_viewer_zoom_out")}
+                  onClick={() => setZoom(zoomAtPoint(zoom, zoom.scale / 1.25, 0, 0))}
+                >
+                  <Minus />
+                </Button>
+                <Button
+                  className="w-16 rounded-full tabular-nums"
+                  variant="ghost"
+                  onClick={() => setZoom({ scale: 1, x: 0, y: 0 })}
+                >
+                  {Math.round(zoom.scale * 100)}%
+                </Button>
+                <Button
+                  size="icon"
+                  className="rounded-full"
+                  variant="ghost"
+                  aria-label={t("shots_viewer_zoom_in")}
+                  onClick={() => setZoom(zoomAtPoint(zoom, zoom.scale * 1.25, 0, 0))}
+                >
+                  <Plus />
+                </Button>
+              </div>
+            )}
+          </div>
+          <aside className="glass-surface flex max-h-[32dvh] shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl p-4 md:max-h-full md:w-72 md:self-start">
             {"id" in item ? (
               <>
-                <p className="text-xs text-muted-foreground">
+                <div className="flex flex-wrap gap-1.5 text-xs tabular-nums">
                   {[
+                    t("mat_" + item.media_type),
                     item.width && item.height && item.width + " × " + item.height,
-                    item.duration_seconds && item.duration_seconds + "s",
+                    item.duration_seconds != null && durationLabel(item.duration_seconds),
                     item.extension,
-                    new Date(item.created_at).toLocaleString(),
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
-                </p>
-                <p className="whitespace-pre-wrap wrap-anywhere">{item.prompt}</p>
-                <p className="wrap-anywhere">
-                  {[params?.model, params?.aspect_ratio, params?.resolution].filter(Boolean).join(" · ")}
-                </p>
+                    .map((v, i) => (
+                      <span key={i} className="rounded-full bg-white/10 px-2.5 py-1">
+                        {v}
+                      </span>
+                    ))}
+                  <time className="basis-full px-1 pt-1 text-white/65" dateTime={item.created_at}>
+                    {new Date(item.created_at).toLocaleString()}
+                  </time>
+                </div>
+                {item.prompt && (
+                  <blockquote className="rounded-xl bg-black/20 p-3 leading-relaxed whitespace-pre-wrap wrap-anywhere">
+                    {item.prompt}
+                  </blockquote>
+                )}
+                {params && (
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    {params.model && (
+                      <span
+                        className="max-w-full truncate rounded-full bg-white/10 px-2.5 py-1"
+                        title={params.model}
+                      >
+                        {config?.options.model_names?.[params.model] || params.model.split("/").at(-1)}
+                      </span>
+                    )}
+                    {[params.aspect_ratio, params.resolution, params.generate_audio && t("mat_sound")]
+                      .filter(Boolean)
+                      .map((v, i) => (
+                        <span key={i} className="rounded-xl border border-white/15 px-2 py-1 wrap-anywhere">
+                          {v}
+                        </span>
+                      ))}
+                  </div>
+                )}
                 {params?.model && item.prompt && (
                   <Button
+                    className="h-auto min-h-8 w-full rounded-2xl py-1.5 whitespace-normal"
                     onClick={() => {
                       attempt(true);
                       void reuse(item).then((ok) => {
-                        if (ok) close();
+                        if (ok) setOpen(false);
                       });
                     }}
                   >
+                    <RotateCcw />
                     {t("mat_reuse")}
                   </Button>
                 )}
               </>
             ) : (
-              <p>
+              <p className="wrap-anywhere">
                 {t("mat_" + item.source_category)} · {item.resource_id} {item.version && "v" + item.version}
               </p>
             )}
             {attempted && error && (
-              <p role="alert" className="text-destructive">
+              <p role="alert" className="rounded-xl bg-red-400/10 p-2 text-red-200">
                 {error}
               </p>
             )}
-            {others.length > 0 && (
-              <select
-                className={control}
-                aria-label={t("shots_viewer_compare")}
-                value={compare}
-                onChange={(e) => pick(e.target.value)}
-              >
-                <option value="">{t("shots_viewer_compare_off")}</option>
-                {others.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    B · #{i.generation_params?.candidate_index} {i.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            {second && item.media_type === "image" && (
-              <Button variant="outline" onClick={() => slide(!wipe)}>
-                {t(wipe ? "shots_viewer_compare_side" : "shots_viewer_compare_slide")}
-              </Button>
-            )}
           </aside>
         </div>
-        {item.media_type === "image" && (
-          <div className="glass-media flex items-center gap-2 self-center rounded-full px-3">
-            <Button
-              variant="ghost"
-              aria-label={t("shots_viewer_zoom_out")}
-              onClick={() => setZoom(zoomAtPoint(zoom, zoom.scale / 1.25, 0, 0))}
-            >
-              −
-            </Button>
-            <Button variant="ghost" onClick={() => setZoom({ scale: 1, x: 0, y: 0 })}>
-              {Math.round(zoom.scale * 100)}%
-            </Button>
-            <Button
-              variant="ghost"
-              aria-label={t("shots_viewer_zoom_in")}
-              onClick={() => setZoom(zoomAtPoint(zoom, zoom.scale * 1.25, 0, 0))}
-            >
-              +
-            </Button>
-          </div>
-        )}
       </DialogContent>
     </Dialog>
   );

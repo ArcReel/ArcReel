@@ -9,7 +9,8 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { LibraryItem, MaterialImpact, MaterialRecord, MaterialTarget } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 import { identity, kindOf, rows } from "../script/content";
-import { control } from "./Gallery";
+import { StudioSelect } from "../shared/StudioSelect";
+import { Input } from "@/components/ui/input";
 
 export type Action =
   | { kind: "delete"; items: MaterialRecord[] }
@@ -120,7 +121,10 @@ export function MaterialActions({
           kind === "style_reference"
             ? { target_kind: kind }
             : kind === "asset_sheet"
-              ? { target_kind: kind, ...assets.find((a) => JSON.stringify([a.asset_type, a.asset_name]) === target)! }
+              ? {
+                  target_kind: kind,
+                  ...assets.find((a) => JSON.stringify([a.asset_type, a.asset_name]) === target)!,
+                }
               : { target_kind: kind, script_file: file!, unit_id: target };
         await materialsApi.apply(project, action.item.id, request);
         await refreshAfterWrite(project, t);
@@ -177,69 +181,61 @@ export function MaterialActions({
             <p className="truncate">{action.item.name}</p>
           )}
           {action.kind === "rename" && (
-            <input
+            <Input
               aria-label={t("mat_name")}
-              className={control}
+              className="rounded-xl bg-muted/60"
               value={name}
               maxLength={255}
               onChange={(e) => rename(e.target.value)}
             />
           )}
           {action.kind === "apply" && (
-            <select
-              className={control}
-              aria-label={t("mat_apply")}
+            <StudioSelect
+              className="w-full rounded-xl"
+              label={t("mat_apply")}
               value={kind}
-              onChange={(e) => {
+              onChange={(v) => {
                 pick("");
-                select(e.target.value as typeof kind);
+                select(v as typeof kind);
               }}
-            >
-              {["asset_sheet", "storyboard", "end_frame", "style_reference"].map((k) => (
-                <option key={k} value={k}>
-                  {t("mat_" + k)}
-                </option>
-              ))}
-            </select>
+              options={["asset_sheet", "storyboard", "end_frame", "style_reference"].map((value) => ({
+                value,
+                label: t("mat_" + value),
+              }))}
+            />
           )}
           {(shots || action.kind === "edit") && (
-            <select
-              className={control}
-              aria-label={t("mat_episode")}
-              value={episode}
-              onChange={(e) => {
-                setEpisode(Number(e.target.value));
+            <StudioSelect
+              className="w-full rounded-xl"
+              label={t("mat_episode")}
+              value={String(episode ?? "")}
+              onChange={(v) => {
+                setEpisode(Number(v));
                 pick("");
                 load(undefined);
               }}
-            >
-              {data?.episodes.map((e) => (
-                <option key={e.episode} value={e.episode}>
-                  {e.episode} · {e.title}
-                </option>
-              ))}
-            </select>
+              options={
+                data?.episodes.map((e) => ({ value: String(e.episode), label: e.episode + " · " + e.title })) ?? []
+              }
+            />
           )}
           {needsSelection && (
-            <select
-              className={control}
-              aria-label={t("mat_select")}
+            <StudioSelect
+              className="w-full rounded-xl"
+              label={t("mat_select")}
               value={target}
-              onChange={(e) => pick(e.target.value)}
-            >
-              <option value="">{options?.length === 0 ? t("mat_empty") : t("mat_select")}</option>
-              {options?.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+              onChange={pick}
+              options={[
+                { value: "", label: options?.length === 0 ? t("mat_empty") : t("mat_select") },
+                ...(options ?? []).map((v) => ({ value: v.id, label: v.label })),
+              ]}
+            />
           )}
           {action.kind === "edit" && action.item.media_type === "audio" && (
             <label>
               {t("mat_start_time")}{" "}
-              <input
-                className={control}
+              <Input
+                className="rounded-xl bg-muted/60"
                 type="number"
                 min="0"
                 step="0.1"

@@ -1,21 +1,16 @@
+import { Check, ImagePlus, UploadCloud } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { materialsApi } from "@/api/materials";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { LibraryItem, MediaType } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 import { Gallery } from "./Gallery";
 
 type Purpose =
-  | "reference_image"
-  | "style_reference"
-  | "asset_sheet"
-  | "storyboard"
-  | "end_frame"
-  | "extra_ref"
-  | "audio";
+  "reference_image" | "style_reference" | "asset_sheet" | "storyboard" | "end_frame" | "extra_ref" | "audio";
 interface PickerProps {
   projectName?: string;
   purpose: Purpose;
@@ -32,6 +27,7 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
   const [tab, select] = useState(projectName ? "project" : "global");
   const [chosen, choose] = useState<LibraryItem[]>([]);
   const [busy, setBusy] = useState(false);
+  const [dragging, drag] = useState(false);
   const [error, setError] = useState("");
   const tabs = [...(projectName ? ["project", ...(type === "image" ? ["sources"] : [])] : []), "global", "local"];
   async function accept(items: LibraryItem[], files: File[] = []) {
@@ -71,11 +67,11 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent size="xl" className="glass-surface h-[76dvh]">
+      <DialogContent size="xl" className="mat-picker glass-surface h-[76dvh] rounded-3xl">
         <DialogHeader>
           <DialogTitle>{t("mat_" + purpose)}</DialogTitle>
         </DialogHeader>
-        <div className="overflow-x-auto px-3 py-1">
+        <div className="shrink-0 overflow-x-auto px-5 pt-3 pb-1">
           <SegmentedControl
             label={t("mat_origin")}
             value={tab}
@@ -89,16 +85,24 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
         </div>
         {tab === "local" ? (
           <label
-            className="m-4 grid flex-1 place-content-center gap-3 rounded-xl border border-dashed text-center"
+            className="m-5 grid cursor-pointer flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-4 text-center font-medium transition-colors duration-150 ease-(--sg-ease-out) hover:bg-primary/10 focus-within:ring-2 focus-within:ring-ring data-dragging:bg-primary/15"
+            data-dragging={dragging || undefined}
+            onDragEnter={() => drag(true)}
+            onDragLeave={() => drag(false)}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
+              drag(false);
               upload(e.dataTransfer.files);
             }}
           >
+            <span className="pointer-events-none grid size-14 place-items-center rounded-full bg-primary/10 text-primary">
+              <UploadCloud />
+            </span>
             {t("mat_drop")}
             <input
               type="file"
+              className="sr-only"
               multiple={multiple}
               disabled={busy}
               accept={types.map((m) => m + "/*").join(",")}
@@ -110,6 +114,12 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
           </label>
         ) : (
           <Gallery
+            picker
+            onUpload={() => {
+              select("local");
+              choose([]);
+              setError("");
+            }}
             key={tab}
             project={tab === "global" ? undefined : projectName}
             sources={tab === "sources"}
@@ -122,11 +132,13 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
                   type="button"
                   aria-pressed={selected}
                   disabled={busy}
-                  className="focus-ring w-full hover:bg-muted aria-pressed:bg-primary/20"
+                  className="mat-preview focus-ring block w-full text-left"
                   onClick={() =>
                     multiple
                       ? choose(
-                          selected ? chosen.filter((c) => c.relative_path !== item.relative_path) : [...chosen, item],
+                          selected
+                            ? chosen.filter((c) => c.relative_path !== item.relative_path)
+                            : [...chosen, item],
                         )
                       : void accept([item])
                   }
@@ -143,9 +155,23 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
           </p>
         )}
         {multiple && tab !== "local" && (
-          <Button className="m-3 self-end" disabled={busy || !chosen.length} onClick={() => void accept(chosen)}>
-            {t("mat_select")} · {chosen.length}
-          </Button>
+          <DialogFooter className="flex-wrap">
+            <output className="mr-auto text-xs text-muted-foreground tabular-nums">
+              {t("mat_selected", { n: chosen.length })}
+            </output>
+            <Button
+              className="rounded-full"
+              variant="ghost"
+              disabled={busy || !chosen.length}
+              onClick={() => choose([])}
+            >
+              {t("mat_clear_selection")}
+            </Button>
+            <Button className="rounded-full" disabled={busy || !chosen.length} onClick={() => void accept(chosen)}>
+              <Check />
+              {t("mat_select")} · {chosen.length}
+            </Button>
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>
@@ -154,14 +180,23 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
 
 export function PickerButton({
   label,
+  compact,
   disabled,
   ...props
-}: Omit<PickerProps, "onClose"> & { label?: string; disabled?: boolean }) {
+}: Omit<PickerProps, "onClose"> & { label?: string; compact?: boolean; disabled?: boolean }) {
   const { t } = useTranslation("dashboard");
   const [open, toggle] = useState(false);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => toggle(true)}>
+      <Button
+        type="button"
+        variant={compact ? "secondary" : "outline"}
+        className={compact ? "h-8 rounded-full text-xs" : undefined}
+        size="sm"
+        disabled={disabled}
+        onClick={() => toggle(true)}
+      >
+        {compact && <ImagePlus />}
         {label ?? t("mat_" + props.purpose)}
       </Button>
       {open && <MaterialPickerDialog {...props} onClose={() => toggle(false)} />}

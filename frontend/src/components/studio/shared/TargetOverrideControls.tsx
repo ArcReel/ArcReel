@@ -1,3 +1,4 @@
+import { StudioSelect } from "./StudioSelect";
 import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
@@ -47,14 +48,15 @@ export function TargetOverrideControls({ media, options, project, defaultModel, 
       onChange={next => {
         if (next !== (value[field] ?? "")) patch({ [field]: next || null, ...(selected ? { [size]: null } : {}) });
       }} />
-    {resolutions.length > 1 ? <select aria-label={t("mat_resolution")}
-      className="focus-ring h-7 max-w-full rounded-lg border bg-background px-2 text-xs text-foreground"
+    {resolutions.length > 1 ? <StudioSelect label={t("mat_resolution")}
+      className="data-[size=default]:h-7" disabled={disabled}
       value={resolutions.find(r => r.toLowerCase() === selected?.toLowerCase()) ?? selected ?? ""}
-      onChange={e => patch({ [size]: e.target.value || null })}>
-      <option value="">{[follow, inherited].filter(Boolean).join(" · ")}</option>
-      {!valid && <option disabled value={selected ?? ""}>{selected}</option>}
-      {resolutions.map(r => <option key={r}>{r}</option>)}
-    </select> : <span className="text-xs text-muted-foreground">{resolutions[0] ?? selected ?? inherited}</span>}
+      onChange={next => patch({ [size]: next || null })}
+      options={[
+        { value: "", label: [follow, inherited].filter(Boolean).join(" · ") },
+        ...(!valid && selected ? [{ value: selected, label: selected, disabled: true }] : []),
+        ...resolutions.map(r => ({ value: r, label: r })),
+      ]} /> : <span className="text-xs text-muted-foreground">{resolutions[0] ?? selected ?? inherited}</span>}
     {selected && resolutions.length > 0 && !valid && <span role="alert" className="text-xs text-destructive">{t("mat_incompatible")} · {selected}</span>}
     {(value[field] || selected) && <Button type="button" size="xs" variant="ghost"
       onClick={() => patch({ [field]: null, [size]: null })}>{t("target_reset")}</Button>}

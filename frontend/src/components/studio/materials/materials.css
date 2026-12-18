@@ -1,0 +1,96 @@
+.mat-library .mat-gallery {
+  padding-bottom: calc(var(--dock-height, 9rem) + 1rem);
+  scroll-padding-bottom: calc(var(--dock-height, 9rem) + 1rem);
+}
+.mat-tile {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .06);
+}
+.mat-tile[data-audio] { background-color: var(--sg-well); color: var(--sg-ink); }
+.dark .mat-tile { box-shadow: 0 0 0 1px rgb(255 255 255 / .08); }
+.mat-tile:has(.mat-preview:is(:focus-visible, [aria-pressed="true"])) {
+  box-shadow: 0 0 0 2px var(--sg-island), 0 0 0 4px var(--sg-brand);
+}
+.mat-frame {
+  min-height: 4.5rem;
+  transition: opacity 200ms var(--sg-ease-out), transform 200ms var(--sg-ease-out);
+}
+.mat-composer.glass-surface { --sg-glass-bg: rgb(255 255 255 / .88); }
+.dark .mat-composer.glass-surface { --sg-glass-bg: rgb(24 27 34 / .85); }
+:root:not(.dark) .mat-tile[data-audio] .mat-actions {
+  background: rgb(0 0 0 / .55);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
+}
+.mat-caption {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 2rem .75rem .625rem;
+}
+.mat-tile:has(.mat-actions) .mat-caption { padding-right: 5.25rem; }
+.mat-tile:has(.mat-actions > :nth-child(3)) .mat-caption { padding-right: 7.25rem; }
+.mat-preview[aria-pressed="true"] .mat-check,
+.mat-library .mat-preview[aria-pressed] .mat-check { display: grid; }
+.mat-preview[aria-pressed="false"] .mat-check svg,
+.mat-preview[aria-pressed="true"] .mat-star,
+.mat-library .mat-preview[aria-pressed] .mat-star { display: none; }
+.mat-preview[aria-pressed="true"] .mat-check {
+  background: var(--sg-brand);
+  color: var(--sg-brand-ink);
+}
+.mat-actions button:is(:hover, [aria-expanded="true"]), .mat-darkroom .glass-media button:hover {
+  color: white;
+  background: rgb(255 255 255 / .17);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mat-tile:not([data-audio], :hover, :focus-within, :has([aria-expanded="true"])) .mat-reveal {
+    opacity: 0;
+  }
+  .mat-reveal { transition: opacity 150ms var(--sg-ease-out); }
+  .mat-tile:focus-within .mat-reveal { transition: none; }
+  [data-sg-motion="full"] .mat-tile:hover .mat-frame { transform: scale(1.02); }
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) .sg-seg-thumb {
+  transition: transform 180ms var(--sg-ease-out);
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) .sg-press {
+  transition: transform 140ms var(--sg-ease-out), scale 140ms var(--sg-ease-out), background-color 140ms var(--sg-ease-out);
+}
+:is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :focus-visible,
+[data-sg-motion="reduce"] :is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :is(.sg-seg-thumb, .mat-reveal, .mat-frame, .sg-press) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.mat-library, .mat-nav, .mat-picker, .mat-darkroom) :is(.sg-seg-thumb, .mat-reveal, .mat-frame, .sg-press) {
+    transition: none;
+    scale: none !important;
+  }
+  .mat-tile:hover .mat-frame { transform: none !important; }
+}
+/* Fade through an opaque scrim so the two sets of images never overlap. */
+.mat-darkroom.shot-darkroom[data-size="viewer"],
+[data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+  background: #0a0b0d;
+}
+[data-slot="dialog-overlay"]:has(~ .mat-darkroom.shot-darkroom) {
+  transition-duration: 85ms;
+}
+.mat-darkroom.shot-darkroom.sg-popup[data-size="viewer"] {
+  transition-duration: 135ms;
+  transition-delay: 85ms;
+}
+/* Base UI waits for the popup, so fade its children before the root on exit. */
+.mat-darkroom.shot-darkroom[data-ending-style] > * {
+  opacity: 0;
+  transition: opacity 90ms var(--sg-ease-exit);
+}
+.mat-darkroom.shot-darkroom.sg-popup[data-size="viewer"][data-ending-style] {
+  transition-delay: 90ms;
+  transition-duration: 75ms;
+}
+/* The darkroom stays neutral, including the inspector in the light theme. */
+.mat-darkroom .glass-surface {
+  --sg-glass-bg: linear-gradient(165deg, rgb(46 49 56 / .94), rgb(30 32 37 / .9));
+  --sg-glass-rim-hi: rgb(255 255 255 / .24);
+  --sg-glass-rim-lo: rgb(255 255 255 / .08);
+  --sg-glass-sheen: rgb(255 255 255 / .06);
+  --sg-glass-bevel: inset 0 1px rgb(255 255 255 / .1);
+}

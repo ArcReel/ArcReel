@@ -27,7 +27,8 @@ it("switches capabilities with the model and clears both overrides without chang
   await user.click(screen.getByLabelText("图像模型"));
   await user.click(await screen.findByRole("option", { name: /flexible/ }));
   expect(save).toHaveBeenCalledWith({ image_model: "p/flexible" });
-  await user.selectOptions(screen.getByLabelText("分辨率"), "2K");
+  await user.click(screen.getByRole("combobox", { name: "分辨率" }));
+  await user.click(await screen.findByRole("option", { name: "2K" }));
   expect(save).toHaveBeenCalledWith({ image_resolution: "2K" });
   await user.click(screen.getByRole("button", { name: "恢复跟随项目" }));
   expect(save).toHaveBeenLastCalledWith({ image_model: null, image_resolution: null });
