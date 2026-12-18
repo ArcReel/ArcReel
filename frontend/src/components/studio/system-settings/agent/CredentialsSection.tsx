@@ -582,14 +582,19 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const selected = choices.find(m => m.model_id === model)?.model_id;
-  const pin = agent?.wire_protocol;
-  const pinned = choices.filter(m => !pin || m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin));
-  const levels = (pinned.find(m => m.model_id === selected) ?? pinned[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
-  const effort = selectedEffort(levels, preferred);
   const providerChanged = provider !== agent?.provider_id;
   const subsetChanged = subset !== (agent?.models ?? null) &&
     (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
   const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
+  const pin = agent?.wire_protocol;
+  const supportsPin = (m: AgentProviderGroup["models"][number]) =>
+    m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
+  // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
+  const compatible = subset ? choices.every(supportsPin)
+    : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
+  const routed = !providerChanged && pin && compatible ? choices.filter(supportsPin) : choices;
+  const levels = (routed.find(m => m.model_id === selected) ?? routed[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
+  const effort = selectedEffort(levels, preferred);
   const fields: CreateAgentRequest = {};
   if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
   const effortChanged = preferred !== (agent?.reasoning_effort ?? null);
@@ -599,11 +604,6 @@ function ProviderTarget({ groups, agent, busy, save }: {
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
     if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
     if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
-    const supportsPin = (m: AgentProviderGroup["models"][number]) =>
-      m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
-    // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
-    const compatible = subset ? choices.every(supportsPin)
-      : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
     if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
   }
   const apply = () => save(fields);

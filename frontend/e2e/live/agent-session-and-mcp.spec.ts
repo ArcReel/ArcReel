@@ -273,6 +273,8 @@ test("Agent composer keeps explicit episode references out of titles and preserv
   await expect(picker).toBeVisible();
   await picker.getByRole("radio", { name: "高", exact: true }).click();
   await expect(picker).toBeHidden();
+  await expect(page.getByTestId("agent-model-switcher-trigger")).toContainText(/first.*高/);
+  await expect(page.getByTestId("agent-model-switcher-trigger")).toBeEnabled();
   await input.fill("检查剧本@雨夜");
   await expect(page.getByRole("option", { selected: true })).toContainText("当前视图");
   await input.press("Enter");
