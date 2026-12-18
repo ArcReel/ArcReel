@@ -477,7 +477,9 @@ def update_project_material(
     return item
 
 
-async def delete_project_material(project_dir: Path, material_id: str) -> project_trash.TrashRecord:
+async def delete_project_material(
+    project_dir: Path, material_id: str, *, require_unreferenced: bool = False
+) -> project_trash.TrashRecord:
     def delete():
         root = project_dir
         with project_metadata_lock(root), formal_write_transaction(root / INDEX):
@@ -487,6 +489,13 @@ async def delete_project_material(project_dir: Path, material_id: str) -> projec
             path = safe_join(root, rel)
             if path != root.resolve() / rel:
                 raise ValueError("invalid material path")
+            if require_unreferenced:
+                from lib.infra.api_errors import ConflictError
+                from lib.project.reference_index import scan_material_references
+
+                refs = scan_material_references(root, item)
+                if refs["active_usages"] or refs["current_timelines"]:
+                    raise ConflictError("file_view_delete_not_allowed", path=rel)
             obj: dict[str, Any] = {"kind": "project_material", "material": item.model_dump(mode="json")}
             if item.source_kind == "legacy_bgm":
                 project = load_json(root / "project.json")

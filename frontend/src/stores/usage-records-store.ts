@@ -393,6 +393,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
   const fetchPending = (filters: UsageRecordsFilters) => {
     const query: UsageRecordsQuery = {
       projectName: filters.project ?? undefined,
+      scopeKind: filters.scopeKind ?? undefined,
       providers: filters.provider ? [filters.provider] : undefined,
       models: filters.model ? [filters.model] : undefined,
       mediaTypes: filters.mediaType ? [filters.mediaType] : undefined,

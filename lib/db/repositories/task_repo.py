@@ -648,8 +648,8 @@ class TaskRepository(BaseRepository):
                 created_at=utc_now(),
             )
         )
-        await self._add_wakeup(batch_id, operation, project_name, user_id, origin_session_id, origin_tool_call_id)
         try:
+            await self._add_wakeup(batch_id, operation, project_name, user_id, origin_session_id, origin_tool_call_id)
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()

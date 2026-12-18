@@ -1535,6 +1535,8 @@ class VersionManager:
                 resource_id, {"current_version": 0, "versions": []}
             )
             current_version = resource_data.get("current_version", 0)
+            had_manual_selection = "manual_selection_at" in resource_data
+            previous_manual_selection = resource_data.get("manual_selection_at")
             created: list[Path] = []
             restored_metadata = dict(metadata or {})
             content_version_id = restored_metadata.pop(CONTENT_VERSION_ID, None)
@@ -1554,6 +1556,10 @@ class VersionManager:
                     retained=retained,
                 )
                 resource_data["current_version"] = current_version
+                if had_manual_selection:
+                    resource_data["manual_selection_at"] = previous_manual_selection
+                else:
+                    resource_data.pop("manual_selection_at", None)
                 self._save_versions(data)
             except BaseException as exc:
                 _report_cleanup_failures(_unlink_paths(*created), active_failure=exc)
