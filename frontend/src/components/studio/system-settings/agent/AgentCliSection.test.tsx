@@ -48,7 +48,7 @@ it("renders detected host CLI path and manual install hint for missing CLIs", as
   render(<AgentCliSection />);
   expect(await screen.findByText("/usr/local/bin/claude")).toBeInTheDocument();
   expect(screen.getByText("npm install -g @openai/codex")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "安装托管版本" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^安装/ })).not.toBeInTheDocument();
 });
 
 it("keeps the edited path when save-and-leave fails and permits a successful retry", async () => {

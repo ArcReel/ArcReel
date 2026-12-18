@@ -58,9 +58,10 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   const save = vi.spyOn(API, "createAgent").mockResolvedValue(second);
 
   render(<CredentialsSection />);
+  expect(screen.getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
-  expect(screen.queryByRole("heading", { name: "新会话" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "添加 Agent" })).toBeVisible();
   expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
@@ -102,6 +103,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(within(selected).getByRole("button", { name: /更多操作/ }));
   expect(await screen.findByRole("menuitem", { name: "设为默认" })).toBeVisible();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));
+  expect(screen.getByRole("dialog", { name: "编辑 Agent" })).toBeVisible();
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
   await user.type(screen.getByLabelText("显示名"), " 2");
@@ -180,7 +182,8 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   expect(within(card).getByText("缺少密钥")).toBeVisible();
   expect(screen.getByRole("heading", { name: "我的 Agent · 4" })).toBeVisible();
   await user.click(within(card).getByRole("button", { name: /更多操作/ }));
-  expect(await screen.findByRole("menuitem", { name: "复制 Agent" })).toBeVisible();
+  expect(await screen.findByRole("menuitem", { name: "编辑" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "复制 Agent" })).not.toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "删除" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "发送测试消息" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));

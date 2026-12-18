@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Download,
   Edit3,
-  Loader2,
   Lock,
   Plus,
   RotateCcw,
@@ -15,6 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
+import { McpServersSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { McpImportDialog } from "@/components/studio/system-settings/agent/McpImportDialog";
 import { McpServerDialog } from "@/components/studio/system-settings/agent/McpServerDialog";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -247,11 +247,8 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 surface-raised ring-1 ring-border/60 p-4 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin" />
-          {t("common:loading")}
-        </div>
-      ) : visibleCount === 0 ? (
+        <McpServersSkeleton />
+      ) : loadError && visibleCount === 0 ? null : visibleCount === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center">
           <Server aria-hidden className="size-6 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{t("dashboard:mcp_empty_state")}</p>
@@ -459,8 +456,7 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
           </AlertDialogBody>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void handleConfirmDelete()} disabled={deleting}>
-              {deleting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
+            <AlertDialogAction variant="destructive" onClick={() => void handleConfirmDelete()} disabled={deleting} aria-busy={deleting}>
               {t("common:delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
