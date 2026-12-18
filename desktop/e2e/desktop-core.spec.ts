@@ -120,7 +120,7 @@ async function ready(page: Page) {
 test("cold boot, live bridge, range and SSE, persistent origin and forced shutdown", async () => {
   const page = await launch(12410);
   await expect(page.locator("#stage")).toHaveText(
-    /加载运行时|Loading the runtime|准备数据目录|Preparing the data folder|启动服务|Starting services/,
+    /准备运行环境|Preparing the environment|加载工作空间|Loading your workspace|即将进入工作台|Almost ready/,
     { timeout: 30000 },
   );
   await page.screenshot({ path: join(output, "boot-progress.png") });

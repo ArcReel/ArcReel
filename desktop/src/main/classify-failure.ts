@@ -3,44 +3,44 @@ const causes: [RegExp, Kind, string, string][] = [
   [
     /Data directory:/i,
     "persistent",
-    "无法写入数据目录。请检查路径是否指向文件夹，并确认有写入权限。",
-    "Cannot write to the data folder. Check that it is a directory and you have write permission.",
+    "无法写入本地数据目录，请确认路径为正常文件夹且具备写入权限与剩余空间。",
+    "Cannot write to the local data folder. Confirm the path is a writable folder with free disk space.",
   ],
   [
     /provider 密钥|provider.secret|assert_no_provider|API_KEY|供应商密钥/i,
     "persistent",
-    "检测到冲突的模型密钥。请检查环境配置。",
-    "A provider key conflicts with local configuration. Check the environment.",
+    "系统环境变量中存在冲突的模型 API 密钥，请清理后重新启动。",
+    "A conflicting model API key was found in the environment. Clear it and restart.",
   ],
   [
     /ModuleNotFoundError|ImportError|no module named|missing runtime|invalid runtime|runtime-manifest|ENOENT/i,
     "persistent",
-    "运行时文件缺失或不兼容。请重新安装应用。",
-    "Runtime files are missing or incompatible. Reinstall ArcReel.",
+    "应用核心文件不完整，可能被安全软件误拦或安装未完成。重新安装 ArcReel 通常即可恢复。",
+    "Core app files are missing or damaged. Reinstalling ArcReel usually resolves this.",
   ],
   [
     /EADDRINUSE|address already in use|10048/i,
     "transient",
-    "本机端口被占用，请稍后重试。",
-    "The local port is busy. Try again shortly.",
+    "本地通信端口暂时被其他程序占用，点击「重新启动」将自动切换新端口。",
+    "The local port is currently in use. Click Restart to switch to an available port.",
   ],
   [
     /database (?:table )?is locked|sqlite_busy/i,
     "transient",
-    "数据库正被使用，请关闭其他实例后重试。",
-    "The database is locked. Close other instances and retry.",
+    "工作空间正被另一个 ArcReel 进程占用，请先关闭其他窗口后再重试。",
+    "Your workspace is in use by another ArcReel process. Close other windows and try again.",
   ],
   [
     /stall timeout|ETIMEDOUT|EAGAIN/i,
     "transient",
-    "引擎长时间没有响应，请重试。",
-    "The engine stopped responding. Please retry.",
+    "本地服务响应超时（首次安装或安全软件扫描时可能较慢），点击「重新启动」再试一次。",
+    "Local services took too long to respond. Click Restart to try again.",
   ],
   [
     /spawn|EACCES|EPERM/i,
     "persistent",
-    "无法启动运行时。请检查执行权限。",
-    "Cannot launch the runtime. Check execution permissions.",
+    "本地服务被系统或安全软件阻止运行。将其加入信任名单后重试，或重新安装应用。",
+    "Local services were blocked from running. Allow ArcReel in your security settings or reinstall.",
   ],
 ];
 export function classifyFailure(message: string) {
@@ -49,8 +49,8 @@ export function classifyFailure(message: string) {
   ) ?? [
     null,
     "unknown" as const,
-    "引擎意外停止。请重试或查看日志。",
-    "The engine stopped unexpectedly. Retry or inspect the logs.",
+    "ArcReel 本地服务意外退出。可先点击「重新启动」；如反复出现，请复制诊断信息提交反馈。",
+    "ArcReel stopped unexpectedly. Try clicking Restart, or copy diagnostics to share with support.",
   ];
   return { kind, retry: kind === "transient", conclusion: { zh, en } };
 }

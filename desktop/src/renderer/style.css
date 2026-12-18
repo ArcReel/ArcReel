@@ -106,7 +106,13 @@ h2 {
   letter-spacing: -0.4px;
   margin: 0;
 }
+#reassure {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
 p {
+  margin: 16px 0;
   padding: 14px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--error) 9%, transparent);
