@@ -43,13 +43,15 @@ export function ShotsStage() {
   const [instantGrid, setInstantGrid] = useState(false);
   const covered = view.grid || view.viewing;
   const visible = useMemo(() => read.shots.filter(shot => matchesShot(shot, view)), [read.shots, view]);
-  const index = visible.findIndex(shot => location.selection?.kind === "shot" && shot.id === location.selection.shot_id);
+  const selectedId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const selectedExists = selectedId !== null && read.shots.some(shot => shot.id === selectedId);
+  const index = visible.findIndex(shot => shot.id === selectedId);
   const first = visible[0]?.id;
   useLayoutEffect(() => {
-    if (ready && first && index < 0) {
+    if (ready && first && index < 0 && !(view.viewing && selectedExists)) {
       go({ ...location, selection: { kind: "shot", shot_id: first } }, { replace: true });
     }
-  }, [ready, first, index, go, location]);
+  }, [ready, first, index, view.viewing, selectedExists, go, location]);
 
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {

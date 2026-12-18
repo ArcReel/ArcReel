@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -12,6 +12,7 @@ import type { AssetSheetStatusRow, ProjectData } from "@/types";
 import { planStudioLayout } from "../layout/plan-layout";
 import { StudioContext } from "../studio-context";
 import { parseStudioLocation } from "../studio-location";
+import { useStudioStore } from "../studio-store";
 import { AssetStage } from "./AssetStage";
 
 function Stage({ search }: { search: string }) {
@@ -49,6 +50,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
+  useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
 it("造型重生成核对影响期间角色被占用，停止提交", async () => {
@@ -321,6 +323,11 @@ it("项目、出场状态和报价并行加载，首次显示全部分集与正�
   const status = createDeferred<Awaited<ReturnType<typeof API.getAssetSheetStatus>>>();
   vi.spyOn(API, "getAssetSheetStatus").mockReturnValue(status.promise);
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
+  const originalScrollTo = HTMLElement.prototype.scrollTo;
+  const scrollTo = vi.fn();
+  HTMLElement.prototype.scrollTo = scrollTo;
+  onTestFinished(() => { HTMLElement.prototype.scrollTo = originalScrollTo; });
+  useStudioStore.setState({ pendingScroll: { "assets.grid": { top: 240, left: 0 } } });
 
   render(<Stage search="" />);
   expect(API.getAssetSheetStatus).toHaveBeenCalledWith("demo", expect.objectContaining({ include: "appearances" }));
@@ -332,8 +339,10 @@ it("项目、出场状态和报价并行加载，首次显示全部分集与正�
   expect(API.getAssetSheetStatus).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: "林夕" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "描述" })).not.toBeInTheDocument();
+  expect(scrollTo).not.toHaveBeenCalled();
   await act(async () => status.resolve({ assets: [] }));
   expect(screen.getByRole("combobox", { name: "分集" })).toHaveTextContent("全部分集");
   expect(screen.getByRole("button", { name: "林夕", pressed: true })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("少女");
+  expect(scrollTo).toHaveBeenCalledWith({ top: 240, left: 0 });
 });

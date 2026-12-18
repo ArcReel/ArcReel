@@ -190,7 +190,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const [category, setCategory] = useState<AssetSheetType | "all">("all");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
-  const scroll = useStudioScrollMemory<HTMLDivElement>("assets.grid");
+  const scroll = useStudioScrollMemory<HTMLDivElement>(project && shownProject === location.project ? "assets.grid" : null);
   const search = query.trim().toLocaleLowerCase();
   const { types, groups } = useMemo(() => {
     const types = STUDIO_ASSET_TYPES.filter(kind => kind !== "product" || project?.content_mode === "ad" || !!Object.keys(project?.products ?? {}).length);
