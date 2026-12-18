@@ -223,3 +223,65 @@ async def test_a_submission_does_not_hold_back_others_while_its_grid_generates(f
     assert "沿用已在生成中的任务（未重复提交）" in second.value["summary"]
     assert read_generation_result(await first).succeeded == scene_ids
     assert len(set(enqueued)) == 1
+
+
+async def test_grid_planner_rejects_same_group_resolution_mismatch_and_isolates_group_cache(
+    fake_ctx: ToolHarness, monkeypatch
+) -> None:
+    """同组混用分辨率必须拒绝而不是静默拆分；跨分组缓存按 (model, resolution) 隔离大图门控。"""
+    import pytest
+
+    from lib.script.shot_models import GridImageModelMismatch
+    from server.services.grid import grid_submission
+
+    _enable_grid(fake_ctx, groups=1, per_group=2)
+    fake_ctx.pm.script_payload["segments"][0]["image_resolution"] = "2K"
+    fake_ctx.pm.script_payload["segments"][1]["image_resolution"] = "4K"
+
+    async def fake_gate(effective: dict[str, Any], **_kwargs: Any) -> bool:
+        return effective.get("_target_image_resolution") == "4K"
+
+    async def no_active(_grid_ids: list[str]) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(grid_submission, "resolve_large_grid_allowed", fake_gate)
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        with pytest.raises(GridImageModelMismatch) as exc_info:
+            await grid_submission.plan_grid_submission(
+                project=fake_ctx.pm.project_payload,
+                project_path=fake_ctx.project_path,
+                script=fake_ctx.pm.script_payload,
+                script_file="episode_1.json",
+                episode=1,
+                scene_ids=["E1S01", "E1S02"],
+                missing_only=False,
+                section=section,
+                active_grid_tasks=no_active,
+                large_grid_gate=fake_gate,
+            )
+    assert exc_info.value.key == "grid_image_config_mismatch"
+
+    _enable_grid(fake_ctx, groups=2, per_group=10)
+    for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
+        seg["image_resolution"] = "4K" if idx < 10 else "2K"
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        plan = await grid_submission.plan_grid_submission(
+            project=fake_ctx.pm.project_payload,
+            project_path=fake_ctx.project_path,
+            script=fake_ctx.pm.script_payload,
+            script_file="episode_1.json",
+            episode=1,
+            scene_ids=None,
+            missing_only=False,
+            section=section,
+            active_grid_tasks=no_active,
+            large_grid_gate=fake_gate,
+        )
+    chunk_sizes_by_group: dict[int, list[int]] = {}
+    for chunk in plan.chunks:
+        chunk_sizes_by_group.setdefault(chunk.group_index, []).append(len(chunk.scene_ids))
+    assert chunk_sizes_by_group[0] == [10]
+    assert max(chunk_sizes_by_group[1]) <= 9
+    assert sum(chunk_sizes_by_group[1]) == 10
