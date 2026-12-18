@@ -469,3 +469,40 @@ export function AssetGridSkeleton({ type = "character" }: { type?: AssetSheetTyp
     </div>)}
   </Skeleton>;
 }
+
+export function ProviderRowsSkeleton({ rows = 4 }: { rows?: number }) {
+  return <Skeleton className="divide-y divide-border/60">
+    {Array.from({ length: rows }, (_, i) => (
+      <div key={i} className="flex h-16 items-center gap-3 px-4">
+        <Bar className="size-4" /><Bar className="h-4 w-7 rounded-full" />
+        <div className="mr-auto w-1/2 space-y-2"><Bar className="h-3.5 w-1/2" /><Bar /></div>
+        <Bar className="h-6 w-14" />
+      </div>
+    ))}
+  </Skeleton>;
+}
+
+export function ProviderDetailSkeleton() {
+  return <Skeleton className="mx-auto flex w-full max-w-4xl flex-col gap-6 overflow-hidden px-4 pt-3 sm:px-6 xl:px-8">
+    <div className="flex items-center gap-3">
+      <Bar className="size-12" /><div className="w-1/2 space-y-2"><Bar className="h-6 w-2/3" /><Bar /></div>
+    </div>
+    <div className="surface-raised space-y-5 p-4"><Bar className="h-5 w-24" /><Bar className="h-12" /></div>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between"><Bar className="h-10 w-32" /><Bar className="h-8 w-1/3" /></div>
+      <Bar className="h-9" /><Bar className="h-11" /><ProviderRowsSkeleton />
+    </div>
+  </Skeleton>;
+}
+
+export function ProviderGallerySkeleton() {
+  return <Skeleton className="space-y-5 overflow-hidden p-6">
+    <div className="flex justify-between"><Bar className="h-9 w-1/3" /><Bar className="h-9 w-1/4" /></div>
+    <Bar className="h-5 w-24" />
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {Array.from({ length: 15 }, (_, i) => <div key={i} className="surface-raised flex items-center gap-3 p-4">
+        <Bar className="size-7" /><div className="w-2/3 space-y-2"><Bar className="h-4 w-3/4" /><Bar /></div>
+      </div>)}
+    </div>
+  </Skeleton>;
+}

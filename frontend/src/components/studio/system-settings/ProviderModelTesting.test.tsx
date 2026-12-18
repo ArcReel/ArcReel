@@ -110,8 +110,55 @@ describe("Unified model connection testing", () => {
     await screen.findByRole("alert");
     expect(add()).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByRole("button", { name: "获取模型" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "同步模型" })).toBeEnabled();
     expect(add()).toBeEnabled();
+  });
+
+  it("selects filtered rows, skips gated models and confirms only removable IDs", async () => {
+    const user = userEvent.setup();
+    const models = [
+      ...ALL_MODALITY_MODELS,
+      item({ model_id: "text-2", official: false, enabled: false }),
+      item({ model_id: "text-3", min_app_version_satisfied: false }),
+    ];
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: true });
+    const batch = vi.spyOn(API, "batchProviderModels").mockResolvedValue(undefined);
+    render(<ProviderModelList providerId="acme" providerName="Acme" />);
+    await user.type(await screen.findByRole("searchbox"), "text");
+    const all = screen.getByRole("checkbox", { name: "全选筛选结果" });
+    await user.click(screen.getByRole("checkbox", { name: "勾选「Text One」" }));
+    expect(all).toBePartiallyChecked();
+    expect(screen.getByRole("button", { name: "删除（0）" })).toBeDisabled();
+    await user.click(all);
+    expect(all).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "启用" }));
+    expect(batch).toHaveBeenCalledWith("acme", "enable", ["text-2"]);
+    await user.click(screen.getByRole("button", { name: "停用" }));
+    expect(batch).toHaveBeenCalledWith("acme", "disable", ["text-1"]);
+    await user.click(screen.getByRole("button", { name: "删除（1）" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("text-2")).toBeVisible();
+    expect(within(dialog).queryByText("text-1")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(batch).toHaveBeenCalledWith("acme", "delete", ["text-2"]);
+  });
+
+  it("syncs directly, reports the outcome and refreshes once", async () => {
+    const user = userEvent.setup();
+    const changed = vi.fn();
+    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [], discoverable: true });
+    const sync = vi.spyOn(API, "syncProviderModels").mockResolvedValue({
+      added: 2, updated: 1, removed: 0, skipped: ["unsupported"], warnings: ["region unavailable"],
+    });
+    render(<ProviderModelList providerId="acme" providerName="Acme" onModelsChanged={changed} />);
+    await user.click(await screen.findByRole("button", { name: "同步模型" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(sync).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "同步模型" }));
+    expect(await within(dialog).findByText("新增 2 · 更新 1 · 移除 0")).toBeVisible();
+    expect(within(dialog).getByText("region unavailable")).toBeVisible();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledWith("acme");
   });
 
   it("combines media, name or ID search and enabled filters without losing batch selections", async () => {

@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { ExternalLink } from "lucide-react";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -29,7 +30,7 @@ export function MarketSharedTab({
           </Link>
         </div>
       ) : submissions === null ? (
-        <p role="status" className="text-sm text-muted-foreground">{t(failed ? "common:load_failed" : "common:loading")}</p>
+        failed ? <p role="alert" className="text-sm text-muted-foreground">{t("common:load_failed")}</p> : <FileRowsSkeleton />
       ) : submissions.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
           {t("market_shared_empty")}

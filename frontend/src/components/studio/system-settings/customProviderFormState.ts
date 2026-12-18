@@ -6,17 +6,13 @@ import type {
   CapabilityOverrides,
   CustomProviderInfo,
   CustomProviderModelInput,
-  DiscoveredModel,
   EndpointDescriptor,
   EndpointKey,
-  FetchedProviderModel,
   MatchedCatalogEntry,
-  MediaType,
   PathOverrides,
   ProviderMultiplierInfo,
 } from "@/types";
 import { isComfyuiEndpoint, withDurationsOverride, type DiscoveryFormat } from "./customProviderHelpers";
-import type { FetchSelection } from "./FetchModelsDialog";
 
 
 export interface ModelRow {
@@ -73,33 +69,6 @@ export function newModelRow(partial?: Partial<ModelRow>): ModelRow {
     ...partial,
   };
   return { ...base, original_model_id: base.model_id, original_endpoint: base.endpoint };
-}
-
-export function fetchedToRow(selection: FetchSelection, isDefault: boolean): ModelRow {
-  const { model, endpoint, binding } = selection;
-  return newModelRow({
-    model_id: model.model_id,
-    display_name: model.model_id,
-    endpoint: endpoint ?? DEFAULT_ENDPOINT,
-    is_default: isDefault,
-    is_enabled: true,
-    entry_binding: binding ? `${binding.maker}/${binding.name}` : null,
-    matched_entry: binding ? undefined : model.matched_entry,
-  });
-}
-
-export function discoveredToFetched(m: DiscoveredModel, mediaOf: (endpoint: EndpointKey) => MediaType | undefined): FetchedProviderModel {
-  return {
-    model_id: m.model_id,
-    display_name: m.display_name,
-    media_type: m.media_type ?? mediaOf(m.endpoint) ?? "text",
-    recognized: m.recognized ?? !!m.matched_entry,
-    model_key: null,
-    matched_entry: m.matched_entry ?? null,
-    endpoint: m.endpoint,
-    endpoint_by_media_type: m.endpoint_by_media_type ?? null,
-    is_default: m.is_default,
-  };
 }
 
 function workersToStr(n?: number | null): string {

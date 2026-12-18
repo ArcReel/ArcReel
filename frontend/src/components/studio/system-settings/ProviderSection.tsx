@@ -1,6 +1,7 @@
+import { ProviderGallerySkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { providerSettingsPath, settingsSectionPath } from "@/app-routes";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
@@ -67,14 +68,7 @@ export function ProviderSection() {
       </div>
     );
   }
-  if (loading) {
-    return (
-      <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-        <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-        {t("loading_providers")}
-      </div>
-    );
-  }
+  if (loading && !active) return <ProviderGallerySkeleton />;
 
   if (!active) return <ProviderGallery vendors={vendors} cap={cap} query={query} setQuery={setQuery} />;
   const choices = vendors.map((v) => ({ label: v.label, value: (v.plans.find((p) => p.configured) ?? v.plans[0]).href }));

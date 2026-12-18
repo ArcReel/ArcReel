@@ -1,3 +1,5 @@
+import { ModelBatchBar, type BatchAction } from "./ModelBatchBar";
+import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Play, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,17 +14,15 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
-  AddProviderModelRequest,
   CatalogEntryHit,
   CustomEndpointInfo,
-  FetchedProviderModel,
   NewCatalogEntry,
   ProviderModelItem,
 } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
 import { ComfyuiModelDialog, ComfyuiWorkflowImport } from "./ComfyuiWorkflowImport";
 import { AddModelDialog } from "./AddModelDialog";
-import { FetchModelsDialog, type FetchSelection } from "./FetchModelsDialog";
+import { FetchModelsDialog } from "./FetchModelsDialog";
 import { ManualEntryDialog } from "./ManualEntryDialog";
 import { ModelTestConfirmDialog } from "./ModelTestConfirmDialog";
 import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
@@ -36,6 +36,7 @@ const MEDIA_ORDER = ["text", "image", "video", "audio"] as const;
 type Filter = "all" | "enabled";
 
 interface Props {
+  takeInitial?: () => ReturnType<typeof API.listProviderModels> | null;
   providerId: string;
   providerName: string;
   custom?: CustomProviderContext;
@@ -47,16 +48,8 @@ interface Props {
   mediaTypes?: readonly string[];
 }
 
-function addRequestFor({ model, mediaType, endpoint, binding }: FetchSelection, custom: boolean): AddProviderModelRequest {
-  return {
-    model_id: model.model_id,
-    media_type: mediaType,
-    ...(binding ? { entry_binding: `${binding.maker}/${binding.name}` } : {}),
-    ...(custom && endpoint ? { endpoint } : {}),
-  };
-}
-
 export function ProviderModelList({
+  takeInitial,
   providerId,
   providerName,
   custom,
@@ -120,7 +113,7 @@ export function ProviderModelList({
     const controller = new AbortController();
     listLoadingRef.current = true;
     voidCall(
-      API.listProviderModels(providerId, { signal: controller.signal })
+      (takeInitial?.() ?? API.listProviderModels(providerId, { signal: controller.signal }))
         .then((res) => {
           if (controller.signal.aborted) return;
           setModels(res.models);
@@ -135,7 +128,7 @@ export function ProviderModelList({
         }),
     );
     return () => controller.abort();
-  }, [providerId, connectionVersion, reloadKey, providerMultiplier, subscription]);
+  }, [providerId, connectionVersion, reloadKey, providerMultiplier, takeInitial]);
 
   const hasEndpoints = models?.some((m) => m.endpoint) ?? false;
   useEffect(() => {
@@ -247,42 +240,39 @@ export function ProviderModelList({
     [onModelsChanged],
   );
 
-  const loadFetched = useCallback(
-    (signal: AbortSignal) => API.discoverProviderModels(providerId, { signal }),
-    [providerId],
-  );
-  const isFetchedAdded = useCallback(
-    (fetched: FetchedProviderModel) =>
-      (models ?? []).some((m) =>
-        custom
-          ? m.model_id === fetched.model_id
-          : m.api_model_name === fetched.model_id &&
-            (fetched.model_key === null || m.model_id === fetched.model_key) &&
-            (m.enabled || !m.official),
-      ),
-    [models, custom],
-  );
-  const addFetched = useCallback(
-    async (selections: FetchSelection[]) => {
-      const errors: (string | null)[] = [];
-      for (const selection of selections) {
-        try {
-          await API.addProviderModel(providerId, addRequestFor(selection, !!custom));
-          errors.push(null);
-        } catch (err) {
-          errors.push(errMsg(err));
-        }
+  const [saving, setSaving] = useState(false);
+  const batchBusy = saving || pending.size > 0;
+  const changed = () => {
+    setReloadKey((k) => k + 1);
+    onModelsChanged?.();
+  };
+  const applyBatch = async (action: BatchAction, targets: ProviderModelItem[]) => {
+    const ids = targets.map((m) => m.model_id);
+    setSaving(true);
+    try {
+      await API.batchProviderModels(providerId, action, ids);
+      if (action === "delete") {
+        ids.forEach(testRunner.invalidateModel);
+        setSelectedIds(new Set());
       }
-      const addedCount = errors.filter((e) => e === null).length;
-      if (addedCount > 0) {
-        setReloadKey((k) => k + 1);
-        onModelsChanged?.();
-        pushToast(t("pm_fetch_added", { count: addedCount }), "success");
-      }
-      return errors;
-    },
-    [providerId, custom, onModelsChanged, pushToast, t],
-  );
+      changed();
+      pushToast(t("pm_batch_done", { count: ids.length }), "success");
+    } catch (err) {
+      pushToast(errMsg(err), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const sync = async () => {
+    setSaving(true);
+    try {
+      const result = await API.syncProviderModels(providerId);
+      if (result.added || result.updated || result.removed) changed();
+      return result;
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const addWithEntry = useCallback(
     async (query: string, entry: Pick<NewCatalogEntry, "maker" | "name" | "media_type">, create?: NewCatalogEntry) => {
@@ -341,10 +331,7 @@ export function ProviderModelList({
         open={fetchOpen}
         onOpenChange={setFetchOpen}
         providerName={providerName}
-        load={loadFetched}
-        isAdded={isFetchedAdded}
-        protocol={custom?.protocol}
-        onAdd={addFetched}
+        sync={sync}
       />
       <ModelTestConfirmDialog
         targets={confirmState?.targets ?? null}
@@ -379,7 +366,7 @@ export function ProviderModelList({
   };
 
   const showToolbar = !loadError && !!models?.length;
-  const showSearch = showToolbar && models.length >= 6;
+  const showSearch = showToolbar && (models.length >= 6 || query.length > 0);
   const actions = (
     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
       {comfyui && (
@@ -389,7 +376,7 @@ export function ProviderModelList({
         }} />
       )}
       {discoverable && !comfyui && (
-        <Button size="sm" variant="outline" onClick={() => setFetchOpen(true)}>
+        <Button size="sm" variant="outline" disabled={batchBusy || testRunner.running} onClick={() => setFetchOpen(true)}>
           <CloudDownload aria-hidden data-icon="inline-start" />
           {t("pm_fetch_models")}
         </Button>
@@ -469,10 +456,7 @@ export function ProviderModelList({
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
         {runningControls}
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <ProviderRowsSkeleton />
       </section>
     );
   }
@@ -487,9 +471,6 @@ export function ProviderModelList({
     (media === "all" || m.media_type === media) &&
     (!needle || m.model_id.toLowerCase().includes(needle) || m.display_name?.toLowerCase().includes(needle)),
   );
-  const visibleIds = new Set(visible.map((m) => m.model_id));
-  const hiddenSelectedCount = selectedModels.filter((m) => !visibleIds.has(m.model_id)).length;
-
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
@@ -524,23 +505,15 @@ export function ProviderModelList({
         </div>
       )}
 
-      {runningControls ?? (selectedModels.length > 0 && (
-        <div className={barClass}>
-          {hiddenSelectedCount > 0 && (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {t("pm_test_hidden_selected", { count: hiddenSelectedCount })}
-            </span>
-          )}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-              {t("pm_test_clear_selection")}
-            </Button>
-            <Button size="sm" variant="default" onClick={() => requestTest(selectedModels, { isBatch: true })}>
-              <Play aria-hidden data-icon="inline-start" />
-              {t("pm_test_selected", { count: selectedModels.length })}
-            </Button>
-          </div>
-        </div>
+      {runningControls ?? (showToolbar && (
+        <ModelBatchBar
+          visible={visible}
+          selected={selectedModels}
+          disabled={batchBusy}
+          onSelect={setSelectedIds}
+          onApply={(action, targets) => voidCall(applyBatch(action, targets))}
+          onTest={() => requestTest(selectedModels, { isBatch: true })}
+        />
       ))}
 
       {visible.length === 0 && (
@@ -599,13 +572,16 @@ export function ProviderModelList({
                 const rowTestState = testRunner.rowStates[model.model_id];
                 const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
                 return (
-                  <li key={model.model_id} className="flex flex-col gap-1.5 py-2 pr-3 pl-3.5 transition-colors hover:bg-muted/45">
+                  <li key={model.model_id} className={cn(
+                    "flex min-h-15 flex-col justify-center gap-1.5 py-2 pr-3 pl-3.5 transition-colors hover:bg-muted/45",
+                    selectedIds.has(model.model_id) && "bg-primary/5",
+                  )}>
                     <div className="flex items-center gap-2.5">
-                      {!versionUnmet && (
+                      {versionUnmet ? <span aria-hidden className="size-4 shrink-0" /> : (
                         <Checkbox
                           className="pointer-fine:opacity-60 hover:opacity-100 focus-visible:opacity-100 data-checked:opacity-100"
                           checked={selectedIds.has(model.model_id)}
-                          disabled={testRunner.running}
+                          disabled={saving || testRunner.running}
                           aria-label={t("pm_select_model", { name })}
                           onCheckedChange={(checked) => toggleSelected(model.model_id, checked === true)}
                         />
@@ -613,7 +589,7 @@ export function ProviderModelList({
                       <Switch
                         size="sm"
                         checked={model.enabled}
-                        disabled={versionUnmet || pending.has(model.model_id)}
+                        disabled={versionUnmet || saving || pending.has(model.model_id)}
                         aria-label={t("pm_enable_model", { name })}
                         onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
                       />
@@ -634,7 +610,7 @@ export function ProviderModelList({
                             size="xs"
                             variant="ghost"
                             className="text-muted-foreground hover:text-foreground"
-                            disabled={testRunner.running || rowBusy}
+                            disabled={saving || testRunner.running || rowBusy}
                             onClick={() => requestTest([model], { isBatch: false })}
                           >
                             {rowBusy ? (

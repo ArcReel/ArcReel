@@ -1,9 +1,10 @@
+import { readCustomProviders, readProviders } from "@/utils/providers/catalog-requests";
+import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
 import { Link } from "wouter";
 import { settingsSectionPath } from "@/app-routes";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
 import { API } from "@/api";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -43,8 +44,6 @@ import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
 import { fallbackOnNonAbort } from "@/utils/async";
 import {
   catalogDurations,
-  getCustomProviderModels,
-  getProviderModels,
   lookupCatalogVideoAudio,
   lookupResolutions,
   lookupVideoAudioControl,
@@ -130,7 +129,7 @@ function FieldHint({ id, children }: { id?: string; children: React.ReactNode })
 }
 
 export function MediaModelSection() {
-  const { t } = useTranslation("dashboard");
+  const { t, i18n } = useTranslation("dashboard");
 
   const [settings, setSettings] = useState<SystemConfigSettings | null>(null);
   const [options, setOptions] = useState<SystemConfigOptions | null>(null);
@@ -168,8 +167,8 @@ export function MediaModelSection() {
   const fetchConfig = useCallback(async () => {
     const [res, catalog, custom, autoBackends, changes] = await Promise.all([
       API.getSystemConfig(),
-      getProviderModels().catch(fallbackOnNonAbort("media-model-section:provider-models", [] as ProviderInfo[])),
-      getCustomProviderModels().catch(fallbackOnNonAbort("media-model-section:custom-provider-models", [] as CustomProviderInfo[])),
+      readProviders(i18n.language).catch(fallbackOnNonAbort("media-model-section:provider-models", [] as ProviderInfo[])),
+      readCustomProviders(i18n.language).catch(fallbackOnNonAbort("media-model-section:custom-provider-models", [] as CustomProviderInfo[])),
       API.getAutoBackends().catch(fallbackOnNonAbort("media-model-section:auto-backends", null)),
       API.getRecommendationChanges().catch(
         fallbackOnNonAbort("media-model-section:recommendation-changes", { changes: [] as RecommendationChange[] }),
@@ -182,7 +181,7 @@ export function MediaModelSection() {
     setAuto(autoBackends);
     setRecommendations(changes.changes);
     return res.settings;
-  }, []);
+  }, [i18n.language]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 依赖变更时异步拉取配置后回写
@@ -266,10 +265,7 @@ export function MediaModelSection() {
 
   if (!settings || !options) {
     return (
-      <div className="flex items-center gap-2 py-12 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" aria-hidden />
-        {t("common:loading")}
-      </div>
+      <ProviderRowsSkeleton rows={6} />
     );
   }
 

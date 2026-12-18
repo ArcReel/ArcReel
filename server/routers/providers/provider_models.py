@@ -740,6 +740,13 @@ async def add_provider_model(
         raise _raise_for(exc, _t) from exc
     await session.commit()
     await reload_user_added_models(session)
+    await _seed_after_add(session, provider_id)
+    return AddProviderModelResponse(
+        model=await _one_builtin_item(session, provider_id, added.model_id, _t), official=added.official
+    )
+
+
+async def _seed_after_add(session: AsyncSession, provider_id: str) -> None:
     try:
         await seed_starter_agent(session, provider_id)
         await session.commit()
@@ -747,9 +754,6 @@ async def add_provider_model(
         # The model is already committed. Another request can win the default Agent race.
         await session.rollback()
         logger.warning("添加模型后初始化默认 Agent 冲突 [%s]", provider_id)
-    return AddProviderModelResponse(
-        model=await _one_builtin_item(session, provider_id, added.model_id, _t), official=added.official
-    )
 
 
 _DISCOVERY_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
@@ -817,6 +821,129 @@ async def discover_provider_models(
         ],
         warnings=warnings,
     )
+
+
+class ModelBatchRequest(BaseModel):
+    model_ids: list[str] = Field(min_length=1)
+    action: Literal["enable", "disable", "delete"]
+
+
+@router.post("/{provider_id}/models/batch", status_code=204, dependencies=[Depends(reject_embedded_agent)])
+async def batch_provider_models(
+    provider_id: str,
+    body: ModelBatchRequest,
+    request: Request,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    """Validate the entire selection before writing. Official models cannot be deleted."""
+    ids = set(body.model_ids)
+    deleting = body.action == "delete"
+    enabled = body.action == "enable"
+    db_id = None
+    if is_custom_provider(provider_id):
+        db_id = await _custom_db_id(session, provider_id, _t)
+        rows = {r.model_id: r for r in await CustomProviderRepository(session).list_models(db_id)}
+        if missing := ids.difference(rows):
+            raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=min(missing)))
+        for mid in ids:
+            if deleting:
+                await remove_custom_model(session, db_id, mid, _t)
+            else:
+                rows[mid].is_enabled = enabled
+                if not enabled:
+                    rows[mid].is_default = False
+    else:
+        _require_builtin(provider_id, _t)
+        views = {v.model_id: v for v in catalog.provider_models(provider_id)}
+        if missing := ids.difference(views):
+            raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=min(missing)))
+        if deleting and (protected := sorted(mid for mid in ids if views[mid].official)):
+            raise HTTPException(status_code=422, detail=_t("builtin_model_not_removable", model=protected[0]))
+        repo = BuiltinProviderModelRepository(session)
+        for mid in sorted(ids):
+            if deleting:
+                await repo.delete(provider_id, mid)
+            else:
+                await repo.set_enabled(provider_id, mid, enabled)
+    if enabled:
+        await session.flush()
+        await seed_starter_agent(session, provider_id)
+    await session.commit()
+    if deleting and db_id is None:
+        await reload_user_added_models(session)
+    await invalidate_provider_caches(request)
+    if deleting and db_id is not None:
+        await cleanup_project_model_refs(db_id, ids)
+    return Response(status_code=204)
+
+
+class ModelSyncResponse(BaseModel):
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    skipped: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+@router.post("/{provider_id}/models/sync", dependencies=[Depends(reject_embedded_agent)])
+async def sync_provider_models(
+    provider_id: str,
+    request: Request,
+    _t: Translator,
+    session: AsyncSession = Depends(get_async_session),
+) -> ModelSyncResponse:
+    """Discovery may be partial or region-specific. Never remove missing models or re-enable existing ones."""
+    found = await discover_provider_models(provider_id, _t, session)
+    if found.not_applicable:
+        raise HTTPException(status_code=422, detail=found.reason or _t("discovery_not_applicable_builtin"))
+    result = ModelSyncResponse(warnings=[w.message for w in found.warnings])
+    db_id = None
+    rows: dict[str, CustomProviderModel] = {}
+    known: set[str] = set()
+    if is_custom_provider(provider_id):
+        db_id = await _custom_db_id(session, provider_id, _t)
+        rows = {r.model_id: r for r in await CustomProviderRepository(session).list_models(db_id)}
+        known.update(rows)
+    else:
+        # Include API aliases and gated models. add_builtin_model would otherwise enable a disabled official model.
+        for view in catalog.provider_models(provider_id) + catalog.version_gated_models(provider_id):
+            known.update((view.model_id, view.api_model_name))
+    for model in found.models:
+        mid = model.model_id.strip()
+        label = model.display_name.strip()
+        if mid in known:
+            row = rows.get(mid)
+            if row and row.display_name == mid and label and label != mid:
+                row.display_name = label
+                result.updated += 1
+            continue
+        known.add(mid)
+        try:
+            if db_id is None:
+                await builtin_models.add_builtin_model(session, provider_id, mid, media_type=model.media_type)
+            else:
+                row = await add_custom_model(
+                    session, db_id, mid, endpoint=model.endpoint, media_type=model.media_type, entry_binding=None, _t=_t
+                )
+                row.display_name = label or mid
+        except builtin_models.BuiltinModelError:
+            result.skipped.append(mid)
+            continue
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            result.skipped.append(mid)
+            continue
+        result.added += 1
+    if result.added or result.updated:
+        await session.commit()
+        if db_id is None:
+            await reload_user_added_models(session)
+        await invalidate_provider_caches(request)
+        if result.added:
+            await _seed_after_add(session, provider_id)
+    return result
 
 
 @router.post(
