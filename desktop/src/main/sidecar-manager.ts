@@ -94,6 +94,18 @@ export function spawnSidecar(
   child.once("error", (error) => {
     spawnError = String(error);
   });
+  // A descendant inheriting stdout can keep "close" pending after Python exits.
+  // Release the whole POSIX group even when the group leader exited first.
+  function killGroup() {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+        console.error(error);
+    }
+  }
+  if (!windows) child.once("exit", killGroup);
   const closed = new Promise<void>((resolve) => {
     child.once("close", (code, signal) => {
       log.end();
@@ -127,11 +139,7 @@ export function spawnSidecar(
             },
           );
         } else {
-          try {
-            process.kill(-pid, "SIGKILL");
-          } catch {
-            child.kill("SIGKILL");
-          }
+          killGroup();
         }
       }, 3000);
       await closed;

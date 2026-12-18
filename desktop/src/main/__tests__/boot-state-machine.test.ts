@@ -72,3 +72,23 @@ it("times each stage separately, never extends a stall on duplicates, disarms at
   expect(machine.snapshot.state).toBe("ready");
   await machine.stop();
 });
+it("waits for a pending shutdown even if a new request supersedes it", async () => {
+  const exit = Promise.withResolvers<void>();
+  const spawn = vi.fn(() => ({ tail: [], stop: () => exit.promise }));
+  const machine = new BootStateMachine({
+    publish: () => {},
+    preflight: () => ({ warnings: [], hardFailure: null }),
+    spawn,
+  });
+  await machine.start();
+  const shutdown = machine.stop();
+  await Promise.resolve();
+  expect(machine.snapshot.state).toBe("stopping");
+  const restart = machine.restart();
+  await Promise.resolve();
+  expect(spawn).toHaveBeenCalledTimes(1);
+  exit.resolve();
+  await Promise.all([shutdown, restart]);
+  expect(spawn).toHaveBeenCalledTimes(2);
+  await machine.stop();
+});
