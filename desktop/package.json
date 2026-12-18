@@ -11,7 +11,7 @@
     "test": "vitest run src",
     "build": "node scripts/build.mjs",
     "dev": "pnpm build && node scripts/launch-electron.mjs",
-    "e2e": "playwright test e2e --workers=1"
+    "e2e": "playwright test e2e --workers=1 --output=out/test-results"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

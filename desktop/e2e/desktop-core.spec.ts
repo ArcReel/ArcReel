@@ -1,0 +1,251 @@
+import {
+  test,
+  expect,
+  _electron,
+  type Page,
+  type ElectronApplication,
+} from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  unlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DesktopHost } from "../src/shared/desktop-bridge";
+
+declare global {
+  interface Window {
+    arcreelDesktop: DesktopHost;
+  }
+}
+const output =
+  process.platform === "win32"
+    ? join(tmpdir(), "arcreel-phase2-e2e")
+    : "/tmp/arcreel-phase2-e2e";
+mkdirSync(output, { recursive: true });
+test.setTimeout(240_000);
+let app: ElectronApplication | undefined;
+let root: string;
+test.beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ArcReel-"));
+});
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+});
+const profile = () => join(root, "profile");
+const data = () => join(root, "中文 数据");
+async function launch(port: number, record = true) {
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    ARCREEL_DESKTOP_USER_DATA_DIR: profile(),
+    ARCREEL_DATA_DIR: data(),
+    ARCREEL_DESKTOP_ALLOW_MULTI_INSTANCE: "1",
+    ARCREEL_DESKTOP_PREFERRED_PORT: String(port),
+    PYTHONPATH: "poison",
+    OPENAI_API_KEY: "poison",
+    HTTP_PROXY: "http://127.0.0.1:1",
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
+  app = await _electron.launch({
+    args: ["."],
+    env,
+    recordVideo: record
+      ? { dir: root, size: { width: 1400, height: 900 } }
+      : undefined,
+  });
+
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => console.error(error.message));
+  return page;
+}
+async function finish(page: Page, name: string) {
+  // Leave enough frames to inspect the destination in the recording.
+  await page.waitForTimeout(1200);
+  const video = page.video()!;
+  await app!.close();
+  app = undefined;
+  const python =
+    process.platform === "win32"
+      ? "../.venv/Scripts/python.exe"
+      : "../.venv/bin/python";
+  const ffmpeg = execFileSync(
+    python,
+    ["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
+    { encoding: "utf8" },
+  ).trim();
+  execFileSync(ffmpeg, [
+    "-loglevel",
+    "error",
+    "-y",
+    "-i",
+    await video.path(),
+    "-pix_fmt",
+    "yuv420p",
+    "-vcodec",
+    "libx264",
+    "-movflags",
+    "+faststart",
+    join(output, name + ".mp4"),
+  ]);
+}
+async function ready(page: Page) {
+  await page.waitForURL(/^arcreel-app:\/\/local\//, {
+    timeout: 120_000,
+    waitUntil: "domcontentloaded",
+  });
+  await expect(page.locator("#app-root button").first()).toBeVisible({
+    timeout: 15_000,
+  });
+  return page.evaluate(async () => {
+    const host = window.arcreelDesktop;
+    return {
+      version: host.bridgeVersion,
+      mode: host.mode,
+      url: host.target.loopbackUrl,
+      insets: host.window.getChromeInsets(),
+      internal: typeof window.__arcreelDesktopInternal,
+      versions: await host.app.getVersions(),
+      dataDir: (await host.fs.getDataDirInfo()).path,
+    };
+  });
+}
+test("cold boot, live bridge, range and SSE, persistent origin and forced shutdown", async () => {
+  const page = await launch(12410);
+  await expect(page.locator("#stage")).toHaveText(
+    /加载运行时|Loading the runtime|准备数据目录|Preparing the data folder|启动服务|Starting services/,
+    { timeout: 30000 },
+  );
+  await page.screenshot({ path: join(output, "boot-progress.png") });
+  const info = await ready(page);
+  expect(info).toMatchObject({
+    mode: "local",
+    version: 1,
+    url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
+    internal: "undefined",
+    insets:
+      process.platform === "darwin"
+        ? { left: 78, right: 0, height: 38 }
+        : { left: 0, right: 138, height: 38 },
+    dataDir: data(),
+    versions: { engineVersion: expect.any(String) },
+  });
+  expect(
+    await page.evaluate(
+      () =>
+        getComputedStyle(document.querySelector("#app-root")!, "::before")
+          .height,
+    ),
+  ).toBe("38px");
+  await expect(
+    page.locator('[data-slot="empty-content"] button'),
+  ).toBeVisible();
+  const tour = page.getByRole("dialog");
+  await expect(tour).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tour).toBeHidden();
+  await page.screenshot({
+    path: join(output, "arcreel-ready.png"),
+    animations: "disabled",
+  });
+  await page.evaluate(() => {
+    localStorage.setItem("restart-test", "saved");
+    window.arcreelDesktop.window.setTheme("dark", true);
+  });
+  const range = await page.evaluate(async () => {
+    const response = await fetch("/logo.svg", {
+      headers: { Range: "bytes=0-7" },
+    });
+    return [
+      response.status,
+      response.headers.get("content-range"),
+      (await response.arrayBuffer()).byteLength,
+    ];
+  });
+  expect(range).toEqual([206, expect.stringMatching(/^bytes 0-7\//), 8]);
+  const events = await page.evaluate(async () => {
+    const path = "/api/v1/projects";
+    const write = async (url: string, method: string, payload: object) => {
+      const response = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw Error(await response.text());
+    };
+    await write(path, "POST", {
+      name: "stream-test",
+      title: "Before",
+      generation_mode: "storyboard",
+    });
+    const project = path + "/stream-test";
+    const res = await fetch(project + "/events/stream", {
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) throw Error(await res.text());
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    const first = await reader.read();
+    await write(project, "PATCH", { title: "After" });
+    const next = await reader.read();
+    await reader.cancel();
+    return [first.value, next.value];
+  });
+  expect(events[0]).toContain("snapshot");
+  expect(events[1]).toBeTruthy();
+  await finish(page, "boot-to-ready");
+  const second = await launch(0, false);
+  expect(
+    await app!.evaluate(({ nativeTheme }) => nativeTheme.themeSource),
+  ).toBe("dark");
+  const restarted = await ready(second);
+  expect(restarted.url).not.toBe(info.url);
+  expect(
+    await second.evaluate(() => localStorage.getItem("restart-test")),
+  ).toBe("saved");
+  const prefix = "__ARCREEL_BOOT__:";
+  const pids = readFileSync(join(profile(), "logs", "desktop.log"), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => JSON.parse(line.slice(prefix.length)))
+    .filter((event) => event.stage === "boot")
+    .map((event): number => event.pid);
+  expect(pids).toHaveLength(2);
+  expect(app!.process().kill("SIGKILL")).toBe(true);
+  app = undefined;
+  await expect
+    .poll(
+      () =>
+        pids.filter((pid) => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      { timeout: 5000, intervals: [100] },
+    )
+    .toEqual([]);
+});
+test("diagnose invalid data folder and recover on retry", async () => {
+  writeFileSync(data(), "unwritable");
+  const page = await launch(0);
+  await expect(page.locator("#maintenance p")).toHaveText(
+    /数据目录|data folder/,
+  );
+  await page.screenshot({ path: join(output, "maintenance-page.png") });
+  await page.waitForTimeout(1200);
+  await page.locator("summary").click();
+  await expect(page.locator("pre")).toContainText("Data directory");
+  await page.waitForTimeout(800);
+  unlinkSync(data());
+  await page.locator("#retry").click();
+  await ready(page);
+  await finish(page, "maintenance-recovery");
+});
