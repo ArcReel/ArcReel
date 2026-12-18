@@ -28,7 +28,9 @@ _OBJECT_STORAGE_CHANGED: LocalFailureCode = "object_storage_changed"
 def _ingest_links(connection_id: int) -> Select[int]:
     """仅筛选实际依赖该对象存储连接（旧桶）的未定论入库任务，绝不误伤走实例公网回源的租约。"""
     formal_ids = select(FormalObject.id).where(FormalObject.connection_id == connection_id)
-    formal_holders = select(FormalObjectRef.project_name).where(FormalObjectRef.object_id.in_(formal_ids))
+    formal_holders = select(FormalObjectRef.holder_id).where(
+        FormalObjectRef.holder_kind == "task", FormalObjectRef.object_id.in_(formal_ids)
+    )
     relay_links = select(RelayObject.link_id).where(RelayObject.connection_id == connection_id)
     bucket_lease_holders = select(ExternalImageLease.holder_key).where(
         ExternalImageLease.connection_id == connection_id,

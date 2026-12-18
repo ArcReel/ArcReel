@@ -416,6 +416,8 @@ async def execute_image_edit_task(
                 selected=selected_source,
             )
 
+        source_digest = frozen_references.visual_references[0].content_digest
+
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
             if resource_type == DERIVATIVE_TASK_TYPE:
                 return derivative_sheet_commit_callback(
@@ -427,6 +429,7 @@ async def execute_image_edit_task(
                     basis=edit_basis,
                     outcome_box=outcome_box,
                     project_manager=get_project_manager(),
+                    request_basis=source_digest,
                 )
             if resource_type == "storyboard":
                 return storyboard_formal_image_callback(
@@ -440,6 +443,7 @@ async def execute_image_edit_task(
                     basis=edit_basis,
                     outcome_box=outcome_box,
                     project_manager=get_project_manager(),
+                    request_basis=source_digest,
                 )
             return asset_sheet_formal_image_callback(
                 asset_type=resource_type,
@@ -452,6 +456,7 @@ async def execute_image_edit_task(
                 basis=edit_basis,
                 outcome_box=outcome_box,
                 project_manager=get_project_manager(),
+                request_basis=source_digest,
             )
 
         return await run_formal_image_task(

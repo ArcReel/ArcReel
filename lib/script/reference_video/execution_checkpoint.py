@@ -16,10 +16,13 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, Literal, Self, cast
 
+from pydantic import BaseModel, ConfigDict
+
 from arcreel_market_core.video_backend_contract import VideoAudioMode
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.db.engine import AsyncSessionFactory
+from lib.generation.spec import ExecutionScope, GenerationSpec
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_noninterruptible_sync
 from lib.infra.content_digest import canonical_json, canonical_json_digest, sha256_file_with_size
 from lib.infra.json_io import atomic_write_json, load_json
@@ -1155,10 +1158,59 @@ class StoryboardSubmissionCheckpoint(_VideoSubmissionCheckpoint):
     ARTIFACT_VISUAL_BASIS_KIND = "artifact-visual/video-storyboard"
 
 
-VideoSubmissionCheckpoint = ReferenceSubmissionCheckpoint | StoryboardSubmissionCheckpoint
+class FreeVideoSubmissionCheckpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["free_video_submit"] = "free_video_submit"
+    task_id: str
+    scope_kind: ExecutionScope
+    project_name: str | None
+    script_file: None = None
+    provider_id: str
+    provider_model_id: str
+    endpoint_guard: str
+    spec: GenerationSpec
+
+    def to_dict(self) -> dict[str, Any]:
+        return self.model_dump(mode="json")
+
+    @classmethod
+    def load(cls, task: dict[str, Any]) -> Self:
+        cp = cls.model_validate(task["execution_checkpoint_json"])
+        _require_task_id(cp.task_id)
+        if (
+            task.get("task_type") != "free_video"
+            or cp.spec.task_type != "free_video"
+            or cp.spec.media_type != "video"
+            or cp.spec.provider_id != cp.provider_id
+            or cp.spec.model_id != cp.provider_model_id
+            or cp.scope_kind != cp.spec.scope_kind
+            or cp.project_name != cp.spec.project_name
+            or any(
+                task.get(k) != getattr(cp, k)
+                for k in ("task_id", "project_name", "scope_kind", "script_file", "provider_id")
+            )
+        ):
+            raise ValueError("free video checkpoint identity mismatch")
+        return cp
 
 
-def checkpoint_version_metadata(checkpoint: VideoSubmissionCheckpoint) -> dict[str, object]:
+def free_staging_path(task: dict[str, Any]) -> Path:
+    from lib.project.project_manager import get_project_manager
+
+    _require_task_id(task["task_id"])
+    manager = get_project_manager()
+    if task["scope_kind"] == "global":
+        root = manager.data_root / "runtime" / "global-video-staging"
+    else:
+        root = manager.get_project_path(task["project_name"]) / ".arcreel" / "video_staging"
+    return safe_join(root, task["task_id"])
+
+
+FormalVideoSubmissionCheckpoint = ReferenceSubmissionCheckpoint | StoryboardSubmissionCheckpoint
+VideoSubmissionCheckpoint = FormalVideoSubmissionCheckpoint | FreeVideoSubmissionCheckpoint
+
+
+def checkpoint_version_metadata(checkpoint: FormalVideoSubmissionCheckpoint) -> dict[str, object]:
     """Source facts shared by normal and resumed paid-version registration."""
 
     metadata: dict[str, object] = {
@@ -1206,6 +1258,8 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     if not isinstance(raw, dict):
         raise ValueError("execution checkpoint must be a JSON object")
     kind = raw.get("kind")
+    if kind == "free_video_submit":
+        return FreeVideoSubmissionCheckpoint.load(task)
     checkpoint_type: type[ReferenceSubmissionCheckpoint] | type[StoryboardSubmissionCheckpoint]
     if kind == _CHECKPOINT_KIND:
         checkpoint_type = ReferenceSubmissionCheckpoint
@@ -1259,7 +1313,7 @@ def classify_video_resume_state(
         return VideoResumeState.IDENTITY_UNRECOVERABLE, None
     try:
         checkpoint = load_task_video_checkpoint(task)
-    except TypeError, ValueError:
+    except TypeError, ValueError, IndexError:
         return VideoResumeState.IDENTITY_UNRECOVERABLE, None
     return VideoResumeState.READY, checkpoint
 
@@ -1267,6 +1321,8 @@ def classify_video_resume_state(
 __all__ = [
     "CHECKPOINT_SCHEMA_VERSION",
     "CURRENCY_CHECKPOINT_SCHEMA_VERSIONS",
+    "FormalVideoSubmissionCheckpoint",
+    "FreeVideoSubmissionCheckpoint",
     "ProviderAssetReference",
     "ProviderMediaInput",
     "ReferenceExecutionIdentityError",
@@ -1279,6 +1335,7 @@ __all__ = [
     "classify_video_resume_state",
     "cleanup_staged_provider_media",
     "cleanup_staged_provider_media_async",
+    "free_staging_path",
     "load_task_reference_checkpoint",
     "load_task_video_checkpoint",
     "stage_provider_media",

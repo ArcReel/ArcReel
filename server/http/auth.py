@@ -462,6 +462,11 @@ async def get_current_user(
     """
     if not is_auth_enabled():
         return _anonymous_user()
+    return await require_bearer_user(token)
+
+
+async def require_bearer_user(token: str | None) -> CurrentUserInfo:
+    """Verify a bearer even on instances with anonymous workbench access."""
     if not token:
         raise HTTPException(
             status_code=401,

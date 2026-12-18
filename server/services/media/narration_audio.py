@@ -151,6 +151,8 @@ async def generate_narration_audio(
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
+    *,
+    preview: bool = False,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
         script_filename = request.value.script
@@ -163,6 +165,9 @@ async def generate_narration_audio(
             )
 
         script, project = await run_sync_transaction(load_inputs)
+        from lib.generation.spec import request_settings
+
+        project = request_settings(project)
         try:
             settings = await services.capabilities.resolve_tts_synthesis_settings(project)
         except NarrationConfigError as exc:
@@ -236,6 +241,21 @@ async def generate_narration_audio(
             for state in targets
         ]
 
+        if preview:
+            preflight = builder.build()
+            return ToolOutcome(
+                value={
+                    "targets": [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs],
+                    "skipped": [
+                        {"unit_id": item.unit_id, "reason": item.problem.code}
+                        for item in preflight.items
+                        if item.problem
+                    ]
+                    + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
+                    "estimated_cost": None,
+                    "unpriced_count": len(specs),
+                }
+            )
         submitted = await submit_media_generation(
             scope=scope,
             caller=caller,

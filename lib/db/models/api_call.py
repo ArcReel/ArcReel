@@ -13,7 +13,8 @@ class ApiCall(TimestampMixin, UserOwnedMixin, Base):
     __tablename__ = "api_calls"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    project_name: Mapped[str] = mapped_column(String, nullable=False)
+    scope_kind: Mapped[str] = mapped_column(String, server_default="project")
+    project_name: Mapped[str | None] = mapped_column(String)
     call_type: Mapped[str] = mapped_column(String, nullable=False)
     model: Mapped[str] = mapped_column(String, nullable=False)
     prompt: Mapped[str | None] = mapped_column(Text)

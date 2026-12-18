@@ -146,14 +146,14 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
     } <= embedded.keys()
     assert "付费生成" in embedded["write_script"].description
     assert embedded["redo_script"].annotations.destructive_hint
-    assert embedded["preview_video_generation"].annotations.read_only_hint
-    assert "付费生成" in embedded["submit_video_generation"].description
+    assert embedded["estimate_generation"].annotations.read_only_hint
+    assert "付费生成" in embedded["submit_generation"].description
     assert not embedded["rename_timeline"].annotations.destructive_hint
     assert embedded["delete_timeline"].annotations.destructive_hint
-    for name in ("preview_video_generation", "submit_video_generation", "rename_timeline", "delete_timeline"):
+    for name in ("estimate_generation", "submit_generation", "rename_timeline", "delete_timeline"):
         schema = embedded[name].input_schema
         assert schema["additionalProperties"] is False
-        assert {"preview", "action"}.isdisjoint(schema["properties"])
+        assert {"preview"}.isdisjoint(schema["properties"])
     assert external.keys() - embedded.keys() == {"list_projects", "create_project"}
     for name, tool in external.items():
         assert isinstance(tool_risk(name), ToolRisk), name
@@ -366,12 +366,22 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
         Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
         first = await session.call_tool(
-            "generate_assets",
-            {"project": "demo", "type": "character", "names": ["张三", "李四"]},
+            "submit_generation",
+            {
+                "project": "demo",
+                "target": "asset_sheets",
+                "force": True,
+                "unit_ids": ["character/张三", "character/李四"],
+            },
         )
         second = await session.call_tool(
-            "generate_assets",
-            {"project": "demo", "type": "character", "names": ["张三", "李四"]},
+            "submit_generation",
+            {
+                "project": "demo",
+                "target": "asset_sheets",
+                "force": True,
+                "unit_ids": ["character/张三", "character/李四"],
+            },
         )
         first_batch = first.structured_content["generation_batch"]
         second_batch = second.structured_content["generation_batch"]
@@ -427,7 +437,13 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
         Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
         submitted = await session.call_tool(
-            "generate_assets", {"project": "demo", "type": "character", "names": ["Before", "Busy", "After"]}
+            "submit_generation",
+            {
+                "project": "demo",
+                "target": "asset_sheets",
+                "force": True,
+                "unit_ids": ["character/Before", "character/Busy", "character/After"],
+            },
         )
         assert not submitted.is_error
         assert submitted.structured_content is not None
@@ -513,8 +529,8 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
     async with remote_batch_server.session_manager.run():
         first = await call_as(
             "arc-user-a",
-            "generate_assets",
-            {"project": "demo", "type": "character", "names": ["张三"]},
+            "submit_generation",
+            {"project": "demo", "target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]},
         )
         first_batch = first.structured_content["generation_batch"]
         foreign_read = await call_as(
@@ -524,8 +540,8 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
         )
         second = await call_as(
             "arc-user-b",
-            "generate_assets",
-            {"project": "demo", "type": "character", "names": ["张三"]},
+            "submit_generation",
+            {"project": "demo", "target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]},
         )
         foreign_cancel = await call_as(
             "arc-user-b",
@@ -644,11 +660,73 @@ async def test_pending_items_are_shared_advice_and_never_gate_saves(remote_proje
             transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
         ) as http,
         Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
-        session_mcp_client(project_name="demo", data_root=remote_projects.data_root, role="review") as review,
+        session_mcp_client(project_name="demo", data_root=remote_projects.data_root, role="general") as child,
     ):
-        for host, args in ((remote, {"project": "demo"}), (review, {})):
+        for host, args in ((remote, {"project": "demo"}), (child, {})):
             tool = next(t for t in (await host.list_tools()).tools if t.name == "get_pending_items")
             assert tool.annotations.read_only_hint
             result = await host.call_tool(tool.name, args)
             assert not result.is_error
             assert result.structured_content == data
+
+
+async def test_material_ticket_bound_to_project_and_bearer(remote_projects, remote_batch_server, monkeypatch):
+    import wave
+
+    from server.http import auth
+    from server.routers import materials
+    from tests.fakes import use_project_manager
+
+    use_project_manager(monkeypatch, remote_projects)
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+
+    async def verify(token):
+        return {"sub": "apikey:user-a", "via": "apikey"} if token == "arc-user-a" else None
+
+    monkeypatch.setattr(auth, "verify_api_key", verify)
+    remote_projects.create_project("other", content_mode="drama")
+    remote_projects.create_project_metadata("other", "Other", "", "drama")
+    server, _ = remote_batch_server
+    app = _mounted(server)
+    app.include_router(materials.router, prefix="/api/v1")
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        wav.writeframes(b"\0\0" * 8000)
+    url = "/api/v1/projects/demo/materials/upload-ticket"
+    async with (
+        server.session_manager.run(),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as client,
+    ):
+        files = {"file": ("voice.wav", audio.getvalue(), "audio/wav")}
+        assert (await client.post(url, files=files)).status_code == 401
+        monkeypatch.setenv("AUTH_ENABLED", "false")
+        assert (await client.post(url, files=files, headers={"Authorization": "Bearer arc-invalid"})).status_code == 401
+        response = await client.post(url, files=files, headers={"Authorization": "Bearer arc-user-a"})
+        assert response.status_code == 200, response.text
+        ticket = response.json()["upload_ticket"]
+        directory = remote_projects.data_root / "runtime" / "material-upload-tickets"
+        assert (directory / ticket / "upload.wav").is_file()
+
+        async def call(token, project, **args):
+            async with (
+                httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=app),
+                    headers={"Authorization": f"Bearer {token}"},
+                    follow_redirects=True,
+                ) as http,
+                Client(streamable_http_client("http://localhost/mcp", http_client=http)) as mcp,
+            ):
+                return await mcp.call_tool("import_material", {"project": project, **args})
+
+        assert (await call("arc-user-a", "other", upload_ticket=ticket)).is_error
+        assert (await call("arc-user-b", "demo", upload_ticket=ticket)).is_error
+        assert (await call("arc-user-a", "demo", local_path="voice.wav")).is_error
+        imported = await call("arc-user-a", "demo", upload_ticket=ticket, purpose="soundtrack")
+        assert not imported.is_error, imported
+        item = imported.structured_content["material"]
+        assert item["source_kind"] == "import"
+        assert item["media_type"] == "audio"
+        assert item["source_detail"] == {"original_filename": "voice.wav", "purpose": "soundtrack"}
+        assert not list(directory.iterdir())
+        assert (await call("arc-user-a", "demo", upload_ticket=ticket)).is_error

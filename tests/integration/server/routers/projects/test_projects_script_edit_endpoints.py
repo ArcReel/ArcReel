@@ -113,6 +113,8 @@ class TestProjectsRouter:
                     "transition_to_next": "fade",
                     "note": "备注",
                     "image_model": "custom-1/art",
+                    "image_resolution": "2K",
+                    "video_resolution": "1080p",
                     "video_model": "custom-2/movie",
                 },
             )
@@ -124,16 +126,25 @@ class TestProjectsRouter:
             assert seg["props"] == []
             assert seg["note"] == "备注"
             assert seg["image_model"] == "custom-1/art"
+            assert seg["image_resolution"] == "2K"
+            assert seg["video_resolution"] == "1080p"
             assert "transition_to_next" not in seg
 
             untouched = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
-                json={"base_revision": 2, "script_file": "episode_1.json", "duration_seconds": 7, "image_model": None},
+                json={
+                    "base_revision": 2,
+                    "script_file": "episode_1.json",
+                    "duration_seconds": 7,
+                    "image_model": None,
+                    "image_resolution": None,
+                },
             )
             assert untouched.status_code == 200
             seg2 = pm.load_script("ready", "episode_1.json")["segments"][0]
             assert seg2["duration_seconds"] == 7
             assert seg2.get("image_model") is None
+            assert seg2.get("image_resolution") is None
             assert seg2["video_model"] == "custom-2/movie"
             assert seg2["characters_in_segment"] == ["Bob", "Café"]
             assert seg2["scenes"] == ["Castle"]

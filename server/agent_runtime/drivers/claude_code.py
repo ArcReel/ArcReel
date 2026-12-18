@@ -58,7 +58,6 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_claude_cli_env
-from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -402,7 +401,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._account_ref: str | None = None
         self._capabilities = _claude_code_capabilities()
         self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
-            "approval-required" if spec.role == "review" else spec.permission_mode
+            "approval-required" if spec.role == "probe" else spec.permission_mode
         )
 
     @property
@@ -431,7 +430,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 },
             }
 
-        if self._spec.role != "review":
+        if self._spec.role != "probe":
             for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
@@ -468,7 +467,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                     servers[srv.name] = http_entry
 
         self._mcp_env_vars = mcp_env
-        if not servers and not self._spec.mcp_servers:
+        if not servers and not self._spec.mcp_servers and self._spec.role != "probe":
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-claude-mcp-"))
         self._temp_dir = tmp_dir
@@ -529,7 +528,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
         if mcp_config_path is not None:
             cmd.extend(["--mcp-config", str(mcp_config_path), "--strict-mcp-config"])
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             cmd.extend(["--tools", ""])
 
         if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
@@ -745,14 +744,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         raw_tool_input = req_data.get("input")
         tool_input: dict[str, Any] = raw_tool_input if isinstance(raw_tool_input, dict) else {}
 
-        if self._spec.role == "review":
-            if (
-                self._spec.allow_review_tools
-                and tool_name.startswith("mcp__arcreel__")
-                and tool_name.removeprefix("mcp__arcreel__") in REVIEW_ROLE_TOOL_IDS
-            ):
-                return {"behavior": "allow", "updatedInput": tool_input}
-            return {"behavior": "deny", "message": "Review sessions are read-only"}
+        if self._spec.role == "probe":
+            return {"behavior": "deny", "message": "Connection probes cannot use tools"}
         if tool_name == "AskUserQuestion":
             if self._spec.on_question is None:
                 return {"behavior": "deny", "message": "Interactive user questions are unavailable in this session"}
@@ -818,7 +811,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = self.capabilities.resolve_permission_mode(
-            "approval-required" if self._spec.role == "review" else mode
+            "approval-required" if self._spec.role == "probe" else mode
         )
         cli_mode = _CLAUDE_PERMISSION_MODE_MAP[effective]
         try:

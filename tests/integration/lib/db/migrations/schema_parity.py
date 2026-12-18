@@ -251,7 +251,8 @@ def _assert_postgres_dedupe_index_parity(sync_conn: sa.Connection) -> None:
         text(
             f"SELECT status, ({db_pred}) IS TRUE AS actual_match, ({orm_where_sql}) IS TRUE AS orm_match "
             "FROM (VALUES ('queued'), ('running'), ('succeeded'), ('failed'), ('cancelled'), ('\"queued\"')) "
-            "AS probe(status)"
+            "AS probe(status) CROSS JOIN (VALUES ('project'),('global')) AS scope(scope_kind) "
+            "CROSS JOIN (VALUES ('storyboard'),('free_image'),('free_video')) AS kind(task_type)"
         )
     ).all()
     for status, actual_match, orm_match in probe_rows:

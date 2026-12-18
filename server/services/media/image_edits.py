@@ -232,6 +232,8 @@ async def edit_images(
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
+    *,
+    preview: bool = False,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
         resource_type = request.value.resource_type
@@ -262,7 +264,9 @@ async def edit_images(
         builder = GenerationResultBuilder(_OPERATION, GenerationSelectionMode.EXPLICIT)
         states: dict[str, GenerationTargetState] = {}
 
-        i2i_problem = await _i2i_unavailable_problem(project, config_resolver=services.capabilities)
+        from lib.generation.spec import request_settings
+
+        i2i_problem = await _i2i_unavailable_problem(request_settings(project), config_resolver=services.capabilities)
         if i2i_problem is not None:
             seen: set[str] = set()
             for edit in edits:
@@ -291,6 +295,21 @@ async def edit_images(
         if not specs and not builder.recorded_ids:
             return tool_problem("\n".join([*warnings, "没有可执行的编辑任务"]))
 
+        if preview:
+            preflight = builder.build()
+            return ToolOutcome(
+                value={
+                    "targets": [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs],
+                    "skipped": [
+                        {"unit_id": item.unit_id, "reason": item.problem.code}
+                        for item in preflight.items
+                        if item.problem
+                    ]
+                    + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
+                    "estimated_cost": None,
+                    "unpriced_count": len(specs),
+                }
+            )
         submitted = await submit_media_generation(
             scope=scope,
             caller=caller,

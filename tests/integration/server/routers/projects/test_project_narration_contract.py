@@ -201,7 +201,9 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
     assert (await queue.list_tasks(project_name="demo"))["total"] == 0
 
     harness = ToolHarness("demo", tmp_path, pm, config_resolver=ConfigResolver(db_factory), queue=queue)
-    agent_result = await run_declared_tool("generate_narration_audio", harness, {"script": "episode_1.json"})
+    agent_result = await run_declared_tool(
+        "submit_generation", harness, {"target": "narration_audio", "script_file": "episode_1.json"}
+    )
     assert agent_result.problem is not None
     assert agent_result.problem.code == expected_code
     assert (await queue.list_tasks(project_name="demo"))["total"] == 0

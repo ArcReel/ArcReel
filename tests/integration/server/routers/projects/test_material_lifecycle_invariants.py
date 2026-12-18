@@ -27,7 +27,6 @@ from lib.material.formal_objects import (
     reconcile_and_collect,
     reconcile_project_references,
 )
-from lib.material.global_library import library_holder
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from server.routers.assets import assets
@@ -264,7 +263,7 @@ class MaterialLifecycle(RuleBasedStateMachine):
             assert (self.data_root / asset.image_path).read_bytes() == content
             assert asset.image_storage is not None
             assert asset.image_storage["key"] == key(content)
-            refs[content, library_holder(asset.id), asset.image_content_id, "active"] += 1
+            refs[content, asset.id, asset.image_content_id, "active"] += 1
 
         stored = self.collectible | {content for content, *_ in refs}
 
@@ -278,7 +277,7 @@ class MaterialLifecycle(RuleBasedStateMachine):
                     await session.execute(
                         select(
                             FormalObject.object_key,
-                            FormalObjectRef.project_name,
+                            FormalObjectRef.holder_id,
                             FormalObjectRef.content_version_id,
                             FormalObjectRef.state,
                         ).join(FormalObjectRef, FormalObjectRef.object_id == FormalObject.id)

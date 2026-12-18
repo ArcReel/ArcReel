@@ -11,7 +11,7 @@ from mcp.client.stdio import stdio_client
 
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.drivers import acp
-from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
+from server.agent_toolset.toolset import SESSION_ALLOWED_TOOL_IDS
 from server.mcp.session_mcp import (
     SessionMCPHost,
     SessionMCPLoopbackServer,
@@ -54,7 +54,7 @@ async def test_session_mcp_stdio_bridge_real_subprocess_handshake(
         session_id="sess-smoke",
         project_name="smoke",
         data_root=pm.data_root,
-        role="review",
+        role="general",
     )
     host = SessionMCPHost(
         registry=registry,
@@ -83,4 +83,4 @@ async def test_session_mcp_stdio_bridge_real_subprocess_handshake(
             tools_result = await proc_client.list_tools()
 
     tool_names = {tool.name for tool in tools_result.tools}
-    assert tool_names == set(REVIEW_ROLE_TOOL_IDS)
+    assert tool_names == set(SESSION_ALLOWED_TOOL_IDS)

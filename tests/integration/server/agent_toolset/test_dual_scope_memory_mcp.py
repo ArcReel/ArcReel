@@ -47,7 +47,7 @@ async def _call_session_mcp(host: SessionMCPHost, token: str, tool: str, args: d
         return await mcp_session.call_tool(tool, args)
 
 
-async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_trash_and_review_boundary(
+async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_trash_and_general_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for env_key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
@@ -65,11 +65,11 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
         permissions=SessionPermissions(prompt=allow_once),
     )
     tok_b = registry.issue(session_id="sess-b", project_name="proj-b", data_root=pm.data_root, role="main")
-    tok_review = registry.issue(
-        session_id="sess-review",
+    tok_general = registry.issue(
+        session_id="sess-general",
         project_name="proj-a",
         data_root=pm.data_root,
-        role="review",
+        role="general",
         parent_session_id="sess-a",
         parent_tool_call_id="toolu_1",
     )
@@ -128,32 +128,32 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
         )
         assert search_proj_from_b.structured_content["project_memory_search"]["hits"] == []
 
-        review_read = await _call_session_mcp(
+        general_read = await _call_session_mcp(
             session_host,
-            tok_review.token,
+            tok_general.token,
             "search_project_memory",
             {"query": "青灰水墨"},
         )
-        assert not review_read.is_error
-        assert [h["filename"] for h in review_read.structured_content["project_memory_search"]["hits"]] == [
+        assert not general_read.is_error
+        assert [h["filename"] for h in general_read.structured_content["project_memory_search"]["hits"]] == [
             "visual-style.md"
         ]
 
-        review_write_proj = await _call_session_mcp(
+        general_write_proj = await _call_session_mcp(
             session_host,
-            tok_review.token,
+            tok_general.token,
             "write_project_memory",
             {"filename": "forbidden.md", "content": "nope"},
         )
-        assert review_write_proj.is_error
+        assert general_write_proj.is_error
 
-        review_write_user = await _call_session_mcp(
+        general_write_user = await _call_session_mcp(
             session_host,
-            tok_review.token,
+            tok_general.token,
             "write_user_memory",
             {"filename": "forbidden.md", "content": "nope"},
         )
-        assert review_write_user.is_error
+        assert general_write_user.is_error
 
         async with (
             httpx2.AsyncClient(

@@ -285,6 +285,7 @@ class PlannerInputObservation:
 
     def __init__(self, planner: PlannerBase) -> None:
         self._planner = planner
+        self.project_dir = planner.project_dir
         self._committed: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None
 
     def observe(self, artifact_path: str) -> ObservedFile | None:

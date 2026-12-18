@@ -106,7 +106,7 @@ def map_codex_policies(
     requested: PermissionMode,
     *,
     project_cwd: Path,
-    role: Literal["main", "general", "review"] = "main",
+    role: Literal["main", "general", "probe"] = "main",
     supported_modes: list[PermissionMode] | None = None,
     enforces_approval_required: bool = True,
 ) -> CodexPolicyMapping:
@@ -123,7 +123,7 @@ def map_codex_policies(
         else CODEX_CAPABILITIES.supported_permission_modes,
         enforces_approval_required=enforces_approval_required,
     )
-    if role == "review":
+    if role == "probe":
         return CodexPolicyMapping(
             effective_mode="approval-required",
             sandbox_mode="read-only",
@@ -664,10 +664,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 ]
             )
 
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
+            overrides.extend(
+                ["-c", "features.shell_tool=false", "-c", 'web_search="disabled"', "-c", "features.multi_agent=false"]
+            )
             for existing_name in sorted(_discover_configured_mcp_names(codex_home, self._spec.project_cwd)):
-                if existing_name.lower() not in RESERVED_MCP_SERVER_NAMES:
-                    overrides.extend(["-c", f"mcp_servers.{_toml_key(existing_name)}.enabled=false"])
+                overrides.extend(["-c", f"mcp_servers.{_toml_key(existing_name)}.enabled=false"])
         else:
             for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
@@ -819,19 +821,15 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 logger.debug("codex account/rateLimits/read skipped during session start", exc_info=True)
 
         thread_config: dict[str, Any] = {}
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             try:
                 cfg_resp = await self._rpc_call("config/read", {"includeLayers": False}, deadline_seconds=10.0)
             except Exception as exc:
-                raise EngineConnectionError("Codex review session could not verify its MCP server set") from exc
+                raise EngineConnectionError("Codex connection probe could not verify its MCP server set") from exc
             cfg = cfg_resp.get("config")
             mcp_map = cfg.get("mcp_servers") if isinstance(cfg, Mapping) else None
             if isinstance(mcp_map, Mapping):
-                disabled = {
-                    name: {"enabled": False}
-                    for name in mcp_map
-                    if isinstance(name, str) and name.lower() not in RESERVED_MCP_SERVER_NAMES
-                }
+                disabled = {name: {"enabled": False} for name in mcp_map if isinstance(name, str)}
                 if disabled:
                     thread_config["mcp_servers"] = disabled
 

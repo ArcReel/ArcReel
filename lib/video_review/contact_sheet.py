@@ -149,7 +149,7 @@ def _compose(
     label_font = ImageFont.load_default(size=_LABEL_FONT_SIZE)
     draw.text(
         (_PADDING, (_HEADER_HEIGHT - _HEADER_FONT_SIZE) // 2),
-        f"{unit_id}  v{version}  {sheet_label}",
+        f"{unit_id}  v{version}  {sheet_label}" if version else f"{unit_id}  {sheet_label}",
         fill=_TEXT,
         font=header_font,
     )
@@ -185,6 +185,7 @@ async def build_contact_sheets(
     frames: int,
     frame_times: Sequence[float] | None = None,
     signals: VideoSignals | None = None,
+    timestamps_seconds: Sequence[float] | None = None,
 ) -> tuple[ContactSheet, ...]:
     """为一个视频版本抽约 ``frames`` 帧，按顺序拼成一张或几张联系表。
 
@@ -198,7 +199,12 @@ async def build_contact_sheets(
         ContactSheetError: 抽帧失败或超时。
     """
     times = frame_times if frame_times is not None else await probe_video_frame_times(video_path)
-    indices = plan_frame_indices(times, signals, frames, max_count=MAX_SHOT_FRAMES)
+    if timestamps_seconds:
+        from lib.video_review.signals import frame_index_at
+
+        indices = sorted({frame_index_at(times, t) for t in timestamps_seconds})
+    else:
+        indices = plan_frame_indices(times, signals, frames, max_count=MAX_SHOT_FRAMES)
     images = await _extract_frames(video_path, indices)
     chunks = [
         (

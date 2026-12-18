@@ -28,7 +28,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.engine import AsyncSessionFactory
-from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.object_storage import (
     MAX_BUCKET_LENGTH,
     MAX_REGION_LENGTH,
@@ -46,12 +45,12 @@ from lib.material.formal_objects import (
     formal_object_sizes,
     holding_object_count,
     in_flight_upload_count,
-    is_external_fetch_holder_expr,
     new_content_target,
+    reconcile_global_references,
     reconcile_project_references,
+    relocation_key,
     set_new_content_target,
 )
-from lib.material.global_library import LIBRARY_HOLDER_PREFIX, GlobalImage, library_entry_lock
 from lib.material.remote_holders import (
     RemoteContentHolder,
     RemoteContentItem,
@@ -365,13 +364,14 @@ async def _reconcile_remaining_db_refs(
     acknowledged: set[tuple[str, str, str | None]] | None = None,
 ) -> None:
     """在终态检查前，对数据库里仍持有旧连接引用的全部活跃项目、物理墓碑与全局资产条目做一次对账。"""
+    await reconcile_global_references(session_factory)
     async with session_factory() as session:
         stmt = (
-            select(FormalObjectRef.project_name, FormalObject.object_key, FormalObjectRef.content_version_id)
+            select(relocation_key(), FormalObject.object_key, FormalObjectRef.content_version_id)
             .join(FormalObject, FormalObject.id == FormalObjectRef.object_id)
             .where(
                 FormalObject.connection_id == connection_id,
-                ~is_external_fetch_holder_expr(FormalObjectRef.project_name),
+                FormalObjectRef.holder_kind != "task",
                 FormalObjectRef.state.in_(("active", "trashed")),
             )
             .distinct()
@@ -394,50 +394,9 @@ async def _reconcile_remaining_db_refs(
     from lib.project.project_schema import project_dir_has_supported_schema
 
     for holder in holders_in_db:
-        if holder in active_dirs:
-            if await asyncio.to_thread(project_dir_has_supported_schema, active_dirs[holder]):
-                await reconcile_project_references(holder, active_dirs[holder], session_factory=session_factory)
-        elif holder in deleted_dirs:
-            if await asyncio.to_thread(project_dir_has_supported_schema, deleted_dirs[holder]):
-                await reconcile_project_references(holder, deleted_dirs[holder], session_factory=session_factory)
-        elif holder.startswith(LIBRARY_HOLDER_PREFIX):
-            asset_id = holder.removeprefix(LIBRARY_HOLDER_PREFIX)
-            async with library_entry_lock(asset_id), session_factory() as session:
-                asset = await session.get(Asset, asset_id)
-                derivs = list(
-                    (
-                        await session.execute(select(AssetDerivative).where(AssetDerivative.asset_id == asset_id))
-                    ).scalars()
-                )
-                active_content_ids: set[str] = set()
-                for row in (asset, *derivs):
-                    if row is None:
-                        continue
-                    img = GlobalImage.of(row)
-                    if (
-                        img is not None
-                        and img.stored is not None
-                        and img.stored.connection_id == connection_id
-                        and img.content_id
-                    ):
-                        active_content_ids.add(img.content_id)
-                refs = list(
-                    (
-                        await session.execute(
-                            select(FormalObjectRef)
-                            .join(FormalObject, FormalObject.id == FormalObjectRef.object_id)
-                            .where(
-                                FormalObject.connection_id == connection_id,
-                                FormalObjectRef.project_name == holder,
-                                FormalObjectRef.state.in_(("active", "trashed")),
-                            )
-                        )
-                    ).scalars()
-                )
-                for ref in refs:
-                    if ref.content_version_id not in active_content_ids:
-                        await session.delete(ref)
-                await session.commit()
+        directory = active_dirs.get(holder) or deleted_dirs.get(holder)
+        if directory and await asyncio.to_thread(project_dir_has_supported_schema, directory):
+            await reconcile_project_references(holder, directory, session_factory=session_factory)
 
 
 async def run_relocation(
@@ -933,11 +892,11 @@ async def force_disconnect_connection(
                     raise ConflictError("object_storage_connection_changed")
                 await check_uploads(session)
                 remaining_refs = await session.execute(
-                    select(FormalObjectRef.project_name, FormalObject.object_key, FormalObjectRef.content_version_id)
+                    select(relocation_key(), FormalObject.object_key, FormalObjectRef.content_version_id)
                     .join(FormalObjectRef, FormalObjectRef.object_id == FormalObject.id)
                     .where(
                         FormalObject.connection_id == conn_id,
-                        ~is_external_fetch_holder_expr(FormalObjectRef.project_name),
+                        FormalObjectRef.holder_kind != "task",
                         FormalObjectRef.state.in_(("active", "trashed")),
                     )
                     .distinct()

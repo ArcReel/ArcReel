@@ -88,6 +88,7 @@ deploy/projects/               数据根
 ├── projects/<项目名>/         项目与生成资产
 ├── deleted_projects/          已删除项目，保留 30 天
 ├── global_assets/             全局资产库
+├── global_materials/          全局素材的本地文件与图片工作副本
 ├── users/<user_id>/memory/    Agent 用户记忆
 ├── arcreel.db                 默认 SQLite 数据库（连同 -wal / -shm）
 ├── logs/                      应用日志
@@ -594,7 +595,7 @@ ArcReel 自身已处理缓存头和压缩，反向代理无需另行配置：
 
 反向代理应原样透传这些响应头，不要用 `expires`、`add_header Cache-Control` 或 `proxy_hide_header` 覆盖。
 
-Nginx 示例。示例把媒体文件路径单独拆出：SSE 与普通 API 关闭代理缓冲，事件实时到达浏览器；`/api/v1/files/` 与 `/api/v1/global-assets/` 开启代理缓冲，图片和视频由 Nginx 先行接收，后端连接尽早释放。
+Nginx 示例。示例把媒体文件路径单独拆出：SSE 与普通 API 关闭代理缓冲，事件实时到达浏览器；`/api/v1/files/`、`/api/v1/global-assets/` 与 `/api/v1/global-materials/` 开启代理缓冲，图片和视频由 Nginx 先行接收，后端连接尽早释放。
 
 ```nginx
 server {
@@ -614,7 +615,7 @@ server {
     gzip_types text/plain text/css text/markdown application/json application/javascript image/svg+xml;
 
     # 项目媒体与全局资产：只读 GET，开启缓冲
-    location ~ ^/api/v1/(files|global-assets)/ {
+    location ~ ^/api/v1/(files|global-assets|global-materials)/ {
         proxy_pass http://127.0.0.1:1241;
         proxy_http_version 1.1;
 
@@ -624,6 +625,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering on;
+        proxy_read_timeout 3600s;
     }
 
     location / {
@@ -653,7 +655,7 @@ ArcReel 1.0.0 面向单用户与小团队自托管定位，已移除旧版对 `b
 安全防护与运行边界由以下机制承担：
 
 - **内嵌会话权限**。新会话默认使用「智能放行」（`auto`）。Claude Code 和 Codex 优先使用原生判断。没有原生判断时，智能放行只询问删除或覆盖。「每次审批」只放行只读操作，「自动接受编辑」还放行编辑，「完全访问」放行全部操作。批次按最高风险审批。只有项目编辑（`edit`）和 Harness 文件写入（`file_write`）可选「本会话都允许」。两类分别授权，同类操作在当前会话内共享许可，收紧档位后需要重新授权。生成、删除覆盖、命令和其他请求触发审批时，每次都需单独决定。
-- **Harness 限制与委派**。所选档位不可用时，对话栏显示 Harness 支持的最接近且更严格的档位。没有可用的更严格档位时，会话无法启动。官方容器在启动入口修正挂载目录权限后切换到非 root 用户（`arcreel`，UID 1000）运行，Claude Code 可完整使用含「完全访问」在内的四档权限；若自行以 root 运行服务，Claude Code 会仅禁用「完全访问」并提示原因，同时保留「智能放行」（`auto`）。子 Agent 的权限上限由父会话决定，需要审批时回到父会话处理。评审子 Agent 只读。
+- **Harness 限制与委派**。所选档位不可用时，对话栏显示 Harness 支持的最接近且更严格的档位。没有可用的更严格档位时，会话无法启动。官方容器在启动入口修正挂载目录权限后切换到非 root 用户（`arcreel`，UID 1000）运行，Claude Code 可完整使用含「完全访问」在内的四档权限；若自行以 root 运行服务，Claude Code 会仅禁用「完全访问」并提示原因，同时保留「智能放行」（`auto`）。子 Agent 的权限上限由父会话决定，需要审批时回到父会话处理。
 - **进程环境密钥隔离**：媒体供应商密钥禁止进入服务端与子进程环境变量，黑名单过滤确保 Agent 与第三方 MCP 子进程不会继承 `ARCREEL_*` 内部令牌或媒体供应商密钥；注意环境变量过滤不构成文件级隔离，`stdio` 第三方 MCP 子进程与 ArcReel 服务以同一操作系统用户运行，可以读取该用户可读的文件（例如数据根下的 Vertex 凭据文件），请仅启用受信任的第三方 MCP 服务，详见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)；
 - **显式 CLI 路径校验**：自定义智能体 CLI 路径要求为合法存在的绝对路径，本地 ACP 命令按字面量 argv 数组传递、不做 Shell 展开；
 - **多 Harness 状态卷持久化**：容器按 Harness 分别挂载 `.claude`、`.codex`、`.gemini`、`.pi`，确保无桌面浏览器环境下完成的远端 OAuth 登录态在容器重建后持续生效。

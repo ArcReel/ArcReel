@@ -395,6 +395,10 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     物化请求，与认领槽位不一致时回队。
     模型目录错误保留异常里的供应商；其余解析失败（未配置供应商）回退到 DEFAULT_PROVIDER 仅供限流，不阻断认领。
     """
+    if task.get("task_type") in ("free_image", "free_video"):
+        from lib.generation.spec import GenerationSpec
+
+        return GenerationSpec.model_validate(task["payload"]["spec"]).provider_id
     project_name = task.get("project_name")
     raw_payload = task.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
@@ -878,7 +882,7 @@ class GenerationWorker:
             logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
-            if task_type in ("video", "reference_video"):
+            if task_type in ("video", "reference_video", "free_video"):
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:

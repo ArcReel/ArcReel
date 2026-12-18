@@ -747,6 +747,8 @@ class VersionManager:
             )
         )
         resource_data["current_version"] = new_version
+        if metadata.get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
+            resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
         return new_version
 
     def commit_installed_version(
@@ -1076,6 +1078,13 @@ class VersionManager:
                 if not isinstance(prior_current, int) or isinstance(prior_current, bool) or prior_current < 0:
                     prior_current = 0
                     resource_data["current_version"] = 0
+                from lib.generation.result_sink import CandidateSelection
+
+                sink = CandidateSelection.current()
+                if sink:
+                    metadata.update(sink.metadata())
+                    if not sink.may_select(resource_data):
+                        select_current = False
                 version = _append_snapshot(staged_file, prompt, metadata)
                 if isinstance(data, ResourceBatch):
                     journal = active_journal(self.project_path)
@@ -1122,6 +1131,7 @@ class VersionManager:
             current_backup: Path | None = None
             current_existed = current_file.is_file()
             selection_succeeded = False
+            added_auto_group = False
             try:
                 current_file.parent.mkdir(parents=True, exist_ok=True)
                 if current_existed:
@@ -1129,6 +1139,15 @@ class VersionManager:
                 track_write(current_file)
                 os.replace(staged_file, current_file)
                 resource_data["current_version"] = version
+                if sink:
+                    records[-1]["group_auto_selected"] = True
+                    groups = resource_data.get("auto_selected_groups")
+                    if not isinstance(groups, list):
+                        groups = []
+                        resource_data["auto_selected_groups"] = groups
+                    if sink.candidate_group_id not in groups:
+                        groups.append(sink.candidate_group_id)
+                        added_auto_group = True
                 self._save_versions(data)
                 if on_select is not None:
                     on_select()
@@ -1145,6 +1164,13 @@ class VersionManager:
                 except OSError as exc:
                     selection_rollback_errors.append(exc)
                 resource_data["current_version"] = prior_current
+                records[-1].pop("group_auto_selected", None)
+                if sink and added_auto_group:
+                    groups = resource_data.get("auto_selected_groups")
+                    if isinstance(groups, list) and sink.candidate_group_id in groups:
+                        groups.remove(sink.candidate_group_id)
+                        if not groups:
+                            resource_data.pop("auto_selected_groups", None)
                 try:
                     self._save_versions(data)
                 except OSError as exc:
@@ -1523,6 +1549,8 @@ class VersionManager:
                 resource_id, {"current_version": 0, "versions": []}
             )
             current_version = resource_data.get("current_version", 0)
+            had_manual_selection = "manual_selection_at" in resource_data
+            previous_manual_selection = resource_data.get("manual_selection_at")
             created: list[Path] = []
             restored_metadata = dict(metadata or {})
             content_version_id = restored_metadata.pop(CONTENT_VERSION_ID, None)
@@ -1542,6 +1570,10 @@ class VersionManager:
                     retained=retained,
                 )
                 resource_data["current_version"] = current_version
+                if had_manual_selection:
+                    resource_data["manual_selection_at"] = previous_manual_selection
+                else:
+                    resource_data.pop("manual_selection_at", None)
                 self._save_versions(data)
             except BaseException as exc:
                 _report_cleanup_failures(_unlink_paths(*created), active_failure=exc)
@@ -1752,6 +1784,7 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 _install_snapshot(target_file, current_file)
                 resource_data["current_version"] = version
+                resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
                 self._save_versions(data)
                 if on_restore is not None:
                     on_restore(dict(target_version))

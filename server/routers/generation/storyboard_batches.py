@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
@@ -10,17 +10,16 @@ from lib.generation.generation_queue import GenerationBatchNotFound, get_generat
 from lib.generation.generation_result import GenerationProblemCode
 from lib.infra.api_errors import ApiError
 from lib.project.project_manager import get_project_manager
-from server.http.auth import CurrentUser
+from server.http.auth import CurrentUser, reject_embedded_agent
 from server.services.media.batch_submission import generation_structured
 from server.services.media.generation import (
     GenerationRequest,
-    GridApprovalEstimate,
     estimate_generation,
     submit_generation,
 )
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 
-router = APIRouter(prefix="/projects/{project_name}/generation")
+router = APIRouter(prefix="/projects/{project_name}/generation", dependencies=[Depends(reject_embedded_agent)])
 
 
 async def _run(project_name: str, user_id: str, request: GenerationRequest, *, preview: bool) -> dict[str, Any]:
@@ -38,7 +37,8 @@ async def _run(project_name: str, user_id: str, request: GenerationRequest, *, p
             404
             if problem.code.endswith("_not_found")
             else 409
-            if problem.code in {"video_route_is_reference_video", "edit_timeline_revision_conflict"}
+            if problem.code
+            in {"generation_active_task_conflict", "video_route_is_reference_video", "edit_timeline_revision_conflict"}
             else 400
         )
         raise ApiError(problem.code, status_code=status, **(problem.params or {}))
@@ -47,7 +47,7 @@ async def _run(project_name: str, user_id: str, request: GenerationRequest, *, p
 
 
 @router.post("/estimate")
-async def estimate(project_name: str, request: GenerationRequest | GridApprovalEstimate, user: CurrentUser):
+async def estimate(project_name: str, request: GenerationRequest, user: CurrentUser):
     return await _run(project_name, user.id, request, preview=True)
 
 

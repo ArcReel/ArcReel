@@ -148,7 +148,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             batches = iter([self._load_versions_payload(snapshot_dir)])
         content_digests = {}
         for versions in batches:
-            if scope == "current":
+            if scope in {"current", "current_only"}:
                 versions, _ = self._current_export_versions(versions)
             for resource_type, _resource_id, record in iter_version_records(versions):
                 identity, digest = record.get(CONTENT_VERSION_ID), record.get(CONTENT_DIGEST)
@@ -327,7 +327,13 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         project_name: str,
         scope: str,
     ) -> None:
-        is_current = scope == "current"
+        from lib.material.materials import read_index, write_index
+
+        # Owned items have no history. Both scopes carry the entire index and verified bytes.
+        items = read_index(snapshot_dir)
+        if any(m.storage for m in items):
+            write_index(snapshot_dir, [m.changed(storage=None) for m in items])
+        is_current = scope in {"current", "current_only"}
         retained_version_files: set[str] | frozenset[str] = set()
         store = SQLiteHistory(snapshot_dir)
         if store.is_enabled():

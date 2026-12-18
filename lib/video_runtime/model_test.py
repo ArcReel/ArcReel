@@ -385,7 +385,8 @@ async def _probe_audio_model(
             )
         output_path = await run_sync_transaction(_make_audio_staging, staged_dirs)
         async with ledger.record(
-            project_name="",
+            project_name=None,
+            scope_kind="endpoint_trial",
             call_type=CALL_TYPE_AUDIO,
             model=backend.model,
             provider=spec.provider_id,

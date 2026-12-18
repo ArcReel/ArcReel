@@ -32,6 +32,7 @@ from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.material import GlobalMaterial
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_sync_transaction
@@ -69,6 +70,7 @@ HolderKind = Literal[
     "deleted_project_trash_version",
     "deleted_project_trash_snapshot",
     "deleted_project_trash_script_overwrite",
+    "global_material",
     "global_asset",
     "global_derivative",
 ]
@@ -374,7 +376,22 @@ def _enumerate_project_directory(
     with project_metadata_lock(project_dir):
         project_data = load_project_json(project_dir)
         manager = VersionManager(project_dir)
+        from lib.material.materials import read_index
+
         media_locators = manager.sqlite.list_media_locators()
+        by_path = {loc.path: loc for loc in media_locators}
+        for item in read_index(project_dir):
+            if not item.storage:
+                continue
+            loc = by_path.get(item.relative_path)
+            if loc is None:
+                media_locators.append(item.locator())
+            elif (loc.content_id, loc.digest, loc.stored) != (
+                item.content_version_id,
+                item.content_digest,
+                item.locator().stored,
+            ):
+                raise ValueError("material locator mismatch")
         locator_paths = {loc.path for loc in media_locators}
         with manager.locked_rows(remote_only=True) as rows:
             for resource_type, resource_id, current_version, record in rows:
@@ -769,6 +786,18 @@ def _promote_project_media_locator_sync(item: RemoteContentItem, data: bytes) ->
             return PromoteResult(promoted=False)
         store = SQLiteHistory(project_dir)
         current = store.get_media_locator(media_path)
+        if current is None and media_path.startswith("materials/"):
+            from lib.material.materials import read_index
+
+            indexed = next((m for m in read_index(project_dir) if m.relative_path == media_path), None)
+            if indexed and indexed.storage and indexed.content_version_id == item.content_version_id:
+                current = store.put_media_locator(
+                    media_path,
+                    digest=indexed.content_digest,
+                    extension=indexed.extension,
+                    content_id=indexed.content_version_id,
+                    stored=indexed.locator().stored,
+                )
         if (
             current is None
             or current.content_id != item.content_version_id
@@ -786,6 +815,13 @@ def _promote_project_media_locator_sync(item: RemoteContentItem, data: bytes) ->
             )
             if not cleared:
                 return PromoteResult(promoted=False)
+            if media_path.startswith("materials/"):
+                from lib.material.materials import read_index, write_index
+
+                write_index(
+                    project_dir,
+                    [m.changed(storage=None) if m.relative_path == media_path else m for m in read_index(project_dir)],
+                )
         return PromoteResult(promoted=True, conflict_preserved=conflict)
 
 
@@ -949,6 +985,8 @@ def _promote_trash_media_locator_sync(item: RemoteContentItem, data: bytes) -> P
 
         written, conflict = _place_verified_bytes(target, data, item.digest)
         target_rec.pop(STORAGE, None)
+        if raw["object"].get("kind") == "project_material":
+            raw["object"]["material"]["storage"] = None
         existing_files = list(raw.get("files") or [])
         if not target.is_symlink() and target.is_file():
             file_size = target.stat().st_size
@@ -1181,6 +1219,14 @@ class GlobalAssetLibraryHolder:
     async def permanent_candidates(self, missing: set[str]) -> list[tuple[str, Path]]:
         paths = []
         async with self._session_factory() as session:
+            paths.extend(
+                (material.content_digest, material.relative_path)
+                for material in await session.scalars(
+                    select(GlobalMaterial).where(
+                        GlobalMaterial.content_digest.in_(missing), GlobalMaterial.storage.is_(None)
+                    )
+                )
+            )
             for model in (Asset, AssetDerivative):
                 rows = await session.scalars(select(model).where(model.image_digest.in_(missing)))
                 paths.extend(
@@ -1204,6 +1250,22 @@ class GlobalAssetLibraryHolder:
         del strict_trash
         items: list[RemoteContentItem] = []
         async with self._session_factory() as session:
+            for material in await session.scalars(select(GlobalMaterial).where(GlobalMaterial.storage.is_not(None))):
+                locator = ObjectLocator.from_record(material.storage)
+                if locator and _matches_connection(locator, connection_id, bucket):
+                    items.append(
+                        RemoteContentItem(
+                            holder_kind="global_material",
+                            holder_key="global-material:" + material.id,
+                            display_label=material.name,
+                            path=material.relative_path,
+                            locator=locator,
+                            digest=material.content_digest,
+                            content_version_id=material.content_version_id,
+                            local_paths=(self._data_root / material.relative_path,),
+                            metadata={"model": "material", "row_id": material.id, "asset_id": material.id},
+                        )
+                    )
             assets = list((await session.execute(select(Asset).where(Asset.image_storage.is_not(None)))).scalars())
             asset_names = {asset.id: asset.name for asset in assets}
             for asset in assets:
@@ -1268,7 +1330,13 @@ class GlobalAssetLibraryHolder:
     async def promote_item(self, item: RemoteContentItem, data: bytes) -> PromoteResult:
         asset_id = str(item.metadata["asset_id"])
         row_id = str(item.metadata["row_id"])
-        model: type[Asset] | type[AssetDerivative] = Asset if item.metadata["model"] == "asset" else AssetDerivative
+        model: type[Asset] | type[AssetDerivative] | type[GlobalMaterial] = (
+            GlobalMaterial
+            if item.holder_kind == "global_material"
+            else Asset
+            if item.metadata["model"] == "asset"
+            else AssetDerivative
+        )
         target = self._data_root / item.path
 
         created_staged: list[Path] = []
@@ -1315,7 +1383,10 @@ class GlobalAssetLibraryHolder:
                                 extra.unlink(missing_ok=True)
 
                 conflict = await run_sync_transaction(_place)
-                row.image_storage = None
+                if isinstance(row, GlobalMaterial):
+                    row.storage = None
+                else:
+                    row.image_storage = None
                 await session.commit()
                 return PromoteResult(promoted=True, conflict_preserved=conflict)
         finally:
@@ -1351,7 +1422,9 @@ class GlobalAssetLibraryHolder:
                     await session.execute(
                         select(FormalObjectRef).where(
                             FormalObjectRef.object_id == object_id,
-                            FormalObjectRef.project_name == holder_key,
+                            FormalObjectRef.holder_kind
+                            == ("global_material" if item.holder_kind == "global_material" else "asset_library"),
+                            FormalObjectRef.holder_id == item.metadata["asset_id"],
                             FormalObjectRef.content_version_id == item.content_version_id,
                             FormalObjectRef.state == REF_ACTIVE,
                         )

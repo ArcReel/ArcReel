@@ -61,7 +61,10 @@ def request_input(
         return None, False
     if editing:
         image = path / resource_relative_path(resource, resource_id)
-        return (visual_file_digest(image) if image.is_file() else None), True
+        try:
+            return visual_file_digest(image), True
+        except FileNotFoundError:
+            return None, True
     if task_type == "storyboard" and script_file:
         script = projects.load_script(project_name, script_file)
         image_input = storyboard_image_input(

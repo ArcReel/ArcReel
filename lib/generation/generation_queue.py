@@ -34,6 +34,7 @@ from lib.generation.generation_batch import (
 )
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
 from lib.generation.request_identity import request_input
+from lib.generation.spec import GenerationSpec, generation_options, request_settings, resolve_target_settings
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
@@ -41,7 +42,7 @@ from lib.project.focus import WindowSource
 from lib.project.project_change_hints import current_origin
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
-from lib.script.shot_models import image_project, shot_project
+from lib.script.shot_models import resolve_grid_spec
 
 if TYPE_CHECKING:
     from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
@@ -61,7 +62,9 @@ def _normalized_script_file(script_file: str | None) -> str | None:
 
 
 _VIDEO_EXECUTION_IDENTITY_KEYS = frozenset({"video_provider_i2v", "video_provider_r2v"})
-_REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset({"script_file", "reference_request_options"})
+_REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset(
+    {"script_file", "reference_request_options", "count", "generation_options"}
+)
 
 
 _LEGACY_TEXT_PAYLOAD_KEYS = frozenset({"projects_root"})
@@ -89,6 +92,8 @@ def _media_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
 class TaskType(StrEnum):
     """生成任务队列的全部合法任务类型。"""
 
+    FREE_IMAGE = "free_image"
+    FREE_VIDEO = "free_video"
     STORYBOARD = "storyboard"
     GRID = "grid"
     TTS = "tts"
@@ -111,6 +116,8 @@ class TaskType(StrEnum):
 type DedupeFactExtractor = Callable[[dict[str, Any] | None], dict[str, Any]]
 
 DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
+    TaskType.FREE_IMAGE: _media_request_facts,
+    TaskType.FREE_VIDEO: _media_request_facts,
     TaskType.STORYBOARD: _media_request_facts,
     TaskType.GRID: _media_request_facts,
     TaskType.TTS: _media_request_facts,
@@ -369,12 +376,13 @@ def _request_model_settings(project: dict, resolved: ProviderModel, media_type: 
     from lib.config.resolver import project_image_quality, project_resolution
 
     return [
-        project_resolution(project, resolved.provider_id, resolved.model_id),
+        project_resolution(project, resolved.provider_id, resolved.model_id, media_type),
         project_image_quality(project, resolved.provider_id, resolved.model_id) if media_type == "image" else None,
     ]
 
 
 # 仅执行器派发期间绑定。预检、估算和取回已提交的结果都不持有认领身份。
+candidate_count: ContextVar[int] = ContextVar("candidate_count", default=1)
 claimed_media_task: ContextVar[dict[str, Any] | None] = ContextVar("claimed_media_task", default=None)
 
 
@@ -410,14 +418,21 @@ def load_queued_task_project(
 
     pm = projects or get_project_manager()
     project = pm.load_project(project_name)
+    options = (payload or {}).get("generation_options", {})
+    if resource_id and task_type in ("character", "scene", "product", "prop", "character_derivative"):
+        from lib.generation.spec import asset_settings
+
+        return request_settings(asset_settings(project, task_type, resource_id), options)
     if not script_file or not resource_id or task_type not in ("storyboard", "grid", "video", "reference_video"):
-        return project
+        return request_settings(project, options)
     if task_type == "grid":
         ids = (payload or {}).get("scene_ids")
-        return image_project(project, pm.load_script(project_name, script_file), ids) if ids else project
+        return request_settings(
+            resolve_grid_spec(project, pm.load_script(project_name, script_file), ids) if ids else project, options
+        )
     items, key, _ = resolve_items(pm.load_script(project_name, script_file))
     item = next((entry for entry in items if entry.get(key) == resource_id), None)
-    return shot_project(project, item) if item is not None else project
+    return request_settings(resolve_target_settings(project, item) if item is not None else project, options)
 
 
 async def _derive_execution_model_for_enqueue(
@@ -477,7 +492,13 @@ async def _derive_execution_model_for_enqueue(
         elif is_audio:
             resolved = await AudioRuntime(resolver).read_identity(project, payload or {})
         else:
-            generation_type = "i2i" if has_references or task_type in I2I_ONLY_TASK_TYPES else "t2i"
+            generation_type = (
+                "i2i"
+                if has_references
+                or (payload or {}).get("generation_options", {}).get("reference_inputs")
+                or task_type in I2I_ONLY_TASK_TYPES
+                else "t2i"
+            )
             resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload or {})
         settings = _request_model_settings(project or {}, resolved, media_type)
     except ModelNotInCatalogError as exc:
@@ -640,6 +661,42 @@ class GenerationQueue:
                     BatchLifecycleEvent(kind="tasks_terminal", task_ids=task_ids),
                 )
 
+    async def free_receipt(
+        self, *, project_name: str | None, user_id: str, client_request_id: str
+    ) -> dict[str, Any] | None:
+        async with self._task_repo() as repo:
+            return await repo.free_receipt(project_name, user_id, client_request_id)
+
+    async def submit_free(
+        self,
+        spec: GenerationSpec,
+        user_id: str,
+        client_request_id: str | None = None,
+        *,
+        source: str = "webui",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
+    ) -> dict[str, Any]:
+        from lib.generation.user_events import emit_user_event
+
+        if spec.project_name:
+            await self.assert_project_migration_ok(spec.project_name)
+        async with self._task_repo() as repo:
+            receipt = await repo.submit_free(
+                spec,
+                user_id,
+                client_request_id,
+                source=source,
+                origin_session_id=origin_session_id,
+                origin_tool_call_id=origin_tool_call_id,
+                origin_input_command=origin_input_command,
+            )
+        if spec.scope_kind == "global" and not receipt["deduped"]:
+            for task in receipt["tasks"]:
+                emit_user_event(user_id, {"entity_type": "task", "action": "task_queued", "entity_id": task["task_id"]})
+        return receipt
+
     async def enqueue_task(
         self,
         *,
@@ -659,10 +716,20 @@ class GenerationQueue:
         batch_id: str | None = None,
         batch_unit_id: str | None = None,
         batch_unit_ids: tuple[str, ...] = (),
+        count: int | None = None,
         commit_guard: TaskCommitGuard | None = None,
     ) -> dict[str, Any]:
+        if task_type in ("free_image", "free_video"):
+            raise ValueError("submit free generation through submit_free")
         await self.assert_project_migration_ok(project_name)
 
+        if options := generation_options.get():
+            payload = {**(payload or {}), "generation_options": options}
+        count = (payload or {}).get("count", candidate_count.get()) if count is None else count
+        if type(count) is not int or not 1 <= count <= 8:
+            raise ValueError("invalid candidate count")
+        if count > 1:
+            payload = {**(payload or {}), "count": count}
         script_file = _normalized_script_file(script_file)
 
         if task_type == "reference_video":
@@ -707,10 +774,21 @@ class GenerationQueue:
                 model = execution_model.model_id
 
         if dedupe_extractor is _media_request_facts:
-            payload = {
-                **(payload or {}),
-                "_request_identity": [provider_id, model, settings, basis],
-            }
+            identity = [provider_id, model, settings, basis]
+            if provider_id and model and settings and media_type in ("image", "video"):
+                spec = GenerationSpec(
+                    scope_kind="project",
+                    project_name=project_name,
+                    task_type=task_type,
+                    media_type=media_type,
+                    model=f"{provider_id}/{model}",
+                    resolution=settings[0],
+                    quality=settings[1],
+                    prompt=str((payload or {}).get("prompt") or ""),
+                    count=count,
+                )
+                identity = spec.request_identity(basis)
+            payload = {**(payload or {}), "_request_identity": identity}
 
         def _request_facts(data: dict[str, Any] | None) -> dict[str, Any]:
             facts = dedupe_extractor(data)
@@ -785,6 +863,7 @@ class GenerationQueue:
                     commit_guard=commit_guard,
                     new_task_guard=guard,
                     dedupe_guard=_guard_deduped,
+                    count=count,
                 )
 
         async def _enqueue_render() -> dict[str, Any]:
@@ -848,6 +927,15 @@ class GenerationQueue:
             logger.debug("任务去重 task_id=%s", result["task_id"])
         return result
 
+    async def formal_request_batch(
+        self, project_name: str, user_id: str, client_request_id: str
+    ) -> GenerationBatchReadModel | None:
+        async with self._task_repo() as repo:
+            key = await repo.formal_request_batch(project_name, user_id, client_request_id)
+        if key:
+            return await self.get_generation_batch(project_name=project_name, user_id=user_id, batch_id=key)
+        return None
+
     async def create_generation_batch(
         self,
         *,
@@ -869,6 +957,7 @@ class GenerationQueue:
         try:
             async with self._task_repo() as repo:
                 await repo.create_batch(
+                    client_request_id=generation_options.get().get("client_request_id"),
                     batch_id=batch_id,
                     project_name=project_name,
                     operation=operation,
@@ -976,7 +1065,7 @@ class GenerationQueue:
     async def get_generation_batch(
         self,
         *,
-        project_name: str,
+        project_name: str | None,
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
         resolver: ArtifactCurrencyResolver | None = None,
@@ -988,6 +1077,11 @@ class GenerationQueue:
         return await asyncio.to_thread(
             build_generation_batch_read_model, batch, batch["memberships"], batch["queue_depth"], resolver
         )
+
+    async def discard_duplicate_batch(self, *, project_name: str, batch_id: str, user_id: str) -> None:
+        async with self._task_repo() as repo:
+            await repo.discard_duplicate_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
+        self._active_submitting_batches.discard(batch_id)
 
     async def delete_fresh_generation_batch(
         self,
@@ -1023,7 +1117,7 @@ class GenerationQueue:
     async def cancel_generation_batch(
         self,
         *,
-        project_name: str,
+        project_name: str | None,
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
     ) -> GenerationBatchCancelResult:
@@ -1097,6 +1191,12 @@ class GenerationQueue:
                 media_type, pool_full_providers=pool_full_providers, owned_task_ids=owned_task_ids
             )
         if task:
+            if task.get("scope_kind") == "global":
+                from lib.generation.user_events import emit_user_event
+
+                emit_user_event(
+                    task["user_id"], {"entity_type": "task", "action": "task_running", "entity_id": task["task_id"]}
+                )
             logger.debug("任务被领取 task_id=%s", task["task_id"])
         return task
 
@@ -1130,13 +1230,15 @@ class GenerationQueue:
                 await repo.update_running_request_identity(task_id, payload)
 
     async def persist_execution_checkpoint(
-        self, checkpoint: VideoSubmissionCheckpoint, *, project: dict, request_basis: str
+        self, checkpoint: VideoSubmissionCheckpoint, *, project: dict | None = None, request_basis: str | None = None
     ) -> None:
         from lib.config.resolver import ProviderModel
 
         # 只有赢得提交权的检查点才能同时更新在途请求，取回结果时不再投影项目。
         model = ProviderModel(checkpoint.provider_id, checkpoint.provider_model_id)
-        payload = _updated_request_payload(checkpoint.task_id, project, model, request_basis)
+        payload = (
+            _updated_request_payload(checkpoint.task_id, project, model, request_basis) if project is not None else None
+        )
         async with self._task_repo() as repo:
             await repo.persist_execution_checkpoint(
                 checkpoint.task_id, checkpoint.to_dict(), checkpoint.provider_id, payload=payload
@@ -1205,9 +1307,11 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             return await repo.retry_artifact_download(task_id)
 
-    async def get_active_snapshot(self, *, project_name: str | None = None) -> tuple[list[dict[str, Any]], bool]:
+    async def get_active_snapshot(
+        self, *, project_name: str | None = None, user_id: str | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
         async with self._task_repo() as repo:
-            return await repo.get_active_snapshot(project_name=project_name)
+            return await repo.get_active_snapshot(project_name=project_name, user_id=user_id)
 
     async def get_tasks_by_id(
         self, task_ids: list[str], *, project_name: str | None = None
@@ -1219,6 +1323,8 @@ class GenerationQueue:
         self,
         *,
         project_name: str | None = None,
+        scope_kind: str | None = None,
+        user_id: str | None = None,
         status: str | None = None,
         task_type: str | None = None,
         resource_id: str | None = None,
@@ -1230,6 +1336,8 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             return await repo.list_tasks(
                 project_name=project_name,
+                scope_kind=scope_kind,
+                user_id=user_id,
                 status=status,
                 task_type=task_type,
                 resource_id=resource_id,
@@ -1238,10 +1346,12 @@ class GenerationQueue:
                 page_size=page_size,
             )
 
-    async def get_task_stats(self, project_name: str | None = None) -> dict[str, int]:
+    async def get_task_stats(
+        self, project_name: str | None = None, *, user_id: str | None = None, scope_kind: str | None = None
+    ) -> dict[str, int]:
 
         async with self._task_repo() as repo:
-            return await repo.get_stats(project_name=project_name)
+            return await repo.get_stats(project_name=project_name, user_id=user_id, scope_kind=scope_kind)
 
     async def acquire_or_renew_worker_lease(
         self,

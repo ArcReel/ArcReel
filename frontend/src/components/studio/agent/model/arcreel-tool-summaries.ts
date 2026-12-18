@@ -4,7 +4,6 @@ import type { SummaryFormat, ToolInput } from "./work-label-types";
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;
 
 const episode: Summarize = (i, f) => f.episode(i.episode_id);
-const videoTargets: Summarize = (i, f) => f.items(f.record(i.target).ids) || f.script(i.script);
 const generation: Summarize = (i, f) =>
   f.join(
     f.enumLabel("generation_action", i.action),
@@ -33,25 +32,19 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   read_project_file: (i, f) => f.path(i.path),
   keep_asset_sheet: (i, f) => f.text(i.unit_id).split("/").slice(1).join(" / "),
   get_asset_sheet_status: (i, f) => f.episode(i.episode_id) || f.assetType(i.type),
-  generate_assets: (i, f) => f.list(i.names) || f.episode(i.episode_id) || f.assetType(i.type),
-  generate_storyboards: (i, f) => f.items(i.segment_ids) || f.script(i.script),
   manage_end_frame: (i, f) => f.join(f.enumLabel("end_frame_action", i.action), f.item(i.shot_id) || f.script(i.script)),
-  edit_images: (i, f) => f.join(f.assetType(i.resource_type), f.items(f.field(i.edits, "id"))),
-  generate_narration_audio: (i, f) => f.items(i.segment_ids) || f.script(i.script),
   generate_character_voice_sample: (i, f) => f.join(f.text(i.character_name), f.text(i.voice)),
   confirm_character_voice_sample: (i, f) => f.text(i.character_name),
   estimate_generation: generation,
   submit_generation: generation,
-  preview_video_generation: videoTargets,
-  submit_video_generation: videoTargets,
+  list_materials: (i, f) => f.text(i.q),
+  inspect_media: (i, f) => f.list(f.field(i.targets, "resource_id")),
+  import_material: (i, f) => f.text(i.name),
+  manage_material: (i, f) => f.text(i.name) || f.item(i.resource_id),
   list_grids: (i, f) => f.episode(i.episode) || f.script(i.script),
-  generate_grid: (i, f) => f.items(i.scene_ids) || f.script(i.script),
-  regenerate_grid: () => "",
   split_grids: (i, f) => f.count("tool_summary_grids", i.grid_ids),
   list_resource_versions: (i, f) => f.join(f.assetType(i.resource_type), f.item(i.resource_id)),
   restore_resource_version: (i, f) => f.join(f.assetType(i.resource_type), f.item(i.resource_id), f.version(i.version)),
-  inspect_video_units: (i, f) => f.items(i.unit_ids),
-  inspect_images: (i, f) => f.join(f.assetType(i.resource_type), f.items(i.ids), f.version(i.version)),
   delete_asset: (i, f) => f.join(f.assetType(i.asset_type), f.text(i.name), f.text(i.derivative_name)),
   list_character_derivatives: (i, f) => f.text(i.character_name),
   rename_character_derivative: (i, f) => f.join(f.text(i.character_name), f.arrow(i.old_name, i.new_name)),

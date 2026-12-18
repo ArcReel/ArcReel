@@ -199,3 +199,27 @@ def test_unexpected_io_error_returns_500_without_leaking_details(tmp_path, monke
             assert resp.json()["detail"] == _INTERNAL_ERROR_DETAIL
             assert str(project_json) not in resp.text
             assert "IsADirectoryError" not in resp.text
+
+
+def test_clear_asset_overrides_restores_defaults(tmp_path, monkeypatch):
+    from lib.config.resolver import project_resolution
+    from lib.generation.spec import asset_settings
+
+    pm = _make_pm(tmp_path)
+    pm.add_character("demo", "Alice", "lead")
+    pm.update_project(
+        "demo",
+        lambda p: p.update(image_provider_t2i="default/model", model_settings={"default/model": {"resolution": "1K"}}),
+    )
+
+    def pair():
+        settings = asset_settings(pm.load_project("demo"), "character", "Alice")
+        model = settings["image_provider_t2i"]
+        return model, project_resolution(settings, *model.split("/"))
+
+    with _client(monkeypatch, pm, characters.router) as client:
+        url = "/api/v1/projects/demo/characters/Alice"
+        assert client.patch(url, json={"image_model": "other/model", "image_resolution": "2K"}).status_code == 200
+        assert pair() == ("other/model", "2K")
+        assert client.patch(url, json={"image_model": None, "image_resolution": None}).status_code == 200
+        assert pair() == ("default/model", "1K")

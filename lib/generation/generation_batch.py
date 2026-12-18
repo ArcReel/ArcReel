@@ -196,7 +196,8 @@ class GenerationBatchReadModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     batch_id: str
-    project: str
+    project: str | None
+    scope_kind: Literal["project", "global"] = "project"
     operation: str
     created_at: str
     submission_state: GenerationBatchSubmissionState = "submitted"
@@ -569,13 +570,18 @@ def build_generation_batch_read_model(
     validate_blocked_items(snapshot, blocked_entries)
     blocked_snapshots = {entry.item.unit_id: entry for entry in blocked_entries}
     blocked = {unit_id: _public_blocked_item(entry.item) for unit_id, entry in blocked_snapshots.items()}
-    tasks = {str(item["unit_id"]): item for item in memberships}
+    by_unit: dict[str, list[dict[str, Any]]] = {}
+    for item in memberships:
+        by_unit.setdefault(item["unit_id"], []).append(item)
+    for group in by_unit.values():
+        group.sort(key=lambda item: item.get("candidate_index") or 0)
+    tasks = {key: next((t for t in group if t["status"] == "succeeded"), group[0]) for key, group in by_unit.items()}
     raw_state = batch.get("submission_state", "submitted")
     submission_state: GenerationBatchSubmissionState = "submitting" if raw_state == "submitting" else "submitted"
     is_submitting = submission_state == "submitting"
 
     members: list[GenerationBatchMember] = []
-    for requested in snapshot.requested:
+    for requested, task in ((r, t) for r in snapshot.requested for t in by_unit.get(r.unit_id, [None])):
         unit_id = requested.unit_id
         if entry := blocked_snapshots.get(unit_id):
             members.append(
@@ -588,7 +594,6 @@ def build_generation_batch_read_model(
                 )
             )
             continue
-        task = tasks.get(unit_id)
         if task is None:
             if is_submitting:
                 members.append(
@@ -629,6 +634,9 @@ def build_generation_batch_read_model(
                     for key in (
                         "task_id",
                         "batch_id",
+                        "scope_kind",
+                        "candidate_index",
+                        "candidate_group_id",
                         "project_name",
                         "task_type",
                         "media_type",
@@ -675,6 +683,7 @@ def build_generation_batch_read_model(
     return GenerationBatchReadModel(
         batch_id=batch["batch_id"],
         project=batch["project_name"],
+        scope_kind="project" if batch["project_name"] else "global",
         operation=batch["operation"],
         created_at=batch["created_at"],
         submission_state=submission_state,

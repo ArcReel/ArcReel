@@ -244,6 +244,9 @@ class UpdateSegmentRequest(BaseModel):
     utterances: list[dict] | None = None
     image_model: str | None = None
     video_model: str | None = None
+    video_resolution: str | None = None
+    image_resolution: str | None = None
+    extra_reference_materials: list[str] | None = None
     image_prompt: str | None = None
     video_prompt: str | None = None
     note: str | None = None

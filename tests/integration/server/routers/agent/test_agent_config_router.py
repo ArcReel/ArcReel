@@ -677,10 +677,12 @@ async def _assert_probe_spec(spec, source, model):
     assert spec.model == model
     assert spec.reasoning_effort == "high"
     assert spec.explicit_cli_path == sys.executable
-    assert spec.role == "review"
+    assert spec.role == "probe"
     assert spec.permission_mode == "approval-required"
     assert spec.max_turns == 1
-    assert not spec.allow_review_tools
+    assert not spec.mcp_servers
+    assert spec.mcp_url is None
+    assert spec.mcp_bearer_token is None
     assert spec.env_overrides["ARCREEL_API_TOKEN"] == ""
     request = ApprovalRequest(approval_id="a", session_id=spec.session_id, category="command", tool_name="shell")
     assert (await spec.on_approval(request)).decision == "deny"
@@ -703,7 +705,7 @@ async def _stream_reply(ctx):
     ctx.emit({"type": "result", "subtype": "success", "result": "Still here!"})
 
 
-@pytest.mark.parametrize(("engine", "source"), [("claude_code", "oauth"), ("acp", "local_acp")])
+@pytest.mark.parametrize(("engine", "source"), [("claude_code", "oauth"), ("codex", "oauth"), ("acp", "local_acp")])
 async def test_direct_stream_only_emits_assistant_body_once(agent_config_app, agent_config_client, engine, source):
     driver = FakeEngineDriver(engine_kind=engine, turn_handler=_stream_reply, before_start=_check_isolation)
     url = await _direct_test_url(agent_config_app, agent_config_client, driver)

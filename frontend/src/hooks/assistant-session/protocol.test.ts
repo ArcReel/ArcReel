@@ -248,12 +248,9 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     const read = (estimate_request: object, tool_name = "submit_generation") =>
       getPendingApprovalFromEvent({ approval_id: "a1", tool_name, estimate_request })?.estimate_request;
     expect(read(request)).toEqual(request);
-    const grid = { ...request, force: true, approval_tool: "generate_grid" };
-    expect(read(grid, "mcp__arcreel__generate_grid")).toEqual(grid);
-    expect(read({ ...request, force: true }, "mcp_arcreel_generate_grid")).toEqual(grid);
-    expect(read(grid)).toBeNull();
-    expect(read({ ...grid, force: false }, "generate_grid")).toBeNull();
-    expect(read({ ...grid, storyboard_method: "single" }, "generate_grid")).toBeNull();
+    const grid = { ...request, force: true, target: "storyboards", count: 2 };
+    expect(read(grid)).toEqual(grid);
+    expect(read({ ...grid, count: 9 })).toBeNull();
     const single = { ...request, scope: "single", storyboard_method: "single" };
     expect(read(single)).toEqual(single);
     for (const invalid of [{ scope: "single" }, { action: "video" }, { storyboard_method: "other" }]) {
@@ -268,5 +265,21 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     for (const invalid of [{ unit_ids: [] }, { revision: 0 }, { force: true }]) {
       expect(getPendingApprovalFromEvent({ ...event, estimate_request: { ...estimate_request, ...invalid } })?.estimate_request).toBeNull();
     }
+  });
+
+  it("accepts image_edits approval estimate requests with force=false and force=true without unit_ids", () => {
+    const base = {
+      scope: "batch",
+      action: "image_edits",
+      target: "image_edits",
+      resource_type: "character",
+      edits: [{ id: "小林", instruction: "改成红发" }],
+    };
+    const read = (estimate_request: object) =>
+      getPendingApprovalFromEvent({ approval_id: "a1", tool_name: "submit_generation", estimate_request })?.estimate_request;
+    expect(read({ ...base, force: false })).toEqual({ ...base, force: false });
+    expect(read({ ...base, force: true })).toEqual({ ...base, force: true });
+    expect(read({ ...base, edits: [] })).toBeNull();
+    expect(read({ scope: "batch", action: "storyboard", episode_id: 1, force: true })).toBeNull();
   });
 });

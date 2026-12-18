@@ -1,4 +1,4 @@
-"""宫格分镜工具（generate_grid / split_grids）的 handler 行为：经声明入口调用，断言 ``ToolOutcome``。"""
+"""宫格分镜工具（grid_generation / split_grids）的 handler 行为：经声明入口调用，断言 ``ToolOutcome``。"""
 
 import asyncio
 from typing import Any
@@ -64,7 +64,7 @@ def _fake_grid_waiter(enqueue, wait=None):
     return _waiter
 
 
-async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(fake_ctx: ToolHarness) -> None:
+async def test_grid_generation_wait_timeout_is_reported_as_interrupted_not_failed(fake_ctx: ToolHarness) -> None:
     """宫格工具经共享 batch waiter 等待时，同样不能把等待被
     打断（任务可能仍在跑）报成终态失败——那会诱导调用方重试、造成重复付费提交。"""
     from lib.generation.generation_queue_client import TaskWaitTimeoutError
@@ -84,7 +84,12 @@ async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(
 
     batch_waiter = _fake_grid_waiter(fake_enqueue, fake_wait)
 
-    out = await run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter)
+    out = await run_declared_tool(
+        "submit_generation",
+        fake_ctx,
+        {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+        batch_waiter=batch_waiter,
+    )
 
     result = read_generation_result(out)
     assert result.succeeded == []
@@ -136,22 +141,6 @@ def _saved_grid(fake_ctx: ToolHarness, scene_ids: list[str], *, status: str) -> 
     return grid
 
 
-async def test_regenerate_grid_rejects_mixed_models_before_reset(fake_ctx: ToolHarness) -> None:
-    from dataclasses import replace
-
-    from lib.script.grid.grid_manager import GridManager
-
-    fake_ctx.caller = replace(fake_ctx.caller, source="mcp", batch_waiter=None)
-    grid = _saved_grid(fake_ctx, _enable_grid(fake_ctx), status="failed")
-    fake_ctx.pm.script_payload["segments"][1]["image_model"] = "openai/gpt-image-2"
-
-    out = await run_declared_tool("regenerate_grid", fake_ctx, {"grid_id": grid.id})
-
-    assert out.problem is not None
-    assert out.problem.code == "grid_image_model_mismatch"
-    assert GridManager(fake_ctx.project_path).get(grid.id) == grid
-
-
 def _queue_backed_enqueue(fake_ctx: ToolHarness, enqueued: list[str]):
     """入队落到测试队列（worker 不认领 image lane，任务一直 queued），规划时能探测到在途任务。"""
 
@@ -175,8 +164,18 @@ async def test_concurrent_submissions_share_one_grid_instead_of_paying_twice(fak
 
     batch_waiter = _fake_grid_waiter(_queue_backed_enqueue(fake_ctx, enqueued), fake_wait)
     outs = await asyncio.gather(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
     )
 
     (grid,) = GridManager(fake_ctx.project_path).list_all()
@@ -201,11 +200,21 @@ async def test_a_submission_does_not_hold_back_others_while_its_grid_generates(f
 
     batch_waiter = _fake_grid_waiter(_queue_backed_enqueue(fake_ctx, enqueued), fake_wait)
     first = asyncio.create_task(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter)
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        )
     )
     await asyncio.wait_for(first_enqueued.wait(), timeout=5)
     second = await asyncio.wait_for(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
         timeout=5,
     )
     second_done.set()
@@ -214,3 +223,85 @@ async def test_a_submission_does_not_hold_back_others_while_its_grid_generates(f
     assert "沿用已在生成中的任务（未重复提交）" in second.value["summary"]
     assert read_generation_result(await first).succeeded == scene_ids
     assert len(set(enqueued)) == 1
+
+
+async def test_grid_planner_rejects_same_group_resolution_mismatch_and_isolates_group_cache(
+    fake_ctx: ToolHarness, monkeypatch
+) -> None:
+    """同组混用分辨率必须拒绝而不是静默拆分；跨分组缓存按 (model, resolution) 隔离大图门控。"""
+    import pytest
+
+    from lib.script.shot_models import GridImageModelMismatch
+    from server.services.grid import grid_submission
+
+    _enable_grid(fake_ctx, groups=1, per_group=2)
+    fake_ctx.pm.script_payload["segments"][0]["image_resolution"] = "2K"
+    fake_ctx.pm.script_payload["segments"][1]["image_resolution"] = "4K"
+
+    async def fake_gate(effective: dict[str, Any], **_kwargs: Any) -> bool:
+        return effective.get("_target_image_resolution") == "4K"
+
+    async def no_active(_grid_ids: list[str]) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(grid_submission, "resolve_large_grid_allowed", fake_gate)
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        with pytest.raises(GridImageModelMismatch) as exc_info:
+            await grid_submission.plan_grid_submission(
+                project=fake_ctx.pm.project_payload,
+                project_path=fake_ctx.project_path,
+                script=fake_ctx.pm.script_payload,
+                script_file="episode_1.json",
+                episode=1,
+                scene_ids=["E1S01", "E1S02"],
+                missing_only=False,
+                section=section,
+                active_grid_tasks=no_active,
+                large_grid_gate=fake_gate,
+            )
+    assert exc_info.value.key == "grid_image_config_mismatch"
+
+    _enable_grid(fake_ctx, groups=1, per_group=10)
+    for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
+        seg["image_resolution"] = "2K" if idx < 9 else "4K"
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        with pytest.raises(GridImageModelMismatch) as exc_9_plus_1:
+            await grid_submission.plan_grid_submission(
+                project=fake_ctx.pm.project_payload,
+                project_path=fake_ctx.project_path,
+                script=fake_ctx.pm.script_payload,
+                script_file="episode_1.json",
+                episode=1,
+                scene_ids=None,
+                missing_only=False,
+                section=section,
+                active_grid_tasks=no_active,
+                large_grid_gate=fake_gate,
+            )
+    assert exc_9_plus_1.value.key == "grid_image_config_mismatch"
+
+    _enable_grid(fake_ctx, groups=2, per_group=10)
+    for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
+        seg["image_resolution"] = "4K" if idx < 10 else "2K"
+
+    async with grid_submission.grid_submission_section("demo") as section:
+        plan = await grid_submission.plan_grid_submission(
+            project=fake_ctx.pm.project_payload,
+            project_path=fake_ctx.project_path,
+            script=fake_ctx.pm.script_payload,
+            script_file="episode_1.json",
+            episode=1,
+            scene_ids=None,
+            missing_only=False,
+            section=section,
+            active_grid_tasks=no_active,
+            large_grid_gate=fake_gate,
+        )
+    chunk_sizes_by_group: dict[int, list[int]] = {}
+    for chunk in plan.chunks:
+        chunk_sizes_by_group.setdefault(chunk.group_index, []).append(len(chunk.scene_ids))
+    assert chunk_sizes_by_group[0] == [10]
+    assert max(chunk_sizes_by_group[1]) <= 9
+    assert sum(chunk_sizes_by_group[1]) == 10

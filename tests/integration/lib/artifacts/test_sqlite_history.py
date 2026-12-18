@@ -272,3 +272,32 @@ def test_keep_for_download_rollback_restores_snapshot_and_removed_files(tmp_path
     record_dir = project_trash.trash_dir(root) / record.id
     assert (record_dir / project_trash.SNAPSHOT_DIRNAME / "project.json").is_file()
     assert (record_dir / project_trash.FILES_DIRNAME / "characters/Alice.png").read_bytes() == b"sheet"
+
+
+def test_manual_choice_invalidates_all_unfinished_candidates(tmp_path):
+    from lib.db.base import utc_now
+    from lib.generation.generation_queue import claimed_media_task
+
+    manager = VersionManager(tmp_path)
+    manager.enable_sqlite_history()
+    current = tmp_path / "current.mp4"
+
+    def commit(group, index, when):
+        staged = tmp_path / "staged.mp4"
+        staged.write_text(f"{group}-{index}", encoding="utf8")
+        with claimed_media_task.set(
+            {"candidate_group_id": group, "candidate_index": index, "batch_id": "b", "queued_at": when}
+        ):
+            return manager.commit_staged_paid_version(
+                "videos", "E1S01", "test", staged_file=staged, current_file=current, select_current=True
+            )
+
+    assert commit("first", 1, utc_now().isoformat()).selected
+    start = utc_now().isoformat()
+    assert commit("second", 3, start).selected
+    manager.restore_version("videos", "E1S01", 1, current)
+    assert not commit("second", 0, start).selected
+    assert not commit("third", 0, start).selected
+    assert current.read_bytes() == b"first-1"
+    assert manager.get_current_version("videos", "E1S01") == 1
+    assert commit("fourth", 2, utc_now().isoformat()).selected

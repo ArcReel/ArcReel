@@ -47,6 +47,7 @@ from lib.material.formal_objects import (
     recover_formal_commits,
     retain_formal_objects,
     sweep_formal_objects,
+    task_holder,
 )
 from lib.material.storage import ObjectLocator
 from lib.material.work_files import ensure_content_version_file, hold_work_file
@@ -160,7 +161,10 @@ def api(sessions, project) -> Generator[TestClient]:
 
     app.dependency_overrides[get_async_session] = _session
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    from server.routers import materials
+
     for router in (
+        materials.router,
         files.router,
         versions.router,
         object_storage.router,
@@ -261,7 +265,7 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
     [stored] = await _objects(sessions)
     assert stored.state == "stored"
     [ref] = await _refs(sessions)
-    assert (ref.state, ref.project_name, ref.content_version_id) == (
+    assert (ref.state, ref.holder_id, ref.content_version_id) == (
         "active",
         "demo",
         remote_record["content_version_id"],
@@ -486,9 +490,9 @@ async def test_upload_confirmed_while_another_project_retakes_the_same_object_st
 
     [row] = await _objects(sessions)
     assert row.state == "stored"
-    assert {(ref.project_name, ref.state) for ref in await _refs(sessions)} == {("demo", "active")}
+    assert {(ref.holder_id, ref.state) for ref in await _refs(sessions)} == {("demo", "active")}
     locator = ObjectLocator(row.connection_id, row.bucket, row.object_key)
-    assert await add_reference(locator, "ingest:1", "content-version", session_factory=sessions)
+    assert await add_reference(locator, task_holder("ingest:1"), "content-version", session_factory=sessions)
 
 
 async def test_same_object_failed_by_both_concurrent_uploads_is_reclaimed_by_the_last_settlement(
@@ -656,7 +660,9 @@ async def test_interrupted_commit_is_settled_on_startup(sessions, project, bucke
         session.add(row)
         await session.flush()
         session.add(
-            FormalObjectRef(object_id=row.id, project_name="demo", attempt_id="crashed-attempt", state="pending")
+            FormalObjectRef(
+                object_id=row.id, holder_kind="project", holder_id="demo", attempt_id="crashed-attempt", state="pending"
+            )
         )
         await session.commit()
     bucket.objects[(BUCKET, key)] = b"abc"
@@ -688,7 +694,13 @@ async def test_connection_departure_disposes_all_unprotected_records(api, sessio
             await session.flush()
             if i == 2:
                 session.add(
-                    FormalObjectRef(object_id=row.id, project_name="ingest:42", content_version_id="cv", state="active")
+                    FormalObjectRef(
+                        object_id=row.id,
+                        holder_kind="task",
+                        holder_id="ingest:42",
+                        content_version_id="cv",
+                        state="active",
+                    )
                 )
             if state != "deleted":
                 bucket.objects[(BUCKET, row.object_key)] = b"image"
@@ -838,7 +850,13 @@ async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(a
         session.add(row)
         await session.flush()
         session.add(
-            FormalObjectRef(object_id=row.id, project_name="demo", attempt_id="attempt-in-flight", state="pending")
+            FormalObjectRef(
+                object_id=row.id,
+                holder_kind="project",
+                holder_id="demo",
+                attempt_id="attempt-in-flight",
+                state="pending",
+            )
         )
         await session.commit()
 
@@ -957,7 +975,13 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
     async with sessions() as session:
         session.add(_link("demo", record_own, "asset-own"))
         session.add(
-            FormalObjectRef(object_id=shared_row.id, project_name="demo", attempt_id="importing", state="pending")
+            FormalObjectRef(
+                object_id=shared_row.id,
+                holder_kind="project",
+                holder_id="demo",
+                attempt_id="importing",
+                state="pending",
+            )
         )
         await session.commit()
 
@@ -966,7 +990,7 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
         [entry] = projects_api.get("/api/v1/deleted-projects").json()["projects"]
         layout = project.layout
         assert await retain_formal_objects(layout.projects_dir, layout.deleted_projects_dir, sessions) == 0
-        assert {(ref.project_name, ref.state) for ref in await _refs(sessions)} == {
+        assert {(ref.holder_id, ref.state) for ref in await _refs(sessions)} == {
             ("other", "active"),
             (entry["id"], "active"),
             ("demo", "pending"),
@@ -975,7 +999,7 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
 
         assert projects_api.delete(f"/api/v1/deleted-projects/{quote(entry['id'], safe='')}").status_code == 200
     assert bucket.stored_keys() == [record_shared["storage"]["key"]]
-    assert {ref.project_name for ref in await _refs(sessions)} == {"other", "demo"}
+    assert {ref.holder_id for ref in await _refs(sessions)} == {"other", "demo"}
     async with sessions() as session:
         [link] = (await session.execute(select(ProviderAssetLink))).scalars()
     assert (link.provider_asset_id, link.project_name) == ("asset-own", entry["id"])
@@ -1006,7 +1030,7 @@ class _PausedSettlement:
 
 
 def _held(refs: list[FormalObjectRef]) -> set[tuple[str, str]]:
-    return {(ref.project_name, ref.state) for ref in refs}
+    return {(ref.holder_id, ref.state) for ref in refs}
 
 
 @pytest.mark.parametrize("settled_by", ["commit", "startup"])
@@ -1083,7 +1107,7 @@ async def test_overwrite_import_retires_the_old_projects_unsettled_version_with_
         unsettled_key = formal_object_key(hashlib.sha256(unsettled).hexdigest(), ".png")
         assert bucket.stored_keys() == sorted([kept_key, unsettled_key])
         by_key = {row.id: row.object_key for row in await _objects(sessions)}
-        assert {(by_key[ref.object_id], ref.project_name, ref.state) for ref in await _refs(sessions)} == {
+        assert {(by_key[ref.object_id], ref.holder_id, ref.state) for ref in await _refs(sessions)} == {
             (kept_key, tombstone, "active"),
             (unsettled_key, tombstone, "active"),
             (kept_key, "demo", "active"),
@@ -1286,3 +1310,265 @@ class _ManualUpload:
     resource_type: str
     resource_id: str
     artifact_path: str
+
+
+async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessions, bucket):
+    from lib.db.models.material import GlobalMaterial
+    from lib.material.formal_objects import retain_formal_objects
+    from lib.material.global_library import cleanup_global_work_files
+    from lib.material.global_materials import (
+        adopt_global_to_project,
+        create_global_material_from_bytes,
+        delete_global_material,
+        promote_project_to_global,
+    )
+    from lib.material.materials import delete_project_material, get_project_material, restore_project_material
+
+    await _remote(sessions)
+    root = project.get_project_path("demo")
+    data = solid_png_bytes((10, 20, 30), size=(800, 400))
+    source = await create_global_material_from_bytes(project.data_root, data, "test.png")
+    assert (await cleanup_global_work_files(project.data_root, min_idle=timedelta(0))).removed == 1
+    bucket.calls.clear()
+    adopted = await adopt_global_to_project(project.data_root, root, source.id)
+    promoted = await promote_project_to_global(project.data_root, root, adopted.id)
+    assert len({item.content_version_id for item in (source, adopted, promoted)}) == 3
+    assert not bucket.calls
+    await delete_global_material(project.data_root, source.id)
+    record = await delete_project_material(root, adopted.id)
+    assert {(ref.holder_kind, ref.state) for ref in await _refs(sessions)} == {
+        ("project", "trashed"),
+        ("global_material", "active"),
+    }
+    await restore_project_material(root, record.id)
+    assert get_project_material(root, adopted.id) == adopted
+    assert not (root / adopted.relative_path).exists()
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+    inspected = await run_declared_tool(
+        "inspect_media",
+        ToolHarness("demo", project.data_root, project),
+        {
+            "targets": [
+                {"kind": "material", "material_id": adopted.id},
+                {"kind": "material", "scope": "global", "material_id": promoted.id},
+            ]
+        },
+    )
+    assert len(inspected.value.images) == 2
+    assert (root / adopted.relative_path).read_bytes() == data
+    assert api.get("/api/v1/files/demo/" + adopted.relative_path).content == data
+    url = "/api/v1/global-materials/images/" + Path(promoted.relative_path).name
+    assert api.get(url + "?w=160").headers["content-type"] == "image/webp"
+    assert api.get(url, headers={"Range": "bytes=0-5"}).content == data[:6]
+    orphan = await create_global_material_from_bytes(project.data_root, solid_png_bytes((90, 5, 40)), "unshared.png")
+    async with sessions() as session:
+        await session.delete(await session.get_one(GlobalMaterial, orphan.id))
+        await session.delete(await session.get_one(GlobalMaterial, promoted.id))
+        await session.commit()
+    await retain_formal_objects(project.projects_dir, session_factory=sessions)
+    assert [(ref.holder_kind, ref.state) for ref in await _refs(sessions)] == [("project", "active")]
+    assert source.storage
+    assert bucket.stored_keys() == [source.storage["key"]]
+
+
+def test_owned_material_api_independent_copies_and_sources(api, project):
+    base = "/api/v1/projects/demo/materials"
+    glob = "/api/v1/materials/global"
+    data = solid_png_bytes((200, 50, 30), size=(640, 320))
+    response = api.post(base + "/upload", files={"file": ("image.png", data)})
+    assert response.status_code == 200, response.text
+    item = response.json()
+    assert (item["width"], item["height"]) == (640, 320)
+    url = base + "/" + item["id"]
+    assert api.patch(url, json={"favorite": True, "name": "Autumn"}).status_code == 200
+    assert api.get(base + "?favorite=true&q=aut&media_type=image").json()["total"] == 1
+    assert not api.get(base + "?favorite=false").json()["items"]
+    copy = api.post(url + "/promote-global").json()
+    assert api.patch(glob + "/" + copy["id"], json={"favorite": True, "name": "copy"}).is_success
+    assert api.get(glob + "?favorite=true&q=copy").json()["total"] == 1
+    result = api.post(
+        url + "/apply", json={"target_kind": "asset_sheet", "asset_type": "character", "asset_name": "Alice"}
+    )
+    assert result.is_success, result.text
+    source = api.get(base + "/sources?source_category=asset_sheet").json()["items"][0]
+    assert source["read_only"]
+    assert source["resource_id"] == "Alice"
+    saved = api.post(
+        base + "/save-from-target",
+        json={"resource_type": "characters", "resource_id": "Alice", "version": source["version"]},
+    )
+    assert saved.is_success, saved.text
+    assert saved.json()["id"] != item["id"]
+    assert api.get(url + "/impact").json()["active_usages"] == []
+    trash = api.delete(url).json()["trash_id"]
+    assert api.get("/api/v1/files/demo/" + item["relative_path"]).status_code == 404
+    assert api.get("/api/v1/files/demo/characters/Alice.png").content == data
+    assert api.post(f"/api/v1/projects/demo/trash/{trash}/restore").is_success
+    assert api.get("/api/v1/files/demo/" + item["relative_path"]).content == data
+    adopted = api.post(base + "/adopt-global", json={"material_id": copy["id"]}).json()
+    assert api.post(glob + "/batch-delete", json={"material_ids": [copy["id"]]}).json()["deleted"] == [copy["id"]]
+    assert api.get("/api/v1/files/demo/" + adopted["relative_path"]).content == data
+    asset = project.get_global_assets_root() / "character" / "test.png"
+    asset.write_bytes(data)
+    thumb = api.get("/api/v1/global-assets/character/test.png?w=160")
+    assert thumb.headers["content-type"] == "image/webp"
+    assert (
+        api.get(
+            "/api/v1/global-assets/character/test.png?w=160", headers={"If-None-Match": thumb.headers["etag"]}
+        ).status_code
+        == 304
+    )
+
+
+async def test_owned_material_local_av_and_legacy_bgm(api, project, sessions, tmp_path):
+    from tests.factories import make_test_clip, wav_bytes
+
+    await _remote(sessions)
+    base = "/api/v1/projects/demo/materials"
+    clip = tmp_path / "video.mp4"
+    make_test_clip(clip, size="96x64", fps=20, seconds=0.5, tone=True)
+    response = api.post(base + "/upload", files={"file": ("video.mp4", clip.read_bytes())})
+    assert response.is_success, response.text
+    video = response.json()
+    assert (video["width"], video["height"], video["has_audio"], video["storage"]) == (96, 64, True, None)
+    assert video["duration_seconds"] == pytest.approx(0.5, abs=0.1)
+    short = api.post("/api/v1/materials/global/upload", files={"file": ("effect.wav", wav_bytes(0.1, tone_hz=440))})
+    assert short.is_success, short.text
+    assert short.json()["duration_seconds"] == pytest.approx(0.1, abs=0.01)
+    assert short.json()["storage"] is None
+    track = wav_bytes(1.0, tone_hz=330)
+    assert api.post("/api/v1/projects/demo/upload/bgm", files={"file": ("rain.wav", track)}).is_success
+    query = base + "?source_kind=legacy_bgm"
+    (item,) = api.get(query).json()["items"]
+    assert api.get(query).json()["total"] == 1
+    trash = api.delete("/api/v1/projects/demo/bgm/" + item["source_detail"]["bgm_id"]).json()["trash_id"]
+    assert api.get(query).json()["total"] == 0
+    assert api.post(f"/api/v1/projects/demo/trash/{trash}/restore").is_success
+    assert api.get(query).json()["items"] == [item]
+    assert api.get("/api/v1/files/demo/" + item["relative_path"]).content == track
+
+
+async def test_owned_material_impact_separates_current_and_history(api, project, sessions):
+    from lib.db.models.task import Task
+    from lib.project.reference_index import FileRole, ReferenceIndex
+
+    base = "/api/v1/projects/demo/materials"
+    item = api.post(base + "/upload", files={"file": ("scene.png", solid_png_bytes((1, 2, 3)))}).json()
+    material_id = item["id"]
+    root = project.get_project_path("demo")
+    ref = {"material_id": material_id}
+    (root / "scripts" / "ep.json").write_text(json.dumps({"shots": [{"refs": [ref]}]}))
+    timelines = root / "edit_timelines" / "episode_1"
+    timelines.mkdir(parents=True, exist_ok=True)
+    history = root / "revisions" / "timeline" / "tl-12345678"
+    history.mkdir(parents=True)
+    (timelines / "tl-12345678.json").write_text(
+        json.dumps(
+            {"id": "tl-12345678", "name": "Cut A", "episode": 1, "latest": {"number": 2, "content": {"clips": [ref]}}}
+        )
+    )
+    for number in (1, 2):
+        (history / f"{number}.json").write_text(json.dumps({"clips": [ref]}))
+    async with sessions() as session:
+        for status in ("queued", "finished"):
+            session.add(
+                Task(
+                    task_id=status,
+                    project_name="demo",
+                    task_type="video",
+                    media_type="video",
+                    resource_id="E1S01",
+                    payload_json={"refs": [ref]},
+                    status=status,
+                    queued_at=utc_now(),
+                    updated_at=utc_now(),
+                )
+            )
+        await session.commit()
+    result = api.get(f"{base}/{material_id}/impact").json()
+    assert result["active_usages"] == [{"file": "scripts/ep.json", "path": "/shots/0/refs/0/material_id"}]
+    assert [tl["name"] for tl in result["current_timelines"]] == ["Cut A"]
+    assert [rev["revision"] for rev in result["historical_revisions"]] == [1]
+    assert [task["task_id"] for task in result["active_tasks"]] == ["queued"]
+    assert ReferenceIndex.build(root).role_of(item["relative_path"]) == FileRole.REFERENCED
+
+
+def test_owned_material_apply_survives_removing_the_source(api, project):
+    project.save_script(
+        "demo",
+        {
+            "episode": 1,
+            "title": "E1",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "novel_text": "test",
+                    "duration_seconds": 5,
+                    "characters_in_segment": [],
+                    "scenes": [],
+                    "props": [],
+                    "image_prompt": "room",
+                    "video_prompt": "pan",
+                    "generated_assets": {"storyboard_image": None, "status": "pending"},
+                }
+            ],
+        },
+        "episode_1.json",
+        validate=False,
+    )
+    base = "/api/v1/projects/demo/materials"
+    content = solid_png_bytes((90, 40, 110))
+    item = api.post(base + "/upload", files={"file": ("frame.png", content)}).json()
+    url = base + "/" + item["id"]
+    for target in ("storyboard", "end_frame", "style_reference"):
+        response = api.post(
+            url + "/apply", json={"target_kind": target, "script_file": "episode_1.json", "unit_id": "E1S01"}
+        )
+        assert response.is_success, response.text
+    assert api.delete(url).is_success
+    segment = project.load_script("demo", "episode_1.json")["segments"][0]
+    for rel in (
+        segment["generated_assets"]["storyboard_image"],
+        segment["end_frame_image"],
+        project.load_project("demo")["style_image"],
+    ):
+        assert api.get("/api/v1/files/demo/" + rel).content == content
+
+
+def test_embedded_agent_cannot_delete_global_materials(api):
+    from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
+
+    glob = "/api/v1/materials/global"
+    proj = "/api/v1/projects/demo/materials"
+    created = api.post(glob + "/upload", files={"file": ("shared.png", solid_png_bytes((20, 40, 60)))})
+    assert created.status_code == 200, created.text
+    material_id = created.json()["id"]
+    proj_created = api.post(proj + "/upload", files={"file": ("local.png", solid_png_bytes((60, 40, 20)))})
+    assert proj_created.status_code == 200, proj_created.text
+    proj_material_id = proj_created.json()["id"]
+
+    previous = api.app.dependency_overrides.get(get_current_user)
+    api.app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
+    )
+    try:
+        assert api.patch(f"{glob}/{material_id}", json={"name": "hijacked", "favorite": True}).status_code == 403
+        assert api.post(glob + "/upload", files={"file": ("other.png", solid_png_bytes((1, 2, 3)))}).status_code == 403
+        assert api.delete(f"{glob}/{material_id}").status_code == 403
+        assert api.post(f"{glob}/batch-delete", json={"material_ids": [material_id]}).status_code == 403
+        assert api.post(glob + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
+        assert api.post(proj + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
+        assert api.delete(f"{proj}/{proj_material_id}").status_code == 403
+        assert api.post(f"{proj}/batch-delete", json={"material_ids": [proj_material_id]}).status_code == 403
+    finally:
+        if previous is None:
+            api.app.dependency_overrides.pop(get_current_user, None)
+        else:
+            api.app.dependency_overrides[get_current_user] = previous
+
+    assert [item["id"] for item in api.get(glob).json()["items"]] == [material_id]
+    assert api.get(glob).json()["items"][0]["name"] == "shared"
+    assert api.delete(f"{glob}/{material_id}").status_code == 200
+    assert api.delete(f"{proj}/{proj_material_id}").status_code == 200

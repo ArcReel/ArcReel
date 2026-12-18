@@ -322,7 +322,9 @@ async def resolve_generation_context(
     调用方自带判定结果）。
     """
     from lib.db import async_session_factory
+    from lib.generation.spec import generation_options, request_settings
 
+    project = request_settings(project)
     resolved_project_path = (
         project_path
         if project_path is not None
@@ -348,7 +350,11 @@ async def resolve_generation_context(
         if image is not None:
             image_runtime = ImageRuntime(r, capture_generation=lambda: generation, rate_limiter=rate_limiter)
             try:
-                image_target = await image_runtime.resolve(project, payload, bucket=image.generation_type)
+                image_target = await image_runtime.resolve(
+                    project,
+                    payload,
+                    bucket="i2i" if generation_options.get().get("reference_inputs") else image.generation_type,
+                )
             except ImageBucketCapabilityError as exc:
                 if image.generation_type == "i2i":
                     require_reference_image_limit(image.references, 0, model=exc.model_id)

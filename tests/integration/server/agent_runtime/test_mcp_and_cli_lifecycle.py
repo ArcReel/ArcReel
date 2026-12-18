@@ -1,4 +1,4 @@
-"""Integration tests for MCP registry REST API, real stdio launcher isolation, CLI lifecycle API, and review isolation."""
+"""Integration tests for MCP registry REST API, real stdio launcher isolation, CLI lifecycle API, and general isolation."""
 
 import asyncio
 import json
@@ -177,7 +177,7 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
         assert all(row["needs_secrets"] for row in rows.values())
 
 
-async def test_session_manager_and_review_delegation_respect_mcp_registry_boundaries(
+async def test_session_manager_and_general_delegation_respect_mcp_registry_boundaries(
     session_factory: Any,
     tmp_path: Path,
 ) -> None:
@@ -211,7 +211,7 @@ async def test_session_manager_and_review_delegation_respect_mcp_registry_bounda
         project_dir, meta_store, data_root=data_root, event_log_store=event_log_store, drivers=drivers
     )
 
-    await manager.send_new_session(
+    parent_id = await manager.send_new_session(
         project_name="demo",
         content="hello",
         agent_id=conn_id,
@@ -232,26 +232,24 @@ async def test_session_manager_and_review_delegation_respect_mcp_registry_bounda
 
     outcome = await runner.run_delegated_session(
         DelegatedSessionSpec(
-            delegated_session_id="child-review-1",
-            parent_session_id="parent-1",
+            delegated_session_id="child-general-1",
+            parent_session_id=parent_id,
             parent_tool_call_id="toolu_1",
             project_name="demo",
             data_root=data_root,
             user_id="default",
-            role="review",
-            title="Visual review",
+            role="general",
+            title="Visual general",
             task="inspect frames",
-            agent_id=conn_id,
-            model=None,
             mcp_url="http://127.0.0.1:18888/mcp",
-            mcp_bearer_token="arcreel-sess-review",
+            mcp_bearer_token="arcreel-sess-general",
             emit_event=_emit,
         )
     )
     assert outcome.status == "completed"
-    review_spec = fake_driver.handles[-1].spec
-    assert review_spec.role == "review"
-    assert review_spec.mcp_servers == ()
+    general_spec = fake_driver.handles[-1].spec
+    assert general_spec.role == "general"
+    assert [s.name for s in general_spec.mcp_servers] == ["shared-docs"]
 
 
 @pytest.mark.parametrize(
@@ -427,7 +425,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
 async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
     from lib.db.base import utc_now
     from lib.db.models.agent_memory_search import AgentMemorySearchDoc
-    from lib.material.formal_objects import release_holder
+    from lib.material.formal_objects import deleted_project_holder, release_holder
 
     tombstone = "demo#deleted-20261207T120000Z"
     async with session_factory() as db:
@@ -438,7 +436,7 @@ async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
                 AgentMemorySearchDoc(scope_kind="project", scope_key=project, filename="page.md", updated_at=utc_now())
             )
         await db.commit()
-    await release_holder(tombstone, session_factory)
+    await release_holder(deleted_project_holder(tombstone), session_factory)
     async with session_factory() as db:
         assert await db.get(AgentMemorySearchDoc, ("project", tombstone, "page.md")) is None
         assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is not None

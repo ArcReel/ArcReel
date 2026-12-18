@@ -431,6 +431,7 @@ async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
     runner = DriverDelegatedSessionRunner(
         drivers=service.session_manager.drivers, meta_store=service.meta_store, session_factory=factory
     )
+    await service.meta_store.create("demo", "parent", source_kind="direct", engine_kind="claude_code")
     outcome = await runner.run_delegated_session(
         DelegatedSessionSpec(
             delegated_session_id="child",
@@ -439,11 +440,9 @@ async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
             project_name="demo",
             data_root=root,
             user_id="default",
-            role="review",
+            role="general",
             task="review",
             title=None,
-            agent_id=None,
-            model=None,
             mcp_url="",
             mcp_bearer_token="",
             emit_event=consume,

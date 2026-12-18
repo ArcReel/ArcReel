@@ -34,13 +34,13 @@ from lib.episode.source_kinds import SourceKind
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME
+from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME, GLOBAL_MATERIALS_DIRNAME, DataRootLayout
 from lib.infra.image_thumbnails import ensure_image_thumbnail, is_thumbnail_source, snap_thumbnail_width
 from lib.infra.image_utils import IMAGE_FILE_EXTENSIONS, normalize_uploaded_image, validate_image_bytes
 from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.formal_objects import formal_commit
-from lib.material.global_library import ensure_global_image
+from lib.material.global_library import ensure_global_image, ensure_global_material_file
 from lib.material.project_media import (
     collect_displaced_media,
     commit_unversioned_media_bytes,
@@ -120,6 +120,7 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
         "scenes",
         "props",
         "products",
+        "materials",
         "grids",
         "audio",
         "bgm",
@@ -417,12 +418,37 @@ async def serve_global_asset(
     """服务 global_assets 下的全局资产媒体文件（仅全局库类型：character/scene/prop）"""
     if asset_type not in GLOBAL_LIBRARY_ASSET_TYPES:
         raise HTTPException(status_code=400, detail=_t("invalid_asset_type"))
-    if "/" in filename or ".." in filename:
+    return await _global_file(GLOBAL_ASSETS_DIRNAME, asset_type, filename, request, _t, holds)
+
+
+@public_router.get("/global-materials/{media_subdir}/{filename}")
+async def serve_global_material(
+    media_subdir: str,
+    filename: str,
+    request: Request,
+    _t: Translator,
+    holds: Annotated[ExitStack, Depends(_media_work_files, scope="request")],
+):
+    from lib.material.materials import MEDIA_DIRS
+
+    if media_subdir not in MEDIA_DIRS.values():
+        raise HTTPException(status_code=404, detail=_t("file_not_found", path=filename))
+    return await _global_file(GLOBAL_MATERIALS_DIRNAME, media_subdir, filename, request, _t, holds)
+
+
+async def _global_file(
+    directory: str, asset_type: str, filename: str, request: Request, _t: Translator, holds: ExitStack
+):
+    if "/" in filename or "\\" in filename or ".." in filename or filename.startswith("."):
         raise HTTPException(status_code=400, detail=_t("invalid_asset_filename"))
 
     def _resolve() -> tuple[Path, Path]:
         project_manager = get_project_manager()
-        root = project_manager.get_global_assets_root()
+        root = (
+            project_manager.get_global_assets_root()
+            if directory == GLOBAL_ASSETS_DIRNAME
+            else project_manager.layout.global_materials_dir
+        )
         try:
             return project_manager.data_root, safe_join(root, asset_type, filename)
         except PathTraversalError as exc:
@@ -432,12 +458,24 @@ async def serve_global_asset(
         stat_result = _regular_file_stat(path) if path.suffix.lower() in PUBLIC_MEDIA_EXTENSIONS else None
         if stat_result is None:
             raise HTTPException(status_code=404, detail=_t("file_not_found", path=filename))
+        width = snap_thumbnail_width(request.query_params.get("w"))
+        if width and is_thumbnail_source(path):
+            thumb = ensure_image_thumbnail(
+                path,
+                stat_result,
+                cache_dir=DataRootLayout(data_root).image_thumbnail_cache_dir / directory,
+                source_key=f"{asset_type}/{filename}",
+                width=width,
+            )
+            if thumb:
+                path, stat_result = thumb
         return path, stat_result, guess_media_type(path)
 
     data_root, resolved_path = await asyncio.to_thread(_resolve)
     holds.enter_context(hold_work_file(resolved_path))
-    holds.enter_context(hold_work_file(data_root / GLOBAL_ASSETS_DIRNAME / asset_type / filename))
-    await ensure_global_image(data_root, f"{GLOBAL_ASSETS_DIRNAME}/{asset_type}/{filename}")
+    holds.enter_context(hold_work_file(data_root / directory / asset_type / filename))
+    ensure = ensure_global_image if directory == GLOBAL_ASSETS_DIRNAME else ensure_global_material_file
+    await ensure(data_root, f"{directory}/{asset_type}/{filename}")
     path, stat_result, media_type = await asyncio.to_thread(_sync, resolved_path)
 
     query = request.query_params

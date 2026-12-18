@@ -166,9 +166,6 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             repo = AgentRepository(db)
             anthropic = await repo.create(display_name="Anthropic", source_kind="provider", provider_id="anthropic")
             deepseek = await repo.create(display_name="DS", source_kind="provider", provider_id="deepseek")
-            review = await repo.create(
-                display_name="Review", source_kind="provider", provider_id=cp_provider_id, engine_kind="codex"
-            )
             gateway = await repo.create(
                 display_name="Gateway", source_kind="provider", provider_id=cp_provider_id, engine_kind="pi"
             )
@@ -318,54 +315,12 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         )
         scope = ProjectScope(project_name="demo", data_root=data_root)
         async with loopback.run():
-            for i, overrides in enumerate(({"model": "missing-model"}, {"agent_id": 99999})):
-                invalid = await orchestrator.delegate(
-                    DelegateTaskRequest(role="review", task="check", mode="wait", **overrides),
-                    scope=scope,
-                    caller=CallerContext(
-                        user_id=DEFAULT_USER_ID,
-                        source="session_mcp",
-                        session_id=ant_sid,
-                        tool_call_id=f"invalid-{i}",
-                        role="main",
-                    ),
-                )
-                assert invalid.value is not None
-                assert invalid.value.status == "failed"
-                assert str(next(iter(overrides.values()))) in (invalid.value.error or "")
             delegated_default = await orchestrator.delegate(
-                DelegateTaskRequest(role="review", task="check script", mode="async", title="Default review"),
+                DelegateTaskRequest(role="general", task="check script", mode="async", title="Default review"),
                 scope=scope,
                 caller=caller,
             )
             assert delegated_default.problem is None
-            with pytest.raises(ValueError, match="general"):
-                DelegateTaskRequest(
-                    role="general",
-                    task="attempt cross-provider credential pivot",
-                    mode="async",
-                    agent_id=review.id,
-                    model="relay-resp-model",
-                )
-            delegated_codex = await orchestrator.delegate(
-                DelegateTaskRequest(
-                    role="review",
-                    task="check via codex",
-                    mode="async",
-                    title="Codex review",
-                    agent_id=review.id,
-                    model="  relay-resp-model  ",
-                ),
-                scope=scope,
-                caller=CallerContext(
-                    user_id=DEFAULT_USER_ID,
-                    source="session_mcp",
-                    session_id=ant_sid,
-                    tool_call_id="toolu_seam_2",
-                    role="main",
-                ),
-            )
-            assert delegated_codex.problem is None
             host_direct_parent = await service.meta_store.create(
                 "demo", "host-direct-parent", source_kind="direct", engine_kind="claude_code"
             )
@@ -391,17 +346,10 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             for spec in claude.opened_specs
         )
         assert any(
-            spec.role == "review" and spec.api_binding is not None and spec.api_binding.credential_id == ant_cred_a_id
+            spec.role == "general" and spec.api_binding is not None and spec.api_binding.credential_id == ant_cred_a_id
             for spec in claude.opened_specs
         )
-        assert any(
-            spec.role == "review"
-            and spec.api_binding is not None
-            and spec.api_binding.provider_id == cp_provider_id
-            and spec.model == "relay-resp-model"
-            and spec.pricing.model_multiplier == 1.75
-            for spec in codex.opened_specs
-        )
+        assert all(spec.role != "general" for spec in codex.opened_specs)
         for spec in [*claude.opened_specs, *codex.opened_specs]:
             if spec.role != "main":
                 assert spec.env_overrides.get("ARCREEL_API_TOKEN") == ""

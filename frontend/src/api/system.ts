@@ -157,6 +157,7 @@ export const systemApi = {
   ): Promise<UsageRecordPage> {
     const params = new URLSearchParams();
     if (query.projectName !== undefined) params.append("project_name", query.projectName);
+    if (query.scopeKind) params.append("scope_kind", query.scopeKind);
     if (query.providers?.length) params.append("provider", query.providers.join(","));
     if (query.models?.length) params.append("model", query.models.join(","));
     if (query.mediaTypes?.length) params.append("media_type", query.mediaTypes.join(","));
@@ -213,6 +214,7 @@ export const systemApi = {
   ): Promise<UsageSummary> {
     const params = new URLSearchParams();
     if (query.projectName !== undefined) params.append("project_name", query.projectName);
+    if (query.scopeKind) params.append("scope_kind", query.scopeKind);
     if (query.provider) params.append("provider", query.provider);
     if (query.model) params.append("model", query.model);
     if (query.mediaType) params.append("media_type", query.mediaType);

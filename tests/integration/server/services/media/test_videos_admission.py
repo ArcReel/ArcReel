@@ -128,7 +128,7 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
     async with session_mcp_client(
         project_name=fake_ctx.project_name, data_root=fake_ctx.data_root, services_factory=lambda _: fake_ctx.services
     ) as session:
-        request = {"scope": "single", "action": "video", "episode_id": 1, "unit_ids": ["E1U1"]}
+        request = {"scope": "single", "target": "reference_videos", "episode_id": 1, "unit_ids": ["E1U1"]}
         quote = await session.call_tool("estimate_generation", request)
         assert not (fake_ctx.project_path / "reference_videos").exists()
         assert quote.structured_content["targets"] == []
@@ -138,6 +138,20 @@ async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_err
         )
         assert confirmed.structured_content["targets"] == [{"unit_id": "E1U1", "kind": "new"}]
         pending = await session.call_tool("submit_generation", request)
+        submitted = await session.call_tool(
+            "submit_generation",
+            {
+                **request,
+                "confirmed_request_durations": {"E1U1": 8},
+                "count": 2,
+                "resolution": "720p",
+                "generate_audio": False,
+            },
+        )
+        members = submitted.structured_content["generation_batch"]["members"]
+        assert len(members) == 2
+        task = await fake_ctx.queue.get_task(members[0]["task_id"])
+        assert task["payload"]["generation_options"]["generate_audio"] is False
     assert not pending.is_error
     assert pending.structured_content["batch_admission"]["decision"] == "confirmation_required"
     assert pending.structured_content["generation_batch"]["members"][0]["task_id"] is None
@@ -259,11 +273,7 @@ async def test_generate_reference_videos_blocks_pending_authoring_in_preview_and
 
     preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
     assert preview.problem is None
-    quote = preview.value["video_quote"]
-    assert quote["submittable"] is False
-    assert quote["units"][0]["unit_id"] == unit_id
-    assert quote["units"][0]["outcome"] == "blocked"
-    assert [p["code"] for p in quote["units"][0]["problems"]] == ["script_prompt_pending"]
+    assert preview.value["blocked"] == [{"unit_id": unit_id, "reason": "script_prompt_pending"}]
     enqueue.assert_not_awaited()
 
     submit_ep = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)
@@ -290,11 +300,7 @@ async def test_generate_storyboard_videos_blocks_pending_authoring_even_with_non
 
     preview = await run_generate_videos(fake_ctx, _EPISODE_1, preview=True, batch_waiter=enqueue)
     assert preview.problem is None
-    quote = preview.value["video_quote"]
-    assert quote["submittable"] is False
-    assert quote["units"][0]["unit_id"] == "E1S01"
-    assert quote["units"][0]["outcome"] == "blocked"
-    assert [p["code"] for p in quote["units"][0]["problems"]] == ["script_prompt_pending"]
+    assert preview.value["blocked"] == [{"unit_id": "E1S01", "reason": "script_prompt_pending"}]
     enqueue.assert_not_awaited()
 
     submit = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=enqueue)

@@ -1,4 +1,4 @@
-"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``get_asset_sheet_status`` / ``generate_assets`` 共用的服务命令。
+"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``get_asset_sheet_status`` / ``submit_generation`` 共用的服务命令。
 
 一次请求按范围选出目标：
 
@@ -299,6 +299,7 @@ def plan_asset_sheet_batch(
     shots: Mapping[str, tuple[str, ...]] | None = None,
     project_path: Path | None = None,
     image_limit: tuple[int | None, str] = (None, ""),
+    target_limits: Mapping[str, tuple[int | None, str]] | None = None,
 ) -> AssetSheetBatchPlan:
     """按范围选出这一批的目标并逐项判准入；集范围由调用方传入本集引用的资产。"""
 
@@ -364,7 +365,12 @@ def plan_asset_sheet_batch(
         if project_path is not None and unit.image_to_image:
             try:
                 check_asset_image_limit(
-                    project, project_path, unit.asset_type, unit.name, owner=unit.owner, limit=image_limit
+                    project,
+                    project_path,
+                    unit.asset_type,
+                    unit.name,
+                    owner=unit.owner,
+                    limit=(target_limits or {}).get(unit.unit_id, image_limit),
                 )
             except ImageCapabilityError as exc:
                 builder.block(
@@ -491,6 +497,16 @@ async def load_asset_sheet_batch_plan(
     project, resolver, shots = await asyncio.to_thread(_read)
     project_path = await asyncio.to_thread(projects.get_project_path, project_name)
     limit = await reference_image_limit(project_name, project, project_path)
+    from lib.generation.spec import asset_settings
+
+    target_limits = {}
+    for unit in project_asset_sheet_units(project, scope.asset_type):
+        if unit.image_to_image:
+            effective = asset_settings(
+                project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name
+            )
+            if effective is not project:
+                target_limits[unit.unit_id] = await reference_image_limit(project_name, effective, project_path)
     draft = await asyncio.to_thread(
         plan_asset_sheet_batch,
         project,
@@ -499,6 +515,7 @@ async def load_asset_sheet_batch_plan(
         shots=shots,
         project_path=project_path,
         image_limit=limit,
+        target_limits=target_limits,
     )
     active = await active_asset_unit_ids(
         queue,

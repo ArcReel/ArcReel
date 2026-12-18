@@ -555,10 +555,10 @@ def test_image_preview_during_project_deletion(
     else:
         assert not (media_env.project_dir / rel).parent.exists()
     (entry,) = client.get("/api/v1/deleted-projects").json()["projects"]
-    assert [ref.project_name for ref in media_env.formal_refs()] == [entry["id"]]
+    assert [ref.holder_id for ref in media_env.formal_refs()] == [entry["id"]]
     restored = client.post(f"/api/v1/deleted-projects/{quote(entry['id'], safe='')}/restore")
     assert restored.json() == {"name": "demo-2"}
-    assert [ref.project_name for ref in media_env.formal_refs()] == ["demo-2"]
+    assert [ref.holder_id for ref in media_env.formal_refs()] == ["demo-2"]
     assert client.get(f"/api/v1/files/demo-2/{rel}").content == original
 
 

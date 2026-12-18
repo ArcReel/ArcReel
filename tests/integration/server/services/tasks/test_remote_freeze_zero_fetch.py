@@ -37,7 +37,6 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.material.formal_objects import (
     FREEZE_REF_PREFIX,
     REF_ACTIVE,
-    TASK_HOLDER_PREFIX,
     AcquiredFreezeRef,
     acquire_freeze_reference,
     holding_object_count,
@@ -214,7 +213,7 @@ class _Harness:
                 await session.execute(
                     select(FormalObjectRef).where(
                         FormalObjectRef.state == REF_ACTIVE,
-                        FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX),
+                        FormalObjectRef.holder_kind == "task",
                         FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
                     )
                 )
@@ -782,7 +781,8 @@ async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_
         assert (
             await session.execute(
                 select(FormalObjectRef).where(
-                    FormalObjectRef.project_name == f"{TASK_HOLDER_PREFIX}task-crashed-1",
+                    FormalObjectRef.holder_kind == "task",
+                    FormalObjectRef.holder_id == "task-crashed-1",
                     FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
                 )
             )
@@ -792,7 +792,8 @@ async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_
         crashed_ref = (
             await session.execute(
                 select(FormalObjectRef).where(
-                    FormalObjectRef.project_name == f"{TASK_HOLDER_PREFIX}task-crashed-1",
+                    FormalObjectRef.holder_kind == "task",
+                    FormalObjectRef.holder_id == "task-crashed-1",
                     FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
                 )
             )
@@ -800,7 +801,8 @@ async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_
         session.add(
             FormalObjectRef(
                 object_id=crashed_ref.object_id,
-                project_name=f"{TASK_HOLDER_PREFIX}dead-proc-task",
+                holder_kind="task",
+                holder_id="dead-proc-task",
                 content_version_id=f"{FREEZE_REF_PREFIX}stale-after-crash",
                 state=REF_ACTIVE,
             )
@@ -1017,7 +1019,11 @@ async def test_retention_without_deleted_projects_recovers_stale_freeze(remote_f
         ).scalar_one()
         session.add(
             FormalObjectRef(
-                object_id=object_id, project_name="task:dead", content_version_id="freeze:stale", state=REF_ACTIVE
+                object_id=object_id,
+                holder_kind="task",
+                holder_id="dead",
+                content_version_id="freeze:stale",
+                state=REF_ACTIVE,
             )
         )
     await retain_formal_objects(env.pm.projects_dir, deleted_projects_dir=None, session_factory=env.sessions)

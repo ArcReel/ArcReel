@@ -202,9 +202,12 @@ async def submit_web_tasks(
     specs: list[TaskSpec],
     *,
     preflight: GenerationBatchResult | None = None,
+    count: int = 1,
 ) -> GenerationBatchReadModel:
     """已通过专用 HTTP 准入的请求也使用持久批次与逐目标回执。"""
     for spec in specs:
+        if count > 1:
+            spec.payload = {**(spec.payload or {}), "count": count}
         spec.source = "webui"
     operation = specs[0].task_type
     requested, blocked = build_generation_batch_admission(
@@ -231,11 +234,21 @@ async def submit_web_task(
     spec: TaskSpec,
     *,
     provider_id: str | None = None,
+    count: int = 1,
 ) -> dict[str, Any]:
     spec.advisory_provider_id = provider_id
-    batch = await submit_web_tasks(queue, project_name, user_id, [spec])
-    (member,) = batch.members
+    batch = await submit_web_tasks(queue, project_name, user_id, [spec], count=count)
+    member = batch.members[0]
     return {
+        **(
+            {
+                "tasks": [m.task for m in batch.members],
+                "candidate_group_id": (member.task or {}).get("candidate_group_id"),
+                "batch_id": batch.batch_id,
+            }
+            if count > 1
+            else {}
+        ),
         "generation_batch": batch,
         "task_id": member.task_id,
         "deduped": member.deduped,

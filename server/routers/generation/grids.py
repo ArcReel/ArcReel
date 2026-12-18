@@ -40,7 +40,7 @@ from lib.script.grid.grid_resolution import resolve_large_grid_allowed
 from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, plan_grid_chunks, video_aspect_ratio_of
 from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
-from lib.script.shot_models import image_project
+from lib.script.shot_models import resolve_grid_spec
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
@@ -83,6 +83,7 @@ router = APIRouter(prefix="/projects/{project_name}", tags=["grids"])
 
 
 class GenerateGridRequest(BaseModel):
+    count: int = Field(default=1, ge=1, le=8, strict=True)
     script_file: str
     scene_ids: list[str] | None = Field(default=None, min_length=1)
 
@@ -170,11 +171,11 @@ async def generate_grid(
             )
             for submission in await run_sync_transaction(commit_grid_submission, plan, project_path)
         ]
-        batch = await submit_web_tasks(queue, project_name, user.id, specs) if specs else None
+        batch = await submit_web_tasks(queue, project_name, user.id, specs, count=req.count) if specs else None
     members = batch.members if batch else []
     task_ids_by_grid = {member.unit_id: member.task_id for member in members if member.task_id}
     grid_ids = list(task_ids_by_grid)
-    task_ids = list(task_ids_by_grid.values())
+    task_ids = [member.task_id for member in members if member.task_id]
     unsplit_grid_ids = [chunk.grid.id for chunk in plan.unsplit if chunk.grid is not None]
     blocked = [
         {
@@ -374,8 +375,12 @@ async def _ensure_grid_idle(project_name: str, grid: GridGeneration, user_id: st
         raise ConflictError("grid_generation_in_progress", grid_id=grid.id)
 
 
+class RegenerateGridRequest(BaseModel):
+    count: int = Field(default=1, ge=1, le=8, strict=True)
+
+
 @router.post("/grids/{grid_id}/regenerate")
-async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
+async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, req: RegenerateGridRequest | None = None):
     """重置宫格图状态并重新入队联合图生成任务（不隐含落格，切分另行显式触发）。
 
     读记录、置 pending 与入队同在提交临界区内：另一提交既不会在其间清理掉这条记录，
@@ -399,7 +404,7 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
             raise BadRequestError("script_item_not_found", id=", ".join(sorted(missing)))
         require_admitted_storyboard_references(project, members)
         _require_grid_prompts_written(members, id_field)
-        project = image_project(project, script, grid.scene_ids)
+        project = resolve_grid_spec(project, script, grid.scene_ids)
         image_limit = await reference_image_limit(project_name, project, project_path)
         try:
             ref_count = await asyncio.to_thread(
@@ -438,6 +443,7 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
                 ),
                 script_file=grid.script_file,
             ),
+            count=req.count if req else 1,
         )
 
 

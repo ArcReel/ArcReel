@@ -212,7 +212,7 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
 ):
     from lib.config.resolver import ConfigResolver
     from server.agent_toolset.declaration import invoke_declaration
-    from server.agent_toolset.media_generation import GENERATE_STORYBOARDS
+    from server.agent_toolset.media_generation import SUBMIT_GENERATION
     from server.services.runtime import CallerContext, ProjectScope, Services
 
     async with _storyboard_example(example_database) as (client, projects, queue):
@@ -226,8 +226,8 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
         quote = (await client.post(f"{BASE}/estimate", json=args)).json()
         sessions = queue.session_factory
         outcome = await invoke_declaration(
-            GENERATE_STORYBOARDS,
-            {"script": "episode_1.json"},
+            SUBMIT_GENERATION,
+            {"target": "storyboards", "episode_id": 1},
             ProjectScope(PROJECT, projects.data_root),
             CallerContext(DEFAULT_USER_ID, "mcp"),
             Services(projects, ConfigResolver(sessions), queue, sessions),
@@ -259,12 +259,15 @@ async def test_only_an_admitted_predecessor_in_the_same_segment_supplies_a_story
 
 
 @pytest.mark.parametrize("explicit", [True, False])
-async def test_grid_approval_excludes_groups_withheld_by_generate_grid(
-    board_client, board_projects, board_queue, explicit
-):
+async def test_grid_approval_quotes_admitted_groups(board_client, board_projects, board_queue, explicit):
     _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True, image_prompt=None)])
     ids = ["E1S01", "E1S02"]
-    args = {"script": "episode_1.json", **({"scene_ids": ids} if explicit else {})}
+    args = {
+        "target": "storyboards",
+        "episode_id": 1,
+        "storyboard_method": "grid",
+        **({"unit_ids": ids, "force": True} if explicit else {}),
+    }
     prompts = []
 
     async def deny(request):
@@ -272,20 +275,14 @@ async def test_grid_approval_excludes_groups_withheld_by_generate_grid(
         return ApprovalResolution(decision="deny")
 
     permissions = SessionPermissions(mode="approval-required", prompt=deny)
-    risk = tool_risk("generate_grid", args)
+    risk = tool_risk("submit_generation", args)
     assert risk is not None
-    assert await permissions.authorize("session", "call", "generate_grid", args, risk)
+    assert await permissions.authorize("session", "call", "submit_generation", args, risk)
     [request] = prompts
     quote = (await board_client.post(f"{BASE}/estimate", json=request)).json()
-    assert quote["targets"] == []
-    assert quote["calls"] == []
-    assert quote["estimated_cost"] is None
-    assert quote["unpriced_count"] == 0
-    assert {row["unit_id"]: row["reason"] for row in quote["skipped"]} == {
-        "E1S01": "generation_batch_admission_withheld",
-        "E1S02": "script_prompt_pending",
-    }
-    assert (await board_client.post(f"{BASE}/submit", json=request)).status_code == 422
+    assert quote["calls"] == [{"unit_ids": ["E1S01"]}]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.2)}
+    assert quote["blocked"] == [{"unit_id": "E1S02", "reason": "script_prompt_pending"}]
 
     _write_episode(board_projects, [_segment("E1S01"), _segment("E1S02", segment_break=True)])
     retry = (await board_client.post(f"{BASE}/estimate", json=request)).json()

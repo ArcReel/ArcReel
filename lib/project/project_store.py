@@ -124,6 +124,7 @@ class ProjectStore(AgentProfileSync):
         "presentations",
         "thumbnails",
         "output",
+        "materials",
         "grids",
     ]
 

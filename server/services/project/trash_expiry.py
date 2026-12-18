@@ -6,7 +6,7 @@ import logging
 
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
-from lib.material.formal_objects import reconcile_and_collect, release_holder
+from lib.material.formal_objects import deleted_project_holder, reconcile_and_collect, release_holder
 from lib.project import deleted_projects, project_trash
 from lib.project.project_schema import project_dir_has_supported_schema
 
@@ -50,7 +50,7 @@ async def _sweep_loop(layout: DataRootLayout) -> None:
 async def _release_deleted_project(tombstone: str) -> None:
     """彻底删除的已删除项目不再持有正式对象；失败时维护循环在保留期过后兜底撤下。"""
     try:
-        await release_holder(tombstone)
+        await release_holder(deleted_project_holder(tombstone))
     except Exception:
         logger.warning("撤下已删除项目的正式对象引用失败 deleted=%s", tombstone, exc_info=True)
 

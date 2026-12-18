@@ -28,21 +28,13 @@ description: 为角色、场景、道具、商品及角色造型生成、审阅�
 ## 工作流程
 
 1. **查缺口与复用** — 调 `mcp__arcreel__get_asset_sheet_status` 核对本集或全项目缺口。描述已改但旧图仍适用时，经作者同意后调 `mcp__arcreel__keep_asset_sheet` 沿用旧图。可跨项目复用的资产先用 `mcp__arcreel__list_global_assets` 与 `mcp__arcreel__apply_global_assets` 从本地全局资产库引入（或用 `mcp__arcreel__save_asset_to_global_library` 保存；本地全局资产库绝不触发第三方供应商上传，供应商素材库操作见[项目运营与素材库](../manage-project/references/project-operations.md#供应商素材库)）。
-2. **生成设定图** — 调用 `mcp__arcreel__generate_assets`（省略 `names` 只补缺图；点名时重画指定资产；按 `episode_id` 仅补本集引用的缺图资产）。角色造型与基础造型同批生成，基础造型失败时造型会记为依赖受阻。声明了原图却读不到时，请作者在 Web 重新上传或清除原图引用。结果读法见[生成结果解读](../generate-storyboard/references/generation-results.md)。
-3. **审图确认** — 按「审核检查点：审图」审阅新生成的设定图，把报告与处理建议交给作者确认，再决定沿用、编辑、重画或经 `mcp__arcreel__list_resource_versions` / `mcp__arcreel__restore_resource_version` 回滚旧版。
-
-## 审核检查点：审图
-
-设定图生成后先审图再交作者确认，细则见[审图细则](references/image-review.md)。
-
-1. **审阅**：内嵌宿主按同类型、每组至多 20 张并行调用 `delegate_task(role="review")` 派发只读审图子会话（附[审图细则](references/image-review.md)、本类输出布局与质量检查要求、资产类型与名称及作者关注点）；外部 MCP 宿主直接按细则调用 `mcp__arcreel__inspect_images`。
-2. **交给用户**：汇总可用、建议编辑或重画及存疑项。存在问题或存疑项时，请作者一次勾选处理清单（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true`）。用户确认前不重新生成，也不编辑。
-3. **执行**：按勾选执行编辑、重画或版本回滚，完成后可对新版本复审验收。作者追问少数几张设定图时，直接调用 `mcp__arcreel__inspect_images` 查看回答，不必派发子 Agent。
+2. **生成设定图** — 调用 `mcp__arcreel__submit_generation`（`target="asset_sheets"`，省略 `unit_ids` 只补缺图；重画用 `unit_ids=["character/小林","character/小林/雨夜"]` 和 `force=true`；按 `episode_id` 仅补本集引用的缺图资产）。角色造型与基础造型同批生成，基础造型失败时造型会记为依赖受阻。声明了原图却读不到时，请作者在 Web 重新上传或清除原图引用。结果读法见[生成结果解读](../generate-storyboard/references/generation-results.md)。
+3. **按需查看**。作者要求核对外观、构图或版本时，用 `mcp__arcreel__inspect_media`，参见[审图细则](references/image-review.md)。要回滚先用 `mcp__arcreel__list_resource_versions` 查版本。
 
 ## 编辑 vs 重新生成
 
-- **局部微调**（改发色、去杂物、调光线，构图与整体设计满意）：调用 `mcp__arcreel__edit_images`。编辑不改写 `description`，后续按描述重画不会保留局部改动。
-- **推翻构图或修改设定**：先用 `mcp__arcreel__patch_project` 更新 `description`，再调 `mcp__arcreel__generate_assets` 点名重画。
+- **局部微调**（改发色、去杂物、调光线，构图与整体设计满意）：调用 `mcp__arcreel__submit_generation`，传 `target="image_edits"`、`resource_type` 和 `edits=[{"id":"小林","instruction":"改为黑发"}]`。编辑不改写 `description`，后续按描述重画不会保留局部改动。
+- **推翻构图或修改设定**：先用 `mcp__arcreel__patch_project` 更新 `description`，再调 `mcp__arcreel__submit_generation` 点名重画。
 
 ## 角色声音样例（两步确认）
 

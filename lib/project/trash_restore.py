@@ -50,7 +50,7 @@ from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_trash import RestoredFile, RestoreResult, TrashRecord
 from lib.script.source_loader.migration import migrate_project_source_encoding
 
-__all__ = ["Landing", "Restoration", "RestoreBlocked", "TakeRule", "restore_structural"]
+__all__ = ["Landing", "Restoration", "RestoreBlocked", "TakeRule", "restore_material", "restore_structural"]
 
 logger = logging.getLogger(__name__)
 
@@ -330,3 +330,67 @@ def _link_or_copy(source: str, target: str) -> None:
         except OSError:
             pass
     shutil.copy2(source, target)
+
+
+def restore_material(project_dir: Path, record: TrashRecord) -> RestoreResult:
+    """Restore one owned item, preserving its identity unless the slot is already occupied."""
+    from lib.artifacts.artifact_registration import register_current_artifact
+    from lib.artifacts.formal_write import formal_write_transaction
+    from lib.bgm.library import bgm_basis, bgm_file_path, bgm_key
+    from lib.infra.json_io import load_json
+    from lib.material.materials import INDEX, MaterialRecord, material_path, new_id, read_index, write_index
+    from lib.project.project_change_hints import emit_project_change_hint
+
+    with project_metadata_lock(project_dir), formal_write_transaction(project_dir / INDEX):
+        project_trash.require_unchanged_record(project_dir, record)
+        item = MaterialRecord.model_validate(record.object["material"])
+        original = item.relative_path
+        if item.scope != "project" or original not in record.files:
+            raise ValueError("invalid trashed material")
+        items = read_index(project_dir)
+        landing = Landing(project_dir)
+        if any(m.id == item.id for m in items) or not landing.free(original):
+            id_ = new_id()
+            if item.source_kind == "legacy_bgm":
+                import secrets
+
+                key = "bgm-" + secrets.token_hex(4)
+                item = item.changed(
+                    id=id_, relative_path=bgm_file_path(key, item.extension), source_detail={"bgm_id": key}
+                )
+            else:
+                item = item.changed(
+                    id=id_, relative_path=material_path("project", item.media_type, id_, item.extension)
+                )
+        source = project_trash.trash_dir(project_dir) / record.id / project_trash.FILES_DIRNAME / original
+        if source.is_file() and not source.is_symlink():
+            from lib.infra.project_write_journal import track_write
+
+            track_write(source)
+        locator = next(
+            (MediaLocator.from_record(raw) for raw in record.media_locators if raw.get("path") == original), None
+        )
+        landing.place_media(source, item.relative_path, original=original, locator=locator)
+        if locator:
+            restored = SQLiteHistory(project_dir).get_media_locator(item.relative_path)
+            if restored is None:
+                raise ValueError("missing restored locator")
+            item = item.changed(
+                storage=restored.stored.to_record() if restored.stored else None,
+                content_digest=restored.digest,
+                content_version_id=restored.content_id,
+            )
+        if item.source_kind == "legacy_bgm":
+            project = load_json(project_dir / "project.json")
+            key = (item.source_detail or {})["bgm_id"]
+            if key in project.setdefault("bgm", {}):
+                raise FileExistsError(key)
+            project["bgm"][key] = {**record.object["bgm"], "file": item.relative_path}
+            atomic_write_json(project_dir / "project.json", project)
+            register_current_artifact(
+                project_dir, bgm_key(key), artifact_path=item.relative_path, basis=bgm_basis(item.content_digest)
+            )
+        write_index(project_dir, [*items, item])
+        project_trash.consume(project_dir, record.id)
+    emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
+    return RestoreResult({**record.object, "material": item.model_dump(mode="json")}, landing.restored)

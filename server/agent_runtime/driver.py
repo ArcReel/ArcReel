@@ -210,6 +210,14 @@ class OAuthLoginStart(BaseModel):
     error: str | None = None
 
 
+async def _deny_probe_approval(_: ApprovalRequest) -> ApprovalResolution:
+    return ApprovalResolution(decision="deny")
+
+
+async def _decline_probe_question(_: dict) -> dict[str, str]:
+    return {}
+
+
 @dataclass
 class EngineSessionSpec:
     """Complete self-contained specification handed to an ``AgentEngineDriver`` to open a session."""
@@ -219,7 +227,7 @@ class EngineSessionSpec:
     project_cwd: Path
     data_root: Path
     user_id: str
-    role: Literal["main", "general", "review"] = "main"
+    role: Literal["main", "general", "probe"] = "main"
     connection: Agent | None = None
     api_binding: UpstreamApiBinding | None = None
     model: str | None = None
@@ -241,9 +249,15 @@ class EngineSessionSpec:
     on_stderr: Callable[[str], None] | None = None
     on_question: Callable[[dict[str, Any]], Awaitable[dict[str, str]]] | None = None
     on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None
-    # Review drivers can approve read-only requests without consulting on_approval.
-    # Codex enforces its read-only sandbox without consulting this flag.
-    allow_review_tools: bool = True
+
+    def __post_init__(self) -> None:
+        if self.role == "probe":
+            self.mcp_servers = ()
+            self.mcp_url = self.mcp_bearer_token = None
+            self.permission_mode = "approval-required"
+            self.max_turns = 1
+            self.on_approval = _deny_probe_approval
+            self.on_question = _decline_probe_question
 
 
 class EngineSessionHandle(Protocol):

@@ -62,6 +62,7 @@ from lib.generation.generation_queue import (
 from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.request_identity import video_request_basis
+from lib.generation.spec import generation_options, resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
@@ -110,7 +111,7 @@ from lib.script.reference_video.execution_checkpoint import (
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
-from lib.script.shot_models import GridImageModelMismatch, image_project, shot_project
+from lib.script.shot_models import GridImageModelMismatch, resolve_grid_spec
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
@@ -437,7 +438,7 @@ async def execute_storyboard_task(
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
         return _StoryboardImageInputs(
-            project=image_project(_project, _script, [resource_id]),
+            project=resolve_grid_spec(_project, _script, [resource_id]),
             project_path=_project_path,
             currency_resolver=_currency_resolver,
             script_claim=_script_input.claim,
@@ -512,7 +513,7 @@ async def execute_storyboard_task(
                 resource_id=resource_id,
                 artifact_path=artifact_path,
                 prompt=frozen.prompt,
-                aspect_ratio=inputs.generation_input.canvas_ratio,
+                aspect_ratio=generation_options.get().get("aspect_ratio") or inputs.generation_input.canvas_ratio,
                 request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
@@ -1001,7 +1002,7 @@ async def execute_video_task(
     project, project_path, item, content_mode, script_kind, script_input, request_basis = await run_sync_transaction(
         _load
     )
-    project = shot_project(project, item)
+    project = resolve_target_settings(project, item)
     if is_pending_authoring(item):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=resource_id)
     current_prompt = item.get("video_prompt") if isinstance(item, dict) else None
@@ -1100,6 +1101,7 @@ async def execute_video_task(
         if task_id is not None and isinstance(item, dict)
         else payload.get("duration_seconds")
     )
+    duration_seconds = generation_options.get().get("duration_seconds", duration_seconds)
     if duration_seconds is None:
         duration_seconds = project.get("default_duration")
     if not duration_seconds:
@@ -1457,7 +1459,9 @@ async def execute_asset_sheet_task(
         )
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
-        return _project, _project_path, _generation_input
+        from lib.generation.spec import asset_settings
+
+        return asset_settings(_project, kind, resource_id), _project_path, _generation_input
 
     project, project_path, generation_input = await asyncio.to_thread(_load)
     context = await resolve_generation_context(
@@ -1618,16 +1622,33 @@ async def execute_grid_task(
     if grid is None:
         raise ValueError(f"grid not found: {resource_id}")
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+    from lib.artifacts.version_manager import VersionManager
+    from lib.generation.result_sink import CandidateSelection
+
+    candidate = CandidateSelection.current()
     if grid.status == "completed":
-        grid_path = f"grids/{resource_id}.png"
-        resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-        comparison = await asyncio.to_thread(
-            resolver.compare, ArtifactKey.episode_grid(grid.episode, resource_id), artifact_path=grid_path
-        )
-        if not comparison.usable:
-            raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
-        logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
-        return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
+        matched_version: dict[str, Any] | None = None
+        if candidate is not None and task_id is not None:
+            versions_data = await asyncio.to_thread(VersionManager(project_path).get_versions, "grids", resource_id)
+            matched_version = next((v for v in versions_data["versions"] if v.get("task_id") == task_id), None)
+        if candidate is None or matched_version is not None:
+            grid_path = f"grids/{resource_id}.png"
+            resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
+            comparison = await asyncio.to_thread(
+                resolver.compare, ArtifactKey.episode_grid(grid.episode, resource_id), artifact_path=grid_path
+            )
+            if not comparison.usable:
+                raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
+            logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
+            if matched_version is not None:
+                return {
+                    "version": matched_version.get("version"),
+                    "file_path": matched_version.get("file") or grid_path,
+                    "created_at": matched_version.get("created_at"),
+                    "resource_type": "grids",
+                    "resource_id": resource_id,
+                }
+            return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
     script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
     script_input = await asyncio.to_thread(
         resolve_usable_episode_script_input,
@@ -1643,9 +1664,16 @@ async def execute_grid_task(
     frozen_references: FrozenImageReferences | None = None
     status_before_claim, error_before_claim = grid.status, grid.error_message
     try:
-        grid.status = "generating"
-        grid.error_message = None
-        await run_sync_transaction(grid_manager.save, grid)
+
+        def _mark_generating() -> None:
+            def _mutate(current: Any) -> None:
+                if current.status != "completed":
+                    current.status = "generating"
+                    current.error_message = None
+
+            grid_manager.update(resource_id, _mutate)
+
+        await run_sync_transaction(_mark_generating)
 
         items, id_field, _char_field, _scene_field, _prop_field = get_storyboard_items(script)
         item_by_id = {str(item.get(id_field)): item for item in items if isinstance(item, dict)}
@@ -1656,7 +1684,7 @@ async def execute_grid_task(
             raise ValueError(f"grid scenes are no longer present in the bound script: {missing_members}")
 
         try:
-            project = image_project(project, script, grid.scene_ids)
+            project = resolve_grid_spec(project, script, grid.scene_ids)
         except GridImageModelMismatch as exc:
             raise QueuedGenerationError(
                 GenerationProblem(code=exc.key, detail=translate(exc.key), action=GenerationAction.FIX_INPUT)
@@ -1715,15 +1743,23 @@ async def execute_grid_task(
                 )
             )
             reference_images = frozen_references.reference_images
-            grid.reference_images = []
+            grid_refs: list[ReferenceImage] = []
             for reference in assembled:
                 visual = reference.visual
                 if visual.logical_type is None or visual.logical_id is None:
                     raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
-                grid.reference_images.append(
+                grid_refs.append(
                     ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
                 )
-            await run_sync_transaction(grid_manager.save, grid)
+
+            def _save_refs() -> None:
+                def _mutate(current: Any) -> None:
+                    if current.status != "completed":
+                        current.reference_images = list(grid_refs)
+
+                grid_manager.update(resource_id, _mutate)
+
+            await run_sync_transaction(_save_refs)
 
             members = tuple(
                 GridStoryboardVisual(
@@ -1760,10 +1796,16 @@ async def execute_grid_task(
             generator = ctx.generator
             aspect_ratio = grid_aspect_ratio
 
-            grid.provider = ctx.image.provider_model.provider_id
-            grid.model = ctx.image.backend_model
-            grid.prompt = prompt_text
-            await run_sync_transaction(grid_manager.save, grid)
+            def _save_execution_meta() -> None:
+                def _mutate(current: Any) -> None:
+                    if current.status != "completed":
+                        current.provider = ctx.image.provider_model.provider_id
+                        current.model = ctx.image.backend_model
+                        current.prompt = prompt_text
+
+                grid_manager.update(resource_id, _mutate)
+
+            await run_sync_transaction(_save_execution_meta)
             image_size = grid_image_size(
                 ctx.image.resolution, ctx.image.provider_model.provider_id, ctx.image.backend_model
             )
@@ -1809,10 +1851,12 @@ async def execute_grid_task(
     except DispatchProviderChanged:
 
         def _restore_status_before_claim() -> None:
-            restored = grid_manager.get(resource_id) or grid
-            restored.status = status_before_claim
-            restored.error_message = error_before_claim
-            grid_manager.save(restored)
+            def _mutate(restored: Any) -> None:
+                if restored.status != "completed":
+                    restored.status = status_before_claim
+                    restored.error_message = error_before_claim
+
+            grid_manager.update(resource_id, _mutate)
 
         await run_sync_transaction(_restore_status_before_claim)
         raise
@@ -1822,10 +1866,12 @@ async def execute_grid_task(
         failure_text = encode_grid_task_failure(exc)
 
         def _record_failure() -> None:
-            failed = grid_manager.get(resource_id) or grid
-            failed.status = "failed"
-            failed.error_message = failure_text
-            grid_manager.save(failed)
+            def _mutate(failed: Any) -> None:
+                if failed.status != "completed":
+                    failed.status = "failed"
+                    failed.error_message = failure_text
+
+            grid_manager.update(resource_id, _mutate)
 
         await run_sync_transaction(_record_failure)
         raise
@@ -1835,7 +1881,7 @@ async def execute_grid_task(
 
     grid_result: dict[str, Any] = {
         "version": outcome.version,
-        "file_path": f"grids/{resource_id}.png",
+        "file_path": outcome.historical_path or f"grids/{resource_id}.png",
         "created_at": outcome.created_at,
         "resource_type": "grids",
         "resource_id": resource_id,
@@ -1868,6 +1914,10 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     queue_task_id = task.get("task_id")
     video_poll_timeout_seconds = int(task.get("video_poll_timeout_seconds", DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS))
 
+    if task_type in ("free_image", "free_video"):
+        from lib.generation.free_generation import execute_free
+
+        return await execute_free(task)
     if not project_name:
         raise ValueError("task.project_name is required")
     if not task_type:
@@ -1883,28 +1933,35 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     if executor is None:
         raise ValueError(f"unsupported task_type: {task_type}")
 
-    with project_change_source("worker"), claimed_media_task.set(task):
+    from lib.generation.free_generation import stage_formal_references
+
+    with (
+        project_change_source("worker"),
+        claimed_media_task.set(task),
+        generation_options.set(payload.get("generation_options", {})),
+    ):
         try:
-            if task_type in ("video", "reference_video"):
-                result = await executor(
-                    project_name,
-                    resource_id,
-                    payload,
-                    script_file=task.get("script_file"),
-                    user_id=user_id,
-                    task_id=queue_task_id,
-                    claimed_provider_id=claimed_provider_id,
-                    poll_timeout_seconds=video_poll_timeout_seconds,
-                )
-            else:
-                result = await executor(
-                    project_name,
-                    resource_id,
-                    payload,
-                    user_id=user_id,
-                    task_id=queue_task_id,
-                    claimed_provider_id=claimed_provider_id,
-                )
+            async with stage_formal_references(project_name):
+                if task_type in ("video", "reference_video"):
+                    result = await executor(
+                        project_name,
+                        resource_id,
+                        payload,
+                        script_file=task.get("script_file"),
+                        user_id=user_id,
+                        task_id=queue_task_id,
+                        claimed_provider_id=claimed_provider_id,
+                        poll_timeout_seconds=video_poll_timeout_seconds,
+                    )
+                else:
+                    result = await executor(
+                        project_name,
+                        resource_id,
+                        payload,
+                        user_id=user_id,
+                        task_id=queue_task_id,
+                        claimed_provider_id=claimed_provider_id,
+                    )
         except GenerationTargetDeletedError as deleted:
             return deleted.result
         await run_noninterruptible_sync(

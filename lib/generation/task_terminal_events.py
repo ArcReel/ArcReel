@@ -60,6 +60,11 @@ def emit_task_terminal_events(events: Iterable[dict[str, Any]]) -> None:
     by_project: dict[str, list[dict[str, Any]]] = {}
     for event in events:
         project_name = str(event.get("project_name") or "")
+        if event.get("scope_kind") == "global" and not project_name:
+            from lib.generation.user_events import emit_user_event
+
+            if change := build_task_terminal_change(event):
+                emit_user_event(event["user_id"], change)
         if not project_name:
             continue
         change = build_task_terminal_change(event)

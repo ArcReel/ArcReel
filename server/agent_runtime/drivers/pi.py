@@ -386,7 +386,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._mcp_binding_event = asyncio.Event()
         self._verified_mcp_binding: dict[str, Any] | None = None
         self._effective_permission_mode: PermissionMode = resolve_effective_permission_mode(
-            "approval-required" if spec.role == "review" else spec.permission_mode,
+            "approval-required" if spec.role == "probe" else spec.permission_mode,
             engine_kind="pi",
             supported_modes=PI_CAPABILITIES.supported_permission_modes,
             enforces_approval_required=PI_CAPABILITIES.enforces_approval_required,
@@ -448,7 +448,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if self._spec.mcp_url and self._spec.mcp_bearer_token:
             extra_env["ARCREEL_SESSION_MCP_TOKEN"] = self._spec.mcp_bearer_token
 
-        if self._spec.role != "review":
+        if self._spec.role != "probe":
             for index, srv in enumerate(self._spec.mcp_servers, start=1):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
@@ -514,7 +514,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             "--session-dir",
             str(sessions_dir),
         ]
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             cli_args.append("--no-builtin-tools")
 
         if api_binding is not None:
@@ -1015,7 +1015,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(
-            "approval-required" if self._spec.role == "review" else mode,
+            "approval-required" if self._spec.role == "probe" else mode,
             engine_kind="pi",
             supported_modes=PI_CAPABILITIES.supported_permission_modes,
             enforces_approval_required=PI_CAPABILITIES.enforces_approval_required,

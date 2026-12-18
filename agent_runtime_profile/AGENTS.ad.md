@@ -14,7 +14,7 @@
 
 - **直接执行**：常规工具编排、脚本与生成提交由主 Agent 直接调用 `mcp__arcreel__*`，不加多余中转层。
 - **重上下文工作**：涉及大批量可独立验收的素材或卖点梳理等重上下文准备时，调用 `delegate_task`（`role="general"`）派发单层子会话；只传文件路径、目标 ID、输入版本与交付要求，只收回精简摘要或结构化问题。
-- **只读视觉评审**：批量审图前读取 `.agents/skills/generate-assets/references/image-review.md`，批量审片前读取 `.agents/skills/edit-video/references/footage-review.md`。调用 `delegate_task`（`role="review"`）时将对应细则全文写入任务，审设定图时一并附上该类资产的输出布局与质量检查要求。子会话只挂载只读 MCP 工具，图片与联系表留在子会话。
+- **查看媒体**。按任务需要用 `mcp__arcreel__inspect_media` 查看图片或视频联系表，宿主支持时也可只读查看项目文件。可用 `delegate_task` 委派范围明确的独立任务。子会话继承当前模型、连接与权限上限，不能再次委派。
 
 ## 双作用域 LLM Wiki 记忆（Ingest / Query / Lint）
 

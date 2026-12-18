@@ -936,3 +936,17 @@ def test_removed_member_invalidates_review_but_preserves_grid_history(monkeypatc
         review = {"expected_sha256": preview.headers["X-ArcReel-SHA256"]}
         assert client.post(f"{url}/{grid.id}/split", json=review).status_code == 409
         assert not VersionManager(project).get_versions("storyboards", "E1S01")["versions"]
+
+
+def test_grid_resolution_mismatch_prevents_reset(monkeypatch, tmp_path, bound_db_factory):
+    script = _narration_script()
+    script["segments"][0]["image_resolution"] = "2K"
+    script["segments"][1]["image_resolution"] = "4K"
+    _, path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, script=script)
+    grid = _create_grid(path)
+    with client:
+        response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+    assert response.status_code == 400, response.text
+    assert response.json()["diagnostic"]["code"] == "grid_image_config_mismatch"
+    assert GridManager(path).get(grid.id) == grid
+    assert not _list_tasks(queue)

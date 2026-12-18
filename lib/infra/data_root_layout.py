@@ -21,6 +21,7 @@ from lib.infra.app_data_dir import app_data_dir
 
 PROJECT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 PROJECT_FILENAME = "project.json"
+GLOBAL_MATERIALS_DIRNAME = "global_materials"
 GLOBAL_ASSETS_DIRNAME = "global_assets"
 EXTERNAL_IMAGE_RELAY_DIRNAME = "external_image_relay"
 
@@ -64,6 +65,10 @@ class DataRootLayout:
     def deleted_projects_dir(self) -> Path:
         """已删除项目：被整体删除的项目以 ``<本目录>/<墓碑名>/`` 存放，保留期内可整体恢复。"""
         return self.root / "deleted_projects"
+
+    @property
+    def global_materials_dir(self) -> Path:
+        return self.root / GLOBAL_MATERIALS_DIRNAME
 
     @property
     def global_assets_dir(self) -> Path:
@@ -129,6 +134,7 @@ class DataRootLayout:
         return (
             self.deleted_projects_dir,
             self.global_assets_dir,
+            self.global_materials_dir,
             self.users_dir,
             self.log_dir,
             self.vertex_keys_dir,
