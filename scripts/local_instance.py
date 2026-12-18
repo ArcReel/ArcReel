@@ -40,7 +40,9 @@ DEFAULT_STOP_TIMEOUT = 10.0
 def tool_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
     source = os.environ if base_env is None else base_env
     keys = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL")
-    return {key: source[key] for key in keys if key in source}
+    env = {key: source[key] for key in keys if key in source}
+    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    return env
 
 
 def prepare_data_dir(data_dir: Path | None = None) -> Path:
@@ -454,6 +456,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if callable(reconfigure := getattr(stream, "reconfigure", None)):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

@@ -236,14 +236,14 @@ function RepairPanel({
 
 const FILES_URL_PREFIX = `${API_BASE}/files/`;
 
-function posterSrc(url: string): string {
-  if (!url.startsWith(FILES_URL_PREFIX)) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}w=640`;
+function posterSrc(url: string, width: number): string {
+  return `${url}${url.includes("?") ? "&" : "?"}w=${width}`;
 }
 
 function Poster({ thumbnail, refreshEpoch, name }: { thumbnail: string | null; refreshEpoch: number; name: string }) {
   const [failedKey, setFailedKey] = useState<string | null>(null);
-  const src = thumbnail ? posterSrc(thumbnail) : null;
+  const local = thumbnail?.startsWith(FILES_URL_PREFIX) ? thumbnail : null;
+  const src = local ? posterSrc(local, 640) : thumbnail;
   const coverKey = `${refreshEpoch}:${src}`;
   return (
     <div className="relative grid aspect-video w-full place-items-center overflow-hidden bg-linear-to-br from-primary/20 via-muted to-primary/5">
@@ -251,6 +251,8 @@ function Poster({ thumbnail, refreshEpoch, name }: { thumbnail: string | null; r
         <img
           key={src}
           src={src}
+          srcSet={local ? `${src} 640w, ${posterSrc(local, 1280)} 1280w` : undefined}
+          sizes={local ? "auto, (min-width: 48rem) min(51vw, 40rem), 100vw" : undefined}
           alt=""
           loading="lazy"
           decoding="async"

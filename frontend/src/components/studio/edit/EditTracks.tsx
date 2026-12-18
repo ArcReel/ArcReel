@@ -16,12 +16,14 @@ import type { PreviewPlayer } from "./usePreviewPlayer";
  * 受控四轨：视频、旁白、字幕、音乐。拖动只在本地试排（改动宽度与位置的显示），
  * 松手时把整个手势作为一批操作提交一次；Esc 或指针被系统取消时放弃，不落稿。
  */
+const FIT_PADDING_SECONDS = 1;
+
 /** 让整条时间线（另留 1 秒）放进轨道内容区可见宽度的最大缩放档；宽度未知时取中档。 */
 function fitZoom(width: number, duration: number): number {
   if (width <= 0) return 2;
   let fits = 0;
   ZOOMS.forEach((pps, index) => {
-    if ((duration + 1) * pps <= width) fits = index;
+    if ((duration + FIT_PADDING_SECONDS) * pps <= width) fits = index;
   });
   return fits;
 }
@@ -112,7 +114,12 @@ export function EditTracks({ view, player }: {
   const measure = useCallback((node: HTMLDivElement | null) => {
     origin.current = node;
     const scroller = node?.closest<HTMLElement>('[data-testid="edit-tracks"]');
-    if (node && scroller) setTrackWidth((width) => width || scroller.clientWidth - node.offsetLeft);
+    if (!node || !scroller) return;
+    const update = () => setTrackWidth(scroller.clientWidth - node.offsetLeft);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    return () => observer.disconnect();
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -149,7 +156,10 @@ export function EditTracks({ view, player }: {
   const trimShift = draggedClip?.trim && trimPreview
     ? trimPreview.source_out - trimPreview.source_in - (draggedClip.trim.source_out - draggedClip.trim.source_in)
     : 0;
-  const totalWidth = Math.max(duration + Math.max(trimShift, 0) + 4, 10) * pps;
+  // 自适应画布与选档共用尾部留白，手动缩放保留原有的拖动空间。
+  const end = duration + Math.max(trimShift, 0);
+  const canvasSeconds = manualZoom === null ? end + FIT_PADDING_SECONDS : Math.max(end + 4, 10);
+  const totalWidth = canvasSeconds * pps;
 
   const moveTarget = gesture && Math.abs(gesture.dx) >= CLICK_SLOP && moveDestination(gesture);
 
@@ -299,8 +309,8 @@ export function EditTracks({ view, player }: {
   const ticks = useMemo(() => {
     // 刻度至少相隔约 48 像素，标签不重叠：rulerStep 在 12 格内取最小的整齐间隔。
     const step = rulerStep((48 / pps) * 12);
-    return Array.from({ length: Math.floor((duration + 4) / step) + 1 }, (_, index) => index * step);
-  }, [duration, pps]);
+    return Array.from({ length: Math.floor(canvasSeconds / step) + 1 }, (_, index) => index * step);
+  }, [canvasSeconds, pps]);
 
   return (
     <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1">
@@ -335,7 +345,7 @@ export function EditTracks({ view, player }: {
             if (scrub.current?.pointer === event.pointerId) scrub.current = null;
           }}>
           <Lane className="h-7">
-            <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 cursor-col-resize select-none">
+            <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 cursor-col-resize overflow-hidden select-none">
               {ticks.map((tick) => (
                 <span key={tick} className="num absolute top-0.5 left-(--x) text-[11px] leading-none text-muted-foreground" style={{ "--x": `${tick * pps + (tick === 0 ? 4 : 2)}px` } as CSSProperties}>
                   {formatSeconds(tick)}s

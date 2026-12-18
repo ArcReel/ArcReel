@@ -59,7 +59,7 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
   sponsors.sort((a, b) => a.plan.sponsor!.order - b.plan.sponsor!.order);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6 xl:p-8">
+    <div className="relative flex min-h-0 flex-1 flex-col items-center gap-6 overflow-y-auto p-4 *:w-full *:max-w-[82rem] sm:p-6 xl:p-8">
       <ConfigIssueNotice issues={issues} />
       <div className="flex flex-wrap items-center gap-2">
         <div ref={group} className="sg-seg relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-accent p-[3px]">
