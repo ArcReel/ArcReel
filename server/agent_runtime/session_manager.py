@@ -268,7 +268,7 @@ class SessionManager:
                 managed = self.sessions.get(session_id)
                 if managed is not None and managed.channel is channel:
                     managed.last_activity = time.monotonic()
-                elif self._pending_channels.get(session_id) is channel:
+                elif session_id not in self.starting and self._pending_channels.get(session_id) is channel:
                     self._pending_channels.pop(session_id)
 
     async def get_status(self, session_id: str) -> SessionStatus | None:

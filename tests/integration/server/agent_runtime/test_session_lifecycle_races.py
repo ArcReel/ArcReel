@@ -665,6 +665,51 @@ async def test_viewers_share_resident_and_last_disconnect_starts_grace(tmp_path,
         await engine.dispose()
 
 
+@pytest.mark.parametrize("pause_at", ["start", "binding"])
+async def test_viewer_reconnect_during_startup_keeps_live_channel(tmp_path, monkeypatch, pause_at):
+    driver = FakeEngineDriver()
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def pause(_handle):
+        paused.set()
+        await resume.wait()
+
+    if pause_at == "start":
+        driver.before_start = pause
+    else:
+        update_binding = service.meta_store.update_engine_binding
+
+        async def delayed_binding(session_id, **kwargs):
+            await pause(session_id)
+            return await update_binding(session_id, **kwargs)
+
+        monkeypatch.setattr(service.meta_store, "update_engine_binding", delayed_binding)
+
+    sid = "reconnect"
+    try:
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            await service.meta_store.create("demo", sid)
+            async with manager.stream_messages(sid):
+                send = tasks.create_task(service.send_or_create("demo", "hello", session_id=sid))
+                await paused.wait()
+            async with manager.stream_messages(sid) as stream:
+                resume.set()
+                await send
+                managed = manager.sessions[sid]
+                assert managed.channel.subscriber_count == 1
+                assert sid not in manager._pending_channels
+                await wait_message(stream, "runtime_status", status="completed")
+                managed.last_activity -= 3600
+                await manager.evict_idle_sessions()
+                assert manager.sessions[sid] is managed
+            assert managed.channel.subscriber_count == 0
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
 async def test_viewer_safety_ceiling_and_starting_state(tmp_path):
     driver = FakeEngineDriver()
     engine, _, service, _, _ = await _make_env(tmp_path, driver)

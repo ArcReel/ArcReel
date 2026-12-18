@@ -61,8 +61,8 @@ function ContextUsage() {
   );
 }
 
-export function AgentHeader({ child, onClose }: {
-  child: ContentBlock | null; onClose: () => void;
+export function AgentHeader({ child, onBack, onClose }: {
+  child: ContentBlock | null; onBack: () => void; onClose: () => void;
 }) {
   const { location } = useStudio();
   const { t } = useTranslation("dashboard");
@@ -76,16 +76,22 @@ export function AgentHeader({ child, onClose }: {
   });
   const title = child ? deriveDescription(child) || t("subagent_card_label")
     : location.session === NEW_SESSION ? t("studio_session_new") : session ? sessionTitle(session, t) : t("studio_session_untitled");
+  const badgeClass = cn("flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium",
+    status === "attention" ? "bg-warn/14 text-warn" : status === "error" ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary");
+  const badge = status && <><span aria-hidden className="size-1.5 rounded-full bg-current" />{t(`studio_session_status_${status}`)}</>;
   const heading = useRef<HTMLHeadingElement>(null);
   const [deepLink] = useState(!!location.approvalId);
   useEffect(() => { if (!deepLink) heading.current?.focus({ preventScroll: true }); }, [deepLink]);
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 px-3">
       <h2 ref={heading} tabIndex={-1} title={title} className="min-w-0 flex-1 truncate text-sm font-semibold outline-none">{title}</h2>
-      {status && !child && <span role="status" className={cn("flex items-center gap-1 shrink-0 rounded-full px-2 py-1 text-xs font-medium",
-        status === "attention" ? "bg-warn/14 text-warn" : status === "error" ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary")}>
-        <span aria-hidden className="size-1.5 rounded-full bg-current" />{t(`studio_session_status_${status}`)}
-      </span>}
+      {child && status === "attention" && (
+        <button type="button" onClick={onBack} title={t("studio_agent_subagent_back")}
+          className={cn(badgeClass, "cursor-pointer hover:underline focus-visible:outline-2 focus-visible:outline-ring")}>
+          {badge}
+        </button>
+      )}
+      {!child && badge && <span role="status" className={badgeClass}>{badge}</span>}
       {!child && <ContextUsage key={location.session} />}
       <Button variant="ghost" size="icon-sm" aria-label={t("studio_agent_close")} onClick={onClose}><X aria-hidden /></Button>
     </header>

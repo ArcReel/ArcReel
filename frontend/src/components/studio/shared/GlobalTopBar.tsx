@@ -223,8 +223,10 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                           : t("studio_episode_number", { episode: session.episode_id })} · </>}
                         {name}
                       </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {label(session.project_name)} · <span className={color}>
+                      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                        <span className="truncate">{label(session.project_name)}</span>
+                        <span className="shrink-0"> · </span>
+                        <span className={cn("shrink-0", color)}>
                           {t(`studio_session_status_${group}`)}
                         </span>
                       </span>

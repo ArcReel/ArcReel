@@ -83,7 +83,7 @@ export interface ContextUsageSnapshot {
   updated_at?: string | null;
 }
 
-/** 大厅活跃胶囊：跨项目运行中、出错或等你确认的会话，只含定位与状态。 */
+/** 会话的当前活动、上一轮结果与引擎进程状态相互独立。 */
 export interface SessionRuntime {
   activity?: "running" | "waiting" | "idle";
   last_outcome?: "completed" | "error" | "interrupted" | null;
