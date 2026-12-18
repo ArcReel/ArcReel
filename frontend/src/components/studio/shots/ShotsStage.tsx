@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Expand } from "lucide-react";
+import { Expand, Grid2X2 } from "lucide-react";
 import { API } from "@/api";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -200,7 +200,11 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
   }, [preview, videoRef]);
   return <>
     <PreviewCanvas shotId={shot?.id}>
-      {!shot ? <p className="text-sm text-muted-foreground">{t("studio_shot_pick")}</p> : imageUrl || clipUrl ? (
+      {!shot ? (
+        <Button variant="secondary" onClick={() => updateView({ grid: true })}>
+          <Grid2X2 />{t("shots_grid_title", { count: read.shots.length })}
+        </Button>
+      ) : imageUrl || clipUrl ? (
         <PreviewGrid compare={compare} portrait={portrait}>
           {imageUrl && <StageFrame key="image" portrait={portrait} tag={compare ? t("shots_preview_image") : undefined}>
             <button type="button" className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>

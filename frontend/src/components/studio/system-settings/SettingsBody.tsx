@@ -27,7 +27,7 @@ export function SettingsBody({ tier, children }: { tier: ContainerTier; children
         ) : (
           <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="p-4 sm:p-6 xl:p-8">
-              <div className={cn("@container/page min-w-0", tier === "constrained" && "mx-auto max-w-3xl")}>
+              <div className={cn("@container/page mx-auto min-w-0", tier === "constrained" ? "max-w-3xl" : "max-w-[82rem]")}>
                 {children}
               </div>
             </div>
@@ -49,7 +49,7 @@ export function SettingsFooter({ children, constrained = false }: { children: Re
   if (!slot) return children;
   if (!slot.element) return null;
   return createPortal(
-    <div className={cn("min-w-0", (constrained || slot.tier === "constrained") && "mx-auto max-w-3xl")}>{children}</div>,
+    <div className={cn("mx-auto min-w-0", constrained || slot.tier === "constrained" ? "max-w-3xl" : "max-w-[82rem]")}>{children}</div>,
     slot.element,
   );
 }

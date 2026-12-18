@@ -47,6 +47,7 @@ dependencies = [
     "anthropic>=2.0.0",
     "boto3>=1.44.13",
     "botocore>=1.44.13",
+    "tzdata>=2025.2 ; sys_platform == 'win32'",
 ]
 
 [dependency-groups]
@@ -90,9 +91,9 @@ testpaths = ["tests", "packages/arcreel-catalog-core/tests/test_*_invariants.py"
 addopts = "--strict-markers --durations=25"
 asyncio_mode = "auto"
 timeout = 120
+# 由 pytest-timeout 按平台选择：有 SIGALRM 时用 signal，Windows 等无此信号的平台用 thread。
 # signal 法对 async 与 sync 用例均生效，超时表现为普通 failure（会话继续、teardown
 # 正常、可归因）；thread 法以 os._exit 硬杀进程，xdist 下等价于 worker crash。
-timeout_method = "signal"
 tmp_path_retention_count = 1
 tmp_path_retention_policy = "failed"
 markers = [
@@ -257,6 +258,7 @@ DEP002 = [
     "asyncpg",          # SQLAlchemy 的 postgresql+asyncpg 异步驱动
     "python-multipart", # Starlette 解析 multipart/form-data 的后端
     "socksio",
+    "tzdata",           # Windows 上由标准库 zoneinfo 按需加载
     "lxml",             # BeautifulSoup 的 lxml / lxml-xml 解析器后端
     "pytest-testmon",   # pytest 插件，经 entry point 加载；按改动选测试，用法见 docs/agents/testing.md
 ]
