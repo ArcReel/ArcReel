@@ -644,6 +644,7 @@ export default {
   'studio_agent_ref_type_prop': 'Đạo cụ',
   'studio_agent_ref_type_product': 'Sản phẩm',
   studio_agent_ref_current: "Đang xem",
+  studio_agent_ref_no_match: "Không có mục phù hợp",
   'studio_agent_ref_remove': 'Không đính kèm {{ref}}',
   'studio_bin': 'Kho tư liệu',
   'studio_script_loading': 'Đang tải kịch bản tập này',

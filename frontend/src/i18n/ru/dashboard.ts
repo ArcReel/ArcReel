@@ -648,6 +648,7 @@ export default {
   'studio_agent_ref_type_prop': 'Реквизит',
   'studio_agent_ref_type_product': 'Товар',
   studio_agent_ref_current: "Сейчас открыто",
+  studio_agent_ref_no_match: "Нет подходящих элементов",
   'studio_agent_ref_remove': 'Не прикреплять {{ref}}',
   'studio_bin': 'Медиатека',
   'studio_script_loading': 'Загрузка сценария эпизода',

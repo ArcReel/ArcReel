@@ -644,6 +644,7 @@ export default {
   'studio_agent_ref_type_prop': '道具',
   'studio_agent_ref_type_product': '商品',
   studio_agent_ref_current: "当前视图",
+  studio_agent_ref_no_match: "没有匹配的引用项",
   'studio_agent_ref_remove': '不附上 {{ref}}',
   'studio_bin': '素材库',
   'studio_script_loading': '正在加载本集脚本',

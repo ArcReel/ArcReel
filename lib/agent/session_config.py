@@ -535,6 +535,9 @@ async def has_any_agent_source(
     return any(item.health_status == "ready" for item in options.agents)
 
 
+DEFAULT_AGENT_REASONING_EFFORTS: tuple[ReasoningEffort, ...] = ("low", "medium", "high")
+
+
 def evaluate_agent_model_capability(
     *,
     provider_id: str | None = None,
@@ -547,7 +550,7 @@ def evaluate_agent_model_capability(
             effective_model=None,
             entry_display_name=None,
             reasoning_efforts_known=False,
-            allowed_reasoning_efforts=REASONING_EFFORTS,
+            allowed_reasoning_efforts=DEFAULT_AGENT_REASONING_EFFORTS,
         )
 
     entry = None
@@ -565,11 +568,11 @@ def evaluate_agent_model_capability(
             effective_model=effective,
             entry_display_name=entry.display_name if entry is not None else None,
             reasoning_efforts_known=False,
-            allowed_reasoning_efforts=REASONING_EFFORTS,
+            allowed_reasoning_efforts=DEFAULT_AGENT_REASONING_EFFORTS,
         )
     allowed = cast(
         tuple[ReasoningEffort, ...],
-        tuple(level for level in entry.facts.reasoning_efforts if level in REASONING_EFFORTS),
+        tuple(level for level in entry.facts.reasoning_efforts if level in REASONING_EFFORTS and level != "off"),
     )
     return AgentModelCapability(
         effective_model=effective,

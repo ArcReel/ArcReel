@@ -1,13 +1,13 @@
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import type { AgentSessionConfig } from "@/types";
 import AgentModelPicker from "./AgentModelPicker";
 
-it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支持切换和收藏其他模型", async (source) => {
+function renderModels(source: "oauth" | "provider") {
   const config: AgentSessionConfig = {
     source_kind: "direct", engine_kind: "claude_code", agent_id: 7, model: "opus",
     reasoning_effort: null, permission_mode: "auto", connection_missing: false, account_changed: false,
@@ -43,6 +43,11 @@ it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支
       />
     </div>,
   );
+  return { star, openChange, onSwitchConfig };
+}
+
+it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支持切换和收藏其他模型", async (source) => {
+  const { star, openChange, onSwitchConfig } = renderModels(source);
   const favorite = await screen.findByTestId("agent-option-agent:7:sonnet");
   expect(within(favorite.closest("li")!).getByRole("button", { pressed: true })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
@@ -61,30 +66,76 @@ it.each(["oauth", "provider"] as const)("%s 的旧收藏指向默认模型，支
   expect(onSwitchConfig).toHaveBeenCalledWith({ agent_id: 7, model: "sonnet" });
 });
 
-it("未知模型显示具体档位，ACP 按原生选项展示，明确不支持时隐藏", async () => {
+it("斜穿 opus 进入强度栏后仍提交高亮的 sonnet，垂直移动和键盘聚焦即时切换", async () => {
+  const { onSwitchConfig } = renderModels("oauth");
+  const sonnet = (await screen.findByTestId("agent-option-agent:7:sonnet")).closest("li")!;
+  const opus = screen.getByTestId("agent-option-agent:7:opus");
+  const panel = screen.getByTestId("agent-effort-panel");
+  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 0, 120, 200));
+  fireEvent.mouseEnter(sonnet, { clientX: 100, clientY: 50 });
+  fireEvent.mouseEnter(opus, { clientX: 100, clientY: 80 });
+  expect(opus.closest("li")).toHaveAttribute("data-previewed", "true");
+  fireEvent.mouseEnter(sonnet, { clientX: 100, clientY: 50 });
+  fireEvent.mouseMove(sonnet, { clientX: 140, clientY: 60 });
+  fireEvent.mouseEnter(opus, { clientX: 200, clientY: 90 });
+  expect(sonnet).toHaveAttribute("data-previewed", "true");
+  fireEvent.mouseEnter(panel, { clientX: 310, clientY: 145 });
+  fireEvent.click(within(panel).getByRole("radio", { name: "高" }));
+  expect(onSwitchConfig).toHaveBeenCalledWith({ agent_id: 7, model: "sonnet", reasoning_effort: "high" });
+  fireEvent.focus(opus);
+  expect(opus.closest("li")).toHaveAttribute("data-previewed", "true");
+});
+
+it("斜向移动后停在下一行 150ms 则切换预览，进入强度栏则取消待切换", async () => {
+  renderModels("oauth");
+  const sonnet = await screen.findByTestId("agent-option-agent:7:sonnet");
+  const opus = screen.getByTestId("agent-option-agent:7:opus");
+  const panel = screen.getByTestId("agent-effort-panel");
+  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 0, 120, 200));
+  vi.useFakeTimers();
+  try {
+    fireEvent.mouseEnter(sonnet, { clientX: 100, clientY: 50 });
+    fireEvent.mouseEnter(opus, { clientX: 200, clientY: 90 });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(opus.closest("li")).toHaveAttribute("data-previewed", "true");
+    fireEvent.mouseEnter(sonnet, { clientX: 100, clientY: 50 });
+    fireEvent.mouseEnter(opus, { clientX: 200, clientY: 90 });
+    fireEvent.mouseEnter(panel, { clientX: 310, clientY: 145 });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(sonnet.closest("li")).toHaveAttribute("data-previewed", "true");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("推理强度位于模型面板右侧：未知模型仅给低中高且不含关闭，ACP 按原生选项展示，明确不支持时隐藏", async () => {
   const user = userEvent.setup();
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
   const onSwitchConfig = vi.fn().mockResolvedValue(true);
+  const onOpenChange = vi.fn();
   const config: AgentSessionConfig = {
     agent_id: 7, model: "unknown", reasoning_effort: null, permission_mode: "auto",
     connection_missing: false, account_changed: false, archived_readonly: false, capabilities: null,
     reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
   };
   const picker = (sessionConfig: AgentSessionConfig) => <AgentModelPicker anchor={createRef()} sessionConfig={sessionConfig}
-    hasExistingSession disabled={false} switching={false} pickerOpen={false}
-    onPickerOpenChange={vi.fn()} onSwitchConfig={onSwitchConfig} />;
+    hasExistingSession disabled={false} switching={false} pickerOpen
+    onPickerOpenChange={onOpenChange} onSwitchConfig={onSwitchConfig} />;
   const view = render(picker(config));
-  await user.click(screen.getByRole("button", { name: /推理强度.*中/ }));
-  expect(await screen.findAllByRole("menuitemradio")).toHaveLength(6);
-  await user.click(screen.getByRole("menuitemradio", { name: "高" }));
+  expect(screen.getByTestId("agent-trigger-effort")).toHaveTextContent("中");
+  const radios = await screen.findAllByRole("radio");
+  expect(radios.map((el) => el.textContent)).toEqual(["低", "中", "高"]);
+  expect(screen.queryByRole("radio", { name: "关闭" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: "高" }));
   expect(onSwitchConfig).toHaveBeenCalledWith({ reasoning_effort: "high" });
+  expect(onOpenChange).toHaveBeenCalledWith(false);
   view.rerender(picker({ ...config, capabilities: {
     engine_kind: "acp", native_reasoning_efforts: { low: "minimal", high: "high" },
     supported_permission_modes: ["auto"],
   } as AgentSessionConfig["capabilities"] }));
-  await user.click(screen.getByRole("button", { name: /推理强度.*minimal/ }));
-  expect(await screen.findAllByRole("menuitemradio")).toHaveLength(2);
-  await user.keyboard("{Escape}");
+  expect(screen.getByTestId("agent-trigger-effort")).toHaveTextContent("minimal");
+  expect(await screen.findAllByRole("radio")).toHaveLength(2);
   view.rerender(picker({ ...config, reasoning_efforts_known: true, hide_reasoning_effort: true }));
-  expect(screen.queryByRole("button", { name: /推理强度/ })).not.toBeInTheDocument();
+  expect(screen.queryByTestId("agent-trigger-effort")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("agent-effort-panel")).not.toBeInTheDocument();
 });

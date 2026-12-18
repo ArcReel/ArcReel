@@ -643,6 +643,7 @@ export default {
   'studio_agent_ref_type_prop': 'Prop',
   'studio_agent_ref_type_product': 'Product',
   studio_agent_ref_current: "Current view",
+  studio_agent_ref_no_match: "No matching items",
   'studio_agent_ref_remove': 'Don\'t attach {{ref}}',
   'studio_bin': 'Media bin',
   'studio_script_loading': 'Loading this episode\'s script',

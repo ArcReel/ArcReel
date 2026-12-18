@@ -488,7 +488,7 @@ export function AgentComposer({
           <PopoverContent anchor={groupRef} side="top" align="start" sideOffset={6} initialFocus={false} finalFocus={false}
             className="w-(--anchor-width) p-1">
             <div role="listbox" id={mention.listId} aria-label={t("studio_agent_ref_add")} className="max-h-64 overflow-y-auto overscroll-contain">
-              {!mention.matches.length && <p className="p-2 text-xs text-muted-foreground">{t("agent_picker_no_match")}</p>}
+              {!!mention.token && !mention.matches.length && <p className="p-2 text-xs text-muted-foreground">{t("studio_agent_ref_no_match")}</p>}
               {mention.matches.map((item, index) => {
                 const { ref, detail } = item;
                 const active = item === mention.active;

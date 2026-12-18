@@ -22,6 +22,8 @@ export interface AgentEngineRouteOption {
   wire_protocol: AgentWireProtocol;
 }
 
+export const DEFAULT_AGENT_REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
+
 export function selectedEffort(levels: readonly ReasoningEffort[], preferred: ReasoningEffort | null) {
   if (preferred && levels.includes(preferred)) return preferred;
   return levels.includes("medium") ? "medium" : levels[0] ?? null;
