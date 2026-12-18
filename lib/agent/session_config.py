@@ -1096,20 +1096,20 @@ async def resolve_switch_target(
         effort = normalize_agent_reasoning_effort(reasoning_effort)
     elif changed and agent:
         effort = normalize_agent_reasoning_effort(agent.reasoning_effort)
+    touching_effort = from_defaults or agent_id_provided or model_provided or reasoning_effort_provided
     reset_from = None
-    if effort is not None and cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
+    if (
+        touching_effort
+        and effort is not None
+        and cap.reasoning_efforts_known
+        and effort not in cap.allowed_reasoning_efforts
+    ):
         if not changed and cfg.model == current.model and reasoning_effort_provided:
             raise UnsupportedAgentReasoningEffortError(
                 effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
             )
         reset_from, effort = effort, None
-    if (
-        effort is None
-        and (target_id is not None or cfg.model)
-        and (
-            from_defaults or agent_id_provided or model_provided or reasoning_effort_provided or reset_from is not None
-        )
-    ):
+    if effort is None and (target_id is not None or cfg.model) and (touching_effort or reset_from is not None):
         effort = cap.default_effort
     permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)

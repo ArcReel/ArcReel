@@ -1237,7 +1237,11 @@ class AssistantService:
                         engine_kind=meta.engine_kind,
                         state_namespace=meta.state_namespace,
                         model=meta.model,
-                        reasoning_effort=resident.reasoning_effort if resident else meta.reasoning_effort,
+                        reasoning_effort=(
+                            getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                            if resident
+                            else meta.reasoning_effort
+                        ),
                         permission_mode=meta.permission_mode,
                     ),
                     current_engine_kind=meta.engine_kind,
