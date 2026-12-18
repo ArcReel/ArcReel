@@ -22,7 +22,7 @@ from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.edit_timeline.model import EditTimelineContent, TimelineRevision
 from lib.edit_timeline.operations import (
-    InsertBgm,
+    AddAudio,
     SetTransition,
     SetTrim,
     SetVolume,
@@ -38,6 +38,7 @@ from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.infra.media_probe import probe_media
 from lib.jianying_draft.placement import PlacedClip
+from lib.material.materials import find_bgm_material
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from tests.factories import install_current_video, make_test_clip
@@ -106,7 +107,7 @@ def _append_revision(render_project: ProjectManager, timeline_id: str, edit: dic
         author=CREATOR,
         summary="测试剪辑",
         created_at=datetime.now(UTC).isoformat(),
-        content=EditTimelineContent.model_validate({"clips": clips, "bgm": ()}),
+        content=EditTimelineContent.model_validate({"clips": clips, "audio_clips": ()}),
     )
     with store.locked_episode(document.episode):
         store.write(document.model_copy(update={"latest": revision}))
@@ -349,7 +350,15 @@ async def test_a_high_gain_bgm_over_source_audio_is_limited_below_full_scale(ren
         timeline_id,
         base_revision=1,
         summary="加 BGM",
-        operations=[InsertBgm(op="insert_bgm", bgm_id=track.id, start=0.0, volume=1.0)],
+        operations=[
+            AddAudio(
+                op="add_audio",
+                role="music",
+                material_id=find_bgm_material(render_project.get_project_path("demo"), track.id).id,
+                start=0.0,
+                volume=1.0,
+            )
+        ],
         author=CREATOR,
     )
 

@@ -28,7 +28,8 @@ export function ExportGaps({ view, close, disabled, checkSelection }: {
   const thumbs = useThumbnails();
   const { shots } = useEpisodeScript();
   const project = location.project;
-  const { timeline: { id, episode }, revision, clips } = view;
+  const { timeline: { id, episode }, revision } = view;
+  const clips = useMemo(() => view.clips.filter(clip => clip.unit_id !== null), [view.clips]);
   const resource = useStudioProject()?.generation_mode === "reference_video" ? "reference_video" : "video";
   const key = JSON.stringify([project, id, episode, revision]);
   const { receipt, busy, submit, clear } = useBatchReceipt<Submission>(project, key, episode);

@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { ProjectBgm } from "@/types/edit-timeline";
+import { AudioRoleSelect } from "./MaterialControls";
+import type { TimelineMaterial, AudioRole } from "@/types/edit-timeline";
 import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
@@ -20,21 +21,21 @@ import { useEditSession } from "./edit-session";
 import { formatSeconds, timecode } from "./timeline-format";
 
 /**
- * 剪辑素材库：本集镜头与项目 BGM。新增镜头只出现在这里，由作者插入；插到选中片段之后，未选中时接在末尾。
- * 窄态把音乐入口放在缩略图之前，长镜头列表也不用翻到底。
+ * 剪辑素材库：本集镜头与项目素材。新增镜头只出现在这里，由作者插入；插到选中片段之后，未选中时接在末尾。
+ * 窄态把素材入口放在缩略图之前，长镜头列表也不用翻到底。
  */
 export function EditBin() {
   const { t } = useTranslation("dashboard");
   const { layout } = useStudio();
   const { view } = useEditSession();
   const narrow = layout.bin === "narrow";
-  const [tab, setTab] = useState<"media" | "audio">("media");
-  const audio = !narrow && tab === "audio";
+  const [tab, setTab] = useState<"shots" | "materials">("shots");
+  const materials = !narrow && tab === "materials";
   return <div className="flex flex-col gap-2">
     {!narrow && <SegmentedControl label={t("studio_bin")} value={tab} onChange={setTab} className="w-full [&_button]:flex-1"
-      options={[{ value: "media", label: t("edit_media") }, { value: "audio", label: t("edit_audio") }]} />}
-    {view && <BgmLibrary narrow={narrow} visible={audio} show={() => setTab("audio")} />}
-    {!audio && <ShotList narrow={narrow} />}
+      options={[{ value: "shots", label: t("edit_bin_shots") }, { value: "materials", label: t("edit_materials") }]} />}
+    {view && <MaterialLibrary narrow={narrow} visible={materials} show={() => setTab("materials")} />}
+    {!materials && <ShotList narrow={narrow} />}
   </div>;
 }
 
@@ -94,7 +95,9 @@ function ShotList({ narrow }: { narrow: boolean }) {
   );
 }
 
-function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boolean; show: () => void }) {
+function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: boolean; show: () => void }) {
+  const after = useInsertPoint();
+  const [role, setRole] = useState<AudioRole>("music");
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string>();
   const { t } = useTranslation("dashboard");
@@ -104,14 +107,22 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
   const musicTarget = useHistoryState<{ openMusicAt?: string } | null>()?.openMusicAt;
   const href = buildStudioPath(location);
   const returning = musicTarget === href;
-  const [tracks, setTracks] = useState<ProjectBgm[] | null>(null);
+  const [tracks, setTracks] = useState<TimelineMaterial[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<string | undefined>).detail;
+      if (!detail || detail === session.project) setReload((n) => n + 1);
+    };
+    window.addEventListener("project-materials-change", onChange);
+    return () => window.removeEventListener("project-materials-change", onChange);
+  }, [session.project]);
   if (playing && !(narrow ? open : visible)) setPlaying(undefined);
-  // 离开拦截放行后，由目标地址的音乐库消费这一次请求。后退、刷新不会再次打开。
+  // 离开拦截放行后，由目标地址的素材库消费这一次请求。后退、刷新不会再次打开。
   if (returning && open !== narrow) setOpen(narrow);
   useEffect(() => {
     if (returning) {
@@ -124,21 +135,23 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
     return () => { if (player && !player.paused) player.pause(); };
   }, [visible, open, narrow]);
   useEffect(() => {
-    if (returning) return;
+    if (returning || !(visible || open)) return;
     const controller = new AbortController();
-    API.listProjectBgm(session.project, { signal: controller.signal }).then(
-      (result) => setTracks(result.bgm),
+    API.listTimelineMaterials(session.project, controller.signal).then(
+      setTracks,
       (error: unknown) => {
         if (!controller.signal.aborted) setMessage(errMsg(error));
       },
     );
     return () => controller.abort();
-  }, [session.project, reload, returning]);
+  }, [session.project, reload, returning, visible, open]);
   const duration = session.view?.readout.duration ?? 0;
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput || duration <= 0;
-  const place = (track: ProjectBgm) => {
+  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
+  const place = (track: TimelineMaterial) => {
     const at = Math.min(session.playhead(), Math.max(duration - 0.001, 0));
-    void session.commit(t("edit_summary_bgm_insert", { name: track.name }), [{ op: "insert_bgm", bgm_id: track.id, start: Number(at.toFixed(3)) }]);
+    void session.commit(t("edit_summary_insert", { unit: track.name }), [track.media_type === "audio"
+      ? { op: "add_audio", material_id: track.id, role, start: Number(at.toFixed(3)) }
+      : { op: "insert", material_id: track.id, after }]);
   };
   const upload = async (file: File) => {
     const report = (text: string, tone: "success" | "error" | "warning") => {
@@ -148,7 +161,7 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
         // 上传不会随切换阶段或关闭窄栏浮层取消。仅由作者主动返回。
         useAppStore.getState().pushNotification(text, tone, {
           action: {
-            label: t("edit_bin_music"),
+            label: t("edit_materials"),
             onClick: () => {
               const target = buildStudioPath({ ...location, session: null, approvalId: null });
               navigate(target, { state: { openMusicAt: target } });
@@ -160,30 +173,31 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
     setUploading(true);
     setMessage(null);
     try {
-      const result = await API.uploadBgm(session.project, file);
+      const result = await API.uploadTimelineMaterial(session.project, file);
       const refreshed = await refreshAfterWrite(session.project, t, { scope: { episodes: [session.episode] } });
       setReload((n) => n + 1);
-      if (refreshed === "success") report(t("edit_bgm_uploaded", { name: result.bgm.name }), "success");
+      window.dispatchEvent(new CustomEvent("project-materials-change", { detail: session.project }));
+      if (refreshed === "success") report(t("edit_material_uploaded", { name: result.name }), "success");
       else if (!input.current) report(t("common:write_refresh_failed"), "warning");
     } catch (error) {
-      report(t("edit_view_bgm_upload_failed", { message: errMsg(error) }), "error");
+      report(t("edit_material_upload_failed", { message: errMsg(error) }), "error");
     } finally {
       setUploading(false);
     }
   };
   const library = (
-    <section aria-label={t("edit_bin_music")}>
+    <section aria-label={t("edit_materials")}>
       <div className="mb-1 flex items-center gap-1">
-        <h3 className="flex-1 text-xs font-medium text-muted-foreground">{t("edit_bin_music")}</h3>
+        <h3 className="flex-1 text-xs font-medium text-muted-foreground">{t("edit_materials")}</h3>
         {session.readOnly ? null : (
-          <Button variant="ghost" size="icon-sm" disabled={uploading} aria-label={t("edit_view_bgm_upload")} title={t("edit_view_bgm_upload")} onClick={() => input.current?.click()}>
+          <Button variant="ghost" size="icon-sm" disabled={uploading} aria-label={t("edit_material_upload")} title={t("edit_material_upload")} onClick={() => input.current?.click()}>
             {uploading ? <Loader2 aria-hidden className="animate-spin" /> : <Upload aria-hidden />}
           </Button>
         )}
         <input
           ref={input}
           type="file"
-          accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4"
+          accept=".mp3,.wav,.m4a,.mp4,.png,.jpeg,.jpg,.webp"
           hidden
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -193,18 +207,19 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
         />
       </div>
       {message ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{message}</p> : null}
-      {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_bin_no_music")}</p> : null}
+      {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_no_materials")}</p> : null}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 仅用于试听用户上传的背景音乐，没有字幕轨。 */}
       <audio ref={audio} onPause={() => setPlaying(undefined)} onEnded={() => setPlaying(undefined)} />
+      {tracks?.some(item => item.media_type === "audio") && <AudioRoleSelect value={role} onChange={setRole} />}
       <ul className="divide-y divide-border/50">
         {tracks?.map((track) => (
           <li key={track.id} className="group flex min-w-0 items-center gap-1 rounded-lg py-1.5 hover:bg-muted/50">
-            <Button variant="ghost" size="icon-sm" aria-label={t("edit_audition", { name: track.name })}
+            {track.media_type === "audio" ? <Button variant="ghost" size="icon-sm" aria-label={t("edit_audition", { name: track.name })}
               aria-pressed={playing === track.id} onClick={() => {
                 const player = audio.current;
                 if (!player) return;
                 if (playing === track.id && !player.paused) return player.pause();
-                player.src = API.getFileUrl(session.project, track.path, null);
+                player.src = API.getFileUrl(session.project, track.relative_path, track.content_version_id);
                 const src = player.src;
                 void player.play().then(() => {
                   if (audio.current === player && player.src === src && !player.paused) setPlaying(track.id);
@@ -213,15 +228,17 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
                 });
               }}>
               {playing === track.id ? <Pause /> : <Play />}
-            </Button>
+            </Button> : track.media_type === "image" ?
+              <img alt="" loading="lazy" className="size-8 rounded object-cover" src={API.getFileUrl(session.project, track.relative_path, track.content_version_id, { width: 160 })} /> :
+              <span className="text-xs text-muted-foreground">{t("edit_kind_video")}</span>}
             <span title={track.name} className="min-w-0 flex-1 truncate text-xs font-medium">{track.name}</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{timecode(Math.round(track.duration))}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{track.duration_seconds ? timecode(track.duration_seconds) : t("edit_kind_image")}</span>
             <button
               type="button"
-              disabled={disabled}
-              aria-label={t("edit_bin_place_music", { name: track.name })}
-              title={t("edit_bin_place_music", { name: track.name })}
-              data-bin-bgm={track.id}
+              disabled={disabled || (track.media_type === "audio" && duration <= 0)}
+              aria-label={t("edit_bin_insert", { unit: track.name })}
+              title={t("edit_bin_insert", { unit: track.name })}
+              data-bin-material={track.id}
               onClick={() => place(track)}
               className="edit-insert focus-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted disabled:cursor-not-allowed"
             >
@@ -237,12 +254,12 @@ function BgmLibrary({ narrow, visible, show }: { narrow: boolean; visible: boole
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={<Button variant="ghost" size="icon" className="self-center" />}
-        aria-label={t("edit_bin_music")}
-        title={t("edit_bin_music")}
+        aria-label={t("edit_materials")}
+        title={t("edit_materials")}
       >
         <Music aria-hidden />
       </PopoverTrigger>
-      <PopoverContent side="right" align="start" aria-label={t("edit_bin_music")} className="glass-surface">
+      <PopoverContent side="right" align="start" aria-label={t("edit_materials")} className="glass-surface max-h-[70dvh] overflow-y-auto">
         {library}
       </PopoverContent>
     </Popover>

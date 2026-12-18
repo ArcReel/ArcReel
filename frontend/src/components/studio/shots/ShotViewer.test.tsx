@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { materialsApi } from "@/api/materials";
+import { ShotVersionPopover } from "./ShotVersionPopover";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioContext, type StudioContextValue } from "../studio-context";
@@ -72,4 +74,38 @@ it("compares video versions when opened from the video pane of a side-by-side st
   fireEvent.click(await screen.findByRole("button", { name: "对比" }));
   expect(screen.getByRole("dialog").querySelectorAll("video")).toHaveLength(2);
   unmount();
+});
+
+it("opens the historical group from the popover and saves a specific successful candidate", async () => {
+  const id = "E1S02";
+  const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } }, go: vi.fn() } as unknown as StudioContextValue;
+  const list = [3, 2, 1].map(version => ({ version, filename: "a", file_url: "/" + version, file_size: 1,
+    created_at: "2026-02-01", is_current: version === 3, candidate_group_id: version < 3 ? "g" : null,
+    candidate_index: version - 1, candidate_failed_count: version < 3 ? 2 : 0 }));
+  const save = vi.spyOn(materialsApi, "saveFromTarget").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveFromTarget>>);
+  const compare = vi.fn();
+  const { unmount } = render(<StudioContext.Provider value={context}>
+    <ShotVersionPopover id={id} resource="storyboards" history={{ list, retry: undefined, refresh: vi.fn() }} disabled={false} compare={compare} />
+  </StudioContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "历史版本" }));
+  expect(await screen.findByText(/2 个失败或取消/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "另存为素材 · v1" }));
+  expect(save).toHaveBeenCalledWith("probe", { resource_type: "storyboards", resource_id: id, version: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "比较同组" }));
+  expect(compare).toHaveBeenCalledWith("g");
+  unmount();
+  useStudioStore.getState().setViewState(shotsViewKey(1), {
+    viewing: true, viewerMode: "image", compareVersions: true, candidateGroup: "g", preview: "image", filter: "all", query: "",
+  });
+  vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 3, resource_type: "storyboards", resource_id: id, versions: list });
+  const shot = shotFacts({ segment_id: id, generated_assets: { storyboard_image: "a.png" } }, "segments");
+  render(<StudioContext.Provider value={context}>
+    <ShotViewer read={{ shots: [shot], kind: "segments", file: "ep.json", revision: 1, status: "ready" }}
+      previewRef={{ current: null }} onClose={vi.fn()} />
+  </StudioContext.Provider>);
+  expect(await screen.findByText("A · v1")).toBeVisible();
+  expect(screen.getByText("B · v2")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "另存为素材 · v3" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "全部版本" }));
+  expect(screen.getByRole("button", { name: "另存为素材 · v3" })).toBeVisible();
 });

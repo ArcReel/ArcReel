@@ -157,11 +157,21 @@ _FINAL_CUT_STATUS: dict[str, int] = {
 }
 
 
+def _blocked_sources(issues: list[dict[str, Any]]) -> str:
+    return "、".join(
+        dict.fromkeys(
+            str(key)
+            for issue in issues
+            if (key := issue.get("unit_id") or (issue.get("params") or {}).get("material_id"))
+        )
+    )
+
+
 def final_cut_api_error(exc: FinalCutError) -> ApiError:
-    """成片错误的摘要只列出阻断的视频单元；结构化的问题清单与片段 ID 挂在诊断上。"""
+    """成片错误的摘要列出阻断的镜头和素材；结构化的问题清单与片段 ID 挂在诊断上。"""
     params = exc.params
     issues = params.get("issues") or []
-    units = "、".join(dict.fromkeys(str(issue.get("unit_id")) for issue in issues if issue.get("unit_id")))
+    units = _blocked_sources(issues)
     values = {key: value for key, value in params.items() if key != "issues"}
     error = ApiError(exc.code, status_code=_FINAL_CUT_STATUS[exc.code], **values, units=units)
     if params:
@@ -521,13 +531,11 @@ _JIANYING_DRAFT_STATUS: dict[str, int] = {
 
 
 def jianying_draft_api_error(exc: JianyingDraftError) -> ApiError:
-    """剪映草稿错误的摘要只列出阻断的视频单元；结构化的问题清单挂在诊断上。"""
+    """剪映草稿错误的摘要列出阻断的镜头和素材；结构化的问题清单挂在诊断上。"""
     params = dict(exc.params)
     issues = params.pop("issues", None)
     if issues is not None:
-        params["units"] = "、".join(
-            dict.fromkeys(str(issue.get("unit_id")) for issue in issues if issue.get("unit_id"))
-        )
+        params["units"] = _blocked_sources(issues)
     error = ApiError(exc.code, status_code=_JIANYING_DRAFT_STATUS[exc.code], **params)
     if issues is not None:
         error.with_diagnostic({"issues": issues})

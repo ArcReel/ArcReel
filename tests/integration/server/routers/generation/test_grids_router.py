@@ -81,6 +81,7 @@ def _setup_grid_env(
     bind_episode: bool = True,
     episodes: list[dict] | None = None,
     include_versions: bool = False,
+    include_estimates: bool = False,
     **extra_patches,
 ) -> tuple[ProjectManager, Path, GenerationQueue, TestClient]:
     pm = ProjectManager(tmp_path / "projects")
@@ -115,6 +116,11 @@ def _setup_grid_env(
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(grids.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    if include_estimates:
+        from server.routers.generation import storyboard_batches
+
+        app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+        monkeypatch.setattr(storyboard_batches, "get_generation_queue", lambda: queue)
     if include_versions:
         app.include_router(versions_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
@@ -942,9 +948,24 @@ def test_grid_resolution_mismatch_prevents_reset(monkeypatch, tmp_path, bound_db
     script = _narration_script()
     script["segments"][0]["image_resolution"] = "2K"
     script["segments"][1]["image_resolution"] = "4K"
-    _, path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, script=script)
+    _, path, queue, client = _setup_grid_env(
+        monkeypatch, tmp_path, bound_db_factory, script=script, include_estimates=True
+    )
     grid = _create_grid(path)
     with client:
+        estimate = client.post(
+            "/api/v1/projects/demo/generation/estimate",
+            json={
+                "action": "storyboard",
+                "storyboard_method": "grid",
+                "episode_id": 1,
+                "force": True,
+                "unit_ids": ["E1S01", "E1S02"],
+                "count": 3,
+            },
+        )
+        assert estimate.status_code == 400, estimate.text
+        assert all(label in estimate.json()["detail"] for label in ("S01", "S02", "2K", "4K")), estimate.text
         response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
     assert response.status_code == 400, response.text
     assert response.json()["diagnostic"]["code"] == "grid_image_config_mismatch"

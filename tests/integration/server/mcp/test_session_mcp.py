@@ -640,7 +640,7 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
 
 _MOVE = {"op": "move", "clip": "c1", "after": None}
 _EDIT = {"timeline": "tl-1", "summary": "move", "base_revision": 1, "operations": [_MOVE]}
-_MIXED = {**_EDIT, "operations": [_MOVE, {"op": "delete_bgm", "clip": "b1"}]}
+_MIXED = {**_EDIT, "operations": [_MOVE, {"op": "delete_audio", "clip": "b1"}]}
 _GENERATE = {"target": "asset_sheets", "force": True, "unit_ids": ["character/A", "character/B"]}
 
 

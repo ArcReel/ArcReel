@@ -43,6 +43,8 @@ export interface NarrationSegment {
   props?: string[];
   image_model?: string | null;
   video_model?: string | null;
+  image_resolution?: string | null;
+  video_resolution?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   note?: string;
@@ -60,6 +62,8 @@ export interface DramaScene {
   props?: string[];
   image_model?: string | null;
   video_model?: string | null;
+  image_resolution?: string | null;
+  video_resolution?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   utterances?: Utterance[];
@@ -109,6 +113,8 @@ export interface AdShot {
   products_in_shot?: string[];
   image_model?: string | null;
   video_model?: string | null;
+  image_resolution?: string | null;
+  video_resolution?: string | null;
   image_prompt: string | null;
   video_prompt: string | null;
   note?: string;

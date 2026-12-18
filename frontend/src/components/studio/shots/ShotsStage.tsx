@@ -46,7 +46,7 @@ export function ShotsStage() {
   // 只在收到新的审片定位时让出舞台。开关会话和刷新脚本都不应打断后续操作。
   useLayoutEffect(() => {
     pendingStart.current = start ?? null;
-    if (target) updateView({ grid: false, viewing: false, compareVersions: false });
+    if (target) updateView({ grid: false, viewing: false, compareVersions: false, candidateGroup: undefined });
   }, [appLinkId, target, start, updateView]);
 
   useLayoutEffect(() => {
@@ -124,7 +124,7 @@ export function ShotsStage() {
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
     {viewerMounted && (
       <Suspense fallback={null}>
-        <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false })} />
+        <ShotViewer open={view.viewing} read={read} previewRef={videoRef} onClose={() => updateView({ viewing: false })} onClosed={() => updateView({ viewerMode: undefined, compareVersions: false, candidateGroup: undefined })} />
       </Suspense>
     )}
   </div>;
@@ -246,7 +246,7 @@ function ShotPreview({ read, videoRef, portrait }: { portrait: boolean; read: Ep
         <Expand />{t("shots_view_short")}
       </Button>
       {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
-        compare={() => updateView({ viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
+        compare={candidateGroup => updateView({ candidateGroup, viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
     </div>
   </>;
 }

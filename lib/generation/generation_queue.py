@@ -595,6 +595,10 @@ class GenerationQueue:
 
         return _remove
 
+    async def candidate_failures(self, project: str, groups: set[str]) -> dict[str, int]:
+        async with self._session_factory() as session:
+            return await TaskRepository(session).candidate_failures(project, groups)
+
     @property
     def session_factory(self):
         """本队列落库用的 session factory；与队列协作的记账写入沿用同一处接线。"""

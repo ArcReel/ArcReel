@@ -28,7 +28,7 @@ export type StudioSelection =
 
 export interface StudioLocation {
   project: string;
-  view: "workbench" | "source" | "assets" | "settings";
+  view: "workbench" | "source" | "assets" | "materials" | "settings";
   legacyAssetEpisode?: number;
   /** null：项目还没有分集，或地址停在项目根等待重定向。 */
   episode: number | null;
@@ -119,6 +119,7 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
   }
   const parsed = parseSelection(query);
   const selection = parsed?.kind === "asset" ? parsed : null;
+  if (parts[1] === "materials" && parts.length === 2) return { ...base, view: "materials" };
   if (parts[1] === "source" && parts.length === 2) return { ...base, view: "source" };
   if (parts[1] === "assets" && parts.length === 2) return { ...base, view: "assets", selection };
   if (parts[1] === "episodes") {

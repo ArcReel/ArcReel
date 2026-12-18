@@ -1,3 +1,4 @@
+import { materialsApi } from "@/api/materials";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
@@ -148,10 +149,12 @@ it("shows resolved project default models and effective project params in the me
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
   });
   inspector();
-  expect(await screen.findByText("Seedream 4.0 · 默认")).toBeVisible();
-  expect(await screen.findByText("Veo 3.1 · 默认")).toBeVisible();
-  expect(screen.getByText("16:9 · 2K")).toBeVisible();
-  expect(screen.getByText("1080p · 含原生音频")).toBeVisible();
+  expect(await screen.findByText(/跟随项目.*Seedream 4.0/)).toBeVisible();
+  expect(await screen.findByText(/跟随项目.*Veo 3.1/)).toBeVisible();
+  expect(screen.getByText("16:9")).toBeVisible();
+  expect(screen.getByText("2K")).toBeVisible();
+  expect(screen.getByText("1080p")).toBeVisible();
+  expect(screen.getByText("含原生音频")).toBeVisible();
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
 });
@@ -229,4 +232,61 @@ it("分镜图过期时，行内编辑器禁止重新生成视频并提示处理�
   rerender(editor("stale"));
   expect(button).toBeDisabled();
   expect(button).toHaveAttribute("title", "需先更新或保留分镜图");
+});
+
+it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜生成请求送出", async () => {
+  useProjectsStore.setState({currentProjectName:target.project});
+  vi.spyOn(useProjectsStore.getState(),"refreshProject").mockResolvedValue("success");
+  const image = {read_only:true,source_category:"storyboard",media_type:"image",resource_type:"storyboards",
+    resource_id:"E1S02",name:"E1S02",current:true,version:2,relative_path:"storyboards/scene_E1S02.png"} as const;
+  vi.spyOn(materialsApi,"sources").mockResolvedValue({items:[image],total:1,limit:50,offset:0});
+  vi.spyOn(materialsApi,"list").mockResolvedValue({items:[],total:0,limit:50,offset:0});
+  const save = vi.spyOn(materialsApi,"save").mockResolvedValue({id:"mat_ref",name:"样张"} as Awaited<ReturnType<typeof materialsApi.save>>);
+  const end = vi.spyOn(materialsApi,"selectEnd").mockResolvedValue({});
+  inspector();
+  async function choose(label:string) {
+    fireEvent.click(screen.getByRole("button",{name:label}));
+    fireEvent.click(await screen.findByRole("button",{name:/项目已有/}));
+    fireEvent.click(await screen.findByRole("button",{name:/E1S02.*分镜图/}));
+  }
+  await choose("尾帧");
+  await waitFor(()=>expect(end).toHaveBeenCalledWith("demo",target.id,read.file,image.relative_path));
+  expect(save).not.toHaveBeenCalled();
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await choose("构图参考");
+  vi.mocked(API.estimateGeneration).mockRejectedValue(new Error("参考图超出模型限制"));
+  fireEvent.click(screen.getByRole("button",{name:"选择 · 1"}));
+  await waitFor(()=>expect(API.estimateGeneration).toHaveBeenCalledWith("demo",expect.objectContaining({
+    action:"storyboard",unit_ids:[target.id],extra_ref_material_ids:["mat_ref"],
+  }),expect.anything()));
+  expect(await screen.findByText(/参考图超出模型限制/)).toBeVisible();
+  expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
+});
+
+it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits several candidates for %s and resets only after acceptance", async (resource) => {
+  useProjectsStore.setState({ currentProjectName: target.project });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
+  });
+  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    batch_id: "batch", project: target.project, done: false, skipped: [],
+    members: [{ unit_id: target.id, task_id: "1", task_type: "storyboard", task: null, status: "queued", receipt: "submitted", deduped: false }],
+  } });
+  const kind = resource === "reference_video" ? "video_units" : "segments";
+  const shot = { ...read.shots[0], image: resource === "storyboard" ? null : "a.png", reference: kind === "video_units" };
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={{ ...read, kind, shots: [shot] }}>
+      <ShotInspector inlineId={target.id} />
+    </ShotReadContext.Provider>
+  </StudioContext.Provider>);
+  const count = screen.getByLabelText("每项数量");
+  expect(count).toHaveValue("1");
+  fireEvent.change(count, { target: { value: "4" } });
+  const button = screen.getByRole("button", { name: resource === "storyboard" ? /生成分镜图/ : /生成视频/ });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
+  }));
+  await waitFor(() => expect(count).toHaveValue("1"));
 });

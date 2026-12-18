@@ -1,4 +1,5 @@
 import { useAssetDialog } from "./dialogs/useAssetDialog";
+import { SheetControls } from "./SheetControls";
 import { useVersions } from "../shared/versions";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -170,7 +171,8 @@ export function CharacterDerivativeRow({
     return rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint");
   };
 
-  const sheet = sheetGeneration(projectName, unitId, !!sheetPath, generating ? null : quote);
+  const [count, setCount] = useState(1);
+  const sheet = sheetGeneration(projectName, unitId, !!sheetPath, generating ? null : quote, count, () => setCount(1));
   const handleGenerate = async () => {
     if (rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint")) return;
     await track(sheet.generate());
@@ -410,7 +412,7 @@ export function CharacterDerivativeRow({
       </div>
 
       {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
-        resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={rowBusy || unit.dirty}
+        resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
         checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}
       <Textarea
         id={descriptionId}
@@ -422,6 +424,8 @@ export function CharacterDerivativeRow({
       />
 
       <UnsavedChangesBar unit={unit} saveVariant="outline" />
+      <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type="character" name={characterName} derivative={name} value={derivative}
+        disabled={rowBusy} references count={count} change={setCount} />
       <div className="flex flex-wrap items-center gap-1.5">
         <GenerateButton
           onClick={generate}

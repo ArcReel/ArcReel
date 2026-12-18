@@ -279,3 +279,38 @@ it("从已就绪的分集切换到全部分集时，按项目统计、估价和�
   await userEvent.click(await screen.findByRole("button", { name: /生成 1 张/ }));
   expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "batch", unit_ids: ["character/苏白"] });
 });
+
+it("设定图候选数仅用于本次生成", async () => {
+  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+    batch_id: "batch", project: "demo", done: false, skipped: [],
+    members: [{ unit_id: "character/Alice", task_id: "1", task_type: "character", task: null, status: "queued", receipt: "submitted", deduped: false }],
+  } });
+  openStage({ characters: { Alice: { description: "主角" } } }, [], "?asset=character:Alice");
+  const count = screen.getByLabelText("每项数量");
+  expect(count).toHaveValue("1");
+  await userEvent.selectOptions(count, "8");
+  await userEvent.click(await screen.findByRole("button", { name: /生成设定图 · 价格未知/ }));
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "asset", count: 8, unit_ids: ["character/Alice"] }));
+  expect(count).toHaveValue("1");
+});
+
+it("造型单独清除覆盖，不修改角色本体或项目设置", async () => {
+  useAppStore.setState(s => ({ capabilitiesRevision: s.capabilitiesRevision + 1 }));
+  vi.spyOn(API, "getSystemConfig").mockResolvedValue({
+    settings: {
+      default_video_backend: "", default_image_backend: "p/base", default_text_backend: "",
+      text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
+      video_poll_timeout_seconds: 3600, agent_session_cleanup_delay_seconds: 300, agent_max_concurrent_sessions: 5,
+    },
+    options: { image_backends: ["p/base", "p/other"], video_backends: [], text_backends: [] },
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  const patch = vi.spyOn(API, "updateCharacterDerivative").mockResolvedValue({ success: true });
+  const owner = vi.spyOn(API, "updateCharacter");
+  openStage({ characters: { 林夕: { description: "主角", derivatives: {
+    便装: { description: "白衣", image_model: "p/other", image_resolution: "2K" },
+  } } } });
+  await userEvent.click(await screen.findByRole("button", { name: "恢复跟随项目" }));
+  expect(patch).toHaveBeenCalledWith("demo", "林夕", "便装", { image_model: null, image_resolution: null });
+  expect(owner).not.toHaveBeenCalled();
+});

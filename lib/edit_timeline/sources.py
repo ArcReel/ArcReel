@@ -1,19 +1,19 @@
 """剪辑时间线读取与新建所依据的一集素材事实：按脚本顺序的视频单元、发声归属与 current 媒体。"""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from math import ceil
-from pathlib import Path
 from typing import Any
 
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager, content_version_of
 from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, version_media
-from lib.bgm.library import read_bgm_library
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.materials import project_sources
 from lib.edit_timeline.model import ClipTrim, seconds_to_microseconds
 from lib.infra.api_errors import NotFoundError
 from lib.infra.content_digest import CONTENT_DIGEST_RE
+from lib.material.materials import MaterialRecord
 from lib.material.storage import ContentVersion, VersionSnapshotCorruptedError
 from lib.material.work_files import (
     MaterialConnectionUnavailableError,
@@ -65,24 +65,11 @@ class UnitMedia:
 
 
 @dataclass(frozen=True, slots=True)
-class BgmMedia:
-    """项目里一首已上传、文件在场的 BGM。"""
-
-    name: str
-    duration_us: int
-
-
-@dataclass(frozen=True, slots=True)
 class EpisodeSources:
-    """``tts_narration`` 为项目的旁白交付方式是否为 TTS 配音；后期配音项目不检查旁白。
-
-    ``bgm`` 是项目里已上传、文件在场的 BGM，按 BGM ID 索引。
-    """
-
     script: EpisodeScriptUnits
     media: Mapping[str, UnitMedia]
     tts_narration: bool
-    bgm: Mapping[str, BgmMedia] = field(default_factory=dict)
+    materials: Mapping[str, MaterialRecord] = field(default_factory=dict)
 
     by_id: dict[str, ScriptUnit] = field(init=False, repr=False)
 
@@ -101,8 +88,8 @@ class EpisodeSources:
             in_us=0, out_us=duration, basis_version=media.video_version if media.video_duration_us else None
         )
 
-    def unit(self, unit_id: str) -> ScriptUnit | None:
-        return self.by_id.get(unit_id)
+    def unit(self, unit_id: str | None) -> ScriptUnit | None:
+        return self.by_id.get(unit_id) if unit_id else None
 
 
 def _episode_script_file(project: Mapping[str, Any], episode: int) -> str:
@@ -194,6 +181,7 @@ def episode_sources(
     script: EpisodeScriptUnits,
     unit_ids: set[str],
     *,
+    material_ids: Collection[str] | None = None,
     pending: PendingMedia | None = None,
 ) -> EpisodeSources:
     project_path = projects.get_project_path(project_name)
@@ -216,19 +204,26 @@ def episode_sources(
         script=script,
         media=media,
         tts_narration=project_narration_delivery(project) == USE_TTS,
-        bgm=_present_bgm(project_path, project),
+        materials=project_sources(project_path, verify_ids=material_ids),
     )
 
 
 async def load_episode_sources(
-    projects: ProjectManager, project_name: str, script: EpisodeScriptUnits, unit_ids: set[str]
+    projects: ProjectManager,
+    project_name: str,
+    script: EpisodeScriptUnits,
+    unit_ids: set[str],
+    *,
+    material_ids: Collection[str] | None = None,
 ) -> EpisodeSources:
     pending: PendingMedia = {}
-    sources = await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, pending=pending)
+    sources = await asyncio.to_thread(
+        episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids, pending=pending
+    )
     if not pending:
         return sources
     await prepare_remote_media(projects, project_name, pending)
-    return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids)
+    return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids)
 
 
 async def prepare_remote_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:
@@ -253,16 +248,7 @@ async def prepare_remote_media(projects: ProjectManager, project_name: str, pend
             continue
 
 
-def _present_bgm(project_path: Path, project: Mapping[str, Any]) -> dict[str, BgmMedia]:
-    return {
-        track.id: BgmMedia(name=track.name, duration_us=track.duration_us)
-        for track in read_bgm_library(project).values()
-        if (project_path / track.file).is_file()
-    }
-
-
 __all__ = [
-    "BgmMedia",
     "EpisodeScriptUnits",
     "EpisodeSources",
     "PendingMedia",

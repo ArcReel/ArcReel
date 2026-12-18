@@ -18,6 +18,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.rendered_artifact import commit_rendered_artifact, read_render_status, snapshot_render
 from lib.artifacts.version_manager import VersionManager
+from lib.edit_timeline.materials import prepare_images
 from lib.final_cut.basis import BURNED_SUBTITLES, FinalCutVariant
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
@@ -44,6 +45,12 @@ class StoryboardExport:
                 "分镜图或片段区间不完整",
                 issues=[{"unit_id": key} for key in self.media.missing],
             )
+        if self.key.components[2] == StoryboardFormat.ANIMATIC.value and self.media.missing_audio:
+            raise FinalCutError(
+                "storyboard_export_missing",
+                "预演音频素材缺失",
+                issues=[{"params": {"material_id": key}} for key in self.media.missing_audio],
+            )
         if not self.media.schedule.clips:
             raise FinalCutError("final_cut_empty", "没有可导出的片段")
 
@@ -52,6 +59,11 @@ class StoryboardExport:
         # 旧登记只有摘要，不能把所查修订当作文件来源。
         if record and record.revision != self.media.revision:
             status = ArtifactStatus.STALE
+        missing = (
+            tuple(dict.fromkeys((*self.media.missing, *self.media.missing_audio)))
+            if self.key.components[2] == StoryboardFormat.ANIMATIC.value
+            else self.media.missing
+        )
         return {
             "revision": record.revision if record else None,
             "episode": self.key.components[0],
@@ -60,7 +72,7 @@ class StoryboardExport:
             "status": status if record else ArtifactStatus.MISSING,
             "version": record.version if record else None,
             "rendered_at": record.rendered_at if record else None,
-            "missing": self.media.missing,
+            "missing": missing,
         }
 
     def snapshot(self, directory: Path, *, version: int, revision: int | None) -> Path | None:
@@ -127,6 +139,7 @@ async def render_storyboards(projects: ProjectManager, project: str, payload: di
     export.check()
     if export.basis.digest != payload["basis_digest"]:
         raise FinalCutError("storyboard_export_changed", "排队期间分镜素材已更新，请重新导出")
+    await prepare_images(export.root, export.media.materials)
     placement = await asyncio.to_thread(export.files)
     if kind == StoryboardFormat.ANIMATIC:
         result = await FinalCutService(projects).render_placement(

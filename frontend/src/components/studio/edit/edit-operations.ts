@@ -23,5 +23,6 @@ export function splitOperations(clip: EditClip, at: number): TimelineOperation[]
 /** 片段在当前素材上可用的出点上限：素材实际长度；视频过短时拖动出点即收回到这里。 */
 export function sourceLimit(clip: EditClip): number | null {
   if (!clip.trim) return null;
+  if (clip.media_type === "image") return 60;
   return clip.source_duration ?? clip.trim.source_out;
 }

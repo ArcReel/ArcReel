@@ -347,6 +347,7 @@ class TestDuplicateDefaultRejected:
                     },
                     {
                         "model_id": "video-model",
+                        "capability_overrides": {"resolutions": ["720p", "1080p"]},
                         "display_name": "Video Model",
                         "endpoint": "newapi-video",
                         "is_default": True,
@@ -356,6 +357,8 @@ class TestDuplicateDefaultRejected:
             },
         )
         assert resp.status_code == 201
+        video = next(row for row in resp.json()["models"] if row["model_id"] == "video-model")
+        assert video["resolutions"] == ["720p", "1080p"]
 
 
 def test_split_image_endpoints_may_both_be_default(custom_providers_client):

@@ -9,13 +9,20 @@ import os
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
 from lib.artifacts.formal_write import formal_write_transaction
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision, is_timeline_id
+from lib.edit_timeline.model import (
+    EDIT_TIMELINE_DOCUMENT_SCHEMA,
+    EditTimelineDocument,
+    TimelineRevision,
+    is_timeline_id,
+)
 from lib.infra.json_io import atomic_write_json
+from lib.material.materials import MaterialRecord, read_index
 from lib.project.focus import TimelineTarget
 from lib.project.project_activity import record_project_activity
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
@@ -60,10 +67,67 @@ def timeline_ids_in(directory: Path) -> list[str]:
     return sorted(path.stem for path in directory.glob("*.json") if is_timeline_id(path.stem))
 
 
-def _parse_document(path: Path, read_bytes: Callable[[Path], bytes] = Path.read_bytes) -> EditTimelineDocument:
+def _legacy_bgm_map(root: Path, prepared: list[MaterialRecord] | None) -> dict[Any, MaterialRecord]:
+    return {
+        (m.source_detail or {}).get("bgm_id"): m
+        for m in (prepared if prepared is not None else read_index(root))
+        if m.source_kind == "legacy_bgm"
+    }
+
+
+def upgrade_content(
+    root: Path, content: dict[str, Any], *, prepared: list[MaterialRecord] | None = None
+) -> dict[str, Any]:
+    """旧快照只在读取时转换，保留未能映射的 BGM 身份和原剪辑区间；后续读到已登记的旧 BGM 时自动补齐。"""
+    for clip in content.get("clips", ()):
+        if "unit_id" in clip:
+            clip["source"] = {"kind": "shot", "unit_id": clip.pop("unit_id")}
+    if "bgm" in content:
+        tracks = content.pop("bgm")
+        legacy = _legacy_bgm_map(root, prepared) if tracks else {}
+        for track in tracks:
+            old = track.pop("bgm_id")
+            item = legacy.get(old)
+            track.update(
+                role="music",
+                material_id=item.id if item else old,
+                content_version_id=item.content_version_id if item else None,
+            )
+            if not item:
+                track["legacy_bgm_id"] = old
+        content["audio_clips"] = tracks
+    else:
+        unresolved = [
+            track
+            for track in content.get("audio_clips", ())
+            if isinstance(track, dict) and track.get("legacy_bgm_id") and not track.get("content_version_id")
+        ]
+        if unresolved:
+            legacy = _legacy_bgm_map(root, prepared)
+            for track in unresolved:
+                item = legacy.get(track["legacy_bgm_id"])
+                if item:
+                    track["material_id"] = item.id
+                    track["content_version_id"] = item.content_version_id
+                    track.pop("legacy_bgm_id", None)
+    return content
+
+
+def _parse_document(
+    path: Path, read_bytes: Callable[[Path], bytes] = Path.read_bytes, *, material_root: Path | None = None
+) -> EditTimelineDocument:
     try:
-        document = EditTimelineDocument.model_validate(json.loads(read_bytes(path).decode("utf-8")))
-    except (OSError, ValueError, ValidationError) as exc:
+        raw = json.loads(read_bytes(path).decode("utf-8"))
+        if raw.get("schema_version") == 2:
+            raw["schema_version"] = EDIT_TIMELINE_DOCUMENT_SCHEMA
+            raw["next_audio_number"] = raw.pop("next_bgm_number", 1)
+            upgrade_content(material_root or path.parents[2], raw["latest"]["content"])
+        elif raw.get("schema_version") == EDIT_TIMELINE_DOCUMENT_SCHEMA and isinstance(raw.get("latest"), dict):
+            content = raw["latest"].get("content")
+            if isinstance(content, dict):
+                upgrade_content(material_root or path.parents[2], content)
+        document = EditTimelineDocument.model_validate(raw)
+    except (OSError, ValueError, ValidationError, KeyError, AttributeError, TypeError) as exc:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件无法解析：{path.name}", file=path.name) from exc
     if document.id != path.stem:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件与其 ID 不一致：{path.name}", file=path.name)
@@ -202,15 +266,17 @@ class EditTimelineStore:
                 revision=number,
                 latest_revision=document.latest.number,
             ) from exc
-        return TimelineRevision.model_validate(
-            {
-                **revision.model_dump(
-                    include={"number", "author", "summary", "created_at", "content", "restored_from"}
-                ),
-                "parent": number - 1 if number > 1 else None,
-                "changed_clip_ids": revision.changed_ids or None,
-            }
-        )
+        try:
+            return TimelineRevision.model_validate(
+                {
+                    **revision.model_dump(include={"number", "author", "summary", "created_at", "restored_from"}),
+                    "content": upgrade_content(self._project_dir, revision.content),
+                    "parent": number - 1 if number > 1 else None,
+                    "changed_clip_ids": revision.changed_ids or None,
+                }
+            )
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise EditTimelineError("timeline_invalid", "修订无法读取", file=f"{document.id}/{number}.json") from exc
 
     def load(self, timeline_id: str, number: int | None) -> tuple[EditTimelineDocument, TimelineRevision]:
         with self.locked_timeline(timeline_id) as document:
@@ -264,7 +330,12 @@ class EditTimelineStore:
 
 
 def read_timeline_document(
-    project_dir: Path, episode: int, timeline_id: str, *, read_bytes: Callable[[Path], bytes] = Path.read_bytes
+    project_dir: Path,
+    episode: int,
+    timeline_id: str,
+    *,
+    read_bytes: Callable[[Path], bytes] = Path.read_bytes,
+    material_root: Path | None = None,
 ) -> EditTimelineDocument | None:
     """按集与 ID 直接读一条剪辑时间线；文件不存在、无法解析或与所在集不一致时返回 None。
 
@@ -276,7 +347,7 @@ def read_timeline_document(
     if not path.is_file():
         return None
     try:
-        document = _parse_document(path, read_bytes)
+        document = _parse_document(path, read_bytes, material_root=material_root)
     except EditTimelineError:
         return None
     return document if document.episode == episode else None
@@ -290,4 +361,5 @@ __all__ = [
     "episode_timeline_dirs",
     "read_timeline_document",
     "timeline_ids_in",
+    "upgrade_content",
 ]

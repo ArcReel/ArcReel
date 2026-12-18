@@ -7,17 +7,19 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.materials import references
 from lib.edit_timeline.model import (
     EditClip,
     EditTimelineContent,
     EditTimelineDocument,
     RevisionAuthor,
+    ShotClipSource,
     TimelineName,
     TimelineRevision,
 )
@@ -31,7 +33,7 @@ from lib.edit_timeline.operations import (
     sorted_clip_ids,
 )
 from lib.edit_timeline.readout import (
-    BgmView,
+    AudioView,
     ClipView,
     EditTimelineReadout,
     TimelineIdentity,
@@ -109,19 +111,20 @@ class EditTimelineWriteResult(BaseModel):
     """一批编辑的写入结果：只含受影响片段的新状态与更新后的 issues，不含整份时间线。
 
     ``clips`` 按播放顺序列出本批点名或改动过的片段（含新插入的片段、跟随相邻关系恢复硬切的
-    片段与旁白改挂到的片段）；``bgm`` 按起点列出本批点名或改动过的 BGM 片段；``deleted_clip_ids``
-    是本批删除的剪辑片段与 BGM 片段。
+    片段与旁白改挂到的片段）；``audio_clips`` 按起点列出本批点名或改动过的音频片段；``deleted_clip_ids``
+    是本批删除的剪辑片段与音频片段。
     """
 
     model_config = ConfigDict(frozen=True)
 
     timeline: TimelineIdentity
     revision: int
+    schema_version: Literal[3] = 3
     base_revision: int
     message: str
     duration: float
     clips: tuple[ClipView, ...]
-    bgm: tuple[BgmView, ...]
+    audio_clips: tuple[AudioView, ...]
     deleted_clip_ids: tuple[str, ...]
     issues: tuple[TimelineIssue, ...]
 
@@ -144,7 +147,7 @@ def mechanical_content(sources: EpisodeSources) -> EditTimelineContent:
         clips=tuple(
             EditClip(
                 id=f"c{index}",
-                unit_id=unit.unit_id,
+                source=ShotClipSource(unit_id=unit.unit_id),
                 trim=sources.whole_range(unit.unit_id),
                 source_volume=default_source_volume(unit.speech_mode),
                 carries_narration=True,
@@ -194,7 +197,7 @@ def _new_document(
     summary: str,
     author: RevisionAuthor,
     next_clip_number: int,
-    next_bgm_number: int = 1,
+    next_audio_number: int = 1,
 ) -> EditTimelineDocument:
     """以 ``content`` 为修订 1 的新剪辑时间线，ID 随机生成。"""
     now = _utc_now()
@@ -204,7 +207,7 @@ def _new_document(
         name=name,
         created_at=now,
         next_clip_number=next_clip_number,
-        next_bgm_number=next_bgm_number,
+        next_audio_number=next_audio_number,
         latest=TimelineRevision(
             number=1,
             author=author,
@@ -333,7 +336,7 @@ class EditTimelineService:
                 summary=f"复制自「{source.name}」的修订 {target.number}",
                 author=author,
                 next_clip_number=source.next_clip_number,
-                next_bgm_number=source.next_bgm_number,
+                next_audio_number=source.next_audio_number,
             )
             store.write(document)
         return document
@@ -416,7 +419,11 @@ class EditTimelineService:
         document, target = await asyncio.to_thread(load)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {c.unit_id for c in target.content.clips}
+            self._projects,
+            project_name,
+            script,
+            {c.unit_id for c in target.content.clips if c.unit_id},
+            material_ids={ref.material_id for ref in references(target.content)},
         )
 
         def commit() -> _Written:
@@ -499,9 +506,14 @@ class EditTimelineService:
 
         document = await asyncio.to_thread(snapshot)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        unit_ids = {clip.unit_id for clip in document.latest.content.clips}
-        unit_ids |= {operation.unit_id for operation in operations if isinstance(operation, InsertClip)}
-        sources = await load_episode_sources(self._projects, project_name, script, unit_ids)
+        unit_ids = {clip.unit_id for clip in document.latest.content.clips if clip.unit_id}
+        unit_ids |= {
+            operation.unit_id for operation in operations if isinstance(operation, InsertClip) and operation.unit_id
+        }
+        material_ids = {ref.material_id for ref in references(document.latest.content)} | {
+            mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
+        }
+        sources = await load_episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
         written, sources = await run_sync_transaction(
             self._edit_sync,
             project_name,
@@ -528,7 +540,7 @@ class EditTimelineService:
             message=message,
             duration=readout.duration,
             clips=tuple(clip for clip in readout.clips if clip.id in written.affected),
-            bgm=tuple(item for item in readout.bgm if item.id in written.affected),
+            audio_clips=tuple(item for item in readout.audio_clips if item.id in written.affected),
             deleted_clip_ids=sorted_clip_ids(written.deleted),
             issues=readout.issues,
         )
@@ -564,21 +576,25 @@ class EditTimelineService:
                     latest_revision=latest.number,
                     action="correct_operations",
                 )
-            touches_bgm = any(getattr(operation, "bgm_id", None) for operation in operations)
-            if touches_bgm or any(isinstance(operation, SetSubtitle) for operation in operations):
-                # 取回素材时脚本或 BGM 列表可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文与素材。
+            if any(
+                isinstance(operation, SetSubtitle) or getattr(operation, "material_id", None)
+                for operation in operations
+            ):
+                # 取回素材时脚本或素材库可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文与素材。
                 root = self._projects.get_project_path(project_name)
                 locks.enter_context(project_metadata_lock(root, journal=False))
                 script = load_episode_script_units(self._projects, project_name, document.episode)
-                if touches_bgm or script != sources.script:
-                    sources = episode_sources(self._projects, project_name, script, unit_ids)
+                material_ids = {ref.material_id for ref in references(latest.content)} | {
+                    mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
+                }
+                sources = episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
             try:
                 applied = apply_operations(
                     latest.content,
                     document.next_clip_number,
                     operations,
                     sources,
-                    next_bgm_number=document.next_bgm_number,
+                    next_audio_number=document.next_audio_number,
                 )
             except EditTimelineError as exc:
                 exc.params.update(latest_revision=latest.number, action="correct_operations")
@@ -595,7 +611,7 @@ class EditTimelineService:
             updated = document.model_copy(
                 update={
                     "next_clip_number": applied.next_clip_number,
-                    "next_bgm_number": applied.next_bgm_number,
+                    "next_audio_number": applied.next_audio_number,
                     "latest": revision,
                 }
             )
@@ -618,7 +634,11 @@ class EditTimelineService:
     ) -> EditTimelineReadout:
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {clip.unit_id for clip in target.content.clips}
+            self._projects,
+            project_name,
+            script,
+            {clip.unit_id for clip in target.content.clips if clip.unit_id},
+            material_ids={ref.material_id for ref in references(target.content)},
         )
         return project_readout(document, target, sources)
 

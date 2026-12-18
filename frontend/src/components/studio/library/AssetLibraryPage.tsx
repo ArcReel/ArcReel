@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { Plus, Search, Shapes } from "lucide-react";
+import { Plus, Shapes } from "lucide-react";
 import { cn } from "cn";
 import { assetColor } from "@/utils/asset-colors";
 import { API } from "@/api";
@@ -17,7 +17,7 @@ import { useInspectorPresence } from "../shared/useInspectorPresence";
 import { LibraryGridSkeleton } from "../shared/StudioSkeleton";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { LibraryHeader } from "../shared/LibraryHeader";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { Asset, AssetType } from "@/types/assets/asset";
@@ -73,7 +73,7 @@ function useLibraryGrid(type: Category, q: string, { items, loading, error }: As
   return { type, items: loading ? cached : items };
 }
 
-export function AssetLibraryPage() {
+export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
   const { t } = useTranslation("assets");
   const confirmLeave = useConfirmLeave();
   const [pathname, navigate] = useLocation();
@@ -137,7 +137,7 @@ export function AssetLibraryPage() {
   }, [confirmLeave]);
 
   const createButton = (
-    <Button variant={detailAsset ? "outline" : "default"} onClick={() => confirmLeave(() => setCreatingType(activeTab))}>
+    <Button className="h-9 rounded-full px-4" variant={detailAsset ? "outline" : "default"} onClick={() => confirmLeave(() => setCreatingType(activeTab))}>
       <Plus aria-hidden data-icon="inline-start" />
       {t("add_asset")}
     </Button>
@@ -145,30 +145,21 @@ export function AssetLibraryPage() {
 
   return (
     <div className="relative flex min-h-0 flex-1 text-foreground">
-      <main className="surface-island min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
-          <header className="flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-xl font-semibold">{t("library_title")}</h1>
-            <InputGroup className="w-56">
-              <InputGroupAddon>
-                <Search aria-hidden />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                aria-label={t("search_label")}
-                placeholder={t("search_placeholder")}
-                value={q}
-                onChange={(event) => setInput({ urlQ, value: event.target.value })}
-              />
-            </InputGroup>
-            {createButton}
-          </header>
-          <div className="overflow-x-auto">
-            <SegmentedControl<Category> value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
-              options={[{ value: "all", label: t("all_types") }, ...ASSET_TYPES.map(type => ({
-                value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
-              }))]} />
-          </div>
+      <main className="surface-island flex min-w-0 flex-1 flex-col overflow-hidden">
+        <LibraryHeader
+          leading={leading ?? <h1 className="text-xl font-semibold">{t("library_title")}</h1>}
+          label={t("search_label")}
+          placeholder={t("search_placeholder")}
+          query={q}
+          search={(value) => setInput({ urlQ, value })}
+          actions={createButton}
+        >
+          <SegmentedControl<Category> className="max-w-full overflow-x-auto" value={activeTab} onChange={tab => writeQuery({ tab })} label={t("library_tabs_label")}
+            options={[{ value: "all", label: t("all_types") }, ...ASSET_TYPES.map(type => ({
+              value: type, label: t(`type.${type}`), meta: pages.counts?.[type],
+            }))]} />
+        </LibraryHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-6 md:px-7">
           <LibraryPanel type={grid.type} items={grid.items} pending={grid.type !== activeTab} pages={pages} searchTerm={searchTerm}
             onCardAction={handleCardAction} selected={detailAsset?.id} />
         </div>

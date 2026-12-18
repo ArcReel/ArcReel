@@ -1,8 +1,9 @@
-"""Host-neutral edit-timeline tools: query (list / detail / revisions / bgm),
+"""Host-neutral edit-timeline tools: query (list / detail / revisions / materials),
 creation, renaming, restoration, deletion,
-and batch clip/BGM editing.
+and batch clip and audio editing.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import wraps
@@ -11,7 +12,6 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from lib.bgm.service import BgmError, BgmLibraryService
 from lib.edit_timeline import (
     EditTimelineError,
     EditTimelineReadout,
@@ -23,6 +23,7 @@ from lib.edit_timeline import (
     TimelineIssue,
     TimelineSummary,
 )
+from lib.edit_timeline.materials import project_sources
 from lib.edit_timeline.model import TIMELINE_NAME_MAX_LENGTH
 from lib.edit_timeline.operations import TimelineOperation
 from lib.edit_timeline.service import REVISION_SUMMARY_MAX_LENGTH
@@ -39,18 +40,20 @@ from server.services.runtime import (
 )
 
 
-class BgmListItem(BaseModel):
+class MaterialListItem(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
     name: str
-    duration: float
+    duration: float | None
+    media_type: str
+    content_version_id: str
 
 
-def bgm_list_summary(items: tuple[BgmListItem, ...]) -> str:
+def materials_list_summary(items: tuple[MaterialListItem, ...]) -> str:
     if not items:
-        return "项目里还没有 BGM；BGM 由创作者在剪辑视图的 BGM 轨上传"
-    return "\n".join(f"- {item.id}「{item.name}」{item.duration} 秒" for item in items)
+        return "项目里还没有素材"
+    return "\n".join(f"- {item.id}「{item.name}」{item.media_type} {item.duration or ''}" for item in items)
 
 
 _TIMELINE_ID_DESCRIPTION = "剪辑时间线 ID（如 tl-3f9a0c21），取自 get_timeline(view=list) 或 create_timeline"
@@ -59,8 +62,8 @@ _TIMELINE_ID_DESCRIPTION = "剪辑时间线 ID（如 tl-3f9a0c21），取自 get
 class GetTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    view: Literal["list", "detail", "revisions", "bgm"] = Field(
-        description="查询视图：list 列出时间线、detail 读取指定或最新修订内容与 issues、revisions 查修订历史、bgm 列出项目已上传 BGM"
+    view: Literal["list", "detail", "revisions", "materials"] = Field(
+        description="查询视图：list 列出时间线、detail 读取指定或最新修订内容与 issues、revisions 查修订历史、materials 列出项目素材"
     )
     episode: PositiveEpisode | SkipJsonSchema[None] = Field(
         default=None, description="仅 view=list：只列这一集（集 ID）；省略时列全部集"
@@ -85,8 +88,8 @@ class GetTimelineRequest(BaseModel):
                 raise ValueError(f"view='{self.view}' 时必须提供 timeline（可先用 view='list' 查询时间线 ID）")
             if self.episode is not None:
                 raise ValueError(f"view='{self.view}' 时不要传 episode")
-        elif self.view == "bgm" and (self.timeline is not None or self.episode is not None):
-            raise ValueError("view='bgm' 不接受 timeline 或 episode 参数")
+        elif self.view == "materials" and (self.timeline is not None or self.episode is not None):
+            raise ValueError("view='materials' 不接受 timeline 或 episode 参数")
         return self
 
 
@@ -133,7 +136,7 @@ class EditTimelineBody(TimelineWrite):
         max_length=REVISION_SUMMARY_MAX_LENGTH,
         description="一句话改动摘要，如「压低开场原声，把推门镜头提前」",
     )
-    operations: list[TimelineOperation] = Field(min_length=1, description="按顺序执行的剪辑/BGM 操作列表，整批原子提交")
+    operations: list[TimelineOperation] = Field(min_length=1, description="按顺序执行的剪辑操作列表，整批原子提交")
 
     async def apply(
         self, service: EditTimelineService, project_name: str, timeline_id: str, author: RevisionAuthor
@@ -154,8 +157,8 @@ class EditTimelineRequest(TimelineRequest, EditTimelineBody):
 
 @dataclass(frozen=True, slots=True)
 class TimelineQueryResult:
-    view: Literal["list", "detail", "revisions", "bgm"]
-    payload: tuple[TimelineSummary, ...] | EditTimelineReadout | RevisionHistory | tuple[BgmListItem, ...]
+    view: Literal["list", "detail", "revisions", "materials"]
+    payload: tuple[TimelineSummary, ...] | EditTimelineReadout | RevisionHistory | tuple[MaterialListItem, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +179,7 @@ def _timeline_errors[**P, T](
     async def invoke(*args: P.args, **kwargs: P.kwargs) -> ToolOutcome[T]:
         try:
             return await handler(*args, **kwargs)
-        except (EditTimelineError, BgmError) as exc:
+        except EditTimelineError as exc:
             return tool_problem(str(exc), code=exc.code, action=exc.params.get("action"), params=exc.params or None)
         except Exception as exc:
             return tool_error(handler.__name__, exc)
@@ -207,9 +210,19 @@ async def get_timeline(
         assert value.timeline is not None
         history = await EditTimelineService(services.projects).list_revisions(scope.project_name, value.timeline)
         return ToolOutcome(value=TimelineQueryResult(view="revisions", payload=history))
-    tracks = await BgmLibraryService(services.projects).list(scope.project_name)
-    items = tuple(BgmListItem(id=track.id, name=track.name, duration=track.duration) for track in tracks)
-    return ToolOutcome(value=TimelineQueryResult(view="bgm", payload=items))
+    root = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+    records = await asyncio.to_thread(project_sources, root)
+    items = tuple(
+        MaterialListItem(
+            id=item.id,
+            name=item.name,
+            duration=item.duration_seconds,
+            media_type=item.media_type,
+            content_version_id=item.content_version_id,
+        )
+        for item in records.values()
+    )
+    return ToolOutcome(value=TimelineQueryResult(view="materials", payload=items))
 
 
 @_timeline_errors
@@ -339,13 +352,13 @@ def timeline_readout_summary(readout: EditTimelineReadout) -> str:
     timeline = readout.timeline
     return (
         f"剪辑时间线「{timeline.name}」（{timeline.id}）属于集（id={timeline.episode}），修订 {readout.revision}："
-        f"{len(readout.clips)} 个剪辑片段、{len(readout.bgm)} 个 BGM 片段，总时长 {readout.duration} 秒；"
+        f"{len(readout.clips)} 个剪辑片段、{len(readout.audio_clips)} 个音频片段，总时长 {readout.duration} 秒；"
         f"issues：{_issue_counts(readout.issues)}"
     )
 
 
 def timeline_write_summary(result: EditTimelineWriteResult) -> str:
-    changed = "、".join([*(clip.id for clip in result.clips), *(item.id for item in result.bgm)]) or "无"
+    changed = "、".join([*(clip.id for clip in result.clips), *(item.id for item in result.audio_clips)]) or "无"
     deleted = f"；删除 {'、'.join(result.deleted_clip_ids)}" if result.deleted_clip_ids else ""
     return (
         f"{result.message}\n受影响片段 {changed}{deleted}；总时长 {result.duration} 秒；"
@@ -386,7 +399,7 @@ def timeline_query_projection(result: TimelineQueryResult) -> dict[str, Any]:
         "list": "edit_timelines",
         "detail": "edit_timeline",
         "revisions": "edit_timeline_revisions",
-        "bgm": "bgm",
+        "materials": "materials",
     }
     return {"view": result.view, key_by_view[result.view]: json_value(result.payload)}
 
@@ -402,27 +415,27 @@ def timeline_query_summary(result: TimelineQueryResult) -> str:
         assert isinstance(result.payload, RevisionHistory)
         return revision_history_summary(result.payload)
     assert isinstance(result.payload, tuple)
-    return bgm_list_summary(tuple(item for item in result.payload if isinstance(item, BgmListItem)))
+    return materials_list_summary(tuple(item for item in result.payload if isinstance(item, MaterialListItem)))
 
 
 __all__ = [
-    "BgmListItem",
     "CopyTimelineRequest",
     "CreateTimelineRequest",
     "EditTimelineBody",
     "EditTimelineRequest",
     "GetTimelineRequest",
+    "MaterialListItem",
     "RenameTimelineRequest",
     "RestoreTimelineBody",
     "RestoreTimelineRevisionRequest",
     "TimelineQueryResult",
     "TimelineRequest",
-    "bgm_list_summary",
     "copy_timeline",
     "create_timeline",
     "delete_timeline",
     "edit_timeline",
     "get_timeline",
+    "materials_list_summary",
     "rename_timeline",
     "restore_timeline_revision",
     "revision_history_summary",

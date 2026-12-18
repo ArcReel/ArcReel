@@ -179,6 +179,13 @@ async def test_free_generation(project, media, model, tmp_path, monkeypatch, bou
                     assert event.data["entity_id"] in {t["task_id"] for t in receipt["tasks"]}
             await stream.aclose()
             assert other.empty()
+        library = url.removesuffix("/generate")
+        saved = (await client.get(library)).json()["items"][0]
+        renamed = await client.patch(f"{library}/{saved['id']}", json={"name": "Horizon"})
+        assert renamed.is_success
+        matches = await client.get(library, params={"q": "SUNSET", "limit": 1})
+        assert matches.json()["total"] == 4
+        assert (await client.get(library, params={"q": "missing"})).json()["total"] == 0
         again = (await client.post(url, json={**data, "client_request_id": "again"})).json()
         assert again["batch_id"] != receipt["batch_id"]
         if not project:
@@ -316,6 +323,15 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
     assert len({v.candidate_group_id for v in candidates}) == 1
     assert candidates[0].candidate_group_id
     assert {v.candidate_index for v in candidates} == set(range(4))
+    from server.routers.projects.versions import read_resource_versions
+
+    failed_id = tasks[4]["resource_id"]
+    web_history = await read_resource_versions("demo", "storyboards", failed_id)
+    assert len(web_history["versions"]) == 3
+    for row in web_history["versions"]:
+        assert row["candidate_failed_count"] == 1
+        assert row["generation_params"]["model"] == "agnes/agnes-image-2.5-flash"
+        assert row["generation_params"]["resolution"] == "1K"
     assert done.counts.succeeded == 38
     assert done.counts.failed == done.counts.cancelled == 1
     for key in ids:

@@ -26,7 +26,7 @@ function stageColumns(
   const aspectRatio = project?.aspect_ratio;
   // 项目根地址在确定落地分集前显示分镜占位，预留相同的检查器宽度。
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
-  const visible = stage !== "settings";
+  const visible = stage !== "settings" && stage !== "materials";
   return {
     stage,
     inspectorKind: !visible ? "none" : stage === "script" ? "outline" : "detail",

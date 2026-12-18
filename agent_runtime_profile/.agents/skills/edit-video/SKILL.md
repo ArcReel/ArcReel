@@ -71,12 +71,13 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 - 从 `get_timeline(view="detail")` 的 `clips[].subtitles[]` 读取当前可见字幕的 `index`、`source`（原句）与 `text`（显示文字），提交 `set_subtitle` 只影响该片段上的这一句；`text: null` 恢复原句。原句变动或被裁掉时，`subtitle_overrides[].active` 为 `false`，原句恢复后保留的改字会自动重新生效。
 - 分割片段用 `split`（`source_at` 从源素材开头计秒，两侧各留至少 0.1 秒），后半段沿用原片段的字幕改字；用 `insert` 复用镜头则从原句开始。
 
-## 配 BGM
+## 插入项目素材与混音
 
-BGM 音频文件由作者在 Web 端上传；摆放随本轮 `edit_timeline` 提交：
+用 `get_timeline(view="materials")` 读取项目素材 ID、类型和时长，再向 `edit_timeline` 提交操作，时间单位为秒。
 
-- 先用 `mcp__arcreel__get_timeline`（`view="bgm"`）列出项目 BGM；点名用指定首，未点名按情绪挑最贴合的一首并在总结说明；无合适 BGM 时请作者在 Web 上传。
-- 用 `insert_bgm` 按时间线绝对起点摆放；拼多段时下一段接上一段结束时间不重叠，拼接处淡出淡入设约 0.5 秒；超出末尾自动截断淡出。
+- 主轨用 `insert` 指定 `after` 和 `unit_id` 或 `material_id`。镜头跟随当前视频，素材锁定插入时的版本。静图默认 3 秒，可传 `duration`，或用 `set_trim` 从 0 调整出点。视频用 `trim: {source_in, source_out}`。
+- `add_audio` 指定 `material_id`、绝对起点 `start`、`role`，可传 `trim`、`volume`、`fade_in`、`fade_out`。配乐 `music` 按响度校准，默认音量 0.25、淡入淡出各 1 秒。音效 `sfx`、环境音 `ambience` 和外部配音 `voiceover` 保持原响度，默认无淡入淡出。可重叠，外部配音不改变剧本、字幕或旁白策略。
+- 按 `audio_clips[].id` 用 `update_audio` 修改或 `delete_audio` 移除。素材缺失时用 `rebind_material` 指定 `clip` 和新的 `material_id` 保留原区间。检查 `issues` 后再导出。
 
 ## 时间线回滚、改名与删除
 

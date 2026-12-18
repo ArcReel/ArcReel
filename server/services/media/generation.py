@@ -590,7 +590,7 @@ def _missing_video_guard(
 def _export_preflight(view: EditTimelineReadout, excluded: set[str]) -> GenerationBatchResult:
     """回执已确认、但不属于当前补片目标的镜头。任一片段仍有缺口就不能报已补齐。"""
     builder = GenerationResultBuilder("generate_videos", GenerationSelectionMode.EXPLICIT)
-    issues = {clip.unit_id: clip.status for clip in view.clips if clip.status != "ready"}
+    issues = {clip.unit_id: clip.status for clip in view.clips if clip.unit_id and clip.status != "ready"}
     for unit_id in dict.fromkeys(clip.unit_id for clip in view.clips if clip.unit_id in excluded):
         if status := issues.get(unit_id):
             builder.block(
@@ -640,7 +640,7 @@ async def _videos(
         gaps = [
             {"clip_id": clip.id, "unit_id": clip.unit_id, "reason": clip.status}
             for clip in view.clips
-            if clip.status != "ready"
+            if clip.unit_id and clip.status != "ready"
         ]
         # 报价之后素材和模型准入都可能变化。只缩小已确认的范围，空交集不能退化为全选。
         selected = set(ids) if ids else None
@@ -920,7 +920,12 @@ async def _run(
     except StoryboardBatchEpisodeNotFound, AssetBatchEpisodeNotFound:
         problem = ToolProblem("episode_not_found", "episode_not_found", params={"episode": args.episode_id})
     except ApiError as exc:
-        problem = ToolProblem(exc.key, exc.key, params=dict(exc.params))
+        from lib.script.shot_models import GridImageModelMismatch
+
+        if isinstance(exc, GridImageModelMismatch):
+            problem = ToolProblem("grid_target_conflict", exc.key, params={"settings": exc.settings})
+        else:
+            problem = ToolProblem(exc.key, exc.key, params=dict(exc.params))
     except StoryboardBatchRouteMismatch:
         problem = ToolProblem("video_route_is_reference_video", "video_route_is_reference_video")
     except FileNotFoundError:

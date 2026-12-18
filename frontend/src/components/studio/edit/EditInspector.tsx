@@ -2,11 +2,13 @@ import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Blend, Captions, ImageOff, Music, Pencil, Scissors, Trash2, Volume2, VolumeX } from "lucide-react";
+import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { EDIT_TRANSITIONS, type EditBgmClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
+import { AudioRoleSelect, RebindMaterial } from "./MaterialControls";
+import { EDIT_TRANSITIONS, type AudioClip, type EditClip, type TimelineOperation } from "@/types/edit-timeline";
 import { useStudioGlassReduced } from "@/studio-glass";
 import { roundMs } from "./edit-operations";
 import { useEditSession, type EditSession } from "./edit-session";
@@ -27,17 +29,17 @@ export function EditInspectorTitle() {
   const { selection } = session;
   const readout = session.numericInput?.readout ?? session.view?.readout;
   const title = "min-w-0 flex-1 truncate text-sm font-medium";
-  if (selection?.kind === "bgm") {
-    const bgm = readout?.bgm.find((item) => item.id === selection.id);
-    if (bgm) return <>
+  if (selection?.kind === "audio") {
+    const sound = readout?.audio_clips.find((item) => item.id === selection.id);
+    if (sound) return <>
       <Music aria-hidden className="mr-1 size-4 text-muted-foreground" />
-      <h2 className={title}>{bgm.name || t("edit_track_music")}</h2>
-      <span className="text-xs text-muted-foreground tabular-nums">{timecode(bgm.start)}</span>
+      <h2 className={title}>{sound.name || t("edit_audio")}</h2>
+      <span className="text-xs text-muted-foreground tabular-nums">{timecode(sound.start)}</span>
     </>;
   }
   const id = selection?.kind === "subtitle" ? selection.clipId : selection?.id;
   const clip = readout?.clips.find((item) => item.id === id);
-  const pill = clip && <span className="max-w-1/3 shrink-0 truncate rounded-lg bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary" title={clip.unit_id}>{clip.unit_id}</span>;
+  const pill = clip && <span className="max-w-1/3 shrink-0 truncate rounded-lg bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary" title={clip.unit_id ?? clip.material_id}>{clip.name ?? clip.unit_id ?? clip.material_id}</span>;
   if (selection?.kind === "subtitle") return <>
     <Captions aria-hidden className="mr-1 size-4 text-muted-foreground" />
     {pill}
@@ -52,13 +54,13 @@ export function EditInspectorTitle() {
       {clip.status !== "ready" && <span role="img" aria-label={t(`edit_clip_status_${clip.status}`)}
         title={t(`edit_clip_status_${clip.status}`)} className="size-1.5 shrink-0 rounded-full bg-warn" />}
     </h2>
-    {clip.status !== "unit_deleted" && <Button size="xs" variant="ghost" disabled={session.exportRevision === null}
+    {clip.source_kind === "shot" && clip.status !== "unit_deleted" && <Button size="xs" variant="ghost" disabled={session.exportRevision === null}
       onClick={() => session.setPrompt(clip.unit_id)}><Pencil aria-hidden />{t("edit_prompt")}</Button>}
   </>;
 }
 
 /**
- * 剪辑检查器：按选中对象编辑片段、BGM 或一句字幕；每次改动单独提交一次。
+ * 剪辑检查器：按选中对象编辑片段、音频 或一句字幕；每次改动单独提交一次。
  * 输入框不随修订重建：没在输入时显示最新已保存值，输入中的内容不被其他窗口的保存刷掉。
  */
 export function EditInspector() {
@@ -67,7 +69,7 @@ export function EditInspector() {
   const clip = selection?.kind === "clip" ? session.view?.readout.clips.find((c) => c.id === selection.id) : undefined;
   return <>
     <div className="relative min-h-0 flex-1 overflow-y-auto p-3"><InspectorContent /></div>
-    <GenerationPanel clip={clip?.status === "ready" ? undefined : clip} />
+    <GenerationPanel clip={clip?.source_kind !== "shot" || clip.status === "ready" ? undefined : clip} />
   </>;
 }
 
@@ -94,7 +96,7 @@ function GenerationFooter({ clip }: { clip: EditClip }) {
   const session = useEditSession();
   const read = useEpisodeScript();
   const shot = read.shots.find((item) => item.id === clip.unit_id);
-  const draft = useShotDrafts((s) => s.drafts[shotDraftKey({ project: session.project, episode: session.episode, id: clip.unit_id })]);
+  const draft = useShotDrafts((s) => s.drafts[shotDraftKey({ project: session.project, episode: session.episode, id: clip.unit_id ?? "" })]);
   const dirty = isDirty(draft) || isShotDraftPending(draft);
   const needsImage = shot && !shot.reference && !shot.image;
   const reason = clip.status === "video_missing"
@@ -128,15 +130,15 @@ function InspectorContent() {
     return <SubtitleFields clipId={input.clip} index={input.index} source={input.source} session={session} />;
   }
   const clip = selection?.kind === "clip" ? readout.clips.find((item) => item.id === selection.id) : undefined;
-  const bgm = selection?.kind === "bgm" ? readout.bgm.find((item) => item.id === selection.id) : undefined;
+  const sound = selection?.kind === "audio" ? readout.audio_clips.find((item) => item.id === selection.id) : undefined;
   if (clip) return <ClipFields key={clip.id} clip={clip} session={session} />;
-  if (bgm) return <BgmFields key={bgm.id} item={bgm} session={session} />;
+  if (sound) return <AudioFields key={sound.id} item={sound} session={session} />;
   if (selection?.kind === "subtitle") {
     const { clipId, index, source } = selection;
     return <SubtitleFields key={`${clipId}:${index}`} clipId={clipId} index={index} source={source} session={session} />;
   }
   const labels = new Map(view.readout.clips.map((clip, index) => [clip.id, clipLabel(clip, index)]));
-  for (const track of view.readout.bgm) labels.set(track.id, track.name || t("edit_track_music"));
+  for (const track of view.readout.audio_clips) labels.set(track.id, track.name || t("edit_audio"));
   return (
     <div className="flex flex-col gap-3">
       <div className="surface-well space-y-1 rounded-xl p-3">
@@ -148,7 +150,7 @@ function InspectorContent() {
       <IssueList
         issues={view.readout.issues}
         labels={labels}
-        onSelectClip={(id) => session.select({ kind: view.readout.bgm.some((item) => item.id === id) ? "bgm" : "clip", id })}
+        onSelectClip={(id) => session.select({ kind: view.readout.audio_clips.some((item) => item.id === id) ? "audio" : "clip", id })}
       />
     </div>
   );
@@ -275,13 +277,17 @@ function PercentSlider(props: NumericField) {
 }
 
 function ClipFields({ clip, session }: { clip: EditClip; session: EditSession }) {
-  const thumb = useThumbnails().get(clip.unit_id);
+  const thumbnails = useThumbnails();
+  const image = clip.media_type === "image" && session.view?.media.schedule.clips.find(item => item.clip_id === clip.id);
+  const thumb = image && image.video_path
+    ? API.getFileUrl(session.project, image.video_path, image.content_version_id, { width: 160 })
+    : thumbnails.get(clip.unit_id ?? "");
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session) && !session.subtitleInput;
   const readout = session.numericInput?.readout ?? session.view!.readout;
   const commit = (summary: string, operations: TimelineOperation[]) => void session.commit(summary, operations);
   const trim = clip.trim;
-  const deleted = clip.status === "unit_deleted";
+  const deleted = clip.status === "unit_deleted" || clip.status === "missing";
   const limit = clip.source_duration ?? undefined;
   const index = readout.clips.findIndex((item) => item.id === clip.id);
   const name = clipLabel(clip, index);
@@ -312,6 +318,13 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           </div>
         </div>
       </div>
+      {clip.status === "missing" && <RebindMaterial clip={clip.id} audio={false} disabled={!canEdit} />}
+      {clip.media_type === "image" && trim ? (
+        <Section label={t("edit_duration")} icon={<Scissors aria-hidden />}>
+          <SecondsInput field="out" label={t("edit_duration")} value={trim.source_out} min={0.1} max={60}
+            disabled={!canEdit || deleted} prepare={(next) => setTrim(0, next)} />
+        </Section>
+      ) : <>
       <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={duration >= 0 ? seconds(duration) : "—"}>
         {clip.status === "range_unknown" ? <p className="text-xs text-warn">{t("edit_clip_range_unknown_hint")}</p> : null}
         <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
@@ -363,6 +376,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
           operation: { op: "set_volume", clip: clip.id, volume },
         })}
       />
+      </>}
       {!last && (
         <Section label={t("edit_view_field_transition")} icon={<Blend aria-hidden />}>
           <div className="flex items-center gap-2">
@@ -434,16 +448,21 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   );
 }
 
-function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession }) {
+function AudioFields({ item, session }: { item: AudioClip; session: EditSession }) {
   const { t } = useTranslation("dashboard");
   const canEdit = editable(session);
-  const name = item.name || t("edit_track_music");
-  const set = (patch: Omit<Extract<TimelineOperation, { op: "set_bgm" }>, "op" | "clip">) => ({
-    summary: t("edit_summary_bgm", { clip: name }),
-    operation: { op: "set_bgm" as const, clip: item.id, ...patch },
+  const name = item.name || t("edit_audio");
+  const set = (patch: Omit<Extract<TimelineOperation, { op: "update_audio" }>, "op" | "clip">) => ({
+    summary: t("edit_summary_audio", { clip: name }),
+    operation: { op: "update_audio" as const, clip: item.id, ...patch },
   });
   return (
-    <div className="flex flex-col gap-3.5" data-testid="edit-bgm-inspector">
+    <div className="flex flex-col gap-3.5" data-testid="edit-audio-inspector">
+      {item.status === "missing" && <RebindMaterial clip={item.id} audio disabled={!canEdit} />}
+      <AudioRoleSelect value={item.role} disabled={!canEdit || item.status === "missing"} onChange={(role) => {
+        const { summary, operation } = set({ role });
+        void session.commit(summary, [operation]);
+      }} />
       <Section label={t("edit_trim")} icon={<Scissors aria-hidden />} detail={seconds(item.source_out - item.source_in)}>
         <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
           {(["start", "in", "out", "fade_in", "fade_out"] as const).map((field) => {
@@ -451,19 +470,21 @@ function BgmFields({ item, session }: { item: EditBgmClip; session: EditSession 
             const label = t(`edit_field_${field}`);
             return <label key={field} className={cn("grid min-w-0 gap-1", field === "start" && "col-span-2")}>
               {label}
-              <SecondsInput field={field} label={label} value={item[key]} min={0} disabled={!canEdit}
-                prepare={(next) => set({ [key]: next })} />
+              <SecondsInput field={field} label={label} value={item[key]} min={0} disabled={!canEdit || item.status === "missing"}
+                prepare={(next) => set(key === "source_in" || key === "source_out"
+                  ? { trim: { source_in: item.source_in, source_out: item.source_out, [key]: next } }
+                  : { [key]: next })} />
             </label>;
           })}
         </div>
       </Section>
-      <PercentSlider field="volume" label={t("edit_field_volume")} value={item.volume} disabled={!canEdit} prepare={(volume) => set({ volume })} />
+      <PercentSlider field="volume" label={t("edit_field_volume")} value={item.volume} disabled={!canEdit || item.status === "missing"} prepare={(volume) => set({ volume })} />
       <Button
         size="sm"
         variant="destructive"
         className="self-start"
         disabled={!canEdit}
-        onClick={() => void session.commit(t("edit_summary_delete", { clip: name }), [{ op: "delete_bgm", clip: item.id }])}
+        onClick={() => void session.commit(t("edit_summary_delete", { clip: name }), [{ op: "delete_audio", clip: item.id }])}
       >
         <Trash2 aria-hidden />
         {t("edit_view_menu_delete")}

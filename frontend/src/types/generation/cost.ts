@@ -19,10 +19,10 @@ interface VideoConfirmation {
 
 export const GENERATION_ASSET_TYPES = ["character", "scene", "prop", "product"] as const;
 
-type GenerationSelection =
+type GenerationSelection = { count?: number } & (
   | { scope: "single"; unit_ids: [string]; force?: boolean }
   | { scope: "batch"; unit_ids: string[]; force?: boolean }
-  | { scope: "batch"; unit_ids?: never; force?: false };
+  | { scope: "batch"; unit_ids?: never; force?: false });
 
 type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
 
@@ -77,6 +77,9 @@ export interface GenerationTarget {
 }
 
 export interface GenerationEstimate {
+  target_count?: number;
+  count_per_target?: number;
+  total_calls?: number;
   gaps?: { clip_id: string; unit_id: string; reason: string; request_duration_seconds?: number }[];
   targets: GenerationTarget[];
   calls?: { unit_ids: string[] }[];

@@ -1,7 +1,7 @@
 """类型化媒体、语音呈现、成片、BGM 与剪映草稿目标态规划。"""
 
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -36,9 +36,8 @@ from lib.artifacts.visual_artifact_provenance import (
     UPLOADED_VIDEO_BASIS_KIND,
     visual_file_digest,
 )
-from lib.bgm.library import BgmSource, bgm_basis, bgm_key, read_bgm_library, resolve_bgm_sources
-from lib.edit_timeline.bgm import bgm_ids
-from lib.edit_timeline.model import BgmClip
+from lib.bgm.library import bgm_basis, bgm_key, read_bgm_library
+from lib.edit_timeline.materials import project_sources
 from lib.infra.content_digest import unprefixed
 from lib.jianying_draft.basis import (
     DraftNarration,
@@ -481,7 +480,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                 unit_id,
                 self._formal_content_digest,
             ),
-            bgm_sources=self._bgm_sources(document.latest.content.bgm),
+            materials=project_sources(self.project_dir, document.latest.content),
         )
         if inputs.missing_video_units:
             return
@@ -525,16 +524,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             self._remember_dependency_digest(self.project_dir / observation.artifact_path, observation.content_digest)
             self._add_if_present(key, track.file, bgm_basis(observation.content_digest))
         self._planned.add("bgm")
-
-    def _bgm_sources(self, bgm: Sequence[BgmClip]) -> dict[str, BgmSource]:
-        ids = bgm_ids(bgm)
-        if self.runtime is None:
-            library = read_bgm_library(self.project)
-            for bgm_id in ids:
-                track = library.get(bgm_id)
-                if track is not None:
-                    self.observe(track.file)
-        return resolve_bgm_sources(self.project_dir, self.project, ids, self._formal_content_digest)
 
     def _formal_content_digest(self, artifact_path: str) -> str:
         observation = self.adapter.inspect_artifact_content(artifact_path)
@@ -592,7 +581,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             narration=narration,
             aspect_ratio=resolve_video_aspect_ratio(self.project, resource_type),
             units=units,
-            bgm_sources=self._bgm_sources(document.latest.content.bgm),
+            materials=project_sources(self.project_dir, document.latest.content),
         )
         self._add_if_present(key, jianying_draft_artifact_path(episode_number, timeline_id, narration), basis)
 

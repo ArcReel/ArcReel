@@ -8,7 +8,8 @@ from lib.script.script_editor import resolve_items
 
 
 class GridImageModelMismatch(BadRequestError):
-    def __init__(self, key: str = "grid_image_model_mismatch") -> None:
+    def __init__(self, key: str = "grid_image_model_mismatch", *, settings: str = "") -> None:
+        self.settings = settings
         super().__init__(key)
         self.with_diagnostic({"code": self.key, "params": self.params})
 
@@ -27,9 +28,14 @@ def resolve_grid_spec(project: dict, script: dict, ids: Sequence[str]) -> dict:
         resolutions = tuple(project_resolution(view, *(m or "").partition("/")[::2]) for m in models)
         return models, resolutions
 
-    pairs = {config(view) for view in settings}
+    resolved = [config(view) for view in settings]
+    detail = ", ".join(
+        f"{unit} ({(models[0] or models[1] or '–')} · {(resolutions[0] or resolutions[1] or '–')})"
+        for unit, (models, resolutions) in zip(ids, resolved, strict=True)
+    )
+    pairs = set(resolved)
     if len({models for models, _ in pairs}) != 1:
-        raise GridImageModelMismatch()
+        raise GridImageModelMismatch(settings=detail)
     if len(pairs) != 1:
-        raise GridImageModelMismatch("grid_image_config_mismatch")
+        raise GridImageModelMismatch("grid_image_config_mismatch", settings=detail)
     return settings[0]

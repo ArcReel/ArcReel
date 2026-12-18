@@ -1,3 +1,9 @@
+import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
+import { materialsApi } from "@/api/materials";
+import { PickerButton } from "../materials/MaterialPickerDialog";
+import { VersionActions } from "../shared/CandidateVersions";
+import { TargetCatalog } from "../shared/TargetOverrideControls";
+import { SheetControls } from "./SheetControls";
 import { useVersions } from "../shared/versions";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -141,10 +147,12 @@ export function AssetDetailInspector({
   const Icon = ASSET_SHEET_TYPE_ICON[assetType];
   const imageAlt = t("assets:asset_image_alt", { name });
 
-  const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating);
+  const [count, setCount] = useState(1);
+  const sheet = useSheetGeneration(projectName, `${assetType}/${name}`, !!gallery.sheetPath && sheetStatus?.status !== "missing", !generating, count, () => setCount(1));
   const submit = () => writes.track(sheet.generate());
   const history = useVersions(projectName, VERSION_RESOURCE[assetType], name);
-  const basis = history.list?.find(version => version.is_current)?.artifact_image_basis;
+  const current = history.list?.find(version => version.is_current);
+  const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,
     projectName,
@@ -188,6 +196,7 @@ export function AssetDetailInspector({
 
   return (
     <AssetWriteProvider value={writes.track}>
+      <TargetCatalog>
       <header className="space-y-1 px-4 pt-3">
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -259,9 +268,20 @@ export function AssetDetailInspector({
                 className="absolute top-2 left-2"
               />}
             </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {current && <VersionActions compact project={projectName} resource={VERSION_RESOURCE[assetType]} id={name} info={current} />}
+              <PickerButton purpose="asset_sheet" projectName={projectName} disabled={imageBusy || unit.dirty}
+                onPick={async ([item]) => {
+                  if (!("id" in item) || rejectIfAssetBusy("image", assetType, projectName, name, t, "assets:gallery_busy_hint")) return;
+                  await materialsApi.apply(projectName, item.id, { target_kind: "asset_sheet", asset_type: assetType, asset_name: name });
+                  await refreshAfterWrite(projectName, t, { invalidateKeys: [buildEntityRevisionKey(assetType, name)] });
+                }} />
+            </div>
             <AssetVersions assetType={assetType} history={history} projectName={projectName} resourceType={VERSION_RESOURCE[assetType]} resourceId={name}
-              busy={imageBusy || unit.dirty} checkBusy={() => isAssetBusy("image", assetType, projectName, name)} />
+              busy={writingBusy || unit.dirty} checkBusy={() => isAssetBusy("image", assetType, projectName, name)} />
             <div className="flex flex-col gap-1.5">
+              <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type={assetType} name={name} value={asset} disabled={imageBusy}
+                references={sheetStatus?.image_to_image ?? (!!character?.reference_image || !!product?.reference_images?.length)} count={count} change={setCount} />
               <GenerateButton
                 variant={sheetStatus?.status === "current" || batchAvailable || unit.dirty ? "outline" : "default"}
                 onClick={generate}
@@ -387,6 +407,7 @@ export function AssetDetailInspector({
         onClose={() => setViewingSheet(false)}
       />
       {staleConfirm.dialog}
+      </TargetCatalog>
     </AssetWriteProvider>
   );
 }

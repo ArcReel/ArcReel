@@ -17,6 +17,7 @@ class CandidateSelection:
     candidate_index: int
     batch_id: str
     queued_at: str
+    reference_inputs: tuple[dict[str, Any], ...] = ()
 
     @classmethod
     def current(cls):
@@ -24,7 +25,14 @@ class CandidateSelection:
 
         task = claimed_media_task.get()
         if task and task.get("candidate_group_id"):
-            return cls(task["candidate_group_id"], task["candidate_index"], task["batch_id"], task["queued_at"])
+            options = (task.get("payload") or {}).get("generation_options") or {}
+            return cls(
+                task["candidate_group_id"],
+                task["candidate_index"],
+                task["batch_id"],
+                task["queued_at"],
+                tuple(options.get("reference_inputs") or ()),
+            )
         return None
 
     def metadata(self):
@@ -32,6 +40,8 @@ class CandidateSelection:
             "candidate_group_id": self.candidate_group_id,
             "candidate_index": self.candidate_index,
             "batch_id": self.batch_id,
+            # Persist stable material IDs, never the worker's temporary copies.
+            **({"reference_inputs": list(self.reference_inputs)} if self.reference_inputs else {}),
         }
 
     def may_select(self, history: dict) -> bool:

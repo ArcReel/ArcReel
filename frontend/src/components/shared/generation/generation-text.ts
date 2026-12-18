@@ -52,7 +52,7 @@ export function shotSkipReasonText(reason: string, action: "storyboard" | "video
 
 /** 逐目标回执：只有带真实任务号的 submitted / existing 才算任务，冲突与无任务号的项不算本次新建。 */
 export function memberReceiptText(member: GenerationMember, reason: (code: string) => string = skipReasonText): string {
-  if (member.receipt === "conflict") return i18n.t("workflow:problem_generation_active_task_conflict");
+  if (member.receipt === "conflict") return i18n.t("dashboard:candidate_conflict");
   if (member.receipt === "existing" && member.task_id) return i18n.t("assets:sheet_existing");
   if (member.receipt === "submitted" && member.task_id) return i18n.t("assets:sheet_queued");
   const status = member.problem?.params?.clip_status;

@@ -33,6 +33,10 @@ export function useMediaModelConfig(shotId: string | null) {
   return config;
 }
 
+export function mediaModelLabel(model: string, options?: SystemConfigOptions): string {
+  return options?.model_names?.[model] || model.slice(model.lastIndexOf("/") + 1);
+}
+
 export function defaultMediaModel(
   media: "image" | "video",
   project: ProjectData | null | undefined,

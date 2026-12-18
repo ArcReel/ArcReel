@@ -1,3 +1,4 @@
+import { GroupHeading, VersionActions } from "../shared/CandidateVersions";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, GripVertical, Minus, Pause, Play, Plus, StepBack, StepForward, X } from "lucide-react";
@@ -35,7 +36,7 @@ export function zoomAtPoint(view: View, target: number, x: number, y: number): V
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-function bounded(view: View, pane: HTMLElement | null) {
+export function bounded(view: View, pane: HTMLElement | null) {
   const image = pane?.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
   if (!pane || !image?.naturalWidth) return view;
   const scale = Math.min(pane.clientWidth / image.naturalWidth, pane.clientHeight / image.naturalHeight);
@@ -65,11 +66,9 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
     !shot || !matchesShot(shot, view) || read.revision === null || isDirty(draft) || isShotDraftPending(draft), list);
   const [zoom, setZoom] = useState<View>(FIT);
   const [wipe, setWipe] = useState(false);
-  const [picks, setPicks] = useState<{ key: string; a?: number; b?: number }>({ key: "" });
   const key = JSON.stringify([project, episode, id, resource]);
-  const compare = view.compareVersions && list.length >= 2;
-  const a = list.find((v) => key === picks.key && v.version === picks.a) ?? current ?? list[0];
-  const b = list.find((v) => key === picks.key && v.version === picks.b) ?? list.find((v) => v.version !== a?.version);
+  const { group, versions, a, b, pick } = useComparison(list, key, view.candidateGroup);
+  const compare = view.compareVersions && versions.length >= 2;
   const path = video ? shot?.video : shot?.image;
   const unselected = video && !path && list.length > 0;
   const urlA = !compare && path ? API.getFileUrl(project, path, fingerprint(path)) : versionUrl(project, a);
@@ -87,7 +86,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
     setZoom(FIT);
     const nextVideo = reference || (video && !!target.video) || (!target.image && !!target.video);
     const viewerMode = nextVideo ? "video" : "image";
-    update({ viewerMode, compareVersions: false, preview: view.preview === "compare" ? "compare" : viewerMode });
+    update({ viewerMode, compareVersions: false, candidateGroup: undefined, preview: view.preview === "compare" ? "compare" : viewerMode });
     go({ ...location, review: undefined, selection: { kind: "shot", shot_id: target.id } });
   };
   const changeZoom = (scale: number) => {
@@ -105,7 +104,6 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
     else return;
     event.preventDefault();
   };
-  const pick = (slot: "a" | "b", version: number) => setPicks({ key, a: a.version, b: b?.version, [slot]: version });
   const modes = [
     ...(!reference ? [{ value: "image" as const, label: t("shots_preview_image") }] : []),
     { value: "video" as const, label: t("shots_preview_video") },
@@ -127,7 +125,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
                 update({ compareVersions: true });
               } else {
                 if (view.preview !== "compare") selectPreview(mode);
-                update({ viewerMode: mode, compareVersions: false });
+                update({ viewerMode: mode, compareVersions: false, candidateGroup: undefined });
               }
             }} />
           <Button variant="ghost" className="justify-self-end" aria-label={t("common:close")} onClick={onClose}>Esc <X /></Button>
@@ -165,16 +163,11 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           {video && !compare && urlA && <Transport key={urlA} player={player} />}
           {unselected && <span data-testid="shot-viewer-unselected">{t("shots_video_unselected", { version: a.version })}</span>}
           {(compare || unselected) && <div className="glass-media flex flex-wrap items-center gap-2 rounded-2xl p-1">
-            {compare && !video && <SegmentedControl className="shot-seg" label={t("shots_viewer_compare")} value={wipe ? "wipe" : "side"}
-              options={[{ value: "side", label: t("shots_viewer_compare_side") }, { value: "wipe", label: t("shots_viewer_compare_slide") }]}
-              onChange={(mode) => { setWipe(mode === "wipe"); setZoom(FIT); }} />}
-            <VersionPick label="A" value={a.version} versions={list} onChange={(v) => pick("a", v)} />
-            {compare && b && <VersionPick label="B" value={b.version} versions={list} onChange={(v) => pick("b", v)} />}
-            {(compare ? [a, b] : [a]).map((info, i) => info && !info.is_current &&
-              <Button key={i} size="sm" disabled={blocked || info.restorable === false} onClick={() => void restore(info)}>
-                {compare && (i ? "B · " : "A · ")}{t("shots_restore")}
-              </Button>)}
+            <ComparisonControls {...{ project, resource, id, group, versions, a, pick, blocked, restore, wipe, video }}
+              b={compare ? b : undefined} all={() => update({ candidateGroup: undefined })}
+              changeWipe={next => { setWipe(next); setZoom(FIT); }} />
           </div>}
+          {!compare && !unselected && current && <VersionActions compact project={project} resource={resource} id={id} info={current} />}
           {!compare && !video && <span className="text-white/60">{t("shots_viewer_hint")}</span>}
           <div ref={strip} className="glass-media flex max-w-full min-w-40 flex-1 gap-1 overflow-x-auto rounded-2xl p-2 sm:max-w-80">
             {read.shots.map((row, i) => <button type="button" key={row.id} aria-label={row.id} aria-current={id === row.id}
@@ -295,17 +288,48 @@ function usePan(view: View, onView: (view: View) => void) {
     onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end,
   };
 }
-function Zoomable({ src, view, onView }: { src: string; view: View; onView: (view: View) => void }) {
+function ViewerImage({ src, previewSrc, primary }: { src: string; previewSrc?: string; primary?: boolean }) {
+  const [phase, setPhase] = useState<"preview" | "revealing" | "full">(previewSrc ? "preview" : "full");
+  useLayoutEffect(() => {
+    if (phase !== "revealing") return;
+    // A load before the first paint may skip the opacity transition and its end event.
+    const fallback = window.setTimeout(() => setPhase("full"), 250);
+    return () => window.clearTimeout(fallback);
+  }, [phase]);
+  const image = cn(PANNED, "size-full object-contain select-none");
+  if (!previewSrc) return <img data-shot-viewer-image={primary} src={src} alt="" draggable={false} className={image} />;
+  return (
+    <>
+      {phase !== "full" && (
+        <img src={previewSrc} decoding="sync" alt="" aria-hidden draggable={false} className={cn(image, "absolute inset-0")} />
+      )}
+      <img
+        data-shot-viewer-image={primary}
+        src={src}
+        alt=""
+        draggable={false}
+        className={cn(image, "relative transition-opacity duration-200 ease-(--sg-ease-out)", phase === "preview" && "opacity-0")}
+        ref={(node) => {
+          if (phase === "preview" && node?.complete && node.naturalWidth) setPhase("full");
+        }}
+        onLoad={() => setPhase((current) => current === "preview" ? "revealing" : current)}
+        onTransitionEnd={() => setPhase("full")}
+      />
+    </>
+  );
+}
+
+export function Zoomable({ src, previewSrc, view, onView }: { src: string; previewSrc?: string; view: View; onView: (view: View) => void }) {
   const pan = usePan(view, onView);
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
-    <div data-pan {...pan} style={vars} className="flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
-      <img data-shot-viewer-image src={src} alt="" draggable={false} className={cn(PANNED, "size-full object-contain select-none")} />
+    <div data-pan {...pan} style={vars} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
+      <ViewerImage key={previewSrc && src} src={src} previewSrc={previewSrc} primary />
     </div>
   );
 }
 
-function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
+export function Slider({ a, b, previewA, previewB, labelA, labelB, view, onView }: { a: string; b: string; previewA?: string; previewB?: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const position = (pane: HTMLElement, value: number) => {
@@ -317,7 +341,6 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
   const [dragging, setDragging] = useState(false);
   const pan = usePan(view, onView);
   const layer = "absolute inset-0 flex items-center justify-center";
-  const image = cn(PANNED, "size-full object-contain select-none");
   // 两层铺满同一容器，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
   const vars = {
     "--pan-x": `${view.x}px`,
@@ -327,9 +350,9 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
       <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
-        <div className={layer}><img src={b} alt="" draggable={false} className={image} /></div>
+        <div className={layer}><ViewerImage key={previewB && b} src={b} previewSrc={previewB} /></div>
         <div className={cn(layer, "[clip-path:inset(0_calc(100%-var(--split))_0_0)]")}>
-          <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
+          <ViewerImage key={previewA && a} src={a} previewSrc={previewA} primary />
         </div>
         <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
         <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
@@ -365,4 +388,77 @@ function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; 
       </div>
     </div>
   );
+}
+
+function useComparison(list: VersionInfo[], key: string, groupId?: string) {
+  const [picks, setPicks] = useState<{ key: string; a?: number; b?: number }>({ key: "" });
+  const group = groupId ? list.filter(v => v.candidate_group_id === groupId)
+    .sort((a, b) => (a.candidate_index ?? 0) - (b.candidate_index ?? 0)) : [];
+  const versions = group.length >= 2 ? group : list;
+  const a = versions.find(v => key === picks.key && v.version === picks.a) ?? versions.find(v => v.is_current) ?? versions[0];
+  const b = versions.find(v => key === picks.key && v.version === picks.b && v !== a) ?? versions.find(v => v !== a);
+  const pick = (slot: "a" | "b", version: number) => setPicks({
+    key, a: slot === "b" && version === a.version ? b?.version : a.version,
+    b: slot === "a" && version === b?.version ? a.version : b?.version, [slot]: version,
+  });
+  return { group, versions, a, b, pick };
+}
+
+interface ComparisonTarget {
+  project: string; resource: string; id: string;
+  blocked: (info: VersionInfo) => boolean; restore: (info: VersionInfo) => Promise<void>;
+}
+
+function ComparisonControls({ project, resource, id, group, versions, a, b, pick, blocked, restore, wipe, video, all, changeWipe }:
+  ComparisonTarget & Omit<ReturnType<typeof useComparison>, "b"> & {
+    b?: VersionInfo; video: boolean; wipe: boolean; all: () => void; changeWipe: (next: boolean) => void;
+  }) {
+  const { t } = useTranslation("dashboard");
+  return <>
+    {group.length > 0 && <>
+      <GroupHeading group={group} />
+      <Button variant="ghost" size="xs" onClick={all}>{t("candidate_all")}</Button>
+    </>}
+    {b && !video && <SegmentedControl className="shot-seg" label={t("shots_viewer_compare")} value={wipe ? "wipe" : "side"}
+      options={[{ value: "side", label: t("shots_viewer_compare_side") }, { value: "wipe", label: t("shots_viewer_compare_slide") }]}
+      onChange={mode => changeWipe(mode === "wipe")} />}
+    {[a, b].map((info, i) => info && <div className="flex flex-wrap items-center gap-1" key={i}>
+      <VersionPick label={i ? "B" : "A"} value={info.version} versions={versions} onChange={v => pick(i ? "b" : "a", v)} />
+      {!info.is_current && <Button size="sm" disabled={blocked(info) || info.restorable === false} onClick={() => void restore(info)}>
+        {b && (i ? "B · " : "A · ")}{t("shots_restore")}
+      </Button>}
+      <VersionActions compact project={project} resource={resource} id={id} info={info} />
+    </div>)}
+  </>;
+}
+
+export function ImageComparison({ list, initialGroup, onClose, ...target }: ComparisonTarget & {
+  list: VersionInfo[]; initialGroup: string; onClose: () => void;
+}) {
+  const { t } = useTranslation("dashboard");
+  const [groupId, setGroup] = useState<string | undefined>(initialGroup);
+  const [view, onView] = useState(FIT);
+  const [wipe, changeWipe] = useState(false);
+  const selected = useComparison(list, target.id, groupId);
+  const a = versionUrl(target.project, selected.a);
+  const b = versionUrl(target.project, selected.b);
+  const labelA = "A · v" + selected.a?.version;
+  const labelB = "B · v" + selected.b?.version;
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent size="viewer" showCloseButton={false} className="shot-darkroom surface-media w-screen max-w-none rounded-none text-white backdrop-blur-md">
+      <header className="flex items-center justify-between gap-2 p-3">
+        <DialogTitle className="truncate">{target.id} · {t("shots_compare")}</DialogTitle>
+        <Button variant="ghost" aria-label={t("common:close")} onClick={onClose}><X /></Button>
+      </header>
+      <div className="shot-versions relative flex min-h-0 flex-1 gap-1">
+        {a && b && (wipe ? <Slider {...{ a, b, labelA, labelB, view, onView }} /> : <>
+          <Pane tag={labelA}><Zoomable src={a} view={view} onView={onView} /></Pane>
+          <Pane tag={labelB}><Zoomable src={b} view={view} onView={onView} /></Pane>
+        </>)}
+      </div>
+      <footer className="glass-media flex flex-wrap items-center justify-center gap-2 p-3 text-xs">
+        <ComparisonControls {...target} {...selected} video={false} wipe={wipe} changeWipe={changeWipe} all={() => setGroup(undefined)} />
+      </footer>
+    </DialogContent>
+  </Dialog>;
 }
