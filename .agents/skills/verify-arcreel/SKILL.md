@@ -35,6 +35,7 @@ Windows (PowerShell — set UTF-8 stdout, use `$env:TEMP` and `curl.exe` instead
 ```powershell
 $env:PYTHONUTF8 = "1"
 $RunId = Get-Date -Format "yyyyMMdd-HHmmss"
+$Session = "arcreel-verify-$RunId"
 $EvidenceDir = Join-Path $env:TEMP "arcreel-verify-evidence-$RunId"
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 

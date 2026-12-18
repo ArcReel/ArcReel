@@ -24,7 +24,7 @@ const glass = {
 };
 const field = {
   height: "3.125rem",
-  fontSize: "1rem",
+  fontSize: "max(1rem, 16px)",
   paddingInlineStart: "2.75rem",
   paddingInlineEnd: "1rem",
   borderRadius: "0.9375rem",
