@@ -7,6 +7,7 @@ import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverla
 import { createDeferred } from "@/test/deferred";
 import type { CliEngineStatus } from "@/types";
 import { AgentCliSection } from "./AgentCliSection";
+import { AgentConfigTab } from "./AgentConfigTab";
 
 function engine(name: string, overrides: Partial<CliEngineStatus> = {}): CliEngineStatus {
   return {
@@ -167,4 +168,14 @@ it("explains timeouts and permits an update retry", async () => {
   fireEvent.click(screen.getByRole("button", { name: "更新" }));
   expect(await screen.findByText("正在安装")).toBeVisible();
   expect(retry).toHaveBeenCalledWith("acp", "update");
+});
+
+it("shows Harness configuration without fetching or rendering obsolete runtime limits", async () => {
+  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
+  const config = vi.spyOn(API, "getSystemConfig");
+  render(<AgentConfigTab />);
+  expect(await screen.findByText("codex")).toBeVisible();
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  expect(screen.queryByText("运行设置")).not.toBeInTheDocument();
+  expect(config).not.toHaveBeenCalled();
 });

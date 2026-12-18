@@ -59,8 +59,6 @@ beforeEach(() => {
       text_backend_complex: "",
       video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
-      agent_session_cleanup_delay_seconds: 300,
-      agent_max_concurrent_sessions: 5,
     },
     options: { image_backends: ["p/new"], video_backends: [], text_backends: [] },
   });

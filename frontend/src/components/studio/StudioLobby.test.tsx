@@ -134,6 +134,7 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
       { id: "s-a", episode_id: null, project_name: "night-a", title: "改稿", status: "running", attention: null, updated_at: "" },
       { id: "s-b", episode_id: 3, project_name: "night-b", title: "改稿", status: "running", attention: "approval", updated_at: "" },
       { id: "s-d", episode_id: null, project_name: "new", title: "新稿", status: "running", attention: null, updated_at: "" },
+      { id: "idle", episode_id: null, project_name: "sun", title: "草稿", status: "idle", attention: null, updated_at: "" },
       { id: "s-c", episode_id: 1, project_name: "sun", title: "构思", status: "error", attention: null, updated_at: "" },
     ],
   });
@@ -155,15 +156,14 @@ it("只按项目名搜索；同名会话按各自项目直达会话", async () =
   expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(2);
 
   expect(screen.queryByRole("link", { name: "已删除项目" })).not.toBeInTheDocument();
-  const agent = await screen.findByRole("button", { name: "Agent · 运行中 2 · 等你确认 1 · 出错 1" });
-  for (const status of ["运行中 2", "等你确认 1", "出错 1"]) expect(within(agent).getByText(status)).toBeVisible();
+  const agent = await screen.findByRole("button", { name: "Agent · 运行中 2 · 等你确认 1" });
+  for (const status of ["运行中 2", "等你确认 1"]) expect(within(agent).getByText(status)).toBeVisible();
   fireEvent.click(agent);
   const rows = within(await screen.findByTestId("lobby-agents-popover")).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     expect.stringContaining("夜巡（night-a） · 运行中"),
     expect.stringContaining("夜巡（night-b） · 等你确认"),
     expect.stringContaining("new · 运行中"),
-    expect.stringContaining("白昼 · 出错"),
   ]);
   expect(rows[1]).toHaveTextContent("第 2 集 · 改稿");
   fireEvent.click(rows[1]!);

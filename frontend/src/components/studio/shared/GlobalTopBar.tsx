@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
-import { AlertCircle, ChevronDown, ChevronRight, FolderOpen, Hand, Library, Loader2, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderOpen, Hand, Library, Loader2, Settings } from "lucide-react";
 import { cn } from "cn";
 import { API } from "@/api";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
@@ -17,7 +17,7 @@ import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { AccountRow } from "./AccountRow";
 import { TaskCenterPopover } from "./TaskCenterPopover";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { ActiveAgentSession } from "@/types";
+import { sessionActivity, type ActiveAgentSession } from "@/types/agent/assistant";
 import { reportNonAbortError } from "@/utils/async";
 import { buildStudioPath } from "../studio-location";
 
@@ -40,7 +40,7 @@ function useActiveAgents() {
       const scope = controller.signal;
       const signal = AbortSignal.any([scope, AbortSignal.timeout(ACTIVITY_TIMEOUT_MS)]);
       void API.listActiveAgentSessions({ signal }).then(({ sessions }) => {
-        if (!signal.aborted) setSessions(sessions);
+        if (!signal.aborted) setSessions(sessions.filter((s) => sessionActivity(s) !== "idle"));
       }).catch((error: unknown) => {
         if (!scope.aborted) setSessions([]);
         reportNonAbortError("lobby sessions", error, scope);
@@ -127,7 +127,6 @@ export function GlobalTopBar() {
 const agentStyles = {
   running: { Icon: Loader2, color: "text-primary", well: "bg-primary/12" },
   attention: { Icon: Hand, color: "text-warn", well: "bg-warn/14" },
-  error: { Icon: AlertCircle, color: "text-destructive", well: "bg-destructive/12" },
 };
 
 function ActiveAgents({ sessions, label, episodeOrders }: {
@@ -138,13 +137,11 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const [, navigate] = useLocation();
-  const waiting = sessions.filter((s) => s.status !== "error" && s.attention).length;
-  const errors = sessions.filter((s) => s.status === "error").length;
-  const running = sessions.length - waiting - errors;
+  const waiting = sessions.filter((s) => sessionActivity(s) === "waiting").length;
+  const running = sessions.length - waiting;
   const statuses = ([
     { state: "running", count: running, text: t("studio_lobby_agents_running", { n: running }) },
     { state: "attention", count: waiting, text: t("studio_lobby_agents_waiting", { n: waiting }) },
-    { state: "error", count: errors, text: t("studio_agents_error", { n: errors }) },
   ] as const).filter(({ count }) => count > 0);
   const empty = t("studio_lobby_agents_empty");
   const summary = statuses.map(({ text }) => text).join(" · ") || empty;
@@ -153,7 +150,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
       <PopoverTrigger
         data-testid="lobby-agents"
         aria-label={`${t("studio_lobby_agents")} · ${summary}`}
-        data-status={errors ? "error" : waiting ? "attention" : running ? "running" : "idle"}
+        data-status={waiting ? "attention" : running ? "running" : "idle"}
         className="sg-agent-capsule sg-press inline-flex h-[36px] shrink-0 items-center gap-2 rounded-full pr-3 pl-1.5 duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <BrandOrb size="md" busy={running > 0} />
@@ -188,8 +185,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
         ) : (
           <ul className="flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto p-1.5">
             {sessions.map((session) => {
-              const group = session.status === "error" ? "error" : session.attention ? "attention" : "running";
-              const state = group === "running" ? session.status : group;
+              const group = sessionActivity(session) === "waiting" ? "attention" : "running";
               const { Icon, color, well } = agentStyles[group];
               const position = session.episode_id
                 ? (episodeOrders.get(session.project_name)?.indexOf(session.episode_id) ?? -1) + 1 : 0;
@@ -229,7 +225,7 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                       </span>
                       <span className="truncate text-xs text-muted-foreground">
                         {label(session.project_name)} · <span className={color}>
-                          {t(`studio_session_status_${state}`)}
+                          {t(`studio_session_status_${group}`)}
                         </span>
                       </span>
                     </span>

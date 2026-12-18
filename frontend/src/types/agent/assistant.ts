@@ -84,7 +84,30 @@ export interface ContextUsageSnapshot {
 }
 
 /** 大厅活跃胶囊：跨项目运行中、出错或等你确认的会话，只含定位与状态。 */
-export interface ActiveAgentSession {
+export interface SessionRuntime {
+  activity?: "running" | "waiting" | "idle";
+  last_outcome?: "completed" | "error" | "interrupted" | null;
+  process_status?: "resident" | "starting" | "detached";
+}
+
+export function sessionActivity(session: SessionRuntime & { status: SessionStatus; attention?: SessionAttention | null }) {
+  return session.activity ?? (session.attention ? "waiting" : session.status === "running" ? "running" : "idle");
+}
+
+export function readSessionRuntime(data: Record<string, unknown>): SessionRuntime {
+  const { activity, last_outcome, process_status } = data;
+  const runtime: SessionRuntime = {};
+  if (activity === "waiting" || activity === "running" || activity === "idle") runtime.activity = activity;
+  if (last_outcome === null || last_outcome === "completed" || last_outcome === "error" || last_outcome === "interrupted") {
+    runtime.last_outcome = last_outcome;
+  }
+  if (process_status === "resident" || process_status === "starting" || process_status === "detached") {
+    runtime.process_status = process_status;
+  }
+  return runtime;
+}
+
+export interface ActiveAgentSession extends SessionRuntime {
   episode_id: number | null;
   id: string;
   project_name: string;
@@ -98,7 +121,7 @@ export interface ActiveAgentSessionsResponse {
   sessions: ActiveAgentSession[];
 }
 
-export interface SessionMeta {
+export interface SessionMeta extends SessionRuntime {
   id: string;
   project_name: string;
   title: string;

@@ -197,7 +197,6 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
             self.stderr = asyncio.StreamReader()
             self.stdin = _FakeStdin(self.stdout)
             self.returncode: int | None = None
-            self.pid = 424242
             self._exited = asyncio.Event()
 
         def terminate(self) -> None:

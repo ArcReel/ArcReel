@@ -48,6 +48,7 @@ dependencies = [
     "boto3>=1.44.13",
     "botocore>=1.44.13",
     "tzdata>=2025.2 ; sys_platform == 'win32'",
+    "psutil>=7.2.2",
 ]
 
 [dependency-groups]
@@ -69,7 +70,6 @@ dev = [
     "time-machine>=3.6.0",
     "hypothesis>=6.170.17",
     "coverage>=7.15.4",
-    "psutil>=7.2.2",
 ]
 
 [tool.uv.workspace]
@@ -263,7 +263,6 @@ DEP002 = [
     "pytest-testmon",   # pytest 插件，经 entry point 加载；按改动选测试，用法见 docs/agents/testing.md
 ]
 DEP004 = [
-    "psutil",
     "anyio",
     "pytest",
     "coverage",

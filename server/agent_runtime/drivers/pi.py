@@ -53,6 +53,7 @@ from server.agent_runtime.drivers.base import (
     fail_pending_futures,
     probe_cli_version,
     shutdown_subprocess,
+    spawn_cli,
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -582,8 +583,10 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         cmd = [cli_path, *cli_args]
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_cli(
                 *cmd,
+                engine="pi",
+                spec=self._spec,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

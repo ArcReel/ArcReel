@@ -320,6 +320,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     await startup_http_client()
 
     session_manager = assistant.assistant_service.session_manager
+    from server.agent_runtime.process_registry import sweep_orphans
+
+    await asyncio.to_thread(sweep_orphans, session_manager.data_root)
     session_manager.reset_streams()
     session_manager.start_patrol()
 

@@ -50,7 +50,7 @@ You can send more messages while the agent works. The server keeps pending messa
 
 ### CLI Detection and Path Configuration {#cli-lifecycle}
 
-Open **Settings → Agent → Harness** to check installation status, version, and path source for Claude Code, Codex, Pi, and Antigravity / ACP, or specify an explicit executable path for any Harness. Under **Runtime settings**, adjust concurrent sessions and the idle cleanup delay.
+Open **Settings → Agent → Harness** to check installation status, version, and path source for Claude Code, Codex, Pi, and Antigravity / ACP, or specify an explicit executable path for any Harness. Once a session is idle and nobody is viewing it, ArcReel keeps the process for 2 minutes if the engine supports resume and 30 minutes otherwise. With a viewer connected, the idle limit is 12 hours. Running sessions and sessions waiting for input are exempt.
 
 1. Open **My Agents** and select **Add Agent**. For **Provider models**, enter a name and choose a provider and Harness. Use all compatible models or select a subset. New sessions use the first available model if you leave the default unset.
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.

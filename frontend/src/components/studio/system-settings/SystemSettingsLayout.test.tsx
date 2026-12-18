@@ -24,8 +24,6 @@ function makeConfigResponse(
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
       agent_configured: true,
-      agent_session_cleanup_delay_seconds: 300,
-      agent_max_concurrent_sessions: 5,
       ...overrides,
     },
     options: {

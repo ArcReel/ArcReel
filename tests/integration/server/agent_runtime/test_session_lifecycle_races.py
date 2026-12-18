@@ -210,7 +210,7 @@ async def test_eviction_rechecks_session_after_inflight_send(tmp_path, eviction)
         await engine.dispose()
 
 
-async def test_saved_session_concurrency_and_cleanup_delay_settings_apply_dynamically(tmp_path):
+async def test_legacy_saved_limits_are_ignored(tmp_path):
     started, release = asyncio.Event(), asyncio.Event()
 
     async def turn(ctx: FakeTurnContext):
@@ -233,13 +233,6 @@ async def test_saved_session_concurrency_and_cleanup_delay_settings_apply_dynami
         async with asyncio.timeout(5):
             first = (await service.send_or_create("demo", "hold"))["session_id"]
             await started.wait()
-            with pytest.raises(SessionCapacityError):
-                await service.send_or_create("demo", "blocked")
-
-            async with factory() as db:
-                await SystemSettingRepository(db).upsert("agent_max_concurrent_sessions", "2")
-                await db.commit()
-
             second = (await service.send_or_create("demo", "quick"))["session_id"]
             release.set()
             async with manager.stream_messages(first) as stream:
@@ -249,7 +242,7 @@ async def test_saved_session_concurrency_and_cleanup_delay_settings_apply_dynami
             manager.sessions[first].last_activity = time.monotonic() - 60.0
             manager.sessions[second].last_activity = time.monotonic()
             await manager.evict_idle_sessions()
-            assert first not in manager.sessions
+            assert first in manager.sessions
             assert second in manager.sessions
     finally:
         release.set()
@@ -637,6 +630,83 @@ async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_p
             await db.commit()
         ref = await service.session_manager._lifecycle.resolve_live_account_ref(driver, conn, None)
         assert ref is None
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(("resumable", "seconds"), [(True, 120), (False, 1800)])
+async def test_viewers_share_resident_and_last_disconnect_starts_grace(tmp_path, resumable, seconds):
+    driver = FakeEngineDriver()
+    driver.capabilities = driver.capabilities.model_copy(update={"supports_cold_resume": resumable})
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        async with asyncio.timeout(5), manager.stream_messages("viewed") as stream:
+            await service.meta_store.create("demo", "viewed")
+            await service.send_or_create("demo", "hello", session_id="viewed")
+            await wait_message(stream, "runtime_status", status="completed")
+            managed = manager.sessions["viewed"]
+            async with manager.stream_messages("viewed"):
+                assert managed.channel.subscriber_count == 2
+                managed.last_activity -= 3600
+            assert managed.channel.subscriber_count == 1
+            await manager.evict_idle_sessions()
+            assert manager.sessions["viewed"] is managed
+        assert managed.channel.subscriber_count == 0
+        managed.last_activity -= seconds - 1
+        await manager.evict_idle_sessions()
+        assert manager.sessions["viewed"] is managed
+        managed.last_activity -= 2
+        await manager.evict_idle_sessions()
+        assert "viewed" not in manager.sessions
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_viewer_safety_ceiling_and_starting_state(tmp_path):
+    driver = FakeEngineDriver()
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+
+    async def observe_start(_handle):
+        assert manager.session_state("seen", "idle").process_status == "starting"
+
+    driver.before_start = observe_start
+    try:
+        async with asyncio.timeout(5), manager.stream_messages("seen") as stream:
+            await service.meta_store.create("demo", "seen")
+            await service.send_or_create("demo", "hello", session_id="seen")
+            await wait_message(stream, "runtime_status", status="completed")
+            managed = manager.sessions["seen"]
+            managed.last_activity -= 12 * 3600 + 1
+            await manager.evict_idle_sessions()
+            assert "seen" not in manager.sessions
+        assert "seen" not in manager._pending_channels
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("outcome", ["completed", "error", "interrupted"])
+async def test_next_turn_keeps_previous_outcome(tmp_path, outcome):
+    driver = FakeEngineDriver()
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        async with asyncio.timeout(5), manager.stream_messages("turns") as stream:
+            await service.meta_store.create("demo", "turns")
+            await service.send_or_create("demo", "hello", session_id="turns")
+            await wait_message(stream, "runtime_status", status="completed")
+            managed = manager.sessions["turns"]
+            managed.settle(outcome)
+            assert managed.state().activity == "idle"
+            managed.enter_running()
+            state = managed.state()
+            assert (state.activity, state.last_outcome, state.process_status) == ("running", outcome, "resident")
+            managed.settle("completed")
+            assert managed.state().last_outcome == "completed"
     finally:
         await service.shutdown()
         await engine.dispose()
