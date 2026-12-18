@@ -69,6 +69,7 @@ def host_target() -> RuntimeTargetSpec:
 class PruneSummary:
     removed_paths: int = 0
     removed_services: int = 0
+    removed_stubs: int = 0
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class RuntimeManifest:
     prune: PruneSummary
     compiled_app: bool
     frontend: bool
+    compiled_hot_modules: int = 0
     python_version: str = PBS_PYTHON_VERSION
     pbs_release_tag: str = PBS_RELEASE_TAG
     pi_version: str = PI_VERSION
@@ -86,6 +88,8 @@ class RuntimeManifest:
 def should_prune(path: PurePath, *, is_dir: bool) -> bool:
     """Path relative to the embedded standard library (Lib on Windows)."""
     if path.name == "__pycache__":
+        return True
+    if not is_dir and path.parts[0] == "site-packages" and (path.suffix == ".pyi" or path.name == "py.typed"):
         return True
     match path.parts:
         case ("test" | "idlelib" | "tkinter" | "turtledemo" | "ensurepip",):

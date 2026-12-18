@@ -30,7 +30,11 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root / 'backend'))
 import lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3
-for module in (lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3):
+import anthropic, fastapi, mcp, pydantic, sqlalchemy
+from anthropic.lib.streaming._messages import accumulate_event
+with anthropic.Anthropic(api_key="smoke") as client:
+    assert callable(client.messages.create) and callable(accumulate_event)
+for module in (lib, server, arcreel_catalog_core, arcreel_market_core, imageio_ffmpeg, boto3, anthropic, fastapi, mcp, pydantic, sqlalchemy):
     assert Path(module.__file__).resolve().is_relative_to(root), module
 assert Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve().is_relative_to(root)
 from contextlib import closing

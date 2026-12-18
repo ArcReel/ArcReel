@@ -114,6 +114,8 @@ def prune(root: Path, target: RuntimeTargetSpec) -> PruneSummary:
                 if directory == stdlib / "site-packages/botocore/data":
                     summary.removed_services += 1
             else:
+                if path.suffix == ".pyi":
+                    summary.removed_stubs += 1
                 path.unlink()
             summary.removed_paths += 1
     # Remove build-only headers, Tcl/Tk assets, static import libs, and generated console wrappers.
@@ -134,6 +136,37 @@ def prune(root: Path, target: RuntimeTargetSpec) -> PruneSummary:
             path.unlink()
             summary.removed_paths += 1
     return summary
+
+
+def pack_anthropic(site: Path) -> None:
+    """Keep the pure-Python SDK and its notices in one importable archive to offset startup caches."""
+    package = site / "anthropic"
+    if not (package / "__init__.py").is_file():
+        raise FileNotFoundError(package)
+    archive = site / "anthropic.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        for path in sorted(package.rglob("*")):
+            if path.is_file():
+                if path.suffix.lower() in {".so", ".pyd", ".dll", ".dylib"}:
+                    raise RuntimeError(f"Cannot zip native SDK dependency: {path}")
+                output.write(path, path.relative_to(site))
+    (site / "anthropic.pth").write_text(archive.name + "\n", encoding="utf-8")
+    shutil.rmtree(package)
+
+
+def compile_startup(python: Path, backend: Path, site: Path) -> int:
+    script = Path(__file__).with_name("compile_runtime.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR") if key in os.environ}
+        env.update(PYTHON_DOTENV_DISABLED="1", ARCREEL_DATA_DIR=tmp, HOME=tmp, USERPROFILE=tmp)
+        output = subprocess.check_output(
+            [python, "-s", "-E", "-B", "-P", "-X", "utf8", script, backend, site],
+            cwd=tmp,
+            env=env,
+            encoding="utf-8",
+            timeout=180,
+        )
+    return int(output.splitlines()[-1])
 
 
 def extract_pi(archive_path: Path, root: Path, target: RuntimeTargetSpec) -> None:
@@ -167,11 +200,9 @@ def build(root: Path, target: RuntimeTargetSpec, args: argparse.Namespace) -> No
     backend = root / "backend"
     frontend = copy_backend(backend, args.include_frontend)
     summary = prune(root, target)
-    if args.compile_app:
-        subprocess.run(
-            [python, "-I", "-B", "-m", "compileall", "-q", "-s", backend, backend / "lib", backend / "server"],
-            check=True,
-        )
+    site = root / target.stdlib / "site-packages"
+    pack_anthropic(site)
+    hot_count = compile_startup(python, backend, site) if args.compile_app else 0
     extract_pi(pi, root, target)
     if (
         not (root / target.pi).is_file()
@@ -181,7 +212,7 @@ def build(root: Path, target: RuntimeTargetSpec, args: argparse.Namespace) -> No
     manifest_path = root / "runtime-manifest.json"
     manifest_path.touch()
     count, size = check_runtime(root, target, args.max_files)
-    manifest = RuntimeManifest(target.name, count, summary, args.compile_app, frontend)
+    manifest = RuntimeManifest(target.name, count, summary, args.compile_app, frontend, compiled_hot_modules=hot_count)
     manifest_path.write_text(json.dumps(asdict(manifest), indent=2) + "\n", encoding="utf-8")
     print(
         f"Built {target.name}: {count} files, {size + manifest_path.stat().st_size} bytes, {summary.removed_services} botocore services pruned"

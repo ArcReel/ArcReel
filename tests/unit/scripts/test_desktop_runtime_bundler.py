@@ -1,5 +1,8 @@
+import subprocess
+import sys
 import tarfile
 import zipfile
+from importlib.util import cache_from_source
 from pathlib import Path
 
 import pytest
@@ -37,6 +40,9 @@ def test_prune_preserves_s3_metadata_and_ordinary_packages(tmp_path, name):
         "site-packages/pip/main.py",
         "site-packages/pip-26.dist-info/METADATA",
         "site-packages/foo/__pycache__/bar.pyc",
+        "site-packages/foo/bar.pyi",
+        "site-packages/standalone.pyi",
+        "site-packages/foo/py.typed",
         "site-packages/botocore/data/ec2/model.json",
         "site-packages/arcreel_market_core-1.dist-info/direct_url.json",
     ]
@@ -47,6 +53,8 @@ def test_prune_preserves_s3_metadata_and_ordinary_packages(tmp_path, name):
         "site-packages/pipeline/__init__.py",
         "site-packages/arcreel_market_core-1.dist-info/METADATA",
         "site-packages/foo/bar.py",
+        "site-packages/foo/bar.pyi.txt",
+        "stdlib.pyi",
     ]
     for name_ in removed + retained:
         path = lib / name_
@@ -58,7 +66,9 @@ def test_prune_preserves_s3_metadata_and_ordinary_packages(tmp_path, name):
     (tmp_path / "python/tcl/init.tcl").touch()
     (tmp_path / "python/libs/python314.lib").parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "python/libs/python314.lib").touch()
-    assert bundle.prune(tmp_path, target).removed_services == 1
+    summary = bundle.prune(tmp_path, target)
+    assert summary.removed_services == 1
+    assert summary.removed_stubs == 2
     assert sorted(p.relative_to(lib).as_posix() for p in lib.rglob("*") if p.is_file()) == sorted(retained)
     assert not (tmp_path / "python/include").exists()
     assert not (tmp_path / "python/tcl").exists()
@@ -138,3 +148,43 @@ def test_copy_skips_caches_and_only_includes_built_frontend(tmp_path, monkeypatc
     }
     (tmp_path / "frontend/dist/index.html").unlink()
     assert not bundle.copy_backend(tmp_path / "missing", True)
+
+
+def test_compile_startup_only_caches_imported_dependencies_and_app(tmp_path):
+    backend = tmp_path / "backend"
+    site = tmp_path / "site-packages"
+    for name, source in {
+        "backend/server/__init__.py": "",
+        "backend/server/app.py": "import hot\n",
+        "backend/lib/unused.py": "",
+        "site-packages/uvicorn.py": "import os\nassert os.environ['PYTHON_DOTENV_DISABLED'] == '1'\n",
+        "site-packages/hot.py": "import sys\nsys.modules['alias'] = sys.modules[__name__]\n",
+        "site-packages/cold.py": "invalid syntax",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    assert bundle.compile_startup(Path(sys.executable), backend, site) == 2
+    expected = [site / "hot.py", site / "uvicorn.py", *backend.rglob("*.py")]
+    assert set(tmp_path.rglob("*.pyc")) == {Path(cache_from_source(str(p))) for p in expected}
+
+
+def test_packed_sdk_is_relocatable_and_keeps_notices(tmp_path):
+    site = tmp_path / "site-packages"
+    package = site / "anthropic"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("from .messages import create\n", encoding="utf-8")
+    (package / "messages.py").write_text("create = 42\n", encoding="utf-8")
+    (package / "LICENSE").write_bytes(b"license")
+    bundle.pack_anthropic(site)
+    moved = site.rename(tmp_path / "移动 site")
+    assert not (moved / "anthropic").exists()
+    code = """
+import site, sys
+site.addsitedir(sys.argv[1])
+import anthropic
+from importlib.resources import files
+assert anthropic.create == 42
+assert files(anthropic).joinpath("LICENSE").read_bytes() == b"license"
+"""
+    subprocess.run([sys.executable, "-I", "-S", "-c", code, moved], check=True)
