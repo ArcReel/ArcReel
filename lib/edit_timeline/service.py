@@ -580,7 +580,7 @@ class EditTimelineService:
                 isinstance(operation, SetSubtitle) or getattr(operation, "material_id", None)
                 for operation in operations
             ):
-                # 取回素材时脚本可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文。
+                # 取回素材时脚本或素材库可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文与素材。
                 root = self._projects.get_project_path(project_name)
                 locks.enter_context(project_metadata_lock(root, journal=False))
                 script = load_episode_script_units(self._projects, project_name, document.episode)

@@ -623,6 +623,7 @@ def grid_formal_image_callback(
         def _complete(current_grid: Any) -> None:
             current_grid.grid_image_path = artifact_path
             current_grid.status = "completed"
+            current_grid.error_message = None
             current_grid.split_at = None
 
         committed_grid = grid_manager.update_formal(resource_id, _complete, on_commit=activate)
@@ -630,6 +631,7 @@ def grid_formal_image_callback(
             raise ValueError(f"grid not found: {resource_id}")
         grid.grid_image_path = committed_grid.grid_image_path
         grid.status = committed_grid.status
+        grid.error_message = committed_grid.error_message
         grid.split_at = committed_grid.split_at
 
     return staged_formal_image_callback(

@@ -117,6 +117,30 @@ async def restore_project_records(session: AsyncSession, tombstone: str, project
         .values(holder_kind="project", holder_id=project_name)
     )
     await _move_project_mcp(session, tombstone, project_name)
+    free_tasks = (
+        await session.scalars(
+            select(Task).where(
+                Task.project_name == tombstone,
+                Task.task_type.in_(("free_image", "free_video")),
+            )
+        )
+    ).all()
+    for task_row in free_tasks:
+        task_row.project_name = project_name
+        if isinstance(task_row.payload_json, dict) and isinstance(task_row.payload_json.get("spec"), dict):
+            spec = dict(task_row.payload_json["spec"])
+            if spec.get("scope_kind") == "project":
+                spec["project_name"] = project_name
+                task_row.payload_json = {**task_row.payload_json, "spec": spec}
+        if isinstance(task_row.execution_checkpoint_json, dict) and isinstance(
+            task_row.execution_checkpoint_json.get("spec"), dict
+        ):
+            spec = dict(task_row.execution_checkpoint_json["spec"])
+            if spec.get("scope_kind") == "project":
+                spec["project_name"] = project_name
+                task_row.execution_checkpoint_json = {**task_row.execution_checkpoint_json, "spec": spec}
+    if free_tasks:
+        await session.flush()
     for model in _PROJECT_KEYED_MODELS:
         await session.execute(update(model).where(model.project_name == tombstone).values(project_name=project_name))
 

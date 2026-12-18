@@ -478,8 +478,16 @@ def update_project_material(
 
 
 async def delete_project_material(
-    project_dir: Path, material_id: str, *, require_unreferenced: bool = False
+    project_dir: Path, material_id: str, *, require_unreferenced: bool = False, session_factory: Any = None
 ) -> project_trash.TrashRecord:
+    if require_unreferenced:
+        from lib.infra.api_errors import ConflictError
+        from lib.project.reference_index import find_active_tasks_referencing_material
+
+        current = await asyncio.to_thread(get_project_material, project_dir, material_id)
+        if await find_active_tasks_referencing_material(project_dir.name, current, session_factory=session_factory):
+            raise ConflictError("file_view_delete_not_allowed", path=current.relative_path)
+
     def delete():
         root = project_dir
         with project_metadata_lock(root), formal_write_transaction(root / INDEX):

@@ -1131,6 +1131,7 @@ class VersionManager:
             current_backup: Path | None = None
             current_existed = current_file.is_file()
             selection_succeeded = False
+            added_auto_group = False
             try:
                 current_file.parent.mkdir(parents=True, exist_ok=True)
                 if current_existed:
@@ -1140,6 +1141,13 @@ class VersionManager:
                 resource_data["current_version"] = version
                 if sink:
                     records[-1]["group_auto_selected"] = True
+                    groups = resource_data.get("auto_selected_groups")
+                    if not isinstance(groups, list):
+                        groups = []
+                        resource_data["auto_selected_groups"] = groups
+                    if sink.candidate_group_id not in groups:
+                        groups.append(sink.candidate_group_id)
+                        added_auto_group = True
                 self._save_versions(data)
                 if on_select is not None:
                     on_select()
@@ -1157,6 +1165,12 @@ class VersionManager:
                     selection_rollback_errors.append(exc)
                 resource_data["current_version"] = prior_current
                 records[-1].pop("group_auto_selected", None)
+                if sink and added_auto_group:
+                    groups = resource_data.get("auto_selected_groups")
+                    if isinstance(groups, list) and sink.candidate_group_id in groups:
+                        groups.remove(sink.candidate_group_id)
+                        if not groups:
+                            resource_data.pop("auto_selected_groups", None)
                 try:
                     self._save_versions(data)
                 except OSError as exc:
