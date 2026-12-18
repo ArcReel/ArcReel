@@ -24,7 +24,9 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.local_instance import instance_status  # noqa: E402
+import psutil
+
+from scripts.local_instance import instance_status, owned_process  # noqa: E402
 
 FRONTEND_INPUTS = (
     "frontend/src",
@@ -126,6 +128,22 @@ def check_auth_status(base_url: str, expected_enabled: bool) -> dict[str, Any]:
     }
 
 
+def check_worktree_matches(status: dict[str, Any], repo_root: Path) -> dict[str, Any]:
+    proc = owned_process(status)
+    if proc is None:
+        return {"ok": False, "reason": "instance process not running"}
+    try:
+        proc_cwd = Path(proc.cwd()).resolve()
+    except (OSError, psutil.Error) as exc:
+        return {"ok": False, "error": str(exc)}
+    expected = repo_root.resolve()
+    return {
+        "ok": proc_cwd == expected,
+        "expected_root": str(expected),
+        "process_cwd": str(proc_cwd),
+    }
+
+
 def run_doctor(
     repo_root: Path,
     *,
@@ -136,11 +154,17 @@ def run_doctor(
     base_url = str(status["base_url"])
     expected_auth = bool(status.get("auth_enabled"))
 
+    worktree = check_worktree_matches(status, repo_root)
     checks: dict[str, dict[str, Any]] = {
         "process_alive": {"ok": bool(status["process_alive"]), "pid": status["pid"]},
+        "worktree_matches": worktree,
         "port_listening": {"ok": not bool(status["port_free"]), "host": status["host"], "port": status["port"]},
         "health_ok": {"ok": bool(status["healthy"])},
-        "dist_fresh": check_dist_fresh(repo_root),
+        "dist_fresh": (
+            check_dist_fresh(repo_root)
+            if worktree["ok"]
+            else {"ok": False, "reason": "skipped because running instance belongs to a different worktree"}
+        ),
     }
 
     if checks["process_alive"]["ok"] and checks["health_ok"]["ok"]:

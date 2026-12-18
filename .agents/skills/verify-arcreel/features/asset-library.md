@@ -18,7 +18,7 @@ Asset library lets a creator browse, edit, and organize reusable characters, sce
 Preconditions:
 
 - Isolated instance is running at `$BASE_URL` and `doctor.py` exits `0`.
-- Onboarding is dismissed, a target project `verify-assets-target` exists, and at least one global character asset (for example `沈砚`) exists via UI upload or `POST $BASE_URL/api/v1/assets` multipart form.
+- Onboarding is dismissed, a target project `verify-assets-target` exists, and a global character asset `沈砚` has been created **with a valid reference PNG** (via UI upload or `curl -sf -X POST "$BASE_URL/api/v1/assets" -F type=character -F name=沈砚 -F "description=旧书店掌柜" -F image=@frontend/public/android-chrome-192x192.png`).
 
 - **Open global asset library.** Run `agent-browser --session "$SESSION" open "$BASE_URL/app/assets"` and `agent-browser --session "$SESSION" snapshot -i`. The card button named `沈砚` is visible.
 - **Edit in inspector and persist.** Click `沈砚` (`agent-browser --session "$SESSION" find role button click --name "沈砚"`). The complementary drawer opens. Fill the `描述` field with an updated description, click `保存`, reload (`agent-browser --session "$SESSION" reload`), reopen `沈砚`, and confirm the updated description is shown. Press `Escape` to close the drawer.

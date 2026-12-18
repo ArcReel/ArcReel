@@ -20,7 +20,8 @@ Run from the target worktree root. Always build `frontend/dist` unless you alrea
 macOS / Linux (Bash/Zsh):
 
 ```bash
-RUN_ID="$(date +%Y%m%d-%H%M%S)"
+RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+SESSION="arcreel-verify-${RUN_ID}"
 EVIDENCE_DIR="/tmp/arcreel-verify-evidence-${RUN_ID}"
 mkdir -p "$EVIDENCE_DIR"
 
@@ -30,21 +31,21 @@ BASE_URL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["base_url
 DATA_DIR="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data_dir"])' "$STATE_JSON")"
 ```
 
-Windows (PowerShell — set UTF-8 stdout, use `$env:TEMP` and `curl.exe` instead of PowerShell's `curl` alias):
+Windows (PowerShell — uses the same variable names as Bash; use `curl.exe` instead of PowerShell's `curl` alias):
 
 ```powershell
 $env:PYTHONUTF8 = "1"
-$RunId = Get-Date -Format "yyyyMMdd-HHmmss"
-$Session = "arcreel-verify-$RunId"
-$EvidenceDir = Join-Path $env:TEMP "arcreel-verify-evidence-$RunId"
-New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
+$RUN_ID = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
+$SESSION = "arcreel-verify-$RUN_ID"
+$EVIDENCE_DIR = Join-Path $env:TEMP "arcreel-verify-evidence-$RUN_ID"
+New-Item -ItemType Directory -Force -Path $EVIDENCE_DIR | Out-Null
 
-$StateJson = uv run python scripts/local_instance.py start
+$STATE_JSON = uv run python scripts/local_instance.py start
 if ($LASTEXITCODE -ne 0) { throw "local_instance start failed" }
-Set-Content -Encoding utf8 (Join-Path $EvidenceDir "instance.json") $StateJson
-$State = $StateJson | ConvertFrom-Json
-$BaseUrl = $State.base_url
-$DataDir = $State.data_dir
+Set-Content -Encoding utf8 (Join-Path $EVIDENCE_DIR "instance.json") $STATE_JSON
+$STATE = $STATE_JSON | ConvertFrom-Json
+$BASE_URL = $STATE.base_url
+$DATA_DIR = $STATE.data_dir
 ```
 
 - **Readiness:** `local_instance.py start` exits `0` only after Vite finishes building `frontend/dist`, Uvicorn runs database migrations and startup hooks, and `GET /health` returns `{"status": "ok"}`.
@@ -59,14 +60,15 @@ Run the read-only Doctor check immediately after Launch and whenever anything lo
 uv run python .agents/skills/verify-arcreel/scripts/doctor.py --data-dir "$DATA_DIR"
 ```
 
-Doctor exits `0` only when all six checks pass:
+Doctor exits `0` only when all seven checks pass:
 
 1. `process_alive` — the exact `(pid, created_at)` process started by Launch is running.
-2. `port_listening` — the assigned loopback port is bound.
-3. `health_ok` — `GET /health` returns `status: "ok"`.
-4. `dist_fresh` — `frontend/dist/index.html` is at least as new as every file under `frontend/src`, `frontend/public`, `frontend/index.html`, `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/vite.config.*`, and `frontend/tsconfig.json`.
-5. `spa_served` — `GET /` returns the Vite SPA HTML and its referenced `/assets/*.js` bundle returns HTTP `200`.
-6. `auth_status_matches` — `GET /api/v1/auth/status` matches `instance.json`'s `auth_enabled`.
+2. `worktree_matches` — the running backend process's working directory matches `--repo-root` (preventing cross-worktree verification drift).
+3. `port_listening` — the assigned loopback port is bound.
+4. `health_ok` — `GET /health` returns `status: "ok"`.
+5. `dist_fresh` — `frontend/dist/index.html` is at least as new as every file under `frontend/src`, `frontend/public`, `frontend/index.html`, `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/vite.config.*`, and `frontend/tsconfig.json`.
+6. `spa_served` — `GET /` returns the Vite SPA HTML and its referenced `/assets/*.js` bundle returns HTTP `200`.
+7. `auth_status_matches` — `GET /api/v1/auth/status` matches `instance.json`'s `auth_enabled`.
 
 If `dist_fresh` fails, stop the instance and restart without `--skip-build`.
 
@@ -75,9 +77,8 @@ If `dist_fresh` fails, stop the instance and restart without `--skip-build`.
 Use an isolated `agent-browser` session per run so concurrent verifications never share cookies, tabs, or `localStorage`:
 
 ```bash
-SESSION="arcreel-verify-${RUN_ID}"
 agent-browser --session "$SESSION" set viewport 1440 900 2
-agent-browser --session "$SESSION" open "${BASE_URL}/app/studio"
+agent-browser --session "$SESSION" open "$BASE_URL/app/studio"
 agent-browser --session "$SESSION" snapshot -i
 ```
 
@@ -107,8 +108,8 @@ uv run python scripts/local_instance.py stop --data-dir "$DATA_DIR"
 ```
 
 ```powershell
-try { agent-browser --session $Session close } catch {}
-uv run python scripts/local_instance.py stop --data-dir $DataDir
+try { agent-browser --session $SESSION close } catch {}
+uv run python scripts/local_instance.py stop --data-dir $DATA_DIR
 ```
 
 - Close any extra browser sessions or probe child processes you started before stopping the backend.
