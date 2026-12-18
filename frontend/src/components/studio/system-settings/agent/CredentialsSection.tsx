@@ -124,6 +124,7 @@ export function CredentialsSection() {
   }
 
   async function saveDirect(req: CreateAgentRequest) {
+    if (permissionSave) await permissionSave;
     const edit = dialog?.edit;
     if (edit) {
       await API.updateAgent(edit.id, {
@@ -581,7 +582,9 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const selected = choices.find(m => m.model_id === model)?.model_id;
-  const levels = (choices.find(m => m.model_id === selected) ?? choices[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
+  const pin = agent?.wire_protocol;
+  const pinned = choices.filter(m => !pin || m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin));
+  const levels = (pinned.find(m => m.model_id === selected) ?? pinned[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
   const effort = selectedEffort(levels, preferred);
   const providerChanged = provider !== agent?.provider_id;
   const subsetChanged = subset !== (agent?.models ?? null) &&
@@ -596,7 +599,6 @@ function ProviderTarget({ groups, agent, busy, save }: {
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
     if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
     if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
-    const pin = agent?.wire_protocol;
     const supportsPin = (m: AgentProviderGroup["models"][number]) =>
       m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
     // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
@@ -715,8 +717,9 @@ function SessionDefaults(props: DefaultProps & { savingPermission: boolean }) {
   const caps = defaults.capabilities;
   const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : DEFAULT_AGENT_REASONING_EFFORTS;
   const row = "flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between";
-  const currentEffort = defaults.agent_id === null ? null : selectedEffort(efforts, defaults.reasoning_effort);
-  const effortLabel = (effort: typeof efforts[number]) => t(`pm_cap_reasoning_effort_${effort}`);
+  const currentEffort = defaults.agent_id === null ? null
+    : (defaults.reasoning_effort ?? selectedEffort(efforts, null));
+  const effortLabel = (effort: NonNullable<typeof defaults.reasoning_effort>) => t(`pm_cap_reasoning_effort_${effort}`);
   return (
     <section>
       <h2 className="mb-3 text-xl font-semibold tracking-tight">{t("agent_new_sessions")}</h2>

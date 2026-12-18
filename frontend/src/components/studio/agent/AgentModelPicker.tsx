@@ -567,7 +567,7 @@ function ModelPicker({
                             onPickerOpenChange(false);
                             if (previewed && !previewIsCurrent) {
                               apply({ ...previewed.patch, reasoning_effort: level });
-                            } else if (level !== activeEffort) {
+                            } else if (level !== (sessionConfig?.reasoning_effort ?? null)) {
                               apply({ reasoning_effort: level });
                             }
                           }}

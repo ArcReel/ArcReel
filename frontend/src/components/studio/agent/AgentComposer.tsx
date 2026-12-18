@@ -174,8 +174,9 @@ export function AgentComposer({
   const openReferences = () => {
     const input = textareaRef.current;
     if (!input) return;
-    const prefix = text.slice(0, input.selectionStart);
-    const after = text.slice(input.selectionEnd);
+    const pos = input.selectionEnd;
+    const prefix = text.slice(0, pos);
+    const after = text.slice(pos);
     const insertion = prefix && !/\s$/.test(prefix) ? " @" : "@";
     const trailing = after && !/^\s/.test(after) ? " " : "";
     const cursor = prefix.length + insertion.length;
