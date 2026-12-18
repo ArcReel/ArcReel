@@ -121,3 +121,27 @@ def test_sync_and_force_resync_profile_refuse_incompatible_schema_without_writin
         pm.force_resync_profile(legacy_dir)
 
     assert sorted(p.name for p in legacy_dir.iterdir()) == ["project.json"]
+
+
+def test_create_windows_junction_decodes_non_utf8_bytes_without_crashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from lib.agent import profile_manifest
+
+    seen_kwargs: dict[str, object] = {}
+
+    def fake_run(args, **kwargs):
+        seen_kwargs.update(kwargs)
+        # Simulate Chinese Windows CP936 (GBK) bytes under Python -X utf8.
+        return subprocess.CompletedProcess(args, returncode=1, stdout=b"", stderr=b"\xd6\xd0\xce\xc4\xb4\xed\xce\xf3")
+
+    monkeypatch.setenv("COMSPEC", "cmd.exe")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(OSError, match=r".+"):
+        profile_manifest._create_windows_junction(tmp_path / "src", tmp_path / "dst")
+    assert seen_kwargs.get("capture_output") is True
+    assert "text" not in seen_kwargs
+    assert seen_kwargs.get("creationflags") == getattr(subprocess, "CREATE_NO_WINDOW", 0)

@@ -209,14 +209,25 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     await second.evaluate(() => localStorage.getItem("restart-test")),
   ).toBe("saved");
   const prefix = "__ARCREEL_BOOT__:";
-  const pids = readFileSync(join(profile(), "logs", "desktop.log"), "utf8")
-    .split("\n")
-    .filter((line) => line.startsWith(prefix))
-    .map((line) => JSON.parse(line.slice(prefix.length)))
-    .filter((event) => event.stage === "boot")
-    .map((event): number => event.pid);
-  expect(pids).toHaveLength(2);
-  expect(app!.process().kill("SIGKILL")).toBe(true);
+  const readBootPids = () =>
+    readFileSync(join(profile(), "logs", "desktop.log"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith(prefix))
+      .map((line) => JSON.parse(line.slice(prefix.length)))
+      .filter((event) => event.stage === "boot")
+      .map((event): number => event.pid);
+  await expect.poll(() => readBootPids().length, { timeout: 5000 }).toBe(2);
+  const pids = readBootPids();
+  // On Windows Playwright spawns Electron via cmd.exe; kill the real Electron main PID.
+  const mainPid = await app!.evaluate(() => process.pid);
+  expect(process.kill(mainPid, "SIGKILL")).toBe(true);
+  if (app!.process().pid && app!.process().pid !== mainPid) {
+    try {
+      app!.process().kill("SIGKILL");
+    } catch {
+      /* Wrapper may already have exited. */
+    }
+  }
   app = undefined;
   await expect
     .poll(
