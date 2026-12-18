@@ -162,6 +162,7 @@ describe("ACP & Antigravity connection modal", () => {
   });
 
   it("requires explicit confirmation before installing an unverified ACP registry entry", async () => {
+    const registryCall = respondAt("GET", "/agent/acp/registry", () => registryPayload);
     const installCall = respondAt("POST", "/agent/acp/registry/gemini-cli-acp/install", () => ({
       entry_id: "gemini-cli-acp",
       status: "manual_confirmed",
@@ -170,7 +171,15 @@ describe("ACP & Antigravity connection modal", () => {
       allow_silent_auto_update: false,
     }));
 
-    render(<AddCredentialModal open initial={{ source_kind: "local_acp" }} onSubmit={vi.fn()} onClose={vi.fn()} />);
+    render(
+      <AddCredentialModal
+        open
+        initial={{ source_kind: "local_acp" }}
+        registry={registryPayload.entries.filter((e) => e.entry_id !== "antigravity")}
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
 
     fireEvent.click(await screen.findByTestId("acp-registry-entry-gemini-cli-acp"));
     const installBtn = screen.getByTestId("acp-install-registry-entry");
@@ -184,5 +193,10 @@ describe("ACP & Antigravity connection modal", () => {
     expect(await installCall.mock.calls[0][0].json()).toEqual({ confirmed: true });
     expect(screen.getByTestId("acp-command-input")).toHaveValue("gemini");
     expect(screen.getByTestId("acp-arg-input-0")).toHaveValue("--experimental-acp");
+
+    const refreshBtn = screen.getByTestId("acp-registry-refresh");
+    fireEvent.click(refreshBtn);
+    await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
+    expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
   });
 });

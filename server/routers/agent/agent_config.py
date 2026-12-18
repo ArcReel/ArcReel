@@ -26,16 +26,16 @@ from arcreel_catalog_core import ReasoningEffort
 from lib.agent.acp_registry import (
     ACP_CUSTOM_PRESET_ID,
     ANTIGRAVITY_PRESET_ID,
+    AcpDistributionKind,
     AcpDistributionPolicy,
+    AcpRegistrySource,
     assert_acp_registry_install_allowed,
+    fetch_acp_registry_entries,
     get_acp_registry_entry,
-    list_acp_registry_entries,
 )
 from lib.agent.cli_lifecycle import (
     CliLifecycleError,
-    CliManualUpdateRequiredError,
     CliPathInvalidError,
-    CliPathUnsafeError,
     resolve_cli_executable,
     validate_literal_argv,
 )
@@ -80,12 +80,11 @@ from lib.db.base import dt_to_iso
 from lib.db.models.agent import Agent
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
-from lib.infra.logging_utils import redact_diagnostic_text
 from lib.video_runtime.model_test import classify_model_test_exception
-from server.agent_runtime.cli_manager import get_cli_lifecycle_manager, get_explicit_cli_paths_from_settings
+from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     AgentEngineDriver,
@@ -318,12 +317,15 @@ class AcpRegistryEntryResponse(BaseModel):
     requires_explicit_confirmation: bool = True
     install_hint: str = ""
     homepage_url: str | None = None
+    version: str | None = None
+    distribution_kind: AcpDistributionKind = "builtin"
     installed: bool = False
     resolved_path: str | None = None
 
 
 class AcpRegistryResponse(BaseModel):
     entries: list[AcpRegistryEntryResponse]
+    source: AcpRegistrySource = "builtin"
 
 
 class AcpRegistryInstallRequest(BaseModel):
@@ -343,6 +345,7 @@ def _probe_acp_registry_entry(
     entry_id: str,
     command: str,
     *,
+    distribution_kind: AcpDistributionKind = "builtin",
     explicit_acp_path: str | None,
     data_root: Path,
 ) -> tuple[bool, str | None]:
@@ -351,22 +354,26 @@ def _probe_acp_registry_entry(
             resolved = resolve_cli_executable("acp", explicit_path=explicit_acp_path, data_root=data_root)
             return resolved.executable_path is not None, resolved.executable_path
         exe, _ = validate_literal_argv([command], data_root=data_root, require_exists=True)
+        # npx/uvx distributions run packages on demand; runner presence does not mean the agent is pre-installed.
+        if distribution_kind in {"npx", "uvx"} or Path(command).name.lower() in {"npx", "npx.cmd", "uvx", "uvx.exe"}:
+            return False, exe
         return True, exe
-    except CliPathInvalidError, CliPathUnsafeError:
+    except CliPathInvalidError:
         return False, None
 
 
 @router.get("/acp/registry", response_model=AcpRegistryResponse, dependencies=[Depends(reject_embedded_agent)])
-async def list_acp_registry(cli_paths: InstanceCliPaths) -> AcpRegistryResponse:
+async def list_acp_registry(cli_paths: InstanceCliPaths, refresh: bool = False) -> AcpRegistryResponse:
     data_root = (await asyncio.to_thread(DataRootLayout.current)).root
     explicit_acp = cli_paths.get("acp")
-    entries = list_acp_registry_entries()
+    entries, source = await fetch_acp_registry_entries(data_root=data_root, force_refresh=refresh)
     probes = await asyncio.gather(
         *(
             asyncio.to_thread(
                 _probe_acp_registry_entry,
                 entry.entry_id,
                 entry.command,
+                distribution_kind=entry.distribution_kind,
                 explicit_acp_path=explicit_acp,
                 data_root=data_root,
             )
@@ -374,6 +381,7 @@ async def list_acp_registry(cli_paths: InstanceCliPaths) -> AcpRegistryResponse:
         )
     )
     return AcpRegistryResponse(
+        source=source,
         entries=[
             AcpRegistryEntryResponse(
                 entry_id=entry.entry_id,
@@ -390,11 +398,13 @@ async def list_acp_registry(cli_paths: InstanceCliPaths) -> AcpRegistryResponse:
                 requires_explicit_confirmation=entry.requires_explicit_confirmation,
                 install_hint=entry.install_hint,
                 homepage_url=entry.homepage_url,
+                version=entry.version,
+                distribution_kind=entry.distribution_kind,
                 installed=installed,
                 resolved_path=resolved_path,
             )
             for entry, (installed, resolved_path) in zip(entries, probes, strict=True)
-        ]
+        ],
     )
 
 
@@ -408,29 +418,14 @@ async def install_acp_registry_entry(
     body: AcpRegistryInstallRequest,
     _t: Translator,
 ) -> AcpRegistryInstallResponse:
-    entry = get_acp_registry_entry(entry_id)
+    data_root = (await asyncio.to_thread(DataRootLayout.current)).root
+    entry = await asyncio.to_thread(get_acp_registry_entry, entry_id, data_root=data_root, load_from_disk=True)
     if entry is None:
         raise NotFoundError("acp_registry_unknown", entry_id=entry_id)
     try:
         assert_acp_registry_install_allowed(entry, confirmed=body.confirmed, auto_update=False)
-    except CliManualUpdateRequiredError as exc:
+    except CliLifecycleError as exc:
         raise UnprocessableError("acp_registry_confirm_required") from exc
-
-    if entry.distribution_policy == "managed_verified":
-        manager = get_cli_lifecycle_manager()
-        try:
-            job = await manager.start_managed_install("acp", version=body.version)
-        except CliLifecycleError as exc:
-            raise ApiError(exc.message_key, status_code=exc.status_code).with_diagnostic(
-                {"message": redact_diagnostic_text(exc)}
-            ) from exc
-        return AcpRegistryInstallResponse(
-            entry_id=entry.entry_id,
-            status="queued",
-            job_id=job.job_id,
-            install_hint=entry.install_hint,
-            allow_silent_auto_update=entry.allow_silent_auto_update,
-        )
 
     return AcpRegistryInstallResponse(
         entry_id=entry.entry_id,
@@ -609,8 +604,6 @@ def _cli_path_errors_as_422(_t: Translator, *, fallback_path: str | None = None)
     """保存入口与各探测入口共用：CLI 路径不安全或不合法一律 422，不落成 500。"""
     try:
         yield
-    except CliPathUnsafeError as exc:
-        raise HTTPException(status_code=422, detail=_t("cli_path_unsafe")) from exc
     except CliPathInvalidError as exc:
         if exc.message_key == "cli_path_missing":
             path = exc.path or fallback_path or ""
@@ -722,7 +715,13 @@ async def create_agent(
         plan_tier: str | None = body.plan_tier
 
         if auth_mode == "local_acp":
-            registry_entry = get_acp_registry_entry(preset_id)
+            data_root = (await asyncio.to_thread(DataRootLayout.current)).root
+            registry_entry = await asyncio.to_thread(
+                get_acp_registry_entry,
+                preset_id,
+                data_root=data_root,
+                load_from_disk=True,
+            )
             if registry_entry is not None and registry_entry.entry_id != ANTIGRAVITY_PRESET_ID:
                 if not (requested_cli_path or "").strip():
                     requested_cli_path = registry_entry.command
@@ -1182,7 +1181,9 @@ async def get_agent_session_defaults(
         model=config.model,
         reasoning_effort=config.reasoning_effort,
         permission_mode=mode,
-        permission_fallback_reason=permission_fallback_reason(config.permission_mode, mode),
+        permission_fallback_reason=capabilities.fallback_reason(config.permission_mode, mode)
+        if capabilities
+        else permission_fallback_reason(config.permission_mode, mode),
         engine_kind=engine_kind,
         capabilities=capabilities,
         reasoning_efforts_known=cap.reasoning_efforts_known,
@@ -1254,7 +1255,9 @@ async def update_agent_session_defaults(
         model=resolved.config.model,
         reasoning_effort=resolved.config.reasoning_effort,
         permission_mode=mode,
-        permission_fallback_reason=permission_fallback_reason(resolved.config.permission_mode, mode),
+        permission_fallback_reason=capabilities.fallback_reason(resolved.config.permission_mode, mode)
+        if capabilities
+        else permission_fallback_reason(resolved.config.permission_mode, mode),
         engine_kind=engine_kind,
         capabilities=capabilities,
         reasoning_efforts_known=resolved.capability.reasoning_efforts_known,
@@ -1507,7 +1510,7 @@ class _MessageProbe:
             diagnosis, error = exc.diagnosis, str(exc)
         except TimeoutError, TextWaitTimeout:
             diagnosis, error = "timeout", _t("text_model_test_timeout")
-        except (EngineCLINotFoundError, CliPathInvalidError, CliPathUnsafeError) as exc:
+        except (EngineCLINotFoundError, CliPathInvalidError) as exc:
             diagnosis, error = "cli_missing", safe_error_summary(exc)
         except Exception as exc:
             if isinstance(target, _ProbeTarget) and target.source.api_binding is not None:

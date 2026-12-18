@@ -1,7 +1,6 @@
 """Integration tests for shared ACP driver over real JSON-RPC stdio subprocesses, loopback MCP, and Antigravity OAuth."""
 
 import asyncio
-import hashlib
 import json
 import sys
 import textwrap
@@ -11,7 +10,6 @@ from typing import Any, Literal
 import pytest
 
 from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
-from lib.agent.cli_lifecycle import CliLeaseManager, ManagedReleaseArtifact, install_managed_artifact
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
@@ -59,7 +57,13 @@ def _write_acp_stub(path: Path) -> Path:
         if "--login" in sys.argv[1:]:
             if state_file:
                 with open(state_file + ".login.json", "w", encoding="utf-8") as fh:
-                    json.dump({"login_argv": sys.argv[1:]}, fh)
+                    json.dump(
+                        {
+                            "login_argv": sys.argv[1:],
+                            "force_file_token_storage": os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+                        },
+                        fh,
+                    )
             print("Open this link in a browser to log in with Google:", flush=True)
             print("  https://accounts.google.com/o/oauth2/auth?client_id=stub&state=xyz", flush=True)
             print("Then paste the authorization code, or the full URL:", flush=True)
@@ -90,7 +94,7 @@ def _write_acp_stub(path: Path) -> Path:
                 caps = {
                     "loadSession": mode != "no_resume",
                     "mcpCapabilities": {"http": mode not in {"stdio_only"}},
-                    "sessionCapabilities": {"load": {}, "resume": {}} if mode != "no_resume" else {},
+                    "sessionCapabilities": {"load": {}, "resume": {}, "fork": {}} if mode != "no_resume" else {},
                     "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}},
                 }
                 if mode == "no_approval":
@@ -107,12 +111,13 @@ def _write_acp_stub(path: Path) -> Path:
                         },
                     }
                 )
-            elif method in ("session/new", "session/load"):
+            elif method in ("session/new", "session/load", "session/fork"):
                 if mode == "antigravity" and state_file and not os.path.exists(state_file + ".logged_in"):
                     send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Authentication required"}})
                     continue
                 record["mcp_servers"] = params.get("mcpServers", [])
                 record["session_meta"] = params.get("_meta")
+                record["force_file_token_storage"] = os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
                 save()
                 if method == "session/load":
                     # Emit a historical replay chunk that ArcReel must suppress during load!
@@ -127,6 +132,9 @@ def _write_acp_stub(path: Path) -> Path:
                         }
                     )
                     sid = params.get("sessionId")
+                elif method == "session/fork":
+                    session_counter += 1
+                    sid = f"acp-fork-{session_counter}"
                 else:
                     session_counter += 1
                     sid = f"acp-sess-{session_counter}"
@@ -142,13 +150,25 @@ def _write_acp_stub(path: Path) -> Path:
                             "sessionId": sid,
                             "modes": modes_payload,
                             "models": {"availableModels": [{"modelId": "gemini-3-pro"}]},
+                            "configOptions": [
+                                {
+                                    "id": "thought_level",
+                                    "category": "thought_level",
+                                    "currentValue": "medium",
+                                    "options": [
+                                        {"value": "low", "name": "Low"},
+                                        {"value": "medium", "name": "Medium"},
+                                        {"value": "high", "name": "High"},
+                                    ],
+                                }
+                            ],
                             "_meta": {"account": {"email": "creator@gmail.com"}} if mode == "antigravity" else {},
                         },
                     }
                 )
             elif method == "session/set_mode" and (mode, params["modeId"]) in (("reject_approval_mode", "approval-required"), ("reject_auto", "auto")):
                 send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Mode unavailable"}})
-            elif method == "session/set_mode" or method == "session/set_model":
+            elif method in ("session/set_mode", "session/set_model", "session/set_config_option"):
                 send({"jsonrpc": "2.0", "id": req_id, "result": {}})
             elif method == "session/cancel":
                 cancelled = True
@@ -408,6 +428,7 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
         assert handle.capabilities.enforces_approval_required is True
         assert handle.capabilities.supports_cold_resume is True
         assert handle.capabilities.supports_native_fork is False
+        assert handle.negotiated_features.supports_fork_session is True
 
         receipt = await handle.send_message("TRIGGER_APPROVAL TRIGGER_QUESTION hello", message_uuid="u-1")
         assert receipt.accepted_by_engine is False
@@ -479,8 +500,7 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
 async def test_acp_cold_resume_without_negotiated_support_raises_capability_error(tmp_path: Path) -> None:
     """协商后不支持会话恢复的 agent：冷恢复抛结构化能力错误，路由据此返回 422 而非通用启动失败。"""
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
-    leases = CliLeaseManager(data_root=tmp_path / "data")
-    cli_manager = CliLifecycleManager(data_root=tmp_path / "data", leases=leases)
+    cli_manager = CliLifecycleManager(data_root=tmp_path / "data")
     spec = _make_spec(
         tmp_path,
         stub,
@@ -495,14 +515,12 @@ async def test_acp_cold_resume_without_negotiated_support_raises_capability_erro
         assert excinfo.value.capability == "cold_resume"
     finally:
         await handle.close()
-    assert leases.active_count("acp") == 0
 
 
 async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupported(tmp_path: Path) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state_no_approval.json"
-    leases = CliLeaseManager(data_root=tmp_path / "data")
-    cli_manager = CliLifecycleManager(data_root=tmp_path / "data", leases=leases)
+    cli_manager = CliLifecycleManager(data_root=tmp_path / "data")
     spec = _make_spec(
         tmp_path,
         stub,
@@ -514,7 +532,6 @@ async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupporte
     handle = await driver.open_session(spec)
     with pytest.raises(PermissionModeUnsupportedError):
         await handle.start()
-    assert leases.active_count("acp") == 0
 
 
 @pytest.mark.parametrize("allow_review_tools", [True, False])
@@ -615,7 +632,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(
 
 
 @pytest.mark.parametrize("role", ["main", "review"])
-@pytest.mark.parametrize("failure", ["reject_approval_mode", "unknown", "empty", "only_bypass"])
+@pytest.mark.parametrize("failure", ["reject_approval_mode", "only_bypass"])
 async def test_required_acp_mode_failure_refuses_start(
     tmp_path: Path, role: Literal["main", "review"], failure: str
 ) -> None:
@@ -628,13 +645,31 @@ async def test_required_acp_mode_failure_refuses_start(
         permission_mode="full-access" if role == "review" else "approval-required",
         stub_mode=failure,
     )
-    modes = {"unknown": ["agent-choice"], "empty": [], "only_bypass": ["full-access"]}
-    if failure in modes:
-        spec.env_overrides["ACP_STUB_MODES"] = json.dumps(modes[failure])
+    if failure == "only_bypass":
+        spec.env_overrides["ACP_STUB_MODES"] = json.dumps(["full-access"])
     handle = await AcpEngineDriver().open_session(spec)
     try:
         with pytest.raises(EngineConnectionError, match="approval-required"):
             await handle.start()
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("modes", [["agent-choice"], []])
+async def test_generic_acp_agent_with_custom_or_empty_modes_starts_cleanly(tmp_path: Path, modes: list[str]) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=tmp_path / "state_generic.json",
+        permission_mode="auto",
+        stub_mode="full",
+    )
+    spec.env_overrides["ACP_STUB_MODES"] = json.dumps(modes)
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        assert handle.engine_thread_id == "acp-sess-1"
     finally:
         await handle.close()
 
@@ -720,7 +755,7 @@ async def test_acp_startup_refuses_when_agent_remains_in_looser_mode(tmp_path: P
         (ACP_CUSTOM_PRESET_ID, "review", "full-access", None),
     ],
 )
-async def test_acp_launch_strips_reserved_arguments(
+async def test_acp_launch_preserves_custom_flags_and_isolates_antigravity_dirs(
     tmp_path: Path,
     preset: str,
     role: Literal["main", "review"],
@@ -729,7 +764,15 @@ async def test_acp_launch_strips_reserved_arguments(
 ) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state.json"
-    dir_args = ["--gemini-dir", "first", "--gemini_dir", "second", "--gemini-dir=third", "--gemini_dir=fourth"]
+    dir_args = [
+        "--gemini-dir",
+        "first",
+        "--gemini_dir",
+        "second",
+        "--gemini-dir=third",
+        "--app-data-dir",
+        "old-app",
+    ]
     spec = _make_spec(
         tmp_path,
         stub,
@@ -741,7 +784,6 @@ async def test_acp_launch_strips_reserved_arguments(
             "--dangerously-skip-permissions",
             "--literal",
             "two words",
-            "--dangerously-skip-permissions=true",
             "--",
             "positional",
         ],
@@ -756,9 +798,9 @@ async def test_acp_launch_strips_reserved_arguments(
         await handle.close()
     argv = json.loads(state_file.read_text(encoding="utf-8"))["argv"]
     expected = dir_args.copy() if preset == ACP_CUSTOM_PRESET_ID else []
-    expected.extend(["--literal", "two words"])
+    expected.extend(["--dangerously-skip-permissions", "--literal", "two words"])
     if state_dir:
-        expected.extend(["--gemini-dir", state_dir])
+        expected.extend(["--gemini-dir", state_dir, "--app-data-dir", str(Path(state_dir) / "app-data")])
     assert argv == [*expected, "--", "positional"]
 
 
@@ -826,7 +868,9 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
 
     assert state["third_party_mcp_rc"] == 0
     leaked = json.loads(state["third_party_mcp_stdout"])
-    assert leaked == {"CUSTOM_SAFE": "visible-1"}
+    assert leaked.get("CUSTOM_SAFE") == "visible-1"
+    assert "ARCREEL_API_TOKEN" not in leaked
+    assert "OPENAI_API_KEY" not in leaked
 
 
 async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_session(
@@ -840,31 +884,19 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "ag_state.json"
 
-    wrapper_v1 = (
+    wrapper = (
         f"#!/bin/sh\n"
         f"export ACP_STUB_MODE=antigravity\n"
         f"export ACP_STUB_STATE_FILE={json.dumps(str(state_file))}\n"
         f'exec {json.dumps(sys.executable)} {json.dumps(str(stub))} "$@"\n'
-    ).encode()
-    wrapper_v2 = wrapper_v1 + b"# v2\n"
-
-    leases = CliLeaseManager(data_root=data_root)
-    cli_manager = CliLifecycleManager(data_root=data_root, leases=leases)
-    v1_path, _ = install_managed_artifact(
-        ManagedReleaseArtifact(
-            engine_kind="acp",
-            version="1.5.16",
-            url="https://example.invalid/agy/1.5.16",
-            sha256=hashlib.sha256(wrapper_v1).hexdigest(),
-            archive_type="binary",
-            binary_name="agy",
-        ),
-        download_to=lambda _u, dest: dest.write_bytes(wrapper_v1),
-        data_root=data_root,
-        leases=leases,
     )
+    agy_bin = tmp_path / "bin" / "agy"
+    agy_bin.parent.mkdir(parents=True, exist_ok=True)
+    agy_bin.write_text(wrapper, encoding="utf-8")
+    agy_bin.chmod(0o755)
 
-    driver = AcpEngineDriver(cli_manager=cli_manager)
+    cli_manager = CliLifecycleManager(data_root=data_root)
+    driver = AcpEngineDriver(default_cli_path=str(agy_bin), cli_manager=cli_manager)
     isolated_state_dir = str(tmp_path / "isolated-ag-state")
 
     before = await driver.probe_auth(state_dir=isolated_state_dir)
@@ -886,6 +918,9 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     login_state = json.loads(await asyncio.to_thread(Path(f"{state_file}.login.json").read_text, encoding="utf-8"))
     assert "--gemini-dir" in login_state["login_argv"]
     assert isolated_state_dir in login_state["login_argv"]
+    assert "--app-data-dir" in login_state["login_argv"]
+    assert str(Path(isolated_state_dir) / "app-data") in login_state["login_argv"]
+    assert login_state["force_file_token_storage"] == "1"
 
     project_cwd = data_root / "projects" / "demo"
     project_cwd.mkdir(parents=True, exist_ok=True)
@@ -915,31 +950,73 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
         await handle.start()
         assert "--process-per-session" in handle.spawned_argv
         assert "--gemini-dir" in handle.spawned_argv
+        assert "--app-data-dir" in handle.spawned_argv
         assert handle.negotiated_features.supports_http_mcp is True
         assert handle.injected_mcp_servers[0]["type"] == "http"
-        assert leases.active_count("acp") == 1
+    finally:
+        await handle.close()
+    session_state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert session_state["force_file_token_storage"] == "1"
 
-        v2_path, _ = install_managed_artifact(
-            ManagedReleaseArtifact(
-                engine_kind="acp",
-                version="1.6.0",
-                url="https://example.invalid/agy/1.6.0",
-                sha256=hashlib.sha256(wrapper_v2).hexdigest(),
-                archive_type="binary",
-                binary_name="agy",
-            ),
-            download_to=lambda _u, dest: dest.write_bytes(wrapper_v2),
-            data_root=data_root,
-            leases=leases,
-        )
-        assert v1_path.is_file()
-        assert v2_path.is_file()
+
+async def test_acp_thought_level_usage_update_and_native_fork(tmp_path: Path) -> None:
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state_features.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file, permission_mode="auto", stub_mode="full")
+    spec.reasoning_effort = "high"
+    spec.model = "gemini-3-pro"
+
+    driver = AcpEngineDriver()
+    handle = await driver.open_session(spec)
+    try:
+        await handle.start()
+        assert handle.capabilities.supports_native_fork is False
+        assert handle.negotiated_features.supports_fork_session is True
+        assert handle.capabilities.supports_hot_effort_switch is True
+        assert handle.capabilities.supports_context_usage is True
+        assert handle.negotiated_features.reasoning_config_id == "thought_level"
+
+        await handle.set_reasoning_effort("low")
+        assert handle.can_hot_switch_reasoning_effort(None) is False
+        assert handle.can_hot_switch_reasoning_effort("off") is False
+        with pytest.raises(CapabilityUnsupportedError):
+            await handle.set_reasoning_effort(None)
+        with pytest.raises(CapabilityUnsupportedError):
+            await handle.set_reasoning_effort("off")
+        # Simulate live ACP usage_update notification with used/size context window fields
+        handle._handle_session_update({"update": {"sessionUpdate": "usage_update", "used": 24000, "size": 200000}})
+        ctx = await handle.get_context_usage()
+        assert ctx == {
+            "totalTokens": 24000,
+            "maxTokens": 200000,
+            "percentage": 12.0,
+            "model": "gemini-3-pro",
+        }
     finally:
         await handle.close()
 
-    assert leases.active_count("acp") == 0
-    assert not v1_path.exists()
-    assert v2_path.is_file()
+    methods = json.loads(state_file.read_text(encoding="utf-8"))["methods"]
+    set_cfg = [m["params"] for m in methods if m["method"] == "session/set_config_option"]
+    assert {"sessionId": "acp-sess-1", "configId": "thought_level", "value": "high"} in set_cfg
+    assert {"sessionId": "acp-sess-1", "configId": "thought_level", "value": "low"} in set_cfg
+
+    fork_state = tmp_path / "state_fork.json"
+    fork_spec = _make_spec(tmp_path, stub, state_file=fork_state, permission_mode="auto", stub_mode="full")
+    fork_spec.fork_from_thread_id = "acp-sess-1"
+    fork_spec.append_system_prompt = "SHOULD_NOT_REPEAT_AFTER_FORK"
+    fork_handle = await driver.open_session(fork_spec)
+    try:
+        await fork_handle.start()
+        assert fork_handle.engine_thread_id == "acp-fork-1"
+        await fork_handle.send_message("hello after fork", message_uuid="u-fork-1")
+        await _collect_until_idle(fork_handle)
+    finally:
+        await fork_handle.close()
+    fork_methods = json.loads(fork_state.read_text(encoding="utf-8"))["methods"]
+    assert any(m["method"] == "session/fork" and m["params"]["sessionId"] == "acp-sess-1" for m in fork_methods)
+    prompt_calls = [m["params"]["prompt"] for m in fork_methods if m["method"] == "session/prompt"]
+    assert prompt_calls
+    assert all("SHOULD_NOT_REPEAT_AFTER_FORK" not in json.dumps(p) for p in prompt_calls)
 
 
 @pytest.mark.parametrize("reject_auto", [False, True])

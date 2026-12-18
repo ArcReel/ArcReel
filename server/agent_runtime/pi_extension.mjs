@@ -172,9 +172,11 @@ class StreamableHttpMcpClient {
 }
 
 class StdioMcpClient {
-  constructor(command, args) {
+  constructor(command, args, options = {}) {
     this.command = command;
     this.args = args;
+    this.cwd = options.cwd || undefined;
+    this.extraEnv = options.env || {};
     this.proc = null;
     this.nextId = 1;
     this.pending = new Map();
@@ -182,9 +184,17 @@ class StdioMcpClient {
   }
 
   async initialize(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
+    const childEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (!k.toUpperCase().startsWith("ARCREEL_") && v !== undefined) {
+        childEnv[k] = v;
+      }
+    }
+    Object.assign(childEnv, this.extraEnv);
     this.proc = spawn(this.command, this.args, {
       stdio: ["pipe", "pipe", "ignore"],
-      env: process.env,
+      cwd: this.cwd,
+      env: childEnv,
     });
     const onProcError = (err) => {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -412,7 +422,12 @@ export default async function arcreelPiExtension(pi) {
             return headers;
           });
         } else if (srv.transport === "stdio" && srv.command && Array.isArray(srv.args)) {
-          client = new StdioMcpClient(srv.command, srv.args);
+          const env = {};
+          for (const [envKey, envVar] of Object.entries(srv.envVars || {})) {
+            const val = process.env[envVar];
+            if (val !== undefined) env[envKey] = val;
+          }
+          client = new StdioMcpClient(srv.command, srv.args, { cwd: srv.cwd, env });
         }
         if (!client) return;
         await client.initialize(startupDeadline - Date.now());

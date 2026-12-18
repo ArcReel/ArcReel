@@ -44,9 +44,9 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 - 如果服务中断，恢复后先查看队列。会话空闲时可以点「立即发送」。服务器会核对事件和任务回执，仍无法确认的消息显示「结果未知」，不会自动重发。请先检查对话和任务记录，以免重复生成。
 - 要改写已发送的消息，先处理剩余待发消息，再选「停止并从此处继续」。ArcReel 优先在这条消息之前创建原生分支。Harness 不支持或无法精确定位时，新会话只接收此前对话的文字摘要和改写内容。原会话保留为只读，已经提交的生成任务仍可查看，不会因此取消或重新提交。
 
-### CLI 探测与托管安装 {#cli-lifecycle}
+### CLI 探测与路径配置 {#cli-lifecycle}
 
-在「设置 → Agent → Harness」查看 Claude Code、Codex、Pi 和 Antigravity / ACP 的安装状态、版本、路径来源和活跃会话租约。点击「安装托管版本」查看下载和校验进度，也可以指定可执行文件路径。在下方的「运行设置」调整并发会话数和空闲会话清理延迟。
+在「设置 → Agent → Harness」查看 Claude Code、Codex、Pi 和 Antigravity / ACP 的安装状态、版本与路径来源，也可以为任意 Harness 指定显式可执行文件路径。在下方的「运行设置」调整并发会话数和空闲会话清理延迟。
 
 1. 打开「我的 Agent」，选择「添加 Agent」。选择「供应商模型」后，填写名称并选择供应商和 Harness。可以使用全部兼容模型，也可以点选一组模型。未指定默认模型时，新会话使用第一个可用模型。
 2. 使用「订阅账号（OAuth）」时，在 Claude Code、Codex 或 Antigravity 卡片上点击「连接账号」并登录。使用「本地 ACP 程序」时，选择预置程序，或点击「自定义命令」填写命令和参数。两种方式都可添加多个模型 ID，订阅账号还可选择探测到的模型。未指定默认模型时沿用 CLI 默认值。
@@ -69,13 +69,9 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
   - **Cursor** 将配置写入 `.cursor/mcp.json`。
   - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
 
-托管安装从官方发布源下载，校验 SHA-256 后装入数据目录的 `runtime/managed-cli`。Pi 使用[官方发行包](https://github.com/earendil-works/pi/releases)。点击「检查并更新」才会更新托管版本。校验失败时保留原版本，正在使用旧版的会话可以继续运行。
+Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用宿主机 `PATH` 或显式配置的可执行文件路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
 
-Docker 运行镜像内置 Node.js，桌面端由桌面应用提供。源码部署会在服务进程和登录 Shell 的 `PATH` 中查找系统 Node.js。Pi 官方独立发行包可直接运行。若自行用 npm 安装，可使用 `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`。
-
-使用供应商密钥时，ArcReel 根据 Pi 版本选择密钥引用格式。如果指定了包装脚本，请让它透传 `--version` 并输出 Pi 的版本号。无法识别版本时，请改用 Pi 可执行文件或托管版本。
-
-ArcReel 依次查找显式配置的路径、托管目录和登录 Shell 的 `PATH`。要改用托管版本，请先清除显式路径。显式路径经 `realpath` 校验，不能指向项目目录或托管目录以外的 ArcReel 数据目录。
+ArcReel 依次查找显式配置的路径、对应环境变量和登录 Shell 的 `PATH`。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 
 ## 2. OAuth 登录与团队合规指引 {#oauth-and-compliance}
 
@@ -89,7 +85,7 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 在无桌面环境的 Linux 服务器或 Docker 容器中，点击登录后 ArcReel 会直接在网页端提供设备码或「打开授权页 → 粘贴回调 URL」流程，无需 SSH 到宿主机执行命令。
 
-为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各 Harness 对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`）；若某条接入配置了默认卷之外的自定义 `state_dir`，也须将该路径一并挂载持久化，详见[持久化目录](../ops/deployment.md#sqlite-volumes)与[备份与恢复](../ops/deployment.md#backup-and-restore)。冷恢复会话时，若底层 Harness 上报了明确的账号身份（如邮箱或账号标识），ArcReel 会核对宿主与账号身份并在不一致时阻断发送、提示重选，防止静默串号；注意 Antigravity 未返回邮箱时会退回以状态目录推导身份，因此同一状态目录内的账号切换无法被自动识别。
+为确保容器重建后登录态不丢失，请在 Compose 配置中挂载各 Harness 对应的状态卷（`claude_data`、`codex_data`、`gemini_data`、`pi_data`）；若某条接入配置了默认卷之外的自定义 `state_dir`，也须将该路径一并挂载持久化（Antigravity 多配置隔离会同时隔离 `--gemini-dir`、`--app-data-dir` 与文件令牌存储），详见[持久化目录](../ops/deployment.md#sqlite-volumes)与[备份与恢复](../ops/deployment.md#backup-and-restore)。冷恢复会话时，若检测到当前登录的订阅账号与创建该会话时不同，对话栏会显示非阻断提示，继续发送将使用当前登录账号并更新会话绑定。
 
 ### 2.3 团队共享实例合规引导 {#team-compliance}
 

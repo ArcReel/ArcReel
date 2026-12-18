@@ -16,7 +16,7 @@ from lib.mcp_registry.models import (
     partition_plain_and_secret_mapping,
     resolve_effective_mcp_servers,
 )
-from server.agent_runtime.process_env import build_allowlisted_base_env, build_third_party_mcp_env
+from server.agent_runtime.process_env import build_sanitized_host_env, build_third_party_mcp_env
 
 
 def test_secret_store_roundtrip_and_tamper_rejection(tmp_path: Path) -> None:
@@ -98,10 +98,11 @@ def test_env_expansion_and_third_party_env_strictly_block_arcreel_and_media_secr
     assert expand_env_references("${ARK_API_KEY}-${DATABASE_URL}-${AUTH_PASSWORD}", host_env=host_env) == "--"
     assert expand_env_references("Bearer ${GITHUB_PAT}", host_env=host_env) == "Bearer ghp_external_user_token"
 
-    base_env = build_allowlisted_base_env(host_env)
+    base_env = build_sanitized_host_env(host_env)
     assert base_env["PATH"] == "/usr/bin:/bin"
     assert base_env["LANG"] == "en_US.UTF-8"
     assert base_env["LC_ALL"] == "en_US.UTF-8"
+    assert base_env["GITHUB_PAT"] == "ghp_external_user_token"
     for forbidden in (
         "AUTH_PASSWORD",
         "AUTH_TOKEN_SECRET",
@@ -112,7 +113,6 @@ def test_env_expansion_and_third_party_env_strictly_block_arcreel_and_media_secr
         "GEMINI_API_KEY",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
-        "GITHUB_PAT",
     ):
         assert forbidden not in base_env
 
@@ -435,7 +435,7 @@ def test_stdio_target_controls_credential_inheritance(mode, command, args, inher
 
 def test_third_party_mcp_omits_host_ssh_agent():
     host = {"SSH_AUTH_SOCK": "/tmp/fixture-agent", "PATH": "/service"}
-    assert build_allowlisted_base_env(host)["SSH_AUTH_SOCK"] == host["SSH_AUTH_SOCK"]
+    assert build_sanitized_host_env(host)["SSH_AUTH_SOCK"] == host["SSH_AUTH_SOCK"]
     assert build_third_party_mcp_env(host_env=host) == {"PATH": "/service"}
 
 

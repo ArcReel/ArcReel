@@ -14,7 +14,6 @@ import type {
   QueuedMessageAction,
   SkillInfo,
   CliEngineStatus,
-  CliJobStatus,
   CliStatusListResponse,
   CreateMcpServerRequest,
   DiscoveredMcpServer,
@@ -406,8 +405,9 @@ export const agentApi = {
     return apiTransport.request("/agent/protocols", { signal: options.signal });
   },
 
-  async listAcpRegistry(options: { signal?: AbortSignal } = {}): Promise<AcpRegistryResponse> {
-    return apiTransport.request("/agent/acp/registry", { signal: options.signal });
+  async listAcpRegistry(options: { signal?: AbortSignal; refresh?: boolean } = {}): Promise<AcpRegistryResponse> {
+    const query = options.refresh ? "?refresh=true" : "";
+    return apiTransport.request(`/agent/acp/registry${query}`, { signal: options.signal });
   },
 
   async installAcpRegistryEntry(
@@ -588,24 +588,6 @@ export const agentApi = {
       method: "PUT",
       body: JSON.stringify({ cli_path: cliPath }),
     });
-  },
-
-  async installAgentCli(engineKind: string, version?: string | null): Promise<CliJobStatus> {
-    return apiTransport.request(`/agent/cli/${encodeURIComponent(engineKind)}/install`, {
-      method: "POST",
-      body: JSON.stringify(version ? { version } : {}),
-    });
-  },
-
-  async updateAgentCli(engineKind: string, version?: string | null): Promise<CliJobStatus> {
-    return apiTransport.request(`/agent/cli/${encodeURIComponent(engineKind)}/update`, {
-      method: "POST",
-      body: JSON.stringify(version ? { version } : {}),
-    });
-  },
-
-  async getAgentCliJob(jobId: string, options: { signal?: AbortSignal } = {}): Promise<CliJobStatus> {
-    return apiTransport.request(`/agent/cli/jobs/${encodeURIComponent(jobId)}`, { signal: options.signal });
   },
 
   async listMcpServers(

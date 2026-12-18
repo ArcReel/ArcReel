@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.permissions import PERMISSION_MODES, PermissionMode, permission_fallback_reason
+from lib.agent.permissions import PERMISSION_MODES, PermissionMode
 from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
@@ -15,11 +15,9 @@ from lib.agent.session_config import (
     MissingAgentError,
     ResolvedRuntimeSource,
 )
-from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.context_usage import ContextUsageTracker
 from server.agent_runtime.driver import (
@@ -27,7 +25,7 @@ from server.agent_runtime.driver import (
     CapabilityUnsupportedError,
     EngineAccountMismatchError,
     EngineError,
-    EngineSessionSpec,
+    EngineSessionHandle,
 )
 from server.agent_runtime.drivers.claude_code import copy_claude_thread_for_switch
 from server.agent_runtime.models import SessionMeta
@@ -39,7 +37,6 @@ from server.agent_runtime.session_models import (
     SessionConfigSwitchError,
     SessionTranscriptTransferError,
     SwitchMode,
-    build_process_env_overrides,
     make_agent_startup_error,
 )
 
@@ -47,6 +44,15 @@ if TYPE_CHECKING:
     from server.agent_runtime.session_manager import SessionManager
 
 logger = logging.getLogger(__name__)
+
+
+def _handle_supports_hot_effort(handle: EngineSessionHandle, target_effort: ReasoningEffort | None) -> bool:
+    if not handle.capabilities.supports_hot_effort_switch:
+        return False
+    checker = getattr(handle, "can_hot_switch_reasoning_effort", None)
+    if callable(checker):
+        return bool(checker(target_effort))
+    return True
 
 
 class SessionConfigSwitcher:
@@ -153,7 +159,9 @@ class SessionConfigSwitcher:
 
         if managed is not None:
             can_hot_switch = (
-                same_source and same_effort and (same_model or managed.handle.capabilities.supports_hot_model_switch)
+                same_source
+                and (same_effort or _handle_supports_hot_effort(managed.handle, target_reasoning_effort))
+                and (same_model or managed.handle.capabilities.supports_hot_model_switch)
             )
             if (
                 not same_model
@@ -221,6 +229,7 @@ class SessionConfigSwitcher:
             effective_permission=effective_permission,
             same_source=same_source,
             same_model=same_model,
+            same_effort=same_effort,
             same_permission=same_permission,
             new_account_ref=new_managed.account_ref if new_managed is not None else target_account,
             clear_context=clear_context,
@@ -229,9 +238,12 @@ class SessionConfigSwitcher:
 
         if resident := new_managed or managed:
             effective_permission = resident.permission_mode
-            resident.permissions.fallback_reason = permission_fallback_reason(
+            resident.permissions.fallback_reason = resident.handle.capabilities.fallback_reason(
                 target_permission_mode, effective_permission
             )
+            fallback_reason = resident.permissions.fallback_reason
+        else:
+            fallback_reason = driver.capabilities.fallback_reason(target_permission_mode, effective_permission)
         if new_managed is not None and managed is not None:
             await self._host._lifecycle.teardown_managed(managed, close_channel=False)
 
@@ -252,7 +264,7 @@ class SessionConfigSwitcher:
             clear_context=clear_context,
             extra_broadcast={
                 **(extra_broadcast or {}),
-                "permission_fallback_reason": permission_fallback_reason(target_permission_mode, effective_permission),
+                "permission_fallback_reason": fallback_reason,
             },
         )
         return switch_mode
@@ -306,13 +318,17 @@ class SessionConfigSwitcher:
         *,
         managed: ManagedSession,
         same_model: bool,
+        same_effort: bool,
         same_permission: bool,
         target_model: str | None,
+        target_reasoning_effort: ReasoningEffort | None,
         effective_permission: PermissionMode,
     ) -> None:
         try:
             if not same_model:
                 await managed.handle.set_model(target_model)
+            if not same_effort:
+                await managed.handle.set_reasoning_effort(target_reasoning_effort)
             if not same_permission:
                 await managed.handle.set_permission_mode(effective_permission)
         except Exception as exc:
@@ -329,14 +345,16 @@ class SessionConfigSwitcher:
         managed: ManagedSession,
         meta: SessionMeta,
         same_model: bool,
+        same_effort: bool,
         same_permission: bool,
     ) -> None:
-        # ACP cannot revert to an unset default model (`None`) and may silently ignore
+        # ACP cannot revert to an unset default model/effort (`None`) and may silently ignore
         # permission relaxation rejections, so close the handle when rollback cannot be
         # verified on the remote engine.
         can_verify_model = same_model or meta.model is not None
+        can_verify_effort = same_effort or _handle_supports_hot_effort(managed.handle, meta.reasoning_effort)
         can_verify_permission = same_permission or managed.engine_kind != "acp"
-        if not (can_verify_model and can_verify_permission):
+        if not (can_verify_model and can_verify_effort and can_verify_permission):
             await self._close_hot_switch_resident(
                 session_id=session_id, managed=managed, reason="hot switch rollback unverified"
             )
@@ -348,6 +366,8 @@ class SessionConfigSwitcher:
             try:
                 if not same_model:
                     await managed.handle.set_model(meta.model)
+                if not same_effort:
+                    await managed.handle.set_reasoning_effort(meta.reasoning_effort)
                 if not same_permission:
                     await managed.handle.set_permission_mode(meta.permission_mode)
             except BaseException:
@@ -418,59 +438,12 @@ class SessionConfigSwitcher:
         locale: str,
         target_account: str | None,
     ) -> str | None:
+        del session_id, meta, target_model, target_reasoning_effort, effective_permission, locale
         connection = runtime_source.connection
-        api_binding = runtime_source.api_binding
-        is_oauth = connection is not None and connection.source_kind == "oauth"
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(resolved_engine_kind)
         live_account = await self._host._lifecycle.resolve_live_account_ref(driver, connection, explicit_cli_path)
-        expected_account = target_account or (connection.account_ref if is_oauth and connection is not None else None)
-        if is_oauth and expected_account and live_account is None:
-            stderr_lines: list[str] = []
-
-            def _on_identity_stderr(line: str) -> None:
-                logger.warning("agent engine stderr (%s): %s", resolved_engine_kind, redact_diagnostic_text(line))
-                if len(stderr_lines) < 200:
-                    stderr_lines.append(line)
-
-            identity_spec = EngineSessionSpec(
-                explicit_cli_path=explicit_cli_path,
-                session_id=session_id,
-                project_name=meta.project_name,
-                project_cwd=self._host._project_cwd(meta.project_name),
-                data_root=self._host.data_root,
-                user_id=DEFAULT_USER_ID,
-                role="main",
-                connection=connection,
-                api_binding=api_binding,
-                model=target_model,
-                reasoning_effort=target_reasoning_effort,
-                permission_mode=effective_permission,
-                locale=locale,
-                env_overrides=build_process_env_overrides(
-                    api_binding=api_binding,
-                    model=target_model,
-                    role="main",
-                ),
-                pricing=runtime_source.pricing,
-                on_stderr=_on_identity_stderr,
-            )
-            try:
-                return await self._host._lifecycle.verify_live_account_via_initialize(
-                    driver=driver,
-                    spec=identity_spec,
-                    expected_account_ref=expected_account,
-                )
-            except EngineAccountMismatchError:
-                raise
-            except (EngineError, OSError, TimeoutError, RuntimeError, ValueError) as exc:
-                raise make_agent_startup_error(
-                    exc,
-                    project_name=meta.project_name,
-                    session_id=session_id,
-                    sdk_stderr="\n".join(stderr_lines),
-                ) from exc
-        self._host._lifecycle.verify_account_identity(target_account, live_account)
-        return live_account
+        self._host._lifecycle.note_account_change(target_account, live_account)
+        return live_account or target_account
 
     async def _commit_config_switch(
         self,
@@ -494,6 +467,7 @@ class SessionConfigSwitcher:
         effective_permission: PermissionMode,
         same_source: bool,
         same_model: bool,
+        same_effort: bool,
         same_permission: bool,
         new_account_ref: str | None,
         clear_context: bool,
@@ -523,8 +497,10 @@ class SessionConfigSwitcher:
                     await self._apply_hot_switch_locked(
                         managed=managed,
                         same_model=same_model,
+                        same_effort=same_effort,
                         same_permission=same_permission,
                         target_model=target_model,
+                        target_reasoning_effort=target_reasoning_effort,
                         effective_permission=effective_permission,
                     )
                     effective_permission = managed.handle.capabilities.resolve_permission_mode(effective_permission)
@@ -588,6 +564,7 @@ class SessionConfigSwitcher:
                         managed=managed,
                         meta=meta,
                         same_model=same_model,
+                        same_effort=same_effort,
                         same_permission=same_permission,
                     )
             if isinstance(exc, (SessionBusyError, SessionConfigSwitchError)):

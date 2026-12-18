@@ -9,10 +9,8 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mappin
 from pathlib import Path
 from typing import Any, ClassVar
 
-from lib.agent.cli_lifecycle import CliLease
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.logging_utils import redact_diagnostic_text
-from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     EngineError,
     EngineInputNotSentError,
@@ -150,8 +148,6 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
     stderr_log_prefix: ClassVar[str] = "agent"
 
     _spec: EngineSessionSpec
-    _cli_manager: CliLifecycleManager
-    _cli_lease: CliLease | None
     _process: asyncio.subprocess.Process | None
     _stdout_task: asyncio.Task[None] | None
     _stderr_task: asyncio.Task[None] | None
@@ -170,7 +166,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
             logger.debug("background session teardown raised: %s", exc)
 
     async def _run_close_once(self, close_impl: Callable[[], Coroutine[Any, Any, None]]) -> None:
-        """Run teardown once in a shielded task so caller cancellation never strands leases, temp dirs, or sentinels."""
+        """Run teardown once in a shielded task so caller cancellation never strands temp dirs or sentinels."""
         task = getattr(self, "_close_task", None)
         if task is None:
             self._closed = True
@@ -232,12 +228,6 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
         if self._temp_dir is not None:
             temp_dir, self._temp_dir = self._temp_dir, None
             shutil.rmtree(temp_dir, ignore_errors=True)
-
-    async def _release_cli_lease(self) -> None:
-        if self._cli_lease is not None:
-            lease = self._cli_lease
-            self._cli_lease = None
-            await self._cli_manager.release_lease(lease)
 
 
 __all__ = [

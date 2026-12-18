@@ -1,7 +1,6 @@
 """Direct Claude Code CLI engine driver over NDJSON stream-json stdio (zero SDK dependency)."""
 
 import asyncio
-import base64
 import contextlib
 import hashlib
 import json
@@ -10,7 +9,6 @@ import os
 import re
 import shutil
 import struct
-import sys
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -21,7 +19,8 @@ from urllib.parse import urlparse
 
 import httpx2
 
-from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
+from arcreel_catalog_core import ReasoningEffort
+from lib.agent.cli_lifecycle import resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
@@ -63,14 +62,6 @@ from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
-_ARCREEL_SOURCE_ROOT = Path(__file__).resolve().parents[3]
-ISOLATED_MCP_STDIO_LAUNCHER_ARGS = (
-    "-I",
-    "-c",
-    f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
-)
-
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
 _CONTROL_REQUEST_TIMEOUT_S = 30.0
@@ -110,7 +101,10 @@ def _is_running_as_root() -> bool:
 def _claude_code_capabilities() -> EngineCapabilities:
     if _is_running_as_root():
         return CLAUDE_CODE_CAPABILITIES.model_copy(
-            update={"supported_permission_modes": ["approval-required", "auto-accept-edits"], "native_auto": False}
+            update={
+                "supported_permission_modes": ["approval-required", "auto-accept-edits", "auto"],
+                "root_prohibits_full_access": True,
+            }
         )
     return CLAUDE_CODE_CAPABILITIES
 
@@ -392,7 +386,6 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._cli_path = cli_path
         self._limits_cache = limits_cache
         self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
-        self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._mcp_env_vars: dict[str, str] = {}
@@ -443,29 +436,36 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
                 if srv.transport == "stdio" and srv.command:
-                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{index}"
-                    payload = {"command": srv.command, "args": srv.args, "cwd": srv.cwd, "env": srv.env}
-                    mcp_env[payload_var] = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
-                    servers[srv.name] = {
+                    stdio_entry: dict[str, Any] = {
                         "type": "stdio",
-                        "command": sys.executable,
-                        "args": [*ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", payload_var],
+                        "command": srv.command,
+                        "args": list(srv.args),
                     }
+                    if srv.cwd:
+                        stdio_entry["cwd"] = srv.cwd
+                    if srv.env:
+                        env_refs: dict[str, str] = {}
+                        for number, (env_k, env_v) in enumerate(srv.env.items()):
+                            env_name = f"ARCREEL_MCP_ENV_{index}_{number}"
+                            mcp_env[env_name] = env_v
+                            env_refs[env_k] = f"${{{env_name}}}"
+                        stdio_entry["env"] = env_refs
+                    servers[srv.name] = stdio_entry
                 elif srv.transport == "http" and srv.url:
                     if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
                         logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
                         continue
                     url_var = f"ARCREEL_MCP_URL_{index}"
                     mcp_env[url_var] = srv.url
-                    entry: dict[str, Any] = {"type": "http", "url": f"${{{url_var}}}"}
+                    http_entry: dict[str, Any] = {"type": "http", "url": f"${{{url_var}}}"}
                     if srv.headers:
                         headers = {}
                         for number, (name, value) in enumerate(srv.headers.items()):
                             env_name = f"ARCREEL_MCP_HDR_{index}_{number}"
                             mcp_env[env_name] = value
                             headers[name] = f"${{{env_name}}}"
-                        entry["headers"] = headers
-                    servers[srv.name] = entry
+                        http_entry["headers"] = headers
+                    servers[srv.name] = http_entry
 
         self._mcp_env_vars = mcp_env
         if not servers and not self._spec.mcp_servers:
@@ -553,26 +553,12 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             raise
 
     async def _start(self) -> None:
-        if self._cli_lease is not None:
-            cli_path = self._cli_lease.executable_path
-        else:
-            lease_manager = self._cli_manager.leases
-
-            def acquire_cli() -> str:
-                with lease_manager.transaction():
-                    path = _require_claude_cli_path(
-                        self._cli_path,
-                        data_root=self._spec.data_root,
-                        project_cwd=self._spec.project_cwd,
-                    )
-                    self._cli_lease = lease_manager.acquire(
-                        engine_kind="claude_code",
-                        executable_path=path,
-                        session_id=self._spec.session_id,
-                    )
-                    return path
-
-            cli_path = await run_sync_transaction(acquire_cli)
+        cli_path = await run_sync_transaction(
+            _require_claude_cli_path,
+            self._cli_path,
+            data_root=self._spec.data_root,
+            project_cwd=self._spec.project_cwd,
+        )
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(cli_path, mcp_path)
@@ -826,6 +812,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
     async def set_model(self, model: str | None) -> None:
         await self._send_control_request({"subtype": "set_model", "model": model})
 
+    async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
+        del effort
+        raise EngineConnectionError("Claude Code requires reconnecting to change reasoning effort")
+
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = self.capabilities.resolve_permission_mode(
             "approval-required" if self._spec.role == "review" else mode
@@ -866,7 +856,6 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 fail_pending_futures(self._pending_controls, EngineConnectionError("Claude Code session closed"))
                 self._event_queue.put_nowait(None)
                 await run_sync_transaction(self._cleanup_temp_dir)
-                await self._release_cli_lease()
 
         await self._run_close_once(_do_close)
 

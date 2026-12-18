@@ -1,11 +1,7 @@
 """Integration tests for MCP registry REST API, real stdio launcher isolation, CLI lifecycle API, and review isolation."""
 
 import asyncio
-import base64
 import json
-import os
-import subprocess
-import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -24,7 +20,6 @@ from lib.project.project_manager import ProjectManager
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.delegation import DelegatedSessionSpec
 from server.agent_runtime.driver import DriverRegistry
-from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.session_manager import DriverDelegatedSessionRunner, SessionManager
@@ -180,74 +175,6 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
         assert rows["cli"]["missing_secret_keys"] == ["TOKEN"]
         assert rows["http"]["missing_secret_keys"] == ["EXA_API_KEY"]
         assert all(row["needs_secrets"] for row in rows.values())
-
-
-def test_mcp_stdio_launcher_real_subprocess_never_receives_arcreel_or_media_secrets(tmp_path: Path) -> None:
-    child_code = "import json, os, sys; print(json.dumps([dict(os.environ), sys.argv[1:], os.getcwd()]))"
-    target_dir = tmp_path / "child cwd"
-    target_dir.mkdir()
-    config = {
-        "command": sys.executable,
-        "args": ["-c", child_code, "${LITERAL_TEST_ARG}", "two words"],
-        "cwd": str(target_dir),
-        "env": {
-            "MY_MCP_SECRET": "allowed-third-party-secret",
-            "ARCREEL_API_TOKEN": "attempted-override-must-be-dropped",
-            "ARK_API_KEY": "attempted-media-key-must-be-dropped",
-        },
-    }
-    payload = base64.urlsafe_b64encode(json.dumps(config).encode()).decode("ascii")
-
-    parent_env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
-    parent_env.update(
-        {
-            "LITERAL_TEST_ARG": "literal-must-stay-unexpanded",
-            "ARCREEL_API_TOKEN": "parent-embedded-jwt-secret",
-            "ARCREEL_SESSION_MCP_TOKEN": "arcreel-sess-parent-secret",
-            "AUTH_PASSWORD": "parent-admin-password",
-            "DATABASE_URL": "postgresql://u:p@host/db",
-            "ARK_API_KEY": "parent-ark-secret",
-            "GEMINI_API_KEY": "parent-gemini-secret",
-            "OPENAI_API_KEY": "parent-openai-secret",
-            "ANTHROPIC_API_KEY": "parent-anthropic-secret",
-            "ARCREEL_MCP_STDIO_PAYLOAD_1": payload,
-            "ARCREEL_MCP_STDIO_PAYLOAD_2": "other-server-payload-must-be-dropped",
-        }
-    )
-
-    shadow = tmp_path / "server"
-    shadow.mkdir()
-    for module in ("__init__.py", "mcp_stdio_launcher.py"):
-        (shadow / module).write_text("open('shadow-imported', 'w').close()\n", encoding="utf-8")
-
-    completed = subprocess.run(
-        [sys.executable, *ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_1"],
-        capture_output=True,
-        text=True,
-        env=parent_env,
-        cwd=str(tmp_path),
-        timeout=15,
-        check=True,
-    )
-    child_env, child_args, child_cwd = json.loads(completed.stdout)
-    assert not (tmp_path / "shadow-imported").exists()
-    assert child_args == ["${LITERAL_TEST_ARG}", "two words"]
-    assert Path(child_cwd) == target_dir.resolve()
-
-    assert child_env["MY_MCP_SECRET"] == "allowed-third-party-secret"
-    for forbidden in (
-        "ARCREEL_API_TOKEN",
-        "ARCREEL_SESSION_MCP_TOKEN",
-        "ARCREEL_MCP_STDIO_PAYLOAD_1",
-        "ARCREEL_MCP_STDIO_PAYLOAD_2",
-        "AUTH_PASSWORD",
-        "DATABASE_URL",
-        "ARK_API_KEY",
-        "GEMINI_API_KEY",
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-    ):
-        assert forbidden not in child_env
 
 
 async def test_session_manager_and_review_delegation_respect_mcp_registry_boundaries(
@@ -479,30 +406,20 @@ async def test_retirement_removes_only_project_memory(session_factory):
         assert await db.get(AgentMemorySearchDoc, ("user", "demo", "page.md")) is not None
 
 
-@pytest.mark.parametrize(("method", "action"), [("PUT", "path"), ("POST", "install"), ("POST", "update")])
-async def test_cli_mutations_require_creator_identity(session_factory, tmp_path, monkeypatch, method, action):
-    from server.agent_runtime.cli_manager import CliJobStatus
+async def test_cli_mutations_require_creator_identity(session_factory, tmp_path, monkeypatch):
     from server.http.auth import EMBEDDED_AGENT_SUB, create_token
 
     async def _probe_version(*_args, **_kwargs) -> str:
         return "1"
 
     manager = CliLifecycleManager(data_root=tmp_path, version_probe=_probe_version)
-    job = CliJobStatus("example", "claude_code", "install", "queued", "queued", 0)
-
-    async def _return_job(*_args, **_kwargs) -> CliJobStatus:
-        return job
-
-    monkeypatch.setattr(manager, "start_managed_install", _return_job)
-    monkeypatch.setattr(manager, "start_controlled_update", _return_job)
     app = _build_test_app(session_factory, cli_manager=manager)
     del app.dependency_overrides[get_current_user]
     monkeypatch.setenv("AUTH_ENABLED", "true")
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
-        route = f"/api/v1/agent/cli/claude_code/{action}"
         for subject, expected in ((EMBEDDED_AGENT_SUB, 403), ("admin", 200)):
             headers = {"Authorization": f"Bearer {create_token(subject)}"}
-            response = await client.request(method, route, json={}, headers=headers)
+            response = await client.put("/api/v1/agent/cli/claude_code/path", json={}, headers=headers)
             assert response.status_code == expected
             assert (await client.get("/api/v1/agent/cli/status", headers=headers)).status_code == expected
 

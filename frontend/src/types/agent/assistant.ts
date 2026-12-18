@@ -46,9 +46,11 @@ export interface EngineCapabilities {
   supports_questions: boolean;
   supports_approvals: boolean;
   supports_hot_model_switch: boolean;
+  supports_hot_effort_switch?: boolean;
   supports_context_usage: boolean;
   usage_reporting: "per_request" | "per_turn" | "unavailable";
   supports_account_limits: boolean;
+  root_prohibits_full_access?: boolean;
 }
 
 export interface PendingApproval {
