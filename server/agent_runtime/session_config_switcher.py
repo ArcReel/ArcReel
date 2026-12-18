@@ -174,6 +174,9 @@ class SessionConfigSwitcher:
             # Claude only permits bypassPermissions if launched with the bypass flag.
             if resolved_engine_kind == "claude_code" and not same_permission and effective_permission == "full-access":
                 can_hot_switch = False
+            # Direct Pi sessions (without custom api_binding) pass --model only at process launch.
+            if not same_model and resolved_engine_kind == "pi" and api_binding is None:
+                can_hot_switch = False
             if can_hot_switch:
                 switch_mode = "hot"
             else:
@@ -520,7 +523,8 @@ class SessionConfigSwitcher:
                     permission_mode=effective_permission,
                     engine_kind=resolved_engine_kind,
                     account_ref=new_account_ref,
-                    account_ref_provided=not same_source,
+                    account_ref_provided=not same_source
+                    or (new_account_ref is not None and new_account_ref != meta.account_ref),
                     engine_thread_id=new_managed.handle.engine_thread_id if new_managed else None,
                     clear_context_usage=clear_context,
                     defaults=defaults,

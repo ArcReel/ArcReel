@@ -1005,6 +1005,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             await self._rpc_command({"type": "set_model", "provider": provider, "modelId": cleaned})
         self._current_model = cleaned
 
+    def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
+        return effort is not None
+
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         level = _pi_thinking_level(effort) or "off"
         await self._rpc_command({"type": "set_thinking_level", "level": level})

@@ -69,7 +69,7 @@ To connect an external agent, open **Settings → Agent → External Access**. A
   - **Cursor** — Add the configuration to `.cursor/mcp.json`.
   - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 
-The Docker runtime image pre-bundles the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js so unified provider API-key users work out of the box. Claude Code, Codex, Antigravity, and other local ACP agents reuse executables on the host `PATH` or an explicit configured path (local ACP presets also discover and cache entries from the official ACP Registry). For a manual npm installation of Pi in source deployments, run `npm install -g @earendil-works/pi-coding-agent`.
+The Docker runtime image pre-bundles the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js so unified provider API-key users work out of the box. Claude Code, Codex, Antigravity, and other local ACP agents reuse executables on the runtime environment's `PATH` (the host for source deployments, or binaries installed/mounted inside the container for Docker deployments) or an explicit configured path (local ACP presets also discover and cache entries from the official ACP Registry). For a manual npm installation of Pi in source deployments, run `npm install -g @earendil-works/pi-coding-agent`.
 
 ArcReel checks explicit paths first, then the matching environment variable, then the login shell `PATH`. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 

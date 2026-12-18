@@ -64,6 +64,9 @@ if [ "$(id -u)" -eq 0 ]; then
 
     if [ "$projects_uid" != "$active_uid" ] || [ "$projects_gid" != "$active_gid" ]; then
         chown -R "$active_uid:$active_gid" /app/projects 2>/dev/null || true
+    else
+        # Upgrade path: host user may own /app/projects while previous root containers left root-owned files inside.
+        find /app/projects -uid 0 -exec chown "$active_uid:$active_gid" {} + 2>/dev/null || true
     fi
     chown -R "$active_uid:$active_gid" "$ARCREEL_HOME" 2>/dev/null || true
 

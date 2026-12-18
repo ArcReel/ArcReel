@@ -293,7 +293,7 @@ export function AcpPresetPicker({ entries, loadingRegistry, presetId, onSelect, 
           )}
         </div>
       </div>
-      {entries.length > 6 && (
+      {(entries.length > 6 || query.length > 0) && (
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}

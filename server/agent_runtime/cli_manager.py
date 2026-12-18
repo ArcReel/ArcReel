@@ -1,6 +1,7 @@
 """Runtime Agent CLI status manager: host PATH / explicit path resolution and version probing."""
 
 import asyncio
+import contextlib
 import logging
 import shutil
 from collections.abc import Awaitable, Mapping
@@ -62,12 +63,16 @@ async def _probe_cli_version(
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=5.0)
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
         return None
     if proc.returncode != 0:
         return None
-    text = (out or err).decode("utf-8", errors="replace").strip()
+    out_text = out.decode("utf-8", errors="replace").strip()
+    err_text = err.decode("utf-8", errors="replace").strip()
+    text = out_text or err_text
     return text.splitlines()[0].strip() if text else None
 
 

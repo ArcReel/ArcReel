@@ -111,6 +111,7 @@ class AcpNegotiatedFeatures:
     supports_fork_session: bool = False
     supports_antigravity_system_prompt_append: bool = False
     supports_set_model: bool = False
+    model_config_id: str | None = None
     available_mode_ids: tuple[str, ...] | None = None
     current_mode_id: str | None = None
     available_models: tuple[dict[str, Any], ...] = ()
@@ -197,10 +198,11 @@ def _extract_config_option_values(opt: Mapping[str, Any]) -> tuple[str, ...]:
 
 def _parse_acp_config_options(
     raw_options: Any,
-) -> tuple[bool, str | None, tuple[str, ...], tuple[dict[str, Any], ...]]:
+) -> tuple[bool, str | None, str | None, tuple[str, ...], tuple[dict[str, Any], ...]]:
     if not isinstance(raw_options, list):
-        return False, None, (), ()
+        return False, None, None, (), ()
     supports_model = False
+    model_config_id: str | None = None
     reasoning_config_id: str | None = None
     reasoning_values: tuple[str, ...] = ()
     parsed: list[dict[str, Any]] = []
@@ -212,12 +214,14 @@ def _parse_acp_config_options(
         opt_cat = str(opt.get("category") or "").strip().lower()
         if opt_id == "model" or opt_cat == "model":
             supports_model = True
+            if model_config_id is None and opt_id:
+                model_config_id = opt_id
         if reasoning_config_id is None and (
             opt_id.lower() in _REASONING_CONFIG_IDS or opt_cat in _REASONING_CONFIG_IDS
         ):
             reasoning_config_id = opt_id or opt_cat
             reasoning_values = _extract_config_option_values(opt)
-    return supports_model, reasoning_config_id, reasoning_values, tuple(parsed)
+    return supports_model, model_config_id, reasoning_config_id, reasoning_values, tuple(parsed)
 
 
 def _resolve_acp_reasoning_value(effort: str | None, available_values: Sequence[str]) -> str | None:
@@ -332,6 +336,7 @@ def negotiate_acp_capabilities(
     available_mode_ids: tuple[str, ...] | None = None
     current_mode_id: str | None = None
     available_models: list[dict[str, Any]] = []
+    model_config_id: str | None = None
     reasoning_config_id: str | None = None
     reasoning_option_values: tuple[str, ...] = ()
     config_options: tuple[dict[str, Any], ...] = ()
@@ -356,8 +361,8 @@ def negotiate_acp_capabilities(
             available_models = [dict(item) for item in raw_models if isinstance(item, dict)]
             if available_models:
                 supports_set_model = True
-        cfg_model, reasoning_config_id, reasoning_option_values, config_options = _parse_acp_config_options(
-            session_result.get("configOptions")
+        cfg_model, model_config_id, reasoning_config_id, reasoning_option_values, config_options = (
+            _parse_acp_config_options(session_result.get("configOptions"))
         )
         if cfg_model:
             supports_set_model = True
@@ -400,6 +405,7 @@ def negotiate_acp_capabilities(
         supports_fork_session=supports_fork_session,
         supports_antigravity_system_prompt_append=supports_ag_sys_append,
         supports_set_model=supports_set_model,
+        model_config_id=model_config_id,
         available_mode_ids=available_mode_ids,
         current_mode_id=current_mode_id,
         available_models=tuple(available_models),
@@ -1209,20 +1215,24 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
 
         if kind == "config_option_update":
-            cfg_model, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(update.get("configOptions"))
-            self._features = replace(
-                self._features,
-                supports_set_model=self._features.supports_set_model or cfg_model,
-                reasoning_config_id=reasoning_id or self._features.reasoning_config_id,
-                reasoning_option_values=reasoning_vals or self._features.reasoning_option_values,
-                config_options=cfg_opts or self._features.config_options,
-            )
-            self._capabilities = self._capabilities.model_copy(
-                update={
-                    "supports_hot_model_switch": self._features.supports_set_model,
-                    "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
-                }
-            )
+            if isinstance(update.get("configOptions"), list):
+                cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(
+                    update.get("configOptions")
+                )
+                self._features = replace(
+                    self._features,
+                    supports_set_model=cfg_model or bool(self._features.available_models),
+                    model_config_id=model_cfg_id,
+                    reasoning_config_id=reasoning_id,
+                    reasoning_option_values=reasoning_vals,
+                    config_options=cfg_opts,
+                )
+                self._capabilities = self._capabilities.model_copy(
+                    update={
+                        "supports_hot_model_switch": self._features.supports_set_model,
+                        "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+                    }
+                )
             return
 
         if kind == "usage_update":
@@ -1521,7 +1531,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 raise
         await self._send_rpc(
             "session/set_config_option",
-            {"sessionId": self._engine_thread_id, "configId": "model", "value": cleaned},
+            {
+                "sessionId": self._engine_thread_id,
+                "configId": self._features.model_config_id or "model",
+                "value": cleaned,
+            },
             timeout_s=_RPC_CONTROL_TIMEOUT_S,
         )
         self._active_model = cleaned
@@ -1545,13 +1559,22 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         )
         self._active_reasoning_effort = effort
         if isinstance(resp.get("configOptions"), list):
-            cfg_model, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(resp.get("configOptions"))
+            cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(
+                resp.get("configOptions")
+            )
             self._features = replace(
                 self._features,
-                supports_set_model=self._features.supports_set_model or cfg_model,
-                reasoning_config_id=reasoning_id or self._features.reasoning_config_id,
-                reasoning_option_values=reasoning_vals or self._features.reasoning_option_values,
-                config_options=cfg_opts or self._features.config_options,
+                supports_set_model=cfg_model or bool(self._features.available_models),
+                model_config_id=model_cfg_id,
+                reasoning_config_id=reasoning_id,
+                reasoning_option_values=reasoning_vals,
+                config_options=cfg_opts,
+            )
+            self._capabilities = self._capabilities.model_copy(
+                update={
+                    "supports_hot_model_switch": self._features.supports_set_model,
+                    "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+                }
             )
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:

@@ -133,8 +133,8 @@ def _require_claude_cli_path(
     path = resolve_claude_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
     if not path:
         raise EngineCLINotFoundError(
-            "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
-            "or specify the CLI path in connection settings."
+            "Claude Code CLI not found. Install Claude Code in the ArcReel runtime environment "
+            "(`curl -fsSL https://claude.ai/install.sh | bash`), then refresh status or specify its path in Settings."
         )
     return path
 

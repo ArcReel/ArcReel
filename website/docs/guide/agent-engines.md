@@ -69,7 +69,7 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
   - **Cursor** 将配置写入 `.cursor/mcp.json`。
   - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
 
-Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用宿主机 `PATH` 或显式配置的可执行文件路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
+Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用当前运行环境（源码部署为宿主机，Docker 部署为容器内安装或挂载的可执行文件）的 `PATH` 或显式配置路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
 
 ArcReel 依次查找显式配置的路径、对应环境变量和登录 Shell 的 `PATH`。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
 

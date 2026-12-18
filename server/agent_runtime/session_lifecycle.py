@@ -575,6 +575,20 @@ class SessionLifecycle:
             existing_allowed_rules=resident.session_allowed_rules if resident else None,
         )
         try:
+            conn = runtime_source.connection
+            account_changed = (
+                not meta.archived_readonly
+                and bool(managed.account_ref)
+                and (
+                    (bool(meta.account_ref) and managed.account_ref != meta.account_ref)
+                    or (
+                        conn is not None
+                        and conn.source_kind == "oauth"
+                        and bool(conn.account_ref)
+                        and conn.account_ref != managed.account_ref
+                    )
+                )
+            )
             if (
                 managed.handle.engine_thread_id
                 or managed.account_ref
@@ -589,7 +603,11 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
-            if managed.permissions.fallback_reason or managed.handle.capabilities != driver.capabilities:
+            if (
+                managed.permissions.fallback_reason
+                or managed.handle.capabilities != driver.capabilities
+                or account_changed
+            ):
                 rev = self._host.config_revision(session_id) + 1
                 self._host._config_revisions[session_id] = rev
                 managed.channel.broadcast(
@@ -602,6 +620,7 @@ class SessionLifecycle:
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,
+                        "account_changed": account_changed,
                         "capabilities": managed.handle.capabilities.model_dump(mode="json"),
                     }
                 )

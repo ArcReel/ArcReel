@@ -171,6 +171,34 @@ class StreamableHttpMcpClient {
   async close() {}
 }
 
+const BLOCKED_STDIO_MCP_ENV_KEYS = new Set([
+  "SSH_AUTH_SOCK",
+  "DATABASE_URL",
+  "POSTGRES_PASSWORD",
+  "AUTH_PASSWORD",
+  "AUTH_TOKEN_SECRET",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "PI_CODING_AGENT_DIR",
+]);
+const BLOCKED_STDIO_MCP_SECRET_PATTERNS = [
+  "API_KEY",
+  "AUTH_TOKEN",
+  "ACCESS_KEY",
+  "ACCESS_TOKEN",
+  "SECRET_KEY",
+  "CREDENTIAL",
+  "CLIENT_SECRET",
+];
+
+function isBlockedStdioMcpHostEnv(key) {
+  const upper = key.toUpperCase();
+  if (upper.startsWith("ARCREEL_") || BLOCKED_STDIO_MCP_ENV_KEYS.has(upper)) {
+    return true;
+  }
+  return BLOCKED_STDIO_MCP_SECRET_PATTERNS.some((pattern) => upper.includes(pattern));
+}
+
 class StdioMcpClient {
   constructor(command, args, options = {}) {
     this.command = command;
@@ -186,7 +214,7 @@ class StdioMcpClient {
   async initialize(timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS) {
     const childEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
-      if (!k.toUpperCase().startsWith("ARCREEL_") && v !== undefined) {
+      if (!isBlockedStdioMcpHostEnv(k) && v !== undefined) {
         childEnv[k] = v;
       }
     }

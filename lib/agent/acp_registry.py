@@ -147,7 +147,7 @@ def current_acp_platform_key() -> str:
 def _clean_str_tuple(raw: Any) -> tuple[str, ...]:
     if not isinstance(raw, list):
         return ()
-    return tuple(str(item) for item in raw if isinstance(item, str) and item)
+    return tuple(item for item in raw if isinstance(item, str))
 
 
 def parse_official_acp_registry_payload(
@@ -359,20 +359,24 @@ async def fetch_acp_registry_entries(
 
 
 def list_acp_registry_entries(*, data_root: Path | None = None, load_from_disk: bool = False) -> list[AcpRegistryEntry]:
+    cache_file = _cache_path(data_root) if data_root is not None else None
+    if cache_file is not None:
+        hit = _MEM_CACHE_BY_PATH.get(cache_file)
+        if hit is not None:
+            return list(hit[1])
+    elif not load_from_disk and _MEM_CACHE_BY_PATH:
+        latest = max(_MEM_CACHE_BY_PATH.values(), key=lambda pair: pair[0])
+        return list(latest[1])
     if load_from_disk:
+        target_cache = cache_file or _cache_path(None)
+        hit = _MEM_CACHE_BY_PATH.get(target_cache)
+        if hit is not None:
+            return list(hit[1])
         cached = load_cached_acp_registry(data_root)
         if cached is not None:
             merged = merge_acp_registry_entries(parse_official_acp_registry_payload(cached[0]))
-            _MEM_CACHE_BY_PATH[_cache_path(data_root)] = (cached[1], merged)
+            _MEM_CACHE_BY_PATH[target_cache] = (cached[1], merged)
             return merged
-        return list(ACP_REGISTRY_ENTRIES)
-    if data_root is not None:
-        hit = _MEM_CACHE_BY_PATH.get(_cache_path(data_root))
-        if hit is not None:
-            return list(hit[1])
-    elif _MEM_CACHE_BY_PATH:
-        latest = max(_MEM_CACHE_BY_PATH.values(), key=lambda pair: pair[0])
-        return list(latest[1])
     return list(ACP_REGISTRY_ENTRIES)
 
 
