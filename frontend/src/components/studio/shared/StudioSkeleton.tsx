@@ -1,6 +1,6 @@
 import type { AssetSheetType } from "@/types";
 import { assetAspect, assetGrid } from "../assets/model/asset-type-icons";
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { useStudioLayout } from "../layout/useStudioLayout";
@@ -156,7 +156,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
       <TopBar />
-      {stage === "materials" ? <LibraryGridSkeleton type="all" /> : stage === "settings" ? <ProjectSettingsSkeleton /> : (
+      {stage === "materials" ? <MaterialLibrarySkeleton /> : stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
           {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
             {[1, 2, 3, 4].map(i => <Bar key={i} className="h-14 w-full" />)}
@@ -293,6 +293,82 @@ export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) 
   </div>;
 }
 
+const MATERIAL_SKELETON_RATIOS = [16 / 9, 3 / 4, 1, 4 / 3, 9 / 16, 4 / 3, 16 / 9, 1, 3 / 4, 16 / 9, 1, 4 / 3];
+
+function MaterialMasonrySkeleton() {
+  const grid = useRef<HTMLDivElement>(null);
+  const [count, setCount] = useState(5);
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (!node) return;
+    const width = node.clientWidth;
+    if (width > 0) setCount(width >= 1280 ? 5 : width >= 980 ? 4 : width >= 680 ? 3 : width >= 420 ? 2 : 1);
+  }, []);
+  const columns = Array.from({ length: count }, (_, i) => ({ index: i + 1, height: 0, relative: 0, fixed: 0 }));
+  return (
+    <div
+      ref={grid}
+      aria-hidden
+      className="grid items-start gap-x-3.5"
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+    >
+      {MATERIAL_SKELETON_RATIOS.map((ratio, index) => {
+        const column = columns.reduce((a, b) => (a.height <= b.height ? a : b));
+        const style: CSSProperties = {
+          gridColumn: column.index,
+          gridRow: 1,
+          marginTop: `calc(${column.relative * 100}% + ${column.fixed}rem)`,
+          aspectRatio: ratio,
+        };
+        column.height += 1 / ratio;
+        column.relative += 1 / ratio;
+        column.fixed += 0.875;
+        return (
+          <div
+            key={index}
+            style={style}
+            className="w-full rounded-2xl bg-foreground/[0.06] in-data-[sg-motion=full]:animate-pulse dark:bg-white/[0.05]"
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function LibraryHeaderSkeleton() {
+  return (
+    <header className="shrink-0 space-y-4 px-5 pt-4 pb-2 md:px-7">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Bar className="mr-auto h-9 w-36 rounded-full" />
+        <Bar className="h-9 w-56 rounded-full sm:w-64" />
+        <Bar className="h-9 w-24 rounded-full" />
+        <Bar className="h-9 w-20 rounded-full" />
+        <Bar className="h-9 w-20 rounded-full" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Bar className="h-9 w-72 max-w-full rounded-full" />
+      </div>
+    </header>
+  );
+}
+
+function MaterialLibrarySkeleton() {
+  return (
+    <Skeleton className="surface-island flex min-h-0 flex-1 flex-col overflow-hidden">
+      <LibraryHeaderSkeleton />
+      <div className="min-h-0 flex-1 overflow-hidden px-5 pt-2 md:px-7">
+        <MaterialMasonrySkeleton />
+      </div>
+    </Skeleton>
+  );
+}
+
+function isAssetLibrarySearch(): boolean {
+  if (typeof window === "undefined") return false;
+  const query = new URLSearchParams(window.location.search);
+  return query.get("library") === "assets" || query.has("tab") || query.has("q");
+}
+
 export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
   if (settings) return (
     <Skeleton className="flex min-h-0 flex-1 gap-2">
@@ -316,14 +392,10 @@ export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; set
   if (!assets) return <Skeleton className="min-h-0 flex-1 overflow-hidden [scrollbar-gutter:stable]">
     <LobbyCardsSkeleton />
   </Skeleton>;
-  return <Skeleton className="surface-island min-h-0 flex-1 overflow-hidden">
-    <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
-      <div className="flex flex-wrap items-center gap-3">
-        <Bar className="mr-auto h-7 w-24" />
-        <Bar className="h-8 w-56" />
-        <Bar className="h-8 w-28" />
-      </div>
-      <Bar className="h-[calc(2rem+6px)] w-64 max-w-full rounded-full" />
+  if (!isAssetLibrarySearch()) return <MaterialLibrarySkeleton />;
+  return <Skeleton className="surface-island flex min-h-0 flex-1 flex-col overflow-hidden">
+    <LibraryHeaderSkeleton />
+    <div className="min-h-0 flex-1 overflow-hidden px-5 pt-2 md:px-7">
       <LibraryGridSkeleton type="all" />
     </div>
   </Skeleton>;

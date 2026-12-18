@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Ellipsis, ImagePlus, ListChecks, Star, Trash2, Upload } from "lucide-react";
 import { materialsApi } from "@/api/materials";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
+import { selectActiveTasks, useTasksStore } from "@/stores/tasks-store";
 import type { LibraryItem, MaterialRecord } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 import { Gallery } from "./Gallery";
@@ -18,6 +20,17 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
   const composer = useComposer(project);
   const [tab, select] = useState("owned");
   const sources = tab === "sources";
+  const tasks = useTasksStore(
+    useShallow((state) => {
+      if (sources) return [];
+      return selectActiveTasks(state).filter(
+        (task) =>
+          (project ? task.project_name === project : task.scope_kind === "global" || !task.project_name) &&
+          (task.task_type === "free_image" || task.task_type === "free_video") &&
+          (task.status === "queued" || task.status === "running"),
+      );
+    }),
+  );
   const [revision, bump] = useState(0);
   const [preview, view] = useState<{ item: LibraryItem; items: LibraryItem[] }>();
   const [action, ask] = useState<Action>();
@@ -100,7 +113,8 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
   return (
     <section className="mat-library surface-island relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-foreground">
       <Gallery
-        key={tab}
+        key={JSON.stringify([project, tab])}
+        tasks={tasks}
         project={project}
         sources={sources}
         revision={revision}

@@ -34,6 +34,7 @@ export function MaterialDarkroomModal({
   const [compare, pick] = useState("");
   const [wipe, slide] = useState(false);
   const src = materialUrl(project, item);
+  const preview = materialUrl(project, item, 640);
   const params = "id" in item ? item.generation_params : null;
   const group = params?.candidate_group_id;
   const [siblings, update] = useState<MaterialRecord[]>([]);
@@ -81,7 +82,8 @@ export function MaterialDarkroomModal({
   const compareLabel = t("mat_compare_candidates", { n: others.length });
   const other = others.find((i) => i.id === compare);
   const second = other && materialUrl(project, other);
-  const pane = (url: string) => (
+  const previewB = other && materialUrl(project, other, 640);
+  const pane = (url: string, previewSrc?: string) => (
     <div className="surface-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl">
       {second && (
         <span className="glass-media pointer-events-none absolute top-3 left-3 z-10 rounded-lg px-2 py-1 text-xs">
@@ -89,7 +91,7 @@ export function MaterialDarkroomModal({
         </span>
       )}
       {item.media_type === "image" ? (
-        <Zoomable src={url} view={zoom} onView={setZoom} />
+        <Zoomable src={url} previewSrc={previewSrc} view={zoom} onView={setZoom} />
       ) : item.media_type === "video" ? (
         // eslint-disable-next-line jsx-a11y/media-has-caption -- 原始素材没有附带的字幕轨
         <video className="size-full object-contain" controls src={url} />
@@ -179,11 +181,11 @@ export function MaterialDarkroomModal({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
             <div className="flex min-h-0 flex-1 gap-1 overflow-hidden rounded-2xl">
               {second && wipe && item.media_type === "image" ? (
-                <Slider a={src} b={second} labelA="A" labelB="B" view={zoom} onView={setZoom} />
+                <Slider a={src} b={second} previewA={preview} previewB={previewB} labelA="A" labelB="B" view={zoom} onView={setZoom} />
               ) : (
                 <>
-                  {pane(src)}
-                  {second && pane(second)}
+                  {pane(src, preview)}
+                  {second && pane(second, previewB)}
                 </>
               )}
             </div>
