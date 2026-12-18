@@ -234,7 +234,7 @@ test("manually added video model keeps its duration range through reload and re-
 
 test("ModelGo 的首充说明在供应商卡片内完整显示", async ({ page }) => {
   await page.goto("/app/settings?section=providers");
-  const description = page.getByText(/首充最高赠25\$/);
+  const description = page.getByText(/首充最高赠 \$25/);
   await expect(description).toBeVisible();
   expect(await description.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });

@@ -205,7 +205,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await cut.click();
   await expect(inspector.getByText("1 集 · 0 镜")).toBeVisible();
-  await inspector.getByRole("button", { name: /^第 1 集.*分镜/ }).click();
+  await inspector.getByRole("button", { name: /^第 1 集/ }).click();
   await stage.getByRole("button", { name: "原文", exact: true }).click();
   await expect(stage.locator(".paper")).toContainText("雨落。");
   await expect(stage.locator(".paper")).not.toContainText("天晴。");
