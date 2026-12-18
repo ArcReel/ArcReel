@@ -93,7 +93,7 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
           </div>
           <div className={cn("grid gap-3", items === sponsors ? "@xl/page:grid-cols-2" : "@xl/page:grid-cols-2 @4xl/page:grid-cols-3")}>
             {items.map(({ vendor, plan }) => (
-              items === sponsors
+              plan.sponsor
                 ? <SponsorCard key={plan.id} vendor={vendor} plan={plan} filter={filter} />
                 : <ProviderCard key={plan.id} vendor={vendor} plan={plan} filter={filter} />
             ))}
