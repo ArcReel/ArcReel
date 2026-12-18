@@ -21,7 +21,6 @@ from lib.generation.generation_result import GenerationSelectionMode
 from server.agent_runtime.driver import (
     AgentEngineDriver,
     DriverRegistry,
-    EngineAccountMismatchError,
     EngineCapabilities,
 )
 from server.agent_runtime.event_log import EventLogStore
@@ -429,27 +428,11 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
         await service.session_manager.close_session(session_id, reason="force cold resume")
 
         driver.current_account_ref = "claude.ai:org-2:acct-b"
-        with pytest.raises(EngineAccountMismatchError):
-            await service.send_or_create("demo", "continue", session_id=session_id)
-
-        async with factory() as db:
-            delivery = await WakeupDeliveryRepository(db).create(
-                origin_session_id=session_id,
-                project_name="demo",
-                operation="delegate_task:review",
-                source_kind="delegated_task",
-                delegated_session_id="sub-1",
-                user_id=DEFAULT_USER_ID,
-            )
-        outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
-            delivery.delivery_id,
-            {"kind": "delegated_task", "status": "completed", "summary": "review ok"},
-        )
-        assert outcome == "suppressed"
-        entries = await service.event_log.list_entries(session_id)
-        wakeup_entries = [e for e in entries if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
-        assert len(wakeup_entries) == 1
-        assert wakeup_entries[0]["reason"] == "account_changed"
+        continued = await service.send_or_create("demo", "continue", session_id=session_id)
+        assert continued["session_id"] == session_id
+        await _wait_idle(service, session_id)
+        assert (await service.meta_store.get(session_id)).account_ref == "claude.ai:org-2:acct-b"
+        await service.session_manager.close_session(session_id, reason="force cold resume")
 
         driver.current_account_ref = "claude.ai:org-1:acct-a"
         async with factory() as db:

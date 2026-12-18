@@ -11,7 +11,6 @@ from lib.agent.permissions import (
     SESSION_ALLOWABLE_CATEGORIES,
     ApprovalCategory,
     PermissionMode,
-    permission_fallback_reason,
 )
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineCapabilities
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -44,7 +43,7 @@ class SessionPermissions:
     def activate(self, requested: PermissionMode, caps: EngineCapabilities) -> None:
         self.mode = caps.resolve_permission_mode(requested)
         self.ready = True
-        self.fallback_reason = permission_fallback_reason(requested, self.mode)
+        self.fallback_reason = caps.fallback_reason(requested, self.mode)
         self.native_auto = self.mode == "auto" and caps.native_auto
 
     def close(self, session_id: str) -> None:

@@ -491,7 +491,9 @@ function PermissionChip({
   // 「每次审批」在不能拦截的引擎上按安全策略拒绝启动（不降级），发送前就在这里说明。
   const blocked = Boolean(caps) && !supported(currentMode);
   const note = sessionConfig?.permission_fallback_reason
-    ? t("dashboard:agent_permission_fallback")
+    ? sessionConfig.permission_fallback_reason === "root_prohibits_full_access"
+      ? t("dashboard:agent_permission_fallback_root")
+      : t("dashboard:agent_permission_fallback")
     : blocked
       ? t("dashboard:agent_permission_current_unsupported", { mode: modeName(currentMode) })
       : null;

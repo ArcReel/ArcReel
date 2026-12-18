@@ -295,10 +295,15 @@ function AcpQuickStart({ onConnect }: Pick<SourceProps, "onConnect">) {
   const registry = useAcpRegistry(true);
   return (
     <div className="sg-settings-enter surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60">
-      <AcpPresetPicker {...registry} onSelect={(entry) => onConnect({
-        engine_kind: "acp", source_kind: "local_acp", preset_id: entry?.entry_id ?? ACP_CUSTOM_PRESET_ID,
-        display_name: entry?.display_name, cli_path: entry?.command, cli_args: entry?.args,
-      }, registry.loadingRegistry ? undefined : registry.entries)} />
+      <AcpPresetPicker
+        entries={registry.entries}
+        loadingRegistry={registry.loadingRegistry}
+        onRefresh={registry.refreshRegistry}
+        onSelect={(entry) => onConnect({
+          engine_kind: "acp", source_kind: "local_acp", preset_id: entry?.entry_id ?? ACP_CUSTOM_PRESET_ID,
+          display_name: entry?.display_name, cli_path: entry?.command, cli_args: entry?.args,
+        }, registry.loadingRegistry ? undefined : registry.entries)}
+      />
     </div>
   );
 }
@@ -739,7 +744,14 @@ function SessionDefaults(props: DefaultProps) {
             <h3 className="text-sm font-medium">{t("agent_default_session_permission")}</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               {current === "auto" && caps?.native_auto ? t("agent_auto_native") : t(`agent_permission_desc_${current.replaceAll("-", "_")}`)}
-              {defaults.permission_fallback_reason && <> {t("agent_permission_fallback")}</>}
+              {defaults.permission_fallback_reason && (
+                <>
+                  {" "}
+                  {defaults.permission_fallback_reason === "root_prohibits_full_access"
+                    ? t("agent_permission_fallback_root")
+                    : t("agent_permission_fallback")}
+                </>
+              )}
             </p>
           </div>
           <div className="min-w-0 overflow-x-auto py-1">

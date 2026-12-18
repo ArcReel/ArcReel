@@ -1,13 +1,11 @@
 """Direct Pi coding-agent CLI driver over ``pi --mode rpc`` JSONL stdio with runtime MCP extension."""
 
 import asyncio
-import base64
 import contextlib
 import json
 import logging
 import os
 import re
-import sys
 import tempfile
 import uuid
 from collections.abc import Mapping
@@ -15,10 +13,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import (
-    CliLease,
     CliPathInvalidError,
-    CliPathUnsafeError,
     get_engine_cli_spec,
     resolve_cli_executable,
 )
@@ -36,10 +33,10 @@ from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     EngineAuthProbe,
     EngineCapabilities,
     EngineCLINotFoundError,
-    EngineCLIVersionUnknownError,
     EngineConnectionError,
     EngineError,
     EngineInputNotSentError,
@@ -56,7 +53,6 @@ from server.agent_runtime.drivers.base import (
     shutdown_subprocess,
     terminate_subprocess,
 )
-from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 
@@ -84,6 +80,7 @@ PI_CAPABILITIES = EngineCapabilities(
     supports_questions=True,
     supports_approvals=True,
     supports_hot_model_switch=True,
+    supports_hot_effort_switch=True,
     supports_context_usage=True,
     usage_reporting="per_request",
     supports_account_limits=False,
@@ -120,7 +117,7 @@ def _require_pi_cli_path(
 ) -> str:
     try:
         path = resolve_pi_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
-    except (CliPathUnsafeError, CliPathInvalidError) as exc:
+    except CliPathInvalidError as exc:
         raise EngineConnectionError(str(exc)) from exc
     if not path:
         raise EngineCLINotFoundError(
@@ -364,7 +361,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._cli_path = cli_path
         self._explicit_key_ref = False
         self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
-        self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._agent_dir: Path | None = None
@@ -382,6 +378,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
+        self._current_effort: ReasoningEffort | None = spec.reasoning_effort
         self._is_streaming = False
         self._current_stream_msg_id: str | None = None
         self._last_stop_reason: str | None = None
@@ -456,15 +453,19 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
                     continue
                 if srv.transport == "stdio" and srv.command:
-                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{index}"
-                    payload = {"command": srv.command, "args": srv.args, "cwd": srv.cwd, "env": srv.env}
-                    extra_env[payload_var] = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
+                    env_vars: dict[str, str] = {}
+                    for number, (env_k, env_v) in enumerate(srv.env.items()):
+                        env_name = f"ARCREEL_MCP_ENV_{index}_{number}"
+                        extra_env[env_name] = env_v
+                        env_vars[env_k] = env_name
                     third_party.append(
                         {
                             "name": srv.name,
                             "transport": "stdio",
-                            "command": sys.executable,
-                            "args": [*ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", payload_var],
+                            "command": srv.command,
+                            "args": list(srv.args),
+                            "cwd": srv.cwd,
+                            "envVars": env_vars,
                         }
                     )
                 elif srv.transport == "http" and srv.url:
@@ -529,7 +530,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if self._spec.append_system_prompt:
             cli_args.extend(["--append-system-prompt", self._spec.append_system_prompt])
 
-        if self._spec.resume_thread_id:
+        if self._spec.fork_from_thread_id and self._spec.fork_anchor_uuid:
+            cli_args.extend(["--session", self._spec.fork_from_thread_id])
+        elif self._spec.resume_thread_id:
             cli_args.extend(["--session", self._spec.resume_thread_id])
 
         return cli_args, env
@@ -542,39 +545,27 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             raise
 
     async def _start(self) -> None:
-        if self._cli_lease is not None:
-            cli_path = self._cli_lease.executable_path
-        else:
-            lease_manager = self._cli_manager.leases
-
-            def acquire_cli() -> str:
-                with lease_manager.transaction():
-                    path = _require_pi_cli_path(
-                        self._cli_path,
-                        data_root=self._spec.data_root,
-                        project_cwd=self._spec.project_cwd,
-                    )
-                    self._cli_lease = lease_manager.acquire(
-                        engine_kind="pi",
-                        executable_path=path,
-                        session_id=self._spec.session_id,
-                    )
-                    return path
-
-            cli_path = await run_sync_transaction(acquire_cli)
+        if self._spec.fork_from_thread_id and not self._spec.fork_anchor_uuid:
+            raise CapabilityUnsupportedError("native_fork", engine_kind="pi")
+        cli_path = await run_sync_transaction(
+            _require_pi_cli_path,
+            self._cli_path,
+            data_root=self._spec.data_root,
+            project_cwd=self._spec.project_cwd,
+        )
 
         if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
-            version = self._cli_lease.version if self._cli_lease else None
-            if not version:
-                version = await _probe_version(cli_path, await asyncio.to_thread(build_agent_cli_env))
+            version = await _probe_version(cli_path, await asyncio.to_thread(build_agent_cli_env))
             match = re.search(r"\bv?([0-9]+)[.]([0-9]+)[.][0-9]+\b", version or "")
-            if not match:
-                raise EngineCLIVersionUnknownError(
-                    "Cannot determine the Pi version. Configure a CLI that reports its version with --version "
-                    "or use the managed Pi installation."
+            if match:
+                # Pi 0.77 introduced explicit environment variable references.
+                self._explicit_key_ref = (int(match[1]), int(match[2])) >= (0, 77)
+            else:
+                logger.warning(
+                    "Unable to parse Pi CLI version from %r; assuming modern explicit env-ref syntax",
+                    cli_path,
                 )
-            # Pi 0.77 introduced explicit environment variable references.
-            self._explicit_key_ref = (int(match[1]), int(match[2])) >= (0, 77)
+                self._explicit_key_ref = True
         cli_args, env = await run_sync_transaction(self._prepare_runtime_files_and_env)
         cmd = [cli_path, *cli_args]
 
@@ -596,6 +587,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._process = proc
         self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"pi-stdout-{self._spec.session_id}")
         self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"pi-stderr-{self._spec.session_id}")
+
+        if self._spec.fork_from_thread_id and self._spec.fork_anchor_uuid:
+            await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
 
         state_resp = await self._rpc_command({"type": "get_state"})
         data = state_resp.get("data")
@@ -1011,6 +1005,14 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             await self._rpc_command({"type": "set_model", "provider": provider, "modelId": cleaned})
         self._current_model = cleaned
 
+    def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
+        return effort is not None
+
+    async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
+        level = _pi_thinking_level(effort) or "off"
+        await self._rpc_command({"type": "set_thinking_level", "level": level})
+        self._current_effort = effort
+
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(
             "approval-required" if self._spec.role == "probe" else mode,
@@ -1057,7 +1059,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 self._fail_pending_rpc(EngineConnectionError("Pi session closed"))
                 self._event_queue.put_nowait(None)
                 await run_sync_transaction(self._cleanup_temp_dir)
-                await self._release_cli_lease()
 
         await self._run_close_once(_do_close)
 
@@ -1105,7 +1106,7 @@ class PiDriver:
     ) -> EngineAuthProbe:
         try:
             resolved = await asyncio.to_thread(resolve_pi_cli_path, cli_path or self._default_cli_path)
-        except CliPathUnsafeError, CliPathInvalidError:
+        except CliPathInvalidError:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
         if not resolved:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)

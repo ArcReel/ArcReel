@@ -1,7 +1,6 @@
 """Shared Agent Client Protocol (ACP) engine driver covering Antigravity and custom local ACP agents."""
 
 import asyncio
-import base64
 import contextlib
 import hashlib
 import json
@@ -12,16 +11,19 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID, get_acp_registry_entry
+from arcreel_catalog_core import ReasoningEffort
+from lib.agent.acp_registry import (
+    ACP_CUSTOM_PRESET_ID,
+    get_acp_registry_entry,
+    is_antigravity_preset_id,
+)
 from lib.agent.cli_lifecycle import (
-    CliLease,
     CliPathInvalidError,
-    CliPathUnsafeError,
     resolve_cli_executable,
     validate_literal_argv,
 )
@@ -72,12 +74,6 @@ ISOLATED_SESSION_MCP_BRIDGE_ARGS: tuple[str, ...] = (
     f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
     "from server.mcp.session_mcp_stdio_bridge import main; raise SystemExit(main())",
 )
-ISOLATED_MCP_STDIO_LAUNCHER_ARGS: tuple[str, ...] = (
-    "-I",
-    "-c",
-    f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
-)
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _RPC_INIT_TIMEOUT_S = 30.0
@@ -98,7 +94,7 @@ ACP_BASE_CAPABILITIES = EngineCapabilities(
     supports_questions=True,
     supports_approvals=True,
     supports_hot_model_switch=True,
-    supports_context_usage=False,
+    supports_context_usage=True,
     usage_reporting="per_turn",
     supports_account_limits=False,
 )
@@ -114,9 +110,14 @@ class AcpNegotiatedFeatures:
     supports_fork_session: bool = False
     supports_antigravity_system_prompt_append: bool = False
     supports_set_model: bool = False
+    supports_native_set_model: bool = False
+    model_config_id: str | None = None
     available_mode_ids: tuple[str, ...] | None = None
     current_mode_id: str | None = None
     available_models: tuple[dict[str, Any], ...] = ()
+    reasoning_config_id: str | None = None
+    reasoning_option_values: tuple[str, ...] = ()
+    config_options: tuple[dict[str, Any], ...] = ()
     agent_name: str | None = None
     agent_version: str | None = None
     auth_methods: tuple[dict[str, Any], ...] = ()
@@ -136,12 +137,14 @@ def _is_antigravity_target(
     *,
     preset_id: str | None,
     executable_path: str | None,
+    data_root: Path | None = None,
+    load_from_disk: bool = False,
 ) -> bool:
-    if preset_id == ANTIGRAVITY_PRESET_ID:
+    if is_antigravity_preset_id(preset_id):
         return True
     if preset_id == ACP_CUSTOM_PRESET_ID:
         return False
-    if preset_id and get_acp_registry_entry(preset_id) is not None:
+    if preset_id and get_acp_registry_entry(preset_id, data_root=data_root, load_from_disk=load_from_disk) is not None:
         return False
     if executable_path:
         return Path(executable_path).stem.lower() in _ANTIGRAVITY_BINARY_STEMS
@@ -168,6 +171,85 @@ def _parse_supported_modes_list(raw: Any) -> list[PermissionMode] | None:
     if not isinstance(raw, list):
         return None
     return [mode for mode in PERMISSION_MODES if mode in raw]
+
+
+_REASONING_CONFIG_IDS = frozenset({"thought_level", "reasoning_effort", "thinking_level", "effort", "thinking"})
+
+
+def _extract_config_option_values(opt: Mapping[str, Any]) -> tuple[str, ...]:
+    raw_options = opt.get("options")
+    if not isinstance(raw_options, list):
+        return ()
+    values: list[str] = []
+    for item in raw_options:
+        if not isinstance(item, Mapping):
+            continue
+        nested = item.get("options")
+        if isinstance(nested, list):
+            values.extend(
+                sub["value"].strip()
+                for sub in nested
+                if isinstance(sub, Mapping) and isinstance(sub.get("value"), str) and sub["value"].strip()
+            )
+        elif isinstance(item.get("value"), str) and item["value"].strip():
+            values.append(item["value"].strip())
+    return tuple(dict.fromkeys(values))
+
+
+def _parse_acp_config_options(
+    raw_options: Any,
+) -> tuple[bool, str | None, str | None, tuple[str, ...], tuple[dict[str, Any], ...]]:
+    if not isinstance(raw_options, list):
+        return False, None, None, (), ()
+    supports_model = False
+    model_config_id: str | None = None
+    reasoning_config_id: str | None = None
+    reasoning_values: tuple[str, ...] = ()
+    parsed: list[dict[str, Any]] = []
+    for opt in raw_options:
+        if not isinstance(opt, Mapping):
+            continue
+        parsed.append(dict(opt))
+        opt_id = str(opt.get("id") or "").strip()
+        opt_cat = str(opt.get("category") or "").strip().lower()
+        if opt_id == "model" or opt_cat == "model":
+            supports_model = True
+            if model_config_id is None and opt_id:
+                model_config_id = opt_id
+        if reasoning_config_id is None and (
+            opt_id.lower() in _REASONING_CONFIG_IDS or opt_cat in _REASONING_CONFIG_IDS
+        ):
+            reasoning_config_id = opt_id or opt_cat
+            reasoning_values = _extract_config_option_values(opt)
+    return supports_model, model_config_id, reasoning_config_id, reasoning_values, tuple(parsed)
+
+
+def _resolve_acp_reasoning_value(effort: str | None, available_values: Sequence[str]) -> str | None:
+    if not effort or not effort.strip():
+        return None
+    cleaned = effort.strip().lower()
+    if not available_values:
+        return cleaned
+    by_lower = {val.lower(): val for val in available_values}
+    synonyms: dict[str, tuple[str, ...]] = {
+        "off": ("off", "none", "disabled", "0"),
+        "low": ("low", "minimal", "min"),
+        "medium": ("medium", "med", "default", "normal"),
+        "high": ("high",),
+        "xhigh": ("xhigh", "max", "extra_high", "very_high", "high"),
+        "max": ("max", "xhigh", "high"),
+    }
+    for candidate in synonyms.get(cleaned, (cleaned,)):
+        if candidate in by_lower:
+            return by_lower[candidate]
+    return None
+
+
+def _antigravity_state_args(state_dir: str | None) -> list[str]:
+    cleaned = (state_dir or "").strip()
+    if not cleaned:
+        return []
+    return ["--gemini-dir", cleaned, "--app-data-dir", str(Path(cleaned) / "app-data")]
 
 
 def negotiate_acp_capabilities(
@@ -254,9 +336,14 @@ def negotiate_acp_capabilities(
     available_mode_ids: tuple[str, ...] | None = None
     current_mode_id: str | None = None
     available_models: list[dict[str, Any]] = []
-    supports_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
+    model_config_id: str | None = None
+    reasoning_config_id: str | None = None
+    reasoning_option_values: tuple[str, ...] = ()
+    config_options: tuple[dict[str, Any], ...] = ()
+    supports_native_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
         session_caps.get("set_model"), dict
     )
+    supports_set_model = supports_native_set_model
     if isinstance(session_result, Mapping):
         modes_obj = _extract_dict(session_result, "modes")
         if "availableModes" in modes_obj or "available_modes" in modes_obj:
@@ -274,30 +361,31 @@ def negotiate_acp_capabilities(
         if isinstance(raw_models, list):
             available_models = [dict(item) for item in raw_models if isinstance(item, dict)]
             if available_models:
+                supports_native_set_model = True
                 supports_set_model = True
-        if isinstance(session_result.get("configOptions"), list):
-            for opt in session_result["configOptions"]:
-                if isinstance(opt, dict) and opt.get("id") == "model":
-                    supports_set_model = True
+        cfg_model, model_config_id, reasoning_config_id, reasoning_option_values, config_options = (
+            _parse_acp_config_options(session_result.get("configOptions"))
+        )
+        if cfg_model:
+            supports_set_model = True
 
-    # ACP session modes are adapter-defined. A default or unknown mode cannot
-    # stand in for a more permissive one, and "auto" alone promises no classifier.
-    if supported_modes is None:
-        supported_modes = list(PERMISSION_MODES)
-    if session_result is not None and available_mode_ids is None:
-        # Without switchable modes only the current mode can be effective.
-        current = (current_mode_id or "manual",)
-        supported_modes = [mode for mode in supported_modes if _select_acp_mode_id(mode, current)]
+    resolved_modes: list[PermissionMode] = (
+        list(supported_modes) if supported_modes is not None else list(PERMISSION_MODES)
+    )
     if available_mode_ids is not None:
-        supported_modes = [mode for mode in supported_modes if _select_acp_mode_id(mode, available_mode_ids)]
+        matched_modes: list[PermissionMode] = [
+            mode for mode in resolved_modes if _select_acp_mode_id(mode, available_mode_ids)
+        ]
+        if matched_modes:
+            resolved_modes = matched_modes
     if not enforces_approval_required:
-        supported_modes = [mode for mode in supported_modes if mode == "full-access"]
-    enforces_approval_required = "approval-required" in supported_modes
+        resolved_modes = [mode for mode in resolved_modes if mode == "full-access"]
+    enforces_approval_required = "approval-required" in resolved_modes
 
     caps = EngineCapabilities(
         engine_kind="acp",
-        supported_permission_modes=supported_modes,
-        native_auto=native_auto and "auto" in supported_modes,
+        supported_permission_modes=resolved_modes,
+        native_auto=native_auto and "auto" in resolved_modes,
         enforces_approval_required=enforces_approval_required,
         supports_input_receipt=True,
         supports_steer=False,
@@ -307,7 +395,8 @@ def negotiate_acp_capabilities(
         supports_questions=True,
         supports_approvals=enforces_approval_required,
         supports_hot_model_switch=supports_set_model,
-        supports_context_usage=False,
+        supports_hot_effort_switch=bool(reasoning_config_id),
+        supports_context_usage=True,
         usage_reporting="per_turn",
         supports_account_limits=False,
     )
@@ -318,9 +407,14 @@ def negotiate_acp_capabilities(
         supports_fork_session=supports_fork_session,
         supports_antigravity_system_prompt_append=supports_ag_sys_append,
         supports_set_model=supports_set_model,
+        supports_native_set_model=supports_native_set_model,
+        model_config_id=model_config_id,
         available_mode_ids=available_mode_ids,
         current_mode_id=current_mode_id,
         available_models=tuple(available_models),
+        reasoning_config_id=reasoning_config_id,
+        reasoning_option_values=reasoning_option_values,
+        config_options=config_options,
         agent_name=str(agent_info["name"]).strip() if isinstance(agent_info.get("name"), str) else None,
         agent_version=str(agent_info["version"]).strip() if isinstance(agent_info.get("version"), str) else None,
         auth_methods=auth_methods,
@@ -339,8 +433,6 @@ def build_acp_mcp_servers(
       when the ACP agent advertises ``mcpCapabilities.http``; otherwise automatically falls back
       to ``server/mcp/session_mcp_stdio_bridge.py`` over stdio (token passed via env, never argv).
     - ``role="probe"`` mounts no MCPs.
-    - Third-party stdio MCP servers run through ``server/mcp/mcp_stdio_launcher.py`` so their
-      subprocess environment uses ``build_third_party_mcp_env`` isolation.
     """
     servers: list[dict[str, Any]] = []
 
@@ -370,19 +462,16 @@ def build_acp_mcp_servers(
     if spec.role == "probe":
         return servers
 
-    for index, srv in enumerate(spec.mcp_servers, start=1):
+    for srv in spec.mcp_servers:
         if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
             continue
         if srv.transport == "stdio" and srv.command:
-            payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{index}"
-            payload = {"command": srv.command, "args": srv.args, "cwd": srv.cwd, "env": srv.env}
-            encoded = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
             servers.append(
                 {
                     "name": srv.name,
-                    "command": sys.executable,
-                    "args": [*ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", payload_var],
-                    "env": [{"name": payload_var, "value": encoded}],
+                    "command": srv.command,
+                    "args": list(srv.args),
+                    "env": [{"name": k, "value": v} for k, v in srv.env.items()],
                 }
             )
         elif srv.transport == "http" and srv.url:
@@ -439,22 +528,17 @@ def _resolve_acp_launch_argv(
                 project_cwd=spec.project_cwd,
                 require_exists=True,
             )
-        except CliPathUnsafeError as exc:
-            raise EngineConnectionError(str(exc)) from exc
         except CliPathInvalidError as exc:
             if exc.message_key == "cli_path_missing":
                 raise EngineCLINotFoundError(str(exc)) from exc
             raise EngineConnectionError(str(exc)) from exc
     else:
-        try:
-            resolved = resolve_cli_executable(
-                "acp",
-                explicit_path=fallback_explicit,
-                data_root=spec.data_root,
-                project_cwd=spec.project_cwd,
-            )
-        except CliPathUnsafeError as exc:
-            raise EngineConnectionError(str(exc)) from exc
+        resolved = resolve_cli_executable(
+            "acp",
+            explicit_path=fallback_explicit,
+            data_root=spec.data_root,
+            project_cwd=spec.project_cwd,
+        )
         if not resolved.executable_path:
             raise EngineCLINotFoundError(
                 "Antigravity / ACP CLI not found. Install Antigravity CLI (`agy`) or configure a local ACP command."
@@ -462,9 +546,14 @@ def _resolve_acp_launch_argv(
         executable = resolved.executable_path
         literal_args = list(conn_cli_args) if conn_cli_args is not None else []
 
-    is_antigravity = _is_antigravity_target(preset_id=preset_id, executable_path=executable)
+    is_antigravity = _is_antigravity_target(
+        preset_id=preset_id,
+        executable_path=executable,
+        data_root=spec.data_root,
+        load_from_disk=True,
+    )
     if not is_antigravity and not literal_args:
-        entry = get_acp_registry_entry(preset_id)
+        entry = get_acp_registry_entry(preset_id, data_root=spec.data_root, load_from_disk=True)
         if entry is not None:
             literal_args = list(entry.args)
 
@@ -477,9 +566,7 @@ def _resolve_acp_launch_argv(
             if not arg.startswith("--"):
                 continue
         flag, separator, _ = arg.partition("=")
-        if flag == "--dangerously-skip-permissions":
-            continue
-        if is_antigravity and flag in {"--gemini-dir", "--gemini_dir"}:
+        if is_antigravity and flag in {"--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"}:
             skip_dir_value = not separator
             continue
         filtered.append(arg)
@@ -492,7 +579,7 @@ def _resolve_acp_launch_argv(
         elif literal_args[0] == "acp" and "--process-per-session" not in literal_args:
             owned_args.append("--process-per-session")
         if conn and conn.state_dir and conn.state_dir.strip():
-            owned_args.extend(["--gemini-dir", conn.state_dir.strip()])
+            owned_args.extend(_antigravity_state_args(conn.state_dir))
         boundary = literal_args.index("--") if "--" in literal_args else len(literal_args)
         literal_args[boundary:boundary] = owned_args
 
@@ -707,7 +794,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._spec = spec
         self._default_cli_path = default_cli_path
         self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
-        self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -728,8 +814,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._active_model: str | None = spec.model
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
+        self._context_usage: dict[str, Any] | None = None
         self._active_turn: _TurnAccumulator | None = None
-        self._system_prompt_pending: bool = bool(spec.append_system_prompt and not spec.resume_thread_id)
+        self._system_prompt_pending: bool = bool(
+            spec.append_system_prompt and not spec.resume_thread_id and not spec.fork_from_thread_id
+        )
         self._injected_mcp_servers: list[dict[str, Any]] = []
         self._spawned_argv: tuple[str, ...] = ()
 
@@ -765,28 +855,19 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             raise
 
     async def _start(self) -> None:
-        lease_manager = self._cli_manager.leases
-
-        def resolve_and_acquire() -> tuple[str, list[str], bool]:
-            with lease_manager.transaction():
-                exe, args, is_ag = _resolve_acp_launch_argv(
-                    self._spec,
-                    default_cli_path=self._default_cli_path,
-                )
-                self._cli_lease = lease_manager.acquire(
-                    engine_kind="acp",
-                    executable_path=exe,
-                    session_id=self._spec.session_id,
-                )
-                return exe, args, is_ag
-
-        executable, literal_args, is_antigravity = await run_sync_transaction(resolve_and_acquire)
+        executable, literal_args, is_antigravity = await run_sync_transaction(
+            _resolve_acp_launch_argv,
+            self._spec,
+            default_cli_path=self._default_cli_path,
+        )
         self._is_antigravity = is_antigravity
         self._spawned_argv = (executable, *literal_args)
 
         def build_env() -> dict[str, str]:
             env = build_agent_cli_env()
             env.update(self._spec.env_overrides)
+            if is_antigravity and self._spec.connection and (self._spec.connection.state_dir or "").strip():
+                env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
             env["PWD"] = str(self._spec.project_cwd)
             return env
 
@@ -835,7 +916,24 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         )
         self._injected_mcp_servers = mcp_servers
 
-        if self._spec.resume_thread_id:
+        if self._spec.fork_from_thread_id:
+            if not self._features.supports_fork_session or self._spec.fork_anchor_uuid:
+                raise CapabilityUnsupportedError("native_fork", engine_kind="acp")
+            fork_params: dict[str, Any] = {
+                "sessionId": self._spec.fork_from_thread_id,
+                "cwd": str(self._spec.project_cwd),
+                "mcpServers": mcp_servers,
+            }
+            session_result = await self._send_rpc(
+                "session/fork",
+                fork_params,
+                timeout_s=_RPC_INIT_TIMEOUT_S,
+            )
+            sid = session_result.get("sessionId")
+            if not isinstance(sid, str) or not sid.strip():
+                raise EngineConnectionError("ACP session/fork response missing sessionId")
+            self._engine_thread_id = sid.strip()
+        elif self._spec.resume_thread_id:
             if not self._capabilities.supports_cold_resume:
                 raise CapabilityUnsupportedError("cold_resume", engine_kind="acp")
             resume_method = "session/load" if self._features.supports_load_session else "session/resume"
@@ -889,6 +987,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         if self._spec.model and self._spec.model.strip() and self._capabilities.supports_hot_model_switch:
             with contextlib.suppress(_AcpJsonRpcError):
                 await self.set_model(self._spec.model.strip())
+
+        if self.can_hot_switch_reasoning_effort(self._spec.reasoning_effort):
+            with contextlib.suppress(_AcpJsonRpcError):
+                await self.set_reasoning_effort(self._spec.reasoning_effort)
 
     async def _send_rpc(
         self,
@@ -1090,12 +1192,20 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     def _handle_session_update(self, params: Any) -> None:
         if self._suppressing_replay or not isinstance(params, dict):
             return
-        turn = self._active_turn
-        if turn is None:
-            return
         raw_update = params.get("update")
         update: dict[str, Any] = raw_update if isinstance(raw_update, dict) else params
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
+
+        if kind == "config_option_update":
+            self._apply_config_options_snapshot(update.get("configOptions"))
+            return
+
+        if kind == "usage_update":
+            self._record_context_usage_update(update)
+
+        turn = self._active_turn
+        if turn is None:
+            return
 
         if kind in ("agent_message_chunk", "agent_thought_chunk", "tool_call"):
             self._confirm_prompt(turn)
@@ -1208,6 +1318,35 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             normalized = _normalize_usage_dict(update.get("usage") or update)
             if normalized is not None:
                 turn.usage = normalized
+
+    def _record_context_usage_update(self, update: Mapping[str, Any]) -> None:
+        raw_used = next(
+            (
+                update.get(k)
+                for k in ("used", "contextUsed", "context_used", "totalTokens", "total_tokens")
+                if k in update
+            ),
+            None,
+        )
+        raw_size = next(
+            (update.get(k) for k in ("size", "contextSize", "context_size", "maxTokens", "max_tokens") if k in update),
+            None,
+        )
+        if not isinstance(raw_used, int | float) or isinstance(raw_used, bool) or raw_used < 0:
+            return
+        used = int(raw_used)
+        max_tokens = (
+            int(raw_size)
+            if isinstance(raw_size, int | float) and not isinstance(raw_size, bool) and raw_size > 0
+            else None
+        )
+        percentage = round((used / max_tokens) * 100.0, 1) if max_tokens else None
+        self._context_usage = {
+            "totalTokens": used,
+            "maxTokens": max_tokens,
+            "percentage": percentage,
+            "model": self._active_model or self._features.agent_name,
+        }
 
     async def send_message(
         self,
@@ -1340,6 +1479,25 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             with contextlib.suppress(EngineInputNotSentError):
                 await self._send_notification("session/cancel", {"sessionId": self._engine_thread_id})
 
+    def _apply_config_options_snapshot(self, raw_options: Any) -> None:
+        if not isinstance(raw_options, list):
+            return
+        cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(raw_options)
+        self._features = replace(
+            self._features,
+            supports_set_model=self._features.supports_native_set_model or cfg_model,
+            model_config_id=model_cfg_id,
+            reasoning_config_id=reasoning_id,
+            reasoning_option_values=reasoning_vals,
+            config_options=cfg_opts,
+        )
+        self._capabilities = self._capabilities.model_copy(
+            update={
+                "supports_hot_model_switch": self._features.supports_set_model,
+                "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+            }
+        )
+
     async def set_model(self, model: str | None) -> None:
         if not model or not model.strip() or not self._engine_thread_id:
             return
@@ -1355,12 +1513,37 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         except _AcpJsonRpcError as exc:
             if exc.code != -32601:
                 raise
-        await self._send_rpc(
+        resp = await self._send_rpc(
             "session/set_config_option",
-            {"sessionId": self._engine_thread_id, "configId": "model", "value": cleaned},
+            {
+                "sessionId": self._engine_thread_id,
+                "configId": self._features.model_config_id or "model",
+                "value": cleaned,
+            },
             timeout_s=_RPC_CONTROL_TIMEOUT_S,
         )
         self._active_model = cleaned
+        self._apply_config_options_snapshot(resp.get("configOptions"))
+
+    def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
+        if not self._engine_thread_id or not self._features.reasoning_config_id or effort is None:
+            return False
+        return _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values) is not None
+
+    async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
+        config_id = self._features.reasoning_config_id
+        if not self._engine_thread_id or not config_id or effort is None:
+            raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
+        target_value = _resolve_acp_reasoning_value(effort, self._features.reasoning_option_values)
+        if not target_value:
+            raise CapabilityUnsupportedError("hot_effort_switch", engine_kind="acp")
+        resp = await self._send_rpc(
+            "session/set_config_option",
+            {"sessionId": self._engine_thread_id, "configId": config_id, "value": target_value},
+            timeout_s=_RPC_CONTROL_TIMEOUT_S,
+        )
+        self._active_reasoning_effort = effort
+        self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:
         if self._spec.role == "probe":
@@ -1384,7 +1567,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         while self._engine_thread_id and available:
             target = _select_acp_mode_id(effective, available)
             if not target:
-                raise EngineConnectionError(f"ACP agent exposes no session mode for {effective}")
+                logger.debug("ACP agent exposes no matching session mode for %s; keeping default mode", effective)
+                break
             try:
                 await self._send_rpc(
                     "session/set_mode",
@@ -1400,7 +1584,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._effective_permission_mode = effective
 
     async def get_context_usage(self) -> dict[str, Any] | None:
-        return None
+        return dict(self._context_usage) if self._context_usage is not None else None
 
     async def close(self, *, interrupt_first: bool = False) -> None:
         async def _do_close() -> None:
@@ -1420,7 +1604,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             finally:
                 self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
                 self._event_queue.put_nowait(None)
-                await self._release_cli_lease()
 
         await self._run_close_once(_do_close)
 
@@ -1502,7 +1685,7 @@ class AcpEngineDriver:
                     data_root=data_root,
                 )
                 resolved_exe = resolved.executable_path
-        except CliPathUnsafeError, CliPathInvalidError:
+        except CliPathInvalidError:
             return EngineAuthProbe(engine_kind="acp", cli_installed=False)
 
         if not resolved_exe:
@@ -1512,10 +1695,11 @@ class AcpEngineDriver:
         probe_args = list(literal_args)
         if is_ag:
             probe_args = ["acp", "--stdio", "--process-per-session"]
-            if state_dir and state_dir.strip():
-                probe_args.extend(["--gemini-dir", state_dir.strip()])
+            probe_args.extend(_antigravity_state_args(state_dir))
 
         env = await asyncio.to_thread(build_agent_cli_env)
+        if is_ag and state_dir and state_dir.strip():
+            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
         cli_version: str | None = None
         if is_ag:
             try:
@@ -1673,26 +1857,24 @@ class AcpEngineDriver:
         state_dir: str | None = None,
     ) -> OAuthLoginStart:
         data_root = (await asyncio.to_thread(DataRootLayout.current)).root
-        try:
-            resolved = await asyncio.to_thread(
-                resolve_cli_executable,
-                "acp",
-                explicit_path=(cli_path or "").strip() or self._default_cli_path,
-                data_root=data_root,
-            )
-        except CliPathUnsafeError as exc:
-            raise EngineConnectionError(str(exc)) from exc
+        resolved = await asyncio.to_thread(
+            resolve_cli_executable,
+            "acp",
+            explicit_path=(cli_path or "").strip() or self._default_cli_path,
+            data_root=data_root,
+        )
         if not resolved.executable_path:
             raise EngineCLINotFoundError("Antigravity CLI (`agy`) not found.")
 
         env = await asyncio.to_thread(build_agent_cli_env)
+        if state_dir and state_dir.strip():
+            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
         if mode == "remote_callback":
             env["BROWSER"] = "/bin/echo" if sys.platform != "win32" else "echo"
             env["NO_BROWSER"] = "1"
 
         cmd = [resolved.executable_path, "acp", "--login"]
-        if state_dir and state_dir.strip():
-            cmd.extend(["--gemini-dir", state_dir.strip()])
+        cmd.extend(_antigravity_state_args(state_dir))
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,

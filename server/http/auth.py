@@ -284,6 +284,7 @@ def ensure_auth_password(env_path: str | None = None) -> str:
         env_path = str(PROJECT_ROOT / ".env")
 
     env_file = Path(env_path)
+    persisted = False
     try:
         if env_file.exists():
             try:
@@ -314,12 +315,19 @@ def ensure_auth_password(env_path: str | None = None) -> str:
                 f.seek(0)
                 f.write(new_content)
                 f.truncate()
+            persisted = True
         else:
             env_file.write_text(f"AUTH_PASSWORD={password}\n", encoding="utf-8")
+            persisted = True
     except OSError:
-        logger.warning("无法写入 .env 文件: %s", env_path)
+        logger.warning(
+            "无法写入 .env 文件 %s，自动生成的 AUTH_PASSWORD 未落盘；"
+            "请在环境变量或可写的 .env 文件中显式设置 AUTH_PASSWORD 后重启",
+            env_path,
+        )
 
-    logger.warning("已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段")
+    if persisted:
+        logger.warning("已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段")
     return password
 
 

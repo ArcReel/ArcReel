@@ -182,12 +182,15 @@ export interface AcpRegistryEntry {
   requires_explicit_confirmation: boolean;
   install_hint: string;
   homepage_url: string | null;
+  version?: string | null;
+  distribution_kind?: "binary" | "npx" | "uvx" | "builtin";
   installed: boolean;
   resolved_path: string | null;
 }
 
 export interface AcpRegistryResponse {
   entries: AcpRegistryEntry[];
+  source?: "official" | "cache" | "builtin";
 }
 
 export interface AcpRegistryInstallResponse {

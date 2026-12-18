@@ -1,5 +1,5 @@
-import { CheckCircle, Download, Loader2, Plus, ShieldAlert, Terminal, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { CheckCircle, Download, Loader2, Plus, RefreshCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
@@ -35,7 +35,7 @@ export function AcpLocalCommandEditor({
   onChangeCliArgs,
 }: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { entries, loadingRegistry } = useAcpRegistry(mode === "create" && !registry, registry);
+  const { entries, loadingRegistry, refreshRegistry } = useAcpRegistry(mode === "create" && !registry, registry);
   const [confirmUnverified, setConfirmUnverified] = useState(false);
   const installOperation = useRef(0);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -87,11 +87,18 @@ export function AcpLocalCommandEditor({
     <div className="flex flex-col gap-4">
       {mode === "create" && (
         <div className="flex flex-col gap-2">
-          <AcpPresetPicker entries={entries} loadingRegistry={loadingRegistry} presetId={presetId} onSelect={selectEntry} />
+          <AcpPresetPicker
+            entries={entries}
+            loadingRegistry={loadingRegistry}
+            presetId={presetId}
+            onSelect={selectEntry}
+            onRefresh={refreshRegistry}
+          />
           {selectedEntry && (
             <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{selectedEntry.display_name}</span>
+                {selectedEntry.version && <Badge variant="secondary">v{selectedEntry.version}</Badge>}
                 <Badge variant="outline">
                   {selectedEntry.allow_silent_auto_update
                     ? t("dashboard:acp_policy_verified")
@@ -204,13 +211,20 @@ export function AcpLocalCommandEditor({
 export function useAcpRegistry(enabled: boolean, initial?: AcpRegistryEntry[]) {
   const [entries, setEntries] = useState<AcpRegistryEntry[]>(initial ?? []);
   const [loadingRegistry, setLoadingRegistry] = useState(enabled);
-  useEffect(() => {
-    if (!enabled) return;
+  const activeController = useRef<AbortController | null>(null);
+
+  const loadEntries = useCallback((refresh: boolean) => {
+    activeController.current?.abort();
     const controller = new AbortController();
-    API.listAcpRegistry({ signal: controller.signal })
+    activeController.current = controller;
+    API.listAcpRegistry({ signal: controller.signal, refresh })
       .then((res) => {
         if (!controller.signal.aborted) {
-          setEntries((res.entries ?? []).filter((entry) => entry.entry_id !== "antigravity"));
+          setEntries(
+            (res.entries ?? []).filter(
+              (entry) => entry.entry_id !== "antigravity" && entry.entry_id !== "antigravity-acp",
+            ),
+          );
         }
       })
       .catch((err: unknown) => {
@@ -219,24 +233,75 @@ export function useAcpRegistry(enabled: boolean, initial?: AcpRegistryEntry[]) {
       .finally(() => {
         if (!controller.signal.aborted) setLoadingRegistry(false);
       });
-    return () => controller.abort();
-  }, [enabled]);
-  return { entries, loadingRegistry };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    loadEntries(false);
+    return () => activeController.current?.abort();
+  }, [enabled, loadEntries]);
+
+  const refreshRegistry = useCallback(() => {
+    setLoadingRegistry(true);
+    loadEntries(true);
+  }, [loadEntries]);
+
+  return {
+    entries,
+    loadingRegistry,
+    refreshRegistry,
+  };
 }
 
-export function AcpPresetPicker({ entries, loadingRegistry, presetId, onSelect }: {
+export function AcpPresetPicker({ entries, loadingRegistry, presetId, onSelect, onRefresh }: {
   entries: AcpRegistryEntry[];
   loadingRegistry: boolean;
   presetId?: string;
   onSelect: (entry: AcpRegistryEntry | null) => void;
+  onRefresh?: () => void;
 }) {
   const { t } = useTranslation("dashboard");
+  const [query, setQuery] = useState("");
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleEntries = normalizedQuery
+    ? entries.filter(
+        (entry) =>
+          entry.display_name.toLowerCase().includes(normalizedQuery) ||
+          entry.entry_id.toLowerCase().includes(normalizedQuery) ||
+          entry.description.toLowerCase().includes(normalizedQuery),
+      )
+    : entries;
+
   return (
     <>
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">{t("dashboard:acp_registry_title")}</span>
-        {loadingRegistry && <Loader2 aria-hidden className="size-3.5 animate-spin text-muted-foreground" />}
+        <div className="flex items-center gap-1.5">
+          {loadingRegistry && <Loader2 aria-hidden className="size-3.5 animate-spin text-muted-foreground" />}
+          {onRefresh && (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              disabled={loadingRegistry}
+              onClick={onRefresh}
+              aria-label={t("dashboard:agent_cli_refresh")}
+              data-testid="acp-registry-refresh"
+            >
+              <RefreshCw aria-hidden className={loadingRegistry ? "animate-spin" : undefined} />
+            </Button>
+          )}
+        </div>
       </div>
+      {(entries.length > 6 || query.length > 0) && (
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("dashboard:acp_registry_title")}
+          data-testid="acp-registry-filter"
+          className="h-7 text-xs"
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -248,7 +313,7 @@ export function AcpPresetPicker({ entries, loadingRegistry, presetId, onSelect }
           <Terminal aria-hidden data-icon="inline-start" />
           {t("dashboard:acp_custom_command_option")}
         </Button>
-        {entries.map((entry) => (
+        {visibleEntries.map((entry) => (
           <Button
             key={entry.entry_id}
             type="button"
