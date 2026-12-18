@@ -192,6 +192,17 @@ class TestReadWriteDelete:
 
 
 class TestClear:
+    def test_clear_removes_facts_and_prevents_reimport_without_enabling_memory(self, client, base):
+        client.put(f"{base}/files/notes.md", content=b"legacy")
+        assert client.post(f"{base}/facts", json={"text": "new", "kind": "fact"}).status_code == 200
+        assert len(client.get(f"{base}/facts").json()["facts"]) == 2
+        client.put(f"{base}/settings", json={"enabled": False})
+
+        assert client.post(f"{base}/clear").json() == {"cleared": True}
+        assert client.get(f"{base}/facts").json()["enabled"] is False
+        client.put(f"{base}/files/notes.md", content=b"restored")
+        assert client.put(f"{base}/settings", json={"enabled": True}).json()["facts"] == []
+
     def test_clear_empties_the_directory_without_an_index(self, client, base, demo_data_root):
         client.put(f"{base}/files/tone.md", content=b"body")
         client.put(f"{base}/files/{INDEX_FILENAME}", content=b"- tone.md\n")

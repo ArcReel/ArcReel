@@ -15,6 +15,21 @@ afterEach(() => {
 
 describe("useAgentMemory", () => {
 
+  it("替换概览后结束加载并忽略较早的重试响应", async () => {
+    let finish!: (data: MemoryOverview) => void;
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce(OVERVIEW)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { result } = renderHook(() => useAgentMemory({ level: "user" }));
+    await waitFor(() => expect(result.current.overview).toEqual(OVERVIEW));
+    act(() => { void result.current.reload(); });
+    expect(result.current.loading).toBe(true);
+    const saved = { ...OVERVIEW, enabled: false };
+    act(() => result.current.replace(saved));
+    expect(result.current.loading).toBe(false);
+    await act(async () => finish(OVERVIEW));
+    expect(result.current.overview).toEqual(saved);
+  });
+
   it("换项目后新目录响应到达前不露出旧目录的内容", async () => {
     const other: MemoryOverview = { ...OVERVIEW, enabled: false };
     let resolveB: ((value: MemoryOverview) => void) | null = null;

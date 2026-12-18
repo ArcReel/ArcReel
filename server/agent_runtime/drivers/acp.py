@@ -771,6 +771,7 @@ class _TurnAccumulator:
     message_uuid: str
     message_id: str
     accepted: bool = False
+    cancelled_before_send: bool = False
     started_stream: bool = False
     blocks: list[dict[str, Any]] = field(default_factory=list)
     emitted_tool_ids: set[str] = field(default_factory=set)
@@ -1386,27 +1387,27 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             )
             self._active_turn = turn
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
-            prefix = ""
-            if self._system_prompt_pending:
-                prefix = await self._resolve_system_prompt()
-                self._system_prompt_pending = False
-
-            prompt_blocks = _content_to_acp_blocks(content, prefix=prefix)
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
-                resp = await self._send_rpc(
-                    "session/prompt",
-                    {
-                        "sessionId": self._engine_thread_id,
-                        "prompt": prompt_blocks,
-                    },
-                    timeout_s=None,
-                )
-            except asyncio.CancelledError:
-                self._active_turn = None
-                raise
+                prefix = await self._resolve_system_prompt() if self._system_prompt_pending else ""
+                if turn.cancelled_before_send:
+                    # The first submitted prompt still needs a fresh digest.
+                    self._event_queue.put_nowait(
+                        {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "cancelled"}
+                    )
+                    resp = {"stopReason": "cancelled"}
+                else:
+                    self._system_prompt_pending = False
+                    resp = await self._send_rpc(
+                        "session/prompt",
+                        {
+                            "sessionId": self._engine_thread_id,
+                            "prompt": _content_to_acp_blocks(content, prefix=prefix),
+                        },
+                        timeout_s=None,
+                    )
+                    self._confirm_prompt(turn)
             except Exception as exc:
-                self._active_turn = None
                 if not self._closed:
                     self._event_queue.put_nowait(
                         {
@@ -1423,8 +1424,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     )
                 return
 
-            self._active_turn = None
-            self._confirm_prompt(turn)
+            finally:
+                self._active_turn = None
+
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
             if not turn.blocks and isinstance(resp.get("output"), str) and resp["output"].strip():
@@ -1482,6 +1484,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     async def interrupt(self) -> None:
+        if self._active_turn is not None and self._system_prompt_pending:
+            self._active_turn.cancelled_before_send = True
+            return
         if self._engine_thread_id and self._process is not None and self._process.returncode is None:
             with contextlib.suppress(EngineInputNotSentError):
                 await self._send_notification("session/cancel", {"sessionId": self._engine_thread_id})

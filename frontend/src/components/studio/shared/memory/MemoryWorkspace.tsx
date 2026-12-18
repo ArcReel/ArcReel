@@ -121,7 +121,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
     title: t("agent_memory_delete"), description: fact.text, confirmLabel: t("common:delete"),
     run: async () => {
       await API.deleteMemoryFact(scope, fact.id);
-      replace({ ...overview, facts: overview.facts.filter((f) => f.id !== fact.id) });
+      replace((current) => ({ ...current, facts: current.facts.filter((f) => f.id !== fact.id) }));
     },
   });
   const add = <Button onClick={() => open()} disabled={busy}><Plus aria-hidden />{t("agent_memory_add")}</Button>;

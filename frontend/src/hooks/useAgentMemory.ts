@@ -10,7 +10,7 @@ export interface AgentMemoryState {
   error: string | null;
   scope: AgentMemoryScope;
   reload: () => Promise<void>;
-  replace: (data: MemoryOverview) => void;
+  replace: (data: MemoryOverview | ((current: MemoryOverview) => MemoryOverview)) => void;
 }
 
 interface LoadedMemory {
@@ -30,13 +30,13 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
   const [loaded, setLoaded] = useState<LoadedMemory | null>(null);
   const [reloadingToken, setReloadingToken] = useState<number | null>(null);
   const tokenRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
+  const requestRef = useRef<{ target: AgentMemoryScope; controller: AbortController } | null>(null);
 
   const fetchMemory = useCallback(
     async (trackReloading: boolean) => {
-      abortRef.current?.abort();
+      requestRef.current?.controller.abort();
       const controller = new AbortController();
-      abortRef.current = controller;
+      requestRef.current = { target, controller };
       const token = ++tokenRef.current;
       if (trackReloading) setReloadingToken(token);
       try {
@@ -58,7 +58,7 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
 
   useEffect(() => {
     void fetchMemory(false);
-    return () => abortRef.current?.abort();
+    return () => requestRef.current?.controller.abort();
   }, [fetchMemory]);
 
   const current = loaded !== null && loaded.target === target ? loaded : null;
@@ -68,6 +68,16 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
     error: current?.error ?? null,
     scope: target,
     reload,
-    replace: (data) => setLoaded({ target, data, error: null }),
+    replace: (data) => {
+      const request = requestRef.current;
+      if (request?.target !== target) return;
+      request.controller.abort();
+      setReloadingToken(null);
+      setLoaded((previous) => {
+        if (typeof data !== "function") return { target, data, error: null };
+        if (previous?.target !== target || !previous.data) return previous;
+        return { ...previous, data: data(previous.data) };
+      });
+    },
   };
 }

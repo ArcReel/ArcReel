@@ -47,6 +47,11 @@ async def _run(build_store: Callable[[], AgentMemoryStore], action: Callable[[Ag
     return await run_sync_transaction(lambda: action(build_store()))
 
 
+def _clear(store: AgentMemoryStore) -> AgentMemoryStore:
+    FactStore(store.directory, store.project_dir).clear()
+    return store
+
+
 def _text_response(content: bytes) -> Response:
     return Response(content=content, media_type=_TEXT_MEDIA_TYPE)
 
@@ -121,12 +126,9 @@ async def delete_user_memory_file(filename: str, user: CurrentUser):
 
 @user_router.post("/clear")
 async def clear_user_memory(user: CurrentUser):
-    """清空当前用户的整个记忆目录并同步检索索引。"""
-    directory = await _run(
-        lambda: _user_store(user),
-        lambda store: (store.clear(), store.directory)[1],
-    )
-    await sync_user_memory_search_best_effort(user.id, directory)
+    """清空当前用户的记忆事实和旧文件并同步检索索引。"""
+    store = await _run(lambda: _user_store(user), _clear)
+    await sync_user_memory_search_best_effort(user.id, store.directory)
     return {"cleared": True}
 
 
@@ -202,13 +204,10 @@ async def delete_project_memory_file(project_name: str, filename: str):
 
 @project_router.post("/clear")
 async def clear_project_memory(project_name: str):
-    """清空项目的整个记忆目录（移入项目回收站）并同步检索索引。"""
-    project_dir = await _run(
-        lambda: _project_store(project_name),
-        lambda store: (store.clear(), store.project_dir)[1],
-    )
-    if project_dir is not None:
-        await sync_project_memory_search_best_effort(project_name, project_dir)
+    """清空项目记忆事实，将旧文件移入项目回收站并同步检索索引。"""
+    store = await _run(lambda: _project_store(project_name), _clear)
+    if store.project_dir is not None:
+        await sync_project_memory_search_best_effort(project_name, store.project_dir)
     return {"cleared": True}
 
 

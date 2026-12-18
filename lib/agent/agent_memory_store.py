@@ -259,7 +259,7 @@ class AgentMemoryStore:
             if len(content) > MAX_FILE_BYTES:
                 raise BadRequestError("memory_file_too_large", filename=filename, limit_kib=MAX_FILE_BYTES // 1024)
             atomic_write_bytes(path, content)
-            self._record_activity()
+            self.record_activity()
             return content
 
     def delete(self, filename: str) -> None:
@@ -274,7 +274,7 @@ class AgentMemoryStore:
                 else:
                     rel = self._project_rel(self.project_dir, filename)
                     project_trash.record_deletion(self.project_dir, {"kind": "memory", "path": rel}, [rel])
-                self._record_activity()
+                self.record_activity()
         except FileNotFoundError as exc:
             raise NotFoundError("memory_file_not_found", filename=filename) from exc
 
@@ -282,24 +282,28 @@ class AgentMemoryStore:
         """清空整个记忆目录后重建空目录，不生成空索引。"""
         self.directory.parent.mkdir(parents=True, exist_ok=True)
         with self.mutation_lock():
-            if self.project_dir is not None and self.directory.is_dir() and not self.directory.is_symlink():
-                files = [
-                    self._project_rel(self.project_dir, path.relative_to(self.directory).as_posix())
-                    for path in sorted(self.directory.rglob("*"))
-                    if path.is_file() and not path.is_symlink()
-                ]
-                if files:
-                    obj = {"kind": "memory", "path": self.directory.relative_to(self.project_dir).as_posix()}
-                    project_trash.record_deletion(self.project_dir, obj, files)
-            if self.project_dir is None:
-                shutil.rmtree(self.directory, ignore_errors=True)
-            self.directory.mkdir(parents=True, exist_ok=True)
-            self._record_activity()
+            self.clear_locked()
+
+    def clear_locked(self) -> None:
+        """由持有 mutation_lock 的调用方清空旧文件，避免嵌套获取用户记忆文件锁。"""
+        if self.project_dir is not None and self.directory.is_dir() and not self.directory.is_symlink():
+            files = [
+                self._project_rel(self.project_dir, path.relative_to(self.directory).as_posix())
+                for path in sorted(self.directory.rglob("*"))
+                if path.is_file() and not path.is_symlink()
+            ]
+            if files:
+                obj = {"kind": "memory", "path": self.directory.relative_to(self.project_dir).as_posix()}
+                project_trash.record_deletion(self.project_dir, obj, files)
+        if self.project_dir is None:
+            shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.record_activity()
 
     def _project_rel(self, project_dir: Path, name: str) -> str:
         return f"{self.directory.relative_to(project_dir).as_posix()}/{name}"
 
-    def _record_activity(self) -> None:
+    def record_activity(self) -> None:
         if self.project_dir is not None:
             record_project_activity(self.project_dir)
 

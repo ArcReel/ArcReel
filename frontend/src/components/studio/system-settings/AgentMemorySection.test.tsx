@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
@@ -118,6 +118,25 @@ describe("AgentMemorySection", () => {
     expect(await screen.findByText("记忆已关闭")).toBeInTheDocument();
     expect(change).toHaveBeenCalledWith(scope, false);
     expect(screen.queryByText("手持摄影")).not.toBeInTheDocument();
+  });
+
+  it("MemoryWorkspace 删除确认期间重试成功时保留新读到的记忆", async () => {
+    let finish!: (data: typeof overview) => void;
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValueOnce(overview)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.spyOn(API, "saveMemoryFact").mockResolvedValue({ ...fact, pinned: false });
+    vi.spyOn(API, "deleteMemoryFact").mockResolvedValue({ archived: fact.id });
+    render(<AgentMemorySection />);
+    fireEvent.click(await screen.findByRole("button", { name: "取消置顶" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const added = { ...fact, id: "2", text: "广角" };
+    await act(async () => finish({ ...overview, facts: [fact, added] }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("article")).toHaveTextContent(added.text);
   });
 
   it("空状态添加，失败保留草稿，编辑后确认删除", async () => {

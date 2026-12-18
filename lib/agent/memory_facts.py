@@ -140,6 +140,15 @@ class FactStore:
             state.enabled = enabled
             self._write(state)
 
+    def clear(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.legacy.mutation_lock():
+            # Keep the snapshot as the import marker, even if legacy files are later restored.
+            state = self._read() or Snapshot()
+            state.facts.clear()
+            self.legacy.clear_locked()
+            self._write(state)
+
     def _scoped(self, fact: Fact) -> ScopedFact:
         # Project restore may change the directory name.
         return ScopedFact(**fact.model_dump(), scope=self.scope, project_name=self.project_name)
@@ -185,6 +194,7 @@ class FactStore:
                 )
                 state.facts.append(fact)
             self._write(state)
+            self.legacy.record_activity()
             return self._scoped(fact)
 
     def archive(self, fact_id: str) -> None:
@@ -196,6 +206,7 @@ class FactStore:
                     fact.status = "archived"
                     fact.updated_at = datetime.now(UTC)
                     self._write(state)
+                    self.legacy.record_activity()
                     return
             raise NotFoundError("memory_not_found")
 
