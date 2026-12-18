@@ -395,13 +395,13 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     requestSessionResync: (projectName, refreshList = true) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName, refreshList }] })),
     applySessionActivity: (activity) => {
-      const { project_name: projectName, session_id: id, status, attention, resumed } = activity;
+      const { project_name: projectName, session_id: id, resumed, ...runtime } = activity;
       const { sessions, sessionResumeSignals, sessionActivities } = get();
       const signals: SessionResumeSignal[] = resumed ? [{ kind: "resumed", projectName, sessionId: id }] : [];
       if (!sessions.some((s) => s.id === id)) signals.push({ kind: "list", projectName });
       set({
         sessionActivities: { ...sessionActivities, [id]: activity },
-        sessions: sessions.map((s) => (s.id === id ? { ...s, status, attention } : s)),
+        sessions: sessions.map((s) => (s.id === id ? { ...s, ...runtime } : s)),
         ...(signals.length > 0 ? { sessionResumeSignals: [...sessionResumeSignals, ...signals] } : {}),
       });
     },

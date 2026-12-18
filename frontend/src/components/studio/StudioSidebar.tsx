@@ -36,7 +36,7 @@ import { API_BASE } from "@/api/transport";
 import { useProjectsStore } from "@/stores/projects-store";
 import { formatRelativeTime } from "@/utils/date-format";
 import { useNowTick } from "@/hooks/useNowTick";
-import type { SessionMeta, SessionStatus } from "@/types";
+import { sessionActivity, type SessionMeta, type SessionStatus } from "@/types/agent/assistant";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import { assetProgress } from "./assets/model/gallery-model";
 import { useStudio, useStudioAgent, useStudioProject } from "./studio-context";
@@ -49,7 +49,11 @@ type SessionState = SessionStatus | "attention";
 
 /** 行状态：等你确认（审批或提问）优先于运行状态，面板关闭时也能从侧栏读到。 */
 function sessionState(session: SessionMeta): SessionState {
-  return session.attention ? "attention" : session.status;
+  const activity = sessionActivity(session);
+  if (activity === "waiting") return "attention";
+  if (activity === "running") return "running";
+  if (session.last_outcome !== undefined) return session.last_outcome ?? "idle";
+  return session.status === "running" ? "idle" : session.status;
 }
 
 function SessionStateIcon({ state, className }: { state: SessionState; className?: string }) {
@@ -369,10 +373,10 @@ function SessionSection({ rail }: { rail: boolean }) {
                 >
                   {rail ? <SessionOrb state={state} /> : (
                     <>
-                      <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
+                      <SessionStateIcon state={state} className={open && state === "idle" ? "text-primary" : undefined} />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate">{name}</span>
-                        <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>
+                        <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : state === "error" ? "text-destructive" : "text-muted-foreground")}>
                           {stateLabel(state)}<SessionAge value={session.updated_at} />
                         </span>
                       </span>

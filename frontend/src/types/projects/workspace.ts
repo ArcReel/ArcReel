@@ -1,6 +1,6 @@
 import type { ChangeSource, FocusTarget } from "./focus";
 import type { ItemLocationStatus } from "../project";
-import type { SessionAttention, SessionStatus } from "../agent/assistant";
+import type { SessionAttention, SessionRuntime, SessionStatus } from "../agent/assistant";
 
 export type ProjectEventSource = "webui" | "worker" | "filesystem";
 
@@ -74,7 +74,7 @@ export interface ProjectDeletedPayload {
   project_name: string;
 }
 
-export interface AssistantSessionActivityPayload {
+export interface AssistantSessionActivityPayload extends SessionRuntime {
   project_name: string;
   session_id: string;
   status: SessionStatus;

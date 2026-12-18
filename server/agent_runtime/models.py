@@ -65,7 +65,22 @@ SessionAttention = Literal["approval", "question"]
 """驻留会话里等待用户处理的事项，审批优先；只在列表与项目事件中投影，不落库。"""
 
 
-class ActiveSession(BaseModel):
+TurnOutcome = Literal["completed", "error", "interrupted"]
+
+
+def turn_outcome(status: SessionStatus) -> TurnOutcome | None:
+    return status if status in ("completed", "error", "interrupted") else None
+
+
+class SessionState(BaseModel):
+    """Independent runtime dimensions. Legacy status remains on the wire for older clients."""
+
+    activity: Literal["idle", "running", "waiting"] = "idle"
+    last_outcome: TurnOutcome | None = None
+    process_status: Literal["detached", "starting", "resident"] = "detached"
+
+
+class ActiveSession(SessionState):
     """大厅只读投影，不包含引擎配置、消息和凭据。"""
 
     id: str
@@ -77,7 +92,7 @@ class ActiveSession(BaseModel):
     updated_at: datetime
 
 
-class SessionMeta(BaseModel):
+class SessionMeta(SessionState):
     """Session metadata persisted by ArcReel."""
 
     id: str

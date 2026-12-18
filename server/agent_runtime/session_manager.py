@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import time
 import weakref
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
@@ -36,9 +37,11 @@ from server.agent_runtime.models import (
     InFlightInput,
     LiveMessage,
     SessionMeta,
+    SessionState,
     SessionStatus,
     SessionStreamEvent,
     SubscriptionReady,
+    turn_outcome,
 )
 from server.agent_runtime.session_config_switcher import SessionConfigSwitcher
 from server.agent_runtime.session_event_loop import SessionEventLoop
@@ -93,6 +96,7 @@ class SessionManager:
         self.max_sessions: int | None = max(1, max_sessions) if max_sessions is not None else None
         self.idle_timeout_seconds: float | None = idle_timeout_seconds
 
+        self.starting: set[str] = set()
         self.sessions: dict[str, ManagedSession] = {}
         self.inputs = SessionInputs(self._db_session_factory())
         self._reconcile_locks = KeyedLocks()
@@ -149,16 +153,32 @@ class SessionManager:
         """订阅会话状态与待确认事项的变化，供项目事件流投影到侧栏。"""
         self._activity_listener = listener
 
-    def notify_activity(self, session_id: str, *, status: SessionStatus | None = None, resumed: bool = False) -> None:
+    def session_state(self, session_id: str, status: SessionStatus) -> SessionState:
+        managed = self.sessions.get(session_id)
+        if managed is not None:
+            return managed.state(status)
+        return SessionState(
+            last_outcome=turn_outcome(status),
+            process_status="starting" if session_id in self.starting else "detached",
+        )
+
+    def notify_activity(
+        self, session_id: str, *, status: SessionStatus | None = None, resumed: bool = False, detached: bool = False
+    ) -> None:
         """广播会话的当前状态和待确认事项。resumed 表示引擎自行开始了新一轮（例如唤醒投递）。"""
         listener = self._activity_listener
         managed = self.sessions.get(session_id)
         if listener is None or managed is None or not managed.project_name:
             return
+        state = managed.state(status)
+        if detached:
+            state.process_status = "detached"
+            state.activity = "idle"
         payload = {
             "session_id": session_id,
             "status": status or managed.status,
             "attention": managed.attention(),
+            **state.model_dump(),
             "resumed": resumed,
         }
         try:
@@ -188,7 +208,7 @@ class SessionManager:
 
     async def _patrol_loop(self) -> None:
         while not self._streams_stopped.is_set():
-            await asyncio.sleep(60.0)
+            await asyncio.sleep(5.0)
             await self.evict_idle_sessions()
 
     async def evict_idle_sessions(self) -> None:
@@ -242,7 +262,14 @@ class SessionManager:
         try:
             yield _iter()
         finally:
-            await channel.unsubscribe(queue)
+            if channel.unsubscribe_nowait(queue):
+                # Start a full grace period when the final viewer leaves, even
+                # if the turn finished hours ago. Channels survive handle swaps.
+                managed = self.sessions.get(session_id)
+                if managed is not None and managed.channel is channel:
+                    managed.last_activity = time.monotonic()
+                elif session_id not in self.starting and self._pending_channels.get(session_id) is channel:
+                    self._pending_channels.pop(session_id)
 
     async def get_status(self, session_id: str) -> SessionStatus | None:
         managed = self.sessions.get(session_id)

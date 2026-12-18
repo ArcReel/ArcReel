@@ -568,6 +568,7 @@ class SessionConfigSwitcher:
                 ):
                     (new_managed or managed).session_allowed_rules.clear()
                 if new_managed is not None and managed is not None:
+                    new_managed.last_outcome = managed.state().last_outcome
                     self._host._lifecycle.install_resident(new_managed)
                 elif managed is not None:
                     managed.agent_pricing = runtime_source.pricing

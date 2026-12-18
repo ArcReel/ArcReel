@@ -124,7 +124,8 @@ export function createAssistantSessionLifecycle(deps: {
       return sessions.map((session) => {
         const activity = state.sessionActivities[session.id];
         return activity && activity !== before[session.id]
-          ? { ...session, status: activity.status, attention: activity.attention }
+          ? { ...session, status: activity.status, attention: activity.attention, activity: activity.activity,
+              last_outcome: activity.last_outcome, process_status: activity.process_status }
           : session;
       });
     };
