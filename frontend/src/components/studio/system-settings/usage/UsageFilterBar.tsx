@@ -89,6 +89,14 @@ export function UsageFilterBar({
   const chips: { key: string; label: string; clear: Partial<UsageRecordsFilters> }[] = [];
   if (filters.project !== null) {
     chips.push({ key: "project", label: projectLabel(filters.project), clear: { project: null } });
+  } else if (filters.scopeKind !== null) {
+    const label =
+      filters.scopeKind === "global"
+        ? t("usage_scope_global")
+        : filters.scopeKind === "endpoint_trial"
+          ? t("usage_purpose_endpoint_trial")
+          : t("usage_project_untitled");
+    chips.push({ key: "scope", label, clear: { scopeKind: null } });
   }
   if (filters.provider) {
     chips.push({ key: "provider", label: providerLabel(filters.provider), clear: { provider: null, model: null } });
@@ -125,7 +133,7 @@ export function UsageFilterBar({
           value={filters.project}
           allLabel={t("usage_filter_all_projects")}
           options={(options?.projects ?? []).map((name) => ({ value: name, label: projectLabel(name) }))}
-          onChange={(project) => onChange({ project })}
+          onChange={(project) => onChange({ project, scopeKind: null })}
         />
         <FilterSelect
           label={t("usage_filter_provider")}

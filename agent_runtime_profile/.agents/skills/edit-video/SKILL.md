@@ -51,7 +51,7 @@ description: 在剪辑时间线上审片挑版本、编排片段与转场、补�
 
 - **重新生成**
   1. 记下每个选中镜头当前版本号；需改提示词先调 `mcp__arcreel__patch_episode_script`。
-  2. 用一次 `mcp__arcreel__submit_generation` 提交全部选中项（`unit_ids`、`force: true`、原样带预检 `confirmed_request_durations`）。若报价或档位有变则重新告知确认。
+  2. 用一次 `mcp__arcreel__submit_generation` 提交全部选中项（复用预检的 `target="videos"`、`episode_id`、`unit_ids`、`force: true`，原样带预检 `confirmed_request_durations`）。若报价或档位有变则重新告知确认。
   3. 需要比较新旧版本时，按[审片细则](references/footage-review.md)查看相关镜头。
   4. 新版不如旧版时用 `mcp__arcreel__restore_resource_version`（`resource_type="video"`）切回旧版并重读时间线；按报告重设入出点并 `edit_timeline` 后交付。
 - **改写画外音**：先 `mcp__arcreel__patch_episode_script` 改写画外音，再调 `mcp__arcreel__submit_generation`（`target="narration_audio"`、`episode_id`） 传 `unit_ids` 重合成对应配音。

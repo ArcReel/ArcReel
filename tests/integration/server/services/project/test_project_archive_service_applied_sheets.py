@@ -161,7 +161,11 @@ def test_current_package_carries_only_the_selected_applied_derivatives_and_keeps
         payload = json.loads(archive.read("demo/versions/versions.json"))
     assert packed == {record["file"] for record in applied.values()}
     assert payload[CHARACTER_DERIVATIVE_RESOURCE_TYPE] == {
-        resource_id: {"current_version": record["version"], "versions": [record]}
+        resource_id: {
+            "current_version": record["version"],
+            "manual_selection_at": history[CHARACTER_DERIVATIVE_RESOURCE_TYPE][resource_id]["manual_selection_at"],
+            "versions": [record],
+        }
         for resource_id, record in applied.items()
     }
 

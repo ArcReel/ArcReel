@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from types import MappingProxyType
 from typing import Any, Literal, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lib.infra.api_errors import BadRequestError
 
@@ -66,6 +66,13 @@ class TargetOverrides(BaseModel):
     image_resolution: str | None = Field(default=None, min_length=1)
     video_model: str | None = Field(default=None, min_length=1)
     video_resolution: str | None = Field(default=None, min_length=1)
+
+    @field_validator("image_model", "image_resolution", "video_model", "video_resolution", mode="before")
+    @classmethod
+    def _blank_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     def settings(self, project: dict) -> dict:
         """Read-through adapter for existing bucket resolvers. Keep project data shared."""

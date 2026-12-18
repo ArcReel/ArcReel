@@ -351,7 +351,7 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   if (episode !== undefined && !isPositiveInteger(episode)) return false;
   if (ids !== undefined) {
     if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && id.trim())) return false;
-  } else if (force) return false;
+  } else if (force && action !== "image_edits") return false;
 
   if (method !== undefined) {
     if (action !== "storyboard" || (method !== "single" && method !== "grid")) return false;

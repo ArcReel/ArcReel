@@ -51,6 +51,7 @@ from server.services.tasks.formal_image_commit import (
     FormalImagePlan,
     StagedImageCommit,
     frozen_generation_input,
+    get_aspect_ratio,
     run_formal_image_task,
     staged_formal_image_callback,
 )
@@ -142,6 +143,7 @@ def derivative_sheet_commit_callback(
     project_manager: ProjectManager | None = None,
     selected_upload: bool = False,
     on_commit: ContentVersionCommitHook | None = None,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """衍生资产图的正式活化回调：写回衍生条目 + 版本活化 + 清单登记同一次提交。
 
@@ -174,6 +176,7 @@ def derivative_sheet_commit_callback(
         commit_metadata=_commit_metadata,
         selected_upload=selected_upload,
         on_commit=on_commit,
+        request_basis=request_basis,
     )
 
 
@@ -290,7 +293,7 @@ async def execute_character_derivative_task(
                 resource_id=target.artifact_id,
                 artifact_path=target.sheet_path,
                 prompt=frozen.prompt,
-                aspect_ratio=inputs.generation_input.canvas_ratio,
+                aspect_ratio=get_aspect_ratio(project, CHARACTER_DERIVATIVE_RESOURCE_TYPE),
                 request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,

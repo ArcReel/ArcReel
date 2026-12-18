@@ -379,6 +379,10 @@ async def _images(
         views = {}
         problems = {}
         lane_problems = {}
+        asset_limits: dict[tuple[str | None, str | None], tuple[int | None, str]] = {}
+        project_path = (
+            await asyncio.to_thread(services.projects.get_project_path, scope.project_name) if args.references else None
+        )
         for key, lane in lanes.items():
             unit = plan.units[key]
             view = asset_settings(project, "character_derivative" if unit.is_derivative else unit.asset_type, unit.name)
@@ -386,7 +390,41 @@ async def _images(
             slot = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"))
             if slot not in lane_problems:
                 lane_problems[slot] = await image_lane_problem(view, lane, services.capabilities)
-            problems[key] = lane_problems[slot]
+            issue = lane_problems[slot]
+            if issue is None and args.references and project_path is not None:
+                from lib.backends.image_errors import ImageCapabilityError
+                from server.services.admission.image_references import (
+                    check_asset_image_limit,
+                    limit_problem,
+                    reference_image_limit,
+                )
+
+                limit_key = (view.get("image_provider_i2i"), view.get("_target_image_resolution"))
+                if limit_key not in asset_limits:
+                    asset_limits[limit_key] = await reference_image_limit(scope.project_name, view, project_path)
+                limit = asset_limits[limit_key]
+                try:
+                    base_count = await asyncio.to_thread(
+                        check_asset_image_limit,
+                        project,
+                        project_path,
+                        unit.asset_type,
+                        unit.name,
+                        owner=unit.owner,
+                        limit=limit,
+                    )
+                    maximum, model_name = limit
+                    if maximum is not None and base_count + len(args.references) > maximum:
+                        raise ImageCapabilityError(
+                            "image_reference_images_exceeded",
+                            model=model_name,
+                            count=base_count + len(args.references),
+                            limit=maximum,
+                            names=", ".join(r.material_id or r.locator or "" for r in args.references),
+                        )
+                except ImageCapabilityError as exc:
+                    issue = limit_problem(exc)
+            problems[key] = issue
         # 估算不会提交正在生成的基础造型，依赖它的造型也不能单独勾选。
         pending = plan.generating if preview else frozenset()
         if any(problems.values()) or (dependencies and pending):
@@ -630,6 +668,15 @@ async def _videos(
             )
     assert episode is not None
     project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
+    from lib.project.project_manager import is_reference_video_project
+
+    if args.references and is_reference_video_project(project):
+        return ToolOutcome(
+            problem=ToolProblem(
+                "material_invalid",
+                "参考生视频项目不支持额外参考图：参考图由正文的 @[名称] 提及在执行期派生",
+            )
+        )
     entry = find_episode(project, episode)
     if not entry or not entry.get("script_file"):
         raise StoryboardBatchEpisodeNotFound(episode)
@@ -830,10 +877,17 @@ async def _run(
                     raise ValueError("formal targets already define frame slots")
                 await reference_path(ref, root)
             options["reference_inputs"] = [r.model_dump(mode="json", exclude_none=True) for r in args.references]
+        from lib.db.repositories.task_repo import DuplicateClientRequestBatch
         from lib.generation.generation_queue import candidate_count
 
         with candidate_count.set(args.count), generation_options.set(options):
-            result = await handle(args, scope, caller, services, preview=preview)
+            try:
+                result = await handle(args, scope, caller, services, preview=preview)
+            except DuplicateClientRequestBatch as exc:
+                existing = await services.queue.get_generation_batch(
+                    project_name=scope.project_name, user_id=caller.user_id, batch_id=exc.batch_id
+                )
+                return ToolOutcome(value=existing)
         if preview and isinstance(result.value, dict):
             data = result.value
             calls = len(data.get("calls", data.get("targets", [])))

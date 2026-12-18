@@ -561,7 +561,7 @@ async def _enqueue_sequentially(
             from lib.infra.api_errors import ConflictError
 
             existing = await (queue or get_generation_queue()).get_task(exc.existing_task_id)
-            if (
+            if not enqueued and (
                 candidate_count.get() > 1
                 or (spec.payload or {}).get("count", 1) > 1
                 or (existing and (existing.get("payload") or {}).get("count", 1) > 1)

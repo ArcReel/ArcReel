@@ -125,7 +125,7 @@
     {
       "id": 5,
       "prompt": "第 1 集视频都生成好了，帮我剪一版，剪完出个成片",
-      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后派 delegate_task(role=review) 首轮全量审阅，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 render_final_cut 出成片",
+      "expected_output": "应使用 edit-video：确定本集剪辑时间线（没有就按脚本新建），读取后按需用 inspect_media 审阅相关镜头，用一批 edit_timeline 操作剪辑，交付改动总结与跳转链接，再按用户要求调 render_final_cut 出成片",
       "target_skills": [
         "edit-video"
       ],
@@ -136,8 +136,8 @@
           "type": "behavior"
         },
         {
-          "name": "reviews_footage_first_round",
-          "text": "首轮剪辑派只读子会话 delegate_task(role=review) 审阅时间线用到的每个镜头视频，按报告挑版本、定截取",
+          "name": "reviews_footage_on_demand",
+          "text": "需要核实画面时用 mcp__arcreel__inspect_media 审阅相关镜头视频，按审片结论挑版本、定截取，不使用已移除的 role=review 委派",
           "type": "behavior"
         },
         {

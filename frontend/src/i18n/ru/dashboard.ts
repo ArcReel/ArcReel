@@ -1396,6 +1396,7 @@ export default {
   'usage_target_copy_id': 'Скопировать исходный идентификатор',
   'usage_target_unresolved': 'Цель удалена или не найдена ({{id}})',
   'usage_project_untitled': 'Без названия',
+  'usage_scope_global': 'Глобальная библиотека',
   'usage_project_deleted': '{{name}} (удалён {{date}})',
   'usage_media_image': 'Изображение',
   'usage_media_video': 'Видео',

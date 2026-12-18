@@ -1371,6 +1371,7 @@ export default {
   'usage_target_copy_id': '复制原始标识',
   'usage_target_unresolved': '目标已删除或无法定位（{{id}}）',
   'usage_project_untitled': '未命名',
+  'usage_scope_global': '全局素材库',
   'usage_project_deleted': '{{name}}（{{date}}删除）',
   'usage_media_image': '图片',
   'usage_media_video': '视频',

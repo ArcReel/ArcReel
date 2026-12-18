@@ -313,14 +313,14 @@ async def plan_grid_submission(
     ensure_grid_submittable(project, script)
     items, field, *_ = get_storyboard_items(script)
     wanted = set(scene_ids) if scene_ids is not None else None
-    settings = {}
+    settings: dict[tuple[str | None, str | None], _ImageSettings] = {}
     for item in items:
         if wanted is not None and item.get(field) not in wanted:
             continue
-        model = item.get("image_model")
-        if model not in settings:
+        key = _grid_settings_key(item)
+        if key not in settings:
             effective = resolve_target_settings(project, item)
-            settings[model] = _ImageSettings(
+            settings[key] = _ImageSettings(
                 limit=await reference_image_limit(project_path.name, effective, project_path),
                 large_t2i=await large_grid_gate(effective),
                 large_i2i=await resolve_large_grid_allowed(effective, bucket="i2i"),
@@ -453,6 +453,15 @@ def grid_artifact_path(grid_id: str) -> str:
     return f"grids/{grid_id}.png"
 
 
+def _grid_settings_key(item: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    model = item.get("image_model")
+    resolution = item.get("image_resolution")
+    return (
+        model.strip() if isinstance(model, str) and model.strip() else None,
+        resolution.strip() if isinstance(resolution, str) and resolution.strip() else None,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _ImageSettings:
     limit: tuple[int | None, str]
@@ -479,7 +488,7 @@ class _Planner:
         script: dict[str, Any],
         script_file: str,
         episode: int,
-        settings: dict[str | None, _ImageSettings],
+        settings: dict[tuple[str | None, str | None], _ImageSettings],
         records: list[GridGeneration],
         in_flight: list[GridGeneration],
         abandoned: frozenset[str],
@@ -560,7 +569,7 @@ class _Planner:
                             unsplit_by_scene[sid] = record
 
         for index, group in enumerate(group_scenes_by_segment_break(self._items, self._id_field)):
-            by_model: dict[str | None, list[dict[str, Any]]] = {}
+            by_model: dict[tuple[str | None, str | None], list[dict[str, Any]]] = {}
             unsplit_groups: dict[str, tuple[GridGeneration, list[dict[str, Any]]]] = {}
             for item in group:
                 sid = self._id(item)
@@ -569,13 +578,13 @@ class _Planner:
                 if grid := unsplit_by_scene.get(sid):
                     unsplit_groups.setdefault(grid.id, (grid, []))[1].append(item)
                     continue
-                by_model.setdefault(item.get("image_model"), []).append(item)
+                by_model.setdefault(_grid_settings_key(item), []).append(item)
             for grid, unsplit_items in unsplit_groups.values():
                 for chunk, layout in plan_grid_chunks(unsplit_items, self._aspect_ratio):
                     ids = tuple(self._id(item) for item in chunk)
                     self._append(index, chunk, layout, ids, GridChunkAction.UNSPLIT, grid)
-            for model, members in by_model.items():
-                self._plan_members(index, members, self._settings[model], missing_only=missing_only)
+            for key, members in by_model.items():
+                self._plan_members(index, members, self._settings[key], missing_only=missing_only)
         withheld: list[BlockedScene] = []
         holding = [b.scene_id for b in self._blocked if b.problem.code != "image_reference_images_exceeded"]
         if holding and not partial:
@@ -654,6 +663,9 @@ class _Planner:
 
     def _chunks_of(self, members: list[dict[str, Any]], settings: _ImageSettings):
         # 先试排大图。只有实际携带参考图的联合图才使用图生图分辨率。
+        from lib.generation.spec import generation_options
+
+        extra_refs = generation_options.get().get("reference_inputs") or ()
         for chunk, layout in plan_grid_chunks(members, self._aspect_ratio, allow_large_grid=True):
             if len(chunk) > 9:
                 references = check_grid_image_limit(
@@ -663,7 +675,7 @@ class _Planner:
                     [self._id(item) for item in chunk],
                     (None, ""),
                 )
-                if not (settings.large_i2i if references else settings.large_t2i):
+                if not (settings.large_i2i if (references or extra_refs) else settings.large_t2i):
                     yield from plan_grid_chunks(chunk, self._aspect_ratio)
                     continue
             yield chunk, layout
@@ -689,7 +701,7 @@ class _Planner:
                 layout=layout,
                 action=action,
                 reference_count=reference_count,
-                max_reference_images=self._settings[chunk[0].get("image_model")].limit[0],
+                max_reference_images=self._settings[_grid_settings_key(chunk[0])].limit[0],
                 grid=grid if grid is not None else self._latest.get(scene_ids),
             )
         )
@@ -733,7 +745,10 @@ class _Planner:
             )
             self._block_chunk(index, chunk, layout, report_ids, problem)
             return
-        settings = self._settings[chunk[0].get("image_model")]
+        from lib.generation.spec import generation_options
+
+        settings = self._settings[_grid_settings_key(chunk[0])]
+        extra_refs = generation_options.get().get("reference_inputs") or ()
         try:
             count = check_grid_image_limit(
                 self._project,
@@ -742,10 +757,19 @@ class _Planner:
                 [str(item[self._id_field]) for item in chunk],
                 settings.limit,
             )
+            maximum, model_name = settings.limit
+            if maximum is not None and count + len(extra_refs) > maximum:
+                raise ImageCapabilityError(
+                    "image_reference_images_exceeded",
+                    model=model_name,
+                    count=count + len(extra_refs),
+                    limit=maximum,
+                    names=", ".join(ref.get("material_id") or ref.get("locator", "") for ref in extra_refs),
+                )
         except ImageCapabilityError as exc:
             self._block_chunk(index, chunk, layout, report_ids, limit_problem(exc))
             return
-        problem = settings.i2i_problem if count else settings.t2i_problem
+        problem = settings.i2i_problem if (count or extra_refs) else settings.t2i_problem
         if problem is not None:
             self._block_chunk(index, chunk, layout, report_ids, problem)
             return

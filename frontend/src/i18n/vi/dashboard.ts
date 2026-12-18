@@ -1365,6 +1365,7 @@ export default {
   'usage_target_copy_id': 'Sao chép mã gốc',
   'usage_target_unresolved': 'Mục tiêu đã bị xóa hoặc không xác định được ({{id}})',
   'usage_project_untitled': 'Chưa đặt tên',
+  'usage_scope_global': 'Thư viện toàn cục',
   'usage_project_deleted': '{{name}} (đã xóa {{date}})',
   'usage_media_image': 'Hình ảnh',
   'usage_media_video': 'Video',

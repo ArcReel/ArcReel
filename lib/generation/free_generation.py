@@ -206,11 +206,31 @@ async def _generate(
         submitted_base_url=task.get("submitted_base_url"),
     )
     if job_id:
+        from dataclasses import replace
+
+        from lib.backends.video_frame_slots import snapshot_request_capabilities, video_request_conditions
+
         call_id = await ledger.pending_call_id_for_task(task_id)
         result = await video_backend.resume_video(job_id, request)
         if call_id is not None:
+            ref_count = sum(1 for ref in spec.references if ref.slot == "reference_image")
+            has_start = any(ref.slot == "start_image" for ref in spec.references)
+            has_end = any(ref.slot == "end_image" for ref in spec.references)
+            conditions = video_request_conditions(
+                resolution=spec.resolution,
+                has_first_frame=has_start,
+                has_last_frame=has_end,
+                has_reference_images=ref_count > 0,
+            )
+            metering_request = replace(
+                request,
+                start_image=Path("start") if has_start else None,
+                end_image=Path("end") if has_end else None,
+                reference_images=[Path(f"ref-{i}") for i in range(ref_count)] or None,
+                video_capabilities=snapshot_request_capabilities(video.snapshot, conditions, model=spec.model_id),
+            )
             await ledger.resume_success(
-                call_id=call_id, result=result, usage=backend_metered_usage(video_backend, request, result)
+                call_id=call_id, result=result, usage=backend_metered_usage(video_backend, metering_request, result)
             )
         return
     from lib.backends.video_frame_slots import (

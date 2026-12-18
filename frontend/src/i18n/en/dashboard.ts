@@ -1371,6 +1371,7 @@ export default {
   'usage_target_copy_id': 'Copy original ID',
   'usage_target_unresolved': 'Target deleted or can\'t be located ({{id}})',
   'usage_project_untitled': 'Untitled',
+  'usage_scope_global': 'Global library',
   'usage_project_deleted': '{{name}} (deleted {{date}})',
   'usage_media_image': 'Image',
   'usage_media_video': 'Video',

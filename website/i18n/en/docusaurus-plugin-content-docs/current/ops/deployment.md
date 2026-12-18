@@ -625,6 +625,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering on;
+        proxy_read_timeout 3600s;
     }
 
     location / {

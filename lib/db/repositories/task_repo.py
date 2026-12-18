@@ -36,6 +36,14 @@ ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
 _PRIVATE_TASK_FIELDS = ("_request_identity", "_origin_window_id")
 
 
+class DuplicateClientRequestBatch(Exception):
+    """Concurrent formal batch insert collided with an existing client_request_id."""
+
+    def __init__(self, batch_id: str) -> None:
+        self.batch_id = batch_id
+        super().__init__(batch_id)
+
+
 def _retired_text_task(task_type: str, payload: object) -> bool:
     return task_type in {
         "text_drama_script_plan",
@@ -653,7 +661,15 @@ class TaskRepository(BaseRepository):
             )
         )
         await self._add_wakeup(batch_id, operation, project_name, user_id, origin_session_id, origin_tool_call_id)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            if client_request_id:
+                existing = await self.formal_request_batch(project_name, user_id, client_request_id)
+                if existing:
+                    raise DuplicateClientRequestBatch(existing) from None
+            raise
 
     async def mark_batch_submitted(
         self,

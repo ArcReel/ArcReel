@@ -166,6 +166,7 @@ export interface TaskListFilters {
 
 export interface UsageRecordsQuery {
   projectName?: string;
+  scopeKind?: "project" | "global" | "endpoint_trial";
   providers?: readonly string[];
   models?: readonly string[];
   mediaTypes?: readonly string[];
@@ -190,6 +191,7 @@ export interface UsageSessionsQuery {
 
 export interface UsageSummaryQuery {
   projectName?: string;
+  scopeKind?: "project" | "global" | "endpoint_trial";
   provider?: string;
   model?: string;
   mediaType?: string;

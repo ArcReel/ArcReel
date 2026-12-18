@@ -6,7 +6,7 @@ import os
 import secrets
 import shutil
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -198,6 +198,8 @@ def prepare_legacy_bgm(root: Path, project: dict[str, Any]) -> list[MaterialReco
             continue
         try:
             created = datetime.fromisoformat(track.uploaded_at)
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
         except ValueError:
             created = utc_now()
         items.append(

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.infra.api_errors import NotFoundError, UnprocessableError
@@ -54,11 +54,13 @@ class _DerivativeCreateRequest(BaseModel):
 class _DerivativeUpdateRequest(BaseModel):
     """更新衍生描述。改名走 ``/rename``，资产图路径由生成侧写入，均不在此。"""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     description: str | None = None
-    image_model: str | None = None
-    image_resolution: str | None = None
-    video_model: str | None = None
-    video_resolution: str | None = None
+    image_model: str | None = Field(default=None, min_length=1)
+    image_resolution: str | None = Field(default=None, min_length=1)
+    video_model: str | None = Field(default=None, min_length=1)
+    video_resolution: str | None = Field(default=None, min_length=1)
 
 
 class _DerivativeRenameRequest(BaseModel):

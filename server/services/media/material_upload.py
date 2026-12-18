@@ -76,4 +76,5 @@ def claim_upload(root: Path, project: str, user: str, binding: str | None, ticke
         raise ValueError("invalid upload ticket")
     claimed = directory / ("claimed-" + uuid.uuid4().hex)
     os.rename(folder, claimed)
+    os.utime(claimed)
     return claimed / ("upload" + record["extension"]), record["filename"]

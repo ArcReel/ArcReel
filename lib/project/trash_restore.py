@@ -363,6 +363,10 @@ def restore_material(project_dir: Path, record: TrashRecord) -> RestoreResult:
                     id=id_, relative_path=material_path("project", item.media_type, id_, item.extension)
                 )
         source = project_trash.trash_dir(project_dir) / record.id / project_trash.FILES_DIRNAME / original
+        if source.is_file() and not source.is_symlink():
+            from lib.infra.project_write_journal import track_write
+
+            track_write(source)
         locator = next(
             (MediaLocator.from_record(raw) for raw in record.media_locators if raw.get("path") == original), None
         )
