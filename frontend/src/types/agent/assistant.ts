@@ -47,6 +47,7 @@ export interface EngineCapabilities {
   supports_approvals: boolean;
   supports_hot_model_switch: boolean;
   supports_hot_effort_switch?: boolean;
+  native_reasoning_efforts?: Partial<Record<ReasoningEffort, string>> | null;
   supports_context_usage: boolean;
   usage_reporting: "per_request" | "per_turn" | "unavailable";
   supports_account_limits: boolean;
@@ -153,7 +154,7 @@ export interface AgentSessionConfig {
 export interface AgentSessionConfigPatch {
   agent_id?: number | null;
   model?: string | null;
-  reasoning_effort?: ReasoningEffort | null;
+  reasoning_effort?: ReasoningEffort;
   permission_mode?: PermissionMode;
 }
 
@@ -187,18 +188,6 @@ export interface AgentSessionDefaultsResponse {
   hide_reasoning_effort: boolean;
   reasoning_effort_reset?: boolean;
   reasoning_effort_reset_from?: ReasoningEffort | null;
-}
-
-export interface AgentModelCapabilitiesResponse {
-  source_kind?: AgentSourceKind | null;
-  agent_id: number | null;
-  provider_id?: string | null;
-  model: string | null;
-  effective_model: string | null;
-  entry_display_name: string | null;
-  reasoning_efforts_known: boolean;
-  allowed_reasoning_efforts: ReasoningEffort[];
-  hide_reasoning_effort: boolean;
 }
 
 export interface ImagePayload {

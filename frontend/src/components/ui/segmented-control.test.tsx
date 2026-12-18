@@ -11,11 +11,12 @@ it("滑块跟随选中项，方向键环绕并移动焦点", () => {
   }
   const { container } = render(<Example />);
   const [list, grid] = screen.getAllByRole("button");
-  Object.defineProperties(grid, { offsetLeft: { value: 55 }, offsetWidth: { value: 78 } });
+  screen.getByRole("group").getBoundingClientRect = () => new DOMRect(9.25, 0, 140, 32);
+  grid.getBoundingClientRect = () => new DOMRect(64.75, 0, 78.25, 32);
   fireEvent.keyDown(list, { key: "ArrowLeft" });
   expect(grid).toHaveFocus();
   expect(grid).toHaveAttribute("aria-pressed", "true");
-  expect(container.querySelector(".sg-seg-thumb")).toHaveStyle({ width: "78px", transform: "translateX(55px)" });
+  expect(container.querySelector(".sg-seg-thumb")).toHaveStyle({ width: "78.25px", transform: "translateX(55.5px)" });
   fireEvent.keyDown(grid, { key: "ArrowRight" });
   expect(list).toHaveFocus();
   fireEvent.click(grid);

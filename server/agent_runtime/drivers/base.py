@@ -187,7 +187,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 raise EngineInputNotSentError(f"{self.engine_label} CLI stdin rejected input") from exc
             await proc.stdin.drain()
 
-    async def _read_stderr(self) -> None:
+    async def _read_stderr(self, observe: Callable[[str], None] | None = None) -> None:
         proc = self._process
         if proc is None or proc.stderr is None:
             return
@@ -199,6 +199,8 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
                 if not line:
                     continue
+                if observe:
+                    observe(line)
                 if self._spec.on_stderr is not None:
                     self._spec.on_stderr(line)
                 else:

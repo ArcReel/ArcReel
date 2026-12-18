@@ -53,10 +53,11 @@ export function useCanvasAgentMarkers() {
       for (let i = state.turns.length - 1; i >= 0; i--) {
         const turn = state.turns[i];
         if (turn.type === "user") {
-          const ref = turn.uuid ? state.submittedRefs[turn.uuid] : undefined;
           const status = state.pendingQuestion || state.pendingApprovals.length ? "waiting" : "active";
-          if (ref?.kind === "shot" && ref.episode_id === location.episode) marks.set(ref.shot_id, status);
-          if (ref?.kind === "asset") marks.set(`${ref.asset_type}/${ref.asset_id}`, status);
+          for (const ref of (turn.uuid && state.submittedRefs[turn.uuid]) || []) {
+            if (ref.kind === "shot" && ref.episode_id === location.episode) marks.set(ref.shot_id, status);
+            if (ref.kind === "asset") marks.set(`${ref.asset_type}/${ref.asset_id}`, status);
+          }
           break;
         }
         if (turn.type === "assistant") scan(turn.content);

@@ -17,6 +17,7 @@ from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
     MissingAgentError,
     ResolvedRuntimeSource,
+    evaluate_agent_model_capability,
     resolve_session_runtime_source,
 )
 from lib.config.repository import SystemSettingRepository
@@ -301,6 +302,10 @@ class SessionLifecycle:
 
         project_cwd = self._host._project_cwd(project_name)
         pricing = runtime_source.pricing
+        if reasoning_effort is None:
+            reasoning_effort = evaluate_agent_model_capability(
+                provider_id=pricing.provider_id, model=model, entry_binding=pricing.entry_binding
+            ).default_effort
         billing_mode = runtime_source.billing_mode
         env_overrides = build_process_env_overrides(api_binding=api_binding, model=model, role="main")
 

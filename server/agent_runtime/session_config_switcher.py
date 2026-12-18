@@ -116,7 +116,7 @@ class SessionConfigSwitcher:
             and (api_binding.state_namespace if api_binding else None) == meta.state_namespace
         )
         same_model = target_model == meta.model
-        same_effort = target_reasoning_effort == meta.reasoning_effort
+        same_effort = target_reasoning_effort == (managed.reasoning_effort if managed else meta.reasoning_effort)
         caps = managed.handle.capabilities if same_source and managed else driver.capabilities
         effective_permission = caps.resolve_permission_mode(target_permission_mode)
         same_permission = effective_permission == meta.permission_mode
@@ -365,7 +365,7 @@ class SessionConfigSwitcher:
         # permission relaxation rejections, so close the handle when rollback cannot be
         # verified on the remote engine.
         can_verify_model = same_model or meta.model is not None
-        can_verify_effort = same_effort or _handle_supports_hot_effort(managed.handle, meta.reasoning_effort)
+        can_verify_effort = same_effort or _handle_supports_hot_effort(managed.handle, managed.reasoning_effort)
         can_verify_permission = same_permission or managed.engine_kind != "acp"
         if not (can_verify_model and can_verify_effort and can_verify_permission):
             await self._close_hot_switch_resident(
@@ -380,7 +380,7 @@ class SessionConfigSwitcher:
                 if not same_model:
                     await managed.handle.set_model(meta.model)
                 if not same_effort:
-                    await managed.handle.set_reasoning_effort(meta.reasoning_effort)
+                    await managed.handle.set_reasoning_effort(managed.reasoning_effort)
                 if not same_permission:
                     await managed.handle.set_permission_mode(meta.permission_mode)
             except BaseException:

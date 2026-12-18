@@ -170,6 +170,12 @@ class AgentModelCapability:
     allowed_reasoning_efforts: tuple[ReasoningEffort, ...]
 
     @property
+    def default_effort(self) -> ReasoningEffort | None:
+        if "medium" in self.allowed_reasoning_efforts:
+            return "medium"
+        return next(iter(self.allowed_reasoning_efforts), None)
+
+    @property
     def hide_reasoning_effort(self) -> bool:
         return self.reasoning_efforts_known and len(self.allowed_reasoning_efforts) == 0
 
@@ -1006,6 +1012,7 @@ async def resolve_switch_target(
     current: AgentSessionConfig,
     *,
     current_engine_kind: str | None = None,
+    native_efforts: Collection[ReasoningEffort] | None = None,
     from_defaults: bool = False,
     enabled_drivers: Collection[str] | None = None,
     agent_id_provided: bool = False,
@@ -1066,6 +1073,8 @@ async def resolve_switch_target(
     else:
         cfg = AgentSessionConfig(engine_kind=agent.engine_kind if agent else current_engine_kind, model=target_model)
         cap = evaluate_agent_model_capability(model=target_model)
+        if not changed and target_model == current.model and native_efforts is not None:
+            cap = replace(cap, reasoning_efforts_known=True, allowed_reasoning_efforts=tuple(native_efforts))
         pricing = AgentPricing(
             provider_id=None,
             source_kind="direct",
@@ -1094,6 +1103,8 @@ async def resolve_switch_target(
                 effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
             )
         reset_from, effort = effort, None
+    if effort is None and (target_id is not None or cfg.model):
+        effort = cap.default_effort
     permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)
         if permission_mode_provided

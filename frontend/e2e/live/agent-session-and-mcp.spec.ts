@@ -232,3 +232,69 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
   await page.getByRole("link", { name: new RegExp(filename) }).filter({ visible: true }).first().click();
   await expect(page.getByRole("textbox", { name: filename })).toHaveValue(content);
 });
+
+test("Agent composer keeps explicit episode references out of titles and preserves sidebar width", async ({ page, request }) => {
+  await post(request, `${API}/onboarding/seen`, {});
+  const project = "live-agent-mentions";
+  await post(request, `${API}/projects`, { name: project, title: project, content_mode: "narration", generation_mode: "storyboard" });
+  await post(request, `${API}/projects/${project}/episodes`, { title: "雨夜", source_text: "雨停了。" });
+  await post(request, `${API}/agent/agents`, {
+    display_name: "Mention test", source_kind: "oauth", engine_kind: "claude_code", is_default: true,
+    models: ["first", "second"], model: "second",
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(`/app/studio/${project}/episodes/1/script`);
+  const sidebar = page.locator("[data-sidebar-inner]");
+  await expect(sidebar).toBeVisible();
+  const before = await sidebar.evaluate(node => {
+    const shell = node.closest('[data-testid="studio-shell"]')!;
+    const observer = new MutationObserver(() => {
+      if (!shell.hasAttribute("data-agent-morphing")) return;
+      node.setAttribute("data-measured-width", String(node.getBoundingClientRect().width));
+      observer.disconnect();
+    });
+    observer.observe(shell, { attributes: true, attributeFilter: ["data-agent-morphing"] });
+    return node.getBoundingClientRect().width;
+  });
+  await page.getByTestId("studio-session-new").click();
+  const input = page.getByRole("combobox", { name: "Agent 输入" });
+  await expect(input).toBeVisible();
+  await expect(sidebar).toHaveAttribute("data-measured-width", String(before));
+  await expect(page.getByTestId("studio-agent-draft-ref")).toHaveCount(0);
+  await page.getByTestId("agent-model-switcher-trigger").click();
+  const picker = page.getByTestId("agent-model-picker");
+  await expect(picker.getByRole("tab", { selected: true })).toHaveText("Mention test");
+  await expect(picker.getByRole("tab", { selected: true })).toBeFocused();
+  await picker.getByRole("button", { name: "first", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await page.getByRole("button", { name: /推理强度.*中/ }).click();
+  await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
+  await input.fill("检查剧本@雨夜");
+  await expect(page.getByRole("option", { selected: true })).toContainText("当前视图");
+  await input.press("Enter");
+  await expect(input).toHaveValue("检查剧本");
+  await expect(page.getByTestId("studio-agent-draft-ref")).toContainText("第 1 集");
+  const response = page.waitForResponse(res => res.url().endsWith("/assistant/sessions/send"));
+  await input.press("Enter");
+  const sent = await response;
+  expect(sent.ok()).toBe(true);
+  expect(sent.request().postDataJSON()).toMatchObject({
+    content: "检查剧本", references: [{ kind: "episode", episode_id: 1 }], model: "first", reasoning_effort: "high",
+  });
+  const { session_id } = await sent.json() as { session_id: string };
+  const session = await request.get(`${API}/projects/${project}/assistant/sessions/${session_id}`);
+  expect(await session.json()).toMatchObject({ title: "检查剧本" });
+
+  await page.goto("/app/settings?section=arcreel-agent");
+  const permissions = page.getByRole("group", { name: "权限", exact: true });
+  const original = await permissions.getByRole("button", { pressed: true }).getAttribute("aria-label");
+  await permissions.getByRole("button", { name: "完全访问" }).click();
+  await expect(permissions.getByRole("button", { name: "完全访问" })).toHaveAttribute("aria-pressed", "true");
+  expect(await permissions.evaluate(node => {
+    const thumb = node.querySelector("[aria-hidden]")!;
+    for (const animation of thumb.getAnimations()) animation.finish();
+    return node.scrollWidth - node.clientWidth;
+  })).toBe(0);
+  if (original) await permissions.getByRole("button", { name: original, exact: true }).click();
+});

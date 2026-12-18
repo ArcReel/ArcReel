@@ -1382,7 +1382,15 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         effort = _codex_reasoning_effort(self._current_effort)
         if effort:
             turn_params["effort"] = effort
-        resp = await self._rpc_call("turn/start", turn_params)
+        try:
+            resp = await self._rpc_call("turn/start", turn_params)
+        except EngineConnectionError as exc:
+            if not effort or "effort" not in str(exc).lower():
+                raise
+            # The RPC rejected turn/start before accepting input. Never replay an accepted turn.
+            del turn_params["effort"]
+            resp = await self._rpc_call("turn/start", turn_params)
+            self._current_effort = None
         turn = resp.get("turn")
         if isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and turn["id"] not in self._finished_turn_ids:
             self._active_turn_id = turn["id"]

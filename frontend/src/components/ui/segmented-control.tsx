@@ -34,8 +34,8 @@ export function useSegmentThumb<T extends HTMLElement>(value: string, count: num
         indicator.style.width = "0";
         return;
       }
-      const left = active.offsetLeft;
-      const width = active.offsetWidth;
+      const { left: itemLeft, width } = active.getBoundingClientRect();
+      const left = itemLeft - root.getBoundingClientRect().left - root.clientLeft + root.scrollLeft;
       const initial = !indicator.style.transform;
       if (initial) indicator.style.transition = "none";
       indicator.style.transform = `translateX(${left}px)`;
@@ -65,7 +65,7 @@ export function SegmentedControl<T extends string>({
   const tabStop = enabled.find((option) => option.value === value) ?? enabled[0];
   return (
     <div ref={group} role="group" aria-label={label}
-      className={cn("sg-seg relative inline-flex items-center gap-0.5 bg-accent p-[3px]",
+      className={cn("sg-seg relative inline-flex overflow-hidden items-center gap-0.5 bg-accent p-[3px]",
         variant === "pill" ? "rounded-full" : "rounded-xl", className)}>
       <span aria-hidden ref={thumb} className="sg-seg-thumb" />
       {options.map((option) => {

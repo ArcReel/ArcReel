@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import userEvent from "@testing-library/user-event";
+import { useProjectsStore } from "@/stores/projects-store";
+import { makeNarrationSegment } from "@/test/factories";
 import { API } from "@/api";
 import { useAssistantStore, type DraftRef } from "@/stores/assistant-store";
 import { AgentComposer } from "./AgentComposer";
@@ -32,17 +35,54 @@ describe("AgentComposer 草稿", () => {
     vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
   });
 
-  it("切镜时保留原镜号，改绑后只发送新镜号与集号", async () => {
+  it("切换画布不会附上引用，发送时保留原文", async () => {
     const send = vi.fn().mockResolvedValue(true);
-    const shot = (id: string, episode: number) => composer("demo:s", { kind: "shot", episode_id: episode, shot_id: id }, send);
-    const view = render(shot("A01", 1));
+    const view = render(composer("demo:s", { kind: "episode", episode_id: 1 }, send));
     const input = screen.getByRole("combobox", { name: "Agent 输入" });
     fireEvent.change(input, { target: { value: "改成雨夜" } });
-    view.rerender(shot("B02", 2));
-    expect(screen.getByText(/A01/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /改为当前.*B02/ }));
+    view.rerender(composer("demo:s", { kind: "shot", episode_id: 2, shot_id: "B02" }, send));
+    expect(screen.queryByTestId("studio-agent-draft-ref")).not.toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
-    expect(send).toHaveBeenCalledWith("改成雨夜\n\n（针对第 2 集 · 镜头 B02）", undefined, 2);
+    expect(send).toHaveBeenCalledWith("改成雨夜", undefined);
+  });
+
+  it("键盘与加号共用引用列表，当前项置顶，选择去重并独立移除", async () => {
+    const user = userEvent.setup();
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: {
+        title: "Demo", content_mode: "narration", style: "", episodes: [{ episode: 1, title: "雨夜", script_file: "E1.json" }],
+        characters: { Alice: { description: "" } }, scenes: { Park: { description: "" } },
+        props: { Pen: { description: "" } }, products: { Tea: { description: "" } },
+      },
+      currentScripts: { "E1.json": { episode: 1, title: "雨夜", content_mode: "narration", novel: { title: "", chapter: "" }, segments: [makeNarrationSegment({ segment_id: "S1", novel_text: "出发" })] } },
+    });
+    const send = vi.fn().mockResolvedValue(true);
+    render(composer("demo:s", { kind: "shot", episode_id: 1, shot_id: "S1" }, send));
+    const input = screen.getByRole("combobox", { name: "Agent 输入" });
+    await user.type(input, "修改@");
+    expect(await screen.findAllByRole("option")).toHaveLength(6);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/S1.*当前视图/);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("雨夜");
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(input).toHaveValue("修改");
+    await user.keyboard("@ali");
+    expect(await screen.findAllByRole("option")).toHaveLength(1);
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "添加图片或引用" }));
+    await user.click(await screen.findByRole("menuitem", { name: "引用项目内容" }));
+    expect(await screen.findAllByRole("option")).toHaveLength(4);
+    await user.click(screen.getByRole("option", { name: /Tea/ }));
+    await user.click(screen.getByRole("button", { name: /不附上.*Alice/ }));
+    expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
+    await user.type(input, "@Pen{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "改成雨夜{Enter}");
+    expect(send).toHaveBeenCalledWith("改成雨夜", undefined);
   });
 
   it("输入框为空时填入预填文本；已有草稿时只追加，不覆盖", async () => {

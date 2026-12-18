@@ -1,9 +1,8 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Settings, Shield, Star, Terminal, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronDown, Gauge, Loader2, Search, Settings, Shield, Star, Terminal, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 import { Link } from "wouter";
@@ -21,15 +20,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { AgentModelOptionsResponse } from "@/types/agent/agent-connection";
+import { selectedEffort, type AgentModelOptionsResponse } from "@/types/agent/agent-connection";
 import {
   ALL_PERMISSION_MODES,
-  type AgentModelCapabilitiesResponse,
   type AgentSessionConfig,
   type AgentSessionConfigPatch,
   type PermissionMode,
 } from "@/types";
-import type { ReasoningEffort } from "@/types/system/system";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
 import { reportNonAbortError, voidCall } from "@/utils/async";
 
 export interface AgentModelPickerProps {
@@ -51,7 +49,7 @@ interface Candidate {
   label: string;
   engineKind: string;
   patch: AgentSessionConfigPatch;
-  effort: ReasoningEffort | null;
+  duplicate?: boolean;
   providerId: string | null;
   model: string | null;
 }
@@ -97,12 +95,17 @@ function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => st
           `${engineLabel(agent.engine_kind, agent.preset_id, t)} · ${t("dashboard:agent_switch_model_cli_default")}`,
         engineKind: agent.engine_kind,
         patch: { agent_id: agent.id, model },
-        effort: agent.reasoning_effort,
         providerId,
         model,
       });
     }
   }
+  const counts = new Map<string, number>();
+  for (const { source, label } of candidates) {
+    const key = source + ":" + label;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const item of candidates) item.duplicate = (counts.get(item.source + ":" + item.label) ?? 0) > 1;
   return { sources, candidates };
 }
 
@@ -175,31 +178,6 @@ function useAgentModelOptions(pickerOpen: boolean) {
   return { options, favorites, savingFavorites, toggleFavorite, favoriteError, loadState, retry };
 }
 
-/** 底栏的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
-function useCandidateEfforts(open: boolean, candidate: Candidate | null, current: AgentSessionConfig | null) {
-  const [entry, setEntry] = useState<{ candidate: Candidate; data: AgentModelCapabilitiesResponse | null } | null>(null);
-  useEffect(() => {
-    if (!open || !candidate || current) return;
-    const controller = new AbortController();
-    API.getAgentModelCapabilities(candidate.patch, { signal: controller.signal })
-      .then((data) => !controller.signal.aborted && setEntry({ candidate, data }))
-      .catch((err: unknown) => {
-        reportNonAbortError("agent-config-bar:capabilities", err, controller.signal);
-        if (!controller.signal.aborted) setEntry({ candidate, data: null });
-      });
-    return () => controller.abort();
-  }, [open, candidate, current]);
-
-  const caps = current ?? (entry?.candidate === candidate ? entry.data : null);
-  return {
-    known: Boolean(caps?.reasoning_efforts_known),
-    hidden: Boolean(caps?.hide_reasoning_effort),
-    allowed: caps?.reasoning_efforts_known ? caps.allowed_reasoning_efforts : [],
-    loading: !current && candidate !== null && entry?.candidate !== candidate,
-    defaultEffort: candidate?.effort,
-  };
-}
-
 function ModelPicker({
   anchor,
   sessionConfig,
@@ -218,11 +196,18 @@ function ModelPicker({
   const currentSource = `agent:${sessionConfig?.agent_id}`;
   const selected = sessionConfig?.connection_missing ? null
     : candidates.find((c) => c.source === currentSource && c.model === sessionConfig?.model) ?? null;
-  const selectedKey = selected?.key ?? null;
   const sourceCandidate = selected ?? candidates.find((c) => c.source === currentSource);
-  const [source, setSource] = useState<string>(FAVORITES);
+  const [chosenSource, setSource] = useState<string | null>(null);
+  const source = chosenSource ?? sourceCandidate?.source ?? sources[0]?.key ?? FAVORITES;
+  const activeTab = useRef<HTMLButtonElement>(null);
+  const activeModel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pickerOpen || loadState !== "ready") return;
+    activeTab.current?.focus({ preventScroll: true });
+    activeTab.current?.scrollIntoView?.({ block: "nearest" });
+    activeModel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [pickerOpen, loadState, source]);
   const [query, setQuery] = useState("");
-  const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const needle = query.trim().toLocaleLowerCase();
   const listed = needle
     ? candidates.filter((c) => `${c.label} ${c.sourceLabel} ${c.model ?? ""}`.toLocaleLowerCase().includes(needle))
@@ -230,9 +215,6 @@ function ModelPicker({
       ? favorites.flatMap((key) => candidates.filter((c) => c.key === key))
       : candidates.filter((c) => c.source === source);
 
-  const highlight = listed.find(c => c.key === highlightKey) ?? listed[0] ?? null;
-  const highlightIsCurrent = highlight !== null && highlight === selected;
-  const efforts = useCandidateEfforts(pickerOpen, highlight, highlightIsCurrent ? sessionConfig : null);
   const lockedEngine = hasExistingSession ? sessionConfig?.engine_kind : null;
   const controlsDisabled = disabled || switching;
 
@@ -240,8 +222,7 @@ function ModelPicker({
     if (next && (switching || disabled)) return;
     if (next) {
       setQuery("");
-      setHighlightKey(selectedKey);
-      setSource(favorites.length > 0 ? FAVORITES : (sourceCandidate?.source ?? sources[0]?.key ?? FAVORITES));
+      setSource(null);
     }
     onPickerOpenChange(next);
   };
@@ -255,14 +236,9 @@ function ModelPicker({
   };
   const apply = (patch: AgentSessionConfigPatch) => voidCall(onSwitchConfig(patch));
 
-  const effortLabel = (effort: ReasoningEffort | null) =>
-    effort ? t(`dashboard:pm_cap_reasoning_effort_${effort}`) : t("dashboard:agent_reasoning_effort_engine");
   const triggerLabel = sessionConfig?.connection_missing
     ? t("dashboard:agent_connection_missing_trigger")
-    : [selected?.label ?? sessionConfig?.model ?? t("dashboard:agent_switch_model_cli_default"),
-       sessionConfig?.reasoning_effort ? effortLabel(sessionConfig.reasoning_effort) : null]
-        .filter(Boolean)
-        .join(" · ");
+    : selected?.label ?? sessionConfig?.model ?? t("dashboard:agent_switch_model_cli_default");
   const manageAgents = (
     <Link href={"~" + settingsSectionPath("arcreel-agent")} onClick={() => onPickerOpenChange(false)}
       className="mt-auto flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
@@ -270,10 +246,6 @@ function ModelPicker({
     </Link>
   );
   const SelectedIcon = sources.find((s) => s.key === sourceCandidate?.source)?.icon ?? Bot;
-  const effortRows: (ReasoningEffort | null)[] = [null, ...efforts.allowed];
-  const defaultRow = efforts.defaultEffort && efforts.allowed.includes(efforts.defaultEffort) ? efforts.defaultEffort : null;
-  const currentEffort = highlightIsCurrent ? (sessionConfig?.reasoning_effort ?? null) : undefined;
-
   return (
     <Popover open={pickerOpen} onOpenChange={handleOpenChange}>
       <PopoverTrigger
@@ -304,11 +276,12 @@ function ModelPicker({
       <PopoverContent
         side="top"
         anchor={anchor}
+        initialFocus={activeTab}
         sideOffset={6}
         collisionBoundary={panel ?? undefined}
         collisionPadding={12}
         collisionAvoidance={{ side: "none", align: "shift" }}
-        className="sg-agent-picker w-[min(var(--anchor-width),var(--available-width),36rem)] gap-0 rounded-2xl p-0"
+        className="sg-agent-picker overflow-hidden w-[min(var(--anchor-width),var(--available-width),36rem)] gap-0 rounded-2xl p-0"
         data-testid="agent-model-picker"
       >
         {loadState === "failed" ? (
@@ -324,7 +297,7 @@ function ModelPicker({
           <>
             <div className="grid max-h-80 min-h-0 grid-cols-[34%_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] divide-x divide-border">
               <div className="flex min-h-0 min-w-0 flex-col">
-                <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
+                <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] p-1.5">
                   {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
                     const active = !needle && source === item.key;
                     return (
@@ -333,9 +306,9 @@ function ModelPicker({
                         type="button"
                         role="tab"
                         aria-selected={active}
+                        ref={active ? activeTab : undefined}
                         onClick={() => {
                           setQuery("");
-                          setHighlightKey(null);
                           setSource(item.key);
                         }}
                         className={cn(
@@ -366,7 +339,7 @@ function ModelPicker({
                     aria-label={t("dashboard:agent_picker_search")}
                   />
                 </InputGroup>
-                <ul aria-label={t("dashboard:agent_picker_models")} className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+                <ul aria-label={t("dashboard:agent_picker_models")} className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent]">
                   {listed.length === 0 && (
                     <li className="px-2 py-1.5 text-xs text-muted-foreground">
                       {source === FAVORITES && !needle ? t("dashboard:agent_picker_favorites_empty") : t("dashboard:agent_picker_no_match")}
@@ -381,7 +354,7 @@ function ModelPicker({
                         key={candidate.key}
                         className={cn(
                           "group/model flex min-w-0 items-center gap-1 rounded-md pr-1 hover:bg-muted/70",
-                          candidate.key === highlight?.key && "bg-muted",
+                          isSelected && "bg-primary/10",
                         )}
                       >
                         <button
@@ -390,9 +363,9 @@ function ModelPicker({
                           title={reason ?? undefined}
                           aria-current={isSelected ? "true" : undefined}
                           data-testid={`agent-option-${candidate.key}`}
-                          onFocus={() => setHighlightKey(candidate.key)}
+                          ref={isSelected ? activeModel : undefined}
                           onClick={() => {
-                            setHighlightKey(candidate.key);
+                            onPickerOpenChange(false);
                             if (!isSelected) apply(candidate.patch);
                           }}
                           className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45"
@@ -401,6 +374,9 @@ function ModelPicker({
                             <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
                             {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
                           </span>
+                          {candidate.duplicate && (
+                            <span className="max-w-full wrap-anywhere text-[11px] text-muted-foreground">{candidate.model}</span>
+                          )}
                           {(needle || source === FAVORITES) && (
                             <span className="max-w-full truncate text-muted-foreground">{candidate.sourceLabel}</span>
                           )}
@@ -430,45 +406,47 @@ function ModelPicker({
                 )}
               </div>
             </div>
-            <div className="flex shrink-0 flex-col gap-1.5 border-t p-2">
-              {hasExistingSession && (
-                <p role="note" data-testid="agent-switch-cache-warning" className="text-xs text-muted-foreground">
-                  {t("dashboard:agent_switch_model_cache_warning")}
-                </p>
-              )}
-              {highlight && !efforts.hidden && (
-                <>
-                  <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-                    {t("dashboard:agent_reasoning_effort_label")}
-                    {efforts.loading ? <Loader2 aria-hidden className="size-3 animate-spin" /> : (
-                      <span>{t("dashboard:agent_reasoning_effort_default_short")} · {effortLabel(defaultRow)}</span>
-                    )}
-                  </div>
-                  <SegmentedControl
-                    label={t("dashboard:agent_reasoning_effort_label")}
-                    className="min-w-0 [&_button]:h-7 [&_button]:min-w-0 [&_button]:grow [&_button]:px-1 [&_button]:text-xs [&_.sg-seg-label]:truncate"
-                    value={currentEffort === undefined ? "" : currentEffort ?? "engine"}
-                    options={effortRows.map(effort => ({
-                      value: effort ?? "engine",
-                      label: effortLabel(effort),
-                      title: effortLabel(effort),
-                      disabled: controlsDisabled || efforts.loading || !!lockReason(highlight),
-                    }))}
-                    onChange={value => {
-                      const reasoning_effort = efforts.allowed.find(effort => effort === value) ?? null;
-                      apply(highlightIsCurrent ? { reasoning_effort } : { ...highlight.patch, reasoning_effort });
-                    }}
-                  />
-                  {!efforts.known && !efforts.loading && (
-                    <p className="text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_unknown")}</p>
-                  )}
-                </>
-              )}
-            </div>
+            {hasExistingSession && (
+              <p role="note" data-testid="agent-switch-cache-warning" className="shrink-0 border-t p-2 text-xs text-muted-foreground">
+                {t("dashboard:agent_switch_model_cache_warning")}
+              </p>
+            )}
           </>
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+function EffortChip({ sessionConfig, disabled, onSwitchConfig }: Pick<AgentModelPickerProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
+  const { t } = useTranslation("dashboard");
+  if (!sessionConfig || sessionConfig.connection_missing || sessionConfig.agent_id === null) return null;
+  const native = sessionConfig.capabilities?.native_reasoning_efforts;
+  const levels = native ? ALL_REASONING_EFFORTS.filter(level => native[level])
+    : sessionConfig.reasoning_efforts_known ? sessionConfig.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
+  const current = selectedEffort(levels, sessionConfig.reasoning_effort);
+  if (!current) return null;
+  const label = (level: ReasoningEffort) => native?.[level] ?? t(`pm_cap_reasoning_effort_${level}`);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<InputGroupButton size="xs" disabled={disabled}
+        aria-label={`${t("agent_reasoning_effort_label")} · ${label(current)}`} className="min-w-0 max-w-28 shrink" />}>
+        <Gauge aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        <span className="truncate">{label(current)}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end">
+        <DropdownMenuGroup label={t("agent_reasoning_effort_label")}>
+          <DropdownMenuRadioGroup value={current} onValueChange={value => {
+            const level = levels.find(item => item === value);
+            if (level && level !== current) voidCall(onSwitchConfig({ reasoning_effort: level }));
+          }}>
+            {levels.map(level => (
+              <DropdownMenuRadioItem key={level} value={level} closeOnClick>{label(level)}</DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -549,6 +527,7 @@ export default function AgentModelPicker(props: AgentModelPickerProps) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-foreground">
       <ModelPicker {...props} />
+      <EffortChip sessionConfig={props.sessionConfig} disabled={props.disabled || props.switching} onSwitchConfig={props.onSwitchConfig} />
       <PermissionChip
         sessionConfig={props.sessionConfig}
         disabled={props.disabled || props.switching}

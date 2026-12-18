@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ArrowLeftRight, ArrowUp, Loader2, AtSign, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Loader2, AtSign, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import {
@@ -21,12 +21,14 @@ import {
   useImageAttachments,
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
-import { type DraftRef, hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
+import { draftRefKey, type DraftRef, hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import type { AgentSessionConfigPatch, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentPickerSkeleton } from "../shared/StudioSkeleton";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import { Popover, PopoverContent } from "@/components/ui/popover";
+import { useMentions } from "./useMentions";
 import { AgentQueuedTray } from "./AgentQueuedTray";
 import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
@@ -47,7 +49,7 @@ interface AgentComposerProps {
   questionPending?: boolean;
   feedbackId?: string;
   onFeedback?: (id: string, text: string) => void;
-  onSend: (text: string, images?: AttachedImage[], episodeId?: number) => Promise<boolean>;
+  onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
   onInterrupt: () => void;
   onQueueAction: AssistantSessionApi["updateQueuedMessage"];
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
@@ -107,6 +109,7 @@ export function AgentComposer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  const mention = useMentions(draftKey, currentRef);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
   const [slashListId, setSlashListId] = useState<string | undefined>();
@@ -135,7 +138,10 @@ export function AgentComposer({
   // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
   const input = useAssistantStore((s) => s.input);
   const [shownDraftKey, setShownDraftKey] = useState(draftKey);
-  if (slash && (feedbackId || questionPending || input || draftKey !== shownDraftKey)) closeSlash();
+  if (feedbackId || questionPending || input || draftKey !== shownDraftKey) {
+    if (mention.token) mention.setToken(null);
+    if (slash) closeSlash();
+  }
   if (draftKey !== shownDraftKey) {
     setShownDraftKey(draftKey);
     if (images.length > 0) removeImages(images.map((image) => image.id));
@@ -158,52 +164,27 @@ export function AgentComposer({
     : !switchingConfig && !connectionMissing && !isReading && !tooManyImages);
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
-  const frozenRef = useAssistantStore((s) => s.composerDrafts[draftKey]?.reference);
-  const setReference = useAssistantStore((s) => s.setComposerReference);
-  useEffect(() => {
-    if (draftText.trim() && frozenRef === undefined) setReference(draftKey, currentRef);
-  }, [currentRef, draftKey, frozenRef, draftText, setReference]);
-  const draftRef = frozenRef === "dismissed" ? null : frozenRef === undefined ? currentRef : frozenRef;
-  const stale = frozenRef !== "dismissed" && frozenRef !== undefined && currentRef !== null && JSON.stringify(frozenRef) !== JSON.stringify(currentRef);
-
-  const refLabel = useCallback(
-    (ref: DraftRef) => {
-      if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode: ref.episode_id, id: ref.shot_id });
-      if (ref.kind === "asset") return t("studio_agent_ref_asset", { type: t(`studio_agent_ref_type_${ref.asset_type}`), id: ref.asset_id });
-      return t("studio_episode_number", { episode: ref.episode_id });
-    },
-    [t],
-  );
-  const prepareMessage = useCallback(
-    // 引用附在正文之后：会话标题取自首条消息开头，不能被引用占满。
-    (text: string) => ({
-      content: draftRef ? `${text}\n\n${t("studio_agent_ref_note", { ref: refLabel(draftRef) })}` : text,
-      episodeId: draftRef && draftRef.kind !== "asset" ? draftRef.episode_id : undefined,
-    }),
-    [draftRef, refLabel, t],
-  );
-
-  const referenceChip = !feedbackId && (draftRef || stale) ? (
-    <div data-testid="studio-agent-draft-ref" className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-1 text-xs text-foreground">
-      {draftRef && <>
-        <AtSign aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate">{refLabel(draftRef)}</span>
-      </>}
-      {stale && currentRef && (
-        <button type="button" onClick={() => setReference(draftKey, currentRef)}
-          aria-label={t("studio_agent_ref_rebind", { ref: refLabel(currentRef) })}
-          className="inline-flex min-w-0 items-center gap-1 rounded-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-          <ArrowLeftRight aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">{refLabel(currentRef)}</span>
-        </button>
-      )}
-      {draftRef && <button type="button" aria-label={t("studio_agent_ref_remove", { ref: refLabel(draftRef) })}
-        onClick={() => setReference(draftKey, "dismissed")}
-        className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-background focus-visible:ring-2 focus-visible:ring-ring">
-        <X aria-hidden className="size-3" />
-      </button>}
-    </div>
-  ) : null;
+  const selectReference = (ref: DraftRef) => {
+    if (textareaRef.current) mention.select(ref, textareaRef.current);
+  };
+  const closeMenus = () => {
+    closeSlash();
+    mention.setToken(null);
+  };
+  const openReferences = () => {
+    const input = textareaRef.current;
+    if (!input) return;
+    const prefix = text.slice(0, input.selectionStart);
+    const insertion = prefix && !/\s$/.test(prefix) ? " @" : "@";
+    const cursor = prefix.length + insertion.length;
+    const value = prefix + insertion + text.slice(input.selectionEnd);
+    setText(value);
+    mention.update(value, cursor);
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(cursor, cursor);
+    });
+  };
 
   const send = useCallback(() => {
     if (!canSend) return;
@@ -213,13 +194,12 @@ export function AgentComposer({
     }
     invalidatePendingTranscodes();
     closeSlash();
-    const { content, episodeId } = prepareMessage(text.trim());
     voidCall(
-      onSend(content, images.length > 0 ? images : undefined, episodeId).then((accepted) => {
+      onSend(text.trim(), images.length > 0 ? images : undefined).then((accepted) => {
         if (accepted) removeImages(images.map((image) => image.id));
       }),
     );
-  }, [canSend, closeSlash, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, prepareMessage, removeImages, text]);
+  }, [canSend, closeSlash, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -252,6 +232,26 @@ export function AgentComposer({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composingRef.current;
+    if (mention.token && !composing) {
+      const { matches, active } = mention;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        mention.setToken(null);
+        return;
+      }
+      if (matches.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        mention.setIndex((matches.indexOf(active) + step + matches.length) % matches.length);
+        return;
+      }
+      if (event.key === "Enter" || (active && event.key === "Tab")) {
+        event.preventDefault();
+        if (active) selectReference(active.ref);
+        return;
+      }
+    }
     if (slashOpen && !composing) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -280,7 +280,8 @@ export function AgentComposer({
     const value = event.target.value;
     if (feedbackId) return setFeedback({ id: feedbackId, text: value });
     setText(value);
-    const token = findSlashToken(value, event.target.selectionStart ?? value.length, useAssistantStore.getState().skills);
+    const cursor = event.target.selectionStart;
+    const token = mention.update(value, cursor) ? null : findSlashToken(value, cursor, useAssistantStore.getState().skills);
     setSlash(token);
     if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };
@@ -354,7 +355,21 @@ export function AgentComposer({
           onDrop={handleDrop}
         >
           <InputGroup ref={groupRef} className="glass-surface rounded-2xl shadow-md">
-            {referenceChip && <InputGroupAddon align="block-start">{referenceChip}</InputGroupAddon>}
+            {!feedbackId && !!mention.references?.length && (
+              <InputGroupAddon align="block-start" className="flex-wrap">
+                {mention.references.map(ref => (
+                  <span key={draftRefKey(ref)} data-testid="studio-agent-draft-ref" className="inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-1 text-xs text-foreground">
+                    <AtSign aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{mention.label(ref)}</span>
+                    <button type="button" aria-label={t("studio_agent_ref_remove", { ref: mention.label(ref) })}
+                      onClick={() => useAssistantStore.getState().removeComposerReference(draftKey, ref)}
+                      className="grid size-5 shrink-0 place-items-center rounded-sm hover:bg-background focus-visible:ring-2 focus-visible:ring-ring">
+                      <X aria-hidden className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </InputGroupAddon>
+            )}
             {hasAttachments && (
               <InputGroupAddon align="block-start">
                 <AttachmentGroup className="w-full">
@@ -398,13 +413,16 @@ export function AgentComposer({
                 composingRef.current = false;
               }}
               onPaste={handlePaste}
-              onBlur={closeSlash}
+              onBlur={closeMenus}
+              onSelect={event => {
+                if (mention.token && event.currentTarget.selectionStart !== mention.token.end) mention.setToken(null);
+              }}
               placeholder={placeholder}
               aria-label={t("assistant_input")}
               aria-autocomplete="list"
-              aria-expanded={slashOpen}
-              aria-controls={slashOpen ? slashListId : undefined}
-              aria-activedescendant={slashOpen ? slashActiveId : undefined}
+              aria-expanded={slashOpen || !!mention.token}
+              aria-controls={mention.token ? mention.listId : slashOpen ? slashListId : undefined}
+              aria-activedescendant={mention.active ? mention.listId + "-active" : slashOpen ? slashActiveId : undefined}
               disabled={disabled && !questionPending}
               readOnly={questionPending}
               className="min-h-14 max-h-[25vh] text-sm leading-relaxed"
@@ -418,9 +436,9 @@ export function AgentComposer({
                   <DropdownMenuItem disabled={attachDisabled} onClick={() => fileInputRef.current?.click()}>
                     <Paperclip aria-hidden />{images.length >= MAX_ATTACHED_IMAGES ? t("max_images_hint", { count: MAX_ATTACHED_IMAGES }) : t("attach_image")}
                   </DropdownMenuItem>
-                  {currentRef && <DropdownMenuItem onClick={() => setReference(draftKey, currentRef)}>
-                    <AtSign aria-hidden />{refLabel(currentRef)}
-                  </DropdownMenuItem>}
+                  <DropdownMenuItem onClick={openReferences}>
+                    <AtSign aria-hidden />{t("studio_agent_ref_add")}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
               <Suspense fallback={<AgentPickerSkeleton />}>
@@ -464,6 +482,31 @@ export function AgentComposer({
           }}
         />
 
+        <Popover open={!!mention.token} onOpenChange={open => { if (!open) mention.setToken(null); }}>
+          <PopoverContent anchor={groupRef} side="top" align="start" sideOffset={6} initialFocus={false} finalFocus={false}
+            className="w-(--anchor-width) p-1">
+            <div role="listbox" id={mention.listId} aria-label={t("studio_agent_ref_add")} className="max-h-64 overflow-y-auto overscroll-contain">
+              {!mention.matches.length && <p className="p-2 text-xs text-muted-foreground">{t("agent_picker_no_match")}</p>}
+              {mention.matches.map((item, index) => {
+                const { ref, detail } = item;
+                const active = item === mention.active;
+                return (
+                  <button type="button" tabIndex={-1} key={draftRefKey(ref)} role="option" aria-selected={active}
+                    id={active ? mention.listId + "-active" : undefined}
+                    ref={active ? node => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
+                    onMouseDown={event => event.preventDefault()} onMouseMove={() => mention.setIndex(index)}
+                    onClick={() => selectReference(ref)}
+                    className={cn("flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm", active && "bg-muted")}>
+                    <span className="truncate">{mention.label(ref)}</span>
+                    {detail && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{detail}</span>}
+                    {currentRef && draftRefKey(currentRef) === draftRefKey(ref) &&
+                      <span className="ml-auto shrink-0 text-xs text-primary">{t("studio_agent_ref_current")}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
         <SlashCommandMenu
           anchor={groupRef}
           skills={slashSkills}

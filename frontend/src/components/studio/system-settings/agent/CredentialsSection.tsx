@@ -28,6 +28,7 @@ import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatc
 import type {
   AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, AgentTestResult,
 } from "@/types/agent/agent-connection";
+import { selectedEffort } from "@/types/agent/agent-connection";
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
 import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
@@ -563,7 +564,7 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const [model, setModel] = useState(agent?.model ?? "");
   const [engine, setEngine] = useState(agent?.engine_kind);
   const [subset, setSubset] = useState(agent?.models ?? null);
-  const [effort, setEffort] = useState(agent?.reasoning_effort ?? null);
+  const [preferred, setEffort] = useState(agent?.reasoning_effort ?? null);
   const group = provider ? groups.find(item => item.provider_id === provider) : groups[0];
   const providers = groups.map(item => ({ value: item.provider_id, label: item.provider_name }));
   if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
@@ -574,13 +575,16 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const models = group?.models.filter(m => m.engine_options.some(r => r.engine_kind === kind)) ?? [];
   const choices = models.filter(m => !subset || subset.includes(m.model_id));
   const selected = choices.find(m => m.model_id === model)?.model_id;
+  const levels = (choices.find(m => m.model_id === selected) ?? choices[0])?.allowed_reasoning_efforts ?? ALL_REASONING_EFFORTS;
+  const effort = selectedEffort(levels, preferred);
   const providerChanged = provider !== agent?.provider_id;
   const subsetChanged = subset !== (agent?.models ?? null) &&
     (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
   const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
   const fields: CreateAgentRequest = {};
   if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
-  if (!agent || effort !== agent.reasoning_effort) fields.reasoning_effort = effort;
+  const effortChanged = preferred !== (agent?.reasoning_effort ?? null);
+  if (!agent || ((routeChanged || effortChanged) && effort !== agent.reasoning_effort)) fields.reasoning_effort = effort;
   if (group && (!agent || routeChanged)) {
     if (!agent || providerChanged) fields.provider_id = group.provider_id;
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
@@ -595,8 +599,8 @@ function ProviderTarget({ groups, agent, busy, save }: {
     if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
   }
   const apply = () => save(fields);
-  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!effort;
-  const renameOnly = agent && !routeChanged && effort === agent.reasoning_effort;
+  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!preferred;
+  const renameOnly = agent && !routeChanged && !effortChanged;
   const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
@@ -638,9 +642,9 @@ function ProviderTarget({ groups, agent, busy, save }: {
         <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
           items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
           onChange={setModel} />
-        <AgentChoice label={t("agent_reasoning_effort_label")} value={effort ?? "default"}
-          items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-          onChange={id => setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+        {effort && <AgentChoice label={t("agent_reasoning_effort_label")} value={effort}
+          items={levels.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
+          onChange={id => setEffort(levels.find(value => value === id) ?? effort)} />}
       </>}
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy || !canSave} onClick={() => void apply()}>{t(agent ? "common:save" : "common:add")}</Button>
@@ -704,9 +708,9 @@ function SessionDefaults(props: DefaultProps) {
   const current = defaults.permission_mode;
   const caps = defaults.capabilities;
   const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
-  const effortLabel = (effort: Agent["reasoning_effort"]) =>
-    effort ? t(`pm_cap_reasoning_effort_${effort}`) : t("agent_reasoning_effort_engine");
   const row = "flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between";
+  const currentEffort = defaults.agent_id === null ? null : selectedEffort(efforts, defaults.reasoning_effort);
+  const effortLabel = (effort: typeof efforts[number]) => t(`pm_cap_reasoning_effort_${effort}`);
   return (
     <section>
       <h2 className="mb-3 text-xl font-semibold tracking-tight">{t("agent_new_sessions")}</h2>
@@ -718,18 +722,21 @@ function SessionDefaults(props: DefaultProps) {
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <DefaultModelPicker {...props} />
-            {!defaults.hide_reasoning_effort && (
+            {currentEffort && (
               <DropdownMenu>
                 <DropdownMenuTrigger disabled={busy || defaults.agent_id === null}
-                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(defaults.reasoning_effort)}`}
+                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(currentEffort)}`}
                   render={<Button variant="outline" className="min-w-0 shrink rounded-full" />}>
-                  <Gauge aria-hidden /><span className="truncate">{effortLabel(defaults.reasoning_effort)}</span><ChevronDown aria-hidden />
+                  <Gauge aria-hidden /><span className="truncate">{effortLabel(currentEffort)}</span><ChevronDown aria-hidden />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuRadioGroup value={defaults.reasoning_effort ?? "default"}
-                    onValueChange={value => void save({ reasoning_effort: efforts.find(e => e === value) ?? null })}>
-                    {[null, ...efforts].map(effort => (
-                      <DropdownMenuRadioItem key={effort ?? "default"} value={effort ?? "default"} closeOnClick>
+                  <DropdownMenuRadioGroup value={currentEffort}
+                    onValueChange={value => {
+                      const level = efforts.find(e => e === value);
+                      if (level) void save({ reasoning_effort: level });
+                    }}>
+                    {efforts.map(effort => (
+                      <DropdownMenuRadioItem key={effort} value={effort} closeOnClick>
                         {effortLabel(effort)}
                       </DropdownMenuRadioItem>
                     ))}
@@ -754,8 +761,8 @@ function SessionDefaults(props: DefaultProps) {
               )}
             </p>
           </div>
-          <div className="min-w-0 overflow-x-auto py-1">
-            <SegmentedControl variant="square" label={t("agent_default_session_permission")} value={current}
+          <div className="min-w-0 py-1">
+            <SegmentedControl variant="square" className="max-w-full [&_button]:min-w-0 [&_button]:px-2 [&_.sg-seg-label]:truncate" label={t("agent_default_session_permission")} value={current}
               options={ALL_PERMISSION_MODES.map(mode => ({
                 value: mode,
                 label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),

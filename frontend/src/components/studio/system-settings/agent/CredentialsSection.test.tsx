@@ -287,7 +287,7 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValueOnce(high).mockResolvedValueOnce(next)
     .mockResolvedValue({ ...next, permission_mode: "approval-required" });
   render(<CredentialsSection />);
-  await user.click(await screen.findByRole("button", { name: /推理强度.*由 Harness 决定/ }));
+  await user.click(await screen.findByRole("button", { name: /推理强度.*低/ }));
   expect(screen.queryByRole("menuitemradio", { name: "中" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("menuitemradio", { name: "高" }));
   expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: "high" });

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { API } from "@/api";
 import i18n from "@/i18n";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SkillInfo } from "@/types";
@@ -43,6 +44,7 @@ function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
 
 describe("SlashCommandMenu & AgentComposer slash interaction", () => {
   beforeEach(() => {
+    vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
     useAssistantStore.setState({ skills: SKILLS });
   });
 
@@ -66,6 +68,6 @@ describe("SlashCommandMenu & AgentComposer slash interaction", () => {
 
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("/edit-video", undefined, undefined);
+    expect(onSend).toHaveBeenCalledWith("/edit-video", undefined);
   });
 });

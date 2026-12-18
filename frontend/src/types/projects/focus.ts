@@ -9,6 +9,8 @@ export type FocusTarget = { version?: number | string | null } & (
   | { kind: "approval"; session_id: string; approval_id: string }
 );
 
+export type DraftRef = Extract<FocusTarget, { kind: "shot" | "asset" | "episode" }>;
+
 export type ChangeSource =
   | { kind: "webui"; window_id?: string | null }
   | { kind: "agent"; session_id: string }

@@ -181,9 +181,6 @@ export function NewProjectDialog({
     const draftKey = composerDraftKey(project, null);
     const current = assistant.composerDrafts[draftKey]?.text.trimEnd();
     const request = t(isAd ? "studio_ad_idea_request" : "studio_idea_request", { idea: idea.trim() || basics.title.trim(), episode });
-    if (!current) {
-      assistant.setComposerReference(draftKey, { kind: "episode", episode_id: episode });
-    }
     assistant.setComposerDraft(draftKey, current ? `${current}\n${request}` : request);
   }
 
