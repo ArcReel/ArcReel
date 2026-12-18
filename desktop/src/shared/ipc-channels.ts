@@ -1,6 +1,19 @@
 import type { DesktopHost, StatusBridge } from "./desktop-bridge";
 
+export const UPDATE_EVENT = "arcreel:update";
+export const NAVIGATE_EVENT = "arcreel:navigate";
+export const DOWNLOAD_EVENT = "arcreel:download";
+
 export interface Commands {
+  getUpdateState: DesktopHost["app"]["getUpdateState"];
+  checkForUpdates: DesktopHost["app"]["checkForUpdates"];
+  restartToUpdate: DesktopHost["app"]["restartToUpdate"];
+  getKeepAwakeEnabled: DesktopHost["settings"]["getKeepAwakeEnabled"];
+  setKeepAwakeEnabled: DesktopHost["settings"]["setKeepAwakeEnabled"];
+  changeDataDir: DesktopHost["fs"]["changeDataDir"];
+  detectJianyingDraftDir: DesktopHost["export"]["detectJianyingDraftDir"];
+  installJianyingDraft: DesktopHost["export"]["installJianyingDraft"];
+  exportBundle: DesktopHost["diagnostics"]["exportBundle"];
   versions: DesktopHost["app"]["getVersions"];
   external: DesktopHost["app"]["openExternal"];
   theme: DesktopHost["window"]["setTheme"];

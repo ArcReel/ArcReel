@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { copyFile, rm } from "node:fs/promises";
 
 await rm("out", { recursive: true, force: true });
-const node = { platform: "node", bundle: true, external: ["electron"] };
+const node = { platform: "node", bundle: true, packages: "external" };
 await Promise.all([
   build({
     ...node,

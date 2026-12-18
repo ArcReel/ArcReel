@@ -1,3 +1,9 @@
+import { createRequire } from "node:module";
+import { ConfigStore } from "./config-store";
+import { ActivityMonitor, type Notice } from "./activity-monitor";
+import { DesktopUpdater } from "./updater";
+import { detectJianyingDraftDir, installJianyingDraft } from "./jianying";
+import { diagnosticsBundle } from "./diagnostics";
 import {
   app,
   BrowserWindow,
@@ -5,6 +11,8 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
+  powerSaveBlocker,
   protocol,
   screen,
   session,
@@ -18,7 +26,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { stat, statfs } from "node:fs/promises";
+import { stat, statfs, writeFile } from "node:fs/promises";
 import { join, resolve, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -28,6 +36,9 @@ import {
 } from "../shared/desktop-bridge";
 import {
   channel,
+  UPDATE_EVENT,
+  NAVIGATE_EVENT,
+  DOWNLOAD_EVENT,
   HOST_INFO,
   BOOT_EVENT,
   type Commands,
@@ -69,8 +80,10 @@ app.setPath("sessionData", profile);
 const statusURL = pathToFileURL(
   join(import.meta.dirname, "../renderer/index.html"),
 ).href;
-const dataDir = resolve(
+const config = new ConfigStore(profile);
+let dataDir = resolve(
   env.ARCREEL_DATA_DIR ||
+    config.dataDir ||
     defaultDataDir(process.platform, app.getPath("home"), env),
 );
 const logs = join(profile, "logs");
@@ -80,6 +93,74 @@ const mac = process.platform === "darwin";
 let win: BrowserWindow;
 let machine: BootStateMachine;
 let quitting = false;
+let confirming = false;
+let updater: DesktopUpdater;
+const loopback = () => "http://127.0.0.1:" + machine.snapshot.port;
+const zh = () => app.getLocale().startsWith("zh");
+const activity = new ActivityMonitor({
+  mode: "local",
+  enabled: () => config.keepAwakeEnabled,
+  blocker: powerSaveBlocker,
+  background: () =>
+    !win.isDestroyed() && (!win.isFocused() || win.isMinimized()),
+  notify,
+});
+
+function send(event: string, value: unknown) {
+  if (!win.isDestroyed() && trustedLocalURL(win.webContents.getURL()))
+    win.webContents.send(event, value);
+}
+function notify({ kind, path }: Notice) {
+  if (!Notification.isSupported()) return;
+  const messages = {
+    succeeded: ["任务已完成", "Tasks completed"],
+    failed: ["任务失败", "Tasks failed"],
+    approval: ["Agent 等待审批", "Agent needs approval"],
+    question: ["Agent 等待回答", "Agent has a question"],
+  };
+  const notice = new Notification({
+    title: "ArcReel",
+    body: messages[kind][zh() ? 0 : 1],
+  });
+  notice.on("click", () => {
+    if (win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    send(NAVIGATE_EVENT, path);
+  });
+  notice.show();
+}
+
+async function shutdown() {
+  quitting = true;
+  activity.stop();
+  await machine.stop();
+}
+
+async function requestQuit() {
+  if (quitting || confirming) return;
+  confirming = true;
+  try {
+    await activity.refresh();
+    if (activity.hasActiveWork() && !win.isDestroyed()) {
+      const answer = await dialog.showMessageBox(win, {
+        type: "warning",
+        message: zh()
+          ? "仍有任务或 Agent 会话正在进行，确定退出？"
+          : "Tasks or agent sessions are active. Quit anyway?",
+        buttons: zh() ? ["取消", "退出"] : ["Cancel", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (answer.response !== 1) return;
+    }
+    await shutdown();
+    app.quit();
+  } finally {
+    confirming = false;
+  }
+}
 
 if (
   env.ARCREEL_DESKTOP_ALLOW_MULTI_INSTANCE !== "1" &&
@@ -97,9 +178,7 @@ if (
   app.on("before-quit", (event) => {
     if (!machine || machine.snapshot.state === "stopped") return;
     event.preventDefault();
-    if (quitting) return;
-    quitting = true;
-    void machine.stop().then(() => app.quit());
+    void requestQuit();
   });
   void app.whenReady().then(launch);
 }
@@ -160,6 +239,12 @@ async function launch() {
     },
   });
   if (isMaximized) win.maximize();
+  win.on("close", (event) => {
+    if (!quitting && machine) {
+      event.preventDefault();
+      void requestQuit();
+    }
+  });
   win.on("close", () =>
     saveWindowState(boundsPath, {
       ...win.getNormalBounds(),
@@ -182,6 +267,22 @@ async function launch() {
     if (/^https?:/i.test(url)) void openExternal(url).catch(console.error);
     return { action: "deny" };
   });
+  local.on("will-download", (_, item, source) => {
+    if (source !== contents || !trustedLocalURL(contents.getURL())) return;
+    item.once("done", (_, state) => {
+      if (state === "completed") send(DOWNLOAD_EVENT, item.getSavePath());
+    });
+  });
+  updater = new DesktopUpdater(
+    (state) => send(UPDATE_EVENT, state),
+    app.isPackaged
+      ? createRequire(import.meta.url)("electron-updater").autoUpdater
+      : undefined,
+    app.isPackaged ? undefined : env.ARCREEL_DESKTOP_TEST_UPDATE,
+  );
+  void updater.check();
+  if (app.isPackaged)
+    setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
   let runtime: Runtime;
   machine = new BootStateMachine({
     preflight() {
@@ -199,11 +300,14 @@ async function launch() {
     spawn: (report) => spawnSidecar(runtime, dataDir, logs, report),
     publish(snapshot) {
       if (quitting || win.isDestroyed()) return;
+      if (snapshot.state === "ready") activity.start(loopback());
+      else activity.stop();
       if (snapshot.state === "ready")
         void win.loadURL(LOCAL_APP_ORIGIN + "/").catch(console.error);
       else if (contents.getURL() === statusURL)
         contents.send(BOOT_EVENT, snapshot);
       else if (
+        snapshot.state === "stopping" ||
         snapshot.state === "retrying" ||
         snapshot.state === "maintenance"
       )
@@ -254,17 +358,76 @@ function registerIPC() {
             id: "local",
             label: "ArcReel",
             baseUrl: null,
-            loopbackUrl: "http://127.0.0.1:" + machine.snapshot.port,
+            loopbackUrl: loopback(),
           },
         } satisfies HostInfo)
       : null;
   });
-  handle("versions", async () => ({
+  const versions = () => ({
     releaseVersion: app.isPackaged
       ? app.getVersion()
       : (machine.snapshot.engineVersion ?? app.getVersion()),
     engineVersion: machine.snapshot.engineVersion ?? null,
-  }));
+  });
+  handle("versions", async () => versions());
+  handle("getUpdateState", async () => updater.state);
+  handle("checkForUpdates", () => updater.check());
+  handle("restartToUpdate", async () => {
+    if (!activity.hasActiveWork()) await activity.refresh();
+    return updater.restart(
+      activity.hasActiveWork() || confirming || quitting,
+      shutdown,
+    );
+  });
+  handle("getKeepAwakeEnabled", async () => config.keepAwakeEnabled);
+  handle("setKeepAwakeEnabled", async (enabled) => {
+    config.setKeepAwakeEnabled(enabled);
+    activity.syncPower();
+  });
+  handle("changeDataDir", async (path) => {
+    try {
+      await activity.refresh();
+      if (
+        quitting ||
+        confirming ||
+        machine.snapshot.state !== "ready" ||
+        activity.hasActiveWork()
+      )
+        return { ok: false, error: "busy" };
+      config.changeDataDir(path);
+      dataDir = path;
+      await machine.restart();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: String(error) };
+    }
+  });
+  handle("detectJianyingDraftDir", async () =>
+    detectJianyingDraftDir(process.platform, app.getPath("home"), env),
+  );
+  handle("installJianyingDraft", (params) =>
+    installJianyingDraft(params, loopback()),
+  );
+  handle("exportBundle", async () => {
+    try {
+      const { filePath, canceled } = await dialog.showSaveDialog(win, {
+        defaultPath: "arcreel-desktop-diagnostics-" + Date.now() + ".zip",
+        filters: [{ name: "ZIP", extensions: ["zip"] }],
+      });
+      if (canceled || !filePath) return { savedPath: null };
+      const bytes = await diagnosticsBundle({
+        snapshot: machine.snapshot,
+        home: app.getPath("home"),
+        log: join(logs, "desktop.log"),
+        releaseVersion: versions().releaseVersion,
+        data: await dataInfo(),
+      });
+      await writeFile(filePath, bytes);
+      return { savedPath: filePath };
+    } catch (error) {
+      return { savedPath: null, error: String(error) };
+    }
+  });
   handle("external", openExternal);
   handle("theme", (preference) => {
     if (!isTheme(preference)) return;
@@ -293,14 +456,15 @@ function registerIPC() {
       return false;
     return (await shell.openPath(path)) === "";
   });
-  handle("data", async () => {
+  async function dataInfo() {
     const disk = await statfs(dataDir).catch(() => null);
     return {
       path: dataDir,
       freeBytes: disk ? disk.bavail * disk.bsize : null,
       isOneDrive: isOneDrivePath(dataDir, env),
     };
-  });
+  }
+  handle("data", dataInfo);
   handle(
     "logs",
     async () => {

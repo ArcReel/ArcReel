@@ -95,6 +95,7 @@ export interface DesktopHost {
       title?: string;
       defaultPath?: string;
     }): Promise<string | null>;
+    onDownloadComplete(cb: (path: string) => void): () => void;
     revealInFileManager(path: string): Promise<boolean>;
     openPath(path: string): Promise<boolean>;
     getDataDirInfo(): Promise<{
@@ -134,11 +135,11 @@ export interface DesktopHost {
 export function createLocalCapabilities(): DesktopCapabilities {
   return {
     windowChrome: true,
-    appUpdater: false,
-    nativeNotifications: false,
-    keepAwake: false,
+    appUpdater: true,
+    nativeNotifications: true,
+    keepAwake: true,
     revealFile: true,
-    jianyingDirectExport: false,
+    jianyingDirectExport: true,
     localDataDir: true,
     localDiagnostics: true,
     externalAgentLoopback: true,

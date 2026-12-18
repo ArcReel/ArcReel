@@ -8,6 +8,9 @@ import {
 } from "../shared/desktop-bridge";
 import {
   channel,
+  UPDATE_EVENT,
+  NAVIGATE_EVENT,
+  DOWNLOAD_EVENT,
   HOST_INFO,
   BOOT_EVENT,
   type Commands,
@@ -20,7 +23,13 @@ function invoke<K extends keyof Commands>(
 ): Promise<Awaited<ReturnType<Commands[K]>>> {
   return ipcRenderer.invoke(channel(key), ...args);
 }
-const noop = () => {};
+function subscribe<T>(event: string, callback: (value: T) => void) {
+  const listener = (_: unknown, value: T) => callback(value);
+  ipcRenderer.on(event, listener);
+  return () => {
+    ipcRenderer.removeListener(event, listener);
+  };
+}
 const unavailable = async (): Promise<never> => {
   throw Error("Unavailable in this release");
 };
@@ -60,10 +69,10 @@ function exposeHost({ os, target, insets }: HostInfo) {
     capabilities: createLocalCapabilities(),
     app: {
       getVersions: () => invoke("versions"),
-      getUpdateState: async () => ({ status: "idle" }),
-      onUpdateState: () => noop,
-      checkForUpdates: async () => {},
-      restartToUpdate: async () => ({ blockedByActiveTasks: false }),
+      getUpdateState: (...args) => invoke("getUpdateState", ...args),
+      onUpdateState: (cb) => subscribe(UPDATE_EVENT, cb),
+      checkForUpdates: (...args) => invoke("checkForUpdates", ...args),
+      restartToUpdate: (...args) => invoke("restartToUpdate", ...args),
       openExternal: (url) => invoke("external", url),
     },
     window: {
@@ -71,26 +80,29 @@ function exposeHost({ os, target, insets }: HostInfo) {
       setTheme: (pref, dark) => {
         void invoke("theme", pref, dark);
       },
-      onNavigateRequest: () => noop,
+      onNavigateRequest: (cb) => subscribe(NAVIGATE_EVENT, cb),
     },
     settings: {
-      getKeepAwakeEnabled: async () => false,
-      setKeepAwakeEnabled: unavailable,
+      getKeepAwakeEnabled: (...args) => invoke("getKeepAwakeEnabled", ...args),
+      setKeepAwakeEnabled: (...args) => invoke("setKeepAwakeEnabled", ...args),
     },
     fs: {
+      onDownloadComplete: (cb) => subscribe(DOWNLOAD_EVENT, cb),
       pickDirectory: (opts) => invoke("directory", opts),
       revealInFileManager: (path) => invoke("reveal", path),
       openPath: (path) => invoke("open", path),
       getDataDirInfo: () => invoke("data"),
-      changeDataDir: async () => ({ ok: false, error: "Unavailable" }),
+      changeDataDir: (...args) => invoke("changeDataDir", ...args),
     },
     export: {
-      detectJianyingDraftDir: async () => ({ path: null, detected: false }),
-      installJianyingDraft: unavailable,
+      detectJianyingDraftDir: (...args) =>
+        invoke("detectJianyingDraftDir", ...args),
+      installJianyingDraft: (...args) =>
+        invoke("installJianyingDraft", ...args),
     },
     diagnostics: {
       openLogsDir: () => invoke("logs"),
-      exportBundle: async () => ({ savedPath: null, error: "Unavailable" }),
+      exportBundle: (...args) => invoke("exportBundle", ...args),
     },
     connections: {
       list: async () => [],

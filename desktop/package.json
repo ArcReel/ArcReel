@@ -16,9 +16,16 @@
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
+    "@types/yauzl": "^3.4.0",
+    "axe-core": "^4.14.1",
     "electron": "^42.0.1",
     "esbuild": "^0.28.2",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "fflate": "^0.8.4",
+    "yauzl": "^3.4.0"
   }
 }
