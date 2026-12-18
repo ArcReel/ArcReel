@@ -10,7 +10,7 @@ from lib.generation.generation_queue import reference_projection_for_queued_task
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from server.agent_toolset.declaration import invoke_declaration
-from server.agent_toolset.media_generation import SUBMIT_VIDEO_GENERATION
+from server.agent_toolset.media_generation import SUBMIT_GENERATION
 from server.http.auth import CurrentUserInfo
 from server.routers.generation import reference_videos
 from server.services.admission.cost_estimation import VideoRequestQuote
@@ -41,6 +41,7 @@ def _stub_batch_admission_queue(monkeypatch) -> None:
 async def test_reference_projection_contract_stays_aligned_across_public_consumers(
     monkeypatch,
     tmp_path,
+    bound_db_factory,
 ):
     """Public request consumers agree; queue routing keeps only current visual generation type facts."""
 
@@ -125,10 +126,11 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
 
         agent_ctx = ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)
         agent_outcome = await invoke_declaration(
-            SUBMIT_VIDEO_GENERATION,
+            SUBMIT_GENERATION,
             {
-                "script": "episode_1.json",
-                "target": {"scope": "scene", "ids": ["E1U1"]},
+                "episode_id": 1,
+                "target": "reference_videos",
+                "unit_ids": ["E1U1"],
                 "force": True,
             },
             agent_ctx.scope,
@@ -150,7 +152,7 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         precheck_detail = cast(dict[str, object], web_precheck_blocked.value.detail)
         generate_detail = cast(dict[str, object], web_generate_blocked.value.detail)
         assert isinstance(agent_outcome.value, dict)
-        agent_projection = cast(dict[str, object], agent_outcome.value["request_projections"][0])
+        agent_projection = cast(dict[str, object], agent_outcome.value["batch_admission"]["units"][0]["projection"])
         for projection in (precheck_detail, generate_detail, agent_projection):
             assert (
                 projection["hydrated_capability"],
