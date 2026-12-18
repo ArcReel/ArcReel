@@ -212,6 +212,7 @@ class SessionConfigSwitcher:
                 target_account=target_account,
             )
 
+        final_account_ref = new_managed.account_ref if new_managed is not None else target_account
         rev = await self._commit_config_switch(
             session_id=session_id,
             meta=meta,
@@ -234,7 +235,7 @@ class SessionConfigSwitcher:
             same_model=same_model,
             same_effort=same_effort,
             same_permission=same_permission,
-            new_account_ref=new_managed.account_ref if new_managed is not None else target_account,
+            new_account_ref=final_account_ref,
             clear_context=clear_context,
             defaults=defaults,
         )
@@ -250,6 +251,14 @@ class SessionConfigSwitcher:
         if new_managed is not None and managed is not None:
             await self._host._lifecycle.teardown_managed(managed, close_channel=False)
 
+        account_changed = (
+            not meta.archived_readonly
+            and bool(final_account_ref)
+            and connection is not None
+            and connection.source_kind == "oauth"
+            and bool(connection.account_ref)
+            and connection.account_ref != final_account_ref
+        )
         self._broadcast_session_config(
             session_id=session_id,
             rev=rev,
@@ -268,6 +277,7 @@ class SessionConfigSwitcher:
             extra_broadcast={
                 **(extra_broadcast or {}),
                 "permission_fallback_reason": fallback_reason,
+                "account_changed": account_changed,
             },
         )
         return switch_mode

@@ -111,6 +111,7 @@ class AcpNegotiatedFeatures:
     supports_fork_session: bool = False
     supports_antigravity_system_prompt_append: bool = False
     supports_set_model: bool = False
+    supports_native_set_model: bool = False
     model_config_id: str | None = None
     available_mode_ids: tuple[str, ...] | None = None
     current_mode_id: str | None = None
@@ -340,9 +341,10 @@ def negotiate_acp_capabilities(
     reasoning_config_id: str | None = None
     reasoning_option_values: tuple[str, ...] = ()
     config_options: tuple[dict[str, Any], ...] = ()
-    supports_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
+    supports_native_set_model = isinstance(session_caps.get("setModel"), dict) or isinstance(
         session_caps.get("set_model"), dict
     )
+    supports_set_model = supports_native_set_model
     if isinstance(session_result, Mapping):
         modes_obj = _extract_dict(session_result, "modes")
         if "availableModes" in modes_obj or "available_modes" in modes_obj:
@@ -360,6 +362,7 @@ def negotiate_acp_capabilities(
         if isinstance(raw_models, list):
             available_models = [dict(item) for item in raw_models if isinstance(item, dict)]
             if available_models:
+                supports_native_set_model = True
                 supports_set_model = True
         cfg_model, model_config_id, reasoning_config_id, reasoning_option_values, config_options = (
             _parse_acp_config_options(session_result.get("configOptions"))
@@ -405,6 +408,7 @@ def negotiate_acp_capabilities(
         supports_fork_session=supports_fork_session,
         supports_antigravity_system_prompt_append=supports_ag_sys_append,
         supports_set_model=supports_set_model,
+        supports_native_set_model=supports_native_set_model,
         model_config_id=model_config_id,
         available_mode_ids=available_mode_ids,
         current_mode_id=current_mode_id,
@@ -1215,24 +1219,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
 
         if kind == "config_option_update":
-            if isinstance(update.get("configOptions"), list):
-                cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(
-                    update.get("configOptions")
-                )
-                self._features = replace(
-                    self._features,
-                    supports_set_model=cfg_model or bool(self._features.available_models),
-                    model_config_id=model_cfg_id,
-                    reasoning_config_id=reasoning_id,
-                    reasoning_option_values=reasoning_vals,
-                    config_options=cfg_opts,
-                )
-                self._capabilities = self._capabilities.model_copy(
-                    update={
-                        "supports_hot_model_switch": self._features.supports_set_model,
-                        "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
-                    }
-                )
+            self._apply_config_options_snapshot(update.get("configOptions"))
             return
 
         if kind == "usage_update":
@@ -1514,6 +1501,25 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             with contextlib.suppress(EngineInputNotSentError):
                 await self._send_notification("session/cancel", {"sessionId": self._engine_thread_id})
 
+    def _apply_config_options_snapshot(self, raw_options: Any) -> None:
+        if not isinstance(raw_options, list):
+            return
+        cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(raw_options)
+        self._features = replace(
+            self._features,
+            supports_set_model=self._features.supports_native_set_model or cfg_model,
+            model_config_id=model_cfg_id,
+            reasoning_config_id=reasoning_id,
+            reasoning_option_values=reasoning_vals,
+            config_options=cfg_opts,
+        )
+        self._capabilities = self._capabilities.model_copy(
+            update={
+                "supports_hot_model_switch": self._features.supports_set_model,
+                "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
+            }
+        )
+
     async def set_model(self, model: str | None) -> None:
         if not model or not model.strip() or not self._engine_thread_id:
             return
@@ -1529,7 +1535,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         except _AcpJsonRpcError as exc:
             if exc.code != -32601:
                 raise
-        await self._send_rpc(
+        resp = await self._send_rpc(
             "session/set_config_option",
             {
                 "sessionId": self._engine_thread_id,
@@ -1539,6 +1545,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             timeout_s=_RPC_CONTROL_TIMEOUT_S,
         )
         self._active_model = cleaned
+        self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def can_hot_switch_reasoning_effort(self, effort: ReasoningEffort | None) -> bool:
         if not self._engine_thread_id or not self._features.reasoning_config_id or effort is None:
@@ -1558,24 +1565,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             timeout_s=_RPC_CONTROL_TIMEOUT_S,
         )
         self._active_reasoning_effort = effort
-        if isinstance(resp.get("configOptions"), list):
-            cfg_model, model_cfg_id, reasoning_id, reasoning_vals, cfg_opts = _parse_acp_config_options(
-                resp.get("configOptions")
-            )
-            self._features = replace(
-                self._features,
-                supports_set_model=cfg_model or bool(self._features.available_models),
-                model_config_id=model_cfg_id,
-                reasoning_config_id=reasoning_id,
-                reasoning_option_values=reasoning_vals,
-                config_options=cfg_opts,
-            )
-            self._capabilities = self._capabilities.model_copy(
-                update={
-                    "supports_hot_model_switch": self._features.supports_set_model,
-                    "supports_hot_effort_switch": bool(self._features.reasoning_config_id),
-                }
-            )
+        self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:
         if self._spec.role == "review":

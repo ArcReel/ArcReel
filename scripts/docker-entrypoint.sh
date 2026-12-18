@@ -5,6 +5,9 @@ ARCREEL_USER="arcreel"
 ARCREEL_HOME="/home/arcreel"
 
 if [ "$(id -u)" -eq 0 ]; then
+    # Isolate root-phase command lookup from arcreel-writable directories in PATH.
+    ORIG_PATH="$PATH"
+    export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     mkdir -p /app/projects "$ARCREEL_HOME/.local/bin"
 
     # Match the non-root host owner of /app/projects (or explicit PUID/PGID) so bind-mounted
@@ -66,7 +69,7 @@ if [ "$(id -u)" -eq 0 ]; then
         chown -R "$active_uid:$active_gid" /app/projects 2>/dev/null || true
     else
         # Upgrade path: host user may own /app/projects while previous root containers left root-owned files inside.
-        find /app/projects -uid 0 -exec chown "$active_uid:$active_gid" {} + 2>/dev/null || true
+        find /app/projects -uid 0 -exec chown -h "$active_uid:$active_gid" {} + 2>/dev/null || true
     fi
     chown -R "$active_uid:$active_gid" "$ARCREEL_HOME" 2>/dev/null || true
 
@@ -83,6 +86,7 @@ if [ "$(id -u)" -eq 0 ]; then
     fi
 
     export HOME="$ARCREEL_HOME"
+    export PATH="$ORIG_PATH"
     exec gosu "$ARCREEL_USER" "$@"
 fi
 
