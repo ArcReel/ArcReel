@@ -1,3 +1,4 @@
+import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronRight, ExternalLink, Loader2, Play, Square, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -185,10 +186,7 @@ function ModelSheetLoader({ modelId, providerId, providerName, requestCloseRef, 
               </Button>
             </div>
           ) : (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-              {t("common:loading")}
-            </p>
+            <ProviderRowsSkeleton />
           )}
         </SheetBody>
       </>
@@ -847,10 +845,7 @@ function RemoveModel({
             <div className="flex flex-col gap-2">
               <AlertDialogDescription>{t("pm_sheet_remove_description")}</AlertDialogDescription>
               {references === null && !referencesError && (
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 aria-hidden className="size-4 animate-spin" />
-                  {t("pm_sheet_remove_references_loading")}
-                </p>
+                <ProviderRowsSkeleton />
               )}
               {referencesError && (
                 <p className="text-sm text-destructive">{t("pm_sheet_remove_references_failed", { message: referencesError })}</p>

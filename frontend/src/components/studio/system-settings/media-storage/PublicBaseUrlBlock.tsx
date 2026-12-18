@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, CircleCheck, CircleX, Globe, Loader2, Trash2, Wifi } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -241,10 +242,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
       </div>
 
       {load.status === "loading" && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <FileRowsSkeleton />
       )}
 
       {load.status === "error" && (

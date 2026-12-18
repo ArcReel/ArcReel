@@ -94,7 +94,7 @@ When setting models by purpose, the dropdown only allows models that can be used
 
 Metered plans show the range of API unit prices for each billing item. Resolution, duration and other parameters can affect the applicable tier. Estimates also apply the provider and model multipliers. You can still use a model with no listed price.
 
-**Model probes and trial runs**: Click **Test** on a model row to test one model, or select several and click **Test selected (N)**. All models start unchecked, and the selection is independent of **Fetch models**. In the model settings drawer, use **Send test message** for text or **Trial run** for image, video, and audio. If you have unsaved edits, the button specifies that the test uses the saved configuration. Before every test, ArcReel shows the total number of models and the count for each media type. The dialog explains that requests may incur charges or use compute, and that stopping local tracking may leave remote requests running. Click **Start test** to send the requests using the saved configuration and record them in Usage Records. Text probes use a minimal protocol-adapted output budget (reasoning models that hit the token limit with no visible text still report reachable with an explanation), audio tests send a minimal phrase, and image/video tests run with bounded concurrency (up to 3) as trial runs using minimal default test parameters (reporting busy if the same target is already running or the concurrency limit is reached). Discontinued models or models without a testable backend report **Unsupported**. During a batch run, click **Stop** at any time to prevent unsent queued items from starting and cancel active cancellable local tracking (remote jobs already submitted may continue running).
+**Model probes and trial runs**: Click **Test** on a model row to test one model, or select several and click **Test selected (N)**. **Select filtered models** toggles only eligible visible rows. Changing filters retains hidden selections for batch enable, disable and testing. Review the list before deletion. Official models can only be disabled. In the model settings drawer, use **Send test message** for text or **Trial run** for image, video, and audio. If you have unsaved edits, the button specifies that the test uses the saved configuration. Before every test, ArcReel shows the total number of models and the count for each media type. The dialog explains that requests may incur charges or use compute, and that stopping local tracking may leave remote requests running. Click **Start test** to send the requests using the saved configuration and record them in Usage Records. Text probes use a minimal protocol-adapted output budget (reasoning models that hit the token limit with no visible text still report reachable with an explanation), audio tests send a minimal phrase, and image/video tests run with bounded concurrency (up to 3) as trial runs using minimal default test parameters (reporting busy if the same target is already running or the concurrency limit is reached). Discontinued models or models without a testable backend report **Unsupported**. During a batch run, click **Stop** at any time to prevent unsent queued items from starting and cancel active cancellable local tracking (remote jobs already submitted may continue running).
 
 ### 3.2 Model Settings {#model-settings}
 
@@ -145,9 +145,9 @@ When you save changes to official data, the catalog entry uses your values and o
 
 A manual link takes precedence over a match by model name. Choose Unlink to return to automatic matching. Links and manually entered information apply when you save.
 
-### 3.3 Adding and Fetching Models {#add-models}
+### 3.3 Adding and Syncing Models {#add-models}
 
-Choose **Add model** above the model list. Plans that support discovery also offer **Fetch models**. [ComfyUI](./comfyui.md) uses imported workflows.
+Choose **Add model** above the model list. Plans that support discovery also offer **Sync models**. [ComfyUI](./comfyui.md) uses imported workflows.
 
 "Add model" lets you search model names or type a model ID directly, and filter by media type:
 
@@ -159,17 +159,9 @@ Expand **Advanced · Model catalog** to select a catalog entry or enter model in
 
 Do not change the call endpoint of a built-in provider's video model while video tasks submitted before an upgrade are still running. Older tasks did not record an endpoint identifier, so changing the endpoint can cause resumption to fail, and ArcReel will not resubmit the generation.
 
-"Fetch models" calls the provider's model-listing interface and lists only the models not yet added; already-added models are shown as a count. Results are organized into three groups:
+Confirm **Sync models** to add and enable new models and fill in missing display names. Existing enablement, custom settings, and models omitted by the provider are preserved. Review the counts and any skipped IDs, then check inferred endpoints in model settings. Save the form if you are creating a provider.
 
-- "Official provider models": built-in provider models whose ID exactly matches an officially listed API model name, checked by default;
-- "Matched by catalog name": models matched by name to an official catalog entry for capability and pricing info (checked by default for custom providers, unchecked by default for built-in providers);
-- "Unlisted": unchecked by default. Models with no matching catalog entry or no price are flagged on their row as recorded as "Unpriced". In **Advanced**, click "Match model" on a row to pick a catalog entry so the model is priced accordingly.
-
-The dialog supports searching by API model ID or display name and filtering by effective modality (text, image, video, or audio; binding a catalog entry updates its modality immediately). Changing the search query or modality filter keeps your checked items, catalog bindings, and endpoint selections intact; if any checked models are hidden by the active filters, the dialog displays the hidden count and still includes all checked items when adding.
-
-For custom providers, expand **Advanced** to see the endpoint dropdown for each row. Its default is inferred from the model name, or from the media type of the matching model once you pick one. When fetching fails, the reason is shown, and you can check the base URL and key and try again.
-
-Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, Agnes, and ModelGo support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, the dialog shows the models from the successful region together with a partial-failure notice. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
+Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, Agnes, and ModelGo support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, ArcReel syncs models from the successful region and reports the partial failure. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
 
 ## 4. Choose a Model and Validate a Sample {#six-selection-dimensions}
 
@@ -290,7 +282,7 @@ Before generating in batches, audition a segment of text that contains represent
 
 ## 9. Custom Providers {#custom-providers}
 
-Under Settings → Providers & Models, add a custom provider and enter its base URL, credential, and model discovery protocol. Fetch models or add them by hand, then check the media type, model ID, and call endpoint in [Model Settings](#model-settings). The discovery protocol lists models and checks connectivity. Each model's call endpoint handles generation.
+Under Settings → Providers & Models, add a custom provider and enter its base URL, credential, and model discovery protocol. Sync models or add them by hand, then check the media type, model ID, and call endpoint in [Model Settings](#model-settings). The discovery protocol lists models and checks connectivity. Each model's call endpoint handles generation.
 
 Choose a call endpoint that the provider supports. If a private gateway implements only part of the protocol, use [Request Preview and Trial Run](#custom-endpoint-tests) to check the inputs you need, such as reference images, start or end frames, and reference audio. Trial Run generates real output and may incur a charge or consume compute.
 
@@ -314,7 +306,7 @@ Check the effective capabilities under Parameters this provider supports. To des
 
 If a gateway uses the official protocol with different paths, edit those requests under Model settings → Request URL. The edited path is appended directly to the base URL. Use only placeholders already available in that request, such as `{{ model }}` or `{{ task_id }}`. A query string replaces the original query parameters, so include any required parameters you need to keep.
 
-Trial Run and generation use the edited paths. Fetch Models and Test Connection (free read-only probe) keep using the provider's base URL. Switching endpoints resets path changes. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
+Trial Run and generation use the edited paths. Sync models and Test Connection (free read-only probe) keep using the provider's base URL. Switching endpoints resets path changes. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
 
 ### 9.1 Three Endpoint Test Modes {#custom-endpoint-tests}
 

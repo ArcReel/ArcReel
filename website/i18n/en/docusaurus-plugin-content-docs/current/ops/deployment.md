@@ -97,7 +97,7 @@ deploy/projects/               data root
 └── runtime/                   migration markers, generation admission locks, image thumbnail cache, and other runtime state
 ```
 
-Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → Storage & Trash → Diagnostics lists the actual locations of the data root and each kind of data above.
+Only directories under `projects/` whose names contain letters, digits, or hyphens and that contain a `project.json` file count as projects. No other entry in the data root appears in the project list. The diagnostic bundle downloaded from Settings → About → Diagnostics lists the actual locations of the data root and each kind of data above.
 
 > Back up the entire data root, not just the database. The database stores tasks, configuration, and index information, while the project directories store source media and generated files. They must remain consistent.
 

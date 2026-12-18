@@ -1,3 +1,4 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useState } from "react";
 import { AlertTriangle, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -140,7 +141,7 @@ export function MarketBrowseTab({
       </div>
 
       {entries === null ? (
-        <p role="status" className="text-sm text-muted-foreground">{t(failed ? "common:load_failed" : "common:loading")}</p>
+        failed ? <p role="alert" className="text-sm text-muted-foreground">{t("common:load_failed")}</p> : <FileRowsSkeleton />
       ) : (
         <>
           <p className="text-sm text-muted-foreground tabular-nums">
