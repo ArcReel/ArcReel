@@ -7,14 +7,14 @@
 - ``image_storage``：远端持久定位。有它时 ``image_path`` 只是本地工作文件，可以清理、按需取回。
 
 新写入的图片按全局设置保存在本地或对象存储，经 :func:`global_image_commit` 进入同一个正式提交入口。全局资产库
-不是项目，没有版本历史；每个库条目以引用方键 :func:`library_holder`（``asset-library:<条目 ID>``）持有两类以
+不是项目，没有版本历史；每个库条目持有两类以
 内容身份为键的记录：
 
 - 正式对象引用：按 ADR 0021 的保留契约，使用前 ``add_reference``，换图或覆盖后对旧图
   ``remove_reference``，条目删除时 ``release_holder``；零引用对象的回收由契约统一完成。
 - 供应商素材关联的副本：保存时从来源内容版本复制，应用到项目时再复制给目标的新内容版本。
 
-引用方键带冒号，不会与项目名或已删除项目的墓碑名重名；按项目名重算、改键或结算的读点都不会碰它。
+正式对象引用以 asset_library 和条目 ID 标识，供应商素材关联保留原来的字符串键。
 
 存量条目三列都为空，按库存储里的本地文件解释，照常预览与应用。
 """
@@ -39,11 +39,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.material import GlobalMaterial
 from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.content_digest import sha256_file
-from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME
+from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME, GLOBAL_MATERIALS_DIRNAME
 from lib.material.formal_objects import (
     ObjectContentStorage,
+    ObjectHolder,
     RemoteSaveFailedError,
     add_reference,
     formal_commit,
@@ -70,7 +72,7 @@ LIBRARY_HOLDER_PREFIX = "asset-library:"
 
 
 def library_holder(asset_id: str) -> str:
-    """库条目的引用方键，同时写进 ``object_storage_formal_object_ref`` 与 ``provider_asset_link`` 的 ``project_name``。"""
+    """仅供供应商素材关联及迁移显示键使用。正式对象引用使用 asset_library_holder。"""
     return f"{LIBRARY_HOLDER_PREFIX}{asset_id}"
 
 
@@ -133,7 +135,11 @@ class GlobalImage:
     stored: ObjectLocator | None = None
 
     @classmethod
-    def of(cls, row: Asset | AssetDerivative) -> GlobalImage | None:
+    def of(cls, row: Asset | AssetDerivative | GlobalMaterial) -> GlobalImage | None:
+        if isinstance(row, GlobalMaterial):
+            return cls(
+                row.relative_path, row.content_digest, row.content_version_id, ObjectLocator.from_record(row.storage)
+            )
         if not row.image_path:
             return None
         return cls(
@@ -171,7 +177,7 @@ class GlobalImageWriter:
     """一个库条目这次写入里新保存的图片。:meth:`save` 是同步磁盘与网络操作，在工作线程里调用。"""
 
     data_root: Path
-    holder: str
+    holder: ObjectHolder
     storage: ObjectContentStorage | None
     session_factory: AsyncSessionFactory | None = None
     saved: list[GlobalImage] = field(default_factory=list)
@@ -211,7 +217,10 @@ class GlobalImageWriter:
                 image.stored is not None
                 and image.content_id is not None
                 and not await add_reference(
-                    image.stored, self.holder, image.content_id, session_factory=self.session_factory
+                    image.stored,
+                    self.holder,
+                    image.content_id,
+                    session_factory=self.session_factory,
                 )
             ):
                 raise RemoteSaveFailedError("not_confirmed")
@@ -236,7 +245,7 @@ class GlobalImageWriter:
 @asynccontextmanager
 async def global_image_commit(
     data_root: Path,
-    holder: str,
+    holder: ObjectHolder,
     *,
     saves_images: bool = True,
     session_factory: AsyncSessionFactory | None = None,
@@ -257,7 +266,7 @@ async def global_image_commit(
 
 
 async def forget_global_images(
-    holder: str,
+    holder: ObjectHolder,
     images: Iterable[GlobalImage | None],
     *,
     session_factory: AsyncSessionFactory | None = None,
@@ -265,10 +274,15 @@ async def forget_global_images(
     """条目 ``holder`` 不再使用这些图片（换图或覆盖）：逐张撤下引用，失去全部引用的对象按保留契约统一回收。"""
     for image in images:
         if image is not None and image.stored is not None and image.content_id is not None:
-            await remove_reference(image.stored, holder, image.content_id, session_factory=session_factory)
+            await remove_reference(
+                image.stored,
+                holder,
+                image.content_id,
+                session_factory=session_factory,
+            )
 
 
-async def release_library_entry(holder: str, *, session_factory: AsyncSessionFactory | None = None) -> None:
+async def release_library_entry(holder: ObjectHolder, *, session_factory: AsyncSessionFactory | None = None) -> None:
     """库条目已删除：撤下它名下的全部引用，失去全部引用的对象按保留契约统一回收。"""
     await release_holder(holder, session_factory=session_factory)
 
@@ -302,6 +316,9 @@ def _default_session_factory() -> AsyncSessionFactory:
 
 async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> GlobalImage | None:
     async with session_factory() as session:
+        if rel_path.startswith(GLOBAL_MATERIALS_DIRNAME + "/"):
+            material = await session.scalar(select(GlobalMaterial).where(GlobalMaterial.relative_path == rel_path))
+            return GlobalImage.of(material) if material else None
         for model in (Asset, AssetDerivative):
             stmt = select(model).where(model.image_path == rel_path, model.image_storage.is_not(None)).limit(1)
             row = (await session.execute(stmt)).scalars().first()
@@ -352,6 +369,14 @@ async def ensure_global_image(
     return True
 
 
+async def ensure_global_material_file(
+    data_root: Path, relative_path: str, *, session_factory: AsyncSessionFactory | None = None
+) -> bool:
+    if not relative_path.startswith(GLOBAL_MATERIALS_DIRNAME + "/"):
+        raise ValueError("invalid global material path")
+    return await ensure_global_image(data_root, relative_path, session_factory=session_factory)
+
+
 def _evict(target: Path, digest: str, idle_before: float, connection_id: int) -> tuple[int, int, int]:
     if is_connection_relocating_in_process(connection_id):
         return 0, 0, 0
@@ -381,7 +406,7 @@ async def cleanup_global_work_files(
 
     session_factory = session_factory or _default_session_factory()
     idle_before = time.time() - min_idle.total_seconds()
-    candidates: list[tuple[type[Asset] | type[AssetDerivative], str, str, GlobalImage]] = []
+    candidates: list[tuple[type[Asset] | type[AssetDerivative] | type[GlobalMaterial], str, str, GlobalImage]] = []
     async with session_factory() as session:
         active_conn = await ObjectStorageConnectionRepository(session).get()
         relocating_conn_id = active_conn.id if active_conn is not None and active_conn.relocating else None
@@ -395,6 +420,10 @@ async def cleanup_global_work_files(
                     continue
                 asset_id = row.id if isinstance(row, Asset) else row.asset_id
                 candidates.append((model, row.id, asset_id, image))
+        for material in await session.scalars(select(GlobalMaterial).where(GlobalMaterial.storage.is_not(None))):
+            image = GlobalImage.of(material)
+            if image and image.stored and image.stored.connection_id != relocating_conn_id:
+                candidates.append((GlobalMaterial, material.id, material.id, image))
         stored = await stored_object_keys(
             session, {image.stored for _model, _row_id, _asset_id, image in candidates if image.stored}
         )
@@ -438,6 +467,7 @@ __all__ = [
     "GlobalImageWriter",
     "cleanup_global_work_files",
     "ensure_global_image",
+    "ensure_global_material_file",
     "forget_global_images",
     "global_image_commit",
     "library_entry_lock",

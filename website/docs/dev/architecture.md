@@ -110,6 +110,8 @@ flowchart TB
 
 项目引用素材身份，实际字节由素材存储保管；供应商素材关联则属于具体内容版本。因此，仅改变存储位置时，内容身份和产物时效都会保持不变。参见 [ADR 0021](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0021-material-retention.md)、[ADR 0022](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0022-provider-asset-scope.md)、[ADR 0023](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0023-portable-projects.md)。
 
+项目素材由 `materials/index.json` 登记。完整备份和仅当前版本备份都包含全部项目素材。全局素材由实例数据库的 `global_materials` 表登记。跨范围复制会分配独立的素材 ID 和内容版本 ID。项目素材删除后可从项目回收站恢复。素材来源列表只读，保存为素材后可独立管理副本。
+
 `lib/db/` 基于 SQLAlchemy 异步 ORM 保存运行时状态（如账号、凭证与任务），服务启动时会通过 Alembic 自动执行数据库升级。配置与迁移指引见[部署与运维](../ops/deployment.md)和[数据库迁移指南](../ops/migrate-to-postgres.md)。
 
 `lib/artifacts/` 管理版本记录、当前版本和产物登记。自项目结构 v21 起，各项目的版本历史保存在项目目录内的 `versions/history.sqlite3`（SQLite WAL 模式）中，与实例级 SQLite 或 PostgreSQL 数据库隔离；项目 ZIP 归档仍通过逻辑 `versions/versions.json` 交换版本记录，导出时从版本库一致快照生成 JSON，导入时在暂存区重建版本库，不打包活动数据库或 `-wal`、`-shm` 文件。生成或导入的新版本可与历史版本比较，重新选择历史版本会更新当前内容。产物时效根据登记的生成依据判定。参见 [ADR 0012](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0012-artifact-selection-and-currency.md)。

@@ -776,6 +776,8 @@ MESSAGES = {
     "material_storage_object_storage_missing": "新增图片设为保存到对象存储，但还没有配置对象存储连接。在设置的「媒体存储」中配置连接，或把「新增图片保存位置」改回本地",
     "material_storage_target_needs_connection": "先配置对象存储连接，再把新增图片改为保存到对象存储",
     "object_storage_connection_is_new_image_target": "新增图片正保存到这个对象存储，不能删除连接。先把「新增图片保存位置」改回本地，再删除连接",
+    "material_not_found": "未找到素材、项目或应用目标",
+    "material_invalid": "素材或应用目标无效",
     "material_remote_save_failed": "图片没能保存到对象存储，已保留原来的版本。检查对象存储连接后重试",
     "archive_import_remote_save_failed": "图片没能保存到对象存储，这次导入没有写入任何项目。检查对象存储连接后重试",
     "material_project_retiring": "项目正在删除或被导入的项目替换，这张图片没有保存。确认项目仍在后重试",

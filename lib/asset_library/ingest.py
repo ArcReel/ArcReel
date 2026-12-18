@@ -57,6 +57,7 @@ from lib.material.formal_objects import (
     REF_ACTIVE,
     ObjectStorageRelocatingError,
     release_holder,
+    task_holder,
 )
 from lib.material.storage import (
     ContentVersion,
@@ -427,8 +428,9 @@ async def release_ingest_holds(session_factory: AsyncSessionFactory, *, now: dat
     async with session_factory() as session:
         rows = (
             await session.execute(
-                select(FormalObjectRef.project_name, FormalObjectRef.updated_at).where(
-                    FormalObjectRef.project_name.startswith(INGEST_HOLDER_PREFIX),
+                select(FormalObjectRef.holder_id, FormalObjectRef.updated_at).where(
+                    FormalObjectRef.holder_kind == "task",
+                    FormalObjectRef.holder_id.startswith(INGEST_HOLDER_PREFIX),
                     FormalObjectRef.state == REF_ACTIVE,
                 )
             )
@@ -445,7 +447,7 @@ async def release_ingest_holds(session_factory: AsyncSessionFactory, *, now: dat
                 expired.append(holder)
     deleted = 0
     for holder in expired:
-        deleted += await release_holder(holder, session_factory)
+        deleted += await release_holder(task_holder(holder), session_factory)
     return deleted
 
 

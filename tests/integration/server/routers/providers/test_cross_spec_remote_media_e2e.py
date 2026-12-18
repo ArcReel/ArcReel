@@ -30,7 +30,6 @@ from lib.db import get_async_session
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObjectRef
 from lib.material.external_image_supply import resolve_frozen_image_source_for_path
-from lib.material.formal_objects import TASK_HOLDER_PREFIX
 from lib.material.project_media import get_unversioned_media_locator
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -350,9 +349,7 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             async with sessions() as session:
                 task_refs = list(
                     (
-                        await session.execute(
-                            select(FormalObjectRef).where(FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX))
-                        )
+                        await session.execute(select(FormalObjectRef).where(FormalObjectRef.holder_kind == "task"))
                     ).scalars()
                 )
                 active_leases = list(

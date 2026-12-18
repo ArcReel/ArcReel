@@ -16,7 +16,7 @@
   进程在提交中途退出时，下次启动由 :func:`recover_formal_commits` 补做结算。
 
 **保留契约**（见 ADR 0021）：引用记在引用方名下，引用方是项目（项目名；整体删除后改挂墓碑名），
-或不是项目的消费者（带冒号的引用方键）。对象只要还有任何引用就保留，失去全部引用后由
+或拥有独立类型与 ID 的全局条目和任务。对象只要还有任何引用就保留，失去全部引用后由
 :func:`collect_unreferenced_objects` 这一处统一转为待删除并删除；各生命周期只维护自己名下的引用：
 
 - 项目：版本历史里的内容版本记 ``active``，项目回收站里仍可恢复的记 ``trashed``，由
@@ -38,9 +38,9 @@ from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, c
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.repository import SystemSettingRepository
@@ -80,6 +80,51 @@ EXTERNAL_FETCH_HOLDER_PREFIXES: tuple[str, ...] = (
     TASK_HOLDER_PREFIX,
     TRIAL_RUN_HOLDER_PREFIX,
 )
+
+
+type HolderKind = Literal["project", "deleted_project", "asset_library", "global_material", "task"]
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectHolder:
+    kind: HolderKind
+    id: str
+
+    def matches(self):
+        return (FormalObjectRef.holder_kind == self.kind) & (FormalObjectRef.holder_id == self.id)
+
+
+def project_holder(name: str) -> ObjectHolder:
+    return ObjectHolder("project", name)
+
+
+def deleted_project_holder(tombstone: str) -> ObjectHolder:
+    return ObjectHolder("deleted_project", tombstone)
+
+
+def asset_library_holder(asset_id: str) -> ObjectHolder:
+    return ObjectHolder("asset_library", asset_id)
+
+
+def global_material_holder(material_id: str) -> ObjectHolder:
+    return ObjectHolder("global_material", material_id)
+
+
+def task_holder(task_id: str) -> ObjectHolder:
+    return ObjectHolder("task", task_id)
+
+
+def _project_owner(name: str) -> ObjectHolder:
+    return deleted_project_holder(name) if parse_deleted_project_name(name) else project_holder(name)
+
+
+def relocation_key():
+    """RemoteContentItem 的跨持有方显示键，不能用于写入引用。"""
+    return case(
+        (FormalObjectRef.holder_kind == "asset_library", "asset-library:" + FormalObjectRef.holder_id),
+        (FormalObjectRef.holder_kind == "global_material", "global-material:" + FormalObjectRef.holder_id),
+        else_=FormalObjectRef.holder_id,
+    )
 
 
 def is_external_fetch_holder(holder: str) -> bool:
@@ -258,12 +303,12 @@ class ObjectContentStorage:
     def __init__(
         self,
         *,
-        project_name: str,
+        holder: ObjectHolder,
         connection: _ConnectionSnapshot,
         session_factory: AsyncSessionFactory,
         bridge: EventLoopBridge,
     ) -> None:
-        self.project_name = project_name
+        self.holder = holder
         self.connection = connection
         self.session_factory = session_factory
         self.bridge = bridge
@@ -366,7 +411,11 @@ class ObjectContentStorage:
                 row.deleted_at = None
             session.add(
                 FormalObjectRef(
-                    object_id=row.id, project_name=self.project_name, attempt_id=self.attempt_id, state="pending"
+                    object_id=row.id,
+                    holder_kind=self.holder.kind,
+                    holder_id=self.holder.id,
+                    attempt_id=self.attempt_id,
+                    state="pending",
                 )
             )
             await session.commit()
@@ -503,25 +552,35 @@ async def _resolve_pending(session_factory: AsyncSessionFactory, attempt_id: str
             row = objects.get(ref.object_id)
             held = uses.get((row.connection_id, row.bucket, row.object_key), set()) if row else set()
             for content_version_id, state in held:
-                await _ensure_ref(session, ref.object_id, ref.project_name, content_version_id, state)
+                await _ensure_ref(
+                    session,
+                    ref.object_id,
+                    ObjectHolder(cast(HolderKind, ref.holder_kind), ref.holder_id),
+                    content_version_id,
+                    state,
+                )
             await session.delete(ref)
         await session.commit()
         return list(objects)
 
 
 async def _ensure_ref(
-    session: AsyncSession, object_id: int, holder: str, content_version_id: str, state: str = "active"
+    session: AsyncSession, object_id: int, holder: ObjectHolder, content_version_id: str, state: str = "active"
 ) -> None:
     stmt = select(FormalObjectRef.id).where(
         FormalObjectRef.object_id == object_id,
-        FormalObjectRef.project_name == holder,
+        holder.matches(),
         FormalObjectRef.content_version_id == content_version_id,
         FormalObjectRef.state == state,
     )
     if (await session.execute(stmt)).first() is None:
         session.add(
             FormalObjectRef(
-                object_id=object_id, project_name=holder, content_version_id=content_version_id, state=state
+                object_id=object_id,
+                holder_kind=holder.kind,
+                holder_id=holder.id,
+                content_version_id=content_version_id,
+                state=state,
             )
         )
         await session.flush()
@@ -643,7 +702,10 @@ async def recover_formal_commits(
     async with session_factory() as session:
         rows = (
             await session.execute(
-                select(FormalObjectRef.attempt_id, FormalObjectRef.project_name)
+                select(
+                    FormalObjectRef.attempt_id,
+                    case((FormalObjectRef.holder_kind == "project", FormalObjectRef.holder_id)),
+                )
                 .where(FormalObjectRef.state == "pending", FormalObjectRef.attempt_id.is_not(None))
                 .distinct()
             )
@@ -698,7 +760,13 @@ def _add_active_rows(uses: _Uses, rows) -> None:
 
 def _add_media_locator_uses(project_path: Path, uses: _Uses) -> None:
     from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.material.materials import read_index
 
+    # The journal normally writes both records together. Retain the object even if a
+    # damaged local locator table has lost a row that is still owned by the index.
+    for item in read_index(project_path):
+        if item.storage:
+            _add_use(uses, item.locator().to_record(), REF_ACTIVE)
     store = SQLiteHistory(project_path)
     if not store.is_enabled():
         return
@@ -733,6 +801,8 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
     from lib.project import project_trash
 
     for record in project_trash.list_records(project_path):
+        if record.object.get("kind") == "project_material":
+            _add_use(uses, record.object.get("material"), REF_TRASHED)
         for raw_locator in record.media_locators:
             media_locator = MediaLocator.from_record(raw_locator)
             if media_locator is not None and media_locator.stored is not None:
@@ -757,7 +827,7 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
 
 async def _replace_holder_uses(
     session_factory: AsyncSessionFactory,
-    holder: str,
+    holder: ObjectHolder,
     uses: _Uses,
     states: frozenset[str],
     *,
@@ -784,9 +854,7 @@ async def _replace_holder_uses(
         existing = list(
             (
                 await session.execute(
-                    select(FormalObjectRef).where(
-                        FormalObjectRef.project_name == holder, FormalObjectRef.state.in_(states)
-                    )
+                    select(FormalObjectRef).where(holder.matches(), FormalObjectRef.state.in_(states))
                 )
             ).scalars()
         )
@@ -802,11 +870,15 @@ async def _replace_holder_uses(
         for object_id, content_version_id, state in wanted - have:
             session.add(
                 FormalObjectRef(
-                    object_id=object_id, project_name=holder, content_version_id=content_version_id, state=state
+                    object_id=object_id,
+                    holder_kind=holder.kind,
+                    holder_id=holder.id,
+                    content_version_id=content_version_id,
+                    state=state,
                 )
             )
         if purge_retired_project:
-            await purge_retired_project_records(session, holder)
+            await purge_retired_project_records(session, holder.id)
         await session.commit()
         return released
 
@@ -840,7 +912,7 @@ async def reconcile_project_references(
             _add_active_rows(uses, data)
             _add_media_locator_uses(project_path, uses)
             _trash_uses(project_path, uses)
-            return bridge.run(_replace_holder_uses(session_factory, project_name, uses, _HELD_STATES))
+            return bridge.run(_replace_holder_uses(session_factory, _project_owner(project_name), uses, _HELD_STATES))
 
     return await run_sync_transaction(_locked)
 
@@ -876,7 +948,7 @@ async def retiring_project_references(
                 logger.warning(
                     "收尾项目时读不出回收站记录，只按版本历史补登引用 project=%s", project_name, exc_info=True
                 )
-            bridge.run(_add_holder_uses(session, project_name, uses))
+            bridge.run(_add_holder_uses(session, project_holder(project_name), uses))
 
     with _RETIRING_GUARD:
         _RETIRING_PROJECTS[key] = _RETIRING_PROJECTS.get(key, 0) + 1
@@ -892,7 +964,7 @@ async def retiring_project_references(
                 _RETIRING_PROJECTS.pop(key, None)
 
 
-async def _add_holder_uses(session: AsyncSession, holder: str, uses: _Uses) -> None:
+async def _add_holder_uses(session: AsyncSession, holder: ObjectHolder, uses: _Uses) -> None:
     if not uses:
         return
     rows = (
@@ -934,15 +1006,13 @@ async def reconcile_and_collect(
 
 async def add_reference(
     locator: ObjectLocator,
-    project_name: str,
+    holder: ObjectHolder,
     content_version_id: str,
     session_factory: AsyncSessionFactory | None = None,
 ) -> bool:
-    """为引用方 ``project_name`` 的内容版本登记它使用 ``locator`` 指向的对象，返回对象是否已登记且未删除。
+    """为引用方 ``holder`` 的内容版本登记它使用 ``locator`` 指向的对象，返回对象是否已登记且未删除。
 
     供跨项目复用同一对象的操作在写入目标版本记录前调用：对象有了引用才不会被补偿删除或回收。
-    引用方是项目时传项目名；不是项目的消费者（如全局资产库）用带冒号的引用方键（如 ``asset-library:<id>``），
-    它不会与项目名或已删除项目的墓碑名重名，项目的重算也不会碰它。
     """
     session_factory = session_factory or _default_session_factory()
     async with connection_change_lock(), object_key_lock(locator.key), session_factory() as session:
@@ -956,14 +1026,14 @@ async def add_reference(
             raise ObjectStorageRelocatingError()
         row.state = "stored"
         row.next_attempt_at = None
-        await _ensure_ref(session, row.id, project_name, content_version_id)
+        await _ensure_ref(session, row.id, holder, content_version_id)
         await session.commit()
         return True
 
 
 async def remove_reference(
     locator: ObjectLocator,
-    holder: str,
+    holder: ObjectHolder,
     content_version_id: str,
     session_factory: AsyncSessionFactory | None = None,
 ) -> int:
@@ -977,7 +1047,7 @@ async def remove_reference(
             await session.execute(
                 select(FormalObjectRef).where(
                     FormalObjectRef.object_id == row.id,
-                    FormalObjectRef.project_name == holder,
+                    holder.matches(),
                     FormalObjectRef.content_version_id == content_version_id,
                     FormalObjectRef.state == REF_ACTIVE,
                 )
@@ -1032,7 +1102,9 @@ async def acquire_freeze_reference(
                 return "object_missing"
             row.state = "stored"
             row.next_attempt_at = None
-            await _ensure_ref(session, row.id, holder_key, ref_id, REF_ACTIVE)
+            await _ensure_ref(
+                session, row.id, task_holder(holder_key.removeprefix(TASK_HOLDER_PREFIX)), ref_id, REF_ACTIVE
+            )
             size_bytes = int(row.size)
             await session.commit()
             return AcquiredFreezeRef(locator=locator, holder_key=holder_key, ref_id=ref_id, size_bytes=size_bytes)
@@ -1049,7 +1121,12 @@ async def release_freeze_reference(
     """释放单条任务执行冻结保护引用，并回收因此失去全部引用的正式对象。"""
     try:
         return await run_noninterruptible_async(
-            remove_reference(ref.locator, ref.holder_key, ref.ref_id, session_factory=session_factory)
+            remove_reference(
+                ref.locator,
+                task_holder(ref.holder_key.removeprefix(TASK_HOLDER_PREFIX)),
+                ref.ref_id,
+                session_factory=session_factory,
+            )
         )
     finally:
         _LIVE_FREEZE_REFS.discard((ref.holder_key, ref.ref_id))
@@ -1076,7 +1153,7 @@ async def release_task_freeze_references(
                 (
                     await session.execute(
                         select(FormalObjectRef).where(
-                            FormalObjectRef.project_name == holder_key,
+                            task_holder(holder_key.removeprefix(TASK_HOLDER_PREFIX)).matches(),
                             FormalObjectRef.state == REF_ACTIVE,
                             FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
                         )
@@ -1109,7 +1186,7 @@ async def recover_stale_freeze_references(
             (
                 await session.execute(
                     select(FormalObjectRef).where(
-                        FormalObjectRef.project_name.startswith(TASK_HOLDER_PREFIX),
+                        FormalObjectRef.holder_kind == "task",
                         FormalObjectRef.state == REF_ACTIVE,
                         FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
                     )
@@ -1119,7 +1196,10 @@ async def recover_stale_freeze_references(
         changed = False
         live = _LIVE_FREEZE_REFS if active is None else active
         for ref in refs:
-            if ref.content_version_id is not None and (ref.project_name, ref.content_version_id) in live:
+            if (
+                ref.content_version_id is not None
+                and (TASK_HOLDER_PREFIX + ref.holder_id, ref.content_version_id) in live
+            ):
                 continue
             released_objects.add(ref.object_id)
             await session.delete(ref)
@@ -1131,19 +1211,95 @@ async def recover_stale_freeze_references(
     return await collect_unreferenced_objects(released_objects, session_factory)
 
 
-async def release_holder(holder: str, session_factory: AsyncSessionFactory | None = None) -> int:
+async def release_holder(holder: ObjectHolder, session_factory: AsyncSessionFactory | None = None) -> int:
     """引用方 ``holder`` 不复存在（如已删除项目被彻底删除）：撤下它的全部引用并回收失去全部引用的对象；返回删除的数量。
 
     进行中提交的占用不撤，由该提交结算。
     """
     session_factory = session_factory or _default_session_factory()
     released = await _replace_holder_uses(
-        session_factory, holder, {}, _HELD_STATES, purge_retired_project=parse_deleted_project_name(holder) is not None
+        session_factory, holder, {}, _HELD_STATES, purge_retired_project=holder.kind == "deleted_project"
     )
     return await collect_unreferenced_objects(released, session_factory)
 
 
 _TOMBSTONE_GRACE = timedelta(days=1)
+
+
+async def reconcile_global_references(session_factory: AsyncSessionFactory) -> set[int]:
+    """按条目重读全局引用。未结算的上传由正式提交负责，不在这里撤下。"""
+    from lib.db.models.asset import Asset, AssetDerivative
+    from lib.db.models.material import GlobalMaterial
+    from lib.material.global_library import GlobalImage, library_entry_lock
+
+    # 先批量比较，只对不一致的条目在写锁内重读，避免为每个正常条目遍历全部正式对象。
+    expected: dict[ObjectHolder, set[tuple[int, str, str]]] = {}
+    actual: dict[ObjectHolder, list[tuple[int, str | None, str]]] = {}
+    async with session_factory() as session:
+        refs = await session.scalars(
+            select(FormalObjectRef).where(
+                FormalObjectRef.holder_kind.in_(("asset_library", "global_material")),
+                FormalObjectRef.state.in_(_HELD_STATES),
+            )
+        )
+        for ref in refs:
+            holder = ObjectHolder(cast(HolderKind, ref.holder_kind), ref.holder_id)
+            actual.setdefault(holder, []).append((ref.object_id, ref.content_version_id, ref.state))
+        objects = {
+            (cid, bucket, key): oid
+            for oid, cid, bucket, key in await session.execute(
+                select(FormalObject.id, FormalObject.connection_id, FormalObject.bucket, FormalObject.object_key)
+            )
+        }
+        for factory, owner, cv, storage in (
+            (asset_library_holder, Asset.id, Asset.image_content_id, Asset.image_storage),
+            (
+                asset_library_holder,
+                AssetDerivative.asset_id,
+                AssetDerivative.image_content_id,
+                AssetDerivative.image_storage,
+            ),
+            (global_material_holder, GlobalMaterial.id, GlobalMaterial.content_version_id, GlobalMaterial.storage),
+        ):
+            for row_id, version, raw in await session.execute(select(owner, cv, storage).where(storage.is_not(None))):
+                locator = ObjectLocator.from_record(raw)
+                if locator is None or not version:
+                    continue
+                oid = objects.get((locator.connection_id, locator.bucket, locator.key))
+                if oid is not None:
+                    holder = factory(row_id)
+                    expected.setdefault(holder, set()).add((oid, version, REF_ACTIVE))
+    holders = {
+        holder
+        for holder in actual.keys() | expected.keys()
+        if len(actual.get(holder, [])) != len(expected.get(holder, set()))
+        or set(actual.get(holder, [])) != expected.get(holder, set())
+    }
+    released = set()
+    for holder in holders:
+        async with library_entry_lock(holder.id):
+            uses: _Uses = {}
+            async with session_factory() as session:
+                if await session.scalar(
+                    select(FormalObjectRef.id).where(holder.matches(), FormalObjectRef.state == REF_PENDING).limit(1)
+                ):
+                    continue
+                rows: list[Asset | AssetDerivative | GlobalMaterial] = []
+                if holder.kind == "asset_library":
+                    rows.extend(await session.scalars(select(Asset).where(Asset.id == holder.id)))
+                    rows.extend(
+                        await session.scalars(select(AssetDerivative).where(AssetDerivative.asset_id == holder.id))
+                    )
+                else:
+                    rows.extend(await session.scalars(select(GlobalMaterial).where(GlobalMaterial.id == holder.id)))
+                for row in rows:
+                    image = GlobalImage.of(row)
+                    if image and image.stored and image.content_id:
+                        _add_use(
+                            uses, {STORAGE: image.stored.to_record(), CONTENT_VERSION_ID: image.content_id}, REF_ACTIVE
+                        )
+            released.update(await _replace_holder_uses(session_factory, holder, uses, _HELD_STATES))
+    return released
 
 
 async def retain_formal_objects(
@@ -1162,7 +1318,8 @@ async def retain_formal_objects(
     from lib.project.project_trash import RETENTION
 
     session_factory = session_factory or _default_session_factory()
-    deleted = 0
+    released = await reconcile_global_references(session_factory)
+    deleted = await collect_unreferenced_objects(released, session_factory)
     for project_dir in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
         if not await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
             continue
@@ -1177,7 +1334,9 @@ async def retain_formal_objects(
     async with session_factory() as session:
         holders = (
             await session.execute(
-                select(FormalObjectRef.project_name).where(FormalObjectRef.state.in_(_HELD_STATES)).distinct()
+                select(FormalObjectRef.holder_id)
+                .where(FormalObjectRef.holder_kind == "deleted_project", FormalObjectRef.state.in_(_HELD_STATES))
+                .distinct()
             )
         ).scalars()
         expired = [
@@ -1187,7 +1346,7 @@ async def retain_formal_objects(
         ]
     for holder in expired:
         if not await asyncio.to_thread((Path(deleted_projects_dir) / holder).exists):
-            deleted += await release_holder(holder, session_factory)
+            deleted += await release_holder(deleted_project_holder(holder), session_factory)
     return deleted
 
 
@@ -1212,7 +1371,7 @@ async def holding_object_count(session: AsyncSession, connection_id: int) -> int
     """上传未确认，或尚未删除且有非外部取图引用的对象继续保护连接；调用方持有连接锁。"""
     protected_ref = exists().where(
         FormalObjectRef.object_id == FormalObject.id,
-        (~is_external_fetch_holder_expr(FormalObjectRef.project_name)) | (FormalObjectRef.state == REF_PENDING),
+        (FormalObjectRef.holder_kind != "task") | (FormalObjectRef.state == REF_PENDING),
     )
     stmt = (
         select(func.count())
@@ -1253,7 +1412,7 @@ async def formal_object_sizes(
 
 
 async def _open_formal_commit(
-    project_name: str,
+    project_name: str | ObjectHolder,
     *,
     session_factory: AsyncSessionFactory | None,
     target: NewContentTarget | None,
@@ -1269,7 +1428,7 @@ async def _open_formal_commit(
     if connection.relocating:
         raise ObjectStorageRelocatingError()
     return ObjectContentStorage(
-        project_name=project_name,
+        holder=project_holder(project_name) if isinstance(project_name, str) else project_name,
         connection=_ConnectionSnapshot.of(connection),
         session_factory=session_factory,
         bridge=EventLoopBridge.capture(),
@@ -1278,7 +1437,7 @@ async def _open_formal_commit(
 
 @asynccontextmanager
 async def formal_commit(
-    project_name: str,
+    project_name: str | ObjectHolder,
     *,
     session_factory: AsyncSessionFactory | None = None,
     target: NewContentTarget | None = None,
@@ -1339,20 +1498,25 @@ __all__ = [
     "TASK_HOLDER_PREFIX",
     "TRIAL_RUN_HOLDER_PREFIX",
     "AcquiredFreezeRef",
+    "HolderKind",
     "NewContentTarget",
     "ObjectContentStorage",
+    "ObjectHolder",
     "ObjectStorageRelocatingError",
     "ObjectStorageRequiredError",
     "ProjectRetiringError",
     "RemoteSaveFailedError",
     "acquire_freeze_reference",
     "add_reference",
+    "asset_library_holder",
     "collect_unreferenced_objects",
     "connection_change_lock",
+    "deleted_project_holder",
     "formal_commit",
     "formal_commit_on",
     "formal_object_key",
     "formal_object_sizes",
+    "global_material_holder",
     "has_live_freeze_references",
     "holding_object_count",
     "in_flight_upload_count",
@@ -1361,14 +1525,17 @@ __all__ = [
     "iter_version_records",
     "new_content_target",
     "object_key_lock",
+    "project_holder",
     "project_is_retiring",
     "reconcile_and_collect",
+    "reconcile_global_references",
     "reconcile_project_references",
     "recover_formal_commits",
     "recover_stale_freeze_references",
     "release_freeze_reference",
     "release_holder",
     "release_task_freeze_references",
+    "relocation_key",
     "remove_reference",
     "retain_formal_objects",
     "retiring_project_references",
@@ -1378,4 +1545,5 @@ __all__ = [
     "stores_extension_remotely",
     "stores_remotely",
     "sweep_formal_objects",
+    "task_holder",
 ]

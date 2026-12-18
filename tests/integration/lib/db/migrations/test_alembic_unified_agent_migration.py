@@ -485,3 +485,36 @@ async def test_disabled_favorite_keeps_agent_without_becoming_default(alembic_at
             assert aid is not None
             saved = await conn.scalar(sa.text("SELECT value FROM system_setting WHERE key='agent_model_favorites'"))
             assert json.loads(saved)["favorites"] == [f"agent:{aid}:paused"]
+
+
+async def test_formal_holders_upgrade_and_downgrade(alembic_at, migration_revisions):
+    revision, parent = migration_revisions("*_materials.py")
+    expected = {
+        "demo": ("project", "demo"),
+        "demo#deleted-20261002T034309Z": ("deleted_project", "demo#deleted-20261002T034309Z"),
+        "asset-library:demo": ("asset_library", "demo"),
+        "task:demo": ("task", "demo"),
+        "ingest:1": ("task", "ingest:1"),
+        "trial_run:demo": ("task", "trial_run:demo"),
+    }
+    async with _database_at(parent, alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "INSERT INTO object_storage_formal_object_ref(object_id,project_name,state,created_at,updated_at) VALUES(1,:name,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                ),
+                [{"name": key} for key in expected],
+            )
+        await asyncio.to_thread(command.upgrade, cfg, revision)
+        async with engine.begin() as conn:
+            rows = await conn.execute(
+                sa.text("SELECT holder_kind,holder_id FROM object_storage_formal_object_ref ORDER BY id")
+            )
+            assert list(rows) == list(expected.values())
+            assert await conn.scalar(sa.text("SELECT count(*) FROM global_materials")) == 0
+        await asyncio.to_thread(command.downgrade, cfg, parent)
+        async with engine.begin() as conn:
+            assert list(
+                await conn.scalars(sa.text("SELECT project_name FROM object_storage_formal_object_ref ORDER BY id"))
+            ) == list(expected)
+            assert not await conn.run_sync(lambda sync: sa.inspect(sync).has_table("global_materials"))

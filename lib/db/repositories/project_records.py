@@ -22,7 +22,7 @@ from lib.db.models.session import AgentSession
 from lib.db.models.task import GenerationBatch, Task
 
 _DELETED_MARKER = "#deleted-"
-_PROJECT_KEYED_MODELS = (Task, GenerationBatch, ApiCall, AgentSession, ProviderAssetLink, FormalObjectRef)
+_PROJECT_KEYED_MODELS = (Task, GenerationBatch, ApiCall, AgentSession, ProviderAssetLink)
 _DELETED_NAME_RE = re.compile(r"^([A-Za-z0-9-]+)#deleted-(\d{8}T\d{6}Z)$")
 
 
@@ -93,9 +93,17 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
         if model is Task:
             continue
         stmt = update(model).where(model.project_name == project_name)
-        if model is FormalObjectRef:
-            stmt = stmt.where(FormalObjectRef.state != "pending")
+
         await session.execute(stmt.values(project_name=tombstone))
+    await session.execute(
+        update(FormalObjectRef)
+        .where(
+            FormalObjectRef.holder_kind == "project",
+            FormalObjectRef.holder_id == project_name,
+            FormalObjectRef.state != "pending",
+        )
+        .values(holder_kind="deleted_project", holder_id=tombstone)
+    )
     await _move_project_mcp(session, project_name, tombstone)
     await _clear_project_memory_index(session, project_name)
     return tombstone, running_task_ids
@@ -103,6 +111,11 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
 
 async def restore_project_records(session: AsyncSession, tombstone: str, project_name: str) -> None:
     """把挂在墓碑名 ``tombstone`` 下的全部记录改回 ``project_name``。不提交；删除时取消的任务保持已取消。"""
+    await session.execute(
+        update(FormalObjectRef)
+        .where(FormalObjectRef.holder_kind == "deleted_project", FormalObjectRef.holder_id == tombstone)
+        .values(holder_kind="project", holder_id=project_name)
+    )
     await _move_project_mcp(session, tombstone, project_name)
     for model in _PROJECT_KEYED_MODELS:
         await session.execute(update(model).where(model.project_name == tombstone).values(project_name=project_name))

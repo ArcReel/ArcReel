@@ -88,6 +88,7 @@ deploy/projects/               数据根
 ├── projects/<项目名>/         项目与生成资产
 ├── deleted_projects/          已删除项目，保留 30 天
 ├── global_assets/             全局资产库
+├── global_materials/          全局素材的本地文件与图片工作副本
 ├── users/<user_id>/memory/    Agent 用户记忆
 ├── arcreel.db                 默认 SQLite 数据库（连同 -wal / -shm）
 ├── logs/                      应用日志
@@ -594,7 +595,7 @@ ArcReel 自身已处理缓存头和压缩，反向代理无需另行配置：
 
 反向代理应原样透传这些响应头，不要用 `expires`、`add_header Cache-Control` 或 `proxy_hide_header` 覆盖。
 
-Nginx 示例。示例把媒体文件路径单独拆出：SSE 与普通 API 关闭代理缓冲，事件实时到达浏览器；`/api/v1/files/` 与 `/api/v1/global-assets/` 开启代理缓冲，图片和视频由 Nginx 先行接收，后端连接尽早释放。
+Nginx 示例。示例把媒体文件路径单独拆出：SSE 与普通 API 关闭代理缓冲，事件实时到达浏览器；`/api/v1/files/`、`/api/v1/global-assets/` 与 `/api/v1/global-materials/` 开启代理缓冲，图片和视频由 Nginx 先行接收，后端连接尽早释放。
 
 ```nginx
 server {
@@ -614,7 +615,7 @@ server {
     gzip_types text/plain text/css text/markdown application/json application/javascript image/svg+xml;
 
     # 项目媒体与全局资产：只读 GET，开启缓冲
-    location ~ ^/api/v1/(files|global-assets)/ {
+    location ~ ^/api/v1/(files|global-assets|global-materials)/ {
         proxy_pass http://127.0.0.1:1241;
         proxy_http_version 1.1;
 

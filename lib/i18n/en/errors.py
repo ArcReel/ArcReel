@@ -825,6 +825,8 @@ MESSAGES = {
     "material_storage_object_storage_missing": 'New images are set to be saved to object storage, but no object storage connection is configured. Configure the connection under Media storage in settings, or set "Save new images to" back to local',
     "material_storage_target_needs_connection": "Configure an object storage connection before saving new images to object storage",
     "object_storage_connection_is_new_image_target": 'New images are being saved to this object storage, so the connection cannot be deleted. Set "Save new images to" back to local first, then delete the connection',
+    "material_not_found": "Material, project or target not found",
+    "material_invalid": "Invalid material or target",
     "material_remote_save_failed": "The image could not be saved to object storage. The previous version was kept. Check the object storage connection and try again",
     "archive_import_remote_save_failed": "The images could not be saved to object storage, so this import did not write any project. Check the object storage connection and try again",
     "material_project_retiring": "The project is being deleted or replaced by an import, so this image was not saved. Make sure the project still exists, then try again",

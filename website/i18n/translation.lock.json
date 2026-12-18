@@ -1,7 +1,7 @@
 {
   "CONTRIBUTING.md": "d89d50f40e7873a1f63e35794c3e09f5f2fdd66f3f90e47b299dae0159e41521",
   "README.md": "be43864366d5cddd3ede0e0751b801c8c6a479fe11ecb6de2784d470a058e981",
-  "website/docs/dev/architecture.md": "37a8bd04ed806f029cbc5c0c0c99ab1d95ab19ceb3ca75ee2cdb7c8da3c5560e",
+  "website/docs/dev/architecture.md": "57768cddb465bb69b4de0232c126559f72ad349b7f12060b1b77fe191d349457",
   "website/docs/guide/agent-engines.md": "f9494c1b8577e0167607ea13200727fd4a837fa9261b4346c0e50cb92c2bf459",
   "website/docs/guide/asset-storage.md": "1bb13a366ae2bc01a92db7d5f42a08c5188e21242c74e8de68f508c2dcecee0a",
   "website/docs/guide/comfyui.md": "2b86f7eea6a97a5d7af70cfb68064dffac57dcc4f67c51772ae78b6224400c20",
@@ -11,9 +11,9 @@
   "website/docs/guide/jianying-export.md": "be280c838bdf5ab6cbba6cf37bf9350f2552c0987463540dd7345e0d7e082873",
   "website/docs/guide/market.md": "185020ceb590c85cc769dabb053954c30b729b729833ac99fe621e7747c7cca3",
   "website/docs/guide/providers.md": "f643b71583034dc243fdf6e73a1d90b05abefd02fd7ba15f6e503bf1658e9474",
-  "website/docs/guide/upgrade-1.0.md": "d2b46a0cb28adf5dcf30e1af364cdd90f32e78c966e51a4c3c4395ba9bbd85bd",
+  "website/docs/guide/upgrade-1.0.md": "e3d6185339831a67e14c3994fcf394c75d4e6808b5f93853c6bf52400204cccb",
   "website/docs/guide/workflows.md": "a8de26fc3da754d15db98e8a491deb631259179096ab36c7d61583eafc561d24",
   "website/docs/index.mdx": "b298cbf2a05c3ac79f003d34d523569a7424ab6391abf363eeb6d462a25aaf99",
-  "website/docs/ops/deployment.md": "65bf1702911b5a1327a6786bbdf895c4dd45d353cd3c5e6f1f39f997090e109b",
+  "website/docs/ops/deployment.md": "31c9c9420cbad1b045a5d0a5e54b156174431a0d5da2051c9991fa1dd14f18c7",
   "website/docs/ops/migrate-to-postgres.md": "56d54aeef441439856a7e976d46158099671c8d919380fe6d63bd6f71c0f2356"
 }

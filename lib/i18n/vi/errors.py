@@ -827,6 +827,8 @@ MESSAGES = {
     "material_storage_object_storage_missing": 'Ảnh mới được đặt để lưu vào lưu trữ đối tượng nhưng chưa cấu hình kết nối lưu trữ đối tượng. Hãy cấu hình kết nối trong mục Lưu trữ phương tiện của phần cài đặt, hoặc đặt "Nơi lưu ảnh mới" về cục bộ',
     "material_storage_target_needs_connection": "Hãy cấu hình kết nối lưu trữ đối tượng trước khi lưu ảnh mới vào lưu trữ đối tượng",
     "object_storage_connection_is_new_image_target": 'Ảnh mới đang được lưu vào lưu trữ đối tượng này nên không thể xóa kết nối. Hãy đặt "Nơi lưu ảnh mới" về cục bộ trước rồi xóa kết nối',
+    "material_not_found": "Không tìm thấy tư liệu, dự án hoặc đích áp dụng",
+    "material_invalid": "Tư liệu hoặc đích áp dụng không hợp lệ",
     "material_remote_save_failed": "Không lưu được ảnh vào lưu trữ đối tượng, phiên bản trước vẫn được giữ. Hãy kiểm tra kết nối lưu trữ đối tượng rồi thử lại",
     "archive_import_remote_save_failed": "Không lưu được ảnh vào lưu trữ đối tượng nên lần nhập này không ghi dự án nào. Hãy kiểm tra kết nối lưu trữ đối tượng rồi thử lại",
     "material_project_retiring": "Dự án đang bị xóa hoặc bị thay thế bởi dự án nhập vào nên ảnh này chưa được lưu. Hãy kiểm tra dự án vẫn còn rồi thử lại",

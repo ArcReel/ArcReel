@@ -1162,6 +1162,25 @@ class ProjectArchiveImportRepairer:
                 records.append((record, snapshot))
         return payload, records
 
+    def _restore_material_index(self, project_dir: Path) -> None:
+        from lib.material.materials import read_index, write_index
+
+        items = read_index(project_dir)
+        if not items:
+            return
+        for item in items:
+            path = try_safe_join(project_dir, item.relative_path)
+            if (
+                not path
+                or not path.is_file()
+                or path.stat().st_size != item.size_bytes
+                or sha256_file(path) != item.content_digest
+            ):
+                raise ValueError("archive material missing or changed")
+            if item.source_kind != "legacy_bgm":
+                commit_unversioned_media_file(project_dir, item.relative_path, path, content_id=item.content_version_id)
+        write_index(project_dir, [item.changed(storage=None) for item in items])
+
     def _has_importable_images(self, project_dir: Path) -> bool:
         return bool(
             self._importable_image_records(project_dir)[1]
@@ -1203,6 +1222,11 @@ class ProjectArchiveImportRepairer:
             seen.add(normalized_rel)
             result.append((normalized_rel, path))
 
+        from lib.material.materials import read_index
+
+        for item in read_index(project_dir):
+            if item.media_type == "image":
+                _collect(item.relative_path)
         _collect(project.get("style_image"))
 
         characters = project.get("characters")
@@ -1329,6 +1353,9 @@ class ProjectArchiveImportRepairer:
             else:
                 self._write_json_file(project_dir / "versions" / "versions.json", payload)
 
+        from lib.material.materials import read_index, write_index
+
+        materials = {m.relative_path: m for m in read_index(project_dir)}
         for rel_path, source_path in self._importable_unversioned_images(project_dir):
             digest = sha256_file(source_path)
             normalized_ext = normalize_media_extension(source_path.suffix)
@@ -1340,9 +1367,14 @@ class ProjectArchiveImportRepairer:
                 rel_path,
                 source_path,
                 extension=normalized_ext,
+                content_id=materials[rel_path].content_version_id if rel_path in materials else None,
                 retain_stored=stored[key],
                 retain_digest=digest,
             )
+            if rel_path in materials:
+                materials[rel_path] = materials[rel_path].changed(storage=stored[key].to_record())
+        if materials:
+            write_index(project_dir, list(materials.values()))
 
     @staticmethod
     def _iter_version_histories(bucket: object) -> Iterator[tuple[str, list[Any]]]:
@@ -1433,7 +1465,7 @@ class ProjectArchiveImportRepairer:
 
     @staticmethod
     def _validate_scope(scope: str) -> None:
-        if scope not in {"full", "current"}:
+        if scope not in {"full", "current", "current_only"}:
             raise ValueError(f"scope 仅支持 full 或 current，收到: {scope}")
 
     def _scan_archive_members(self, archive: zipfile.ZipFile) -> list[ArchiveMember]:

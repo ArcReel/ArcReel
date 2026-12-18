@@ -110,7 +110,7 @@ class FormalObject(TimestampMixin, Base):
 class FormalObjectRef(TimestampMixin, Base):
     """一条对正式素材对象的引用：某引用方的一个内容版本使用它，或一次进行中的正式提交占用它。
 
-    ``project_name`` 是引用方：项目名（项目整体删除后改挂墓碑名），或不是项目的消费者的带冒号键。
+    ``holder_kind`` 与 ``holder_id`` 共同标识引用方。
     ``state``：``pending`` 正式提交进行中（``attempt_id`` 是该提交），提交结算时按版本历史转为 ``active``
     或删除；``active`` 引用方正在使用内容版本 ``content_version_id``（项目里即版本历史中的版本）；``trashed``
     项目回收站里的删除记录仍可恢复出该内容版本。对象只要还有任何引用就不删除（见 ADR 0021）。
@@ -119,14 +119,15 @@ class FormalObjectRef(TimestampMixin, Base):
     __tablename__ = "object_storage_formal_object_ref"
     __table_args__ = (
         Index("ix_object_storage_formal_object_ref_object", "object_id"),
-        Index("ix_object_storage_formal_object_ref_version", "project_name", "content_version_id"),
+        Index("ix_object_storage_formal_object_ref_holder_version", "holder_kind", "holder_id", "content_version_id"),
         Index("ix_object_storage_formal_object_ref_attempt", "attempt_id"),
         {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     object_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    project_name: Mapped[str] = mapped_column(String, nullable=False)
+    holder_kind: Mapped[str] = mapped_column(String, nullable=False)
+    holder_id: Mapped[str] = mapped_column(String, nullable=False)
     content_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False, default="pending")

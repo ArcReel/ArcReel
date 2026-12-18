@@ -510,7 +510,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
 async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
     from lib.db.base import utc_now
     from lib.db.models.agent_memory_search import AgentMemorySearchDoc
-    from lib.material.formal_objects import release_holder
+    from lib.material.formal_objects import deleted_project_holder, release_holder
 
     tombstone = "demo#deleted-20261207T120000Z"
     async with session_factory() as db:
@@ -521,7 +521,7 @@ async def test_purge_removes_only_tombstone_secrets_and_memory(session_factory):
                 AgentMemorySearchDoc(scope_kind="project", scope_key=project, filename="page.md", updated_at=utc_now())
             )
         await db.commit()
-    await release_holder(tombstone, session_factory)
+    await release_holder(deleted_project_holder(tombstone), session_factory)
     async with session_factory() as db:
         assert await db.get(AgentMemorySearchDoc, ("project", tombstone, "page.md")) is None
         assert await db.get(AgentMemorySearchDoc, ("project", "demo", "page.md")) is not None

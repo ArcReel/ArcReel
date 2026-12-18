@@ -43,7 +43,14 @@ from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
 
-__all__ = ["FileOwner", "FileReference", "FileRole", "ReferenceIndex", "is_infrastructure_path"]
+__all__ = [
+    "FileOwner",
+    "FileReference",
+    "FileRole",
+    "ReferenceIndex",
+    "inspect_material_impact",
+    "is_infrastructure_path",
+]
 
 
 class FileRole(StrEnum):
@@ -169,6 +176,12 @@ class ReferenceIndex:
         index = cls(project_dir)
         project = _read_json(project_dir / "project.json") or {}
         index._mark("project.json", FileRole.STRUCTURE, _PROJECT)
+        from lib.material.materials import INDEX, read_index
+
+        index._mark(INDEX, FileRole.STRUCTURE, _PROJECT)
+        for item in read_index(project_dir):
+            index._mark(item.relative_path, FileRole.REFERENCED, FileOwner("material", item.id), current=True)
+            index._resources.add(("materials", item.id))
         index._index_assets(project)
         index._index_project_files(project)
         index._index_scripts(project_dir, project)
@@ -445,3 +458,78 @@ def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tu
     if kind in TIMELINE_ARTIFACT_KINDS:
         return FileOwner("timeline", id=str(components[1]), episode=episode), FileRole.REFERENCED
     return FileOwner("episode", episode=episode), FileRole.REFERENCED
+
+
+async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[str, Any]:
+    """Report references without treating a saved copy's provenance as a live use."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from lib.db import async_session_factory
+    from lib.db.models.task import Task
+    from lib.material.materials import get_project_material
+
+    item = await asyncio.to_thread(get_project_material, project_dir, material_id)
+    identities = {item.id, item.relative_path}
+    if item.source_kind == "legacy_bgm":
+        identities.add((item.source_detail or {})["bgm_id"])
+
+    def uses(value: Any, path: str = "") -> list[str]:
+        if isinstance(value, str):
+            return [path] if value in identities else []
+        if isinstance(value, dict):
+            return [
+                hit
+                for k, v in value.items()
+                if k not in ("source_detail", "generation_params")
+                for hit in uses(v, f"{path}/{k}")
+            ]
+        if isinstance(value, list):
+            return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
+        return []
+
+    def scan():
+        active = []
+        timelines = []
+        history = []
+        for file in [project_dir / "project.json", *sorted((project_dir / "scripts").glob("*.json"))]:
+            payload = _read_json(file)
+            if file.name == "project.json" and payload:
+                payload.pop("bgm", None)
+            active.extend({"file": file.relative_to(project_dir).as_posix(), "path": p} for p in uses(payload))
+        for file in sorted((project_dir / "edit_timelines").glob("episode_*/*.json")):
+            doc = _read_json(file)
+            if not doc or doc.get("id") != file.stem:
+                continue
+            summary = {"timeline_id": file.stem, "name": doc.get("name"), "episode": doc.get("episode")}
+            latest = doc.get("latest", {})
+            if hits := uses(latest):
+                timelines.append({**summary, "revision": latest.get("number"), "paths": hits})
+            history.extend(
+                {**summary, "revision": int(revision.stem), "paths": hits}
+                for revision in sorted((project_dir / "revisions" / "timeline" / file.stem).glob("*.json"))
+                if revision.stem.isdigit()
+                and int(revision.stem) != latest.get("number")
+                and (hits := uses(_read_json(revision)))
+            )
+        return {
+            "material_id": material_id,
+            "active_usages": active,
+            "current_timelines": timelines,
+            "historical_revisions": history,
+        }
+
+    result = await asyncio.to_thread(scan)
+    async with async_session_factory() as session:
+        rows = await session.execute(
+            select(
+                Task.task_id, Task.status, Task.payload_json, Task.execution_checkpoint_json, Task.resource_id
+            ).where(Task.project_name == project_dir.name, Task.status.in_(("queued", "running")))
+        )
+        result["active_tasks"] = [
+            {"task_id": key, "status": status}
+            for key, status, payload, checkpoint, resource_id in rows
+            if uses([payload, checkpoint, resource_id])
+        ]
+    return result

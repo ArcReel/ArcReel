@@ -424,6 +424,21 @@ def _prepare_planning(upgrade: Upgrade) -> Apply:
     return apply
 
 
+def _prepare_bgm(upgrade: Upgrade) -> Apply | None:
+    from lib.artifacts.formal_write import formal_write_transaction
+    from lib.material.materials import INDEX, prepare_legacy_bgm, write_index
+
+    items = prepare_legacy_bgm(upgrade.root, upgrade.original)
+    if not items:
+        return None
+
+    def apply() -> None:
+        with formal_write_transaction(upgrade.root / INDEX):
+            write_index(upgrade.root, items)
+
+    return apply
+
+
 def migrate(project_dir: Path) -> Upgrade:
     original = load_json(project_dir / "project.json")
     upgrade = Upgrade(project_dir, original, deepcopy(original))
@@ -433,6 +448,7 @@ def migrate(project_dir: Path) -> Upgrade:
         prepare_ads(upgrade),
         prepare_grids(upgrade),
         prepare_timeline_revisions(upgrade),
+        _prepare_bgm(upgrade),
         _prepare_planning(upgrade),
     )
     for apply in operations:

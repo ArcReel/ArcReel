@@ -88,6 +88,7 @@ deploy/projects/               data root
 ├── projects/<project-name>/   projects and generated assets
 ├── deleted_projects/          deleted projects, kept for 30 days
 ├── global_assets/             global asset library
+├── global_materials/          global material files and image working copies
 ├── users/<user_id>/memory/    Agent user memory
 ├── arcreel.db                 default SQLite database (with -wal / -shm)
 ├── logs/                      application logs
@@ -594,7 +595,7 @@ ArcReel handles cache headers and compression itself, so the reverse proxy needs
 
 The reverse proxy should pass these response headers through unchanged. Do not override them with `expires`, `add_header Cache-Control`, or `proxy_hide_header`.
 
-Nginx example. The example splits out the media file paths: SSE and regular API traffic run with proxy buffering off so events reach the browser in real time, while `/api/v1/files/` and `/api/v1/global-assets/` run with proxy buffering on so Nginx receives images and videos first and releases the backend connection early.
+Nginx example. The example splits out the media file paths: SSE and regular API traffic run with proxy buffering off so events reach the browser in real time, while `/api/v1/files/`, `/api/v1/global-assets/`, and `/api/v1/global-materials/` run with proxy buffering on so Nginx receives images and videos first and releases the backend connection early.
 
 ```nginx
 server {
@@ -614,7 +615,7 @@ server {
     gzip_types text/plain text/css text/markdown application/json application/javascript image/svg+xml;
 
     # Project media and global assets: read-only GET, buffering on
-    location ~ ^/api/v1/(files|global-assets)/ {
+    location ~ ^/api/v1/(files|global-assets|global-materials)/ {
         proxy_pass http://127.0.0.1:1241;
         proxy_http_version 1.1;
 

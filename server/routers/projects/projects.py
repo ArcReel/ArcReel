@@ -23,7 +23,7 @@ from lib.infra.async_thread import (
     run_sync_transaction,
 )
 from lib.infra.data_root_layout import DataRootLayout
-from lib.material.formal_objects import release_holder
+from lib.material.formal_objects import deleted_project_holder, release_holder
 from lib.project import deleted_projects
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_change_hints import project_change_source
@@ -463,7 +463,7 @@ async def purge_deleted_project(deleted_id: str):
     """彻底删除已删除项目（只开放给创作者，不给 Agent 工具）"""
     await run_sync_transaction(deleted_projects.purge, get_project_manager().layout, deleted_id)
     try:
-        await release_holder(deleted_id)
+        await release_holder(deleted_project_holder(deleted_id))
     except Exception:
         logger.warning("撤下已删除项目的正式对象引用失败 deleted=%s", deleted_id, exc_info=True)
     return {"success": True}

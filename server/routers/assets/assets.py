@@ -21,6 +21,7 @@ from lib.db import async_session_factory
 from lib.db.repositories.asset_repo import AssetRepository
 from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
+from lib.material.formal_objects import ObjectHolder, asset_library_holder
 from lib.material.global_library import (
     NO_IMAGE_COLUMNS,
     GlobalImage,
@@ -97,7 +98,7 @@ def _content_ids(images: Iterable[GlobalImage | None]) -> list[str]:
     return [image.content_id for image in images if image is not None and image.content_id]
 
 
-async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]) -> None:
+async def _forget_after_commit(holder: ObjectHolder, images: Iterable[GlobalImage | None]) -> None:
     """条目已不再使用这些图片：撤下条目的对象引用。条目改动已经提交，撤下失败只记日志，引用多留只会让对象多保留。"""
     try:
         await forget_global_images(holder, images, session_factory=async_session_factory)
@@ -105,7 +106,7 @@ async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]
         logger.warning("撤下全局资产库条目的对象引用失败 holder=%s", holder, exc_info=True)
 
 
-async def _release_after_delete(holder: str) -> None:
+async def _release_after_delete(holder: ObjectHolder) -> None:
     """条目已删除：撤下它名下的全部对象引用。删除已经提交，撤下失败只记日志，引用多留只会让对象多保留。"""
     try:
         await release_library_entry(holder, session_factory=async_session_factory)
@@ -184,7 +185,7 @@ async def create_asset(
     upload = await _read_upload(image, _t) if image is not None and image.filename else None
 
     asset_id = str(uuid.uuid4())
-    holder = library_holder(asset_id)
+    holder = asset_library_holder(asset_id)
     data_root = get_project_manager().data_root
     async with global_image_commit(
         data_root, holder, saves_images=upload is not None, session_factory=async_session_factory
@@ -258,8 +259,8 @@ async def delete_asset(asset_id: str, _t: Translator):
             derivatives = await repo.list_derivatives(asset_id)
             stored_files = [d.image_path for d in derivatives if d.image_path]
             stored_files.extend(path for path in (a.image_path, a.audio_path) if path)
-            holder = library_holder(asset_id)
-            await delete_holder_links(s, project_name=holder)
+            holder = asset_library_holder(asset_id)
+            await delete_holder_links(s, project_name=library_holder(asset_id))
             await repo.delete(asset_id)
             await s.commit()
             await _release_after_delete(holder)
@@ -284,7 +285,7 @@ async def replace_image(
 
         data, ext = await _read_upload(image, _t)
 
-        holder = library_holder(asset_id)
+        holder = asset_library_holder(asset_id)
         committed = False
         new_image: GlobalImage | None = None
         async with global_image_commit(
@@ -295,7 +296,9 @@ async def replace_image(
                 await writer.hold()
                 async with async_session_factory() as s:
                     repo = AssetRepository(s)
-                    await delete_holder_links(s, project_name=holder, content_version_ids=_content_ids([old_image]))
+                    await delete_holder_links(
+                        s, project_name=library_holder(asset_id), content_version_ids=_content_ids([old_image])
+                    )
                     a = await repo.update(asset_id, **new_image.columns())
                     await writer.commit(s)
                     committed = True
