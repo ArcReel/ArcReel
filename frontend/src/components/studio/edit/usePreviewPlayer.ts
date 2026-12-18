@@ -72,6 +72,8 @@ function fadeOpacity(clip: PreviewClip, t: number): number {
 }
 
 interface MediaSlot {
+  gain?: GainNode;
+  source?: MediaElementAudioSourceNode;
   key: string;
   element: HTMLMediaElement;
   generation: number;
@@ -184,6 +186,8 @@ function start(slot: MediaSlot, onBlocked?: (blocked: boolean) => void, muted = 
 }
 
 function release(slot: MediaSlot) {
+  slot.source?.disconnect();
+  slot.gain?.disconnect();
   silence(slot);
   slot.element.removeAttribute("src");
   slot.element.load();
@@ -205,13 +209,14 @@ function createAudioSlot(key: string, placementId: string): AudioSlot {
 /** 按起点依次取全部活动段，剩余槽位只预载临近且尚未缓冲的素材。 */
 function alignAudio(
   pool: AudioSlot[],
+  context: AudioContext | null,
   placements: readonly AudioPlacement[],
   audioUrl: (placement: AudioPlacement) => string | null,
   at: number,
   running: boolean,
   explicitSeek: boolean,
 ) {
-  // 旁白的 audio_path 是版本快照，BGM 上传后不再改写。项目文件 URL 已包含素材版本。
+  // 旁白的 audio_path 是版本快照，素材按内容版本锁定。项目文件 URL 已包含素材版本。
   const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
   for (const placement of placements) {
     if (placement.end <= at) continue;
@@ -235,7 +240,15 @@ function alignAudio(
     pool.push(slot);
     const { element } = slot;
     const directive = syncAudio(placement, at, running, element, explicitSeek);
-    element.volume = directive.volume;
+    // HTMLMediaElement.volume tops out at unity. Preserve boosts on normalized music.
+    if (context?.state === "running" && placement.volume > 1 && !slot.gain) {
+      slot.gain = context.createGain();
+      slot.source = context.createMediaElementSource(element);
+      slot.source.connect(slot.gain);
+      slot.gain.connect(context.destination);
+    }
+    if (slot.gain) slot.gain.gain.value = directive.volume;
+    element.volume = slot.gain ? 1 : Math.min(1, directive.volume);
     element.playbackRate = directive.playbackRate;
     if (directive.seekTo !== null) element.currentTime = directive.seekTo;
     if (directive.play) start(slot);
@@ -257,6 +270,7 @@ export function usePreviewPlayer(
   }, []);
   const pool = useRef(new Map<string, PictureSlot>());
   const audioPool = useRef<AudioSlot[]>([]);
+  const context = useRef<AudioContext | null>(null);
   const clock = useRef({ t: 0, playing: false, inspecting: false, last: 0, frame: 0 });
   const [t, setT] = useState(0);
   const [flash, setFlash] = useState<PreviewPlayer["flash"]>(null);
@@ -356,7 +370,7 @@ export function usePreviewPlayer(
           upcoming.element.currentTime = start;
         }
       }
-      alignAudio(audioPool.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
+      alignAudio(audioPool.current, context.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
       return waiting;
     },
     [audioUrl, slotFor],
@@ -395,6 +409,10 @@ export function usePreviewPlayer(
   const play = useCallback(() => {
     const state = clock.current;
     if (state.playing || !clipsRef.current.length) return;
+    if (typeof AudioContext !== "undefined" && audioRef.current.some(item => item.volume > 1)) {
+      context.current ??= new AudioContext();
+      if (context.current.state === "suspended") void context.current.resume().catch(() => setBlocked(true));
+    }
     if (state.t >= durationRef.current) state.t = 0;
     setBlocked(false);
     state.inspecting = false;
@@ -453,6 +471,8 @@ export function usePreviewPlayer(
       slots.clear();
       for (const slot of sounds) release(slot);
       sounds.length = 0;
+      void context.current?.close();
+      context.current = null;
     };
   }, []);
 

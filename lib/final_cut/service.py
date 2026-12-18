@@ -4,7 +4,7 @@
 依据按任务开始时的指定修订（缺省为最新修订；HTTP 与 Agent 工具提交时已解析成具体修订）取快照，渲染期间剪辑时间线被改动、或显式渲染旧修订时，
 成片一出来就如实判为 stale。
 
-BGM 按片段起点混入整集音频，音量是登记时缓存的响度增益乘以片段音量，超出成片末尾的部分截断并在截断处淡出。
+音频按片段起点混入整集音频，音量是登记时缓存的响度增益乘以片段音量，超出成片末尾的部分截断并在截断处淡出。
 
 带旁白或烧入字幕的版本另取各视频单元的素材层（:class:`~lib.jianying_draft.placement.UnitMaterialSource`，由服务端注入），
 与剪映草稿用同一份摆放：旁白从承载片段的起点整段混入，越界如实渲染；字幕跟随旁白或按源素材时间烧入。
@@ -27,15 +27,13 @@ from lib.artifacts.rendered_artifact import (
     snapshot_render,
 )
 from lib.artifacts.version_manager import VersionManager
-from lib.bgm.library import resolve_bgm_sources
-from lib.edit_timeline.bgm import bgm_ids
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.materials import prepare_images, project_sources
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
 from lib.edit_timeline.readout import (
     IssueScope,
     IssueSeverity,
     TimelineIssue,
-    bgm_missing_issues,
     project_readout,
 )
 from lib.edit_timeline.sources import EpisodeScriptUnits, load_episode_script_units, load_episode_sources
@@ -56,7 +54,7 @@ from lib.final_cut.basis import (
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.ffmpeg_render import (
     DEFAULT_RENDER_DEADLINES,
-    BgmInput,
+    AudioInput,
     FinalCutAcceptance,
     NarrationInput,
     RenderDeadlines,
@@ -206,7 +204,7 @@ class FinalCutService:
         )
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {clip.unit_id for clip in target.content.clips}
+            self._projects, project_name, script, {clip.unit_id for clip in target.content.clips if clip.unit_id}
         )
         readout = project_readout(document, target, sources)
         applicable = [issue for issue in readout.issues if _applies(issue, variant)]
@@ -257,17 +255,7 @@ class FinalCutService:
         versions = VersionManager(project_dir)
         resource_type = video_resource_type_for(checked.script.kind)
         project = self._projects.load_project(project_name)
-        referenced_bgm = bgm_ids(checked.revision.content.bgm)
-        bgm_sources = resolve_bgm_sources(
-            project_dir, project, referenced_bgm, lambda path: read_artifact_content_digest(adapter, path)
-        )
-        if missing_bgm := bgm_missing_issues(checked.revision.content, bgm_sources):
-            raise FinalCutError(
-                "final_cut_blocked",
-                "BGM 不在项目里或文件已不在："
-                + "、".join(dict.fromkeys(issue.params["bgm_id"] for issue in missing_bgm)),
-                issues=[issue.model_dump(mode="json") for issue in missing_bgm],
-            )
+        materials = project_sources(project_dir, checked.revision.content)
         inputs = resolve_final_cut_inputs(
             document=checked.document,
             revision=checked.revision,
@@ -281,7 +269,7 @@ class FinalCutService:
                 unit_id,
                 lambda path: read_artifact_content_digest(adapter, path),
             ),
-            bgm_sources=bgm_sources,
+            materials=materials,
         )
         if inputs.missing_video_units:
             raise FinalCutError(
@@ -295,6 +283,8 @@ class FinalCutService:
         return inputs
 
     async def _materials(self, project_name: str, checked: _Checked) -> UnitMaterials:
+        if not any(clip.unit_id for clip in checked.revision.content.clips):
+            return UnitMaterials(materials={}, bases=())
         if self._unit_materials is None:
             raise RuntimeError("rendering narration or subtitles needs a unit material source")
         try:
@@ -341,7 +331,7 @@ class FinalCutService:
                 narration_duration_us=layer.narration_duration_us if layer else None,
             )
         try:
-            return place_timeline(checked.revision.content, units, inputs.bgm_sources)
+            return place_timeline(checked.revision.content, units, inputs.materials)
         except UnitMaterialUnavailableError as exc:
             raise FinalCutError("final_cut_blocked", str(exc), unit_id=exc.unit_id) from exc
 
@@ -361,20 +351,20 @@ class FinalCutService:
         return tuple(narrations)
 
     @staticmethod
-    def _bgm(project_dir: Path, placement: DraftPlacement) -> tuple[BgmInput, ...]:
-        """按成片实际时长摆放 BGM；音量是 BGM 的响度增益乘以片段音量。"""
-        items: list[BgmInput] = []
-        for placed in placement.bgm:
+    def _audio_clips(project_dir: Path, placement: DraftPlacement) -> tuple[AudioInput, ...]:
+        """按成片实际时长摆放音频；音量是音频的响度增益乘以片段音量。"""
+        items: list[AudioInput] = []
+        for placed in placement.audio_clips:
             try:
                 path = safe_join(project_dir, placed.audio_path, require_file=True)
             except (PathTraversalError, FileNotFoundError) as exc:
                 raise FinalCutError(
                     "final_cut_render_failed",
-                    f"BGM 片段 {placed.clip_id} 的 BGM 文件已不在：{placed.audio_path}",
+                    f"音频片段 {placed.clip_id} 的音频文件已不在：{placed.audio_path}",
                     clip_id=placed.clip_id,
                 ) from exc
             items.append(
-                BgmInput(
+                AudioInput(
                     path=path,
                     start_us=placed.start_us,
                     source_in_us=placed.source_in_us,
@@ -404,7 +394,14 @@ class FinalCutService:
             inputs = replace(inputs, units=materials.bases)
         basis = final_cut_basis(inputs)
         project_dir = await asyncio.to_thread(self._project_dir, project_name)
+        await prepare_images(project_dir, inputs.materials)
         placement = self._placement(checked, inputs, materials)
+        placement = replace(
+            placement,
+            clips=tuple(
+                replace(c, video_path=str(project_dir / c.video_path)) if c.material_id else c for c in placement.clips
+            ),
+        )
         rendered = await self.render_placement(
             project_dir,
             placement,
@@ -449,13 +446,13 @@ class FinalCutService:
                 for item in placement.subtitles
             )
 
-        def audio_inputs() -> tuple[tuple[NarrationInput, ...], tuple[BgmInput, ...]]:
+        def audio_inputs() -> tuple[tuple[NarrationInput, ...], tuple[AudioInput, ...]]:
             narrations: tuple[NarrationInput, ...] = ()
             if variant.with_narration:
                 narrations = self._narrations(project_dir, placement)
-            return narrations, self._bgm(project_dir, placement)
+            return narrations, self._audio_clips(project_dir, placement)
 
-        narrations, bgm = await asyncio.to_thread(audio_inputs)
+        narrations, audio_clips = await asyncio.to_thread(audio_inputs)
         ffmpeg = ffmpeg_executable()
 
         async def render_step(output: Path, workspace: Path) -> None:
@@ -465,7 +462,7 @@ class FinalCutService:
                 output,
                 workspace,
                 narrations=narrations,
-                bgm=bgm,
+                audio_clips=audio_clips,
                 subtitles=burned,
                 deadlines=self._deadlines,
                 spawn=self._spawn,

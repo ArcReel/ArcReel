@@ -377,3 +377,96 @@ async def test_a_retry_after_a_failed_landing_keeps_the_timeline_id_and_its_fina
     listed = await timeline_client.get("/api/v1/projects/demo/edit-timelines", params={"episode": 1})
     assert [item["id"] for item in listed.json()["timelines"]] == [timeline_id]
     assert adapter.get_entry(key) == claim
+
+
+async def test_web_agent_material_history_gap_and_rebind(
+    timeline_client: AsyncClient, timeline_project: ProjectManager
+):
+    from lib.final_cut.errors import FinalCutError
+    from lib.jianying_draft.errors import JianyingDraftError
+    from lib.material.materials import create_project_material_from_bytes, delete_project_material
+    from lib.project.reference_index import inspect_material_impact
+    from server.services.presentation.edit_timelines import EditTimelineRequest, edit_timeline
+    from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
+    from server.services.presentation.timeline_preview import TimelinePreviewService
+    from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
+    from tests.factories import image_bytes, wav_bytes
+
+    pm = timeline_project
+    root = pm.get_project_path("demo")
+    first = await create_project_material_from_bytes(root, image_bytes(60), "first.png")
+    replacement = await create_project_material_from_bytes(root, image_bytes(130), "replacement.png")
+    sound = await create_project_material_from_bytes(root, wav_bytes(0.2, tone_hz=340), "fx.wav")
+    timeline = await _create(timeline_client)
+    url = _url(timeline)
+    body = {
+        "base_revision": 1,
+        "summary": "insert",
+        "operations": [
+            {"op": "delete", "clip": "c2"},
+            {"op": "insert", "material_id": first.id, "after": "c1", "duration": 1.25},
+            {"op": "add_audio", "material_id": sound.id, "role": "sfx", "start": 0},
+        ],
+    }
+    web = await timeline_client.post(url + "/edit", json=body)
+    assert web.status_code == 200, web.text
+    assert web.json()["audio_clips"][0]["id"] == "a1"
+
+    async def agent(revision, operations):
+        return await edit_timeline(
+            ToolRequest(
+                EditTimelineRequest.model_validate(
+                    {"timeline": timeline, "base_revision": revision, "summary": "agent", "operations": operations}
+                )
+            ),
+            ProjectScope("demo", pm.data_root),
+            CallerContext("user", "session_mcp"),
+            Services.defaults(pm),
+        )
+
+    remove = [{"op": "delete", "clip": "c3"}, {"op": "delete_audio", "clip": "a1"}]
+    conflict = await agent(1, remove)
+    assert conflict.problem
+    assert conflict.problem.code == "revision_conflict"
+    saved = await agent(2, remove)
+    assert saved.value
+    assert saved.value.revision == 3
+    for item in [first, sound]:
+        impact = await inspect_material_impact(root, item.id)
+        assert not impact["current_timelines"]
+        assert [(r["timeline_id"], r["revision"]) for r in impact["historical_revisions"]] == [(timeline, 2)]
+    await delete_project_material(root, first.id)
+    await delete_project_material(root, sound.id)
+    other_sound = await create_project_material_from_bytes(root, wav_bytes(1.0, tone_hz=460), "other.wav")
+    restored = await timeline_client.post(url + "/restore", json={"base_revision": 3, "revision": 2})
+    assert restored.status_code == 200, restored.text
+    read = (await timeline_client.get(url)).json()
+    assert read["audio_clips"][0]["status"] == "missing"
+    gap = read["clips"][-1]
+    assert (gap["status"], gap["duration"], gap["material_id"]) == ("missing", 1.25, first.id)
+    preview = await TimelinePreviewService(pm).media("demo", timeline)
+    assert preview.schedule.clips[-1].missing_us == 1_250_000
+    mp4 = FinalCutService(pm)
+    draft = TimelineJianyingDraftService(pm)
+    with pytest.raises(FinalCutError, match="material_missing"):
+        await mp4.check("demo", timeline)
+    with pytest.raises(JianyingDraftError, match="material_missing"):
+        await draft.check("demo", timeline)
+    repaired = await agent(
+        4,
+        [
+            {"op": "rebind_material", "clip": "c3", "material_id": replacement.id},
+            {"op": "rebind_material", "clip": "a1", "material_id": other_sound.id},
+        ],
+    )
+    assert repaired.value
+    assert repaired.value.clips[0].status == "ready"
+    rebound = repaired.value.audio_clips[0]
+    assert (rebound.status, rebound.role, rebound.source_out, rebound.content_version_id) == (
+        "ready",
+        "sfx",
+        0.2,
+        other_sound.content_version_id,
+    )
+    assert (await mp4.check("demo", timeline)).duration == read["duration"]
+    assert (await draft.check("demo", timeline)).duration == read["duration"]

@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
 import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
 import { TrackClipAudio } from "./TrackClipAudio";
-import type { EditBgmClip, EditClip, TimelineOperation } from "@/types/edit-timeline";
+import type { AudioClip, EditClip, TimelineOperation } from "@/types/edit-timeline";
 import { MIN_PICTURE, canSplit, roundMs, sourceLimit, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
 import { clipLabel, formatSeconds, rulerStep, timecode, unitHue } from "./timeline-format";
@@ -37,9 +37,9 @@ function pixelsPerSecond(zoom: number) {
 }
 
 const CLICK_SLOP = 4;
-const MIN_BGM = 1;
+const minAudio = (item: AudioClip) => item.role === "music" ? 0.1 : 0.05;
 
-type GestureKind = "move" | "trim-in" | "trim-out" | "bgm-move" | "bgm-in" | "bgm-out";
+type GestureKind = "move" | "trim-in" | "trim-out" | "audio-move" | "audio-in" | "audio-out";
 interface Gesture {
   view: EditView;
   zoom: number;
@@ -70,19 +70,19 @@ function trimmed(clip: EditClip, kind: GestureKind, delta: number) {
   return { source_in: start, source_out: clamp(roundMs(trim.source_out + delta), start + MIN_PICTURE, limit) };
 }
 
-function bgmMoved(item: EditBgmClip, kind: GestureKind, delta: number, duration: number) {
-  if (kind === "bgm-move") {
+function audioMoved(item: AudioClip, kind: GestureKind, delta: number, duration: number) {
+  if (kind === "audio-move") {
     const start = clamp(roundMs(item.start + delta), 0, Math.max(duration - 0.001, 0));
     return start === item.start ? null : { start };
   }
   const limit = item.source_duration;
-  if (limit === null || limit <= MIN_BGM) return null;
-  if (kind === "bgm-in") {
-    const sourceIn = clamp(roundMs(item.source_in + delta), Math.max(0, item.source_in - item.start), item.source_out - MIN_BGM);
+  if (limit === null || limit <= minAudio(item)) return null;
+  if (kind === "audio-in") {
+    const sourceIn = clamp(roundMs(item.source_in + delta), Math.max(0, item.source_in - item.start), item.source_out - minAudio(item));
     if (sourceIn === item.source_in) return null;
     return { start: Math.max(0, item.start + (sourceIn - item.source_in)), source_in: sourceIn };
   }
-  const sourceOut = clamp(roundMs(item.source_out + delta), item.source_in + MIN_BGM, limit);
+  const sourceOut = clamp(roundMs(item.source_out + delta), item.source_in + minAudio(item), limit);
   return sourceOut === item.source_out ? null : { source_out: sourceOut };
 }
 
@@ -148,7 +148,7 @@ export function EditTracks({ view, player }: {
   }, [player.t, player.playing, pps]);
 
   const schedule = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip])), [media]);
-  const music = useMemo(() => new Map(media.schedule.bgm.map((clip) => [clip.clip_id, clip])), [media]);
+  const sounds = useMemo(() => new Map(media.schedule.audio_clips.map((clip) => [clip.clip_id, clip])), [media]);
 
   // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
   const draggedClip = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out") ? readout.clips.find((clip) => clip.id === gesture.id) : null;
@@ -184,11 +184,13 @@ export function EditTracks({ view, player }: {
         summary = t("edit_summary_trim", { clip: clipLabel(clip), in: formatSeconds(trim.source_in), out: formatSeconds(trim.source_out) });
       }
     } else {
-      const item = readout.bgm.find((bgm) => bgm.id === done.id);
-      const patch = item && bgmMoved(item, done.kind, delta, readout.duration);
+      const item = readout.audio_clips.find((sound) => sound.id === done.id);
+      const patch = item && audioMoved(item, done.kind, delta, readout.duration);
       if (item && patch) {
-        operations = [{ op: "set_bgm", clip: item.id, ...patch }];
-        summary = t("edit_summary_bgm", { clip: item.name || t("edit_track_music") });
+        operations = [{ op: "update_audio", clip: item.id, start: patch.start,
+          trim: patch.source_in !== undefined || patch.source_out !== undefined
+            ? { source_in: patch.source_in ?? item.source_in, source_out: patch.source_out ?? item.source_out } : undefined }];
+        summary = t("edit_summary_audio", { clip: item.name || t("edit_audio") });
       }
     }
     if (operations.length) await session.commit(summary, operations, readout);
@@ -207,7 +209,7 @@ export function EditTracks({ view, player }: {
       const clip = readout.clips.find((item) => item.id === id);
       if (clip) activate(clip);
     }
-    if (kind.startsWith("bgm")) session.select({ kind: "bgm", id });
+    if (kind.startsWith("audio")) session.select({ kind: "audio", id });
     if (!editable) return;
     // 试排缩到阈值以下时手柄会卸载。由始终在场的片段按钮接收松手、取消和后续按键。
     const block = event.currentTarget.closest("button");
@@ -226,9 +228,9 @@ export function EditTracks({ view, player }: {
     if (reachedSlop && !current.dragging) session.setTrial(true);
     if (snap && !event.altKey && reachedSlop && current.kind !== "move") {
       const clip = readout.clips.find((item) => item.id === current.id);
-      const item = readout.bgm.find((item) => item.id === current.id);
+      const item = readout.audio_clips.find((item) => item.id === current.id);
       const edge = clip ? clip.start + (current.kind === "trim-out" ? clip.duration - clip.hold : 0)
-        : current.kind === "bgm-out" ? item?.end : item?.start;
+        : current.kind === "audio-out" ? item?.end : item?.start;
       if (edge !== undefined) {
         const points = [player.t, duration, ...readout.clips.map((c) => c.start)];
         const closest = points.map((p) => (p - edge) * pps).reduce((a, b) => Math.abs(a - dx) < Math.abs(b - dx) ? a : b);
@@ -276,11 +278,11 @@ export function EditTracks({ view, player }: {
   const selectedClip = selected?.kind === "clip" ? readout.clips.find((clip) => clip.id === selected.id) : undefined;
   const split = editable && selectedClip && canSplit(selectedClip, player.t)
     ? () => void session.commit(t("edit_summary_split", { clip: clipLabel(selectedClip) }), splitOperations(selectedClip, player.t)) : null;
-  const selectedMusic = selected?.kind === "bgm" ? readout.bgm.find((item) => item.id === selected.id) : undefined;
+  const selectedAudio = selected?.kind === "audio" ? readout.audio_clips.find((item) => item.id === selected.id) : undefined;
   const remove = editable && selected && selected.kind !== "subtitle" &&
-    (selectedClip || selectedMusic)
-    ? () => void session.commit(t("edit_summary_delete", { clip: selectedClip ? clipLabel(selectedClip) : selectedMusic?.name || t("edit_track_music") }), [
-      { op: selected.kind === "clip" ? "delete" : "delete_bgm", clip: selected.id },
+    (selectedClip || selectedAudio)
+    ? () => void session.commit(t("edit_summary_delete", { clip: selectedClip ? clipLabel(selectedClip) : selectedAudio?.name || t("edit_audio") }), [
+      { op: selected.kind === "clip" ? "delete" : "delete_audio", clip: selected.id },
     ]) : null;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -294,7 +296,7 @@ export function EditTracks({ view, player }: {
     // 时间尺把焦点留在轨道上。Tab 只移动焦点，激活片段或音乐后才能对它执行快捷键。
     if (event.target !== event.currentTarget) {
       if (!(event.target instanceof HTMLButtonElement)) return;
-      const id = selected.kind === "clip" ? event.target.dataset.clipId : event.target.dataset.bgmId;
+      const id = selected.kind === "clip" ? event.target.dataset.clipId : event.target.dataset.audioId;
       if (id !== selected.id) return;
     }
     if (!event.shiftKey && (event.key === "Delete" || event.key === "Backspace")) {
@@ -365,7 +367,8 @@ export function EditTracks({ view, player }: {
                   left={(clip.start + shift) * pps + (moving ? gesture.dx : 0)}
                   width={width}
                   missing={(schedule.get(clip.id)?.missing_us ?? 0) / 1e6}
-                  thumbnail={thumbs.get(clip.unit_id)}
+                  thumbnail={clip.unit_id ? thumbs.get(clip.unit_id) : clip.media_type === "image" && schedule.get(clip.id)?.video_path
+                    ? API.getFileUrl(session.project, schedule.get(clip.id)!.video_path, clip.content_version_id, { width: 160 }) : null}
                   image={!!schedule.get(clip.id)?.is_image}
                   pps={pps}
                   selected={selected?.kind === "clip" && selected.id === clip.id}
@@ -421,15 +424,16 @@ export function EditTracks({ view, player }: {
               );
             })}
           </Lane>
-          <Lane label={t("edit_track_music")} className="h-11">
-            {readout.bgm.map((item) => {
-              const active = gesture && gesture.id === item.id ? bgmMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
+          {Array.from({ length: Math.max(0, ...readout.audio_clips.map(item => item.lane)) + 1 }, (_, lane) => (
+          <Lane key={lane} label={t("edit_audio") + " " + (lane + 1)} className="h-11">
+            {readout.audio_clips.filter(item => item.lane === lane).map((item) => {
+              const active = gesture && gesture.id === item.id ? audioMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
-              const audio = music.get(item.id);
+              const audio = sounds.get(item.id);
               const sourceIn = active?.source_in ?? item.source_in;
               const end = Math.min(start + ((active?.source_out ?? item.source_out) - sourceIn), duration);
               return (
-                <BgmBlock
+                <AudioBlock
                   key={item.id}
                   item={item}
                   url={audio && API.getFileUrl(session.project, audio.audio_path, fingerprints[audio.audio_path] ?? null)}
@@ -439,17 +443,17 @@ export function EditTracks({ view, player }: {
                   fadeOut={(audio?.fade_out_us ?? item.fade_out * 1e6) / 1e6}
                   left={start * pps}
                   width={(end - start) * pps}
-                  selected={selected?.kind === "bgm" && selected.id === item.id}
+                  selected={selected?.kind === "audio" && selected.id === item.id}
                   editable={editable}
-                  onActivate={() => session.select({ kind: "bgm", id: item.id })}
-                  onBody={begin("bgm-move", item.id)}
-                  onTrimIn={begin("bgm-in", item.id)}
-                  onTrimOut={begin("bgm-out", item.id)}
+                  onActivate={() => session.select({ kind: "audio", id: item.id })}
+                  onBody={begin("audio-move", item.id)}
+                  onTrimIn={begin("audio-in", item.id)}
+                  onTrimOut={begin("audio-out", item.id)}
                   handlers={gestureHandlers}
                 />
               );
             })}
-          </Lane>
+          </Lane>))}
           <span
             aria-hidden
             data-testid="edit-playhead"
@@ -513,9 +517,9 @@ function ClipBlock({
   const problem = clip.status !== "ready";
   const label = t("edit_clip_item", {
     clip: clipLabel(clip), duration: formatSeconds(clip.duration),
-    status: problem ? t(`edit_clip_status_${clip.status}`) : t("edit_kind_video"),
+    status: problem ? t(`edit_clip_status_${clip.status}`) : t(image ? "edit_kind_image" : "edit_kind_video"),
   });
-  const trimmable = editable && width >= HANDLE_THRESHOLD && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown";
+  const trimmable = editable && width >= HANDLE_THRESHOLD && !!clip.trim && clip.status !== "unit_deleted" && clip.status !== "range_unknown" && clip.status !== "missing";
 
   return (
     <button
@@ -537,7 +541,7 @@ function ClipBlock({
         moving && "z-sticky opacity-80 shadow-overlay",
         "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id), "--trim-top": `${TRIM_TOP}px` } as CSSProperties}
+      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id ?? clip.material_id ?? clip.id), "--trim-top": `${TRIM_TOP}px` } as CSSProperties}
     >
       <TrackClipVideo clip={clip} thumbnail={thumbnail} image={image} />
       {missing > 0 && missing < clip.duration - clip.hold && !image && clip.trim ? (
@@ -552,12 +556,12 @@ function ClipBlock({
       ) : null}
       {trimmable ? (
         <>
-          <span
+          {clip.media_type !== "image" && <span
             aria-hidden
             data-handle="in"
             onPointerDown={onTrimIn}
             className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/60"
-          />
+          />}
           <span
             aria-hidden
             data-handle="out"
@@ -570,7 +574,7 @@ function ClipBlock({
   );
 }
 
-function BgmBlock({
+function AudioBlock({
   item, url, sourceIn, fadeIn, fadeOut, duration,
   left,
   width,
@@ -582,7 +586,7 @@ function BgmBlock({
   onTrimOut,
   handlers,
 }: {
-  item: EditBgmClip; url?: string; sourceIn: number; fadeIn: number; fadeOut: number; duration: number;
+  item: AudioClip; url?: string; sourceIn: number; fadeIn: number; fadeOut: number; duration: number;
   left: number;
   width: number;
   selected: boolean;
@@ -599,12 +603,13 @@ function BgmBlock({
       type="button"
       onClick={(event) => { if (event.detail === 0) onActivate(); }}
       aria-pressed={selected}
-      aria-label={t("edit_bgm_item", { clip: timecode(item.start), name: item.name || t("edit_track_music") })}
-      data-bgm-id={item.id}
+      aria-label={t("edit_audio_item", { clip: timecode(item.start), name: t(`edit_role_${item.role}`) + " · " + (item.name || t("edit_clip_status_missing")) })}
+      data-audio-id={item.id} data-lane={item.lane} data-status={item.status}
       onPointerDown={onBody}
       {...handlers}
       className={cn(
         "absolute inset-y-1 left-(--x) w-(--w) touch-none select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
+        item.status === "missing" && "border-dashed border-warn bg-muted",
         selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
         "cursor-pointer",
@@ -612,8 +617,8 @@ function BgmBlock({
       style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
     >
       <TrackClipAudio url={url} sourceIn={sourceIn} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
-      <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5">{item.name || t("edit_track_music")}</span>
-      {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > MIN_BGM ? (
+      <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5"><b>{t(`edit_role_${item.role}`)}</b> · {item.name || t("edit_clip_status_missing")}</span>
+      {editable && width >= HANDLE_THRESHOLD && item.source_duration !== null && item.source_duration > minAudio(item) ? (
         <>
           <span aria-hidden onPointerDown={onTrimIn} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />
           <span aria-hidden onPointerDown={onTrimOut} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-foreground/30" />

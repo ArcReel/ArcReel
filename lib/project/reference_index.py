@@ -489,6 +489,26 @@ async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[s
             return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
         return []
 
+    def timeline_uses(content: Any, prefix: str = "") -> list[str]:
+        # Ignore matching names, summaries, subtitle text and reasons. V2 stored BGM IDs directly.
+        if not isinstance(content, dict):
+            return []
+        hits = []
+        for field in ("clips", "audio_clips", "bgm"):
+            for index, clip in enumerate(content.get(field) or []):
+                if not isinstance(clip, dict):
+                    continue
+                source = clip.get("source", clip)
+                if not isinstance(source, dict):
+                    continue
+                path = f"{prefix}/{field}/{index}" + ("/source" if "source" in clip else "")
+                hits.extend(
+                    f"{path}/{key}"
+                    for key in ("material_id", "bgm_id", "legacy_bgm_id")
+                    if isinstance(source.get(key), str) and source[key] in identities
+                )
+        return hits
+
     def scan():
         active = []
         timelines = []
@@ -504,14 +524,14 @@ async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[s
                 continue
             summary = {"timeline_id": file.stem, "name": doc.get("name"), "episode": doc.get("episode")}
             latest = doc.get("latest", {})
-            if hits := uses(latest):
+            if hits := timeline_uses(latest.get("content"), "/content"):
                 timelines.append({**summary, "revision": latest.get("number"), "paths": hits})
             history.extend(
                 {**summary, "revision": int(revision.stem), "paths": hits}
                 for revision in sorted((project_dir / "revisions" / "timeline" / file.stem).glob("*.json"))
                 if revision.stem.isdigit()
                 and int(revision.stem) != latest.get("number")
-                and (hits := uses(_read_json(revision)))
+                and (hits := timeline_uses(_read_json(revision)))
             )
         return {
             "material_id": material_id,

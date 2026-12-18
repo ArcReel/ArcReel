@@ -32,7 +32,7 @@ const INSPECTOR_SCOPE = "edit-inspector";
 
 export type EditSelection =
   | { kind: "clip"; id: string }
-  | { kind: "bgm"; id: string }
+  | { kind: "audio"; id: string }
   /** 一句字幕：片段 ID 加镜头内第几句，与时间和切点无关。 */
   | { kind: "subtitle"; clipId: string; index: number; source: string };
 
@@ -402,7 +402,7 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
   const [subtitle, setSubtitle] = useState<{ key: string; selection: Extract<EditSelection, { kind: "subtitle" }> } | null>(null);
   if (subtitle && (subtitle.key !== viewKey || subtitle.selection.clipId !== routedClip)) setSubtitle(null);
   const selection = useMemo<EditSelection | null>(
-    () => subtitle?.selection ?? (routedClip ? { kind: routedClip.startsWith("b") ? "bgm" : "clip", id: routedClip } : null),
+    () => subtitle?.selection ?? (routedClip ? { kind: clipSelectionKind(routedClip), id: routedClip } : null),
     [routedClip, subtitle],
   );
   const typeSubtitle = useCallback((clipId: string, index: number, source: string, text: string | null) => {
@@ -548,4 +548,8 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
     [history, viewKey, prompt, submit, canRedo, commit, createTimeline, current, discardDraft, draft, episode, error, exportRevision, notice, numericInput, playhead, project, readOnly, redoDraft, saveNumeric, saving, select, selection, setPlayhead, settled, status, switchTimeline, timeline, timelines, subtitleInput, typeSubtitle, saveSubtitle, reload],
   );
   return <EditSessionContext.Provider value={value}>{children}</EditSessionContext.Provider>;
+}
+
+export function clipSelectionKind(id: string) {
+  return /^[ab][1-9]\d*$/.test(id) ? "audio" : "clip";
 }

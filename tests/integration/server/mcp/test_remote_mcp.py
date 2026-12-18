@@ -617,7 +617,7 @@ def test_batch_risk_includes_deletions_regardless_of_position() -> None:
     timeline = {"timeline": "tl-1", "summary": "调整片段", "base_revision": 1}
     move = {"op": "move", "clip": "c1", "after": None}
     split = {"op": "split", "clip": "c1", "source_at": 1.5}
-    delete = {"op": "delete_bgm", "clip": "b1"}
+    delete = {"op": "delete_audio", "clip": "b1"}
     assert tool_risk("edit_timeline", {**timeline, "operations": [move, split]}) is ToolRisk.EDIT
     for operations in ([delete, move], [move, delete]):
         assert tool_risk("edit_timeline", {**timeline, "operations": operations}) is ToolRisk.DESTRUCTIVE

@@ -36,7 +36,7 @@ import type {
   EditTimelineRequest,
   EditTimelineResult,
   EditTimelineSummary,
-  ProjectBgm,
+  TimelineMaterial,
   TimelineNarration,
 } from "@/types/edit-timeline";
 import type {
@@ -475,12 +475,19 @@ export const projectsApi = {
     );
   },
 
-  async listProjectBgm(projectName: string, options: { signal?: AbortSignal } = {}): Promise<{ bgm: ProjectBgm[] }> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/bgm`, { signal: options.signal });
+  async listTimelineMaterials(projectName: string, signal?: AbortSignal): Promise<TimelineMaterial[]> {
+    const items: TimelineMaterial[] = [];
+    for (;;) {
+      const page = await apiTransport.request<{ items: TimelineMaterial[]; total: number }>(
+        `/projects/${encodeURIComponent(projectName)}/materials?limit=200&offset=${items.length}`, { signal },
+      );
+      items.push(...page.items);
+      if (!page.items.length || items.length >= page.total) return items;
+    }
   },
 
-  async uploadBgm(projectName: string, file: File): Promise<{ success: boolean; bgm: ProjectBgm }> {
-    return postFileUpload(`/projects/${encodeURIComponent(projectName)}/upload/bgm`, file);
+  async uploadTimelineMaterial(projectName: string, file: File): Promise<TimelineMaterial> {
+    return postFileUpload(`/projects/${encodeURIComponent(projectName)}/materials/upload`, file);
   },
 
   async importProject(

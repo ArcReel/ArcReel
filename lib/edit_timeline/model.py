@@ -1,20 +1,20 @@
 """剪辑时间线的领域模型（ADR 0007）。
 
 一集可以有多条具名剪辑时间线；每条的当前正文与不可变修订分开存储。修订内容由
-剪辑片段排成的主轨与 BGM 轨组成；内部时间一律是整数微秒，秒制只出现在读取投影与工具入参上。
+剪辑片段排成的主轨与音轨组成；内部时间一律是整数微秒，秒制只出现在读取投影与工具入参上。
 """
 
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from lib.project.revision_store import AuthorKind, RevisionAuthor
 
-EDIT_TIMELINE_DOCUMENT_SCHEMA = 2
+EDIT_TIMELINE_DOCUMENT_SCHEMA = 3
 
 MICROSECONDS_PER_SECOND = 1_000_000
 
@@ -24,16 +24,16 @@ DEFAULT_SOURCE_VOLUME = 1.0
 VOICEOVER_SOURCE_VOLUME = 0.3
 """画外音单位的剪辑片段原声默认音量：整轨压低，作为旁白下的环境声垫底。"""
 
-DEFAULT_BGM_VOLUME = 0.25
-DEFAULT_BGM_FADE_MICROSECONDS = 1_000_000
+DEFAULT_MUSIC_VOLUME = 0.25
+DEFAULT_MUSIC_FADE_MICROSECONDS = 1_000_000
 
 TIMELINE_NAME_MAX_LENGTH = 40
 
 TIMELINE_ID_PATTERN = r"^tl-[0-9a-f]{8}$"
 CLIP_ID_PATTERN = r"^c[1-9][0-9]*$"
-BGM_CLIP_ID_PATTERN = r"^b[1-9][0-9]*$"
-ANY_CLIP_ID_PATTERN = r"^[cb][1-9][0-9]*$"
-"""剪辑片段（``c``）或 BGM 片段（``b``）的 ID。"""
+AUDIO_CLIP_ID_PATTERN = r"^[ab][1-9][0-9]*$"
+ANY_CLIP_ID_PATTERN = r"^[cab][1-9][0-9]*$"
+"""剪辑片段（``c``）或音频片段（``a``，旧版为 ``b``）的 ID。"""
 
 _TIMELINE_ID_RE = re.compile(TIMELINE_ID_PATTERN)
 
@@ -114,14 +114,22 @@ class ClipTrim(_Frozen):
         return self
 
 
-class EditClip(_Frozen):
-    """主轨上的一格：引用视频单元，画面一律取该单元的 current 视频版本。
-
-    ``trim`` 为空仅表示旧记录的区间无法确定；``transition_to_next`` 为 None 时与下一片段硬切。
-    """
-
-    id: str = Field(pattern=CLIP_ID_PATTERN)
+class ShotClipSource(_Frozen):
+    kind: Literal["shot"] = "shot"
     unit_id: str = Field(min_length=1)
+
+
+class MaterialClipSource(_Frozen):
+    kind: Literal["material"] = "material"
+    material_id: str = Field(min_length=1)
+    content_version_id: str = Field(min_length=1)
+    media_type: Literal["image", "video"]
+
+
+class EditClip(_Frozen):
+    id: str = Field(pattern=CLIP_ID_PATTERN)
+    source: ShotClipSource | MaterialClipSource = Field(discriminator="kind")
+
     trim: ClipTrim | None = None
     source_volume: Volume
     hold_us: Microseconds = 0
@@ -130,24 +138,44 @@ class EditClip(_Frozen):
     transition_to_next: Transition | None = None
 
     @property
+    def unit_id(self) -> str | None:
+        return self.source.unit_id if isinstance(self.source, ShotClipSource) else None
+
+    @model_validator(mode="after")
+    def _material(self) -> EditClip:
+        if isinstance(self.source, MaterialClipSource) and (
+            self.carries_narration or not self.trim or (self.source.media_type == "image" and self.trim.in_us)
+        ):
+            raise ValueError("material clips require a valid range and cannot carry narration")
+        return self
+
+    @property
     def duration_us(self) -> int:
         return self.trim.out_us - self.trim.in_us + self.hold_us if self.trim else 0
 
 
-class BgmClip(_Frozen):
-    """BGM 轨上的一段：同一时刻只有一首，超出时间线末尾的部分截断。"""
+type AudioRole = Literal["music", "sfx", "ambience", "voiceover"]
 
-    id: str = Field(pattern=BGM_CLIP_ID_PATTERN)
-    bgm_id: str = Field(min_length=1)
+
+class AudioClip(_Frozen):
+    id: str = Field(pattern=AUDIO_CLIP_ID_PATTERN)
+    material_id: str = Field(min_length=1)
+    content_version_id: str | None = None
+    legacy_bgm_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    role: AudioRole
     start_us: Microseconds
     in_us: Microseconds
     out_us: Microseconds
-    volume: Volume = DEFAULT_BGM_VOLUME
-    fade_in_us: Microseconds = DEFAULT_BGM_FADE_MICROSECONDS
-    fade_out_us: Microseconds = DEFAULT_BGM_FADE_MICROSECONDS
+    volume: Volume = Field(default_factory=lambda data: DEFAULT_MUSIC_VOLUME if data.get("role") == "music" else 1.0)
+    fade_in_us: Microseconds = Field(
+        default_factory=lambda data: DEFAULT_MUSIC_FADE_MICROSECONDS if data.get("role") == "music" else 0
+    )
+    fade_out_us: Microseconds = Field(
+        default_factory=lambda data: DEFAULT_MUSIC_FADE_MICROSECONDS if data.get("role") == "music" else 0
+    )
 
     @model_validator(mode="after")
-    def _out_after_in(self) -> BgmClip:
+    def _out_after_in(self) -> AudioClip:
         if self.out_us <= self.in_us:
             raise ValueError("out_us must be greater than in_us")
         return self
@@ -184,7 +212,8 @@ class EditTimelineContent(_Frozen):
     """一个修订的剪辑内容：主轨按相对顺序排列，绝对时间由读取时计算。"""
 
     clips: tuple[EditClip, ...] = ()
-    bgm: tuple[BgmClip, ...] = ()
+    overlays: tuple[dict[str, Any], ...] = Field(default=(), exclude_if=lambda value: not value)
+    audio_clips: tuple[AudioClip, ...] = ()
     subtitle_overrides: tuple[SubtitleOverride, ...] = Field(default=(), exclude_if=lambda value: not value)
     """没有改字时不写出，未改字的修订与旧版逐字节一致。"""
 
@@ -200,9 +229,9 @@ class EditTimelineContent(_Frozen):
         clip_ids = [clip.id for clip in self.clips]
         if len(set(clip_ids)) != len(clip_ids):
             raise ValueError("clip ids must be unique")
-        bgm_ids = [clip.id for clip in self.bgm]
-        if len(set(bgm_ids)) != len(bgm_ids):
-            raise ValueError("bgm clip ids must be unique")
+        audio_ids = [clip.id for clip in self.audio_clips]
+        if len(set(audio_ids)) != len(audio_ids):
+            raise ValueError("audio clip ids must be unique")
         keys = [(item.clip, item.index) for item in self.subtitle_overrides]
         if len(set(keys)) != len(keys):
             raise ValueError("subtitle overrides must be unique per clip and sentence index")
@@ -235,7 +264,7 @@ class TimelineRevision(_Frozen):
     created_at: str
     content: EditTimelineContent
     changed_clip_ids: tuple[Annotated[str, Field(pattern=ANY_CLIP_ID_PATTERN)], ...] | None = None
-    """本修订实际改动的剪辑片段与 BGM 片段（含批内改后恢复）。"""
+    """本修订实际改动的剪辑片段与音频片段（含批内改后恢复）。"""
     restored_from: int | None = Field(default=None, ge=1, strict=True)
     """回滚产生的修订记录它还原到的修订号；内容取自那一修订，历史不改写。"""
 
@@ -243,33 +272,33 @@ class TimelineRevision(_Frozen):
 class EditTimelineDocument(_Frozen):
     """一条剪辑时间线的持久化形态。
 
-    ``next_clip_number`` / ``next_bgm_number`` 是片段编号分配器：编号在这条时间线内稳定、不复用。
+    ``next_clip_number`` / ``next_audio_number`` 是片段编号分配器：编号在这条时间线内稳定、不复用。
     """
 
-    schema_version: Literal[2] = EDIT_TIMELINE_DOCUMENT_SCHEMA
+    schema_version: Literal[3] = EDIT_TIMELINE_DOCUMENT_SCHEMA
     id: str = Field(pattern=TIMELINE_ID_PATTERN)
     episode: int = Field(ge=1, strict=True)
     name: TimelineName
     created_at: str
     next_clip_number: int = Field(ge=1, strict=True)
-    next_bgm_number: int = Field(default=1, ge=1, strict=True)
+    next_audio_number: int = Field(default=1, ge=1, strict=True)
     latest: TimelineRevision
 
     @model_validator(mode="after")
     def _check_allocators(self) -> EditTimelineDocument:
         if any(clip_number(clip.id) >= self.next_clip_number for clip in self.latest.content.clips):
             raise ValueError("clip ids must be allocated below next_clip_number")
-        if any(clip_number(clip.id) >= self.next_bgm_number for clip in self.latest.content.bgm):
-            raise ValueError("bgm clip ids must be allocated below next_bgm_number")
+        if any(clip_number(clip.id) >= self.next_audio_number for clip in self.latest.content.audio_clips):
+            raise ValueError("audio clip ids must be allocated below next_audio_number")
         return self
 
 
 __all__ = [
     "ANY_CLIP_ID_PATTERN",
-    "BGM_CLIP_ID_PATTERN",
+    "AUDIO_CLIP_ID_PATTERN",
     "CLIP_ID_PATTERN",
-    "DEFAULT_BGM_FADE_MICROSECONDS",
-    "DEFAULT_BGM_VOLUME",
+    "DEFAULT_MUSIC_FADE_MICROSECONDS",
+    "DEFAULT_MUSIC_VOLUME",
     "DEFAULT_SOURCE_VOLUME",
     "EDIT_TIMELINE_DOCUMENT_SCHEMA",
     "MICROSECONDS_PER_SECOND",
@@ -277,14 +306,17 @@ __all__ = [
     "TIMELINE_ID_PATTERN",
     "TIMELINE_NAME_MAX_LENGTH",
     "VOICEOVER_SOURCE_VOLUME",
+    "AudioClip",
+    "AudioRole",
     "AuthorKind",
-    "BgmClip",
     "ClipSlot",
     "ClipTrim",
     "EditClip",
     "EditTimelineContent",
     "EditTimelineDocument",
+    "MaterialClipSource",
     "RevisionAuthor",
+    "ShotClipSource",
     "SubtitleOverride",
     "TimelineName",
     "TimelineRevision",

@@ -12,11 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lib.artifacts.artifact_currency import active_artifact_currency_resolver, read_artifact_content_digest
-from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_currency import active_artifact_currency_resolver
+from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactStatus
 from lib.artifacts.rendered_artifact import commit_rendered_artifact, read_render_status, snapshot_render
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
-from lib.bgm.library import BgmSource, resolve_bgm_sources
 from lib.edit_timeline import (
     EditTimelineReadout,
     EditTimelineService,
@@ -24,9 +23,8 @@ from lib.edit_timeline import (
     IssueSeverity,
     TimelineIssue,
 )
-from lib.edit_timeline.bgm import bgm_ids
+from lib.edit_timeline.materials import prepare_images, project_sources
 from lib.edit_timeline.model import microseconds_to_seconds
-from lib.edit_timeline.readout import bgm_missing_issues
 from lib.edit_timeline.store import EditTimelineStore
 from lib.episode.episode_ids import episode_file_label
 from lib.i18n import _ as translate_default
@@ -185,7 +183,8 @@ class TimelineJianyingDraftService:
         if blocking:
             raise JianyingDraftError(
                 "jianying_draft_blocked",
-                "剪辑时间线有阻断导出的问题：" + "、".join(f"{issue.code}({issue.unit_id})" for issue in blocking),
+                "剪辑时间线有阻断导出的问题："
+                + "、".join(f"{issue.code}({issue.unit_id or '、'.join(issue.clip_ids)})" for issue in blocking),
                 issues=[issue.model_dump(mode="json") for issue in blocking],
             )
         if not readout.clips:
@@ -241,27 +240,10 @@ class TimelineJianyingDraftService:
                 unit_id=exc.unit_id,
             ) from exc
         aspect_ratio = resolve_video_aspect_ratio(checked.project, resource_type)
-        referenced_bgm = bgm_ids(target.content.bgm)
-
-        def _resolve_bgm() -> dict[str, BgmSource]:
-            adapter = ProjectArtifactManifestAdapter(project_dir)
-            return resolve_bgm_sources(
-                project_dir,
-                checked.project,
-                referenced_bgm,
-                lambda path: read_artifact_content_digest(adapter, path),
-            )
-
-        bgm_sources = await asyncio.to_thread(_resolve_bgm)
-        if missing_bgm := bgm_missing_issues(target.content, bgm_sources):
-            raise JianyingDraftError(
-                "jianying_draft_blocked",
-                "BGM 不在项目里或文件已不在："
-                + "、".join(dict.fromkeys(issue.params["bgm_id"] for issue in missing_bgm)),
-                issues=[issue.model_dump(mode="json") for issue in missing_bgm],
-            )
+        materials = await asyncio.to_thread(project_sources, project_dir, target.content)
+        await prepare_images(project_dir, materials)
         try:
-            placement = place_timeline(target.content, unit_materials.materials, bgm_sources)
+            placement = place_timeline(target.content, unit_materials.materials, materials)
         except UnitMaterialUnavailableError as exc:
             raise JianyingDraftError("jianying_draft_blocked", str(exc), unit_id=exc.unit_id) from exc
         return JianyingDraftJob(
@@ -275,7 +257,7 @@ class TimelineJianyingDraftService:
                 narration=narration,
                 aspect_ratio=aspect_ratio,
                 units=unit_materials.bases,
-                bgm_sources=bgm_sources,
+                materials=materials,
             ),
             timeline_id=timeline_id,
             revision=number,

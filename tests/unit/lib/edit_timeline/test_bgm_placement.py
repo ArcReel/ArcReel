@@ -1,15 +1,16 @@
 """BGM 轨的摆放：截到时间线末尾、截断处淡出与淡入淡出收进片段时长。"""
 
-from lib.edit_timeline.bgm import place_bgm
-from lib.edit_timeline.model import BgmClip
+from lib.edit_timeline.audio import place_audio
+from lib.edit_timeline.model import AudioClip
 
 SECOND = 1_000_000
 
 
-def _clip(clip_id: str, start: float, source_in: float, source_out: float, **fields: object) -> BgmClip:
-    return BgmClip(
+def _clip(clip_id: str, start: float, source_in: float, source_out: float, **fields: object) -> AudioClip:
+    return AudioClip(
         id=clip_id,
-        bgm_id="bgm-0000abcd",
+        role="music",
+        material_id="bgm-0000abcd",
         start_us=round(start * SECOND),
         in_us=round(source_in * SECOND),
         out_us=round(source_out * SECOND),
@@ -17,10 +18,10 @@ def _clip(clip_id: str, start: float, source_in: float, source_out: float, **fie
     )
 
 
-def _rows(duration: float, *clips: BgmClip) -> list[tuple[str, int, int, int, int, int, bool]]:
+def _rows(duration: float, *clips: AudioClip) -> list[tuple[str, int, int, int, int, int, bool]]:
     return [
         (p.clip_id, p.start_us, p.source_in_us, p.duration_us, p.fade_in_us, p.fade_out_us, p.truncated)
-        for p in place_bgm(clips, round(duration * SECOND))
+        for p in place_audio(clips, round(duration * SECOND))
     ]
 
 

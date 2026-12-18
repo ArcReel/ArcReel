@@ -12,14 +12,12 @@ from lib.artifacts.manifest_types import StoryboardFormat
 from lib.artifacts.rendered_artifact import timeline_renders_dir
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.version_media import version_media
-from lib.bgm.library import resolve_bgm_sources
-from lib.edit_timeline.bgm import bgm_ids
+from lib.edit_timeline.materials import project_sources
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
 from lib.edit_timeline.sources import selected_snapshot
 from lib.edit_timeline.subtitles import subtitle_bounds, timed_subtitles
 from lib.final_cut.basis import output_profile_for_project, provider_audio_recorded, video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile
-from lib.infra.content_digest import sha256_file
 from lib.jianying_draft.basis import DraftNarration, default_draft_narration, draft_unit_ids, effective_unit_variant
 from lib.jianying_draft.placement import DraftPlacement, UnitMaterial, place_timeline
 from lib.speech.narration_delivery import USE_TTS
@@ -38,12 +36,12 @@ class TimelinePreviewMedia(BaseModel):
     episode: int = Field(exclude=True)
     profile: OutputProfile = Field(exclude=True)
     missing: tuple[str, ...] = Field(exclude=True)
-    bgm_digests: dict[str, str] = Field(exclude=True)
+    material_digests: dict[str, str] = Field(exclude=True)
 
     def storyboard_basis(self, kind: StoryboardFormat) -> ArtifactBasis:
         """当前产物判定和执行前核对用同一份输入摘要。"""
         if kind == StoryboardFormat.ANIMATIC:
-            inputs = {**self.model_dump(mode="json"), "output": asdict(self.profile), "music": self.bgm_digests}
+            inputs = {**self.model_dump(mode="json"), "output": asdict(self.profile), "music": self.material_digests}
         elif kind == StoryboardFormat.PDF:
             inputs = {
                 "revision": self.revision,
@@ -108,14 +106,14 @@ def preview_media(
             narration_duration_us=voice,
             subtitles=cues,
         )
-    bgm = resolve_bgm_sources(root, project, bgm_ids(content.bgm), lambda path: sha256_file(root / path))
-    schedule = place_timeline(content, units, bgm, allow_gaps=True)
+    materials = project_sources(root, content)
+    schedule = place_timeline(content, units, materials, allow_gaps=True)
     placed = {c.clip_id for c in schedule.clips if c.is_image and c.video_path}
     return TimelinePreviewMedia(
         episode=document.episode,
         profile=output_profile_for_project(project, kind),
-        missing=tuple(dict.fromkeys(c.unit_id for c in content.clips if images_only and c.id not in placed)),
-        bgm_digests={key: source.content_digest for key, source in bgm.items()},
+        missing=tuple(dict.fromkeys(c.unit_id or c.id for c in content.clips if images_only and c.id not in placed)),
+        material_digests={key: source.content_digest for key, source in materials.items()},
         timeline_id=document.id,
         revision=target.number,
         narration=narration,

@@ -5,7 +5,10 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from lib.material.materials import MaterialRecord
 
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKind, ProjectArtifactManifestAdapter
 from lib.episode.episode_paths import EPISODE_DRAFT_DIR_PATTERN, episode_source_path
@@ -210,13 +213,13 @@ def _script_video_writes(upgrade: Upgrade, episode: int, kind: str) -> dict[str,
     return writes
 
 
-def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
+def prepare_timeline_revisions(upgrade: Upgrade, prepared: list[MaterialRecord] | None) -> Apply | None:
     """在 v22 原件上读取全部修订。区间转换也须在这里取证。"""
     from lib.artifacts.sqlite_history import SQLiteHistory
     from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE
     from lib.artifacts.version_media import version_media
     from lib.edit_timeline.model import ClipTrim, EditClip, EditTimelineDocument, TimelineRevision, is_timeline_id
-    from lib.edit_timeline.store import episode_timeline_dirs
+    from lib.edit_timeline.store import episode_timeline_dirs, upgrade_content
     from lib.project.revision_store import Revision, RevisionStore
 
     records = _measure_versions(upgrade.root)
@@ -224,7 +227,7 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
 
     def freeze(clip: EditClip, created: str, writes: dict[str, str]) -> EditClip:
         # v22 显式截取已经记录了两端。整段使用没有版本号，只有装配前唯一的首版可以取证。
-        if clip.trim:
+        if clip.trim or clip.unit_id is None:
             return clip
         history = records.get(kind, {}).get(clip.unit_id, {})
         versions = history.get("versions", [])
@@ -263,7 +266,13 @@ def prepare_timeline_revisions(upgrade: Upgrade) -> Apply | None:
             raw = load_json(path)
             if raw.pop("schema_version", 1) != 1:
                 raise ValueError(f"unsupported v22 timeline: {path.name}")
-            revisions = [TimelineRevision.model_validate(item) for item in raw.pop("revisions")]
+            raw["next_audio_number"] = raw.pop("next_bgm_number", 1)
+            revisions = [
+                TimelineRevision.model_validate(
+                    {**item, "content": upgrade_content(upgrade.root, item["content"], prepared=prepared)}
+                )
+                for item in raw.pop("revisions")
+            ]
             if not revisions or any(item.number != n for n, item in enumerate(revisions, 1)):
                 raise ValueError(f"invalid revision chain: {path.name}")
             first_seen: dict[str, str] = {}
@@ -424,11 +433,10 @@ def _prepare_planning(upgrade: Upgrade) -> Apply:
     return apply
 
 
-def _prepare_bgm(upgrade: Upgrade) -> Apply | None:
+def _prepare_bgm(upgrade: Upgrade, items: list[MaterialRecord] | None) -> Apply | None:
     from lib.artifacts.formal_write import formal_write_transaction
-    from lib.material.materials import INDEX, prepare_legacy_bgm, write_index
+    from lib.material.materials import INDEX, write_index
 
-    items = prepare_legacy_bgm(upgrade.root, upgrade.original)
     if not items:
         return None
 
@@ -442,13 +450,16 @@ def _prepare_bgm(upgrade: Upgrade) -> Apply | None:
 def migrate(project_dir: Path) -> Upgrade:
     original = load_json(project_dir / "project.json")
     upgrade = Upgrade(project_dir, original, deepcopy(original))
+    from lib.material.materials import prepare_legacy_bgm
+
+    items = prepare_legacy_bgm(project_dir, original)
     operations = (
         prepare_plain_text_prompts(upgrade),
         prepare_episode_sources(upgrade),
         prepare_ads(upgrade),
         prepare_grids(upgrade),
-        prepare_timeline_revisions(upgrade),
-        _prepare_bgm(upgrade),
+        prepare_timeline_revisions(upgrade, items),
+        _prepare_bgm(upgrade, items),
         _prepare_planning(upgrade),
     )
     for apply in operations:
