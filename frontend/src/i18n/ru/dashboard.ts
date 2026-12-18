@@ -86,6 +86,7 @@ export default {
   mat_queued: "Добавлено в очередь",
   mat_prompt: "Опишите желаемую сцену",
   mat_model: "Модель",
+  mat_system_default: "По умолчанию",
   mat_ratio: "Соотношение сторон",
   mat_resolution: "Разрешение",
   mat_duration: "Длительность",

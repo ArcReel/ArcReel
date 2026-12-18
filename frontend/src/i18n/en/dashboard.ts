@@ -85,6 +85,7 @@ export default {
   mat_queued: "Added to generation queue",
   mat_prompt: "Describe what to generate",
   mat_model: "Model",
+  mat_system_default: "System default",
   mat_ratio: "Aspect ratio",
   mat_resolution: "Resolution",
   mat_duration: "Duration",

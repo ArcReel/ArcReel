@@ -288,7 +288,9 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
         >
           {needsModel && <option value="?" disabled>{t("candidate_missing")}</option>}
           <option value="">
-            {t("shots_model_inherit")} · {draft.model ? t("mat_model") : selected}
+            {[project ? t("shots_model_inherit") : t("mat_system_default"), draft.model ? t("mat_model") : selected]
+              .filter(Boolean)
+              .join(" · ")}
           </option>
           {missing && <option value={draft.model}>{draft.model}</option>}
           {options.map((v) => (

@@ -86,6 +86,7 @@ export default {
   mat_queued: "Đã thêm vào hàng đợi",
   mat_prompt: "Mô tả cảnh muốn tạo",
   mat_model: "Mô hình",
+  mat_system_default: "Mặc định hệ thống",
   mat_ratio: "Tỷ lệ khung hình",
   mat_resolution: "Độ phân giải",
   mat_duration: "Thời lượng",
