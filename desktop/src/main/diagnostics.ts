@@ -6,6 +6,7 @@ import type { BootStatusSnapshot, DesktopHost } from "../shared/desktop-bridge";
 export function redact(text: string, home: string) {
   return text
     .replaceAll(home, "~")
+    .replaceAll(JSON.stringify(home).slice(1, -1), "~")
     .replace(
       /(authorization["']?\s*[:=]\s*["']?(?:bearer\s+)?|(?:token|api[_-]?key|password|secret)["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi,
       "$1[redacted]",

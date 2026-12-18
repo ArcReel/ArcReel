@@ -2,10 +2,11 @@ type Stats = Record<"queued" | "running" | "succeeded" | "failed", number>;
 type Session = {
   id: string;
   project_name: string;
+  episode_id?: number | null;
   status: string;
   attention: "approval" | "question" | null;
 };
-type Activity = { stats: Stats; sessions: Session[] };
+type Activity = { stats?: Stats; sessions?: Session[] };
 export type Notice = {
   kind: "succeeded" | "failed" | "approval" | "question";
   path: string;
@@ -16,20 +17,21 @@ export function decideActivity(
   next: Activity,
   background: boolean,
 ) {
-  const { stats, sessions } = next;
+  const { stats, sessions = [] } = next;
   const busy =
-    stats.queued > 0 ||
-    stats.running > 0 ||
+    (stats?.queued ?? 0) > 0 ||
+    (stats?.running ?? 0) > 0 ||
     sessions.some((s) => s.status === "running" || s.attention);
   const notices: Notice[] = [];
   if (background && previous) {
     for (const kind of ["succeeded", "failed"] as const) {
-      if (stats[kind] > previous.stats[kind])
+      if (stats && previous.stats && stats[kind] > previous.stats[kind])
         notices.push({ kind, path: "/app/studio" });
     }
     for (const s of sessions) {
       if (
         s.attention &&
+        previous.sessions &&
         previous.sessions.find((p) => p.id === s.id)?.attention !== s.attention
       )
         notices.push({
@@ -37,6 +39,7 @@ export function decideActivity(
           path:
             "/app/studio/" +
             encodeURIComponent(s.project_name) +
+            (s.episode_id ? "/episodes/" + s.episode_id + "/script" : "") +
             "?session=" +
             encodeURIComponent(s.id),
         });
@@ -117,14 +120,8 @@ export class ActivityMonitor {
       .then(([tasks, agent]) => {
         if (gen !== this.generation) return;
         const next = {
-          stats: tasks?.stats ??
-            this.previous?.stats ?? {
-              queued: 0,
-              running: 0,
-              succeeded: 0,
-              failed: 0,
-            },
-          sessions: agent?.sessions ?? this.previous?.sessions ?? [],
+          stats: tasks?.stats ?? this.previous?.stats,
+          sessions: agent?.sessions ?? this.previous?.sessions,
         };
         const decision = decideActivity(
           this.previous,

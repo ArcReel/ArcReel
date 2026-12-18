@@ -7,6 +7,7 @@ const idle = {
 const session = {
   id: "1",
   project_name: "A B",
+  episode_id: 2,
   status: "running",
   attention: null,
 };
@@ -27,7 +28,7 @@ it("only reports new background transitions, including attention changes", () =>
   expect(decideActivity(idle, waiting, false).notices).toEqual([]);
   expect(decideActivity(idle, waiting, true).notices[0]).toEqual({
     kind: "approval",
-    path: "/app/studio/A%20B?session=1",
+    path: "/app/studio/A%20B/episodes/2/script?session=1",
   });
   expect(
     decideActivity(waiting, done, true).notices.map((n) => n.kind),
@@ -84,3 +85,49 @@ it.each(["local", "remote"] as const)(
     }
   },
 );
+it("does not replay historical notices after a partial first poll", () => {
+  const active = { ...idle.stats, running: 1 };
+  expect(decideActivity({ sessions: [] }, { stats: active }, true)).toEqual({
+    busy: true,
+    notices: [],
+  });
+  expect(
+    decideActivity(
+      { stats: active },
+      {
+        stats: idle.stats,
+        sessions: [{ ...session, status: "idle", attention: "question" }],
+      },
+      true,
+    ),
+  ).toEqual({ busy: true, notices: [] });
+});
+
+it("retains the last known activity until recovery and releases on shutdown", async () => {
+  const blocker = { start: vi.fn(() => 17), stop: vi.fn() };
+  const fetcher = vi.fn(async () =>
+    Response.json({ ...idle, sessions: [session] }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const monitor = new ActivityMonitor({
+    mode: "local",
+    blocker,
+    enabled: () => true,
+    background: () => false,
+    notify: vi.fn(),
+  });
+  monitor.start("http://127.0.0.1:12410");
+  try {
+    await monitor.refresh();
+    fetcher.mockRejectedValue(Error("offline"));
+    await monitor.refresh();
+    expect(monitor.hasActiveWork()).toBe(true);
+    expect(blocker.start).toHaveBeenCalledExactlyOnceWith(
+      "prevent-app-suspension",
+    );
+    expect(blocker.stop).not.toHaveBeenCalled();
+  } finally {
+    monitor.stop();
+  }
+  expect(blocker.stop).toHaveBeenCalledWith(17);
+});
