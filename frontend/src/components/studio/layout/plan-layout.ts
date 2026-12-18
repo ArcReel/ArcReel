@@ -95,7 +95,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const scale = input.rootFontSize / BASE_FONT_SIZE;
   // 预算按实际渲染的整数列宽和间距计算，避免分别取整后挤占舞台。
   const px = (value: number) => Math.round(value * scale);
-  const gap = px(W.gap);
+  const gap = input.desktopChrome ? W.gap : px(W.gap);
   const outline = input.inspectorKind === "outline";
   const inspectorMin = outline ? W.outlineMin : W.inspectorMin;
   const defaultInspector = outline ? W.outline : W.inspector;
@@ -117,8 +117,6 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
 
   const rail = input.desktopChrome ? 64 : px(W.sidebarRail);
   const full = px(input.desktopChrome ? 224 : W.sidebar);
-  // Recent macOS traffic lights span x=16..76. Center the 64px rail under them.
-  const leftGutter = () => input.desktopChrome === "darwin" && draft.sidebar === "rail" ? 14 : gap;
   const width = {
     sidebar: () => draft.sidebar === "rail" ? rail : full,
     agent: () => (draft.agent === "pref" ? agentPref : draft.agent === "min" ? px(W.agentMin) : 0),
@@ -132,7 +130,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   };
   const stage = () => {
     const columns = [width.sidebar(), width.agent(), width.inspector(), width.bin()].filter((w) => w > 0);
-    return input.viewportWidth - leftGutter() - gap - columns.reduce((sum, w) => sum + w + gap, 0);
+    return input.viewportWidth - 2 * gap - columns.reduce((sum, w) => sum + w + gap, 0);
   };
 
   const yields: Record<StudioYieldStep, Partial<Draft>> = {
@@ -184,7 +182,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
     sidebarPx: width.sidebar(),
-    leftGutter: leftGutter(),
+    leftGutter: gap,
     scale,
     inspectorMin,
     canExpandSidebar: draft.sidebar === "full" || (!pinned && !inspectorDocked &&

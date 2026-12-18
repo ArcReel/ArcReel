@@ -49,7 +49,7 @@ export function StudioTopBar() {
     <header
       data-testid="studio-topbar"
       {...chrome}
-      className={cn("glass-surface sg-topbar z-sticky flex shrink-0 items-center gap-3 pr-2 pl-4", chrome.className)}
+      className={cn("sg-topbar z-sticky flex shrink-0 items-center gap-3 pr-2 pl-4", chrome.className)}
     >
       <div className="@container/header flex min-w-0 flex-1 items-center gap-1">
         <div className="min-w-0 flex-1 leading-tight">

@@ -229,7 +229,7 @@ async function launch() {
     ...(mac
       ? ({
           titleBarStyle: "hiddenInset",
-          trafficLightPosition: { x: 16, y: 26 },
+          trafficLightPosition: { x: 16, y: 16 },
         } as const)
       : ({ titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay() } as const)),
     autoHideMenuBar: true,

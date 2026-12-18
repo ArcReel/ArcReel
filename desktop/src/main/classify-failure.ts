@@ -3,7 +3,7 @@ const causes: [RegExp, Kind, string, string][] = [
   [
     /Data directory:/i,
     "persistent",
-    "无法写入本地数据目录，请确认路径为正常文件夹且具备写入权限与剩余空间。",
+    "无法写入本地数据目录，请确认该文件夹具备写入权限与足够空间。",
     "Cannot write to the local data folder. Confirm the path is a writable folder with free disk space.",
   ],
   [

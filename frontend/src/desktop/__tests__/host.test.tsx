@@ -3,7 +3,7 @@ import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { setThemePreference } from "@/theme";
 import { GeneralSettingsView } from "@/components/studio/system-settings/GeneralSettingsView";
-import { getDesktopHost, useTopBarChrome } from "../host";
+import { getDesktopHost, useGlobalShellClass, useTopBarChrome } from "../host";
 import { DesktopVersions, DataDirectory } from "../DesktopSettings";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -13,7 +13,7 @@ function install() {
   const host = {
     bridgeVersion: 1, os: "darwin", mode: "local",
     capabilities: { windowChrome: true, keepAwake: true, appUpdater: true },
-    window: { getChromeInsets: () => ({ left: 76, right: 0, height: 52 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
+    window: { getChromeInsets: () => ({ left: 80, right: 0, height: 44 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
     app: {
       getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),
       getUpdateState: async () => ({ status: "ready", version: "1.1" }),
@@ -71,23 +71,44 @@ it("keeps inactive updates off the header", async () => {
   await act(async () => { render(<DesktopUpdatePill />); });
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+it("keeps web gutters and glass headers when native chrome is absent", () => {
+  expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2");
+  for (const shell of ["global", "studio"] as const) {
+    expect(renderHook(() => useTopBarChrome(shell)).result.current).toEqual({
+      className: "glass-surface h-[52px] rounded-[1.125rem]",
+    });
+  }
+});
 it("reserves traffic lights only in the global header", () => {
   install();
-  expect(renderHook(() => useTopBarChrome("global")).result.current.style).toEqual({ paddingLeft: 76 });
-  expect(renderHook(() => useTopBarChrome("studio")).result.current.style).toBeUndefined();
+  expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-[8px] pb-[8px] pt-0");
+  expect(renderHook(() => useTopBarChrome("global")).result.current).toEqual({
+    "data-desktop-drag": true, className: "h-[44px] -mx-[8px]", style: { paddingLeft: 80, paddingRight: 12 },
+  });
+  expect(renderHook(() => useTopBarChrome("studio")).result.current).toEqual({
+    "data-desktop-drag": true, className: "h-[44px] -mt-(--studio-gap)", style: { paddingLeft: 4, paddingRight: 4 },
+  });
 });
 it.each(["global", "studio"] as const)("tracks Windows controls in the %s header", shell => {
   const host = install();
   host.os = "win32";
-  host.window.getChromeInsets = () => ({ left: 0, right: 138, height: 48 });
+  host.window.getChromeInsets = () => ({ left: 0, right: 138, height: 44 });
   let width = 0;
-  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 48 }) });
+  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 44 }) });
   Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
   const { result } = renderHook(() => useTopBarChrome(shell));
-  expect(result.current.style).toEqual({ paddingRight: 138 });
+  const paddingLeft = shell === "global" ? 12 : 4;
+  expect(result.current).toEqual({
+    "data-desktop-drag": true,
+    className: shell === "global" ? "h-[44px] -mx-[8px]" : "h-[44px] -mt-(--studio-gap) -mr-(--studio-gap)",
+    style: { paddingLeft, paddingRight: 150 },
+  });
+  width = window.innerWidth - 120;
+  act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
+  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 150 });
   width = window.innerWidth - 156;
   act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
-  expect(result.current.style).toEqual({ paddingRight: 156 });
+  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 168 });
 });
 it("hides server login advice and persists the power setting", async () => {
   const user = userEvent.setup();

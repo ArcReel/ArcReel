@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
@@ -202,9 +203,9 @@ function StudioProject({
     [appLinkId, closeAgent, dismissReturn, go, layout, location, openFocus, openNotification, openSession, returnStack.length, returnToOrigin],
   );
 
+  const macRail = useWindowChrome() === "darwin" && layout.sidebar === "rail";
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);
   const shellVars = {
-    paddingLeft: layout.leftGutter,
     "--studio-gap": `${layout.gap}px`,
     "--studio-cols": [...outer, "minmax(0,1fr)"].join(" "),
   } as CSSProperties;
@@ -227,6 +228,7 @@ function StudioProject({
         style={shellVars}
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
+        {macRail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[44px] w-[80px]" />}
         <StudioSidebar />
         <div hidden data-agent-echo><BrandOrb size="sm" /></div>
         {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}

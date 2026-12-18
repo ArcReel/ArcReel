@@ -75,7 +75,7 @@ export function InspectorSkeleton() {
 
 function TopBar({ global = false }: { global?: boolean }) {
   const chrome = useTopBarChrome(global ? "global" : "studio");
-  return <div {...chrome} className={`glass-surface sg-topbar flex shrink-0 items-center justify-between gap-4 px-4 ${chrome.className}`}>
+  return <div {...chrome} className={`sg-topbar flex shrink-0 items-center justify-between gap-4 px-4 ${chrome.className}`}>
     <Bar className="h-4 w-28" /><Bar className="h-9 w-1/3 rounded-full" /><Bar className="h-7 w-24" />
   </div>;
 }
@@ -145,11 +145,15 @@ function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
-  const mac = useWindowChrome() === "darwin";
+  const chrome = useWindowChrome();
+  const mac = chrome === "darwin";
+  const rail = layout.sidebar === "rail";
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
-    style={{ "--studio-gap": `${layout.gap}px`, paddingLeft: layout.leftGutter } as CSSProperties}>
-    <div style={{ width: layout.sidebarPx, paddingTop: mac ? 42 : undefined }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
+    style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
+    {mac && rail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[44px] w-[80px]" />}
+    <div style={{ width: layout.sidebarPx, paddingTop: mac && !rail ? 38 : undefined }}
+      className={`surface-island shrink-0 space-y-6 overflow-hidden p-3 ${mac && rail ? "mt-[36px]" : ""}`}>
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
@@ -157,7 +161,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
         </div>)}
     </div>
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
-    <div className="flex min-w-0 flex-1 flex-col gap-(--studio-gap)">
+    <div className={`flex min-w-0 flex-1 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
       <TopBar />
       {stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">

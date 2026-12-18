@@ -67,23 +67,28 @@ export function useWindowChrome() {
 }
 
 export function useGlobalShellClass() {
-  const os = useWindowChrome();
-  const padding = os === "win32" ? "px-[8px] pb-[8px]" : os === "darwin" ? "p-[8px]" : "p-2";
-  return `surface-canvas flex h-dvh flex-col gap-2 overflow-hidden ${padding}`;
+  // Native window coordinates stay in pixels as the root font size changes.
+  return useWindowChrome() === null
+    ? "surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2"
+    : "surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-[8px] pb-[8px] pt-0";
 }
 
 export function useTopBarChrome(shell: "global" | "studio") {
   const os = useWindowChrome();
   const insets = useDesktopChromeInsets();
+  if (os === null) return { className: "glass-surface h-[52px] rounded-[1.125rem]" };
+
+  const global = shell === "global";
   const windows = os === "win32";
-  // Extend only the header into the window edges, keeping the body gutters.
-  const edge = shell === "global" ? "-mx-[8px]" : "-mt-(--studio-gap) -mr-(--studio-gap)";
+  const edge = global ? "-mx-[8px]" : windows
+    ? "-mt-(--studio-gap) -mr-(--studio-gap)"
+    : "-mt-(--studio-gap)";
   return {
-    "data-desktop-drag": os ? true : undefined,
-    className: windows
-      ? `h-[48px] rounded-none border-b border-border/60 ${edge}`
-      : "h-[52px] rounded-[1.125rem]",
-    style: windows ? { paddingRight: Math.max(insets.right, 12) }
-      : os === "darwin" && shell === "global" ? { paddingLeft: insets.left } : undefined,
+    "data-desktop-drag": true,
+    className: `h-[44px] ${edge}`,
+    style: {
+      paddingLeft: global ? (windows ? 12 : insets.left) : 4,
+      paddingRight: windows ? Math.max(insets.right, 138) + 12 : global ? 12 : 4,
+    },
   };
 }

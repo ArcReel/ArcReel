@@ -39,13 +39,25 @@ async function capture(page: Page, name: string, windowId?: string) {
     const sidebar = page.getByTestId("studio-sidebar");
     const rail = name.endsWith("-rail");
     const box = await sidebar.boundingBox();
-    console.log(name, "sidebar", box);
-    expect(box!.width).toBe(rail ? 64 : 224);
+    const stage = await page.getByTestId("studio-stage").boundingBox();
+    console.log(name, "sidebar", box, "stage", stage);
+    expect(stage?.y).toBe(44);
+    expect(box).toMatchObject({
+      width: rail ? 64 : 224,
+      x: 8,
+      y: process.platform === "darwin" && rail ? stage!.y : 8,
+    });
     if (process.platform === "darwin") {
-      expect(box!.x).toBeLessThanOrEqual(16);
-      expect(box!.x + box!.width).toBeGreaterThanOrEqual(76);
       const back = await sidebar.locator("a").first().boundingBox();
-      expect(back!.y).toBeGreaterThanOrEqual(50);
+      expect(back!.y).toBeGreaterThanOrEqual(44);
+      if (rail) {
+        const strip = page.locator('[data-testid="studio-shell"] > [data-desktop-drag]');
+        await expect(strip).toHaveCSS("app-region", "drag");
+        expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 80, height: 44 });
+      }
+    }
+    for (const control of [page.locator("header .sg-seg"), page.getByTestId("studio-next-step")]) {
+      expect(await control.boundingBox()).toMatchObject({ y: 5, height: 34 });
     }
   }
   if (name === "phase3-light") await page.addScriptTag({ content: axe.source });
@@ -170,7 +182,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       const win = await app.browserWindow(page);
       expect(await win.evaluate((w) => w.getWindowButtonPosition())).toEqual({
         x: 16,
-        y: 26,
+        y: 16,
       });
       if (process.env.ARCREEL_DESKTOP_NATIVE_SCREENSHOTS === "1") {
         await app.evaluate(({ app }) => app.focus({ steal: true }));
@@ -196,6 +208,11 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     await page.getByTestId("lobby-topbar").locator('a[href="/app/assets"]').click();
     await expect(page).toHaveURL(/\/app\/assets$/);
     await expectSingleHeader(page);
+    const workbench = "/app/studio/phase3/episodes/1/edit?tl=" + timeline;
+    const button = page.locator('[data-studio-mount="export"] button');
+    await go(workbench);
+    await expect(button).toBeEnabled({ timeout: 12000 });
+    await snapshot("phase3-workbench-light");
     await go("/app/settings?section=general");
     const awake = page.getByRole("switch", { name: "任务期间保持唤醒" });
     await expect(awake).toBeChecked();
@@ -250,8 +267,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       await expect(strip).toHaveCSS("app-region", "drag");
       await expect(page.locator("header[data-desktop-drag]")).toHaveCount(0);
     }
-    await go("/app/studio/phase3/episodes/1/edit?tl=" + timeline);
-    const button = page.locator('[data-studio-mount="export"] button');
+    await go(workbench);
     await expect(button).toBeEnabled({ timeout: 12000 });
     await snapshot("phase3-workbench");
     await page.getByRole("button", { name: "收起侧栏" }).click();

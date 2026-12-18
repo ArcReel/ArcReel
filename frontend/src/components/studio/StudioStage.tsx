@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
@@ -117,11 +118,12 @@ function InspectorScroll({ children }: { children: ReactNode }) {
 }
 
 export function StudioWorkArea() {
+  const chrome = useWindowChrome();
   const { location } = useStudio();
   const mount = STAGE_MOUNTS[location.stage];
   return (
     <StudioPendingProvider>
-      <div data-testid="studio-workarea" className="relative flex min-h-0 min-w-0 flex-col gap-(--studio-gap)">
+      <div data-testid="studio-workarea" className={`relative flex min-h-0 min-w-0 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
         <StudioTopBar />
         {location.view === "settings" ? (
           <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>

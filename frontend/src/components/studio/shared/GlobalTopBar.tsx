@@ -88,7 +88,7 @@ export function GlobalTopBar() {
 
   return (
     <header data-testid="lobby-topbar" {...chrome}
-      className={cn("glass-surface flex shrink-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-3", chrome.className)}>
+      className={cn("flex shrink-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-3", chrome.className)}>
       <div className="hidden shrink-0 items-center gap-2 px-1 sm:flex">
         <img src="/logo-light.svg" alt="" className="size-7 dark:hidden" />
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />

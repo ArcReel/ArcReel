@@ -8,7 +8,7 @@ import {
   writeFileSync,
   readdirSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { tmpdir } from "node:os";
 import type { AppUpdater } from "electron-updater";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
@@ -92,7 +92,7 @@ it("rejects symlinks, traversal, external downloads and partial installs", async
 });
 it("detects CapCut as fallback", () => {
   const home = temporary(),
-    path = join(home, "Movies/CapCut/User Data/Projects/com.lveditor.draft");
+    path = posix.join(home, "Movies/CapCut/User Data/Projects/com.lveditor.draft");
   mkdirSync(path, { recursive: true });
   expect(detectJianyingDraftDir("darwin", home, {})).toEqual({
     path,

@@ -10,17 +10,29 @@ export async function expectSingleHeader(page: Page, studio = false) {
   await expect(header).toBeVisible();
   await expect(header).toHaveCSS("app-region", "drag");
   const layout = await header.evaluate((bar) => {
-    const { y, height, right } = bar.getBoundingClientRect();
+    const { x, y, height, right } = bar.getBoundingClientRect();
+    const css = getComputedStyle(bar);
+    const overlay = (navigator as Navigator & {
+      windowControlsOverlay?: { getTitlebarAreaRect(): DOMRect };
+    }).windowControlsOverlay?.getTitlebarAreaRect();
     const root = document.getElementById("app-root")!;
     const before = getComputedStyle(root, "::before");
     const controls = Array.from(bar.querySelectorAll("a,button,input")).filter(
       (el) => el.getClientRects().length,
     );
     return {
+      x,
       y,
       height,
+      glass: bar.classList.contains("glass-surface"),
+      background: css.backgroundColor,
+      border: css.borderWidth,
+      radius: css.borderRadius,
+      shadow: css.boxShadow,
+      captionStart: overlay?.width ? overlay.right : window.innerWidth - 138,
+      paddingLeft: parseFloat(css.paddingLeft),
       rightGap: window.innerWidth - right,
-      paddingRight: parseFloat(getComputedStyle(bar).paddingRight),
+      paddingRight: parseFloat(css.paddingRight),
       lastControl: Math.max(...controls.map((el) => el.getBoundingClientRect().right)),
       controlsClickable: controls.every(
         (el) => getComputedStyle(el).getPropertyValue("app-region") === "no-drag",
@@ -39,15 +51,22 @@ export async function expectSingleHeader(page: Page, studio = false) {
     pageOverflow: 0,
     overflow: 0,
     controlsClickable: true,
-    height: process.platform === "darwin" ? 52 : 48,
+    y: 0,
+    height: 44,
+    glass: false,
+    background: "rgba(0, 0, 0, 0)",
+    border: "0px",
+    radius: "0px",
+    shadow: "none",
+    paddingLeft: studio ? 4 : process.platform === "win32" ? 12 : 80,
+    rightGap: studio && process.platform === "darwin" ? 8 : 0,
   });
-  expect(layout.y).toBeGreaterThanOrEqual(0);
-  expect(layout.y).toBeLessThanOrEqual(12);
+  if (!studio) expect(layout.x).toBe(0);
   if (process.platform === "win32") {
-    expect(layout).toMatchObject({ y: 0, rightGap: 0 });
-    expect(layout.paddingRight).toBeGreaterThanOrEqual(12);
+    expect(layout.paddingRight).toBeGreaterThanOrEqual(150);
+    expect(layout.captionStart - layout.lastControl).toBeGreaterThanOrEqual(10);
     expect(layout.lastControl).toBeLessThanOrEqual(layout.width - layout.paddingRight);
-  } else if (!studio) {
-    await expect(header).toHaveCSS("padding-left", "76px");
+  } else {
+    expect(layout.paddingRight).toBe(studio ? 4 : 12);
   }
 }

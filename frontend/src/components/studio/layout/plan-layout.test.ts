@@ -21,13 +21,18 @@ const EDIT = { stage: "edit" } as const;
 const WIDE_SHOTS = { wideStage: true } as const;
 
 describe("planStudioLayout", () => {
-  it("桌面端收起侧栏后给 macOS 窗口按钮留足宽度，并从舞台扣除实际边距", () => {
+  it("桌面端在不同字号下都保留 8px 边距，收起侧栏后舞台等宽", () => {
     const pref = { sidebarPreference: "rail" } as const;
     const mac = plan(1440, { ...pref, desktopChrome: "darwin" });
     const win = plan(1440, { ...pref, desktopChrome: "win32" });
-    expect(mac).toMatchObject({ sidebarPx: 64, leftGutter: 14 });
+    expect(mac).toMatchObject({ sidebarPx: 64, leftGutter: 8 });
     expect(win).toMatchObject({ sidebarPx: 64, leftGutter: 8 });
-    expect(mac.stagePx).toBe(win.stagePx - 6);
+    expect(mac.stagePx).toBe(win.stagePx);
+    for (const desktopChrome of ["darwin", "win32"] as const) {
+      expect(plan(2560, { desktopChrome })).toMatchObject({ leftGutter: 8, gap: 8 });
+      expect(plan(2560, { ...pref, desktopChrome })).toMatchObject({ leftGutter: 8, gap: 8 });
+    }
+    expect(plan(2560)).toMatchObject({ leftGutter: 9, gap: 9 });
   });
 
   it("各阶段有独立下限，脚本使用大纲宽度，偏好宽度按根字号缩放", () => {
