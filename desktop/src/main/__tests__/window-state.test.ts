@@ -45,6 +45,6 @@ it("restores maximized normal bounds and re-centers after monitor removal", ({
   });
 });
 it("reserves native controls", () => {
-  expect(getChromeInsets("darwin")).toEqual({ left: 78, right: 0, height: 38 });
-  expect(getChromeInsets("win32")).toEqual({ left: 0, right: 138, height: 38 });
+  expect(getChromeInsets("darwin")).toEqual({ left: 76, right: 0, height: 52 });
+  expect(getChromeInsets("win32")).toEqual({ left: 0, right: 138, height: 48 });
 });

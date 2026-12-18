@@ -1,3 +1,4 @@
+import { expectSingleHeader } from "./window-chrome";
 import { _electron, test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import {
@@ -30,36 +31,28 @@ const python = resolve(
 mkdirSync(output, { recursive: true });
 test.setTimeout(180000);
 
-async function capture(page: Page, name: string) {
+async function capture(page: Page, name: string, windowId?: string) {
   await page.waitForTimeout(800);
-  await expect(page.locator('[data-desktop-chrome="1"]')).toHaveCSS(
-    "height",
-    "38px",
-  );
-  const layout = await page.evaluate(() => {
-    const chrome = document.querySelector("[data-desktop-chrome]")!;
-    const panel = chrome.nextElementSibling!;
-    return {
-      placeholder: getComputedStyle(
-        document.querySelector("#app-root")!,
-        "::before",
-      ).content,
-      top: panel.getBoundingClientRect().top,
-      overflow: panel.scrollHeight - panel.clientHeight,
-      page: document.documentElement.scrollHeight - window.innerHeight,
-    };
-  });
-  expect(layout).toEqual({
-    placeholder: "none",
-    top: 38,
-    overflow: 0,
-    page: 0,
-  });
+  const studio = name.startsWith("phase3-workbench") || name === "phase3-jianying";
+  await expectSingleHeader(page, studio);
+  if (studio) {
+    const sidebar = page.getByTestId("studio-sidebar");
+    const rail = name.endsWith("-rail");
+    const box = await sidebar.boundingBox();
+    console.log(name, "sidebar", box);
+    expect(box!.width).toBe(rail ? 64 : 224);
+    if (process.platform === "darwin") {
+      expect(box!.x).toBeLessThanOrEqual(16);
+      expect(box!.x + box!.width).toBeGreaterThanOrEqual(76);
+      const back = await sidebar.locator("a").first().boundingBox();
+      expect(back!.y).toBeGreaterThanOrEqual(50);
+    }
+  }
   if (name === "phase3-light") await page.addScriptTag({ content: axe.source });
   const violations = await page.evaluate(
     async (settings) => {
       const { violations } = await window.axe.run(
-        settings ? "[data-desktop-chrome], main" : "[data-desktop-chrome]",
+        settings ? "header[data-desktop-drag], main" : "header[data-desktop-drag]",
         {
           runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
         },
@@ -72,10 +65,13 @@ async function capture(page: Page, name: string) {
     name.startsWith("phase3-settings") || name === "phase3-about",
   );
   expect(violations).toEqual([]);
-  await page.screenshot({
-    path: join(output, name + ".png"),
-    animations: "disabled",
-  });
+  const path = join(output, name + ".png");
+  if (windowId) {
+    // Only the native window capture includes macOS traffic lights.
+    execFileSync("/usr/sbin/screencapture", ["-x", "-o", "-l", windowId, path]);
+  } else {
+    await page.screenshot({ path, animations: "disabled" });
+  }
 }
 
 async function seed(page: Page, data: string) {
@@ -169,6 +165,21 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       timeout: 100000,
       waitUntil: "domcontentloaded",
     });
+    let windowId: string | undefined;
+    if (process.platform === "darwin") {
+      const win = await app.browserWindow(page);
+      expect(await win.evaluate((w) => w.getWindowButtonPosition())).toEqual({
+        x: 16,
+        y: 26,
+      });
+      if (process.env.ARCREEL_DESKTOP_NATIVE_SCREENSHOTS === "1") {
+        await app.evaluate(({ app }) => app.focus({ steal: true }));
+        const source = await win.evaluate((w) => w.getMediaSourceId());
+        windowId = /^window:(\d+):/.exec(source)?.[1];
+        expect(windowId).toBeTruthy();
+      }
+    }
+    const snapshot = (name: string) => capture(page, name, windowId);
     const { origin, timeline } = await seed(page, data);
     await page.evaluate(() => {
       localStorage.setItem("i18nextLng", "zh");
@@ -178,10 +189,13 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     await expect(page.getByText("雨停了", { exact: true }).first()).toBeVisible(
       { timeout: 15000 },
     );
-    await capture(page, "phase3-light");
+    await snapshot("phase3-light");
     await expect
       .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
       .toBe("light");
+    await page.getByTestId("lobby-topbar").locator('a[href="/app/assets"]').click();
+    await expect(page).toHaveURL(/\/app\/assets$/);
+    await expectSingleHeader(page);
     await go("/app/settings?section=general");
     const awake = page.getByRole("switch", { name: "任务期间保持唤醒" });
     await expect(awake).toBeChecked();
@@ -190,18 +204,18 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     await expect(awake).not.toBeChecked();
     await awake.click();
     await expect(awake).toBeChecked();
-    await capture(page, "phase3-settings-general");
+    await snapshot("phase3-settings-general");
     await page.getByText("深色", { exact: true }).click();
     await expect
       .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
       .toBe("dark");
     await go("/app/studio");
-    await capture(page, "phase3-dark");
+    await snapshot("phase3-dark");
     await go("/app/settings?section=diagnostics");
     await expect(page.getByText(data)).toBeVisible();
     await expect(page.getByText(/可用空间 .* GiB/)).toBeVisible();
     await expect(page.getByText("打开日志目录")).toBeVisible();
-    await capture(page, "phase3-settings-storage");
+    await snapshot("phase3-settings-storage");
     const saved = join(root, "logs.zip");
     await app.evaluate(({ dialog }, filePath) => {
       Object.assign(dialog, {
@@ -224,15 +238,25 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     );
     await page.getByText("手动配置", { exact: true }).click();
     await expect(page.locator("code").first()).toHaveText(origin + "/mcp");
-    await capture(page, "phase3-external-agent");
-    await page.locator("[data-desktop-chrome] button").click();
+    await snapshot("phase3-external-agent");
+    await page.getByTestId("desktop-update").click();
     await expect(page.getByText("重启并更新")).toBeVisible();
     await expect(page.getByText(/引擎版本/)).toBeVisible();
-    await capture(page, "phase3-about");
+    await snapshot("phase3-about");
+    for (const path of ["/login", "/missing-page"]) {
+      await go(path);
+      const strip = page.locator("main > [data-desktop-drag]");
+      await expect(strip).toHaveCSS("position", "fixed");
+      await expect(strip).toHaveCSS("app-region", "drag");
+      await expect(page.locator("header[data-desktop-drag]")).toHaveCount(0);
+    }
     await go("/app/studio/phase3/episodes/1/edit?tl=" + timeline);
     const button = page.locator('[data-studio-mount="export"] button');
     await expect(button).toBeEnabled({ timeout: 12000 });
-    await capture(page, "phase3-workbench");
+    await snapshot("phase3-workbench");
+    await page.getByRole("button", { name: "收起侧栏" }).click();
+    await snapshot("phase3-workbench-rail");
+    await page.getByRole("button", { name: "展开侧栏" }).click();
     await button.click();
     await page.getByText("剪映草稿", { exact: true }).click();
     await app.evaluate(({ dialog }, dir) => {
@@ -256,7 +280,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     expect(
       readFileSync(join(drafts, installed[0], "draft_info.json"), "utf8"),
     ).toContain("materials");
-    await capture(page, "phase3-jianying");
+    await snapshot("phase3-jianying");
     await page.waitForTimeout(1000);
   } catch (error) {
     console.error((await page.locator("body").innerText()).slice(-1000));

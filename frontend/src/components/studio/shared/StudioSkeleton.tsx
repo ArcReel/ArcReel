@@ -1,3 +1,4 @@
+import { useGlobalShellClass, useTopBarChrome, useWindowChrome } from "@/desktop/host";
 import type { AssetSheetType } from "@/types";
 import { assetAspect, assetGrid } from "../assets/model/asset-type-icons";
 import type { CSSProperties, ReactNode } from "react";
@@ -72,8 +73,9 @@ export function InspectorSkeleton() {
   </div>;
 }
 
-function TopBar() {
-  return <div className="glass-surface sg-topbar flex h-[52px] shrink-0 items-center justify-between gap-4 rounded-[1.125rem] px-4">
+function TopBar({ global = false }: { global?: boolean }) {
+  const chrome = useTopBarChrome(global ? "global" : "studio");
+  return <div {...chrome} className={`glass-surface sg-topbar flex shrink-0 items-center justify-between gap-4 px-4 ${chrome.className}`}>
     <Bar className="h-4 w-28" /><Bar className="h-9 w-1/3 rounded-full" /><Bar className="h-7 w-24" />
   </div>;
 }
@@ -143,10 +145,11 @@ function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage
 
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
+  const mac = useWindowChrome() === "darwin";
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
-    style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
-    <div style={{ width: layout.sidebarPx }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
+    style={{ "--studio-gap": `${layout.gap}px`, paddingLeft: layout.leftGutter } as CSSProperties}>
+    <div style={{ width: layout.sidebarPx, paddingTop: mac ? 42 : undefined }} className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
@@ -330,8 +333,8 @@ export function GlobalBodySkeleton({ assets, settings }: { assets?: boolean; set
 }
 
 export function StudioLobbySkeleton({ assets, settings }: { assets?: boolean; settings?: boolean }) {
-  return <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
-    <TopBar />
+  return <div className={useGlobalShellClass()}>
+    <TopBar global />
     <GlobalBodySkeleton assets={assets} settings={settings} />
   </div>;
 }

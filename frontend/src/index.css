@@ -339,3 +339,14 @@ body {
 @keyframes login-drift {
     to { transform: scale(1.065) translate(-1%, 1%); }
 }
+
+[data-desktop-drag] {
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+}
+
+[data-desktop-drag] :is(a, button, input, select, textarea, [role="button"], [role="tab"], [role="menuitem"], [data-desktop-no-drag]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+}

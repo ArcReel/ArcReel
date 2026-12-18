@@ -11,7 +11,7 @@ export function ColumnResize({ column }: { column: "agent" | "inspector" }) {
   const agent = column === "agent";
   const { gap, scale } = layout;
   // Keep the hit zone inside the gutter, independent of each pane's scrolling and clipping.
-  const position = agent ? { left: layout.sidebarPx + layout.agentPx + 2.5 * gap - 3.5 }
+  const position = agent ? { left: layout.leftGutter + layout.sidebarPx + layout.agentPx + 1.5 * gap - 3.5 }
     : { right: layout.inspectorPx + gap / 2 - 3.5 };
   return (
     <div className="absolute inset-y-0 z-[6] w-[7px]" style={agent ? { ...position, top: gap, bottom: gap } : position}>

@@ -40,7 +40,7 @@ function exposeHost({ os, target, insets }: HostInfo) {
     () => {
       const style = document.createElement("style");
       style.textContent = `
-      #app-root:not(:has([data-desktop-chrome])) {
+      #app-root:not(:empty):not(:has([data-desktop-chrome])) {
         --chrome: ${insets.height}px;
         &::before {
           content: "ArcReel";

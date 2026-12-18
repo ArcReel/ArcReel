@@ -21,6 +21,15 @@ const EDIT = { stage: "edit" } as const;
 const WIDE_SHOTS = { wideStage: true } as const;
 
 describe("planStudioLayout", () => {
+  it("桌面端收起侧栏后给 macOS 窗口按钮留足宽度，并从舞台扣除实际边距", () => {
+    const pref = { sidebarPreference: "rail" } as const;
+    const mac = plan(1440, { ...pref, desktopChrome: "darwin" });
+    const win = plan(1440, { ...pref, desktopChrome: "win32" });
+    expect(mac).toMatchObject({ sidebarPx: 64, leftGutter: 14 });
+    expect(win).toMatchObject({ sidebarPx: 64, leftGutter: 8 });
+    expect(mac.stagePx).toBe(win.stagePx - 6);
+  });
+
   it("各阶段有独立下限，脚本使用大纲宽度，偏好宽度按根字号缩放", () => {
     for (const [stage, min] of Object.entries({ script: 440, assets: 420, shots: 400, edit: 352, settings: 660 })) {
       expect(plan(1440, { stage: stage as StudioLayoutInput["stage"] }).stageMin).toBe(min);

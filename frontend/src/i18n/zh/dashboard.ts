@@ -1,7 +1,6 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
-  desktop_local: "本机",
   desktop_ready: "更新已就绪",
   desktop_awake: "任务期间保持唤醒",
   desktop_awake_hint: "生成、渲染和 Agent 会话进行时阻止应用挂起，屏幕仍可锁定。",

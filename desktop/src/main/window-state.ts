@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  DESKTOP_CHROME_HEIGHT,
+  WINDOWS_OVERLAY_HEIGHT,
   type ChromeInsets,
 } from "../shared/desktop-bridge";
 export interface Bounds {
@@ -14,11 +14,9 @@ export interface WindowState extends Bounds {
 }
 export const minimum = { width: 1024, height: 640 };
 export function getChromeInsets(platform: string): ChromeInsets {
-  return {
-    left: platform === "darwin" ? 78 : 0,
-    right: platform === "darwin" ? 0 : 138,
-    height: DESKTOP_CHROME_HEIGHT,
-  };
+  return platform === "darwin"
+    ? { left: 76, right: 0, height: 52 }
+    : { left: 0, right: 138, height: WINDOWS_OVERLAY_HEIGHT };
 }
 export function saveWindowState(file: string, state: WindowState) {
   writeFileSync(file, JSON.stringify(state));

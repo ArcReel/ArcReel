@@ -1,5 +1,4 @@
-import { useDesktopHost } from "@/desktop/host";
-import { DesktopTitleBar } from "@/desktop/DesktopTitleBar";
+import { DesktopWindowBridge } from "@/desktop/DesktopWindowBridge";
 import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
@@ -94,7 +93,6 @@ function LegacyProjectRedirect() {
 
 export function AppRoutes({ initializing = false }: { initializing?: boolean }) {
   useStudioGlassScope();
-  const desktop = useDesktopHost();
   const content = initializing ? <RouteLoading initializing /> : (
     <LeaveGuardProvider>
       <ConfigStatusLoader />
@@ -140,13 +138,5 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
       <StudioToastOverlay />
     </LeaveGuardProvider>
   );
-  if (!desktop?.capabilities.windowChrome) return content;
-  return (
-    <div className="flex h-dvh flex-col overflow-hidden">
-      <DesktopTitleBar />
-      <div className="min-h-0 flex-1 overflow-auto [&>.h-dvh]:h-full [&>.min-h-dvh]:min-h-full">
-        {content}
-      </div>
-    </div>
-  );
+  return <><DesktopWindowBridge />{content}</>;
 }

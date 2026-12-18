@@ -1,7 +1,6 @@
 import type enDashboard from '../en/dashboard';
 
 export default {
-  desktop_local: "Локально",
   desktop_ready: "Обновление готово",
   desktop_awake: "Не переходить в сон во время задач",
   desktop_awake_hint: "Не приостанавливать приложение во время генерации, рендеринга и сеансов агента. Экран можно блокировать.",

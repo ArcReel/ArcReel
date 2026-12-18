@@ -1,3 +1,4 @@
+import { useWindowChrome } from "@/desktop/host";
 import { useLayoutEffect, useRef, useState } from "react";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { useTranslation } from "react-i18next";
@@ -104,6 +105,7 @@ export function StudioSidebar() {
   const { location, layout, go, openFocus } = useStudio();
   const [, navigate] = useLocation();
   const rail = layout.sidebar === "rail";
+  const chrome = useWindowChrome();
   const project = useStudioProject();
   const setPreference = useStudioStore((s) => s.setSidebarPreference);
   const title = project?.title || location.project;
@@ -121,11 +123,14 @@ export function StudioSidebar() {
     <nav
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
-      className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2")}
+      className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2",
+        chrome === "darwin" && "relative pt-[42px]")}
     >
+      {chrome === "darwin" && <div aria-hidden data-desktop-drag className="absolute inset-x-0 top-0 h-[42px]" />}
       <div
         data-sidebar-inner=""
-        className={cn("flex min-h-0 flex-1 shrink-0 flex-col gap-1", rail && "w-[calc(4rem-12px)]")}
+        className="flex min-h-0 flex-1 shrink-0 flex-col gap-1"
+        style={rail ? { width: layout.sidebarPx - 12 } : undefined}
       >
         <div className={cn("flex shrink-0 items-center gap-1", rail ? "flex-col" : "px-0.5 pt-0.5")}>
           <Link

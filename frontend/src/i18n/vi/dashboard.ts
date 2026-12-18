@@ -1,7 +1,6 @@
 import type enDashboard from "@/i18n/en/dashboard";
 
 export default {
-  desktop_local: "Máy này",
   desktop_ready: "Đã có bản cập nhật",
   desktop_awake: "Giữ máy thức khi chạy tác vụ",
   desktop_awake_hint: "Duy trì ứng dụng khi tạo nội dung, kết xuất hoặc chạy phiên Agent. Màn hình vẫn có thể khóa.",

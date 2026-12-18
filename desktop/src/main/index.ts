@@ -32,7 +32,7 @@ import { pathToFileURL } from "node:url";
 import {
   LOCAL_APP_ORIGIN,
   LOCAL_APP_SCHEME,
-  DESKTOP_CHROME_HEIGHT,
+  WINDOWS_OVERLAY_HEIGHT,
 } from "../shared/desktop-bridge";
 import {
   channel,
@@ -183,12 +183,16 @@ if (
   void app.whenReady().then(launch);
 }
 
-function palette() {
+function canvasColor() {
+  return nativeTheme.shouldUseDarkColors ? "#0C0D10" : "#ECEEF1";
+}
+
+function titleBarOverlay() {
   const dark = nativeTheme.shouldUseDarkColors;
   return {
-    color: dark ? "#0C0D10" : "#ECEEF1",
+    color: "#00000000",
     symbolColor: dark ? "#ECEEF2" : "#141820",
-    height: DESKTOP_CHROME_HEIGHT,
+    height: WINDOWS_OVERLAY_HEIGHT,
   };
 }
 function isTheme(value: string): value is Electron.NativeTheme["themeSource"] {
@@ -221,13 +225,13 @@ async function launch() {
     ...bounds,
     minWidth: minimum.width,
     minHeight: minimum.height,
-    backgroundColor: palette().color,
+    backgroundColor: canvasColor(),
     ...(mac
       ? ({
           titleBarStyle: "hiddenInset",
-          trafficLightPosition: { x: 14, y: 12 },
+          trafficLightPosition: { x: 16, y: 26 },
         } as const)
-      : ({ titleBarStyle: "hidden", titleBarOverlay: palette() } as const)),
+      : ({ titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay() } as const)),
     autoHideMenuBar: true,
     webPreferences: {
       session: local,
@@ -253,8 +257,8 @@ async function launch() {
   );
   nativeTheme.on("updated", () => {
     if (win.isDestroyed()) return;
-    win.setBackgroundColor(palette().color);
-    if (!mac) win.setTitleBarOverlay(palette());
+    win.setBackgroundColor(canvasColor());
+    if (!mac) win.setTitleBarOverlay(titleBarOverlay());
   });
   const contents = win.webContents;
   contents.on("will-navigate", (event) => {

@@ -1,3 +1,4 @@
+import { expectSingleHeader } from "./window-chrome";
 import {
   test,
   expect,
@@ -131,22 +132,12 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     internal: "undefined",
     insets:
       process.platform === "darwin"
-        ? { left: 78, right: 0, height: 38 }
-        : { left: 0, right: 138, height: 38 },
+        ? { left: 76, right: 0, height: 52 }
+        : { left: 0, right: 138, height: 48 },
     dataDir: data(),
     versions: { engineVersion: expect.any(String) },
   });
-  await expect(page.locator('[data-desktop-chrome="1"]')).toHaveCSS(
-    "height",
-    "38px",
-  );
-  expect(
-    await page.evaluate(
-      () =>
-        getComputedStyle(document.querySelector("#app-root")!, "::before")
-          .content,
-    ),
-  ).toBe("none");
+  await expectSingleHeader(page);
   await expect(
     page.locator('[data-slot="empty-content"] button'),
   ).toBeVisible();

@@ -1,17 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { setThemePreference } from "@/theme";
 import { GeneralSettingsView } from "@/components/studio/system-settings/GeneralSettingsView";
-import { getDesktopHost, useDesktopChromeInsets } from "../host";
+import { getDesktopHost, useTopBarChrome } from "../host";
 import { DesktopVersions, DataDirectory } from "../DesktopSettings";
-import { DesktopTitleBar } from "../DesktopTitleBar";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+import { DesktopUpdatePill, DesktopWindowBridge } from "../DesktopWindowBridge";
 
 function install() {
   const host = {
     bridgeVersion: 1, os: "darwin", mode: "local",
     capabilities: { windowChrome: true, keepAwake: true, appUpdater: true },
-    window: { getChromeInsets: () => ({ left: 78, right: 0, height: 38 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
+    window: { getChromeInsets: () => ({ left: 76, right: 0, height: 52 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
     app: {
       getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),
       getUpdateState: async () => ({ status: "ready", version: "1.1" }),
@@ -42,20 +44,50 @@ it("leaves web and incompatible bridges alone", () => {
 it("receives updates, synchronizes native themes and blocks a busy restart", async () => {
   const user = userEvent.setup();
   const host = install();
-  render(<><DesktopTitleBar /><DesktopVersions desktop={getDesktopHost()!} /></>);
+  render(<DesktopVersions desktop={getDesktopHost()!} />);
   expect(await screen.findByText("引擎版本 0.40")).toBeVisible();
-  expect(screen.getByRole("banner")).toHaveStyle({ paddingLeft: "78px" });
   setThemePreference("light");
   expect(host.window.setTheme).toHaveBeenCalledWith("light", false);
   await user.click(await screen.findByRole("button", { name: "重启并更新" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("仍有任务");
 });
-it("measures the Windows titlebar overlay", () => {
-  install().os = "win32";
-  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width: window.innerWidth - 156, height: 38 }) });
+it("keeps the bridge invisible and routes native requests and the update pill", async () => {
+  const host = install();
+  const router = memoryLocation({ path: "/app/studio", record: true });
+  const { container } = render(<Router hook={router.hook}>
+    <DesktopWindowBridge /><DesktopUpdatePill />
+  </Router>);
+  expect(container.querySelector('[data-desktop-chrome="1"]')).toHaveAttribute("hidden");
+  expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+  expect(screen.queryByText("本机")).not.toBeInTheDocument();
+  act(() => host.window.onNavigateRequest.mock.calls[0][0]("/app/assets"));
+  expect(router.history.at(-1)).toBe("/app/assets");
+  await userEvent.click(await screen.findByRole("button", { name: /更新已就绪/ }));
+  expect(router.history.at(-1)).toBe("/app/settings?section=about");
+});
+it("keeps inactive updates off the header", async () => {
+  const host = install();
+  host.app.getUpdateState = async () => ({ status: "downloading", version: "1.1" });
+  await act(async () => { render(<DesktopUpdatePill />); });
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+it("reserves traffic lights only in the global header", () => {
+  install();
+  expect(renderHook(() => useTopBarChrome("global")).result.current.style).toEqual({ paddingLeft: 76 });
+  expect(renderHook(() => useTopBarChrome("studio")).result.current.style).toBeUndefined();
+});
+it.each(["global", "studio"] as const)("tracks Windows controls in the %s header", shell => {
+  const host = install();
+  host.os = "win32";
+  host.window.getChromeInsets = () => ({ left: 0, right: 138, height: 48 });
+  let width = 0;
+  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 48 }) });
   Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
-  const { result } = renderHook(useDesktopChromeInsets);
-  expect(result.current.right).toBe(156);
+  const { result } = renderHook(() => useTopBarChrome(shell));
+  expect(result.current.style).toEqual({ paddingRight: 138 });
+  width = window.innerWidth - 156;
+  act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
+  expect(result.current.style).toEqual({ paddingRight: 156 });
 });
 it("hides server login advice and persists the power setting", async () => {
   const user = userEvent.setup();

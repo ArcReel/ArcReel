@@ -1,6 +1,6 @@
 export const LOCAL_APP_SCHEME = "arcreel-app";
 export const LOCAL_APP_ORIGIN = "arcreel-app://local";
-export const DESKTOP_CHROME_HEIGHT = 38;
+export const WINDOWS_OVERLAY_HEIGHT = 48;
 export const DEFAULT_LOCAL_PORT = 12410;
 
 export type ChromeInsets = { left: number; right: number; height: number };
@@ -77,7 +77,7 @@ export interface DesktopHost {
   };
 
   window: {
-    getChromeInsets(): { left: number; right: number; height: number };
+    getChromeInsets(): ChromeInsets;
     setTheme(
       preference: "light" | "dark" | "system",
       resolvedDark: boolean,

@@ -1,3 +1,5 @@
+import { DesktopDragStrip } from "@/desktop/DesktopWindowBridge";
+import { useWindowChrome } from "@/desktop/host";
 import { useState, type FormEvent } from "react";
 import { ExternalLink, Eye, EyeOff, Globe, Lock, Moon, Sun, User } from "lucide-react";
 import { useStudioGlassReduced } from "@/studio-glass";
@@ -34,6 +36,7 @@ const field = {
 
 export function LoginPage() {
   const { t, i18n } = useTranslation(["common", "auth", "dashboard"]);
+  const chrome = useWindowChrome();
   const reduced = useStudioGlassReduced("motion");
   const opaque = useStudioGlassReduced("transparency");
   const [username, setUsername] = useState("");
@@ -93,6 +96,7 @@ export function LoginPage() {
       className="relative isolate flex min-h-dvh flex-col items-center justify-center"
       style={{ padding: "4.875rem 1.125rem clamp(1.875rem, 6vh, 3.625rem)", color: "light-dark(#112f37, #eefbfc)" }}
     >
+      <DesktopDragStrip />
       <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden" style={{ zIndex: -1 }}>
         <div
           className="absolute inset-0"
@@ -104,7 +108,7 @@ export function LoginPage() {
         <div className="absolute inset-0" style={{ background: "url(/login-grain.webp) 0 0 / 80px", opacity: 0.055 }} />
       </div>
 
-      <div className="absolute flex gap-3" style={{ top: "min(4vw, 1.625rem)", right: "min(4vw, 2rem)" }}>
+      <div className="absolute flex gap-3" style={{ top: chrome ? "52px" : "min(4vw, 1.625rem)", right: "min(4vw, 2rem)" }}>
         <Button
           type="button"
           variant="ghost"

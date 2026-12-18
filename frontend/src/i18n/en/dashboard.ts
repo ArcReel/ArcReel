@@ -1,6 +1,5 @@
 
 export default {
-  desktop_local: "Local",
   desktop_ready: "Update ready",
   desktop_awake: "Keep awake during tasks",
   desktop_awake_hint: "Keep the app running during generation, rendering and agent sessions. The screen can still lock.",

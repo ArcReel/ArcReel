@@ -1,3 +1,4 @@
+import { useGlobalShellClass } from "@/desktop/host";
 import type { ReactNode } from "react";
 import { useLocation } from "wouter";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS } from "@/app-routes";
@@ -9,7 +10,7 @@ export function GlobalShell({ children }: { children: ReactNode }) {
   const [path] = useLocation();
   const current = path.replace(/\/$/, "");
   return (
-    <div className="surface-canvas flex h-dvh flex-col gap-2 overflow-hidden p-2">
+    <div className={useGlobalShellClass()}>
       <GlobalTopBar />
       <LazyBoundary variant="pane" fallback={
         <GlobalBodySkeleton assets={current === ROUTE_APP_ASSETS} settings={current === ROUTE_APP_SETTINGS} />

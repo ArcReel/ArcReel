@@ -204,6 +204,7 @@ function StudioProject({
 
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);
   const shellVars = {
+    paddingLeft: layout.leftGutter,
     "--studio-gap": `${layout.gap}px`,
     "--studio-cols": [...outer, "minmax(0,1fr)"].join(" "),
   } as CSSProperties;

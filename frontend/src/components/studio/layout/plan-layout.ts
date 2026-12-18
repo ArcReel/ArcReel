@@ -37,6 +37,7 @@ export type StudioYieldStep =
   | "inspector-drawer";
 
 export interface StudioLayoutInput {
+  desktopChrome?: "darwin" | "win32" | null;
   viewportWidth: number;
   rootFontSize: number;
   stage: StudioStage | "settings" | "source" | "assets";
@@ -59,6 +60,7 @@ export interface StudioLayoutPlan {
   mode: "columns" | "drawers";
   sidebar: "full" | "rail";
   sidebarPx: number;
+  leftGutter: number;
   scale: number;
   inspectorMin: number;
   canExpandSidebar: boolean;
@@ -113,8 +115,12 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   };
   let draft = { ...base };
 
+  const rail = input.desktopChrome ? 64 : px(W.sidebarRail);
+  const full = px(input.desktopChrome ? 224 : W.sidebar);
+  // Recent macOS traffic lights span x=16..76. Center the 64px rail under them.
+  const leftGutter = () => input.desktopChrome === "darwin" && draft.sidebar === "rail" ? 14 : gap;
   const width = {
-    sidebar: () => px(draft.sidebar === "rail" ? W.sidebarRail : W.sidebar),
+    sidebar: () => draft.sidebar === "rail" ? rail : full,
     agent: () => (draft.agent === "pref" ? agentPref : draft.agent === "min" ? px(W.agentMin) : 0),
     inspector: () =>
       draft.inspector === "pref"
@@ -126,7 +132,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   };
   const stage = () => {
     const columns = [width.sidebar(), width.agent(), width.inspector(), width.bin()].filter((w) => w > 0);
-    return input.viewportWidth - 2 * gap - columns.reduce((sum, w) => sum + w + gap, 0);
+    return input.viewportWidth - leftGutter() - gap - columns.reduce((sum, w) => sum + w + gap, 0);
   };
 
   const yields: Record<StudioYieldStep, Partial<Draft>> = {
@@ -178,6 +184,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
     sidebarPx: width.sidebar(),
+    leftGutter: leftGutter(),
     scale,
     inspectorMin,
     canExpandSidebar: draft.sidebar === "full" || (!pinned && !inspectorDocked &&
