@@ -25,7 +25,7 @@ export const SUMMARY_ENUM_KEYS = {
     list: "tool_summary_timeline_view_list",
     detail: "tool_summary_timeline_view_detail",
     revisions: "tool_summary_timeline_view_revisions",
-    bgm: "tool_summary_timeline_view_bgm",
+    materials: "edit_materials",
   },
   episode_action: {
     create: "tool_summary_episode_action_create",

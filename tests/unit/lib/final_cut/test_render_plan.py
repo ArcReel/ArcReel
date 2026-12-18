@@ -15,7 +15,9 @@ PROFILE = OutputProfile(width=1080, height=1920, fps=30)
 
 
 def _clip(clip_id: str, unit_id: str, **fields: object) -> EditClip:
-    return EditClip.model_validate({"id": clip_id, "unit_id": unit_id, "source_volume": 1.0, **fields})
+    return EditClip.model_validate(
+        {"id": clip_id, "source": {"kind": "shot", "unit_id": unit_id}, "source_volume": 1.0, **fields}
+    )
 
 
 def _media(duration_us: int) -> UnitMaterial:

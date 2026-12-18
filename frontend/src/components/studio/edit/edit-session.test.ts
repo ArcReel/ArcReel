@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EditTimelineSummary } from "@/types/edit-timeline";
-import { resolveTimeline } from "./edit-session";
+import { clipSelectionKind, resolveTimeline } from "./edit-session";
 
 const summary = (id: string, updated_at: string) => ({ id, updated_at }) as EditTimelineSummary;
 const list = [summary("a", "2026-12-01T00:00:00Z"), summary("b", "2026-12-02T00:00:00Z")];
@@ -16,4 +16,8 @@ describe("resolveTimeline", () => {
     expect(resolveTimeline(list, null, null)?.id).toBe("b");
     expect(resolveTimeline([], "gone", "gone")).toBeNull();
   });
+});
+
+it("routes both historical music and new sound clips to the audio inspector", () => {
+  expect(["b1", "a12", "c1"].map(clipSelectionKind)).toEqual(["audio", "audio", "clip"]);
 });

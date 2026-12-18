@@ -3,7 +3,7 @@
 产物是一个 zip，只存草稿文件、生成出来的定格静帧和一份素材索引，不复制项目里的视频与旁白配音：
 
 - ``draft/``：pyJianYingDraft 写出的草稿文件。素材路径写成 ``{{ARCREEL_JIANYING_ASSETS}}/<素材名>`` 占位符；
-- ``assets/``：定格延长用的出点帧静帧；
+- ``assets/``：项目素材和定格延长用的出点帧静帧；
 - ``arcreel_jianying_draft.json``：素材名到来源的索引，来源是项目内不可变的版本快照路径，或产物内自带。
 
 下载时才代入本机草稿目录、草稿名与剪映版本（5.x 用 ``draft_content.json``，6+ 用 ``draft_info.json``），
@@ -52,7 +52,7 @@ INDEX_FORMAT = 1
 
 SUBTITLE_TRACK = "字幕"
 NARRATION_TRACK = "旁白"
-BGM_TRACK = "BGM"
+AUDIO_TRACK_NAMES = {"music": "BGM", "sfx": "音效", "ambience": "环境音", "voiceover": "外部配音"}
 SUBTITLE_FONT = FontType.SourceHanSansCN_Bold
 EXTRA_SUBTITLE_TRACK_RAISE = 0.2
 """每多一条字幕轨，整轨字幕比上一条再上移的距离，以剪映纵向位置计（半个画布高为 1）。"""
@@ -130,7 +130,9 @@ class _AssetStaging:
             except OSError:
                 shutil.copy2(source, self.directory / name)
             self._by_project_path[relative_path] = name
-            self.index[name] = {"project": relative_path}
+            self.index[name] = (
+                {"bundled": True} if relative_path.startswith(("materials/", "bgm/")) else {"project": relative_path}
+            )
         return str(self.directory / name)
 
     def bundled_file(self, source: Path, name: str) -> str:
@@ -174,7 +176,7 @@ def write_jianying_draft(
     """把摆好的片段写成剪映草稿产物；``hold_frames`` 按剪辑片段 ID 给出定格用的出点帧静帧。
 
     始终至少有一条字幕轨，带旁白版本至少有一条旁白轨；旁白或字幕互相重叠时按需增轨，每条轨内不重叠。
-    有 BGM 时另有一条 BGM 轨，音量与淡入淡出写进片段的音量与淡入淡出字段。
+    重叠音频分轨，音量与淡入淡出写进片段的音量与淡入淡出字段。
     新增的字幕轨整轨上移，第 n 条比第一条高 ``(n - 1) × EXTRA_SUBTITLE_TRACK_RAISE``。
     草稿目录与素材暂存都放在 ``workspace`` 下，由调用方负责清理。
     """
@@ -185,11 +187,19 @@ def write_jianying_draft(
     script = draft.DraftFolder(str(root / "drafts")).create_draft(DRAFT_DIR, width=width, height=height)
     subtitle_tracks = stack_tracks(placement.subtitles) or ((),)
     narration_tracks = (stack_tracks(placement.narrations) or ((),)) if with_narration_track else ()
+    audio_tracks = stack_tracks(placement.audio_clips)
+    audio_names = []
+    counts: dict[str, int] = {}
+    for lane in audio_tracks:
+        roles = {item.role for item in lane}
+        base = AUDIO_TRACK_NAMES[lane[0].role] if len(roles) == 1 else "音频"
+        counts[base] = counts.get(base, 0) + 1
+        audio_names.append(_track_name(base, counts[base] - 1))
     tracks = [
         TrackSpec(TrackType.video),
         *(TrackSpec(TrackType.text, _track_name(SUBTITLE_TRACK, index)) for index in range(len(subtitle_tracks))),
         *(TrackSpec(TrackType.audio, _track_name(NARRATION_TRACK, index)) for index in range(len(narration_tracks))),
-        *((TrackSpec(TrackType.audio, BGM_TRACK),) if placement.bgm else ()),
+        *(TrackSpec(TrackType.audio, name) for name in audio_names),
     ]
     script.append_tracks(tracks)
 
@@ -229,22 +239,20 @@ def write_jianying_draft(
                 _track_name(NARRATION_TRACK, index),
             )
 
-    for bgm in placement.bgm:
-        material = AudioMaterial(staging.project_file(bgm.audio_path))
-        # 素材时长以 pyJianYingDraft 的探测为准；与登记时 ffmpeg 测得的时长有出入时，截到素材末尾。
-        duration = min(bgm.duration_us, material.duration - bgm.source_in_us)
-        if duration <= 0:
-            continue
-        fade_out = min(bgm.fade_out_us, duration)
-        segment = AudioSegment(
-            material,
-            trange(bgm.start_us, duration),
-            source_timerange=trange(bgm.source_in_us, duration),
-            volume=bgm.volume,
-        )
-        if bgm.fade_in_us > 0 or fade_out > 0:
-            segment.add_fade(min(bgm.fade_in_us, duration - fade_out), fade_out)
-        script.add_segment(segment, BGM_TRACK)
+    for index, track in enumerate(audio_tracks):
+        for sound in track:
+            material = AudioMaterial(staging.project_file(sound.audio_path))
+            # Registration uses microseconds while the draft library rounds probe results to milliseconds.
+            material.duration = max(material.duration, sound.source_in_us + sound.duration_us)
+            segment = AudioSegment(
+                material,
+                trange(sound.start_us, sound.duration_us),
+                source_timerange=trange(sound.source_in_us, sound.duration_us),
+                volume=sound.volume,
+            )
+            if sound.fade_in_us or sound.fade_out_us:
+                segment.add_fade(sound.fade_in_us, sound.fade_out_us)
+            script.add_segment(segment, audio_names[index])
 
     style, border, shadow, transform_y = _subtitle_style(width, height)
     for index, track in enumerate(subtitle_tracks):
@@ -392,7 +400,7 @@ def package_jianying_draft(
 
 __all__ = [
     "ASSETS_PLACEHOLDER",
-    "BGM_TRACK",
+    "AUDIO_TRACK_NAMES",
     "NARRATION_TRACK",
     "SUBTITLE_FONT",
     "SUBTITLE_TRACK",

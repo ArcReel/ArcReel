@@ -36,7 +36,9 @@ def _unit(
 
 def _clip(clip_id: str, unit_id: str, **fields: object) -> EditClip:
     fields.setdefault("trim", ClipTrim(in_us=0, out_us=(2 if unit_id == "U1" else 1) * S))
-    return EditClip.model_validate({"id": clip_id, "unit_id": unit_id, "source_volume": 1.0, **fields})
+    return EditClip.model_validate(
+        {"id": clip_id, "source": {"kind": "shot", "unit_id": unit_id}, "source_volume": 1.0, **fields}
+    )
 
 
 def test_preview_does_not_apply_transitions_across_a_clip_without_a_known_range() -> None:

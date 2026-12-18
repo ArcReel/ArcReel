@@ -11,29 +11,28 @@
 省略 ``index`` 时原句须在该镜头里只出现一次。撤销失效改字时按已保存的序号和原句定位。
 只有 ``split`` 分割出的后半段沿用前段的改字，普通插入独立使用原句；删除片段时它的改字一并移除。
 
-BGM 片段按绝对起点摆放，与主轨的增删移动互不影响。整批应用后检查本批改动过的 BGM 片段：起点落在时间线内、
-淡入淡出容得下，且同一时刻只有一首。超出时间线末尾的部分不在这里拒绝，渲染时截断（见 :mod:`lib.edit_timeline.bgm`）。
+音频片段按绝对时间摆放，允许同时播放，超出主轨的部分在摆放时截断。
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 
-from lib.edit_timeline.bgm import bgm_clip_length_us
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.materials import duration_us, resolve
 from lib.edit_timeline.model import (
-    DEFAULT_BGM_FADE_MICROSECONDS,
-    DEFAULT_BGM_VOLUME,
     DEFAULT_SOURCE_VOLUME,
     SUBTITLE_TEXT_MAX_LENGTH,
     VOICEOVER_SOURCE_VOLUME,
-    BgmClip,
+    AudioClip,
+    AudioRole,
     ClipTrim,
     EditClip,
     EditTimelineContent,
+    MaterialClipSource,
+    ShotClipSource,
     SubtitleOverride,
     Transition,
     TransitionType,
@@ -42,6 +41,7 @@ from lib.edit_timeline.model import (
     seconds_to_microseconds,
 )
 from lib.edit_timeline.sources import EpisodeSources
+from lib.material.materials import MaterialRecord
 from lib.speech.speech_composition import SpeechMode
 
 MIN_TRIM_MICROSECONDS = 100_000
@@ -50,8 +50,8 @@ MIN_TRIM_MICROSECONDS = 100_000
 MAX_HOLD_MICROSECONDS = 10_000_000
 MIN_TRANSITION_MICROSECONDS = 100_000
 MAX_TRANSITION_MICROSECONDS = 2_000_000
-MIN_BGM_MICROSECONDS = 1_000_000
-"""BGM 片段截取后至少保留的时长。"""
+MIN_AUDIO_MICROSECONDS = 50_000
+"""音频片段截取后至少保留的时长。"""
 
 
 def default_source_volume(speech_mode: SpeechMode | None) -> float:
@@ -79,7 +79,9 @@ class TransitionSpec(_Operation):
 
 class InsertClip(_Operation):
     op: Literal["insert"]
-    unit_id: str = Field(min_length=1, description="视频单元 ID；同一视频单元可以插入多次")
+    unit_id: str | None = Field(default=None, min_length=1)
+    material_id: str | None = Field(default=None, min_length=1)
+    duration: FiniteFloat | None = None
     after: str | None = _AFTER
     source_volume: FiniteFloat | None = Field(
         default=None, description="原声音量 0–1；省略时画外音单位 0.3，台词与无人声单位 1.0"
@@ -137,38 +139,37 @@ class PlaceNarration(_Operation):
     )
 
 
-_BGM_CLIP = Field(min_length=1, description="BGM 片段 ID，如 b2")
+class RebindMaterial(_Operation):
+    op: Literal["rebind_material"]
+    clip: str = _CLIP
+    material_id: str = Field(min_length=1)
 
 
-class InsertBgm(_Operation):
-    op: Literal["insert_bgm"]
-    bgm_id: str = Field(min_length=1, description="BGM ID（如 bgm-3f9a0c21），取自 get_timeline(view=bgm)")
-    start: FiniteFloat = Field(description="在剪辑时间线上的绝对起点，秒，须在时间线内")
-    source_in: FiniteFloat = Field(default=0.0, description="从 BGM 的第几秒开始用，秒；省略时从头开始")
-    source_out: FiniteFloat | None = Field(
-        default=None, description="用到 BGM 的第几秒，须大于 source_in 且不超过 BGM 时长；省略时用到结尾"
-    )
-    volume: FiniteFloat = Field(
-        default=DEFAULT_BGM_VOLUME, description="音量 0–1，乘在已统一到 −16 LUFS 的响度上；省略时 0.25"
-    )
-    fade_in: FiniteFloat = Field(default=DEFAULT_BGM_FADE_MICROSECONDS / 1_000_000, description="淡入，秒；省略时 1")
-    fade_out: FiniteFloat = Field(default=DEFAULT_BGM_FADE_MICROSECONDS / 1_000_000, description="淡出，秒；省略时 1")
+class _AudioFields(_Operation):
+    trim: TrimSpec | None = None
+    volume: FiniteFloat | None = None
+    fade_in: FiniteFloat | None = None
+    fade_out: FiniteFloat | None = None
 
 
-class SetBgm(_Operation):
-    op: Literal["set_bgm"]
-    clip: str = _BGM_CLIP
-    start: FiniteFloat | None = Field(default=None, description="新的绝对起点，秒；省略不改")
-    source_in: FiniteFloat | None = Field(default=None, description="新的入点，秒；省略不改")
-    source_out: FiniteFloat | None = Field(default=None, description="新的出点，秒；省略不改")
-    volume: FiniteFloat | None = Field(default=None, description="新的音量 0–1；省略不改")
-    fade_in: FiniteFloat | None = Field(default=None, description="新的淡入，秒；省略不改")
-    fade_out: FiniteFloat | None = Field(default=None, description="新的淡出，秒；省略不改")
+class AddAudio(_AudioFields):
+    op: Literal["add_audio"]
+    material_id: str = Field(min_length=1)
+    role: AudioRole
+    start: FiniteFloat
 
 
-class DeleteBgm(_Operation):
-    op: Literal["delete_bgm"]
-    clip: str = _BGM_CLIP
+class UpdateAudio(_AudioFields):
+    op: Literal["update_audio"]
+    clip: str = _CLIP
+    role: AudioRole | None = None
+    start: FiniteFloat | None = None
+    material_id: str | None = Field(default=None, min_length=1)
+
+
+class DeleteAudio(_Operation):
+    op: Literal["delete_audio"]
+    clip: str = _CLIP
 
 
 class SetSubtitle(_Operation):
@@ -195,9 +196,10 @@ type TimelineOperation = Annotated[
     | SetHold
     | SetTransition
     | PlaceNarration
-    | InsertBgm
-    | SetBgm
-    | DeleteBgm
+    | RebindMaterial
+    | AddAudio
+    | UpdateAudio
+    | DeleteAudio
     | SetSubtitle,
     Field(discriminator="op"),
 ]
@@ -211,7 +213,7 @@ class AppliedBatch:
 
     content: EditTimelineContent
     next_clip_number: int
-    next_bgm_number: int
+    next_audio_number: int
     targets: frozenset[str]
     changed: frozenset[str]
     deleted: frozenset[str]
@@ -227,15 +229,15 @@ def _invalid(index: int, message: str, *, clip_id: str | None = None, **params: 
 
 class _Batch:
     def __init__(
-        self, content: EditTimelineContent, next_clip_number: int, next_bgm_number: int, sources: EpisodeSources
+        self, content: EditTimelineContent, next_clip_number: int, next_audio_number: int, sources: EpisodeSources
     ) -> None:
         self.clips: list[EditClip] = list(content.clips)
-        self.bgm: list[BgmClip] = list(content.bgm)
+        self.audio_clips: list[AudioClip] = list(content.audio_clips)
         self.subtitles: dict[tuple[str, int], SubtitleOverride] = {
             (item.clip, item.index): item for item in content.subtitle_overrides
         }
         self.next_clip_number = next_clip_number
-        self.next_bgm_number = next_bgm_number
+        self.next_audio_number = next_audio_number
         self.sources = sources
         self.targets: set[str] = set()
         self.last_operation: dict[str, int] = {}
@@ -367,7 +369,14 @@ class _Batch:
                 self._move(index, operation)
             case SetTrim(clip=clip_id, trim=spec):
                 position = self._position(index, clip_id)
-                trim = self._trim(index, clip_id, self.clips[position].unit_id, spec)
+                source = self.clips[position].source
+                if isinstance(source, MaterialClipSource):
+                    media = resolve(self.sources.materials, source)
+                    if media is None:
+                        raise _invalid(index, "素材缺失，请先重新绑定", clip_id=clip_id)
+                    trim = self._visual_range(index, media, spec, None)
+                else:
+                    trim = self._trim(index, clip_id, source.unit_id, spec)
                 self._replace(index, position, trim=trim)
             case SetVolume(clip=clip_id, volume=volume):
                 position = self._position(index, clip_id)
@@ -382,12 +391,12 @@ class _Batch:
                 self._replace(index, position, transition_to_next=transition)
             case PlaceNarration():
                 self._place_narration(index, operation)
-            case InsertBgm():
-                self._insert_bgm(index, operation)
-            case SetBgm():
-                self._set_bgm(index, operation)
-            case DeleteBgm(clip=clip_id):
-                self._touch_bgm(index, self.bgm.pop(self._bgm_position(index, clip_id)))
+            case RebindMaterial():
+                self._rebind(index, operation)
+            case AddAudio() | UpdateAudio():
+                self._audio(index, operation)
+            case DeleteAudio(clip=clip_id):
+                self._touch_audio(index, self.audio_clips.pop(self._audio_position(index, clip_id)))
             case SetSubtitle():
                 self._set_subtitle(index, operation)
 
@@ -458,7 +467,7 @@ class _Batch:
         position = self._position(index, operation.clip)
         clip = self.clips[position]
         trim = clip.trim
-        if trim is None or clip.unit_id not in self.sources.media:
+        if trim is None or (clip.unit_id is not None and clip.unit_id not in self.sources.media):
             raise _invalid(index, "片段没有可分割的源区间", clip_id=clip.id, field="clip", allowed="有明确入出点的镜头")
         # 切点按毫秒提交，向区间内取整，不改写素材原有的微秒级边界。
         low = ((trim.in_us + MIN_TRIM_MICROSECONDS + 999) // 1000) / 1000
@@ -475,8 +484,10 @@ class _Batch:
         self._replace(index, position, trim=trim.model_copy(update={"out_us": cut}), hold_us=0, transition_to_next=None)
         right = EditClip(
             id=f"c{self.next_clip_number}",
-            unit_id=clip.unit_id,
-            trim=trim.model_copy(update={"in_us": cut}),
+            source=clip.source,
+            trim=ClipTrim(in_us=0, out_us=trim.out_us - cut)
+            if isinstance(clip.source, MaterialClipSource) and clip.source.media_type == "image"
+            else trim.model_copy(update={"in_us": cut}),
             source_volume=clip.source_volume,
             hold_us=clip.hold_us,
             transition_to_next=clip.transition_to_next,
@@ -488,26 +499,33 @@ class _Batch:
                 self.subtitles[(right.id, at)] = item.model_copy(update={"clip": right.id})
 
     def _insert(self, index: int, operation: InsertClip) -> None:
+        if (operation.unit_id is None) == (operation.material_id is None):
+            raise _invalid(index, "指定 unit_id 或 material_id 其中之一", field="unit_id")
         unit = self.sources.unit(operation.unit_id)
-        if unit is None:
+        if operation.material_id is not None:
+            media = self._material(index, operation.material_id)
+            source = self._visual_source(index, media)
+            trim = self._visual_range(index, media, operation.trim, operation.duration)
+        elif unit is not None and operation.duration is None:
+            source = ShotClipSource(unit_id=unit.unit_id)
+            trim = self._trim(index, None, unit.unit_id, operation.trim)
+        else:
             raise _invalid(
                 index,
-                f"视频单元 {operation.unit_id} 不在集（id={self.sources.script.episode}）的脚本里",
+                f"视频单元 {operation.unit_id} 不存在或指定了静图时长",
                 field="unit_id",
                 allowed=f"集（id={self.sources.script.episode}）脚本中的视频单元 ID",
             )
-        clip_id = f"c{self.next_clip_number}"
         clip = EditClip(
-            id=clip_id,
-            unit_id=unit.unit_id,
-            trim=self._trim(index, None, unit.unit_id, operation.trim),
-            source_volume=(
-                self._volume(index, None, operation.source_volume)
-                if operation.source_volume is not None
-                else default_source_volume(unit.speech_mode)
-            ),
+            id=f"c{self.next_clip_number}",
+            source=source,
+            trim=trim,
+            source_volume=self._volume(index, None, operation.source_volume)
+            if operation.source_volume is not None
+            else default_source_volume(unit.speech_mode if unit else None),
             hold_us=self._hold(index, None, operation.hold),
-            carries_narration=not any(item.carries_narration for item in self.clips if item.unit_id == unit.unit_id),
+            carries_narration=unit is not None
+            and not any(item.carries_narration for item in self.clips if item.unit_id == unit.unit_id),
             transition_to_next=self._transition(index, None, operation.transition_to_next),
         )
         before = self._next_ids()
@@ -557,107 +575,119 @@ class _Batch:
         self.clips.insert(destination, self._touch(index, moving) if destination != position else moving)
         self._reset_broken_cuts(index, before)
 
-    def _bgm_position(self, index: int, clip_id: str) -> int:
+    def _audio_position(self, index: int, clip_id: str) -> int:
         self.targets.add(clip_id)
-        for position, clip in enumerate(self.bgm):
+        for position, clip in enumerate(self.audio_clips):
             if clip.id == clip_id:
                 return position
         raise _invalid(
             index,
-            "BGM 片段不存在（或已在本批前面的操作中删除）",
+            "音频片段不存在（或已在本批前面的操作中删除）",
             clip_id=clip_id,
             field="clip",
-            allowed="当前修订里的 BGM 片段 ID",
+            allowed="当前修订里的音频片段 ID",
         )
 
-    def _touch_bgm(self, index: int, clip: BgmClip) -> BgmClip:
+    def _touch_audio(self, index: int, clip: AudioClip) -> AudioClip:
         self.last_operation[clip.id] = index
         return clip
 
-    def _bgm_duration_us(self, index: int, clip_id: str | None, bgm_id: str) -> int:
-        media = self.sources.bgm.get(bgm_id)
-        if media is None:
+    def _material(self, index: int, key: str) -> MaterialRecord:
+        item = self.sources.materials.get(key)
+        if not item:
             raise _invalid(
-                index,
-                f"BGM {bgm_id} 不在项目里（或文件已不在）",
-                clip_id=clip_id,
-                field="bgm_id",
-                allowed="get_timeline(view='bgm') 列出的 BGM ID",
+                index, f"项目素材 {key} 不可用", field="material_id", allowed="get_timeline(view='materials')"
             )
-        return media.duration_us
+        return item
 
-    def _bgm_range(
-        self, index: int, clip_id: str | None, bgm_id: str, source_in: float, source_out: float | None
-    ) -> tuple[int, int]:
-        whole_us = self._bgm_duration_us(index, clip_id, bgm_id)
-        whole = microseconds_to_seconds(whole_us)
-        out = whole if source_out is None else source_out
-        in_range = 0 <= source_in < out <= whole + 0.001
-        in_us = seconds_to_microseconds(source_in) if in_range else 0
-        out_us = min(seconds_to_microseconds(out), whole_us) if in_range else 0
-        minimum = microseconds_to_seconds(MIN_BGM_MICROSECONDS)
-        allowed = f"0 ≤ source_in < source_out ≤ {whole}，且至少保留 {minimum} 秒"
-        if not in_range or out_us - in_us < min(MIN_BGM_MICROSECONDS, whole_us):
-            raise _invalid(
-                index,
-                f"入出点 {source_in}–{out} 秒超出范围，BGM {bgm_id} 共 {whole} 秒；合法范围：{allowed}",
-                clip_id=clip_id,
-                field="source_in/source_out",
-                allowed=allowed,
-            )
-        return in_us, out_us
-
-    def _bgm_volume(self, index: int, clip_id: str | None, value: float) -> float:
-        if not 0.0 <= value <= 1.0:
-            raise _invalid(
-                index, f"BGM 音量 {value} 超出范围；合法范围：0–1", clip_id=clip_id, field="volume", allowed="0–1"
-            )
-        return value
-
-    def _seconds_at_least_zero(self, index: int, clip_id: str | None, field: str, value: float) -> int:
-        if value < 0:
-            raise _invalid(index, f"{field} 不能为负数", clip_id=clip_id, field=field, allowed="≥ 0")
-        return seconds_to_microseconds(value)
-
-    def _insert_bgm(self, index: int, operation: InsertBgm) -> None:
-        in_us, out_us = self._bgm_range(index, None, operation.bgm_id, operation.source_in, operation.source_out)
-        clip = BgmClip(
-            id=f"b{self.next_bgm_number}",
-            bgm_id=operation.bgm_id,
-            start_us=self._seconds_at_least_zero(index, None, "start", operation.start),
-            in_us=in_us,
-            out_us=out_us,
-            volume=self._bgm_volume(index, None, operation.volume),
-            fade_in_us=self._seconds_at_least_zero(index, None, "fade_in", operation.fade_in),
-            fade_out_us=self._seconds_at_least_zero(index, None, "fade_out", operation.fade_out),
+    def _visual_source(self, index: int, item: MaterialRecord) -> MaterialClipSource:
+        if item.media_type == "audio":
+            raise _invalid(index, "主轨需要图片或视频", field="material_id")
+        return MaterialClipSource(
+            material_id=item.id, media_type=item.media_type, content_version_id=item.content_version_id
         )
-        self.next_bgm_number += 1
-        self.bgm.append(self._touch_bgm(index, clip))
 
-    def _set_bgm(self, index: int, operation: SetBgm) -> None:
-        clip_id = operation.clip
-        position = self._bgm_position(index, clip_id)
-        current = self.bgm[position]
-        changes: dict[str, Any] = {}
-        if operation.source_in is not None or operation.source_out is not None:
-            changes["in_us"], changes["out_us"] = self._bgm_range(
-                index,
-                clip_id,
-                current.bgm_id,
-                operation.source_in if operation.source_in is not None else microseconds_to_seconds(current.in_us),
-                operation.source_out if operation.source_out is not None else microseconds_to_seconds(current.out_us),
+    def _visual_range(
+        self, index: int, item: MaterialRecord, spec: TrimSpec | None, duration: float | None
+    ) -> ClipTrim:
+        image = item.media_type == "image"
+        if duration is not None and (not image or spec):
+            raise _invalid(index, "duration 仅用于未指定 trim 的静图", field="duration")
+        end = seconds_to_microseconds(3 if duration is None else duration) if image else duration_us(item)
+        return self._range(index, item, spec, 0, end, MIN_TRIM_MICROSECONDS)
+
+    def _range(
+        self, index: int, item: MaterialRecord, spec: TrimSpec | None, start: int, end: int, minimum: int
+    ) -> ClipTrim:
+        if spec:
+            start, end = seconds_to_microseconds(spec.source_in), seconds_to_microseconds(spec.source_out)
+        image = item.media_type == "image"
+        limit = 60_000_000 if image else duration_us(item)
+        if spec and not image and limit < end <= limit + 500:
+            end = limit
+        if start < 0 or (image and start != 0) or end > limit or end - start < minimum:
+            raise _invalid(
+                index, "截取区间超出素材范围或过短", field="trim", allowed=f"0–{limit / 1e6}s, ≥{minimum / 1e6}s"
             )
-        if operation.start is not None:
-            changes["start_us"] = self._seconds_at_least_zero(index, clip_id, "start", operation.start)
+        return ClipTrim(in_us=start, out_us=end)
+
+    def _rebind(self, index: int, operation: RebindMaterial) -> None:
+        if not operation.clip.startswith("c"):
+            self._audio(index, UpdateAudio(op="update_audio", clip=operation.clip, material_id=operation.material_id))
+            return
+        pos = self._position(index, operation.clip)
+        clip = self.clips[pos]
+        if not isinstance(clip.source, MaterialClipSource) or not clip.trim:
+            raise _invalid(index, "只能重新绑定素材片段", clip_id=clip.id)
+        media = self._material(index, operation.material_id)
+        source = self._visual_source(index, media)
+        start = 0 if media.media_type == "image" else clip.trim.in_us
+        trim = self._range(index, media, None, start, start + clip.trim.out_us - clip.trim.in_us, MIN_TRIM_MICROSECONDS)
+        self._replace(index, pos, source=source, trim=trim)
+
+    def _audio(self, index: int, operation: AddAudio | UpdateAudio) -> None:
+        pos = self._audio_position(index, operation.clip) if isinstance(operation, UpdateAudio) else None
+        old = self.audio_clips[pos] if pos is not None else None
+        key = operation.material_id or (old.material_id if old else "")
+        media = self._material(index, key)
+        if media.media_type != "audio" or (
+            old and not operation.material_id and not resolve(self.sources.materials, old)
+        ):
+            raise _invalid(index, "请选择可用的音频素材", field="material_id")
+        role = operation.role or (old.role if old else "music")
+        trim = self._range(
+            index,
+            media,
+            operation.trim,
+            old.in_us if old else 0,
+            old.out_us if old else duration_us(media),
+            MIN_TRIM_MICROSECONDS if role == "music" else MIN_AUDIO_MICROSECONDS,
+        )
+        changes: dict[str, Any] = old.model_dump() if old else {"id": f"a{self.next_audio_number}"}
+        for field in ("start", "fade_in", "fade_out"):
+            value = getattr(operation, field)
+            if value is not None:
+                if value < 0:
+                    raise _invalid(index, "时间不能为负", field=field)
+                changes[field + "_us"] = seconds_to_microseconds(value)
         if operation.volume is not None:
-            changes["volume"] = self._bgm_volume(index, clip_id, operation.volume)
-        if operation.fade_in is not None:
-            changes["fade_in_us"] = self._seconds_at_least_zero(index, clip_id, "fade_in", operation.fade_in)
-        if operation.fade_out is not None:
-            changes["fade_out_us"] = self._seconds_at_least_zero(index, clip_id, "fade_out", operation.fade_out)
-        updated = current.model_copy(update=changes)
-        if updated != current:
-            self.bgm[position] = self._touch_bgm(index, updated)
+            if not 0 <= operation.volume <= 1:
+                raise _invalid(index, "音量超出范围", field="volume", allowed="0–1")
+            changes["volume"] = operation.volume
+        changes.update(
+            role=role,
+            material_id=key,
+            legacy_bgm_id=None,
+            content_version_id=media.content_version_id,
+            in_us=trim.in_us,
+            out_us=trim.out_us,
+        )
+        clip = AudioClip.model_validate(changes)
+        if pos is None:
+            self.audio_clips.append(self._touch_audio(index, clip))
+            self.next_audio_number += 1
+        elif old != clip:
+            self.audio_clips[pos] = self._touch_audio(index, clip)
 
     def check_transition_windows(self) -> None:
         """被本批改动过的片段须容得下两侧转场各占的一半；已删除单元与素材未知的片段不查。"""
@@ -686,9 +716,9 @@ class _Batch:
     def _timeline_duration_us(self) -> int:
         return sum(clip.duration_us for clip in self.clips)
 
-    def check_bgm(self) -> None:
-        """被本批改动过的 BGM 片段：起点在时间线内，且不与其他 BGM 片段重叠。"""
-        touched = [clip for clip in self.bgm if clip.id in self.last_operation]
+    def check_audio(self) -> None:
+        """被本批改动过的音频片段：起点在时间线内。"""
+        touched = [clip for clip in self.audio_clips if clip.id in self.last_operation]
         if not touched:
             return
         total_us = self._timeline_duration_us()
@@ -703,27 +733,9 @@ class _Batch:
                     field="start",
                     allowed=f"0 ≤ start < {total}",
                 )
-        ordered = sorted(self.bgm, key=_bgm_order)
-        for previous, following in pairwise(ordered):
-            previous_end = previous.start_us + bgm_clip_length_us(previous)
-            if previous_end <= following.start_us:
-                continue
-            indexes = [self.last_operation[clip.id] for clip in (previous, following) if clip.id in self.last_operation]
-            if not indexes:
-                continue
-            subject = following if following.id in self.last_operation else previous
-            other = previous if subject is following else following
-            raise _invalid(
-                max(indexes),
-                f"与 BGM 片段 {other.id}（{microseconds_to_seconds(other.start_us)}–"
-                f"{microseconds_to_seconds(other.start_us + bgm_clip_length_us(other))} 秒）重叠，同一时刻只能有一首 BGM",
-                clip_id=subject.id,
-                field="start",
-                allowed=f"不与 {other.id} 重叠的起点或更短的截取",
-            )
 
 
-def _bgm_order(clip: BgmClip) -> tuple[int, int]:
+def _audio_order(clip: AudioClip) -> tuple[int, int]:
     return clip.start_us, clip_number(clip.id)
 
 
@@ -733,30 +745,31 @@ def apply_operations(
     operations: Sequence[TimelineOperation],
     sources: EpisodeSources,
     *,
-    next_bgm_number: int,
+    next_audio_number: int,
 ) -> AppliedBatch:
     """依次应用并校验整批操作。"""
-    batch = _Batch(content, next_clip_number, next_bgm_number, sources)
+    batch = _Batch(content, next_clip_number, next_audio_number, sources)
     deleted = set()
     for index, operation in enumerate(operations):
         batch.apply(index, operation)
         # 同一批内刚插入又删除的片段从未发布，不列在客户端要移除的 ID 中。
         if isinstance(operation, DeleteClip) and clip_number(operation.clip) < next_clip_number:
             deleted.add(operation.clip)
-        if isinstance(operation, DeleteBgm) and clip_number(operation.clip) < next_bgm_number:
+        if isinstance(operation, DeleteAudio) and clip_number(operation.clip) < next_audio_number:
             deleted.add(operation.clip)
     batch.check_transition_windows()
-    batch.check_bgm()
+    batch.check_audio()
     # 片段删除后它的改字不再有显示的地方，一并移除
     remaining = {clip.id for clip in batch.clips}
     return AppliedBatch(
         content=EditTimelineContent(
             clips=tuple(batch.clips),
-            bgm=tuple(sorted(batch.bgm, key=_bgm_order)),
+            overlays=content.overlays,
+            audio_clips=tuple(sorted(batch.audio_clips, key=_audio_order)),
             subtitle_overrides=tuple(batch.subtitles[key] for key in sorted(batch.subtitles) if key[0] in remaining),
         ),
         next_clip_number=batch.next_clip_number,
-        next_bgm_number=batch.next_bgm_number,
+        next_audio_number=batch.next_audio_number,
         targets=frozenset(batch.targets),
         changed=frozenset(batch.last_operation) | batch.changed_subtitle_clips,
         deleted=frozenset(deleted),
@@ -765,8 +778,8 @@ def apply_operations(
 
 def restore_changes(before: EditTimelineContent, after: EditTimelineContent) -> tuple[frozenset[str], frozenset[str]]:
     """恢复整版时比较字段和共有片段的相对位置，返回受影响与删除的 ID。"""
-    old = {clip.id: clip for clip in (*before.clips, *before.bgm)}
-    new = {clip.id: clip for clip in (*after.clips, *after.bgm)}
+    old = {clip.id: clip for clip in (*before.clips, *before.audio_clips)}
+    new = {clip.id: clip for clip in (*after.clips, *after.audio_clips)}
     changed = {key for key, clip in new.items() if old.get(key) != clip}
     subtitle_changes = set(before.subtitle_overrides) ^ set(after.subtitle_overrides)
     changed.update(item.clip for item in subtitle_changes if item.clip in new)
@@ -779,24 +792,24 @@ def restore_changes(before: EditTimelineContent, after: EditTimelineContent) -> 
 
 
 def sorted_clip_ids(clip_ids: set[str] | frozenset[str]) -> tuple[str, ...]:
-    """剪辑片段在前、BGM 片段在后，各按编号排列。"""
-    return tuple(sorted(clip_ids, key=lambda clip_id: (clip_id.startswith("b"), clip_number(clip_id))))
+    """剪辑片段在前、音频片段在后，各按编号排列。"""
+    return tuple(sorted(clip_ids, key=lambda clip_id: (not clip_id.startswith("c"), clip_number(clip_id))))
 
 
 __all__ = [
     "MAX_HOLD_MICROSECONDS",
     "MAX_TRANSITION_MICROSECONDS",
-    "MIN_BGM_MICROSECONDS",
+    "MIN_AUDIO_MICROSECONDS",
     "MIN_TRANSITION_MICROSECONDS",
     "MIN_TRIM_MICROSECONDS",
+    "AddAudio",
     "AppliedBatch",
-    "DeleteBgm",
+    "DeleteAudio",
     "DeleteClip",
-    "InsertBgm",
     "InsertClip",
     "MoveClip",
     "PlaceNarration",
-    "SetBgm",
+    "RebindMaterial",
     "SetHold",
     "SetSubtitle",
     "SetTransition",
@@ -807,6 +820,7 @@ __all__ = [
     "TimelineOperationAdapter",
     "TransitionSpec",
     "TrimSpec",
+    "UpdateAudio",
     "apply_operations",
     "default_source_volume",
     "restore_changes",

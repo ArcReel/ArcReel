@@ -7,7 +7,7 @@ export function timecode(seconds: number): string {
 }
 
 export function clipLabel(clip: EditClip, index?: number): string {
-  const shot = clip.unit_id?.trim() || (index !== undefined ? `#${index + 1}` : "");
+  const shot = clip.name || clip.material_id || clip.unit_id?.trim() || (index !== undefined ? `#${index + 1}` : "");
   return [shot, timecode(clip.start)].filter(Boolean).join(" · ");
 }
 

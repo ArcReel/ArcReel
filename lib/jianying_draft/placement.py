@@ -4,9 +4,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from lib.bgm.library import BgmSource
-from lib.edit_timeline.bgm import place_bgm
-from lib.edit_timeline.model import EditTimelineContent, Transition
+from lib.edit_timeline.audio import PlacedAudio, place_audio
+from lib.edit_timeline.materials import MaterialSources, duration_us, gain, resolve
+from lib.edit_timeline.model import AudioRole, EditTimelineContent, MaterialClipSource, Transition
 from lib.edit_timeline.subtitles import PlacedSubtitle, UnitCue, clip_subtitles
 from lib.jianying_draft.basis import DraftNarration, DraftUnitBasis
 
@@ -66,7 +66,7 @@ class PlacedClip:
     """主视频轨上的一个剪辑片段；``hold_us`` 大于 0 时其后接一段出点帧静帧，``transition_to_next`` 是到下一片段的转场。"""
 
     clip_id: str
-    unit_id: str
+    unit_id: str | None
     video_path: str
     start_us: int
     source_in_us: int
@@ -81,6 +81,8 @@ class PlacedClip:
     media_duration_us: int = 0
     is_image: bool = False
     content_version_id: str | None = None
+
+    material_id: str | None = None
 
     @property
     def source_out_us(self) -> int:
@@ -104,10 +106,10 @@ class PlacedNarration:
 
 
 @dataclass(frozen=True, slots=True)
-class PlacedBgmAudio:
-    """BGM 轨上实际出声的一段：``volume`` 已是响度增益乘以片段音量，淡入淡出以微秒计。"""
-
+class PlacedAudioClip:
     clip_id: str
+    material_id: str
+    role: AudioRole
     audio_path: str
     start_us: int
     source_in_us: int
@@ -116,6 +118,10 @@ class PlacedBgmAudio:
     fade_in_us: int
     fade_out_us: int
 
+    @property
+    def end_us(self) -> int:
+        return self.start_us + self.duration_us
+
 
 @dataclass(frozen=True, slots=True)
 class DraftPlacement:
@@ -123,7 +129,7 @@ class DraftPlacement:
     clips: tuple[PlacedClip, ...]
     narrations: tuple[PlacedNarration, ...]
     subtitles: tuple[PlacedSubtitle, ...]
-    bgm: tuple[PlacedBgmAudio, ...] = ()
+    audio_clips: tuple[PlacedAudioClip, ...] = ()
 
 
 def _within_timeline[T: (PlacedNarration, PlacedSubtitle)](items: list[T], duration_us: int) -> tuple[T, ...]:
@@ -136,7 +142,9 @@ def _within_timeline[T: (PlacedNarration, PlacedSubtitle)](items: list[T], durat
     return tuple(kept)
 
 
-def stack_tracks[T: (PlacedNarration, PlacedSubtitle)](items: Sequence[T]) -> tuple[tuple[T, ...], ...]:
+def stack_tracks[T: (PlacedNarration, PlacedSubtitle, PlacedAudioClip, PlacedAudio)](
+    items: Sequence[T],
+) -> tuple[tuple[T, ...], ...]:
     """把可能重叠的片段分到尽量少的轨上，每条轨内不重叠：按起点依次放进第一条已空出的轨，都不空就新开一条。"""
     tracks: list[list[T]] = []
     for item in sorted(items, key=lambda item: item.start_us):
@@ -151,7 +159,7 @@ def stack_tracks[T: (PlacedNarration, PlacedSubtitle)](items: Sequence[T]) -> tu
 def place_timeline(
     content: EditTimelineContent,
     units: Mapping[str, UnitMaterial],
-    bgm_sources: Mapping[str, BgmSource] | None = None,
+    materials: MaterialSources | None = None,
     *,
     allow_gaps: bool = False,
 ) -> DraftPlacement:
@@ -160,19 +168,40 @@ def place_timeline(
     narrations: list[PlacedNarration] = []
     subtitles: list[PlacedSubtitle] = []
     overrides = content.subtitle_index()
+    sources = materials or {}
     cursor = 0
     incoming = 0
     for index, slot in enumerate(content.slots()):
         clip = slot.clip
         cursor = slot.start_us + slot.duration_us
-        unit = units.get(clip.unit_id)
+        ref = clip.source
+        if isinstance(ref, MaterialClipSource):
+            key = ref.material_id
+            item = resolve(sources, ref)
+            unit = (
+                UnitMaterial(
+                    key,
+                    item.relative_path,
+                    None,
+                    duration_us(item),
+                    float(bool(item.has_audio)),
+                    (),
+                    is_image=item.media_type == "image",
+                    content_version_id=item.content_version_id,
+                )
+                if item
+                else None
+            )
+        else:
+            key = ref.unit_id
+            unit = units.get(key)
         if unit is None or clip.trim is None or (not unit.is_image and clip.trim.out_us > unit.video_duration_us):
             if not allow_gaps:
-                raise UnitMaterialUnavailableError(clip.unit_id, f"片段 {clip.id} 缺少可覆盖原区间的素材")
+                raise UnitMaterialUnavailableError(key, f"片段 {clip.id} 缺少可覆盖原区间的素材")
             if clip.trim is None:
                 continue
             if unit is None:
-                unit = UnitMaterial(clip.unit_id, "", None, 0, 0, ())
+                unit = UnitMaterial(key, "", None, 0, 0, ())
         # 转场只属于原来的相邻两段。区间未知的片段不参与摆放，两侧都不施加转场。
         following = content.clips[index + 1] if index + 1 < len(content.clips) else None
         transition = clip.transition_to_next if following and following.trim is not None else None
@@ -183,6 +212,7 @@ def place_timeline(
         placed = PlacedClip(
             clip_id=clip.id,
             unit_id=clip.unit_id,
+            material_id=ref.material_id if isinstance(ref, MaterialClipSource) else None,
             video_path=unit.video_path,
             start_us=slot.start_us,
             source_in_us=source_in,
@@ -204,32 +234,42 @@ def place_timeline(
         subtitles.extend(
             clip_subtitles(slot, unit.subtitles, overrides, follows_narration=unit.subtitles_follow_narration)
         )
-    sources = bgm_sources or {}
+    audio = {clip.id: clip for clip in content.audio_clips}
+    bound = {}
+    for sound in content.audio_clips:
+        record = resolve(sources, sound)
+        if not record or duration_us(record) < sound.out_us:
+            if not allow_gaps:
+                raise UnitMaterialUnavailableError(sound.material_id, f"音频片段 {sound.id} 缺少可覆盖原区间的素材")
+        else:
+            bound[sound.id] = record
     return DraftPlacement(
         duration_us=cursor,
         clips=tuple(clips),
         narrations=_within_timeline(narrations, cursor),
         subtitles=_within_timeline(subtitles, cursor),
-        bgm=tuple(
-            PlacedBgmAudio(
+        audio_clips=tuple(
+            PlacedAudioClip(
                 clip_id=placed.clip_id,
-                audio_path=source.path,
+                audio_path=source.relative_path,
+                role=placed.role,
+                material_id=placed.material_id,
                 start_us=placed.start_us,
                 source_in_us=placed.source_in_us,
                 duration_us=placed.duration_us,
-                volume=placed.volume * source.gain,
+                volume=placed.volume * gain(source, audio[placed.clip_id]),
                 fade_in_us=placed.fade_in_us,
                 fade_out_us=placed.fade_out_us,
             )
-            for placed in place_bgm(content.bgm, cursor)
-            if (source := sources.get(placed.bgm_id)) is not None
+            for placed in place_audio(content.audio_clips, cursor)
+            if (source := bound.get(placed.clip_id)) is not None
         ),
     )
 
 
 __all__ = [
     "DraftPlacement",
-    "PlacedBgmAudio",
+    "PlacedAudioClip",
     "PlacedClip",
     "PlacedNarration",
     "PlacedSubtitle",
