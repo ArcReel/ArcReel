@@ -51,7 +51,11 @@ async def _with_resource_refs(tasks: list[dict[str, Any]], translate: Callable[.
 @router.get("/tasks/stats")
 async def get_task_stats(user: CurrentUser, project_name: str | None = None):
     queue = get_task_queue()
-    stats = await queue.get_task_stats(project_name=project_name, user_id=user.id)
+    stats = await queue.get_task_stats(
+        project_name=project_name,
+        user_id=user.id,
+        scope_kind="project" if user.sub == EMBEDDED_AGENT_SUB else None,
+    )
     return {"stats": stats}
 
 
