@@ -9,13 +9,12 @@ import {
   Images,
   Layers,
   Music,
-  Search,
   SearchX,
   SlidersHorizontal,
   Star,
   Upload,
-  X,
 } from "lucide-react";
+import { cn } from "cn";
 import { materialsApi, materialUrl } from "@/api/materials";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -25,6 +24,7 @@ import type { LibraryItem, MediaType } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { LibraryHeader } from "../shared/LibraryHeader";
 import { StudioSelect } from "../shared/StudioSelect";
 import "./materials.css";
 
@@ -180,6 +180,7 @@ export function Gallery({
   revision,
   children,
   toolbar,
+  selection,
   leading,
   onUpload,
   picker,
@@ -189,6 +190,7 @@ export function Gallery({
   types?: MediaType[];
   revision?: number;
   toolbar?: ReactNode;
+  selection?: ReactNode;
   leading?: ReactNode;
   onUpload?: () => void;
   picker?: boolean;
@@ -257,11 +259,11 @@ export function Gallery({
   }, [query, key, paging.pages, project, sources, refresh, revision, snapshot]);
   const current = data?.key === key ? data : undefined;
   const items = current?.items.filter((i) => types.includes(i.media_type)) ?? [];
-  const input = useRef<HTMLInputElement>(null);
   const { grid, count } = useGalleryColumns(key);
   const columns = masonry(items, Math.min(count, picker ? 3 : Math.max(4, items.length)));
   const filterCount = Number(!!origin) + Number(favorite) + Number(sort !== "newest");
   const filtered = term || (types.length > 1 && media) || origin || favorite;
+  const showClear = !picker && !selection && (filtered || filterCount > 0);
   function clear() {
     search("");
     setMedia(types.length === 1 ? types[0] : "");
@@ -271,37 +273,74 @@ export function Gallery({
   }
   return (
     <>
-      <header className="flex max-h-[35dvh] shrink-0 flex-wrap items-center gap-2 overflow-auto border-b border-border/60 px-4 py-3 md:px-5">
-        {leading}
-        <div className="flex h-9 min-w-[min(100%,17rem)] max-w-sm flex-1 items-center gap-2 rounded-full bg-muted/70 pr-1.5 pl-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/60">
-          <Search aria-hidden className="size-4 shrink-0" />
-          <input
-            ref={input}
-            type="search"
-            className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
-            aria-label={t("mat_search")}
-            placeholder={t(sources ? "mat_search" : "mat_search_prompt")}
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-          {q && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="rounded-full"
-              aria-label={t("studio_lobby_clear_search")}
-              onClick={() => {
-                search("");
-                input.current?.focus();
-              }}
-            >
-              <X />
-            </Button>
-          )}
-        </div>
+      <LibraryHeader
+        compact={picker}
+        leading={leading}
+        label={t("mat_search")}
+        placeholder={t(sources ? "mat_search" : "mat_search_prompt")}
+        query={q}
+        search={search}
+        actions={
+          <>
+            <Popover>
+              <PopoverTrigger render={<Button variant="outline" className="rounded-full" />}>
+                <SlidersHorizontal />
+                {t("mat_filter_sort")}
+                {filterCount > 0 && (
+                  <span className="grid size-4 place-items-center rounded-full bg-primary text-[10px] text-primary-foreground tabular-nums">
+                    {filterCount}
+                  </span>
+                )}
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                aria-label={t("mat_filter_sort")}
+                className="glass-surface w-60 rounded-2xl p-3"
+              >
+                <StudioSelect
+                  className="w-full"
+                  label={t("mat_origin")}
+                  icon={<Layers aria-hidden />}
+                  value={origin}
+                  onChange={setOrigin}
+                  options={["", ...(sources ? categories : origins)].map((value) => ({
+                    value,
+                    label: t("mat_" + (value || "origin")),
+                  }))}
+                />
+                {!sources && (
+                  <>
+                    <StudioSelect
+                      className="w-full"
+                      label={t("mat_sort")}
+                      icon={<ArrowDownWideNarrow aria-hidden />}
+                      value={sort}
+                      onChange={setSort}
+                      options={["newest", "oldest", "name", "updated"].map((value) => ({
+                        value,
+                        label: t("mat_" + value),
+                      }))}
+                    />
+                    <Button
+                      variant="ghost"
+                      aria-pressed={favorite}
+                      className="justify-start rounded-full bg-muted/70 text-xs aria-pressed:bg-amber-400/20 aria-pressed:text-amber-700 dark:aria-pressed:text-amber-300"
+                      onClick={() => setFavorite(!favorite)}
+                    >
+                      <Star className={favorite ? "fill-current" : ""} />
+                      {t("mat_favorites")}
+                    </Button>
+                  </>
+                )}
+              </PopoverContent>
+            </Popover>
+            {toolbar}
+          </>
+        }
+      >
         {types.length > 1 && (
           <SegmentedControl
-            className="shot-seg"
+            className="max-w-full overflow-x-auto"
             label={t("mat_type")}
             value={media}
             onChange={setMedia}
@@ -314,67 +353,20 @@ export function Gallery({
             ]}
           />
         )}
-        <Popover>
-          <PopoverTrigger render={<Button variant="outline" className="rounded-full" />}>
-            <SlidersHorizontal />
-            {t("mat_filter_sort")}
-            {filterCount > 0 && (
-              <span className="grid size-4 place-items-center rounded-full bg-primary text-[10px] text-primary-foreground tabular-nums">
-                {filterCount}
-              </span>
-            )}
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            aria-label={t("mat_filter_sort")}
-            className="glass-surface w-60 rounded-2xl p-3"
-          >
-            <StudioSelect
-              className="w-full"
-              label={t("mat_origin")}
-              icon={<Layers aria-hidden />}
-              value={origin}
-              onChange={setOrigin}
-              options={["", ...(sources ? categories : origins)].map((value) => ({
-                value,
-                label: t("mat_" + (value || "origin")),
-              }))}
-            />
-            {!sources && (
-              <>
-                <StudioSelect
-                  className="w-full"
-                  label={t("mat_sort")}
-                  icon={<ArrowDownWideNarrow aria-hidden />}
-                  value={sort}
-                  onChange={setSort}
-                  options={["newest", "oldest", "name", "updated"].map((value) => ({
-                    value,
-                    label: t("mat_" + value),
-                  }))}
-                />
-                <Button
-                  variant="ghost"
-                  aria-pressed={favorite}
-                  className="justify-start rounded-full bg-muted/70 text-xs aria-pressed:bg-amber-400/20 aria-pressed:text-amber-700 dark:aria-pressed:text-amber-300"
-                  onClick={() => setFavorite(!favorite)}
-                >
-                  <Star className={favorite ? "fill-current" : ""} />
-                  {t("mat_favorites")}
-                </Button>
-              </>
-            )}
-          </PopoverContent>
-        </Popover>
-        {toolbar}
-      </header>
+        {selection}
+        {showClear && (
+          <Button variant="ghost" size="sm" className="ml-auto rounded-full text-muted-foreground" onClick={clear}>
+            {t("mat_clear_filters")}
+          </Button>
+        )}
+      </LibraryHeader>
       <div
         key={key}
         role="region"
         aria-label={t("mat_materials")}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 画廊独立滚动，需要键盘聚焦后翻页
         tabIndex={0}
-        className="mat-gallery min-h-0 flex-1 overflow-y-auto p-4 md:p-5"
+        className={cn("mat-gallery min-h-0 flex-1 overflow-y-auto px-5 pt-2", picker ? "pb-6" : "md:px-7")}
       >
         {!current ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground" role="status">
@@ -402,17 +394,16 @@ export function Gallery({
                         : "mat_empty_library",
                 )}
               </p>
-              {filtered ? (
+              {filtered && !showClear && (
                 <Button className="rounded-full" variant="outline" onClick={clear}>
                   {t("mat_clear_filters")}
                 </Button>
-              ) : (
-                onUpload && (
-                  <Button className="rounded-full" variant="outline" onClick={onUpload}>
-                    <Upload />
-                    {t("mat_upload_files")}
-                  </Button>
-                )
+              )}
+              {!filtered && onUpload && (
+                <Button className="rounded-full" variant="outline" onClick={onUpload}>
+                  <Upload />
+                  {t("mat_upload_files")}
+                </Button>
               )}
             </div>
           )

@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { useProjectsStore } from "@/stores/projects-store";
 import type { LibraryItem, MaterialImpact, MaterialRecord, MaterialTarget } from "@/types/materials";
 import { errMsg } from "@/utils/async";
-import { identity, kindOf, rows } from "../script/content";
+import { identity, kindOf, rows, textFor } from "../script/content";
 import { StudioSelect } from "../shared/StudioSelect";
 import { Input } from "@/components/ui/input";
 
@@ -19,14 +19,20 @@ export type Action =
 
 function Impact({ impact }: { impact: MaterialImpact }) {
   const { t } = useTranslation("dashboard");
-  const active = [
-    ...impact.active_usages.map((u) => u.file + " " + u.path),
-    ...impact.active_tasks.map((u) => u.task_id + " · " + u.status),
-  ];
+  const episodes = useProjectsStore((s) => s.currentProjectData?.episodes);
+  const active = new Set(impact.active_usages.map(({ file }) => {
+    if (file === "project.json") return t("studio_project_settings");
+    const episode = episodes?.find((e) => e.script_file === file || "scripts/" + e.script_file === file);
+    return episode ? t("studio_episode_number", { episode: episode.episode }) : t("studio_stage_script");
+  }));
+  const running = impact.active_tasks.filter((task) => task.status === "running").length;
+  if (impact.active_tasks.length) {
+    active.add(t("studio_tasks_summary", { running, queued: impact.active_tasks.length - running }));
+  }
   return (
     <div className="rounded-lg bg-muted p-3 text-xs wrap-anywhere">
       <p>
-        {t("mat_usage")} ({active.length}) {active.join(", ")}
+        {t("mat_usage")} ({impact.active_usages.length + impact.active_tasks.length}) {[...active].join(" · ")}
       </p>
       {[impact.current_timelines, impact.historical_revisions].map((entries, index) => (
         <p key={index}>
@@ -34,11 +40,9 @@ function Impact({ impact }: { impact: MaterialImpact }) {
           {entries
             .map(
               (row) =>
-                (row.name || row.timeline_id) +
-                " · " +
-                t("studio_episode_number", { episode: row.episode }) +
-                " · v" +
-                row.revision,
+                [row.name, t("studio_episode_number", { episode: row.episode }), "v" + row.revision]
+                  .filter(Boolean)
+                  .join(" · "),
             )
             .join(", ")}
         </p>
@@ -99,14 +103,19 @@ export function MaterialActions({
         const script = (await API.getScript(project, file, { signal }))?.script;
         const format = kindOf(data, script);
         if (!signal.aborted)
-          load(rows(script, format).map((row) => ({ id: identity(row, format), label: identity(row, format) })));
+          load(rows(script, format).map((row, index) => ({
+            id: identity(row, format),
+            label: [t("studio_shot_title", { id: index + 1 }), textFor(row, format).trim().slice(0, 48)]
+              .filter(Boolean)
+              .join(" · "),
+          })));
       }
     }
     void read().catch((e: unknown) => {
       if (!signal.aborted) warn(errMsg(e));
     });
     return () => controller.abort();
-  }, [action, project, data, episode, file, shots]);
+  }, [action, project, data, episode, file, shots, t]);
   async function commit() {
     lock(true);
     try {

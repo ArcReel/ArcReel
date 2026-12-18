@@ -45,10 +45,10 @@ it("only quotes the selected sheets, multiplying unit prices by the number of ca
     targets: ["character/Alice", "scene/Park"].map(unit_id => ({ unit_id, estimated_cost: { USD: 2 } })),
     skipped: [], estimated_cost: { USD: 4 }, unpriced_count: 0,
   }} />);
-  fireEvent.change(screen.getByLabelText("每目标候选数"), { target: { value: "3" } });
-  expect(screen.getByText("目标数").closest("dl")).toHaveTextContent(/目标数2每目标候选数3预计调用数6估算费用.*12/);
+  fireEvent.change(screen.getByLabelText("每项数量"), { target: { value: "3" } });
+  expect(screen.getByText("生成项").closest("dl")).toHaveTextContent(/生成项2每项数量3预计调用6估算费用.*12/);
   fireEvent.click(screen.getByRole("checkbox", { name: "Park" }));
-  expect(screen.getByText("目标数").closest("dl")).toHaveTextContent(/目标数1每目标候选数3预计调用数3估算费用.*6/);
+  expect(screen.getByText("生成项").closest("dl")).toHaveTextContent(/生成项1每项数量3预计调用3估算费用.*6/);
   fireEvent.click(screen.getByRole("button", { name: /生成 1 张/ }));
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ unit_ids: ["character/Alice"], count: 3 }));
   expect(await screen.findByRole("button", { name: "关闭" })).toBeVisible();

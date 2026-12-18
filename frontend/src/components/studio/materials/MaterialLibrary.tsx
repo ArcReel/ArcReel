@@ -36,7 +36,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
   const upload = () => input.current?.click();
   const navigation = project ? (
     <SegmentedControl
-      className="shot-seg"
+      className="mat-nav shrink-0"
       label={t("mat_origin")}
       value={tab}
       onChange={(v) => {
@@ -44,7 +44,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         choose(undefined);
       }}
       options={[
-        { value: "owned", label: t("studio_materials") },
+        { value: "owned", label: t("mat_owned") },
         { value: "sources", label: t("mat_sources") },
       ]}
     />
@@ -52,7 +52,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
     leading
   );
   const tools = !sources && (
-    <div className="ml-auto flex flex-wrap items-center gap-2">
+    <>
       <input
         hidden
         ref={input}
@@ -65,37 +65,36 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
           write(Promise.all(files.map((file) => materialsApi.upload(project, file))));
         }}
       />
-      {selected ? (
-        <div className="flex flex-wrap items-center gap-1 rounded-2xl bg-primary/8 py-1 pr-1 pl-3 text-xs">
-          <output className="font-medium tabular-nums">{t("mat_selected", { n: selected.length })}</output>
-          <Button size="sm" variant="ghost" disabled={!selected.length} onClick={() => choose([])}>
-            {t("mat_clear_selection")}
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={!selected.length}
-            onClick={() => ask({ kind: "delete", items: selected })}
-          >
-            <Trash2 />
-            {t("common:delete")}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>
-            {t("common:cancel")}
-          </Button>
-        </div>
-      ) : (
-        <>
-          <Button size="sm" className="rounded-full" variant="ghost" onClick={() => choose([])}>
-            <ListChecks />
-            {t("mat_batch")}
-          </Button>
-          <Button className="rounded-full px-4" onClick={upload}>
-            <Upload />
-            {t("common:upload")}
-          </Button>
-        </>
-      )}
+      <Button
+        className="rounded-full"
+        variant="ghost"
+        aria-pressed={!!selected}
+        onClick={() => choose(selected ? undefined : [])}
+      >
+        <ListChecks />
+        {selected ? t("common:done") : t("mat_batch")}
+      </Button>
+      <Button className="h-9 rounded-full px-4" onClick={upload}>
+        <Upload />
+        {t("common:upload")}
+      </Button>
+    </>
+  );
+  const selection = selected && (
+    <div className="ml-auto flex flex-wrap items-center gap-1 rounded-2xl bg-primary/8 py-1 pr-1 pl-3 text-xs">
+      <output className="font-medium tabular-nums">{t("mat_selected", { n: selected.length })}</output>
+      <Button size="sm" variant="ghost" disabled={!selected.length} onClick={() => choose([])}>
+        {t("mat_clear_selection")}
+      </Button>
+      <Button
+        size="sm"
+        variant="destructive"
+        disabled={!selected.length}
+        onClick={() => ask({ kind: "delete", items: selected })}
+      >
+        <Trash2 />
+        {t("common:delete")}
+      </Button>
     </div>
   );
   return (
@@ -107,6 +106,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         revision={revision}
         leading={navigation}
         toolbar={tools}
+        selection={selection}
         onUpload={sources ? undefined : upload}
       >
         {(item, items, card) => {

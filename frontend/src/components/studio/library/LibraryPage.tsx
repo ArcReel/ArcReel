@@ -12,16 +12,19 @@ export function LibraryPage() {
   const confirm = useConfirmLeave();
   const assets = query.get("library") === "assets" || query.has("tab") || query.has("q");
   const leading = (
-    <SegmentedControl
-      className="mat-nav shrink-0"
-      label={t("studio_materials")}
-      value={assets ? "assets" : "materials"}
-      options={[
-        { value: "materials", label: t("mat_materials") },
-        { value: "assets", label: t("mat_assets") },
-      ]}
-      onChange={(value) => confirm(() => navigate(value === "assets" ? path + "?library=assets" : path))}
-    />
+    <>
+      <h1 className="sr-only">{assets ? t("assets:library_title") : t("mat_global")}</h1>
+      <SegmentedControl
+        className="mat-nav shrink-0"
+        label={t("studio_materials")}
+        value={assets ? "assets" : "materials"}
+        options={[
+          { value: "materials", label: t("mat_materials") },
+          { value: "assets", label: t("mat_assets") },
+        ]}
+        onChange={(value) => confirm(() => navigate(value === "assets" ? path + "?library=assets" : path))}
+      />
+    </>
   );
   return assets ? <AssetLibraryPage leading={leading} /> : <MaterialLibrary leading={leading} />;
 }
