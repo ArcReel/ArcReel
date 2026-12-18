@@ -21,7 +21,6 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type {
   CreateMcpServerRequest,
-  McpOAuthRelayMode,
   McpScope,
   McpServerItem,
   McpTransport,
@@ -100,7 +99,6 @@ export function McpServerDialog({
   const [clearedSecretHeaderKeys, setClearedSecretHeaderKeys] = useState<string[]>([]);
 
   const [oauthEnabled, setOauthEnabled] = useState(initial?.oauth.enabled ?? false);
-  const [oauthRelayMode, setOauthRelayMode] = useState<McpOAuthRelayMode>(initial?.oauth.relay_mode ?? "direct");
   const [oauthClientId, setOauthClientId] = useState(initial?.oauth.client_id ?? "");
   const [oauthClientSecret, setOauthClientSecret] = useState("");
   const [clearOauthSecret, setClearOauthSecret] = useState(false);
@@ -140,7 +138,6 @@ export function McpServerDialog({
     secretHeaderRows,
     clearedSecretHeaderKeys,
     oauthEnabled,
-    oauthRelayMode,
     oauthClientId,
     oauthClientSecret,
     clearOauthSecret,
@@ -178,7 +175,7 @@ export function McpServerDialog({
       transport === "http"
         ? {
             enabled: oauthEnabled,
-            relay_mode: oauthRelayMode,
+            relay_mode: initial?.oauth.relay_mode ?? "direct",
             client_id: oauthClientId.trim() || null,
             ...(oauthClientSecret.trim() ? { client_secret: oauthClientSecret.trim() } : {}),
             clear_client_secret: clearOauthSecret,
@@ -468,27 +465,6 @@ export function McpServerDialog({
 
                         {oauthEnabled && (
                           <div className="flex flex-col gap-3">
-                            <div className="flex flex-col gap-1.5">
-                              <span className="text-sm font-medium">{t("dashboard:mcp_oauth_relay_mode_label")}</span>
-                              <Select
-                                value={oauthRelayMode}
-                                onValueChange={(v) => {
-                                  if (v === "direct" || v === "reverse_relay") setOauthRelayMode(v);
-                                }}
-                                disabled={saving}
-                              >
-                                <SelectTrigger className="w-64" aria-label={t("dashboard:mcp_oauth_relay_mode_label")}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="direct">{t("dashboard:mcp_oauth_relay_direct")}</SelectItem>
-                                  <SelectItem value="reverse_relay">
-                                    {t("dashboard:mcp_oauth_relay_gateway")}
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-
                             <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
                               <div className="flex flex-col gap-1.5">
                                 <label htmlFor="mcp-oauth-client-id" className="text-sm font-medium">

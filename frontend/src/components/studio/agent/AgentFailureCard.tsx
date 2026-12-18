@@ -9,7 +9,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { FailureObservation } from "@/types";
 import { copyText } from "@/utils/clipboard";
 
-
 const CONCLUSION_KEYS: Record<FailureObservation["phase"], ReadonlySet<string>> = {
   turn: new Set([
     "authentication_failed",
@@ -47,27 +46,15 @@ interface AgentFailureCardProps {
   onRetry?: () => void;
 }
 
-function display(value: unknown, fallback: string): string {
-  if (value === null || value === undefined || value === "") return fallback;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return `${value}`;
-  return JSON.stringify(value) ?? fallback;
-}
-
 export function AgentFailureCard({ failure, announce = false, onRetry }: Readonly<AgentFailureCardProps>) {
   const { t } = useTranslation("dashboard");
   const [copied, setCopied] = useState(false);
   const titleId = useId();
   const startup = failure.phase === "startup";
+  const key = failureConclusionKey(failure);
+  const reason = t(`agent_failure_conclusion_${key}`);
+  const status = failure.summary.status;
   const raw = JSON.stringify(failure, null, 2);
-  const unavailable = t("agent_failure_not_provided");
-  const facts: Array<[string, unknown]> = [
-    [t("agent_failure_source_label"), failure.summary.source],
-    [t("agent_failure_type_label"), failure.summary.type],
-  ];
-  if (failure.summary.status != null) {
-    facts.push([t("agent_failure_status_label"), failure.summary.status]);
-  }
 
   useEffect(() => {
     if (!copied) return;
@@ -85,21 +72,19 @@ export function AgentFailureCard({ failure, announce = false, onRetry }: Readonl
     <section
       role={announce ? "alert" : undefined}
       aria-labelledby={titleId}
-      className="flex max-w-[40em] min-w-0 flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5"
+      className="flex w-full max-w-[40em] min-w-0 flex-col gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5"
     >
-      <div className="flex items-start gap-2">
-        <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="min-w-0 flex-1">
-          <h3 id={titleId} className="text-sm font-medium text-foreground">
-            {t(startup ? "agent_failure_startup_title" : "agent_failure_turn_title")}
-          </h3>
-          <p className="mt-0.5 text-sm text-subtle-foreground">
-            {t(`agent_failure_conclusion_${failureConclusionKey(failure)}`)}
-          </p>
-        </div>
+      <div className="flex items-center gap-2">
+        <Icon aria-hidden className="size-4 shrink-0 text-destructive" />
+        <h3 id={titleId} title={reason} className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          {reason}
+        </h3>
+        {typeof status === "number" && (
+          <span className="font-mono text-xs text-subtle-foreground">{status}</span>
+        )}
       </div>
 
-      <Collapsible render={<div className="flex min-w-0 flex-col gap-2" />}>
+      <Collapsible render={<div className="min-w-0" />}>
         <div className="flex flex-wrap items-center gap-1">
           {startup && onRetry && (
             <Button variant="outline" size="xs" onClick={onRetry}>
@@ -114,10 +99,6 @@ export function AgentFailureCard({ failure, announce = false, onRetry }: Readonl
             <Settings data-icon="inline-start" aria-hidden />
             {t("agent_failure_open_settings")}
           </Link>
-          <Button variant="ghost" size="xs" onClick={copy}>
-            {copied ? <Check data-icon="inline-start" aria-hidden /> : <Copy data-icon="inline-start" aria-hidden />}
-            {t(copied ? "agent_failure_copied" : "agent_failure_copy")}
-          </Button>
           <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="ml-auto" />}>
             {t("agent_failure_details_label")}
             <ChevronRight
@@ -128,26 +109,19 @@ export function AgentFailureCard({ failure, announce = false, onRetry }: Readonl
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          <div className="flex flex-col gap-2 border-t border-destructive/20 pt-2 text-xs text-subtle-foreground">
-            <p className="text-muted-foreground">{t("agent_failure_observation_note")}</p>
-            <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">
-              {facts.map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="min-w-0 font-mono break-all">{display(value, unavailable)}</dd>
-                </div>
-              ))}
-              <div className="contents">
-                <dt className="text-muted-foreground">{t("agent_failure_message_label")}</dt>
-                <dd className="min-w-0 font-mono break-all whitespace-pre-wrap">
-                  {display(failure.summary.message, unavailable)}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-muted-foreground">{t("agent_failure_payload_label")}</p>
+          <div className="mt-2 flex flex-col gap-2 border-t border-destructive/20 pt-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="text-subtle-foreground">{t("agent_failure_payload_label")}</span>
+              <Button variant="ghost" size="xs" onClick={copy}>
+                {copied ? <Check data-icon="inline-start" aria-hidden /> : <Copy data-icon="inline-start" aria-hidden />}
+                {t(copied ? "agent_failure_copied" : "agent_failure_copy")}
+              </Button>
+            </div>
             <pre
               data-testid="failure-observation-json"
-              className="rounded-md bg-background/60 p-2 font-mono break-all whitespace-pre-wrap"
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 诊断信息可用键盘滚动
+              tabIndex={0}
+              className="max-h-56 overflow-auto rounded-md bg-background/80 p-2 font-mono break-all whitespace-pre-wrap text-foreground"
             >
               {raw}
             </pre>
