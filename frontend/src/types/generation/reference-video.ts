@@ -20,6 +20,8 @@ export interface UnitGeneratedAssets {
 
 export interface ReferenceVideoUnit {
   video_model?: string | null;
+  image_resolution?: string | null;
+  video_resolution?: string | null;
   unit_id: string;
   text: string;
   duration_seconds: number | null;

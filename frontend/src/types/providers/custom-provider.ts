@@ -78,6 +78,7 @@ export interface CustomProviderModelInfo {
   is_default: boolean;
   is_enabled: boolean;
   resolution: string | null;
+  resolutions?: string[];
   qualities: string[];
   multiplier: number;
   entry_binding: string | null;

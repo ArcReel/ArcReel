@@ -184,6 +184,18 @@ class TaskRepository(BaseRepository):
                 event["episode"] = episode
             self.terminal_events.append(event)
 
+    async def candidate_failures(self, project: str, groups: set[str]) -> dict[str, int]:
+        rows = await self.session.execute(
+            select(Task.candidate_group_id, func.count())
+            .where(
+                Task.project_name == project,
+                Task.candidate_group_id.in_(groups),
+                Task.status.in_(("failed", "cancelled")),
+            )
+            .group_by(Task.candidate_group_id)
+        )
+        return {group: count for group, count in rows if group}
+
     async def _require_batch_units(
         self,
         *,

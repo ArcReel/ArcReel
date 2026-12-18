@@ -319,6 +319,15 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
     assert len({v.candidate_group_id for v in candidates}) == 1
     assert candidates[0].candidate_group_id
     assert {v.candidate_index for v in candidates} == set(range(4))
+    from server.routers.projects.versions import read_resource_versions
+
+    failed_id = tasks[4]["resource_id"]
+    web_history = await read_resource_versions("demo", "storyboards", failed_id)
+    assert len(web_history["versions"]) == 3
+    for row in web_history["versions"]:
+        assert row["candidate_failed_count"] == 1
+        assert row["generation_params"]["model"] == "agnes/agnes-image-2.5-flash"
+        assert row["generation_params"]["resolution"] == "1K"
     assert done.counts.succeeded == 38
     assert done.counts.failed == done.counts.cancelled == 1
     for key in ids:

@@ -22,7 +22,7 @@ export interface GenerationMember extends TaskReceiptRow {
   unit_id: string;
   task_id: string | null;
   task_type: string | null;
-  task: Pick<TaskItem, "task_id" | "project_name" | "task_type" | "resource_id" | "status"> | null;
+  task: Pick<TaskItem, "task_id" | "project_name" | "task_type" | "resource_id" | "status" | "candidate_group_id" | "candidate_index"> | null;
   status: TaskStatus | "blocked" | "pending";
   deduped: boolean;
 }
@@ -32,6 +32,7 @@ export interface GenerationSubmission {
     batch_id: string;
     project: string;
     members: GenerationMember[];
+    counts?: BatchProgress["counts"];
     skipped: { unit_id: string; reason?: "no_longer_missing" }[];
     done: boolean;
   };
@@ -71,6 +72,8 @@ export interface BatchProgress {
 }
 
 export interface TaskItem {
+  candidate_group_id?: string | null;
+  candidate_index?: number | null;
   scope_kind?: "global" | "project";
   batch_id?: string | null;
   progress?: TaskProgress;

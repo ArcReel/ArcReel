@@ -38,6 +38,7 @@ interface StudioShellState {
   /** 最近一次停留的工作台地址；项目设置的「返回工作台」回到这里。 */
   lastWorkbenchHref: string | null;
   /** 仅显式查看镜头时登记，卡片就绪或离开目标地址时清除。 */
+  materialDraft?: { project: string; draft: import("@/types/materials").FreeGenerationEstimateRequest };
   pendingShotHref: string | null;
   setPendingShotHref: (href: string | null) => void;
   pendingScroll: StudioReturnPoint["scroll"];
@@ -156,6 +157,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
     if (get().project === project) return;
     set({
       project,
+      materialDraft: undefined,
       viewState: {},
       returnStack: [],
       lastWorkbenchHref: readLastWorkbench(project),

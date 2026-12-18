@@ -656,6 +656,7 @@ MESSAGES = {
     "invalid_script_file": "Invalid script file '{name}'",
     "grid_not_found": "Multi-grid storyboard '{grid_id}' does not exist",
     "grid_image_not_ready": "Multi-grid storyboard '{grid_id}' has no combined image yet; generate or upload one before splitting",
+    "grid_target_conflict": "Shots in a composite must use the same image model and resolution. Align the settings or regroup these shots. {settings}",
     "grid_image_config_mismatch": "All shots in a composite must use the same image resolution.",
     "grid_image_model_mismatch": "The shots in this composite use different image models. Select the same image model for all shots or group them by model.",
     "grid_review_conflict": "The composite has already been split or is no longer available. No shots were updated. Refresh to check the storyboards.",

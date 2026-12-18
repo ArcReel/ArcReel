@@ -286,13 +286,22 @@ def test_manual_choice_invalidates_all_unfinished_candidates(tmp_path):
         staged = tmp_path / "staged.mp4"
         staged.write_text(f"{group}-{index}", encoding="utf8")
         with claimed_media_task.set(
-            {"candidate_group_id": group, "candidate_index": index, "batch_id": "b", "queued_at": when}
+            {
+                "candidate_group_id": group,
+                "candidate_index": index,
+                "batch_id": "b",
+                "queued_at": when,
+                "payload": {"generation_options": {"reference_inputs": [{"kind": "material", "material_id": "mat_1"}]}},
+            }
         ):
             return manager.commit_staged_paid_version(
                 "videos", "E1S01", "test", staged_file=staged, current_file=current, select_current=True
             )
 
     assert commit("first", 1, utc_now().isoformat()).selected
+    assert manager.get_versions("videos", "E1S01")["versions"][0]["reference_inputs"] == [
+        {"kind": "material", "material_id": "mat_1"}
+    ]
     start = utc_now().isoformat()
     assert commit("second", 3, start).selected
     manager.restore_version("videos", "E1S01", 1, current)

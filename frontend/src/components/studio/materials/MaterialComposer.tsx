@@ -18,6 +18,7 @@ import type {
 import { lookupResolutions, lookupVideoAudioControl } from "@/utils/providers/provider-models";
 import { errMsg } from "@/utils/async";
 import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
+import { useStudioStore } from "../studio-store";
 import { control } from "./Gallery";
 import { PickerButton } from "./MaterialPickerDialog";
 
@@ -51,24 +52,33 @@ function switchMode(draft: Draft, media_type: Draft["media_type"]): Draft {
 export function useComposer(project?: string) {
   const { t } = useTranslation("dashboard");
   const key = "arcreel.materials.v1." + (project ? "project." + project : "global");
-  const [draft, set] = useState(() => restore(key));
+  const [incoming] = useState(() => {
+    const entry = useStudioStore.getState().materialDraft;
+    return entry && entry.project === project ? entry : undefined;
+  });
+  const [draft, set] = useState(() => incoming?.draft ?? restore(key));
+  const [needsModel, requireSelection] = useState(!!incoming && !incoming.draft.model);
+  useEffect(() => {
+    if (incoming && useStudioStore.getState().materialDraft === incoming) useStudioStore.setState({ materialDraft: undefined });
+  }, [incoming]);
   const config = useMediaModelConfig("materials");
   const [busy, lock] = useState(false);
   const [failure, warn] = useState<{ draft: Draft; message: string }>();
   const error = failure?.draft === draft ? failure.message : "";
-  const [undo, remember] = useState<Draft>();
+  const [undo, remember] = useState<Draft | undefined>(() => incoming ? restore(key) : undefined);
   const pending = useRef(false);
   const retry = useRef<{ signature: string; id: string } | null>(null);
   const models = (mode: Draft["media_type"]) =>
     config?.options[mode === "image" ? "image_backends" : "video_backends"] ?? [];
   useEffect(() => {
+    if (draft === incoming?.draft) return;
     const params = { ...draft, prompt: undefined, reference_inputs: undefined };
     try {
       localStorage.setItem(key, JSON.stringify(params));
     } catch {
       /* Storage may be disabled. */
     }
-  }, [draft, key]);
+  }, [draft, key, incoming]);
   function add(items: LibraryItem[], role = "reference_image") {
     set((prev) => {
       const base = role === "reference_image" ? prev : switchMode(prev, "video");
@@ -93,6 +103,7 @@ export function useComposer(project?: string) {
       )
         throw new Error(t("mat_incompatible") + " · " + quote.model);
       if (reuse) {
+        requireSelection(false);
         remember(draft);
         set(next);
       } else {
@@ -134,12 +145,12 @@ export function useComposer(project?: string) {
       reuse,
     );
   }
-  return { project, draft, set, config, models, add, repeat, run, busy, error, undo, remember };
+  return { project, draft, set, config, models, add, repeat, run, busy, error, undo, remember, needsModel, requireSelection };
 }
 
 export function MaterialComposer({ composer }: { composer: ReturnType<typeof useComposer> }) {
   const { t, i18n } = useTranslation("dashboard");
-  const { project, draft, set, config, models, run, busy, error, add, undo, remember } = composer;
+  const { project, draft, set, config, models, run, busy, error, add, undo, remember, needsModel, requireSelection } = composer;
   const data = useProjectsStore((s) => (project && s.currentProjectName === project ? s.currentProjectData : null));
   const { providers, customProviders } = useProviderCatalog(i18n.language);
   const video = draft.media_type === "video";
@@ -157,7 +168,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
   });
   const [result, quote] = useState<{ draft: Draft; value?: FreeGenerationEstimateResponse; error?: string }>();
   useEffect(() => {
-    if (!draft.prompt.trim()) return;
+    if (!draft.prompt.trim() || needsModel) return;
     let live = true;
     const timer = setTimeout(() => {
       void materialsApi.estimate(project, draft).then(
@@ -173,10 +184,10 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
       live = false;
       clearTimeout(timer);
     };
-  }, [draft, project]);
+  }, [draft, project, needsModel]);
   const current = result?.draft === draft ? result : null;
   const estimate = current?.value;
-  const selected = estimate?.model ?? model;
+  const selected = draft.model || estimate?.model || model;
   const resolutions = [
     ...new Set(
       estimate?.capabilities.resolutions.length
@@ -191,7 +202,11 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
     !!draft.resolution &&
     resolutions.length > 0 &&
     !resolutions.some((r) => r.toLowerCase() === draft.resolution?.toLowerCase());
-  const missing = !!draft.model && !options.includes(draft.model);
+  const missing = config !== undefined && !!draft.model && !options.includes(draft.model);
+  const incompatible = !!estimate && ((draft.model && draft.model !== estimate.model) ||
+    (draft.duration_seconds != null && draft.duration_seconds !== estimate.resolved_params.duration_seconds) ||
+    (draft.generate_audio != null && draft.generate_audio !== estimate.resolved_params.generate_audio) ||
+    (draft.resolution && draft.resolution.toLowerCase() !== estimate.resolved_params.resolution?.toLowerCase()));
   const patch = (fields: Partial<Draft>) => set({ ...draft, ...fields });
   return (
     <fieldset
@@ -239,6 +254,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
             variant="ghost"
             size="sm"
             onClick={() => {
+              requireSelection(false);
               set(undo);
               remember(undefined);
             }}
@@ -259,16 +275,18 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
         <select
           className={control + " max-w-56"}
           aria-label={t("mat_model")}
-          value={draft.model ?? ""}
-          onChange={(e) =>
+          value={needsModel ? "?" : draft.model ?? ""}
+          onChange={(e) => {
+            requireSelection(false);
             patch({
               model: e.target.value || undefined,
               resolution: undefined,
               duration_seconds: undefined,
               generate_audio: undefined,
-            })
-          }
+            });
+          }}
         >
+          {needsModel && <option value="?" disabled>{t("candidate_missing")}</option>}
           <option value="">
             {t("shots_model_inherit")} · {draft.model ? t("mat_model") : selected}
           </option>
@@ -363,7 +381,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
         )}
         <Button
           className="ml-auto"
-          disabled={!draft.prompt.trim() || missing || invalidResolution || !estimate}
+          disabled={!draft.prompt.trim() || needsModel || missing || !!incompatible || invalidResolution || !estimate}
           onClick={(e) => {
             if (e.detail < 2) void run(draft);
           }}
@@ -371,9 +389,9 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
           {t("mat_generate")}
         </Button>
       </div>
-      {(error || current?.error || missing) && (
+      {(error || current?.error || missing || incompatible) && (
         <p role="alert" className="text-destructive">
-          {current?.error || (missing ? t("mat_unavailable") : error)}
+          {current?.error || (missing ? t("mat_unavailable") : incompatible ? t("mat_incompatible") : error)}
         </p>
       )}
     </fieldset>

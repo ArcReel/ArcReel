@@ -110,13 +110,13 @@ export const assetsApi = {
     projectName: string,
     charName: string,
     derivativeName: string,
-    description: string
+    description: string | { image_model?: string | null; image_resolution?: string | null }
   ): Promise<SuccessResponse> {
     return apiTransport.request(
       `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}`,
       {
         method: "PATCH",
-        body: JSON.stringify({ description }),
+        body: JSON.stringify(typeof description === "string" ? { description } : description),
       }
     );
   },

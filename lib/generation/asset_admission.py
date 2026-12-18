@@ -88,6 +88,7 @@ async def require_asset_idle(
     target: AssetTarget,
     *,
     new_task_id: str | None = None,
+    restoring_group: str | None = None,
     parent_task_id: str | None = None,
     batch_id: str | None = None,
 ) -> None:
@@ -98,7 +99,13 @@ async def require_asset_idle(
     legacy_edit_payload = case(((Task.task_type == "image_edit") & Task.resource_type.is_(None), Task.payload_json))
     matching_project_names = Task.project_name.contains(project_name, autoescape=True)
     query = select(
-        Task.project_name, Task.task_id, Task.task_type, Task.resource_type, Task.resource_id, legacy_edit_payload
+        Task.project_name,
+        Task.task_id,
+        Task.task_type,
+        Task.resource_type,
+        Task.resource_id,
+        legacy_edit_payload,
+        Task.candidate_group_id,
     ).where(
         matching_project_names,
         Task.status.in_(ACTIVE_TASK_STATUSES),
@@ -106,13 +113,17 @@ async def require_asset_idle(
     )
     if new_task_id is not None:
         query = query.where(Task.task_id != new_task_id)
-    for task_project, task_id, kind, resource_type, resource_id, legacy_payload in await session.execute(query):
+    for task_project, task_id, kind, resource_type, resource_id, legacy_payload, group in await session.execute(query):
         if not task_project or task_project.strip() != project_name:
             continue
         if isinstance(legacy_payload, dict):
             resource_type = legacy_payload.get("resource_type")
         active = asset_task_target(kind, resource_type, resource_id)
         if active is None or not target.overlaps(active):
+            continue
+        if restoring_group and group == restoring_group and target == active:
+            # Only siblings of the selected paid result can still be running.
+            # CandidateSelection respects the manual selection timestamp.
             continue
         if kind == "character" and task_id == parent_task_id and batch_id is not None:
             member = await session.scalar(
@@ -124,19 +135,24 @@ async def require_asset_idle(
 
 
 async def check_asset_write(
-    project_name: str, *targets: AssetTarget, session_factory: AsyncSessionFactory | None = None
+    project_name: str,
+    *targets: AssetTarget,
+    session_factory: AsyncSessionFactory | None = None,
+    restoring_group: str | None = None,
 ) -> None:
     """Check occupancy while the caller holds the admission locks for all targets."""
     from lib.db import async_session_factory
 
     async with (session_factory or async_session_factory)() as session:
         for target in targets:
-            await require_asset_idle(session, project_name, target)
+            await require_asset_idle(session, project_name, target, restoring_group=restoring_group)
 
 
 @asynccontextmanager
 async def idle_asset_write(
-    project_name: str, *targets: AssetTarget, session_factory: AsyncSessionFactory | None = None
+    project_name: str,
+    *targets: AssetTarget,
+    session_factory: AsyncSessionFactory | None = None,
 ) -> AsyncGenerator[None]:
     if not targets:
         yield

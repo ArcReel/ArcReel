@@ -972,7 +972,21 @@ class MediaGenerator:
                 staged_file=staged_output_path,
                 task_id=task_id,
             )
-            metadata: dict[str, Any] = {"aspect_ratio": aspect_ratio, **version_metadata}
+            metadata: dict[str, Any] = {
+                "aspect_ratio": aspect_ratio,
+                "generation_params": {
+                    "model": spec.model,
+                    "resolution": spec.resolution,
+                    "aspect_ratio": aspect_ratio,
+                    "references": [
+                        {"kind": "project_path", "locator": rel, "role": "reference_image"}
+                        for ref in ref_images
+                        if (rel := _project_relative_path(self.project_path, ref.path, reference_sources))
+                        and not Path(rel).is_absolute()
+                    ],
+                },
+                **version_metadata,
+            }
             if staged_output_path is None:
                 new_version = await run_noninterruptible_sync(
                     self.versions.add_version,

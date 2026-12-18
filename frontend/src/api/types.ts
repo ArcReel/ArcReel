@@ -97,6 +97,19 @@ export interface EpisodeScriptSnapshot {
 }
 
 export interface VersionInfo {
+  candidate_group_id?: string | null;
+  candidate_index?: number | null;
+  candidate_failed_count?: number;
+  generation_params?: import("@/types/materials").MaterialRecord["generation_params"];
+  aspect_ratio?: string;
+  execution_provider_id?: string;
+  execution_provider_model_id?: string;
+  execution_resolution?: string | null;
+  execution_aspect_ratio?: string;
+  execution_duration_seconds?: number;
+  execution_generate_audio?: boolean | null;
+  reference_inputs?: import("@/types/materials").ReferenceInput[];
+  execution_provider_media?: { role: string; source_locator: string }[];
   generation_prompt?: string | null;
   kept_from_older_prompt?: boolean;
   version: number;

@@ -19,6 +19,8 @@ export type Shot = Record<string, unknown> & {
   video_prompt?: string | null;
   image_model?: string | null;
   video_model?: string | null;
+  image_resolution?: string | null;
+  video_resolution?: string | null;
 };
 
 export const shapes = {
