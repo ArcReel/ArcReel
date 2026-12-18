@@ -68,6 +68,7 @@ class FakeEngineSessionHandle:
         self.sent_messages: list[dict[str, Any]] = []
         self.interrupted = False
         self.active_model = spec.model
+        self.active_reasoning_effort = spec.reasoning_effort
         self.active_permission_mode = self._effective_permission_mode
         self._turn_tasks: set[asyncio.Task[None]] = set()
 
@@ -245,6 +246,9 @@ class FakeEngineSessionHandle:
             self._driver.fail_next_set_model = None
             raise exc
         self.active_model = model
+
+    async def set_reasoning_effort(self, effort: Any) -> None:
+        self.active_reasoning_effort = effort
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = resolve_effective_permission_mode(

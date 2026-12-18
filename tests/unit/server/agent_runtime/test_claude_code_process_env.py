@@ -1,7 +1,6 @@
 """ClaudeCodeDriver 子进程环境白名单、QA-06 订阅隔离与统一 MCP 注入契约测试。"""
 
 import asyncio
-import base64
 import json
 import sys
 from pathlib import Path
@@ -15,7 +14,6 @@ from lib.db.models.mcp_server import McpServer
 from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
-from server.agent_runtime.process_env import build_third_party_mcp_env
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
 
 
@@ -72,12 +70,15 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     host_claude = tmp_path / "host-home" / ".claude"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(host_claude))
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-admin-pass")
+    monkeypatch.setenv("Auth_Password", "mixed-case-admin-pass")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@db/arcreel")
+    monkeypatch.setenv("Database_Url", "postgresql+asyncpg://mixed:pass@db/arcreel")
+    monkeypatch.setenv("Postgres_Password", "mixed-pg-pass")
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "jwt-signing-secret")
     monkeypatch.setenv("SOME_SERVICE_ACCESS_TOKEN", "svc-token")
     monkeypatch.setenv("ARK_API_KEY", "media-ark-secret")
     monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-    monkeypatch.setenv("UNKNOWN_HOST_LEAK", "must-not-inherit")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "studio-vertex-proj")
     monkeypatch.setenv("LANG", "zh_CN.UTF-8")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
     binding = UpstreamApiBinding(
@@ -105,13 +106,15 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
 
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "cred-b-7")
     assert "AUTH_PASSWORD" not in env
+    assert "Auth_Password" not in env
     assert "DATABASE_URL" not in env
+    assert "Database_Url" not in env
+    assert "Postgres_Password" not in env
     assert "AUTH_TOKEN_SECRET" not in env
     assert "SOME_SERVICE_ACCESS_TOKEN" not in env
     assert "ARK_API_KEY" not in env
     assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
-    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in build_third_party_mcp_env()
-    assert "UNKNOWN_HOST_LEAK" not in env
+    assert env["GOOGLE_CLOUD_PROJECT"] == "studio-vertex-proj"
     assert env["LANG"] == "zh_CN.UTF-8"
     assert env["HTTPS_PROXY"] == "http://127.0.0.1:7890"
     assert env["ANTHROPIC_API_KEY"] == "sk-upstream"
@@ -176,19 +179,12 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     hdr_var = servers["docs-http"]["headers"]["Authorization"][2:-1]
     assert env[hdr_var] == "Bearer super-secret-hdr"
 
-    assert servers["local-tools"]["command"] == sys.executable
-    assert "server.mcp.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
-    launcher_args = servers["local-tools"]["args"]
-    assert launcher_args[:2] == ["-I", "-c"]
-    assert launcher_args[-2:] == ["--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
-    assert json.loads(base64.urlsafe_b64decode(env[launcher_args[-1]])) == {
-        "command": "npx",
-        "args": ["-y", "some-mcp"],
-        "cwd": "/tools",
-        "env": {"TOOL_SECRET": "stdio-secret-123"},
-    }
-    assert "/tools" not in raw_dump
-    assert "some-mcp" not in raw_dump
+    assert servers["local-tools"]["command"] == "npx"
+    assert servers["local-tools"]["args"] == ["-y", "some-mcp"]
+    assert servers["local-tools"]["cwd"] == "/tools"
+    assert servers["local-tools"]["env"]["TOOL_SECRET"].startswith("${ARCREEL_MCP_ENV_")
+    env_var = servers["local-tools"]["env"]["TOOL_SECRET"][2:-1]
+    assert env[env_var] == "stdio-secret-123"
 
 
 @pytest.mark.parametrize("configured", ["~/.claude", "relative", "absolute"])

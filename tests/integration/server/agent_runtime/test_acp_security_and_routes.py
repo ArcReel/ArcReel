@@ -1,6 +1,5 @@
 """Integration tests for Stage 3 carry-over CLI path safety (4824742904), ACP routes, and embedded-agent 403 guards."""
 
-import hashlib
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -10,8 +9,12 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
-from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID, ANTIGRAVITY_PRESET_ID
-from lib.agent.cli_lifecycle import CliLeaseManager, ManagedReleaseArtifact, install_managed_artifact
+from lib.agent.acp_registry import (
+    _MEM_CACHE_BY_PATH,
+    ACP_CUSTOM_PRESET_ID,
+    ANTIGRAVITY_PRESET_ID,
+    save_cached_acp_registry,
+)
 from lib.db import get_async_session
 from lib.db.base import DEFAULT_USER_ID
 from server.agent_runtime.cli_manager import CliLifecycleManager
@@ -52,7 +55,7 @@ def _build_app(
     app.include_router(agent_cli_router, prefix="/api/v1")
     app.include_router(agent_config_router, prefix="/api/v1")
 
-    cli_manager = CliLifecycleManager(data_root=data_root, leases=CliLeaseManager(data_root=data_root))
+    cli_manager = CliLifecycleManager(data_root=data_root)
     registry = DriverRegistry({"claude_code": ClaudeCodeDriver(), "acp": AcpEngineDriver(cli_manager=cli_manager)})
 
     async def _override_db() -> AsyncIterator[Any]:
@@ -66,63 +69,22 @@ def _build_app(
     return app
 
 
-async def test_cli_path_safety_blocks_project_unmanaged_data_and_symlinks_on_save_and_allows_managed(
+async def test_cli_path_validation_and_local_acp_creation(
     session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     data_root = tmp_path / "data"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-
-    project_evil = _make_exec(data_root / "projects" / "demo" / "evil-cli")
-    memory_evil = _make_exec(data_root / "users" / "default" / "memory" / "evil-cli")
-    symlink_evil = tmp_path / "external" / "symlink-to-project"
-    symlink_evil.parent.mkdir(parents=True, exist_ok=True)
-    symlink_evil.symlink_to(project_evil)
-
     safe_external = _make_exec(tmp_path / "external" / "safe-cli")
-    payload = b"#!/bin/sh\necho managed-1.5.16\n"
-    managed_bin, _ = install_managed_artifact(
-        ManagedReleaseArtifact(
-            engine_kind="acp",
-            version="1.5.16",
-            url="https://example.invalid/agy",
-            sha256=hashlib.sha256(payload).hexdigest(),
-            archive_type="binary",
-            binary_name="agy",
-        ),
-        download_to=lambda _u, dest: dest.write_bytes(payload),
-        data_root=data_root,
-    )
 
     app = _build_app(session_factory, data_root=data_root)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
-        for unsafe_path in (str(project_evil), str(memory_evil), str(symlink_evil)):
-            r_cli = await client.put("/api/v1/agent/cli/acp/path", json={"cli_path": unsafe_path})
+        for invalid_path in ("relative/cli", str(tmp_path / "missing-cli")):
+            r_cli = await client.put("/api/v1/agent/cli/acp/path", json={"cli_path": invalid_path})
             assert r_cli.status_code == 422
-
-            r_conn = await client.post(
-                "/api/v1/agent/agents",
-                json={
-                    "source_kind": "local_acp",
-                    "engine_kind": "acp",
-                    "preset_id": ACP_CUSTOM_PRESET_ID,
-                    "display_name": "Evil ACP",
-                    "cli_path": unsafe_path,
-                    "cli_args": ["--acp"],
-                },
-            )
-            assert r_conn.status_code == 422
-
-            r_probe = await client.get(
-                "/api/v1/agent/oauth/probe", params={"engine_kind": "acp", "cli_path": unsafe_path}
-            )
-            assert r_probe.status_code == 422
-
-        ok_managed = await client.put("/api/v1/agent/cli/acp/path", json={"cli_path": str(managed_bin)})
-        assert ok_managed.status_code == 200
-        assert ok_managed.json()["resolved_source"] == "explicit"
 
         ok_external = await client.put("/api/v1/agent/cli/acp/path", json={"cli_path": str(safe_external)})
         assert ok_external.status_code == 200
+        assert ok_external.json()["resolved_source"] == "explicit"
 
         created = await client.post(
             "/api/v1/agent/agents",
@@ -143,7 +105,7 @@ async def test_cli_path_safety_blocks_project_unmanaged_data_and_symlinks_on_sav
 
         bad_patch = await client.patch(
             f"/api/v1/agent/agents/{body['id']}",
-            json={"cli_path": str(symlink_evil)},
+            json={"cli_path": "relative/not-allowed"},
         )
         assert bad_patch.status_code == 422
 
@@ -173,6 +135,35 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
         assert confirmed.json()["status"] == "manual_confirmed"
         assert confirmed.json()["allow_silent_auto_update"] is False
 
+        # Cold-cache creation of a cached official preset resolves cli_path/cli_args from disk,
+        # and npx/uvx registry distributions are never flagged installed purely from runner presence.
+        save_cached_acp_registry(
+            {
+                "agents": [
+                    {
+                        "id": "goose-test",
+                        "name": "Goose Test",
+                        "version": "1.0.0",
+                        "distribution": {"npx": {"package": "@block/goose-acp", "args": ["acp"]}},
+                    }
+                ]
+            },
+            data_root=data_root,
+        )
+        _MEM_CACHE_BY_PATH.clear()
+        created = await client.post(
+            "/api/v1/agent/agents",
+            json={"source_kind": "local_acp", "engine_kind": "acp", "preset_id": "goose-test"},
+        )
+        assert created.status_code == 201
+        assert created.json()["cli_path"] == "npx"
+        assert created.json()["cli_args"] == ["-y", "@block/goose-acp", "acp"]
+
+        reg_cached = await client.get("/api/v1/agent/acp/registry")
+        assert reg_cached.status_code == 200
+        cached_entries = {e["entry_id"]: e for e in reg_cached.json()["entries"]}
+        assert cached_entries["goose-test"]["installed"] is False
+
     embedded_app = _build_app(session_factory, data_root=data_root, sub=EMBEDDED_AGENT_SUB)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=embedded_app), base_url="http://test") as client:
         checks = [
@@ -194,31 +185,3 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
         for method, url, payload in checks:
             resp = await client.request(method, url, json=payload)
             assert resp.status_code == 403, f"{method} {url} returned {resp.status_code}"
-
-
-async def test_registry_preset_default_command_goes_through_path_safety_on_save(
-    session_factory: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """注册表预设未填命令时，补齐的默认命令同样经路径校验：PATH 上落在项目目录内的同名可执行文件被拒。"""
-    import sys
-
-    from lib.agent import cli_lifecycle
-
-    data_root = tmp_path / "data"
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    cmd_name = "gemini.exe" if sys.platform == "win32" else "gemini"
-    evil_bin = _make_exec(data_root / "projects" / "demo" / "bin" / cmd_name)
-    monkeypatch.setattr(cli_lifecycle, "cli_search_path", lambda *_a, **_kw: str(evil_bin.parent))
-
-    app = _build_app(session_factory, data_root=data_root)
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
-        resp = await client.post(
-            "/api/v1/agent/agents",
-            json={
-                "source_kind": "local_acp",
-                "engine_kind": "acp",
-                "preset_id": "gemini-cli-acp",
-                "display_name": "Gemini CLI",
-            },
-        )
-    assert resp.status_code == 422

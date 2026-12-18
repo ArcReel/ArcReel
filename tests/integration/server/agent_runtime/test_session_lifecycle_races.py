@@ -12,7 +12,6 @@ from sqlalchemy.util import await_only
 
 from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_repo import AgentRepository
-from server.agent_runtime.driver import EngineAccountMismatchError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, resolve_claude_cli_path
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
@@ -43,17 +42,19 @@ def test_relative_cli_is_resolved_in_service_working_directory(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(
-    ("probe_email", "init_email", "can_resume"),
+    ("probe_email", "init_email"),
     [
-        (None, None, False),
-        (None, "b@example.test", False),
-        (None, "a@example.test", True),
-        ("b@example.test", None, False),
-        ("a@example.test", "b@example.test", False),
-        ("a@example.test", None, True),
+        (None, None),
+        (None, "b@example.test"),
+        (None, "a@example.test"),
+        ("b@example.test", None),
+        ("a@example.test", "b@example.test"),
+        ("a@example.test", None),
     ],
 )
-async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatch, probe_email, init_email, can_resume):
+async def test_subscription_recovery_continues_with_warning_on_account_change(
+    tmp_path, monkeypatch, probe_email, init_email
+):
     monkeypatch.setenv("HOME", str(tmp_path))
     probed = initialized = "a@example.test"
     processes: list[CliProcess] = []
@@ -89,47 +90,26 @@ async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatc
         binding = (await service.meta_store.get(sid)).engine_thread_id
         assert binding
         probed, initialized = probe_email, init_email
-        can_update_cold = can_resume or probe_email == "a@example.test"
-        if can_update_cold:
-            await service.update_session_config("demo", sid, model_provided=True, model="claude-sonnet-4-6")
-            assert (await service.meta_store.get(sid)).model == "claude-sonnet-4-6"
-            assert all(f"--resume={binding}" not in proc.argv for proc in processes[1:])
-        else:
-            with pytest.raises(EngineAccountMismatchError) as config_error:
-                await service.update_session_config("demo", sid, model_provided=True, model="claude-sonnet-4-6")
-            assert (config_error.value.actual_account_ref is None) == (probe_email is None and init_email is None)
-            assert (await service.meta_store.get(sid)).model != "claude-sonnet-4-6"
-            assert all(f"--resume={binding}" not in proc.argv for proc in processes[1:])
-        if can_resume:
-            result = await service.send_or_create("demo", "continue", session_id=sid)
-            assert result["session_id"] == sid
-            assert f"--resume={binding}" in processes[-1].argv
-            assert any(frame.get("type") == "user" for frame in processes[-1].written)
-            if init_email is None:
-                assert service.session_manager.sessions[sid].handle.account_ref is None
-                async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(3):
-                    processes[-1].emit(
-                        type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"}
-                    )
-                    processes[-1].emit(type="system", subtype="session_state_changed", state="running")
-                    processes[-1].emit(type="system", subtype="session_state_changed", state="idle")
-                    await wait_message(stream, "runtime_status", status="completed")
-                (window,) = await driver.get_account_limits(account_ref=account)
-                assert (window.account_ref, window.window_id) == (account, "5h")
-        else:
-            with pytest.raises(EngineAccountMismatchError) as error:
-                await service.send_or_create("demo", "continue", session_id=sid)
-            assert (error.value.actual_account_ref is None) == (probe_email is None and init_email is None)
-            assert all(frame.get("type") != "user" for proc in processes[1:] for frame in proc.written)
-            if probe_email != "a@example.test":
-                assert all(f"--resume={binding}" not in proc.argv for proc in processes[1:])
-            assert (await service.meta_store.get(sid)).account_ref == account
-            if probe_email is None and init_email is None:
-                with pytest.raises(EngineAccountMismatchError):
-                    await service.send_or_create(
-                        "demo", "new conversation", agent_id_provided=True, agent_id=connection.id
-                    )
-                assert all(frame.get("type") != "user" for frame in processes[-1].written)
+
+        await service.update_session_config("demo", sid, model_provided=True, model="claude-sonnet-4-6")
+        assert (await service.meta_store.get(sid)).model == "claude-sonnet-4-6"
+        assert len(processes) == 1
+
+        result = await service.send_or_create("demo", "continue", session_id=sid)
+        assert result["session_id"] == sid
+        assert f"--resume={binding}" in processes[-1].argv
+        assert any(frame.get("type") == "user" for frame in processes[-1].written)
+        if probe_email == "a@example.test" and init_email is None:
+            assert service.session_manager.sessions[sid].handle.account_ref is None
+            async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(3):
+                processes[-1].emit(
+                    type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"}
+                )
+                processes[-1].emit(type="system", subtype="session_state_changed", state="running")
+                processes[-1].emit(type="system", subtype="session_state_changed", state="idle")
+                await wait_message(stream, "runtime_status", status="completed")
+            (window,) = await driver.get_account_limits(account_ref=account)
+            assert (window.account_ref, window.window_id) == (account, "5h")
     finally:
         await service.shutdown()
         await engine.dispose()

@@ -14,6 +14,7 @@ from lib.agent.permissions import (
     ApprovalDecision,
     PermissionMode,
     PermissionModeUnsupportedError,
+    permission_fallback_reason,
     resolve_effective_permission_mode,
 )
 from lib.agent.pricing import AgentPricing, UpstreamApiBinding
@@ -90,9 +91,18 @@ class EngineCapabilities(BaseModel):
     supports_questions: bool = True
     supports_approvals: bool = True
     supports_hot_model_switch: bool = True
+    supports_hot_effort_switch: bool = False
     supports_context_usage: bool = True
     usage_reporting: Literal["per_request", "per_turn", "unavailable"] = "per_request"
     supports_account_limits: bool = False
+    root_prohibits_full_access: bool = False
+
+    def fallback_reason(self, requested: PermissionMode, effective: PermissionMode) -> str | None:
+        return permission_fallback_reason(
+            requested,
+            effective,
+            root_prohibits_full_access=self.root_prohibits_full_access,
+        )
 
     def resolve_permission_mode(self, requested: PermissionMode) -> PermissionMode:
         return resolve_effective_permission_mode(
@@ -275,6 +285,8 @@ class EngineSessionHandle(Protocol):
     async def interrupt(self) -> None: ...
 
     async def set_model(self, model: str | None) -> None: ...
+
+    async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None: ...
 
     async def set_permission_mode(self, mode: PermissionMode) -> None: ...
 

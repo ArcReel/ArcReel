@@ -13,9 +13,11 @@ from fastapi import FastAPI
 
 from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.pricing import UpstreamApiBinding
+from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.driver import (
     ApprovalRequest,
     ApprovalResolution,
+    CapabilityUnsupportedError,
     DriverRegistry,
     EngineConnectionError,
     EngineSessionSpec,
@@ -588,11 +590,6 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     )
     handle = await driver.open_session(spec)
     try:
-        if key_ref is None:
-            with pytest.raises(EngineConnectionError, match="--version"):
-                await handle.start()
-            assert not capture.exists()
-            return
         await handle.start()
         assert handle.verified_mcp_binding is not None
         assert handle.verified_mcp_binding["url"] == "http://127.0.0.1:18889/mcp"
@@ -617,7 +614,8 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert captured["env"]["ARCREEL_PI_API_KEY"] == "sk-pi-gateway-secret"
     provider = json.loads(captured["models_text"])["providers"]["arcreel"]
     assert provider["api"] == "openai-completions"
-    assert provider["apiKey"] == key_ref
+    expected_key_ref = key_ref if key_ref is not None else "$ARCREEL_PI_API_KEY"
+    assert provider["apiKey"] == expected_key_ref
     assert provider["baseUrl"] == "http://127.0.0.1:9922/v1"
     assert "sk-pi-gateway-secret" not in captured["models_text"]
     assert "arcreel-sess-token-pi" not in json.dumps(captured["bridge_cfg"])
@@ -666,52 +664,6 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     probe_captured = json.loads(probe_capture.read_text(encoding="utf-8"))
     assert "--no-builtin-tools" in probe_captured["args"]
     assert probe_captured["bridge_cfg"]["thirdPartyServers"] == []
-
-
-@pytest.mark.asyncio
-async def test_codex_and_pi_enforce_unified_realpath_cli_path_guard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    data_root = tmp_path / "data"
-    project_cwd = tmp_path / "workspace-project"
-    project_cwd.mkdir(parents=True)
-    data_root.mkdir(parents=True)
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-
-    project_evil = _write_executable(project_cwd / "evil-bin", "#!/bin/sh\necho pwn\n")
-    symlink_to_project = tmp_path / "innocent-link"
-    symlink_to_project.symlink_to(project_evil)
-    unmanaged_data_evil = _write_executable(data_root / "uploads" / "evil-bin", "#!/bin/sh\necho pwn\n")
-
-    for driver, proto in ((CodexDriver(), "openai_responses"), (PiDriver(), "openai_chat")):
-        probe_unsafe = await driver.probe_auth(cli_path=str(unmanaged_data_evil))
-        assert probe_unsafe.cli_installed is False
-
-        binding = UpstreamApiBinding(
-            provider_id="openai",
-            credential_type="builtin",
-            credential_id=99,
-            wire_protocol=proto,
-            base_url="http://127.0.0.1:9911/v1",
-            api_key="sk-test",
-            billing_mode="metered",
-            state_namespace="cred-b-99",
-        )
-        spec = EngineSessionSpec(
-            session_id=f"sess-unsafe-{driver.engine_kind}",
-            project_name="demo",
-            project_cwd=project_cwd,
-            data_root=data_root,
-            user_id="default",
-            api_binding=binding,
-            explicit_cli_path=str(symlink_to_project),
-            model="gpt-5.4",
-            permission_mode="full-access",
-        )
-        handle = await driver.open_session(spec)
-        with pytest.raises(EngineConnectionError):
-            await handle.start()
-        await handle.close()
 
 
 def _codex_usage_turn(handle: CodexSessionHandle, turn_id: str, *, last_input: int, total_input: int) -> dict[str, Any]:
@@ -1092,3 +1044,106 @@ console.log(JSON.stringify({{ aborted, meta }}));
     result = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
     assert result["aborted"] is True
     assert result["meta"] is None
+
+
+@pytest.mark.asyncio
+async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path) -> None:
+    codex_capture = tmp_path / "codex-hot-effort.json"
+    codex_stub = _make_codex_stub(tmp_path, codex_capture)
+    codex_driver = CodexDriver(default_cli_path=str(codex_stub))
+    assert codex_driver.capabilities.supports_hot_effort_switch is True
+    assert PiDriver().capabilities.supports_hot_effort_switch is True
+
+    project_cwd = tmp_path / "proj"
+    project_cwd.mkdir()
+    spec = EngineSessionSpec(
+        session_id="sess-codex-effort",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=tmp_path / "data",
+        user_id="default",
+        model="gpt-5.4",
+        reasoning_effort="low",
+        permission_mode="full-access",
+    )
+    handle = await codex_driver.open_session(spec)
+    try:
+        await handle.start()
+        await handle.set_reasoning_effort("high")
+        await handle.send_message("check effort", message_uuid="u-eff-1")
+        async for frame in handle.events():
+            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
+                break
+    finally:
+        await handle.close()
+
+    rpc = json.loads(codex_capture.read_text(encoding="utf-8"))["rpc"]
+    turn_starts = [msg["params"] for msg in rpc if msg.get("method") == "turn/start"]
+    assert turn_starts
+    assert turn_starts[-1].get("effort") == "high"
+
+    # Pi RPC set_thinking_level command
+    pi_spec = EngineSessionSpec(
+        session_id="sess-pi-effort",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=tmp_path / "data",
+        user_id="default",
+        model="gpt-4o-mini",
+        reasoning_effort="low",
+        permission_mode="full-access",
+    )
+    pi_handle = await PiDriver(default_cli_path=sys.executable).open_session(pi_spec)
+    sent_commands: list[dict[str, Any]] = []
+
+    async def _fake_rpc(command: dict[str, Any], *, deadline_seconds: float = 30.0) -> dict[str, Any]:
+        del deadline_seconds
+        sent_commands.append(command)
+        return {"success": True}
+
+    pi_handle._rpc_command = _fake_rpc
+    await pi_handle.set_reasoning_effort("high")
+    assert sent_commands == [{"type": "set_thinking_level", "level": "high"}]
+
+    # Pi refuses tip fork without anchor instead of silently opening parent session in-place.
+    pi_tip_fork = PiSessionHandle(
+        spec=EngineSessionSpec(
+            session_id="sess-pi-tip-fork",
+            project_name="demo",
+            project_cwd=project_cwd,
+            data_root=tmp_path / "data",
+            user_id="default",
+            fork_from_thread_id="parent-session.jsonl",
+            fork_anchor_uuid=None,
+        ),
+        cli_path=sys.executable,
+    )
+    with pytest.raises(CapabilityUnsupportedError):
+        await pi_tip_fork.start()
+
+    # Codex forwards stdio MCP secrets via env_vars rather than plaintext -c CLI argv.
+    codex_mcp_spec = EngineSessionSpec(
+        session_id="sess-codex-mcp-env",
+        project_name="demo",
+        project_cwd=project_cwd,
+        data_root=tmp_path / "data",
+        user_id="default",
+        mcp_servers=(
+            ResolvedMcpServer(
+                name="github",
+                display_name="GitHub",
+                transport="stdio",
+                enabled=True,
+                effective_scope="instance",
+                command="npx",
+                args=("-y", "@modelcontextprotocol/server-github"),
+                env={"GITHUB_TOKEN": "ghp_secret_value"},
+                secret_env_keys=("GITHUB_TOKEN",),
+            ),
+        ),
+    )
+    codex_mcp_handle = CodexSessionHandle(spec=codex_mcp_spec, cli_path=None, limits_cache={})
+    overrides, codex_env = codex_mcp_handle._build_config_overrides_and_env()
+    assert all("ghp_secret_value" not in item for item in overrides)
+    assert 'mcp_servers.github.env_vars=["GITHUB_TOKEN"]' in overrides
+    assert codex_env["GITHUB_TOKEN"] == "ghp_secret_value"

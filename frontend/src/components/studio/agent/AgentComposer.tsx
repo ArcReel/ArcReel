@@ -155,7 +155,7 @@ export function AgentComposer({
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
   const canSend = !disabled && hasContent && (feedbackId
     ? !!onFeedback
-    : !switchingConfig && !connectionMissing && !accountChanged && !isReading && !tooManyImages);
+    : !switchingConfig && !connectionMissing && !isReading && !tooManyImages);
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const frozenRef = useAssistantStore((s) => s.composerDrafts[draftKey]?.reference);

@@ -28,10 +28,10 @@ services:
     volumes:
       - ./.env:/app/.env
       - ./projects:/app/projects
-      - ./claude_data:/root/.claude
-      - ./codex_data:/root/.codex
-      - ./gemini_data:/root/.gemini
-      - ./pi_data:/root/.pi
+      - ./claude_data:/home/arcreel/.claude
+      - ./codex_data:/home/arcreel/.codex
+      - ./gemini_data:/home/arcreel/.gemini
+      - ./pi_data:/home/arcreel/.pi
     depends_on:
       postgres:
         condition: service_healthy

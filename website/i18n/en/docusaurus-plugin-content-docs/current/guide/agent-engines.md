@@ -44,9 +44,9 @@ You can send more messages while the agent works. The server keeps pending messa
 - After an interruption, check the queue. When the session is idle, you can select **Send now**. The server checks events and task receipts. If delivery remains uncertain, the message shows **Unknown** and will not be resent automatically. Check the conversation and tasks before asking for another generation.
 - To rewrite a sent message, clear the remaining pending messages first, then select **Stop and continue from here**. ArcReel tries to fork immediately before that message. If the Harness cannot fork at that exact point, a new session receives only a text summary of the earlier conversation and your replacement message. The original session stays available for reading. Existing generation tasks remain accessible and are neither cancelled nor resubmitted.
 
-### CLI Detection and Managed Installation {#cli-lifecycle}
+### CLI Detection and Path Configuration {#cli-lifecycle}
 
-Open **Settings → Agent → Harness** to check installation, version, path source and active leases for Claude Code, Codex, Pi and Antigravity / ACP. Select **Install Managed** to follow download and verification progress, or specify an executable path. Under **Runtime settings**, adjust concurrent sessions and the idle cleanup delay.
+Open **Settings → Agent → Harness** to check installation status, version, and path source for Claude Code, Codex, Pi, and Antigravity / ACP, or specify an explicit executable path for any Harness. Under **Runtime settings**, adjust concurrent sessions and the idle cleanup delay.
 
 1. Open **My Agents** and select **Add Agent**. For **Provider models**, enter a name and choose a provider and Harness. Use all compatible models or select a subset. New sessions use the first available model if you leave the default unset.
 2. For **Subscription account (OAuth)**, select **Connect account** on the Claude Code, Codex or Antigravity card and sign in. For **Local ACP program**, choose a preset or select **Custom command** to enter a command and arguments. Both options accept multiple model IDs. You can also select models detected for the subscription. Leave the default unset to use the CLI default.
@@ -69,13 +69,9 @@ To connect an external agent, open **Settings → Agent → External Access**. A
   - **Cursor** — Add the configuration to `.cursor/mcp.json`.
   - **Generic JSON** — Use this for other MCP clients that support Streamable HTTP.
 
-ArcReel downloads managed releases from official sources, verifies SHA-256 and installs them under `runtime/managed-cli` in the data directory. Pi uses [official releases](https://github.com/earendil-works/pi/releases). Click **Update** to update a managed installation. A failed check leaves the previous version in place. Sessions using the old version can continue running.
+The Docker runtime image pre-bundles the standalone [Pi release](https://github.com/earendil-works/pi/releases) (`/opt/pi`) and Node.js so unified provider API-key users work out of the box. Claude Code, Codex, Antigravity, and other local ACP agents reuse executables on the runtime environment's `PATH` (the host for source deployments, or binaries installed/mounted inside the container for Docker deployments) or an explicit configured path (local ACP presets also discover and cache entries from the official ACP Registry). For a manual npm installation of Pi in source deployments, run `npm install -g @earendil-works/pi-coding-agent`.
 
-The Docker runtime image includes Node.js. The desktop app supplies it on desktop. Source deployments look for system Node.js on the service and login shell `PATH`. The official standalone Pi release runs directly. For a manual npm installation, use `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`.
-
-When you use a provider API key, ArcReel chooses the key reference format based on the Pi version. If you use a wrapper script, make sure it forwards `--version` and prints the Pi version number. If ArcReel cannot identify the version, use the Pi executable directly or switch to the managed version.
-
-ArcReel checks explicit paths first, then managed installations, then the login shell `PATH`. Clear any explicit path to use the managed version. ArcReel checks explicit paths with `realpath` and rejects paths inside projects or anywhere in the ArcReel data directory outside managed storage.
+ArcReel checks explicit paths first, then the matching environment variable, then the login shell `PATH`. When invoking Pi with a provider API key, ArcReel probes `--version` to select the key reference format and defaults to modern explicit environment variable references if a wrapper script does not print a version number.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -89,7 +85,7 @@ On a workstation with a desktop browser, open Settings → Agent, add a subscrip
 
 On a headless Linux server or inside a Docker container, ArcReel presents a device-code flow or an "Open authorization page → paste callback URL" flow directly in the web UI, requiring no SSH terminal access.
 
-To preserve sign-in state across container rebuilds, mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`); if any connection configures a custom `state_dir` outside those four defaults, mount and persist that directory as well (see [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore)). On cold resume, when the underlying Harness reports an explicit account identity (such as an email or account ID), ArcReel verifies host and account identity and blocks sending on mismatch to prevent silent cross-account mixing; note that when Antigravity does not return an email, identity falls back to `state_dir`, so switching accounts within the same state directory cannot be detected automatically.
+To preserve sign-in state across container rebuilds, mount the per-Harness state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`); if any connection configures a custom `state_dir` outside those four defaults, mount and persist that directory as well (Antigravity multi-profile isolation separates `--gemini-dir`, `--app-data-dir`, and file-backed token storage; see [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore)). On cold resume, if the signed-in subscription account differs from the one that created the session, the composer shows a non-blocking notice and continuing uses the currently signed-in account.
 
 ### 2.3 Team-Shared Instance Compliance Guidance {#team-compliance}
 

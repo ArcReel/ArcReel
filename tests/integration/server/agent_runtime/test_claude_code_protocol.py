@@ -308,22 +308,20 @@ async def test_default_permission_tracks_identity_across_cold_resume(cli_runtime
     sid = await manager.send_new_session("demo", "first")
     meta = await manager.meta_store.get(sid)
     argv = processes[0].argv
-    if initial_uid == 0:
-        assert meta.permission_mode == "auto-accept-edits"
-        assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
-        assert "--allow-dangerously-skip-permissions" not in argv
-        assert "bypassPermissions" not in argv
-    else:
-        assert meta.permission_mode == "auto"
-        assert argv[argv.index("--permission-mode") + 1] == "auto"
-        assert "--allow-dangerously-skip-permissions" not in argv
+    assert meta.permission_mode == "auto"
+    assert argv[argv.index("--permission-mode") + 1] == "auto"
+    assert "--allow-dangerously-skip-permissions" not in argv
+    assert "bypassPermissions" not in argv
 
+    # full-access downgrades to auto with explicit root_prohibits_full_access reason when running as root.
     await manager.close_session(sid)
     set_effective_uid(monkeypatch, 0)
-    await manager.send_message(sid, "continue", meta=meta)
+    full_meta = meta.model_copy(update={"permission_mode": "full-access"})
+    await manager.send_message(sid, "continue", meta=full_meta)
     resumed = processes[1].argv
     assert f"--resume={meta.engine_thread_id}" in resumed
-    assert resumed[resumed.index("--permission-mode") + 1] == "acceptEdits"
+    assert resumed[resumed.index("--permission-mode") + 1] == "auto"
     assert "--allow-dangerously-skip-permissions" not in resumed
     assert "bypassPermissions" not in resumed
-    assert (await manager.meta_store.get(sid)).permission_mode == "auto-accept-edits"
+    assert (await manager.meta_store.get(sid)).permission_mode == "auto"
+    assert manager.sessions[sid].permissions.fallback_reason == "root_prohibits_full_access"
