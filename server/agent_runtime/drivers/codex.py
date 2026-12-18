@@ -618,6 +618,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         return self._capabilities
 
     @property
+    def active_reasoning_effort(self) -> ReasoningEffort | None:
+        return self._current_effort
+
+    @property
     def policy_mapping(self) -> CodexPolicyMapping:
         return self._policy_mapping
 

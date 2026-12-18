@@ -175,9 +175,11 @@ export function AgentComposer({
     const input = textareaRef.current;
     if (!input) return;
     const prefix = text.slice(0, input.selectionStart);
+    const after = text.slice(input.selectionEnd);
     const insertion = prefix && !/\s$/.test(prefix) ? " @" : "@";
+    const trailing = after && !/^\s/.test(after) ? " " : "";
     const cursor = prefix.length + insertion.length;
-    const value = prefix + insertion + text.slice(input.selectionEnd);
+    const value = prefix + insertion + trailing + after;
     setText(value);
     mention.update(value, cursor);
     requestAnimationFrame(() => {

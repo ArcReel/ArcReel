@@ -2,6 +2,7 @@
 
 import contextlib
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -116,7 +117,10 @@ class SessionConfigSwitcher:
             and (api_binding.state_namespace if api_binding else None) == meta.state_namespace
         )
         same_model = target_model == meta.model
-        same_effort = target_reasoning_effort == (managed.reasoning_effort if managed else meta.reasoning_effort)
+        live_effort: ReasoningEffort | None = (
+            getattr(managed.handle, "active_reasoning_effort", managed.reasoning_effort) if managed else None
+        )
+        same_effort = target_reasoning_effort == (live_effort if managed else meta.reasoning_effort)
         caps = managed.handle.capabilities if same_source and managed else driver.capabilities
         effective_permission = caps.resolve_permission_mode(target_permission_mode)
         same_permission = effective_permission == meta.permission_mode
@@ -145,6 +149,7 @@ class SessionConfigSwitcher:
 
         switch_mode: SwitchMode = "reconnect"
         new_managed: ManagedSession | None = None
+        effective_effort: ReasoningEffort | None = target_reasoning_effort
         clear_context = not (same_source and same_model)
 
         resume_thread = meta.engine_thread_id
@@ -202,6 +207,7 @@ class SessionConfigSwitcher:
                     target_account=target_account,
                 )
                 effective_permission = new_managed.permission_mode
+                effective_effort = getattr(new_managed.handle, "active_reasoning_effort", new_managed.reasoning_effort)
                 switch_mode = "reconnect"
         else:
             target_account = await self._verify_offline_switch_account(
@@ -235,7 +241,8 @@ class SessionConfigSwitcher:
             target_wire_protocol=target_wire_protocol,
             resolved_engine_kind=resolved_engine_kind,
             target_model=target_model,
-            target_reasoning_effort=target_reasoning_effort,
+            target_reasoning_effort=effective_effort,
+            previous_effort=live_effort,
             effective_permission=effective_permission,
             same_source=same_source,
             same_model=same_model,
@@ -248,6 +255,7 @@ class SessionConfigSwitcher:
 
         if resident := new_managed or managed:
             effective_permission = resident.permission_mode
+            effective_effort = getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
             resident.permissions.fallback_reason = resident.handle.capabilities.fallback_reason(
                 target_permission_mode, effective_permission
             )
@@ -276,7 +284,7 @@ class SessionConfigSwitcher:
             target_credential_id=target_credential_id,
             target_wire_protocol=target_wire_protocol,
             target_model=target_model,
-            target_reasoning_effort=target_reasoning_effort,
+            target_reasoning_effort=effective_effort,
             effective_permission=effective_permission,
             driver=driver,
             clear_context=clear_context,
@@ -363,6 +371,7 @@ class SessionConfigSwitcher:
         session_id: str,
         managed: ManagedSession,
         meta: SessionMeta,
+        previous_effort: ReasoningEffort | None,
         same_model: bool,
         same_effort: bool,
         same_permission: bool,
@@ -371,7 +380,7 @@ class SessionConfigSwitcher:
         # permission relaxation rejections, so close the handle when rollback cannot be
         # verified on the remote engine.
         can_verify_model = same_model or meta.model is not None
-        can_verify_effort = same_effort or _handle_supports_hot_effort(managed.handle, managed.reasoning_effort)
+        can_verify_effort = same_effort or _handle_supports_hot_effort(managed.handle, previous_effort)
         can_verify_permission = same_permission or managed.engine_kind != "acp"
         if not (can_verify_model and can_verify_effort and can_verify_permission):
             await self._close_hot_switch_resident(
@@ -386,7 +395,7 @@ class SessionConfigSwitcher:
                 if not same_model:
                     await managed.handle.set_model(meta.model)
                 if not same_effort:
-                    await managed.handle.set_reasoning_effort(managed.reasoning_effort)
+                    await managed.handle.set_reasoning_effort(previous_effort)
                 if not same_permission:
                     await managed.handle.set_permission_mode(meta.permission_mode)
             except BaseException:
@@ -483,6 +492,7 @@ class SessionConfigSwitcher:
         resolved_engine_kind: str,
         target_model: str | None,
         target_reasoning_effort: ReasoningEffort | None,
+        previous_effort: ReasoningEffort | None,
         effective_permission: PermissionMode,
         same_source: bool,
         same_model: bool,
@@ -523,8 +533,14 @@ class SessionConfigSwitcher:
                         effective_permission=effective_permission,
                     )
                     effective_permission = managed.handle.capabilities.resolve_permission_mode(effective_permission)
+                    target_reasoning_effort = getattr(
+                        managed.handle, "active_reasoning_effort", target_reasoning_effort
+                    )
                     _ensure_switch_still_idle()
                 commit_started = True
+                effective_defaults = (
+                    replace(defaults, reasoning_effort=target_reasoning_effort) if defaults is not None else None
+                )
                 updated = await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
@@ -543,7 +559,7 @@ class SessionConfigSwitcher:
                     or (new_account_ref is not None and new_account_ref != meta.account_ref),
                     engine_thread_id=new_managed.handle.engine_thread_id if new_managed else None,
                     clear_context_usage=clear_context,
-                    defaults=defaults,
+                    defaults=effective_defaults,
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
@@ -583,6 +599,7 @@ class SessionConfigSwitcher:
                         session_id=session_id,
                         managed=managed,
                         meta=meta,
+                        previous_effort=previous_effort,
                         same_model=same_model,
                         same_effort=same_effort,
                         same_permission=same_permission,

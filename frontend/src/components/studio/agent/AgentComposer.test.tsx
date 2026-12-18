@@ -89,6 +89,13 @@ describe("AgentComposer 草稿", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(send).not.toHaveBeenCalled();
     await user.clear(input);
+    await user.type(input, "修改雨夜");
+    (input as HTMLTextAreaElement).setSelectionRange(2, 2);
+    await user.click(screen.getByRole("button", { name: "添加图片或引用" }));
+    await user.click(await screen.findByRole("menuitem", { name: "引用项目内容" }));
+    await user.click(await screen.findByRole("option", { name: /Park/ }));
+    expect(input).toHaveValue("修改 雨夜");
+    await user.clear(input);
     await user.type(input, "改成雨夜{Enter}");
     expect(send).toHaveBeenCalledWith("改成雨夜", undefined);
   });

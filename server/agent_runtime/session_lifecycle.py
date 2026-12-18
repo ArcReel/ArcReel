@@ -609,7 +609,7 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
-            effort_changed = managed.reasoning_effort is not None and managed.reasoning_effort != meta.reasoning_effort
+            effort_changed = managed.reasoning_effort != meta.reasoning_effort
             if (
                 managed.permissions.fallback_reason
                 or managed.handle.capabilities != driver.capabilities
@@ -625,9 +625,7 @@ class SessionLifecycle:
                         "config_epoch": self._host.config_epoch,
                         "config_revision": rev,
                         **meta.config_payload(),
-                        "reasoning_effort": (
-                            managed.reasoning_effort if managed.reasoning_effort is not None else meta.reasoning_effort
-                        ),
+                        "reasoning_effort": managed.reasoning_effort,
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,

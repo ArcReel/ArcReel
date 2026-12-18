@@ -71,7 +71,8 @@ export function useMentions(draftKey: string, current: DraftRef | null) {
     if (!token) return;
     const store = useAssistantStore.getState();
     store.setComposerReference(draftKey, ref);
-    store.setComposerDraft(draftKey, input.value.slice(0, token.start) + input.value.slice(token.end));
+    const end = token.end + (token.start > 0 && input.value[token.start - 1] === " " && input.value[token.end] === " " ? 1 : 0);
+    store.setComposerDraft(draftKey, input.value.slice(0, token.start) + input.value.slice(end));
     setToken(null);
     input.focus();
     caret.current = { input, position: token.start };

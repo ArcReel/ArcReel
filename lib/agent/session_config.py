@@ -1103,7 +1103,13 @@ async def resolve_switch_target(
                 effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
             )
         reset_from, effort = effort, None
-    if effort is None and (target_id is not None or cfg.model):
+    if (
+        effort is None
+        and (target_id is not None or cfg.model)
+        and (
+            from_defaults or agent_id_provided or model_provided or reasoning_effort_provided or reset_from is not None
+        )
+    ):
         effort = cap.default_effort
     permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)

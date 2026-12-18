@@ -385,8 +385,8 @@ class AssistantService:
                         "account_changed": account_changed,
                         "capabilities": capabilities,
                         "reasoning_effort": (
-                            resident.reasoning_effort
-                            if resident and resident.reasoning_effort is not None
+                            getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                            if resident
                             else meta.reasoning_effort
                         ),
                         "permission_mode": resident.permission_mode if resident else mode,
@@ -1330,6 +1330,11 @@ class AssistantService:
                     "account_changed": self._account_changed(updated, resolved.connection),
                     "status": resident.status if resident is not None else updated.status,
                     "capabilities": resident.handle.capabilities if resident else driver.capabilities,
+                    "reasoning_effort": (
+                        getattr(resident.handle, "active_reasoning_effort", resident.reasoning_effort)
+                        if resident
+                        else updated.reasoning_effort
+                    ),
                     "permission_mode": resident.permission_mode if resident else updated.permission_mode,
                     "permission_fallback_reason": resident.permissions.fallback_reason
                     if resident
