@@ -141,6 +141,10 @@ async def submit(
     services: Services | None = None,
     caller: CallerContext | None = None,
 ):
+    from contextlib import AsyncExitStack
+
+    from lib.generation.generation_admission import admission_file_lock
+
     queue = services.queue if services else get_generation_queue()
     if body.client_request_id:
         existing = await queue.free_receipt(
@@ -148,15 +152,24 @@ async def submit(
         )
         if existing:
             return existing
-    spec, _ = await resolve(body, project_name, services)
-    if caller:
-        return await queue.submit_free(
-            spec,
-            user_id,
-            body.client_request_id,
-            source=caller.source,
-            origin_session_id=caller.session_id,
-            origin_tool_call_id=caller.tool_call_id,
-            origin_input_command=caller.input_command,
-        )
-    return await queue.submit_free(spec, user_id, body.client_request_id)
+    material_ids = (
+        sorted({r.material_id for r in body.reference_inputs if r.kind == "material" and r.material_id})
+        if project_name
+        else []
+    )
+    async with AsyncExitStack() as locks:
+        if project_name:
+            for mid in material_ids:
+                await locks.enter_async_context(admission_file_lock("material", project_name, mid))
+        spec, _ = await resolve(body, project_name, services)
+        if caller:
+            return await queue.submit_free(
+                spec,
+                user_id,
+                body.client_request_id,
+                source=caller.source,
+                origin_session_id=caller.session_id,
+                origin_tool_call_id=caller.tool_call_id,
+                origin_input_command=caller.input_command,
+            )
+        return await queue.submit_free(spec, user_id, body.client_request_id)

@@ -868,26 +868,38 @@ async def _run(
         )
         if options:
             options["media_type"] = {"video": "video", "narration_audio": "audio"}.get(args.action or "", "image")
-        if args.references:
-            from lib.generation.free_generation import reference_path
+        from contextlib import AsyncExitStack
 
-            root = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
-            for ref in args.references:
-                if ref.slot != "reference_image":
-                    raise ValueError("formal targets already define frame slots")
-                await reference_path(ref, root)
-            options["reference_inputs"] = [r.model_dump(mode="json", exclude_none=True) for r in args.references]
         from lib.db.repositories.task_repo import DuplicateClientRequestBatch
+        from lib.generation.generation_admission import admission_file_lock
         from lib.generation.generation_queue import candidate_count
 
-        with candidate_count.set(args.count), generation_options.set(options):
-            try:
-                result = await handle(args, scope, caller, services, preview=preview)
-            except DuplicateClientRequestBatch as exc:
-                existing = await services.queue.get_generation_batch(
-                    project_name=scope.project_name, user_id=caller.user_id, batch_id=exc.batch_id
-                )
-                return ToolOutcome(value=existing)
+        material_ids = (
+            sorted({r.material_id for r in args.references if r.kind == "material" and r.material_id})
+            if not preview and args.references
+            else []
+        )
+        async with AsyncExitStack() as material_locks:
+            for mid in material_ids:
+                await material_locks.enter_async_context(admission_file_lock("material", scope.project_name, mid))
+            if args.references:
+                from lib.generation.free_generation import reference_path
+
+                root = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+                for ref in args.references:
+                    if ref.slot != "reference_image":
+                        raise ValueError("formal targets already define frame slots")
+                    await reference_path(ref, root)
+                options["reference_inputs"] = [r.model_dump(mode="json", exclude_none=True) for r in args.references]
+
+            with candidate_count.set(args.count), generation_options.set(options):
+                try:
+                    result = await handle(args, scope, caller, services, preview=preview)
+                except DuplicateClientRequestBatch as exc:
+                    existing = await services.queue.get_generation_batch(
+                        project_name=scope.project_name, user_id=caller.user_id, batch_id=exc.batch_id
+                    )
+                    return ToolOutcome(value=existing)
         if preview and isinstance(result.value, dict):
             data = result.value
             calls = len(data.get("calls", data.get("targets", [])))

@@ -480,13 +480,7 @@ def update_project_material(
 async def delete_project_material(
     project_dir: Path, material_id: str, *, require_unreferenced: bool = False, session_factory: Any = None
 ) -> project_trash.TrashRecord:
-    if require_unreferenced:
-        from lib.infra.api_errors import ConflictError
-        from lib.project.reference_index import find_active_tasks_referencing_material
-
-        current = await asyncio.to_thread(get_project_material, project_dir, material_id)
-        if await find_active_tasks_referencing_material(project_dir.name, current, session_factory=session_factory):
-            raise ConflictError("file_view_delete_not_allowed", path=current.relative_path)
+    from lib.generation.generation_admission import admission_file_lock
 
     def delete():
         root = project_dir
@@ -523,7 +517,15 @@ async def delete_project_material(
             write_index(root, [m for m in items if m.id != item.id])
             return record
 
-    record = await run_sync_transaction(delete)
+    async with admission_file_lock("material", project_dir.name, material_id):
+        if require_unreferenced:
+            from lib.infra.api_errors import ConflictError
+            from lib.project.reference_index import find_active_tasks_referencing_material
+
+            current = await asyncio.to_thread(get_project_material, project_dir, material_id)
+            if await find_active_tasks_referencing_material(project_dir.name, current, session_factory=session_factory):
+                raise ConflictError("file_view_delete_not_allowed", path=current.relative_path)
+        record = await run_sync_transaction(delete)
     await reconcile_and_collect(project_dir.name, project_dir)
     emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
     return record

@@ -138,7 +138,10 @@ async def restore_project_records(session: AsyncSession, tombstone: str, project
             spec = dict(task_row.execution_checkpoint_json["spec"])
             if spec.get("scope_kind") == "project":
                 spec["project_name"] = project_name
-                task_row.execution_checkpoint_json = {**task_row.execution_checkpoint_json, "spec": spec}
+                updated_cp = {**task_row.execution_checkpoint_json, "spec": spec}
+                if "project_name" in updated_cp:
+                    updated_cp["project_name"] = project_name
+                task_row.execution_checkpoint_json = updated_cp
     if free_tasks:
         await session.flush()
     for model in _PROJECT_KEYED_MODELS:

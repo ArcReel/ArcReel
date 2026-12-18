@@ -12,9 +12,9 @@ from pydantic import BaseModel
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_worker import WorkerStoppingError
-from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
+from lib.infra.api_errors import ApiError, BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
 from lib.project.project_manager import get_project_manager
-from server.http.auth import CurrentUser
+from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUser, CurrentUserInfo
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.project.episode_item_refs import with_episode_item_refs
 from server.services.tasks.task_localization import localize_task
@@ -69,6 +69,10 @@ async def list_tasks(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
 ):
+    if user.sub == EMBEDDED_AGENT_SUB:
+        if scope == "global":
+            raise ApiError("creator_only_operation", status_code=403)
+        scope = "project"
     queue = get_task_queue()
     result = await queue.list_tasks(
         scope_kind=scope,
@@ -122,6 +126,8 @@ async def get_active_tasks(
     worker = getattr(request.app.state, "generation_worker", None)
     queue = worker.queue if worker is not None else get_task_queue()
     items, truncated = await queue.get_active_snapshot(project_name=project_name, user_id=user.id)
+    if user.sub == EMBEDDED_AGENT_SUB:
+        items = [row for row in items if row.get("scope_kind") != "global"]
     if worker is not None:
         for row in items:
             if row["status"] == "running" and (progress := worker.text_progress.get(row["task_id"])):
@@ -146,7 +152,9 @@ async def lookup_tasks(body: TaskLookupRequest, user: CurrentUser, _t: Translato
         raise BadRequestError("task_lookup_too_many_ids", limit=TASK_LOOKUP_LIMIT)
     tasks_by_id = await get_task_queue().get_tasks_by_id(task_ids, project_name=body.project_name)
     tasks_by_id = {
-        k: t for k, t in tasks_by_id.items() if t.get("scope_kind") != "global" or t.get("user_id") == user.id
+        k: t
+        for k, t in tasks_by_id.items()
+        if t.get("scope_kind") != "global" or (user.sub != EMBEDDED_AGENT_SUB and t.get("user_id") == user.id)
     }
     items = [localize_task(tasks_by_id[task_id], _t, names) for task_id in task_ids if task_id in tasks_by_id]
     return {
@@ -155,16 +163,19 @@ async def lookup_tasks(body: TaskLookupRequest, user: CurrentUser, _t: Translato
     }
 
 
-async def _check_global_owner(task_id: str, user_id: str) -> None:
+async def _check_global_owner(task_id: str, user: CurrentUserInfo) -> None:
     task = await get_task_queue().get_task(task_id)
-    if task and task.get("scope_kind") == "global" and task["user_id"] != user_id:
-        raise NotFoundError("task_not_found", id=task_id)
+    if task and task.get("scope_kind") == "global":
+        if user.sub == EMBEDDED_AGENT_SUB:
+            raise ApiError("creator_only_operation", status_code=403)
+        if task["user_id"] != user.id:
+            raise NotFoundError("task_not_found", id=task_id)
 
 
 @router.get("/tasks/{task_id}/cancel-preview")
 async def cancel_preview(task_id: str, user: CurrentUser, _t: Translator, names: DisplayNamesCatalog):
     queue = get_task_queue()
-    await _check_global_owner(task_id, user.id)
+    await _check_global_owner(task_id, user)
     try:
         preview = await queue.get_cancel_preview(task_id)
     except TaskNotCancellableError as e:
@@ -180,7 +191,7 @@ async def cancel_preview(task_id: str, user: CurrentUser, _t: Translator, names:
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_task(task_id: str, user: CurrentUser, _t: Translator, names: DisplayNamesCatalog):
     queue = get_task_queue()
-    await _check_global_owner(task_id, user.id)
+    await _check_global_owner(task_id, user)
     try:
         result = await queue.cancel_task(task_id)
     except TaskNotCancellableError as e:
@@ -197,7 +208,7 @@ async def retry_artifact_download(
     task_id: str, user: CurrentUser, request: Request, _t: Translator, names: DisplayNamesCatalog
 ):
     worker = getattr(request.app.state, "generation_worker", None)
-    await _check_global_owner(task_id, user.id)
+    await _check_global_owner(task_id, user)
     if worker is None:
         raise BadRequestError("task_retry_download_unavailable", id=task_id)
     try:
@@ -232,7 +243,12 @@ async def get_task(
 ):
     queue = get_task_queue()
     task = await queue.get_task(task_id)
-    if not task or (task.get("scope_kind") == "global" and task["user_id"] != user.id):
+    if not task:
         raise NotFoundError("task_not_found", id=task_id)
+    if task.get("scope_kind") == "global":
+        if user.sub == EMBEDDED_AGENT_SUB:
+            raise ApiError("creator_only_operation", status_code=403)
+        if task["user_id"] != user.id:
+            raise NotFoundError("task_not_found", id=task_id)
     [localized] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": localized}
