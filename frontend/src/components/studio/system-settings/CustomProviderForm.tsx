@@ -406,6 +406,17 @@ export function CustomProviderForm({
     const res = await API.discoverModels(fetchConnection);
     if (res.not_applicable) throw new Error(res.reason ?? t("discovery_not_applicable"));
     const { endpointToMediaType, endpointToImageCapabilities } = useEndpointCatalogStore.getState();
+    const discoveredById = new Map(res.models.map((m) => [m.model_id, m]));
+    let updated = 0;
+    const nextExisting = models.map((row) => {
+      const match = discoveredById.get(row.model_id.trim());
+      const nextName = match?.display_name?.trim();
+      if (nextName && !row.display_name.trim()) {
+        updated += 1;
+        return { ...row, display_name: nextName };
+      }
+      return row;
+    });
     const known = new Set(models.map((m) => m.model_id.trim()));
     const rows = res.models.filter((m) => !known.has(m.model_id)).map((model) => newModelRow({
       model_id: model.model_id,
@@ -414,8 +425,12 @@ export function CustomProviderForm({
       is_default: model.is_default,
       matched_entry: model.matched_entry,
     }));
-    if (rows.length) updateModels((prev) => mergeDiscoveredModels(prev, rows, endpointToMediaType, endpointToImageCapabilities));
-    return { added: rows.length, updated: 0, removed: 0, skipped: [], warnings: [] };
+    if (rows.length || updated > 0) {
+      updateModels(() => (rows.length
+        ? mergeDiscoveredModels(nextExisting, rows, endpointToMediaType, endpointToImageCapabilities)
+        : nextExisting));
+    }
+    return { added: rows.length, updated, removed: 0, skipped: [], warnings: [] };
   };
 
   const handleTest = async () => {

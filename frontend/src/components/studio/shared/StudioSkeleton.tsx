@@ -528,7 +528,7 @@ export function ProviderGallerySkeleton() {
   return <Skeleton className="space-y-5 overflow-hidden p-6">
     <div className="flex justify-between"><Bar className="h-9 w-1/3" /><Bar className="h-9 w-1/4" /></div>
     <Bar className="h-5 w-24" />
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
       {Array.from({ length: 15 }, (_, i) => <div key={i} className="surface-raised flex items-center gap-3 p-4">
         <Bar className="size-7" /><div className="w-2/3 space-y-2"><Bar className="h-4 w-3/4" /><Bar /></div>
       </div>)}

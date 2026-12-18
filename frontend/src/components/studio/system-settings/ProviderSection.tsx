@@ -59,7 +59,7 @@ export function ProviderSection() {
     });
   }, [refresh, pushToast, t]);
 
-  if (error) {
+  if (error && !active) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3 p-6">
         <p className="text-sm font-medium text-warn">{t("common:load_failed")}</p>
@@ -116,6 +116,12 @@ export function ProviderSection() {
       if (plan) navigate(cap ? plan.href + "&cap=" + encodeURIComponent(cap) : plan.href, { replace: true });
     }}>
       <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-5 pb-1 sm:px-6 xl:px-8">
+        {error && (
+          <div role="alert" className="flex w-full items-center justify-between gap-3 rounded-xl bg-warn/10 px-3 py-2 text-xs ring-1 ring-warn/30">
+            <span className="text-warn">{t("common:load_failed")}: {error}</span>
+            <Button variant="outline" size="xs" onClick={reload}>{t("common:retry")}</Button>
+          </div>
+        )}
         <div className="flex min-w-0 items-center gap-2">
           <Link className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2 text-muted-foreground hover:text-foreground" })} href={hub} replace>
             <ArrowLeft aria-hidden />{t("provider_back")}
