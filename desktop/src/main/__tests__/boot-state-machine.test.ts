@@ -1,0 +1,74 @@
+import { it, expect, vi, afterEach } from "vitest";
+import { BootStateMachine, type BootEvent } from "../boot-state-machine";
+afterEach(() => {
+  vi.useRealTimers();
+});
+function setup() {
+  const events: Array<(event: BootEvent) => void> = [];
+  let count = 0,
+    max = 0;
+  const machine = new BootStateMachine({
+    publish: () => {},
+    preflight: () => ({ warnings: [], hardFailure: null }),
+    spawn(report) {
+      events.push(report);
+      max = Math.max(max, ++count);
+      return {
+        tail: [],
+        async stop() {
+          await Promise.resolve();
+          count--;
+        },
+      };
+    },
+  });
+  return { machine, events, counts: () => ({ max, count }) };
+}
+it("serializes stop and spawn and ignores stale events", async () => {
+  const { machine, events, counts } = setup();
+  await Promise.all([machine.start(), machine.start()]);
+  expect(events).toHaveLength(1);
+  await Promise.all([
+    machine.restart(),
+    machine.retry(),
+    machine.stop(),
+    machine.start(),
+  ]);
+  events[0]({ stage: "error", message: "EAGAIN" });
+  expect(machine.snapshot.state).toBe("spawning");
+  expect(counts()).toEqual({ max: 1, count: 1 });
+  await Promise.all([machine.retry(), machine.stop(), machine.stop()]);
+  expect(counts().count).toBe(0);
+  expect(machine.snapshot.state).toBe("stopped");
+});
+it.each([
+  ["database is locked", 2],
+  ["ModuleNotFoundError", 1],
+  ["unknown", 1],
+] as const)("bounds retries for %s", async (message, n) => {
+  const { machine, events } = setup();
+  await machine.start();
+  for (let i = 0; i < n; i++) {
+    events[i]({ stage: "error", message });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  expect(events).toHaveLength(n);
+  expect(machine.snapshot.state).toBe("maintenance");
+});
+it("times each stage separately, never extends a stall on duplicates, disarms at ready", async () => {
+  vi.useFakeTimers();
+  const { machine, events } = setup();
+  await machine.start();
+  events[0]({ stage: "importing" });
+  await vi.advanceTimersByTimeAsync(89_999);
+  events[0]({ stage: "migrating" });
+  await vi.advanceTimersByTimeAsync(89_999);
+  expect(events).toHaveLength(1);
+  events[0]({ stage: "migrating" });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(events).toHaveLength(2);
+  events[1]({ stage: "ready", engineVersion: "1", port: 12410 });
+  await vi.advanceTimersByTimeAsync(180_000);
+  expect(machine.snapshot.state).toBe("ready");
+  await machine.stop();
+});
