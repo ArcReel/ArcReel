@@ -30,6 +30,7 @@ from server.agent_runtime.drivers.codex import (
 from server.agent_runtime.drivers.pi import (
     PiDriver,
     PiSessionHandle,
+    build_pi_models_config,
     detect_local_arcreel_mcp_shadows,
     verify_arcreel_mcp_binding,
 )
@@ -1099,11 +1100,18 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
     async def _fake_rpc(command: dict[str, Any], *, deadline_seconds: float = 30.0) -> dict[str, Any]:
         del deadline_seconds
         sent_commands.append(command)
+        if command.get("level") == "xhigh":
+            raise EngineConnectionError("unsupported thinking level")
         return {"success": True}
 
     pi_handle._rpc_command = _fake_rpc
     await pi_handle.set_reasoning_effort("high")
     assert sent_commands == [{"type": "set_thinking_level", "level": "high"}]
+
+    with pytest.raises(EngineConnectionError):
+        await pi_handle.set_reasoning_effort("xhigh")
+    assert (await pi_handle.send_message("continue", message_uuid="u-eff-2")).accepted_by_engine
+    assert sent_commands[-1]["type"] == "prompt"
 
     # Pi refuses tip fork without anchor instead of silently opening parent session in-place.
     pi_tip_fork = PiSessionHandle(
@@ -1147,3 +1155,55 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
     assert all("ghp_secret_value" not in item for item in overrides)
     assert 'mcp_servers.github.env_vars=["GITHUB_TOKEN"]' in overrides
     assert codex_env["GITHUB_TOKEN"] == "ghp_secret_value"
+
+
+@pytest.mark.parametrize(
+    ("protocol", "path", "expected"),
+    [
+        ("gemini", "", "/v1beta"),
+        ("gemini", "/relay/v1/", "/relay/v1"),
+        ("gemini", "/v1beta", "/v1beta"),
+        ("gemini", "/v1alpha", "/v1alpha"),
+        ("gemini", "/v1beta1", "/v1beta1"),
+        ("anthropic", "/proxy/v1/messages", "/proxy"),
+        ("anthropic", "/proxy/v1", "/proxy/v1"),
+        ("openai_chat", "", "/v1"),
+        ("openai_chat", "/v1/chat/completions", "/v1"),
+        ("openai_responses", "/gateway/responses", "/gateway"),
+        ("openai_responses", "/gateway/v3", "/gateway/v3"),
+    ],
+)
+def test_pi_provider_api_root(protocol, path, expected):
+    config = build_pi_models_config(
+        protocol=protocol, base_url="https://example.org" + path, model_ids=["custom"], explicit_key_ref=False
+    )
+    assert config["providers"]["arcreel"]["baseUrl"] == "https://example.org" + expected
+
+
+def test_pi_catalog_limits_and_unknown_fallback():
+    config = build_pi_models_config(
+        protocol="openai_chat",
+        base_url="https://example.org/v1",
+        model_ids=["qwen-flash", "private-model"],
+        explicit_key_ref=False,
+    )
+    known, unknown = config["providers"]["arcreel"]["models"]
+    assert (known["contextWindow"], known["maxTokens"]) == (1000000, 32768)
+    assert (unknown["contextWindow"], unknown["maxTokens"]) == (128000, 16384)
+
+
+@pytest.mark.asyncio
+async def test_codex_retries_only_rejected_effort_before_acceptance(tmp_path):
+    attempts = []
+
+    async def rpc(method, params):
+        attempts.append(params.get("effort"))
+        if "effort" in params:
+            raise EngineConnectionError("Unsupported reasoning_effort")
+        return {"turn": {"id": "accepted"}}
+
+    handle = _codex_handle_with_rpc(tmp_path, rpc)
+    await handle.set_reasoning_effort("high")
+    receipt = await handle.send_message("hello", message_uuid="one")
+    assert receipt.accepted_by_engine
+    assert attempts == ["high", None]

@@ -28,7 +28,7 @@ import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatc
 import type {
   AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, AgentTestResult,
 } from "@/types/agent/agent-connection";
-import { ALL_REASONING_EFFORTS } from "@/types/system/system";
+import { DEFAULT_AGENT_REASONING_EFFORTS, selectedEffort } from "@/types/agent/agent-connection";
 import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
@@ -60,6 +60,7 @@ export function CredentialsSection() {
   const [dialog, setDialog] = useState<{ edit?: Agent; registry?: AcpRegistryEntry[]; initial: CreateAgentRequest } | null>(null);
   const [remove, setRemove] = useState<Agent | null>(null);
   const [busy, setBusy] = useState(false);
+  const [permissionSave, setPermissionSave] = useState<Promise<boolean> | null>(null);
   const [error, setError] = useState("");
   const confirmLeave = useConfirmLeave();
   const request = useRef<AbortController | null>(null);
@@ -99,17 +100,20 @@ export function CredentialsSection() {
     return () => controller.abort();
   }, []);
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
+  async function run(action: () => Promise<void>, permissionOnly = false) {
+    if (!permissionOnly) setBusy(true);
     setError("");
     try {
+      // 权限保存期间仍可选择模型，后续写入按顺序执行，避免旧响应覆盖新默认值。
+      if (permissionSave) await permissionSave;
       await action();
       return true;
     } catch (err) {
       setError(errMsg(err));
       return false;
     } finally {
-      setBusy(false);
+      if (permissionOnly) setPermissionSave(null);
+      else setBusy(false);
     }
   }
 
@@ -120,6 +124,7 @@ export function CredentialsSection() {
   }
 
   async function saveDirect(req: CreateAgentRequest) {
+    if (permissionSave) await permissionSave;
     const edit = dialog?.edit;
     if (edit) {
       await API.updateAgent(edit.id, {
@@ -139,14 +144,17 @@ export function CredentialsSection() {
 
   const { agents, groups, defaults } = data;
   async function save(patch: AgentSessionConfigPatch) {
-    return run(async () => {
+    const permissionOnly = "permission_mode" in patch;
+    const result = run(async () => {
       const updated = await API.updateAgentSessionDefaults(patch);
       if ("agent_id" in patch || "reasoning_effort" in patch || updated.agent_id !== defaults.agent_id ||
           (updated.agent_id !== null && !agents.some(agent => agent.id === updated.agent_id))) {
         await load(updated);
       } else setData(old => old && { ...old, defaults: updated });
       voidCall(useConfigStatusStore.getState().refresh());
-    });
+    }, permissionOnly);
+    if (permissionOnly) setPermissionSave(result);
+    return result;
   }
 
   const changeEditor = (next: typeof editor) => confirmLeave(() => {
@@ -171,7 +179,7 @@ export function CredentialsSection() {
     <section className={cn("mx-auto flex w-full flex-col gap-5", editor ? "max-w-3xl" : "max-w-5xl")}>
       {agents.length > 0 && <ConfigIssueNotice issues={issues} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!editor && agents.length > 0 && <SessionDefaults {...data} busy={busy} save={save} />}
+      {!editor && agents.length > 0 && <SessionDefaults {...data} savingPermission={permissionSave !== null} busy={busy} save={save} />}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-semibold tracking-tight">
           {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}{" "}
@@ -563,7 +571,7 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const [model, setModel] = useState(agent?.model ?? "");
   const [engine, setEngine] = useState(agent?.engine_kind);
   const [subset, setSubset] = useState(agent?.models ?? null);
-  const [effort, setEffort] = useState(agent?.reasoning_effort ?? null);
+  const [preferred, setEffort] = useState(agent?.reasoning_effort ?? null);
   const group = provider ? groups.find(item => item.provider_id === provider) : groups[0];
   const providers = groups.map(item => ({ value: item.provider_id, label: item.provider_name }));
   if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
@@ -578,25 +586,29 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const subsetChanged = subset !== (agent?.models ?? null) &&
     (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
   const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
+  const pin = agent?.wire_protocol;
+  const supportsPin = (m: AgentProviderGroup["models"][number]) =>
+    m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
+  // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
+  const compatible = subset ? choices.every(supportsPin)
+    : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
+  const routed = !providerChanged && pin && compatible ? choices.filter(supportsPin) : choices;
+  const levels = (routed.find(m => m.model_id === selected) ?? routed[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
+  const effort = selectedEffort(levels, preferred);
   const fields: CreateAgentRequest = {};
   if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
-  if (!agent || effort !== agent.reasoning_effort) fields.reasoning_effort = effort;
+  const effortChanged = preferred !== (agent?.reasoning_effort ?? null);
+  if (!agent || ((routeChanged || effortChanged) && effort !== agent.reasoning_effort)) fields.reasoning_effort = effort;
   if (group && (!agent || routeChanged)) {
     if (!agent || providerChanged) fields.provider_id = group.provider_id;
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
     if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
     if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
-    const pin = agent?.wire_protocol;
-    const supportsPin = (m: AgentProviderGroup["models"][number]) =>
-      m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
-    // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
-    const compatible = subset ? choices.every(supportsPin)
-      : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
     if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
   }
   const apply = () => save(fields);
-  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!effort;
-  const renameOnly = agent && !routeChanged && effort === agent.reasoning_effort;
+  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!preferred;
+  const renameOnly = agent && !routeChanged && !effortChanged;
   const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
@@ -638,9 +650,9 @@ function ProviderTarget({ groups, agent, busy, save }: {
         <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
           items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
           onChange={setModel} />
-        <AgentChoice label={t("agent_reasoning_effort_label")} value={effort ?? "default"}
-          items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-          onChange={id => setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+        {effort && <AgentChoice label={t("agent_reasoning_effort_label")} value={effort}
+          items={levels.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
+          onChange={id => setEffort(levels.find(value => value === id) ?? effort)} />}
       </>}
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy || !canSave} onClick={() => void apply()}>{t(agent ? "common:save" : "common:add")}</Button>
@@ -662,7 +674,7 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger disabled={busy || !ready.length} title={modelLabel} aria-label={`${t("default_model")} · ${modelLabel}`}
-        render={<Button variant="outline" className="min-w-0 max-w-72 shrink rounded-full" />}>
+        render={<Button variant="outline" className="min-w-0 max-w-full shrink rounded-full" />}>
         {selected && <AgentIcon agent={selected} className="size-4 shrink-0" />}
         <span className="truncate">{modelLabel}</span><ChevronDown aria-hidden />
       </PopoverTrigger>
@@ -698,15 +710,16 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
   );
 }
 
-function SessionDefaults(props: DefaultProps) {
+function SessionDefaults(props: DefaultProps & { savingPermission: boolean }) {
   const { t } = useTranslation("dashboard");
   const { defaults, busy, save } = props;
   const current = defaults.permission_mode;
   const caps = defaults.capabilities;
-  const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
-  const effortLabel = (effort: Agent["reasoning_effort"]) =>
-    effort ? t(`pm_cap_reasoning_effort_${effort}`) : t("agent_reasoning_effort_engine");
+  const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : DEFAULT_AGENT_REASONING_EFFORTS;
   const row = "flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between";
+  const currentEffort = defaults.agent_id === null ? null
+    : (defaults.reasoning_effort ?? selectedEffort(efforts, null));
+  const effortLabel = (effort: NonNullable<typeof defaults.reasoning_effort>) => t(`pm_cap_reasoning_effort_${effort}`);
   return (
     <section>
       <h2 className="mb-3 text-xl font-semibold tracking-tight">{t("agent_new_sessions")}</h2>
@@ -718,18 +731,21 @@ function SessionDefaults(props: DefaultProps) {
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <DefaultModelPicker {...props} />
-            {!defaults.hide_reasoning_effort && (
+            {currentEffort && (
               <DropdownMenu>
                 <DropdownMenuTrigger disabled={busy || defaults.agent_id === null}
-                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(defaults.reasoning_effort)}`}
+                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(currentEffort)}`}
                   render={<Button variant="outline" className="min-w-0 shrink rounded-full" />}>
-                  <Gauge aria-hidden /><span className="truncate">{effortLabel(defaults.reasoning_effort)}</span><ChevronDown aria-hidden />
+                  <Gauge aria-hidden /><span className="truncate">{effortLabel(currentEffort)}</span><ChevronDown aria-hidden />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuRadioGroup value={defaults.reasoning_effort ?? "default"}
-                    onValueChange={value => void save({ reasoning_effort: efforts.find(e => e === value) ?? null })}>
-                    {[null, ...efforts].map(effort => (
-                      <DropdownMenuRadioItem key={effort ?? "default"} value={effort ?? "default"} closeOnClick>
+                  <DropdownMenuRadioGroup value={currentEffort}
+                    onValueChange={value => {
+                      const level = efforts.find(e => e === value);
+                      if (level) void save({ reasoning_effort: level });
+                    }}>
+                    {efforts.map(effort => (
+                      <DropdownMenuRadioItem key={effort} value={effort} closeOnClick>
                         {effortLabel(effort)}
                       </DropdownMenuRadioItem>
                     ))}
@@ -754,12 +770,12 @@ function SessionDefaults(props: DefaultProps) {
               )}
             </p>
           </div>
-          <div className="min-w-0 overflow-x-auto py-1">
-            <SegmentedControl variant="square" label={t("agent_default_session_permission")} value={current}
+          <div className="min-w-0 py-1">
+            <SegmentedControl variant="square" className="max-w-full [&_button]:min-w-0 [&_button]:px-2 [&_.sg-seg-label]:truncate" label={t("agent_default_session_permission")} value={current}
               options={ALL_PERMISSION_MODES.map(mode => ({
                 value: mode,
                 label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
-                disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
+                disabled: busy || props.savingPermission || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
                   (mode === "approval-required" && !caps.enforces_approval_required))),
               }))}
               onChange={mode => { if (mode !== current) void save({ permission_mode: mode }); }}
