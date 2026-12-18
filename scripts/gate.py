@@ -86,6 +86,7 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "pre-commit", "run", "--all-files", "zizmor")),
     ),
     "frontend": (Step(("pnpm", "check:static"), FRONT), FRONTEND_SUITE),
+    "desktop": (Step(("pnpm", "typecheck"), ROOT / "desktop"), Step(("pnpm", "test"), ROOT / "desktop")),
     "website": (Step(("pnpm", "check"), ROOT / "website"),),
     "e2e-live": (
         Step(("pnpm", "exec", "vite", "build"), FRONT),
@@ -102,6 +103,7 @@ BACKEND_TRIGGERS = (
     "alembic.ini",
     "conftest.py",
     "scripts/*",
+    "desktop/scripts/*.py",
     "tests/*",
     "agent_runtime_profile/*",
     "packages/*",
@@ -124,6 +126,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
+    "desktop": ("desktop/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
 }
 
@@ -146,6 +149,8 @@ def select_domains(paths: Iterable[str]) -> list[str]:
         for name, patterns in TRIGGERS.items()
         if any(fnmatch.fnmatchcase(path, pattern) for path in changed for pattern in patterns)
     }
+    if not any(path.startswith("desktop/") and not _matches(path, ("desktop/scripts/*.py",)) for path in changed):
+        hit.discard("desktop")
     if any(_matches(path, CI_WORKFLOW_PROMOTE) for path in changed):
         hit.update(("backend", "frontend", "website"))
     if any(_unknown(path) for path in changed):

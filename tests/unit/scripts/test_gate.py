@@ -34,6 +34,9 @@ def test_triggers_only_name_known_domains() -> None:
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
+        ("desktop/src/main/index.ts", ["desktop"]),
+        ("desktop/scripts/build.mjs", ["desktop"]),
+        ("desktop/scripts/bundle_runtime.py", ["backend", "e2e-live"]),
         ("lib/foo.py", ["backend", "e2e-live"]),
         ("evals/agent_runtime_profile/evals/evals.json", ["backend", "e2e-live"]),
         ("docs/agents/testing.md", []),
