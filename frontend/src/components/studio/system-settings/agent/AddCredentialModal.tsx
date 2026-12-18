@@ -369,7 +369,7 @@ export function AddCredentialModal({
                         {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                       </span>
                     </div>
-                  ) : !pendingLoginId && oauthProbe && !oauthProbe.cli_installed ? (
+                  ) : !pendingLoginId && !oauthProbeError && oauthProbe && !oauthProbe.cli_installed ? (
                     <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
                   ) : (
                     <div className="flex flex-col gap-4 rounded-xl bg-card/75 p-4 ring-1 ring-border/70">

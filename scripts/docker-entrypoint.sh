@@ -94,9 +94,9 @@ if [ "$(id -u)" -eq 0 ]; then
 
     GOSU_BIN="$(command -v gosu)"
     export HOME="$ARCREEL_HOME"
-    export PATH="$DATA_ROOT/runtime/cli-bin:$ORIG_PATH"
+    export PATH="$ORIG_PATH:$DATA_ROOT/runtime/cli-bin"
     exec "$GOSU_BIN" "$ARCREEL_USER" "$@"
 fi
 
-export PATH="$DATA_ROOT/runtime/cli-bin:$ORIG_PATH"
+export PATH="$ORIG_PATH:$DATA_ROOT/runtime/cli-bin"
 exec "$@"

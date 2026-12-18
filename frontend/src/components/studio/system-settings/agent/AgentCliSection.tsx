@@ -52,16 +52,17 @@ function running(job?: CliJob | null) {
   return !!job && !["completed", "cancelled", "failed"].includes(job.phase);
 }
 
-function CliRow({ engine, loading, onPath, reload }: {
+function CliRow({ engine, loading, onPath, onJobChange, reload }: {
   engine: CliEngineStatus;
   loading: boolean;
   onPath: () => void;
+  onJobChange: (kind: CliEngineStatus["engine_kind"], job: CliJob | null) => void;
   reload: () => Promise<unknown>;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [job, setJob] = useState(engine.job);
+  const job = engine.job;
   const kind = engine.engine_kind;
   const Icon = ({ claude_code: Claude, codex: Codex, acp: Antigravity, pi: Pi })[kind] ?? Terminal;
   const active = running(job);
@@ -77,7 +78,7 @@ function CliRow({ engine, loading, onPath, reload }: {
         const next = await API.getAgentCliJob(kind, controller.signal);
         if (controller.signal.aborted) return;
         setError("");
-        setJob(next);
+        onJobChange(kind, next);
         if (!running(next)) {
           if (next?.phase === "completed") {
             useAppStore.getState().pushToast(t("dashboard:agent_cli_job_completed", { name: engine.display_name }), "success");
@@ -96,7 +97,7 @@ function CliRow({ engine, loading, onPath, reload }: {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [active, engine.display_name, kind, pending, reload, t]);
+  }, [active, engine.display_name, kind, onJobChange, pending, reload, t]);
 
   const act = async () => {
     setPending(true);
@@ -105,7 +106,7 @@ function CliRow({ engine, loading, onPath, reload }: {
       const next = active && job
         ? await API.cancelAgentCliJob(kind, job.id)
         : await API.startAgentCliJob(kind, engine.installed ? "update" : "install");
-      setJob(next);
+      onJobChange(kind, next);
       if (next.phase === "cancelled") useAppStore.getState().pushToast(t("dashboard:agent_cli_cancelled"));
       if (!running(next)) void reload();
     } catch (err) {
@@ -239,6 +240,11 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
     }
   };
 
+  const handleJobChange = useCallback((engineKind: CliEngineStatus["engine_kind"], next: CliJob | null) => {
+    loadController.current?.abort();
+    setStatuses((prev) => prev.map((item) => item.engine_kind === engineKind ? { ...item, job: next } : item));
+  }, []);
+
   const confirmLeave = useConfirmLeave();
   const closePath = () => setPathTarget(null);
   useLeaveGuard({
@@ -264,8 +270,10 @@ export function AgentCliSection({ onLoaded }: { onLoaded?: (loaded: boolean) => 
         <p className="text-sm text-muted-foreground">{t("dashboard:agent_cli_storage")}</p>
       )}
       {statuses.map((engine) => (
-        <CliRow key={`${engine.engine_kind}-${engine.job?.id ?? ""}-${engine.job?.phase ?? ""}`} engine={engine} loading={loading}
-          onPath={() => openPathDialog(engine)} reload={reload} />
+        <CliRow key={engine.engine_kind} engine={engine} loading={loading}
+          onPath={() => openPathDialog(engine)}
+          onJobChange={handleJobChange}
+          reload={reload} />
       ))}
 
       <Dialog open={pathTarget !== null} onOpenChange={(open) => !open && !savingPath && confirmLeave(closePath, { scope: "engine-path" })}>
