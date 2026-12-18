@@ -1252,6 +1252,7 @@ export default {
   'agent_failure_details_label': 'Chi tiết',
   'agent_failure_copy': 'Sao chép thông tin chẩn đoán',
   'agent_failure_copied': 'Đã sao chép thông tin chẩn đoán',
+  'agent_failure_copy_failed': 'Sao chép thất bại. Vui lòng sao chép thủ công.',
   'agent_failure_open_settings': 'Cài đặt Agent',
   'agent_failure_retry_startup': 'Thử lại',
   'agent_failure_payload_label': "Thông tin chẩn đoán",

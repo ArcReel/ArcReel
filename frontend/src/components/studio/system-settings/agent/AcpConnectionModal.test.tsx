@@ -127,10 +127,15 @@ describe("ACP & Antigravity connection modal", () => {
     await user.click(screen.getByRole("button", { name: "供应商模型" }));
     expect(screen.getByRole("link", { name: /去启用供应商/ })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
     await user.click(screen.getByRole("button", { name: "本地 ACP 程序" }));
-    const registryCall = respondAt("GET", "/agent/acp/registry", () => registryPayload);
+    const registryCall = respondAt("GET", "/agent/acp/registry", () => ({
+      entries: [...registryPayload.entries, ...Array.from({ length: 6 }, (_, i) => ({
+        ...registryPayload.entries[1], entry_id: `other-${i}`, display_name: `Other ${i}`,
+      }))],
+    }));
     await user.click(await screen.findByRole("button", { name: "刷新探测" }));
     await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
     expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
+    await user.type(await screen.findByTestId("acp-registry-filter"), "gem");
     const preset = await screen.findByRole("button", { name: "Gemini CLI (ACP)" });
     expect(within(screen.getByRole("dialog")).queryByText("Antigravity")).not.toBeInTheDocument();
     await user.click(preset);
@@ -141,6 +146,11 @@ describe("ACP & Antigravity connection modal", () => {
     expect(dialog.getByDisplayValue("gemini")).toBeVisible();
     expect(dialog.getByDisplayValue("--experimental-acp")).toBeVisible();
     expect(dialog.getByDisplayValue("Gemini CLI (ACP)")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+    expect(dialog.getByDisplayValue("gem")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Gemini CLI (ACP)" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Other 0" })).not.toBeInTheDocument();
+    expect(registryCall).toHaveBeenCalledTimes(1);
   });
 
   it("builds a custom local ACP connection with literal argv array", async () => {

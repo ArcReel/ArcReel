@@ -1255,6 +1255,7 @@ export default {
   'agent_failure_details_label': 'Details',
   'agent_failure_copy': 'Copy diagnostics',
   'agent_failure_copied': 'Diagnostics copied',
+  'agent_failure_copy_failed': 'Copy failed. Please copy manually.',
   'agent_failure_open_settings': 'Agent settings',
   'agent_failure_retry_startup': 'Retry',
   'agent_failure_payload_label': "Diagnostics",

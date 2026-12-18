@@ -57,6 +57,7 @@ export function CredentialsSection() {
   const { t } = useTranslation("dashboard");
   const issues = useSectionConfigIssues("arcreel-agent");
   const [data, setData] = useState<Sources | null>(null);
+  const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Source | Agent | null>(null);
   const [statuses, setStatuses] = useState<CliEngineStatus[] | null>(null);
   const [dialog, setDialog] = useState<{ edit?: Agent; preset?: AcpRegistryEntry; initial: CreateAgentRequest } | null>(null);
@@ -120,7 +121,6 @@ export function CredentialsSection() {
   }
 
   async function afterChange() {
-    setEditor(null);
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }
@@ -160,7 +160,8 @@ export function CredentialsSection() {
   }
 
   const changeEditor = (next: typeof editor) => confirmLeave(() => {
-    setEditor(next);
+    setOpen(next !== null);
+    if (next) setEditor(next);
     setError("");
   }, { scope: "agent-target" });
 
@@ -170,7 +171,13 @@ export function CredentialsSection() {
     return (
       <AgentCard key={agent.id} agent={agent} active={agent.id === defaults.agent_id}
         group={groups.find(g => g.provider_id === agent.provider_id)} busy={busy}
-        onEdit={() => provider ? changeEditor(agent) : setDialog({ edit: agent, initial: agent })}
+        onEdit={() => {
+          if (provider) changeEditor(agent);
+          else {
+            setDialog({ edit: agent, initial: agent });
+            setOpen(true);
+          }
+        }}
         onPromote={() => void run(async () => { await API.setDefaultAgent(agent.id); await afterChange(); })}
         onDelete={() => setRemove(agent)} />
     );
@@ -181,6 +188,19 @@ export function CredentialsSection() {
     <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
       onConnect={(initial, preset) => setDialog({ initial, preset })} />
   );
+
+  function resetEditor() {
+    setDialog(null);
+    setEditor(null);
+  }
+
+  const modalProps = dialog ? {
+    initial: dialog.initial,
+    preset: dialog.preset,
+    onSubmit: saveDirect,
+    onClose: () => setOpen(false),
+    onBack: editor ? () => setDialog(null) : undefined,
+  } : { busy, onClose: cancel };
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
@@ -200,16 +220,14 @@ export function CredentialsSection() {
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
       )}
-      {dialog ? (
-        <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial} preset={dialog.preset}
-          onSubmit={saveDirect} onClose={() => setDialog(null)} />
-      ) : editor && (
-        <AddCredentialModal open mode={editing ? "edit" : "create"} busy={busy} onClose={cancel}>
-          {editing || (editor === "provider" && groups.length > 0) ? (
+      {(dialog || editor) && (
+        <AddCredentialModal open={open} mode={editing || dialog?.edit ? "edit" : "create"} onClosed={resetEditor} {...modalProps}>
+          {editor && (editing || (editor === "provider" && groups.length > 0) ? (
             <ProviderTarget groups={groups} agent={editing} busy={busy} error={error} cancel={cancel}
               save={req => run(async () => {
                 if (editing) await API.updateAgent(editing.id, req);
                 else await API.createAgent({ ...req, source_kind: "provider" });
+                setOpen(false);
                 await afterChange();
               })}>
               {sources}
@@ -224,7 +242,7 @@ export function CredentialsSection() {
               </DialogBody>
               <DialogFooter><Button variant="outline" onClick={cancel}>{t("common:cancel")}</Button></DialogFooter>
             </>
-          )}
+          ))}
         </AddCredentialModal>
       )}
       <AlertDialog open={!!remove} onOpenChange={(open) => { if (!open && !busy) setRemove(null); }}>
