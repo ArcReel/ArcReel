@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -283,6 +283,25 @@ describe("工作台抽屉", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByText("光线一致")).not.toBeInTheDocument();
     expect(input()).toHaveValue("留在这里");
+  });
+
+  it("查看子会话期间收到审批，点击标题栏的等你确认返回主会话处理", () => {
+    renderWorkbench("episodes/1/shots?session=s1");
+    act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
+      { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
+    ] }] }));
+    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
+    const header = within(screen.getByRole("heading", { name: "检查光线" }).closest("header")!);
+    expect(header.queryByRole("button", { name: "等你确认" })).not.toBeInTheDocument();
+    act(() => useAssistantStore.getState().upsertPendingApproval({
+      session_id: "s1", approval_id: "edit", category: "edit", tool_name: "Edit",
+    }));
+    expect(screen.getByTestId("studio-agent-subagent")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "待审批操作" })).not.toBeInTheDocument();
+    fireEvent.click(header.getByRole("button", { name: "等你确认" }));
+    expect(screen.queryByTestId("studio-agent-subagent")).not.toBeInTheDocument();
+    expect(header.getByRole("status")).toHaveTextContent("等你确认");
+    expect(screen.getByRole("region", { name: "待审批操作" })).toBeVisible();
   });
 
   it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {

@@ -402,9 +402,7 @@ class SessionLifecycle:
             self.note_account_change(expected_account_ref, actual_account_ref)
             managed.account_ref = actual_account_ref or expected_account_ref
         except BaseException as exc:
-            pending_channel = self._host._pending_channels.get(session_id)
-            if pending_channel is not None and not pending_channel.has_subscribers:
-                self._host._pending_channels.pop(session_id, None)
+            self._abort_startup(session_id)
             if self._host._mcp_token_registry is not None and mcp_token:
                 self._host._mcp_token_registry.revoke(mcp_token)
             if handle is not None:
@@ -422,13 +420,20 @@ class SessionLifecycle:
                 session_id=session_id,
                 sdk_stderr="\n".join(stderr_lines),
             ) from exc
-        finally:
-            self._host.starting.discard(session_id)
 
+        # Keep the channel pinned across the caller's metadata writes until install or rollback.
         return managed
 
+    def _abort_startup(self, session_id: str) -> None:
+        self._host.starting.discard(session_id)
+        pending = self._host._pending_channels.get(session_id)
+        if pending is not None and not pending.has_subscribers:
+            self._host._pending_channels.pop(session_id)
+
     def install_resident(self, managed: ManagedSession) -> None:
-        self._host._pending_channels.pop(managed.session_id, None)
+        self._host.starting.discard(managed.session_id)
+        if self._host._pending_channels.get(managed.session_id) is managed.channel:
+            self._host._pending_channels.pop(managed.session_id)
         self._host.sessions[managed.session_id] = managed
         managed._event_task = asyncio.create_task(
             self._host._event_loop.consume_handle_events(managed),
@@ -686,6 +691,8 @@ class SessionLifecycle:
     async def teardown_managed(
         self, managed: ManagedSession, *, close_channel: bool = False, interrupt_first: bool = False
     ) -> None:
+        if managed._event_task is None:  # The candidate was rolled back before installation.
+            self._abort_startup(managed.session_id)
         self.revoke_mcp_token(managed)
         self._cancel_interactions(managed)
         try:
