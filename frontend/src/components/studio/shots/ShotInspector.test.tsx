@@ -246,7 +246,7 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   inspector();
   async function choose(label:string) {
     fireEvent.click(screen.getByRole("button",{name:label}));
-    fireEvent.click(await screen.findByRole("button",{name:/项目内容/}));
+    fireEvent.click(await screen.findByRole("button",{name:/项目已有/}));
     fireEvent.click(await screen.findByRole("button",{name:/E1S02.*分镜图/}));
   }
   await choose("尾帧");
@@ -279,7 +279,7 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
       <ShotInspector inlineId={target.id} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  const count = screen.getByLabelText("每目标候选数");
+  const count = screen.getByLabelText("每项数量");
   expect(count).toHaveValue("1");
   fireEvent.change(count, { target: { value: "4" } });
   const button = screen.getByRole("button", { name: resource === "storyboard" ? /生成分镜图/ : /生成视频/ });

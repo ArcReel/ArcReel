@@ -19,7 +19,8 @@ import type {
 } from "@/types/materials";
 import { lookupResolutions, lookupVideoAudioControl } from "@/utils/providers/provider-models";
 import { errMsg } from "@/utils/async";
-import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import { defaultMediaModel, mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { useStudioStore } from "../studio-store";
 import { StudioSelect } from "../shared/StudioSelect";
 import { Textarea } from "@/components/ui/textarea";
@@ -163,7 +164,7 @@ export function useComposer(project?: string) {
     warn(undefined);
     try {
       if (next.model && !models(next.media_type).includes(next.model))
-        throw new Error(t("mat_unavailable") + " · " + next.model);
+        throw new Error(t("mat_unavailable"));
       const quote = await materialsApi.estimate(project, next);
       if (
         (next.model && quote.model !== next.model) ||
@@ -171,7 +172,7 @@ export function useComposer(project?: string) {
         (next.duration_seconds && quote.resolved_params.duration_seconds !== next.duration_seconds) ||
         (next.generate_audio !== undefined && quote.resolved_params.generate_audio !== next.generate_audio)
       )
-        throw new Error(t("mat_incompatible") + " · " + quote.model);
+        throw new Error(t("mat_incompatible"));
       if (reuse) {
         requireSelection(false);
         remember(draft);
@@ -350,7 +351,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
     };
   }, []);
   const defaultLabel = project ? t("shots_model_inherit") : t("mat_system_default");
-  const displayModel = (id: string) => config?.options.model_names?.[id] ?? id;
+  const displayModel = (id: string) => mediaModelLabel(id, config?.options);
   const size = resolutions.find((v) => v.toLowerCase() === draft.resolution?.toLowerCase());
   return (
     <div
@@ -368,7 +369,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
               const role = t(
                 slot === "start_frame" || slot === "end_frame" ? "mat_" + slot : "mat_reference_short",
               );
-              const description = [role, r.label || r.locator?.split("/").at(-1) || i + 1].join(" · ");
+              const description = [role, r.label || i + 1].join(" · ");
               return (
                 <Button
                   key={i}
@@ -461,7 +462,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
                   .filter(Boolean)
                   .join(" · "),
               },
-              ...(missing && draft.model ? [{ value: draft.model, label: draft.model }] : []),
+              ...(missing && draft.model ? [{ value: draft.model, label: displayModel(draft.model) }] : []),
               ...options.map((value) => ({ value, label: displayModel(value) })),
             ]}
           />
@@ -555,8 +556,11 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
               {hint ||
                 (estimate && (
                   <>
-                    {t("mat_calls", { n: estimate.total_calls })} · {estimate.estimated_cost ?? "—"}{" "}
-                    {estimate.currency}
+                    {t("mat_calls", { n: estimate.total_calls })}
+                    {estimate.estimated_cost != null && estimate.currency &&
+                      " · " + formatCurrencyAmount(estimate.currency, Number(estimate.estimated_cost), {
+                        maximumFractionDigits: 6,
+                      })}
                   </>
                 ))}
             </output>

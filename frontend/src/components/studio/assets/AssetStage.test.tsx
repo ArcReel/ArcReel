@@ -286,7 +286,7 @@ it("设定图候选数仅用于本次生成", async () => {
     members: [{ unit_id: "character/Alice", task_id: "1", task_type: "character", task: null, status: "queued", receipt: "submitted", deduped: false }],
   } });
   openStage({ characters: { Alice: { description: "主角" } } }, [], "?asset=character:Alice");
-  const count = screen.getByLabelText("每目标候选数");
+  const count = screen.getByLabelText("每项数量");
   expect(count).toHaveValue("1");
   await userEvent.selectOptions(count, "8");
   await userEvent.click(await screen.findByRole("button", { name: /生成设定图 · 价格未知/ }));

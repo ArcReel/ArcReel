@@ -1,6 +1,7 @@
 .mat-library .mat-gallery {
-  padding-bottom: calc(var(--dock-height, 9rem) + 1rem);
-  scroll-padding-bottom: calc(var(--dock-height, 9rem) + 1rem);
+  --gallery-clearance: max(12rem, calc(var(--dock-height, 9rem) + 1.5rem));
+  padding-bottom: var(--gallery-clearance);
+  scroll-padding-bottom: var(--gallery-clearance);
 }
 .mat-tile {
   box-shadow: 0 0 0 1px rgb(0 0 0 / .06);

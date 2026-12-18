@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { bounded, Slider, Zoomable, zoomAtPoint } from "../shots/ShotViewer";
 import { Columns2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useMediaModelConfig } from "../shared/useMediaModelConfig";
+import { mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { StudioSelect } from "../shared/StudioSelect";
 import { durationLabel } from "./Gallery";
 
@@ -143,10 +143,13 @@ export function MaterialDarkroomModal({
               className="glass-media max-w-[40vw]"
               options={[
                 { value: "", label: second ? t("shots_viewer_compare_off") : compareLabel },
-                ...others.map((i) => ({
-                  value: i.id,
-                  label: "B · #" + i.generation_params?.candidate_index + " " + i.name,
-                })),
+                ...others.map((i) => {
+                  const index = i.generation_params?.candidate_index;
+                  return {
+                    value: i.id,
+                    label: index == null ? i.name : t("mat_candidate", { n: index + 1 }) + " · " + i.name,
+                  };
+                }),
               ]}
             />
           )}
@@ -173,20 +176,22 @@ export function MaterialDarkroomModal({
           </Button>
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
-          <div className="relative flex min-h-0 min-w-0 flex-1 gap-1">
-            {second && wipe && item.media_type === "image" ? (
-              <Slider a={src} b={second} labelA="A" labelB="B" view={zoom} onView={setZoom} />
-            ) : (
-              <>
-                {pane(src)}
-                {second && pane(second)}
-              </>
-            )}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+            <div className="flex min-h-0 flex-1 gap-1 overflow-hidden rounded-2xl">
+              {second && wipe && item.media_type === "image" ? (
+                <Slider a={src} b={second} labelA="A" labelB="B" view={zoom} onView={setZoom} />
+              ) : (
+                <>
+                  {pane(src)}
+                  {second && pane(second)}
+                </>
+              )}
+            </div>
             {item.media_type === "image" && (
               <div
                 role="group"
                 aria-label={t("shots_viewer_zoom")}
-                className="glass-media absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center rounded-full p-1"
+                className="glass-media flex shrink-0 items-center self-center rounded-full p-1"
               >
                 <Button
                   size="icon"
@@ -224,7 +229,7 @@ export function MaterialDarkroomModal({
                     t("mat_" + item.media_type),
                     item.width && item.height && item.width + " × " + item.height,
                     item.duration_seconds != null && durationLabel(item.duration_seconds),
-                    item.extension,
+                    item.extension.replace(/^\./, "").toUpperCase(),
                   ]
                     .filter(Boolean)
                     .map((v, i) => (
@@ -244,11 +249,8 @@ export function MaterialDarkroomModal({
                 {params && (
                   <div className="flex flex-wrap gap-1.5 text-xs">
                     {params.model && (
-                      <span
-                        className="max-w-full truncate rounded-full bg-white/10 px-2.5 py-1"
-                        title={params.model}
-                      >
-                        {config?.options.model_names?.[params.model] || params.model.split("/").at(-1)}
+                      <span className="max-w-full truncate rounded-full bg-white/10 px-2.5 py-1">
+                        {mediaModelLabel(params.model, config?.options)}
                       </span>
                     )}
                     {[params.aspect_ratio, params.resolution, params.generate_audio && t("mat_sound")]
@@ -277,7 +279,9 @@ export function MaterialDarkroomModal({
               </>
             ) : (
               <p className="wrap-anywhere">
-                {t("mat_" + item.source_category)} · {item.resource_id} {item.version && "v" + item.version}
+                {[t("mat_" + item.source_category), item.version && "v" + item.version, item.current && t("shots_viewer_current")]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
             )}
             {attempted && error && (

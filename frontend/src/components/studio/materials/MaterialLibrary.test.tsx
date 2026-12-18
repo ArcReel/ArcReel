@@ -137,9 +137,10 @@ it("keeps read-only sources out of deletion and saves the selected version", asy
   const user = userEvent.setup();
   const save = vi.spyOn(materialsApi, "save").mockResolvedValue(photo);
   render(<MaterialLibrary projectName="demo" />);
-  await user.click(screen.getByRole("button", { name: /项目内容/ }));
+  expect(screen.getByRole("button", { name: "我的素材" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(screen.getByRole("button", { name: "项目已有" }));
   await user.click(await screen.findByRole("button", { name: /更多操作 · Shot3/ }));
-  expect(screen.queryByRole("button", { name: /删除|批量选择/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /删除|批量管理/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "另存为素材" }));
   expect(save).toHaveBeenCalledWith("demo", source);
 });
@@ -150,7 +151,7 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
   vi.spyOn(materialsApi, "impact").mockResolvedValue({
     material_id: photo.id,
     active_usages: [{ file: "script.json", path: "/image" }],
-    active_tasks: [],
+    active_tasks: [{ task_id: "internal-task-id", status: "running" }],
     current_timelines: [],
     historical_revisions: [{ episode: 1, timeline_id: "t", name: "初剪", revision: 7, paths: ["/clips"] }],
   });
@@ -163,7 +164,8 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
   await user.click(screen.getByRole("button", { name: "删除" }));
   const dialog = within(await screen.findByRole("dialog", { name: "删除" }));
   expect(await dialog.findByText(/初剪.*v7/)).toBeVisible();
-  expect(dialog.getByText(/script.json/)).toBeVisible();
+  expect(dialog.getByText(/正在使用.*脚本.*进行中 1/)).toBeVisible();
+  expect(dialog.queryByText(/script.json|internal-task-id/)).not.toBeInTheDocument();
   expect(remove).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "确认" }));
   expect(remove).toHaveBeenCalledWith("demo", photo.id);
@@ -179,9 +181,9 @@ it("preserves gallery position and draft when a preview model is unavailable", a
   region.scrollTop = 138;
   await user.click(within(region).getByRole("button", { name: /^月色/ }));
   const dialog = within(await screen.findByRole("dialog"));
-  await user.click(dialog.getByRole("button", { name: "复用参数到输入坞" }));
+  await user.click(dialog.getByRole("button", { name: "复用参数" }));
   await user.click(dialog.getByRole("button", { name: "关闭" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("p/old");
+  expect(await screen.findByRole("alert")).toHaveTextContent("模型不可用，请重新选择");
   expect(prompt).toHaveValue("我的草稿");
   expect(screen.getByRole("button", { name: /参考图 · 月色/ })).toBeVisible();
   expect(screen.getByRole("region", { name: "素材" }).scrollTop).toBe(138);
@@ -197,6 +199,7 @@ it("locks in-flight generation, retries the same intent and assigns a fresh id a
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "a moon" } });
   const button = screen.getByRole("button", { name: "开始生成" });
   await waitFor(() => expect(button).toBeEnabled());
+  expect(screen.getByText("预计 1 次 · $2.00")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "分辨率" })).not.toBeInTheDocument();
   fireEvent.click(button);
   fireEvent.click(button);
@@ -240,15 +243,16 @@ it("refreshes global candidates, compares siblings and restores the draft after 
   const dialog = within(await screen.findByRole("dialog"));
   const compare = dialog.getByRole("combobox", { name: "对比候选 (1)" });
   expect(compare).toHaveTextContent("对比候选 (1)");
-  expect(dialog.getByTitle("p/new")).toHaveTextContent("new");
+  expect(dialog.getByText("new")).toBeVisible();
+  expect(dialog.getByText("PNG")).toBeVisible();
   await user.click(compare);
-  await user.click(await screen.findByRole("option", { name: /夜色/ }));
+  await user.click(await screen.findByRole("option", { name: "候选 2 · 夜色" }));
   expect(dialog.getByRole("button", { name: "并排" })).toHaveAttribute("aria-pressed", "true");
   await user.click(dialog.getByRole("button", { name: "卷帘" }));
   const slider = dialog.getByRole("slider");
   fireEvent.keyDown(slider, { key: "ArrowRight" });
   expect(slider).toHaveAttribute("aria-valuenow", "51");
-  await user.click(dialog.getByRole("button", { name: "复用参数到输入坞" }));
+  await user.click(dialog.getByRole("button", { name: "复用参数" }));
   expect(await screen.findByRole("textbox")).toHaveValue("月光");
   await user.click(screen.getByRole("button", { name: "恢复原草稿" }));
   expect(screen.getByRole("textbox")).toHaveValue("海浪");
@@ -289,14 +293,16 @@ it("clears an empty favorites filter and resets batch selection without leaving 
     sort: "oldest",
     favorite: "true",
   });
-  await user.click(await screen.findByRole("button", { name: "清除筛选" }));
-  await user.click(screen.getByRole("button", { name: "批量选择" }));
+  await user.click(screen.getByRole("button", { name: "清除筛选" }));
+  await user.click(screen.getByRole("button", { name: "批量管理" }));
   const tile = await screen.findByRole("button", { name: /^月色/ });
   await user.click(tile);
   expect(tile).toHaveAttribute("aria-pressed", "true");
   await user.click(screen.getByRole("button", { name: "清空选择" }));
   expect(tile).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  expect(tile).not.toHaveAttribute("aria-pressed");
 });
 
 it("resolves renamed references from later pages of a historical draft without changing their IDs", async () => {

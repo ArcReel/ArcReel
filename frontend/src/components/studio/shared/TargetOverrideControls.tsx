@@ -1,3 +1,4 @@
+import { mediaModelLabel } from "./useMediaModelConfig";
 import { StudioSelect } from "./StudioSelect";
 import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -43,7 +44,7 @@ export function TargetOverrideControls({ media, options, project, defaultModel, 
       value={value[field] ?? ""} options={options[`${media}_backends`]}
       providerNames={options.provider_names ?? {}} modelNames={options.model_names}
       compactTrigger={!!value[field]} allowDefault={!!defaultModel || !!value[field]}
-      defaultLabel={follow} defaultHint={defaultModel || undefined} fallbackValue={defaultModel || undefined}
+      defaultLabel={follow} defaultHint={mediaModelLabel(defaultModel, options) || undefined} fallbackValue={defaultModel || undefined}
       fallbackLabel={follow} placeholder={t(media === "video" ? "shots_select_video_model" : "shots_select_image_model")}
       onChange={next => {
         if (next !== (value[field] ?? "")) patch({ [field]: next || null, ...(selected ? { [size]: null } : {}) });
