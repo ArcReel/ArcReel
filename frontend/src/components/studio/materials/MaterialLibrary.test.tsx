@@ -2,8 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { materialsApi } from "@/api/materials";
+import { materialsApi, materialUrl } from "@/api/materials";
 import { useAppStore } from "@/stores/app-store";
+import { useTasksStore } from "@/stores/tasks-store";
+import { makeTask } from "@/test/factories";
+import { seedTasks } from "@/test/task-state";
 import { createDeferred } from "@/test/deferred";
 import type { FreeGenerationResponse, MaterialRecord, ProjectSourceItem } from "@/types/materials";
 import { useStudioStore } from "../studio-store";
@@ -84,6 +87,7 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  useTasksStore.setState(useTasksStore.getInitialState(), true);
   vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -110,6 +114,116 @@ it("guides users to Settings without estimating an unconfigured image or video m
   }
 });
 
+function filterBy(label: string) {
+  fireEvent.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: label }));
+}
+
+it("shows a masonry skeleton once and keeps shared cards through slow filtering and reordering", async () => {
+  const first = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  const next = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  vi.mocked(materialsApi.list).mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise);
+  render(<MaterialLibrary />);
+  const region = screen.getByRole("region", { name: "素材" });
+  const loading = within(region).getByRole("status", { name: "加载中…" });
+  expect(loading).toHaveAttribute("aria-busy", "true");
+  expect(loading).not.toHaveTextContent("加载中…");
+  expect(loading.querySelectorAll("[style*='aspect-ratio']").length).toBeGreaterThanOrEqual(10);
+  await act(async () => {
+    first.resolve(page({ ...photo, relative_path: "other.mp4", media_type: "video", name: "视频一" }, photo));
+  });
+  const card = within(region).getByRole("button", { name: /^月色/ });
+  region.scrollTop = 350;
+  filterBy("图片");
+  expect(region).toHaveAttribute("aria-busy", "true");
+  expect(region.scrollTop).toBe(0);
+  expect(card).toBeInTheDocument();
+  expect(within(region).queryByRole("status")).not.toBeInTheDocument();
+  await act(async () => next.resolve(page(photo)));
+  expect(region).toHaveAttribute("aria-busy", "false");
+  expect(within(region).queryByText("视频一")).not.toBeInTheDocument();
+  expect(within(region).getByRole("button", { name: /^月色/ })).toBe(card);
+});
+
+it("reuses decoded thumbnails and replaces a failed load with a visible fallback", async () => {
+  const image = { ...photo, relative_path: "materials/images/cached.png" };
+  vi.mocked(materialsApi.list).mockImplementation(async (_, params) =>
+    params.get("media_type") === "audio" ? page<MaterialRecord>() : page(image),
+  );
+  render(<MaterialLibrary />);
+  const thumbnail = async () => (await screen.findByRole("article")).querySelector("img")!;
+  const first = await thumbnail();
+  expect(first).toHaveAttribute("data-ready", "false");
+  fireEvent.load(first);
+  expect(first).toHaveAttribute("data-ready", "true");
+  filterBy("音频");
+  await waitFor(() => expect(first).not.toBeInTheDocument());
+  filterBy("全部");
+  const cached = await thumbnail();
+  expect(cached).toHaveAttribute("data-ready", "true");
+  expect(cached).toHaveAttribute("decoding", "sync");
+  fireEvent.error(cached);
+  expect(screen.getByRole("img", { name: "加载失败" })).toBeVisible();
+});
+
+it("shows only active free generations for this scope and media filter, including in an empty library", async () => {
+  const global = { project_name: "", scope_kind: "global" as const };
+  seedTasks([
+    makeTask({
+      ...global,
+      task_id: "i",
+      task_type: "free_image",
+      media_type: "image",
+      payload: { spec: { prompt: "全局图", aspect_ratio: "3:4" } },
+    }),
+    makeTask({ ...global, task_id: "v", task_type: "free_video", status: "running", payload: { prompt: "全局视频" } }),
+    makeTask({ ...global, task_id: "x", task_type: "free_image", status: "failed", payload: { prompt: "失败图" } }),
+    makeTask({ task_id: "p", task_type: "free_image", payload: { prompt: "项目图" } }),
+    makeTask({ task_id: "s", task_type: "storyboard", payload: { prompt: "分镜图" } }),
+  ]);
+  vi.mocked(materialsApi.list).mockResolvedValue(page<MaterialRecord>());
+  const { rerender } = render(<MaterialLibrary />);
+  const gallery = () => screen.getByRole("region", { name: "素材" });
+  await waitFor(() => expect(gallery()).toHaveAttribute("aria-busy", "false"));
+  expect(gallery()).toHaveTextContent(/排队中.*全局图/);
+  expect(gallery()).toHaveTextContent(/生成中.*全局视频/);
+  expect(gallery()).not.toHaveTextContent(/项目图|失败图/);
+  expect(screen.getByText("全局图").closest("article")).toHaveStyle({ aspectRatio: "0.75" });
+  filterBy("图片");
+  expect(gallery()).toHaveTextContent("全局图");
+  expect(gallery()).not.toHaveTextContent("全局视频");
+  filterBy("视频");
+  expect(gallery()).toHaveTextContent("全局视频");
+  expect(gallery()).not.toHaveTextContent("全局图");
+  filterBy("音频");
+  expect(gallery()).not.toHaveTextContent(/全局图|全局视频/);
+  filterBy("全部");
+  rerender(<MaterialLibrary projectName="proj" />);
+  expect(gallery()).toHaveTextContent("项目图");
+  expect(gallery()).not.toHaveTextContent(/全局图|全局视频|分镜图/);
+  fireEvent.click(screen.getByRole("button", { name: "项目已有" }));
+  expect(await screen.findByText("Shot3")).toBeVisible();
+  expect(gallery()).not.toHaveTextContent("项目图");
+});
+
+it("holds the generating tile until a concurrent materials refresh delivers the result", async () => {
+  const pending = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  vi.mocked(materialsApi.list).mockResolvedValueOnce(page<MaterialRecord>()).mockReturnValueOnce(pending.promise);
+  seedTasks([makeTask({ project_name: "demo", task_type: "free_video", payload: { prompt: "日落" } })]);
+  render(<MaterialLibrary projectName="demo" />);
+  const region = screen.getByRole("region", { name: "素材" });
+  await waitFor(() => expect(region).toHaveAttribute("aria-busy", "false"));
+  act(() => {
+    window.dispatchEvent(new CustomEvent("project-materials-change", { detail: "demo" }));
+  });
+  act(() => seedTasks([]));
+  expect(region).toHaveTextContent("日落");
+  await act(async () => pending.resolve(page({ ...photo, media_type: "video", relative_path: "sunset.mp4" })));
+  expect(region).not.toHaveTextContent("日落");
+  const video = region.querySelector("video")!;
+  fireEvent.loadedData(video);
+  expect(video).toHaveAttribute("data-ready", "true");
+});
+
 it("fills the first row then places each new card below the shortest stack", async () => {
   const items = [1600, 450, 900, 1600, 0, 900].map((height, i): MaterialRecord => ({
     ...photo,
@@ -123,14 +237,11 @@ it("fills the first row then places each new card below the shortest stack", asy
   render(<MaterialLibrary />);
   const cards = await screen.findAllByRole("article");
   expect(cards).toHaveLength(6);
-  const columns = [...new Set(cards.map((card) => card.parentElement!))];
-  expect(
-    columns.map((column) =>
-      within(column)
-        .getAllByRole("article")
-        .map((card) => within(card).getByText(/^素材\d$/).textContent),
-    ),
-  ).toEqual([["素材0"], ["素材1", "素材4"], ["素材2", "素材5"], ["素材3"]]);
+  const columns = Array.from({ length: 4 }, (_, index) =>
+    cards.filter((card) => card.style.gridColumn === String(index + 1))
+      .map((card) => within(card).getByText(/^素材\d$/).textContent),
+  );
+  expect(columns).toEqual([["素材0"], ["素材1", "素材4"], ["素材2", "素材5"], ["素材3"]]);
 });
 
 it("keeps read-only sources out of deletion and saves the selected version", async () => {
@@ -248,7 +359,22 @@ it("refreshes global candidates, compares siblings and restores the draft after 
   await user.click(compare);
   await user.click(await screen.findByRole("option", { name: "候选 2 · 夜色" }));
   expect(dialog.getByRole("button", { name: "并排" })).toHaveAttribute("aria-pressed", "true");
+  const viewer = screen.getByRole("dialog");
+  for (const item of [first, sibling]) {
+    const preview = viewer.querySelector(`img[src="${materialUrl(undefined, item, 640)}"]`);
+    const full = viewer.querySelector(`img[src="${materialUrl(undefined, item)}"]`)!;
+    expect(preview).toHaveAttribute("decoding", "sync");
+    fireEvent.load(full);
+    expect(preview).toBeInTheDocument();
+    fireEvent.transitionEnd(full);
+    expect(preview).not.toBeInTheDocument();
+    expect(full).toBeVisible();
+  }
   await user.click(dialog.getByRole("button", { name: "卷帘" }));
+  const wipePreview = viewer.querySelector(`img[src="${materialUrl(undefined, sibling, 640)}"]`);
+  expect(wipePreview).toBeInTheDocument();
+  fireEvent.load(viewer.querySelector(`img[src="${materialUrl(undefined, sibling)}"]`)!);
+  await waitFor(() => expect(wipePreview).not.toBeInTheDocument());
   const slider = dialog.getByRole("slider");
   fireEvent.keyDown(slider, { key: "ArrowRight" });
   expect(slider).toHaveAttribute("aria-valuenow", "51");

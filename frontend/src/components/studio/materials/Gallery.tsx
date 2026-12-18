@@ -6,8 +6,10 @@ import {
   Check,
   Film,
   Image,
+  ImageOff,
   Images,
   Layers,
+  Loader2,
   Music,
   SearchX,
   SlidersHorizontal,
@@ -20,6 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useProjectsStore } from "@/stores/projects-store";
+import type { TaskItem } from "@/types";
 import type { LibraryItem, MediaType } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 
@@ -41,22 +44,48 @@ function waveform(seed: string) {
   });
 }
 
-function masonry(items: LibraryItem[], count: number) {
-  const columns = Array.from({ length: count }, () => ({ height: 0, items: [] as LibraryItem[] }));
-  for (const item of items) {
-    const shortest = columns.reduce((a, b) => (a.height <= b.height ? a : b));
-    shortest.items.push(item);
-    shortest.height +=
-      item.media_type === "audio"
-        ? 0.68
-        : "width" in item && item.width && item.height
-          ? item.height / item.width
-          : 1;
-  }
-  return columns;
+const skeletonRatios = [16 / 9, 3 / 4, 1, 4 / 3, 9 / 16, 4 / 3, 16 / 9, 1, 3 / 4, 16 / 9, 1, 4 / 3];
+
+type Tile = { ratio: number } & (
+  | { item: LibraryItem }
+  | { task: TaskItem; prompt: string }
+  | { skeleton: number }
+);
+
+function generatingTile(task: TaskItem): Tile {
+  const spec = task.payload?.spec;
+  const params = spec && typeof spec === "object" ? (spec as Record<string, unknown>) : task.payload;
+  const prompt = params?.prompt;
+  const [w, h] = String(params?.aspect_ratio).split(/[:/]/).map(Number);
+  const ratio = w / h;
+  return {
+    task,
+    prompt: typeof prompt === "string" ? prompt : "",
+    ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9,
+  };
 }
 
-function useGalleryColumns(key: string) {
+// All tiles share a grid row so changing columns never reparents a keyed preview.
+// Percentage margins resolve against column width. Audio and gaps use fixed rems.
+function masonry(tiles: Tile[], count: number) {
+  const columns = Array.from({ length: count }, (_, i) => ({ index: i + 1, height: 0, relative: 0, fixed: 0 }));
+  return tiles.map((tile) => {
+    const column = columns.reduce((a, b) => (a.height <= b.height ? a : b));
+    const style = {
+      gridColumn: column.index,
+      gridRow: 1,
+      marginTop: `calc(${column.relative * 100}% + ${column.fixed}rem)`,
+      aspectRatio: tile.ratio || undefined,
+    };
+    column.height += tile.ratio ? 1 / tile.ratio : 0.68;
+    if (tile.ratio) column.relative += 1 / tile.ratio;
+    else column.fixed += 11; // h-44 waveform
+    column.fixed += 0.875; // gap-3.5
+    return { tile, style };
+  });
+}
+
+function useGalleryColumns() {
   const grid = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(4);
   useLayoutEffect(() => {
@@ -70,7 +99,7 @@ function useGalleryColumns(key: string) {
     const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width));
     observer.observe(node);
     return () => observer.disconnect();
-  }, [key]);
+  }, []);
   return { grid, count };
 }
 
@@ -79,12 +108,56 @@ export function durationLabel(seconds: number) {
   return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
+const decodedMediaUrls = new Set<string>();
+
+function MediaFrame({ src, video }: { src: string; video: boolean }) {
+  const { t } = useTranslation("common");
+  const [state, setState] = useState<"loading" | "ready" | "error">(() =>
+    decodedMediaUrls.has(src) ? "ready" : "loading",
+  );
+  const ready = state === "ready";
+  function loaded() {
+    decodedMediaUrls.add(src);
+    if (decodedMediaUrls.size > 500) decodedMediaUrls.delete(decodedMediaUrls.values().next().value!);
+    setState("ready");
+  }
+  const frame = {
+    src,
+    "data-ready": ready,
+    className: "mat-frame absolute inset-0 size-full object-contain",
+    onError: () => {
+      decodedMediaUrls.delete(src);
+      setState("error");
+    },
+  };
+  return (
+    <>
+      <span aria-hidden className="mat-skeleton-layer absolute inset-0" data-loading={state === "loading"} />
+      {state === "error" ? (
+        <span role="img" aria-label={t("load_failed")} className="mat-failed absolute inset-0 grid place-items-center text-muted-foreground">
+          <ImageOff aria-hidden />
+        </span>
+      ) : video ? (
+        <video {...frame} onLoadedData={loaded} muted playsInline preload="metadata" />
+      ) : (
+        <img
+          {...frame}
+          alt=""
+          loading="lazy"
+          decoding={ready ? "sync" : "async"}
+          ref={(node) => {
+            if (!ready && node?.complete && node.naturalWidth) loaded();
+          }}
+          onLoad={loaded}
+        />
+      )}
+    </>
+  );
+}
+
 function MediaPreview({ project, item }: { project?: string; item: LibraryItem }) {
   const { t } = useTranslation("dashboard");
   const src = materialUrl(project, item, 640);
-  const [loaded, show] = useState<string>();
-  const frame = "mat-frame block w-full object-cover " + (loaded === src ? "opacity-100" : "opacity-0");
-  const aspectRatio = "width" in item && item.width && item.height ? item.width + "/" + item.height : undefined;
   const audio = item.media_type === "audio";
   const duration = "duration_seconds" in item ? item.duration_seconds : null;
   const source =
@@ -99,34 +172,14 @@ function MediaPreview({ project, item }: { project?: string; item: LibraryItem }
           .join(" · ");
   return (
     <>
-      {item.media_type === "image" ? (
-        <img
-          loading="lazy"
-          className={frame}
-          ref={(node) => {
-            if (loaded !== src && node?.complete && node.naturalWidth) show(src);
-          }}
-          onLoad={() => show(src)}
-          style={{ aspectRatio }}
-          src={src}
-          alt=""
-        />
-      ) : item.media_type === "video" ? (
-        <video
-          className={frame}
-          onLoadedData={() => show(src)}
-          style={{ aspectRatio }}
-          src={src}
-          muted
-          playsInline
-          preload="metadata"
-        />
+      {!audio ? (
+        <MediaFrame key={src} src={src} video={item.media_type === "video"} />
       ) : (
         <span
           aria-hidden
           className="flex h-44 items-center justify-between gap-0.5 bg-linear-to-br from-media-audio/25 via-media-audio/10 to-transparent px-4 pb-3 text-media-audio"
         >
-          {waveform("id" in item ? item.id : item.relative_path).map((height, i) => (
+          {waveform(item.id).map((height, i) => (
             <span key={i} className="max-w-1 flex-1 rounded-full bg-current" style={{ height }} />
           ))}
         </span>
@@ -176,6 +229,7 @@ const categories = ["asset_sheet", "storyboard", "end_frame", "shot_video", "gri
 export function Gallery({
   project,
   sources,
+  tasks,
   types = ["image", "video", "audio"],
   revision,
   children,
@@ -187,6 +241,7 @@ export function Gallery({
 }: {
   project?: string;
   sources?: boolean;
+  tasks?: TaskItem[];
   types?: MediaType[];
   revision?: number;
   toolbar?: ReactNode;
@@ -214,11 +269,20 @@ export function Gallery({
     params.set("sort", sort);
   }
   const query = params.toString();
-  const key = JSON.stringify([project, sources, query]);
+  const scope = JSON.stringify([project, sources, picker]);
+  const key = JSON.stringify([scope, query]);
   const [paging, more] = useState({ key, pages: 1 });
   if (paging.key !== key) more({ key, pages: 1 });
+  const region = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (region.current) region.current.scrollTop = 0;
+  }, [key]);
+  const request = JSON.stringify([key, paging.pages, refresh, revision, snapshot]);
   const [data, set] = useState<{
     key: string;
+    scope: string;
+    request: string;
+    added?: Set<string>;
     items: LibraryItem[];
     total: number;
     error?: string;
@@ -250,17 +314,50 @@ export function Gallery({
         items.push(...result.items);
         if (items.length >= total || !result.items.length) break;
       }
-      set({ key, items, total, pages: paging.pages });
+      set((previous) => {
+        const known = previous?.key === key ? new Set(previous.items.map((i) => i.relative_path)) : null;
+        const added = known && paging.pages === previous?.pages
+          ? new Set(items.map((i) => i.relative_path).filter((path) => !known.has(path)))
+          : undefined;
+        return { key, scope, request, items, total, pages: paging.pages, added };
+      });
     }
     void load().catch((error: unknown) => {
-      if (!signal.aborted) set({ key, error: errMsg(error), items: [], total: 0, pages: 0 });
+      if (!signal.aborted) set({ key, scope, request, error: errMsg(error), items: [], total: 0, pages: 0 });
     });
     return () => controller.abort();
-  }, [query, key, paging.pages, project, sources, refresh, revision, snapshot]);
-  const current = data?.key === key ? data : undefined;
+  }, [query, key, scope, request, paging.pages, project, sources]);
+  const current = data?.scope === scope ? data : undefined;
+  const fetching = current?.request !== request;
   const items = current?.items.filter((i) => types.includes(i.media_type)) ?? [];
-  const { grid, count } = useGalleryColumns(key);
-  const columns = masonry(items, Math.min(count, picker ? 3 : Math.max(4, items.length)));
+  const { grid, count } = useGalleryColumns();
+  const columnCount = picker ? Math.min(count, 3) : count;
+
+  // The task snapshot and material list arrive independently after the same SSE event.
+  const [lastTasks, remember] = useState(tasks);
+  if (!fetching && lastTasks !== tasks) remember(tasks);
+  const pending = new Map((tasks ?? []).map((task) => [task.task_id, task]));
+  if (fetching && current?.key === key) {
+    for (const task of lastTasks ?? []) if (!pending.has(task.task_id)) pending.set(task.task_id, task);
+  }
+  const tiles: Tile[] = [];
+  for (const task of pending.values()) {
+    if (media && task.task_type !== "free_" + media) continue;
+    if (
+      task.candidate_group_id &&
+      items.some((i) =>
+        "id" in i &&
+        i.generation_params?.candidate_group_id === task.candidate_group_id &&
+        i.generation_params?.candidate_index === task.candidate_index,
+      )
+    ) continue;
+    tiles.push(generatingTile(task));
+  }
+  if (!current) skeletonRatios.forEach((ratio, skeleton) => tiles.push({ ratio, skeleton }));
+  for (const item of items) {
+    const ratio = "width" in item && item.width && item.height ? item.width / item.height : 1;
+    tiles.push({ item, ratio: item.media_type === "audio" ? 0 : ratio });
+  }
   const filterCount = Number(!!origin) + Number(favorite) + Number(sort !== "newest");
   const filtered = term || (types.length > 1 && media) || origin || favorite;
   const showClear = !picker && !selection && (filtered || filterCount > 0);
@@ -361,24 +458,21 @@ export function Gallery({
         )}
       </LibraryHeader>
       <div
-        key={key}
+        ref={region}
+        aria-busy={fetching}
         role="region"
         aria-label={t("mat_materials")}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 画廊独立滚动，需要键盘聚焦后翻页
         tabIndex={0}
         className={cn("mat-gallery min-h-0 flex-1 overflow-y-auto px-5 pt-2", picker ? "pb-6" : "md:px-7")}
       >
-        {!current ? (
-          <p className="grid h-full place-items-center text-sm text-muted-foreground" role="status">
-            {t("common:loading")}
-          </p>
-        ) : current.error ? (
+        {current?.error ? (
           <p role="alert">
             {current.error} <Button onClick={() => bump(refresh + 1)}>{t("common:retry")}</Button>
           </p>
         ) : (
-          !items.length &&
-          current.total === 0 && (
+          !tiles.length &&
+          current?.total === 0 && (
             <div className="flex min-h-full flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
               <span className="grid size-14 place-items-center rounded-full bg-muted text-primary">
                 {filtered ? <SearchX aria-hidden /> : <Images aria-hidden />}
@@ -408,26 +502,59 @@ export function Gallery({
             </div>
           )
         )}
-        <div ref={grid} className="flex items-start gap-3.5">
-          {columns.map((column, index) => (
-            <div key={index} className="flex min-w-0 flex-1 flex-col gap-3.5">
-              {column.items.map((item) => (
-                <article
-                  key={item.relative_path}
-                  data-audio={item.media_type === "audio" || undefined}
-                  className="mat-tile relative w-full overflow-hidden rounded-2xl bg-muted/75 text-sm dark:bg-white/[0.05]"
-                >
-                  {children(item, items, <MediaPreview project={project} item={item} />)}
+        <div
+          ref={grid}
+          role={!current ? "status" : undefined}
+          aria-label={!current ? t("common:loading") : undefined}
+          aria-busy={!current || undefined}
+          data-refreshing={!!current && fetching}
+          className="mat-grid grid items-start gap-x-3.5"
+          style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
+        >
+          {masonry(tiles, columnCount).map(({ tile, style }) => {
+            if ("skeleton" in tile) {
+              return (
+                <div
+                  key={"skeleton:" + tile.skeleton}
+                  aria-hidden
+                  style={style}
+                  className="mat-skeleton-layer relative w-full rounded-2xl bg-foreground/[0.06] dark:bg-white/[0.05]"
+                />
+              );
+            }
+            if ("task" in tile) {
+              const running = tile.task.status === "running";
+              return (
+                <article key={"task:" + tile.task.task_id} style={style}
+                  className="mat-generating-tile relative w-full overflow-hidden rounded-2xl bg-(--sg-brand-soft) ring-1 ring-(--sg-brand-line)">
+                  <span className="glass-media absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs">
+                    {running && <Loader2 aria-hidden className="mat-spinner size-3.5" />}
+                    <span aria-hidden className="mat-dot size-1.5 rounded-full bg-current" />
+                    {t(running ? "shots_generating" : "shots_queued")}
+                  </span>
+                  <p className="absolute inset-x-3 bottom-2 line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{tile.prompt}</p>
                 </article>
-              ))}
-            </div>
-          ))}
+              );
+            }
+            const { item } = tile;
+            return (
+              <article
+                key={item.relative_path}
+                style={style}
+                data-new={current?.added?.has(item.relative_path) || undefined}
+                data-audio={item.media_type === "audio" || undefined}
+                className="mat-tile relative w-full overflow-hidden rounded-2xl bg-muted/75 text-sm dark:bg-white/[0.05]"
+              >
+                {children(item, items, <MediaPreview project={project} item={item} />)}
+              </article>
+            );
+          })}
         </div>
         {current && current.items.length < current.total && (
           <Button
             className="mx-auto mt-3.5 flex rounded-full"
             variant="outline"
-            disabled={current.pages !== paging.pages}
+            disabled={fetching}
             onClick={() => more({ key, pages: paging.pages + 1 })}
           >
             {t("mat_more")}

@@ -288,17 +288,48 @@ function usePan(view: View, onView: (view: View) => void) {
     onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end,
   };
 }
-export function Zoomable({ src, view, onView }: { src: string; view: View; onView: (view: View) => void }) {
+function ViewerImage({ src, previewSrc, primary }: { src: string; previewSrc?: string; primary?: boolean }) {
+  const [phase, setPhase] = useState<"preview" | "revealing" | "full">(previewSrc ? "preview" : "full");
+  useLayoutEffect(() => {
+    if (phase !== "revealing") return;
+    // A load before the first paint may skip the opacity transition and its end event.
+    const fallback = window.setTimeout(() => setPhase("full"), 250);
+    return () => window.clearTimeout(fallback);
+  }, [phase]);
+  const image = cn(PANNED, "size-full object-contain select-none");
+  if (!previewSrc) return <img data-shot-viewer-image={primary} src={src} alt="" draggable={false} className={image} />;
+  return (
+    <>
+      {phase !== "full" && (
+        <img src={previewSrc} decoding="sync" alt="" aria-hidden draggable={false} className={cn(image, "absolute inset-0")} />
+      )}
+      <img
+        data-shot-viewer-image={primary}
+        src={src}
+        alt=""
+        draggable={false}
+        className={cn(image, "relative transition-opacity duration-200 ease-(--sg-ease-out)", phase === "preview" && "opacity-0")}
+        ref={(node) => {
+          if (phase === "preview" && node?.complete && node.naturalWidth) setPhase("full");
+        }}
+        onLoad={() => setPhase((current) => current === "preview" ? "revealing" : current)}
+        onTransitionEnd={() => setPhase("full")}
+      />
+    </>
+  );
+}
+
+export function Zoomable({ src, previewSrc, view, onView }: { src: string; previewSrc?: string; view: View; onView: (view: View) => void }) {
   const pan = usePan(view, onView);
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
-    <div data-pan {...pan} style={vars} className="flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
-      <img data-shot-viewer-image src={src} alt="" draggable={false} className={cn(PANNED, "size-full object-contain select-none")} />
+    <div data-pan {...pan} style={vars} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing">
+      <ViewerImage key={previewSrc && src} src={src} previewSrc={previewSrc} primary />
     </div>
   );
 }
 
-export function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
+export function Slider({ a, b, previewA, previewB, labelA, labelB, view, onView }: { a: string; b: string; previewA?: string; previewB?: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const position = (pane: HTMLElement, value: number) => {
@@ -310,7 +341,6 @@ export function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: s
   const [dragging, setDragging] = useState(false);
   const pan = usePan(view, onView);
   const layer = "absolute inset-0 flex items-center justify-center";
-  const image = cn(PANNED, "size-full object-contain select-none");
   // 两层铺满同一容器，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
   const vars = {
     "--pan-x": `${view.x}px`,
@@ -320,9 +350,9 @@ export function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: s
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
       <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
-        <div className={layer}><img src={b} alt="" draggable={false} className={image} /></div>
+        <div className={layer}><ViewerImage key={previewB && b} src={b} previewSrc={previewB} /></div>
         <div className={cn(layer, "[clip-path:inset(0_calc(100%-var(--split))_0_0)]")}>
-          <img data-shot-viewer-image src={a} alt="" draggable={false} className={image} />
+          <ViewerImage key={previewA && a} src={a} previewSrc={previewA} primary />
         </div>
         <span className="glass-media absolute top-3 left-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelA}</span>
         <span className="glass-media absolute top-3 right-3 rounded-lg px-2.5 py-1 text-xs font-medium">{labelB}</span>
