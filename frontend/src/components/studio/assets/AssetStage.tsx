@@ -30,7 +30,7 @@ import { errMsg } from "@/utils/async";
 import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { parseStudioLocation, STUDIO_ASSET_TYPES } from "../studio-location";
-import { entryEpisode, useStudioScrollMemory, useStudioStore } from "../studio-store";
+import { useStudioScrollMemory, useStudioStore } from "../studio-store";
 import { useReceiptAction } from "../useBatchReceipt";
 import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
 import { AssetFilter } from "./AssetFilter";
@@ -176,19 +176,21 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
     }
     go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } });
   }, []);
-  const { rows, loaded, retry } = useAssetSheetStatus(location.project, !!project, "appearances");
+  const { rows, loaded, retry } = useAssetSheetStatus(location.project, true, "appearances");
   const byId = useMemo(() => new Map(rows.map((row) => [row.unit_id, row])), [rows]);
-  const [scope, setScope] = useState<number | null>();
-  const episode = scope === null ? null : project?.episodes.find(e => e.episode === scope)?.episode
-    ?? entryEpisode(location.project, project?.episodes ?? []);
+  const [scope, setScope] = useState<number | null>(null);
+  const episode = project?.episodes.find(e => e.episode === scope)?.episode ?? null;
   const request = useMemo<GenerationEstimateRequest>(() => episode === null
     ? { action: "asset", scope: "batch" }
     : { action: "asset", scope: "batch", episode_id: episode }, [episode]);
-  const quote = useGenerationEstimate(project ? request : null);
+  const quote = useGenerationEstimate(request, location.project);
+  const [shownProject, setShownProject] = useState<string>();
+  const ready = project && (loaded || retry) && quote?.status !== "loading";
+  if (ready && shownProject !== location.project) setShownProject(location.project);
   const [category, setCategory] = useState<AssetSheetType | "all">("all");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
-  const scroll = useStudioScrollMemory<HTMLDivElement>("assets.grid");
+  const scroll = useStudioScrollMemory<HTMLDivElement>(project && shownProject === location.project ? "assets.grid" : null);
   const search = query.trim().toLocaleLowerCase();
   const { types, groups } = useMemo(() => {
     const types = STUDIO_ASSET_TYPES.filter(kind => kind !== "product" || project?.content_mode === "ad" || !!Object.keys(project?.products ?? {}).length);
@@ -210,7 +212,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const type = selected?.asset_type ?? "character";
   const [owner, derivative] = splitDerivativeReference(selected?.asset_id ?? "");
   const generating = useActiveResourceIds(type, location.project);
-  if (!project) return children(<AssetCatalogSkeleton />, <div className="p-3"><AssetInspectorSkeleton /></div>);
+  if (!project || shownProject !== location.project) return children(<AssetCatalogSkeleton />, <div className="p-3"><AssetInspectorSkeleton /></div>);
   const assets = assetsOf(project, type);
   const asset = Object.hasOwn(assets, owner) ? assets[owner] : undefined;
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } }, { replace: true });

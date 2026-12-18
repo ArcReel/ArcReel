@@ -14,7 +14,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.version_media import version_media
 from lib.edit_timeline.materials import duration_us, project_sources, resolve
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
-from lib.edit_timeline.sources import selected_snapshot
+from lib.edit_timeline.sources import PendingMedia, selected_snapshot
 from lib.edit_timeline.subtitles import subtitle_bounds, timed_subtitles
 from lib.final_cut.basis import output_profile_for_project, provider_audio_recorded, video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile
@@ -77,6 +77,7 @@ def preview_media(
     items: Mapping[str, dict[str, Any]],
     *,
     images_only: bool,
+    pending: PendingMedia | None = None,
 ) -> TimelinePreviewMedia:
     narration = default_draft_narration(project)
     versions = VersionManager(root)
@@ -84,12 +85,12 @@ def preview_media(
     bounds = subtitle_bounds(content)
     units = {}
     for key in draft_unit_ids(content, items):
-        video = selected_snapshot(versions, video_resource_type_for(kind), key)
+        video = selected_snapshot(versions, video_resource_type_for(kind), key, pending=pending)
         picture = ({} if images_only else video) or selected_snapshot(versions, "storyboards", key)
         info = version_media(video)
         duration = info.video_us if info else None
         admission = admit_script_unit(kind, items[key])
-        audio = selected_snapshot(versions, "audio", key)
+        audio = selected_snapshot(versions, "audio", key, pending=pending)
         sound = version_media(audio)
         variant = effective_unit_variant(narration, admission.mode, has_narration_audio=bool(sound and sound.audio_us))
         voice = sound.audio_us if sound and variant == USE_TTS else None

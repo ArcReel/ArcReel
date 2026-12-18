@@ -662,3 +662,25 @@ class TestScriptItemInsertAndRemove:
         assert inserted.status_code == 400
         assert removed.status_code == 400
         assert script_path.read_text(encoding="utf-8") == before_text
+
+
+def test_whole_source_remains_readable_but_cannot_be_cut_twice(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path)
+    root = create_real_project(pm)
+    client = build_projects_client(monkeypatch, pm)
+    url = "/api/v1/projects/ready/whole-source"
+    assert client.get(url).json() is None
+    files = []
+    for name, text in (("one", "第一章"), ("two", "第二章")):
+        source = f"source/{name}.txt"
+        (root / source).write_text(text, encoding="utf-8")
+        files.append({"source_file": source, "source_kind": "novel"})
+    pm.update_project("ready", lambda project: project.update(whole_source_files=files))
+    for text in ("第一章", "第二章"):
+        book = client.get(url).json()
+        assert book["exhausted"] is False
+        assert book["text"] == text
+        cut = {"revision": book["revision"], "end": 3}
+        assert client.post(f"{url}/cut", json=cut).status_code == 200
+    assert client.get(url).json() == {"exhausted": True, "text": "第一章\n\n第二章"}
+    assert client.post(f"{url}/cut", json=cut).status_code == 409

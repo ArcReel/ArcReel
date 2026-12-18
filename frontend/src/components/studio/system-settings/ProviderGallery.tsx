@@ -91,9 +91,11 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
               ? <a href={BECOME_SPONSOR_URL} className="ml-auto text-xs text-muted-foreground hover:text-primary">{t("provider_become_sponsor")} ↗</a>
               : <span className="text-xs text-muted-foreground tabular-nums">{items.length}</span>}
           </div>
-          <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
+          <div className={cn("grid gap-3", items === sponsors ? "@xl/page:grid-cols-2" : "@xl/page:grid-cols-2 @4xl/page:grid-cols-3")}>
             {items.map(({ vendor, plan }) => (
-              <ProviderCard key={plan.id} vendor={vendor} plan={plan} filter={filter} />
+              plan.sponsor
+                ? <SponsorCard key={plan.id} vendor={vendor} plan={plan} filter={filter} />
+                : <ProviderCard key={plan.id} vendor={vendor} plan={plan} filter={filter} />
             ))}
           </div>
         </section>
@@ -104,17 +106,59 @@ export function ProviderGallery({ vendors, cap, query, setQuery }: {
   );
 }
 
-function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
+function SponsorCard({ plan, filter }: Card & { filter: string }) {
   const { t } = useTranslation("dashboard");
   const { sponsor, configured } = plan;
-  const label = sponsor ? plan.displayName ?? plan.label : vendor.label;
-  const icon = sponsor ? plan.id : vendor.icon;
-  const detail = sponsor ? sponsor.tagline : vendor.plans.length > 1
+  const label = plan.displayName ?? plan.label;
+  const href = filter ? plan.href + "&cap=" + filter : plan.href;
+  const summary = plan.description || sponsor?.tagline;
+  return (
+    <div className="sg-card-interactive surface-raised relative flex min-w-0 flex-col gap-3 rounded-2xl p-4 ring-1 ring-primary/25">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-background/75 ring-1 ring-border/50">
+          <ProviderIcon providerId={plan.id} className="size-6" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <Link replace href={href} className="flex min-w-0 items-center gap-2 text-sm font-semibold after:absolute after:inset-0">
+              <span className="truncate" title={label}>{label}</span>
+              {configured && <span className="size-1.5 shrink-0 rounded-full bg-good" />}
+            </Link>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Capabilities media={plan.media} />
+          </div>
+        </div>
+        {sponsor?.url && (
+          <a
+            href={sponsor.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="relative z-10 shrink-0 rounded-full border border-border/60 bg-background/70 px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+          >
+            {t("provider_website")} ↗
+          </a>
+        )}
+      </div>
+      {summary && (
+        <p className="text-xs leading-relaxed text-muted-foreground text-pretty">
+          {summary}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
+  const { t } = useTranslation("dashboard");
+  const { configured } = plan;
+  const label = vendor.label;
+  const icon = vendor.icon;
+  const detail = vendor.plans.length > 1
     ? configured ? plan.label : t("provider_plan_count", { count: vendor.plans.length })
     : configured && t("provider_model_count", { count: plan.models });
   return (
-    <div className={cn("sg-card-interactive surface-raised relative flex min-w-0 items-center gap-3 p-4 ring-1",
-      sponsor ? "ring-primary/25" : "ring-border/60")}>
+    <div className="sg-card-interactive surface-raised relative flex min-w-0 items-center gap-3 p-4 ring-1 ring-border/60">
       {icon ? <ProviderIcon providerId={icon} className="size-7 shrink-0" />
         : <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted">{vendor.initial}</span>}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -124,15 +168,13 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
             <span className="truncate" title={label}>{label}</span>
             {configured && <span className="size-1.5 shrink-0 rounded-full bg-good" />}
           </Link>
-          {sponsor && <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
-            className="relative z-10 ml-auto shrink-0 text-xs text-muted-foreground hover:text-primary">{t("provider_website")} ↗</a>}
         </div>
-        <div className="flex h-4 items-center gap-2 text-xs text-muted-foreground">
-          <Capabilities media={sponsor ? plan.media : vendor.plans.flatMap((p) => p.media)} />
+        <div className="flex min-h-4 items-center gap-2 text-xs text-muted-foreground">
+          <Capabilities media={vendor.plans.flatMap((p) => p.media)} />
           <span className="truncate" title={detail || undefined}>{detail}</span>
         </div>
       </div>
-      {!sponsor && <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />}
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity" />
     </div>
   );
 }

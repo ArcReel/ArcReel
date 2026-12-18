@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { API } from "@/api";
-import { useProjectsStore } from "@/stores/projects-store";
+import { useProjectsStore, workspaceRequestRevision } from "@/stores/projects-store";
 import { useActiveResourceIds } from "@/stores/tasks-store";
 import type { AssetSheetStatusRow } from "@/types";
 
@@ -11,7 +11,7 @@ export function useAssetSheetStatus(
 ) {
   const revision = useProjectsStore((s) =>
     include
-      ? (s.projectSnapshotRevisions[projectName] ?? 0)
+      ? workspaceRequestRevision(s, projectName)
       : (s.assetRevisions[projectName] ?? s.projectSnapshotRevisions[projectName] ?? 0),
   );
   const activeCount =

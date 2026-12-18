@@ -51,7 +51,7 @@ function CutMarker({ position, query }: { position: number; query: string }) {
 }
 
 export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passage, tools, searchTarget, cutEnd }: {
-  text: string; paragraphs: Paragraph[]; onSelect: (selection: string, end: number) => void;
+  text: string; paragraphs: Paragraph[]; onSelect?: (selection: string, end: number) => void;
   searchTarget?: HTMLElement | null; cutEnd?: number;
   tools?: ReactNode; focusShot?: (id: string) => void; passage?: { index: number };
 }) {
@@ -83,7 +83,8 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
     para?.focus({ preventScroll: true });
   }, [passage]);
   useEffect(() => {
-    function capture() {
+    if (!onSelect) return;
+    const capture = () => {
       const selection = window.getSelection();
       if (!root.current || !selection?.rangeCount) return;
       const range = selection.getRangeAt(0);
@@ -92,15 +93,15 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
       const end = offsetInPaper(root.current, range.endContainer, range.endOffset);
       if (start !== null && end !== null) onSelect(text.slice(start, end), end);
       else onSelect("", 0);
-    }
+    };
     document.addEventListener("selectionchange", capture);
     return () => document.removeEventListener("selectionchange", capture);
   }, [text, onSelect]);
   const searchBar = <div className={searchTarget
       ? "flex h-8 min-w-0 items-center gap-1 rounded-lg bg-muted px-2 focus-within:ring-2 focus-within:ring-ring"
-      : "glass-surface sticky top-0 z-10 flex h-10 items-center gap-1 rounded-xl px-2"}>
+      : "glass-surface sticky top-0 z-10 mx-auto flex h-10 w-full max-w-md items-center gap-1 rounded-xl px-2 focus-within:ring-2 focus-within:ring-ring"}>
       <Search className="size-4 shrink-0 text-muted-foreground"/>
-      <input ref={search} type="search" className="min-w-0 flex-1 text-sm placeholder:text-muted-foreground" placeholder={t("source_find")} aria-label={t("source_find")}
+      <input ref={search} type="search" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" placeholder={t("source_find")} aria-label={t("source_find")}
         value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }}
         onKeyDown={e => { if (count && e.key === "Enter") move(e.shiftKey ? -1 : 1); }}/>
       {query && <><output className="shrink-0 text-xs tabular-nums">{query && `${count ? current + 1 : 0} / ${count}`}</output>

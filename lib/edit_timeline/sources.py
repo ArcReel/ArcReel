@@ -166,12 +166,15 @@ def selected_snapshot(
         return {}
     formal = root / resource_relative_path(kind, key)
     local = formal.is_file() and snapshot.is_file()
-    if kind in MEDIA_KINDS and "storage" in record:
+    if kind in MEDIA_KINDS:
         content = content_version_of(kind, key, record)
-        if content.stored and content.id and content.digest and CONTENT_DIGEST_RE.fullmatch(content.digest):
-            if pending is not None and (not local or MEDIA_INFO not in record):
-                pending[content] = MEDIA_INFO not in record
-            return record
+        if not local and not (
+            content.stored and content.id and content.digest and CONTENT_DIGEST_RE.fullmatch(content.digest)
+        ):
+            return {}
+        if pending is not None and (not local or MEDIA_INFO not in record):
+            pending[content] = MEDIA_INFO not in record
+        return record
     return record if local else {}
 
 
@@ -222,12 +225,12 @@ async def load_episode_sources(
     )
     if not pending:
         return sources
-    await prepare_remote_media(projects, project_name, pending)
+    await prepare_media(projects, project_name, pending)
     return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids)
 
 
-async def prepare_remote_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:
-    """在写锁外取回，调用方随后重读选用版本。"""
+async def prepare_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:
+    """在写锁外取回或补测，调用方随后重读选用版本。"""
     root = await asyncio.to_thread(projects.get_project_path, project_name)
     for content, missing_media in pending.items():
         try:
@@ -235,6 +238,8 @@ async def prepare_remote_media(projects: ProjectManager, project_name: str, pend
                 await ensure_content_version_file(root, content, missing_media=True)
             else:
                 await ensure_work_file(root, content.locator.path)
+            if not content.stored:
+                continue
             material = content.material
             await ensure_work_file(root, resource_relative_path(material.resource_type, material.resource_id))
         except (
@@ -257,6 +262,6 @@ __all__ = [
     "episode_sources",
     "load_episode_script_units",
     "load_episode_sources",
-    "prepare_remote_media",
+    "prepare_media",
     "selected_snapshot",
 ]

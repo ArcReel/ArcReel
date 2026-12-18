@@ -1704,12 +1704,14 @@ class VersionManager:
             media = version_media(record)
         return PreparedMedia(content, media)
 
-    def backfill_remote_media(self, content: ContentVersion) -> None:
-        """回取后仅补写该版本，不随 current 移动。失败留空，选回该版本时可显式重测。"""
+    def backfill_media(self, content: ContentVersion) -> None:
+        """仅补写该版本，不随 current 移动。失败留空，选回该版本时可显式重测。"""
+        kind, key = content.material.resource_type, content.material.resource_id
+        if not content.id or not content.digest:
+            content = self.ensure_content_version(kind, key, content.version)
         prepared = self.prepare_media(content)
         if prepared is None:
             return
-        kind, key = content.material.resource_type, content.material.resource_id
         with self._lock:
             data = self._resources([(kind, key)])
             for record in data.get(kind, {}).get(key, {}).get("versions", []):
