@@ -13,7 +13,7 @@ function install() {
   const host = {
     bridgeVersion: 1, os: "darwin", mode: "local",
     capabilities: { windowChrome: true, keepAwake: true, appUpdater: true },
-    window: { getChromeInsets: () => ({ left: 80, right: 0, height: 44 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
+    window: { getChromeInsets: () => ({ left: 92, right: 0, height: 50 }), setTheme: vi.fn(), onNavigateRequest: vi.fn() },
     app: {
       getVersions: async () => ({ releaseVersion: "1.0", engineVersion: "0.40" }),
       getUpdateState: async () => ({ status: "ready", version: "1.1" }),
@@ -83,32 +83,32 @@ it("reserves traffic lights only in the global header", () => {
   install();
   expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-[8px] pb-[8px] pt-0");
   expect(renderHook(() => useTopBarChrome("global")).result.current).toEqual({
-    "data-desktop-drag": true, className: "h-[44px] -mx-[8px]", style: { paddingLeft: 80, paddingRight: 12 },
+    "data-desktop-drag": true, className: "h-[50px] -mx-[8px]", style: { paddingLeft: 92, paddingRight: 16 },
   });
   expect(renderHook(() => useTopBarChrome("studio")).result.current).toEqual({
-    "data-desktop-drag": true, className: "h-[44px] -mt-(--studio-gap)", style: { paddingLeft: 4, paddingRight: 4 },
+    "data-desktop-drag": true, className: "h-[50px] -mt-(--studio-gap)", style: { paddingLeft: 12, paddingRight: 8 },
   });
 });
 it.each(["global", "studio"] as const)("tracks Windows controls in the %s header", shell => {
   const host = install();
   host.os = "win32";
-  host.window.getChromeInsets = () => ({ left: 0, right: 138, height: 44 });
+  host.window.getChromeInsets = () => ({ left: 0, right: 138, height: 50 });
   let width = 0;
-  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 44 }) });
+  const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 50 }) });
   Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
   const { result } = renderHook(() => useTopBarChrome(shell));
-  const paddingLeft = shell === "global" ? 12 : 4;
+  const paddingLeft = shell === "global" ? 16 : 12;
   expect(result.current).toEqual({
     "data-desktop-drag": true,
-    className: shell === "global" ? "h-[44px] -mx-[8px]" : "h-[44px] -mt-(--studio-gap) -mr-(--studio-gap)",
-    style: { paddingLeft, paddingRight: 150 },
+    className: shell === "global" ? "h-[50px] -mx-[8px]" : "h-[50px] -mt-(--studio-gap) -mr-(--studio-gap)",
+    style: { paddingLeft, paddingRight: 154 },
   });
   width = window.innerWidth - 120;
   act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
-  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 150 });
+  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 154 });
   width = window.innerWidth - 156;
   act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
-  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 168 });
+  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 172 });
 });
 it("hides server login advice and persists the power setting", async () => {
   const user = userEvent.setup();

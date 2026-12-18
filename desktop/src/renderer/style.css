@@ -33,7 +33,7 @@ body {
   place-items: center;
 }
 header {
-  height: 44px;
+  height: 50px;
   app-region: drag;
   position: fixed;
   inset: 0 0 auto;

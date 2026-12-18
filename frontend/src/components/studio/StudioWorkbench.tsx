@@ -228,7 +228,7 @@ function StudioProject({
         style={shellVars}
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
-        {macRail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[44px] w-[80px]" />}
+        {macRail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[50px] w-[88px]" />}
         <StudioSidebar />
         <div hidden data-agent-echo><BrandOrb size="sm" /></div>
         {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}

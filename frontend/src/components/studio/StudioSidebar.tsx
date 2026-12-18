@@ -124,9 +124,9 @@ export function StudioSidebar() {
       aria-label={t("studio_sidebar_label")}
       data-testid="studio-sidebar"
       className={cn("surface-island flex min-h-0 min-w-0 flex-col overflow-hidden", rail ? "px-[6px] py-1.5" : "p-2",
-        chrome === "darwin" && (rail ? "mt-[36px]" : "relative pt-[38px]"))}
+        chrome === "darwin" && (rail ? "mt-[42px]" : "relative pt-[44px]"))}
     >
-      {chrome === "darwin" && !rail && <div aria-hidden data-desktop-drag className="absolute inset-x-0 top-0 h-[38px]" />}
+      {chrome === "darwin" && !rail && <div aria-hidden data-desktop-drag className="absolute inset-x-0 top-0 h-[44px]" />}
       <div
         data-sidebar-inner=""
         className="flex min-h-0 flex-1 shrink-0 flex-col gap-1"

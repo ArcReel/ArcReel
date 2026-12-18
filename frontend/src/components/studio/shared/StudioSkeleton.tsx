@@ -151,9 +151,9 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
   return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
     style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
-    {mac && rail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[44px] w-[80px]" />}
-    <div style={{ width: layout.sidebarPx, paddingTop: mac && !rail ? 38 : undefined }}
-      className={`surface-island shrink-0 space-y-6 overflow-hidden p-3 ${mac && rail ? "mt-[36px]" : ""}`}>
+    {mac && rail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[50px] w-[88px]" />}
+    <div style={{ width: layout.sidebarPx, paddingTop: mac && !rail ? 44 : undefined }}
+      className={`surface-island shrink-0 space-y-6 overflow-hidden p-3 ${mac && rail ? "mt-[42px]" : ""}`}>
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">

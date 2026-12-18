@@ -41,7 +41,7 @@ async function capture(page: Page, name: string, windowId?: string) {
     const box = await sidebar.boundingBox();
     const stage = await page.getByTestId("studio-stage").boundingBox();
     console.log(name, "sidebar", box, "stage", stage);
-    expect(stage?.y).toBe(44);
+    expect(stage?.y).toBe(50);
     expect(box).toMatchObject({
       width: rail ? 64 : 224,
       x: 8,
@@ -49,15 +49,15 @@ async function capture(page: Page, name: string, windowId?: string) {
     });
     if (process.platform === "darwin") {
       const back = await sidebar.locator("a").first().boundingBox();
-      expect(back!.y).toBeGreaterThanOrEqual(44);
+      expect(back!.y).toBeGreaterThanOrEqual(50);
       if (rail) {
         const strip = page.locator('[data-testid="studio-shell"] > [data-desktop-drag]');
         await expect(strip).toHaveCSS("app-region", "drag");
-        expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 80, height: 44 });
+        expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 88, height: 50 });
       }
     }
     for (const control of [page.locator("header .sg-seg"), page.getByTestId("studio-next-step")]) {
-      expect(await control.boundingBox()).toMatchObject({ y: 5, height: 34 });
+      expect(await control.boundingBox()).toMatchObject({ y: 8, height: 34 });
     }
   }
   if (name === "phase3-light") await page.addScriptTag({ content: axe.source });
@@ -181,8 +181,8 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     if (process.platform === "darwin") {
       const win = await app.browserWindow(page);
       expect(await win.evaluate((w) => w.getWindowButtonPosition())).toEqual({
-        x: 16,
-        y: 16,
+        x: 18,
+        y: 19,
       });
       if (process.env.ARCREEL_DESKTOP_NATIVE_SCREENSHOTS === "1") {
         await app.evaluate(({ app }) => app.focus({ steal: true }));

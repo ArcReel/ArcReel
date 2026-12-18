@@ -85,10 +85,10 @@ export function useTopBarChrome(shell: "global" | "studio") {
     : "-mt-(--studio-gap)";
   return {
     "data-desktop-drag": true,
-    className: `h-[44px] ${edge}`,
+    className: `h-[50px] ${edge}`,
     style: {
-      paddingLeft: global ? (windows ? 12 : insets.left) : 4,
-      paddingRight: windows ? Math.max(insets.right, 138) + 12 : global ? 12 : 4,
+      paddingLeft: global ? (windows ? 16 : insets.left) : 12,
+      paddingRight: windows ? Math.max(insets.right, 138) + 16 : global ? 16 : 8,
     },
   };
 }

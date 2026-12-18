@@ -132,8 +132,8 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     internal: "undefined",
     insets:
       process.platform === "darwin"
-        ? { left: 80, right: 0, height: 44 }
-        : { left: 0, right: 138, height: 44 },
+        ? { left: 92, right: 0, height: 50 }
+        : { left: 0, right: 138, height: 50 },
     dataDir: data(),
     versions: { engineVersion: expect.any(String) },
   });

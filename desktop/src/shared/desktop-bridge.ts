@@ -1,6 +1,6 @@
 export const LOCAL_APP_SCHEME = "arcreel-app";
 export const LOCAL_APP_ORIGIN = "arcreel-app://local";
-export const WINDOWS_OVERLAY_HEIGHT = 44;
+export const WINDOWS_OVERLAY_HEIGHT = 50;
 export const DEFAULT_LOCAL_PORT = 12410;
 
 export type ChromeInsets = { left: number; right: number; height: number };

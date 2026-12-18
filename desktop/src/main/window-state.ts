@@ -15,7 +15,7 @@ export interface WindowState extends Bounds {
 export const minimum = { width: 1024, height: 640 };
 export function getChromeInsets(platform: string): ChromeInsets {
   return platform === "darwin"
-    ? { left: 80, right: 0, height: 44 }
+    ? { left: 92, right: 0, height: 50 }
     : { left: 0, right: 138, height: WINDOWS_OVERLAY_HEIGHT };
 }
 export function saveWindowState(file: string, state: WindowState) {

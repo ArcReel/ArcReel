@@ -22,7 +22,7 @@ export function DesktopWindowBridge() {
 export function DesktopDragStrip() {
   const desktop = useDesktopHost();
   return desktop?.capabilities.windowChrome
-    ? <div aria-hidden data-desktop-drag className="fixed inset-x-0 top-0 z-50 h-[44px]" />
+    ? <div aria-hidden data-desktop-drag className="fixed inset-x-0 top-0 z-50 h-[50px]" />
     : null;
 }
 
