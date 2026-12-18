@@ -453,6 +453,47 @@ export function HistorySkeleton() {
   </div>;
 }
 
+export function AgentSettingsSkeleton() {
+  return <Skeleton className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div>
+      <div className="mb-3 flex h-7 items-center"><Bar className="h-5 w-20" /></div>
+      <div className="surface-raised divide-y divide-border/60 ring-1 ring-border/60">
+        {["h-8 w-48", "h-[calc(2.5rem+6px)] w-64"].map(size => (
+          <div key={size} className="flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between">
+            <div className="flex h-10 min-w-0 flex-col justify-center gap-2 @3xl/page:flex-1">
+              <Bar className="h-3.5 w-24" /><Bar className="h-3 w-2/3" />
+            </div>
+            <Bar className={`max-w-full ${size}`} />
+          </div>
+        ))}
+      </div>
+    </div>
+    <div className="flex items-center justify-between"><Bar className="h-5 w-28" /><Bar className="h-8 w-28" /></div>
+    <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">
+      {[0, 1].map(id => <div key={id} className="surface-raised space-y-4 p-4 ring-1 ring-border/60">
+        <div className="flex h-11 items-center gap-3">
+          <Bar className="size-9" />
+          <div className="flex-1 space-y-2"><Bar className="h-4 w-1/3" /><Bar className="h-3 w-1/2" /></div>
+        </div>
+        <div className="flex items-center justify-between"><Bar className="h-3 w-1/3" /><Bar className="h-7 w-28" /></div>
+      </div>)}
+    </div>
+  </Skeleton>;
+}
+
+export function McpServersSkeleton() {
+  return <Skeleton className="surface-raised flex items-center justify-between gap-3 p-4 ring-1 ring-border/60">
+    <div className="flex h-11.5 flex-1 flex-col justify-center gap-2">
+      <Bar className="h-4 w-1/3" /><Bar className="h-3 w-2/3" />
+    </div>
+    <Bar className="h-6 w-36 max-w-1/3" />
+  </Skeleton>;
+}
+
+export function AgentActivitySkeleton() {
+  return <Bar className="size-3 shrink-0" />;
+}
+
 export function AgentTranscriptSkeleton() {
   return <Skeleton className="min-h-0 flex-1 space-y-5 overflow-hidden p-4">
     {[1, 2].map(row => <div key={row} className="space-y-3">

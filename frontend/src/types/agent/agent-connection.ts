@@ -200,11 +200,3 @@ export interface AcpRegistryResponse {
   entries: AcpRegistryEntry[];
   source?: "official" | "cache" | "builtin";
 }
-
-export interface AcpRegistryInstallResponse {
-  entry_id: string;
-  status: "queued" | "manual_confirmed";
-  job_id: string | null;
-  install_hint: string;
-  allow_silent_auto_update: boolean;
-}
