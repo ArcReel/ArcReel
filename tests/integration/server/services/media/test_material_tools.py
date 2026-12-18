@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from PIL import Image
 
+from lib.infra.ffmpeg import ffmpeg_executable
 from tests.fakes import use_project_manager
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
@@ -102,7 +103,7 @@ def clip(library):
     path = library.project_path / "clip.mp4"
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_executable(),
             "-loglevel",
             "error",
             "-f",

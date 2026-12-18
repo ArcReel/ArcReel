@@ -14,6 +14,7 @@ from lib.db.models.api_call import ApiCall
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
 from lib.generation.user_events import subscribe_user_events
+from lib.infra.ffmpeg import ffmpeg_executable
 from lib.material.global_materials import list_global_materials
 from lib.material.materials import list_project_materials
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -27,7 +28,9 @@ from tests.integration.server.services.tasks.generation_tasks_support import see
 @pytest.fixture
 def video_bytes(tmp_path):
     path = tmp_path / "provider.mp4"
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.2", str(path)], check=True)
+    subprocess.run(
+        [ffmpeg_executable(), "-loglevel", "error", "-f", "lavfi", "-i", "color=s=64x64:d=0.2", str(path)], check=True
+    )
     return path.read_bytes()
 
 
