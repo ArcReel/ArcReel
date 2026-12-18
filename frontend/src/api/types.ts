@@ -141,6 +141,7 @@ export interface AssistantEntriesStreamOptions {
 }
 
 export interface TaskListFilters {
+  scope?: "global" | "project";
   resourceId?: string;
   projectName?: string;
   status?: string;

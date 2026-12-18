@@ -1,3 +1,5 @@
+import { materialsApi } from "@/api/materials";
+import { PickerButton } from "../materials/MaterialPickerDialog";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImagePlus, Loader2, Upload } from "lucide-react";
@@ -57,9 +59,7 @@ export function AssetOriginalsField({
     if (!busy && !uploading && !rejectIfImageBusy()) inputRef.current?.click();
   };
 
-  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  const upload = async (files: File[]) => {
     if (files.length === 0 || busy || uploading) return;
     if (rejectIfImageBusy()) return;
     setUploading(true);
@@ -132,13 +132,15 @@ export function AssetOriginalsField({
           </Button>
         </div>
       )}
+      <PickerButton projectName={projectName} purpose="reference_image" disabled={disabled} multiple={multiple}
+        onPick={async items => upload(await Promise.all(items.map(item => materialsApi.file(projectName, item))))} />
       <input
         ref={inputRef}
         type="file"
         accept={IMAGE_ACCEPT}
         multiple={multiple}
         aria-label={uploadLabel}
-        onChange={(e) => void upload(e)}
+        onChange={(e) => { void upload(Array.from(e.target.files ?? [])); e.target.value = ""; }}
         className="hidden"
       />
       <AssetImageDialog

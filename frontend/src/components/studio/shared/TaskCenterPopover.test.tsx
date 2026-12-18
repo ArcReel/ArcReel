@@ -89,3 +89,20 @@ it("全局模式下的联合图任务可按 script_file 定位到对应分集的
   await user.click(within(panel).getByRole("button", { name: "查看" }));
   expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/2/shots");
 });
+
+it("大厅显示全局生成任务和下载重试，定位到素材库", async()=>{
+  const user=userEvent.setup();
+  const router=memoryLocation({path:"/app/studio",record:true});
+  const task=makeTask({scope_kind:"global",project_name:"",task_type:"free_video",media_type:"video",status:"failed",error_message:"下载失败",error_code:"artifact_download_failed",provider_job_id:"job",provider_id:"p"});
+  seedTaskState({connected:true,stats:defaultTaskStats,tasks:[task,makeTask({...task,task_id:"t2",status:"running"}),makeTask({...task,task_id:"t3",status:"queued"})]});
+  const retry=vi.spyOn(API,"retryTaskDownload").mockRejectedValue(new Error("offline"));
+  render(<Router hook={router.hook}><TaskCenterPopover /></Router>);
+  await user.click(screen.getByTestId("lobby-tasks"));
+  const panel=within(await screen.findByTestId("lobby-tasks-popover"));
+  expect(panel.getByRole("progressbar")).toBeVisible();
+  expect(panel.getByRole("button",{name:"取消任务"})).toBeEnabled();
+  await user.click(panel.getByRole("button",{name:"接续下载产物"}));
+  expect(retry).toHaveBeenCalledWith(task.task_id);
+  await user.click(panel.getByRole("button",{name:"查看"}));
+  expect(router.history.at(-1)).toBe("/app/assets");
+});

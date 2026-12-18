@@ -35,7 +35,7 @@ export function zoomAtPoint(view: View, target: number, x: number, y: number): V
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-function bounded(view: View, pane: HTMLElement | null) {
+export function bounded(view: View, pane: HTMLElement | null) {
   const image = pane?.querySelector<HTMLImageElement>("[data-shot-viewer-image]");
   if (!pane || !image?.naturalWidth) return view;
   const scale = Math.min(pane.clientWidth / image.naturalWidth, pane.clientHeight / image.naturalHeight);
@@ -295,7 +295,7 @@ function usePan(view: View, onView: (view: View) => void) {
     onPointerUp: end, onPointerCancel: end, onLostPointerCapture: end,
   };
 }
-function Zoomable({ src, view, onView }: { src: string; view: View; onView: (view: View) => void }) {
+export function Zoomable({ src, view, onView }: { src: string; view: View; onView: (view: View) => void }) {
   const pan = usePan(view, onView);
   const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
@@ -305,7 +305,7 @@ function Zoomable({ src, view, onView }: { src: string; view: View; onView: (vie
   );
 }
 
-function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
+export function Slider({ a, b, labelA, labelB, view, onView }: { a: string; b: string; labelA: string; labelB: string; view: View; onView: (view: View) => void }) {
   const { t } = useTranslation("dashboard");
   const [split, setSplit] = useState(50);
   const position = (pane: HTMLElement, value: number) => {

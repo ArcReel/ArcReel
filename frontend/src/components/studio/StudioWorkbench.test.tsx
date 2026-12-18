@@ -455,3 +455,25 @@ it("窄屏资产深链打开检查器，手动关闭后保持关闭，复用已�
   expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
   expect(await screen.findByText("已全部就绪")).toBeInTheDocument();
 });
+
+it("从三阶段进入项目素材库，返回时恢复选中的镜头", async ({ onTestFinished }) => {
+  const scrollTo = HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollTo = vi.fn();
+  onTestFinished(() => { HTMLElement.prototype.scrollTo = scrollTo; });
+  stubMediaElementPlayback();
+  mockEpisodes().mockResolvedValue({
+    script: {episode:1,title:"开篇",content_mode:"narration",novel:{title:"故事",chapter:"1"},segments:[makeNarrationSegment()]},
+    revision:1,
+  });
+  const path = "live/episodes/1/shots?shot=E1S01";
+  const router = await openWorkbench(path);
+  const nav = within(screen.getByRole("navigation", { name: "阶段" }));
+  expect(nav.getAllByRole("button")).toHaveLength(3);
+  const sidebar = within(screen.getByTestId("studio-sidebar"));
+  expect(sidebar.getByRole("button", {name:"项目资产"})).toBeVisible();
+  expect(sidebar.getByRole("button", {name:"原文与分集"})).toBeVisible();
+  fireEvent.click(sidebar.getByRole("button", {name:"素材库"}));
+  expect(router.history.at(-1)).toBe("/app/studio/live/materials");
+  fireEvent.click(await screen.findByRole("button", {name:"返回原处"}));
+  expect(router.history.at(-1)).toBe("/app/studio/"+path);
+});

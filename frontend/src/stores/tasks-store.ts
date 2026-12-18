@@ -353,10 +353,11 @@ export const useTasksStore = create<TasksState>((set, get) => {
     snapshotEvents = events;
     let observedActive: TaskItem[] = [];
     try {
-      const [active, recent, stats] = await Promise.all([
+      const [active, recent, stats, global] = await Promise.all([
         API.getActiveTasks(projectName, { signal }),
         API.listTasks({ projectName: projectName ?? undefined, pageSize: TASKS_PAGE_SIZE }, { signal }),
         API.getTaskStats(projectName, { signal }),
+        projectName ? null : API.listTasks({ scope: "global", pageSize: TASKS_PAGE_SIZE }, { signal }),
       ]);
       if (generation !== epoch) return;
       signal.throwIfAborted();
@@ -366,7 +367,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
       const next = mergeTaskSnapshot(
         prev,
         { ...active, items: active.items.filter(notDeletedLocally) },
-        recent.items.filter(notDeletedLocally),
+        [...new Map([...(global?.items ?? []), ...recent.items].map(row => [row.task_id, row])).values()].filter(notDeletedLocally),
         protectedIds,
       );
       for (const progress of events.values()) {

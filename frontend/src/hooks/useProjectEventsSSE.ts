@@ -284,6 +284,9 @@ export function useProjectEventsSSE(
         lastFingerprintRef.current = payload.fingerprint;
 
         const taskChanges = payload.changes.filter(isTaskChange);
+        if (taskChanges.some(c => c.task_type === "free_image" || c.task_type === "free_video")) {
+          window.dispatchEvent(new CustomEvent("project-materials-change", { detail: projectName }));
+        }
         const entityChanges = payload.changes.filter(
           (c) => !isTaskChange(c) && !isUsageRecordChange(c) && !isTrashChange(c),
         );

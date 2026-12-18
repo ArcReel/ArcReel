@@ -41,6 +41,7 @@ test("global asset library CRUD persists across reload, applies to a project, an
 
   // 2. Open /app/assets, edit description in the inspector, save, and verify reload readback.
   await page.goto("/app/assets");
+  await page.getByRole("button", { name: "资产", exact: true }).click();
   await page.getByRole("button", { name: assetName, exact: true }).click();
   const sheet = page.getByRole("complementary", { name: assetName });
   await expect(sheet).toBeVisible();
@@ -93,6 +94,7 @@ test("global asset library CRUD persists across reload, applies to a project, an
 
   // 4. Delete the global asset from /app/assets and confirm reload removes it while project copy stays intact.
   await page.goto("/app/assets");
+  await page.getByRole("button", { name: "资产", exact: true }).click();
   await page.getByRole("button", { name: `「${assetName}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "删除" }).click();
   const deleteDialog = page.getByRole("alertdialog", { name: `删除角色「${assetName}」？` });
@@ -126,4 +128,31 @@ test("global asset library CRUD persists across reload, applies to a project, an
   );
   await expect(sheetResp).toBeOK();
   expect(Buffer.from(await sheetResp.body()).equals(readFileSync(PNG))).toBe(true);
+});
+
+test("global material upload uses a thumbnail and keeps the generation draft through preview", async ({
+  page,
+  request,
+}) => {
+  await post(request, `${API}/onboarding/seen`, {});
+  await page.goto("/app/assets");
+  const picker = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传", exact: true }).click();
+  await (await picker).setFiles({ name: "sunrise.png", mimeType: "image/png", buffer: readFileSync(PNG) });
+  const gallery = page.getByRole("region", { name: "素材" });
+  const card = gallery.getByRole("button", { name: /^sunrise/ });
+  await expect(card.locator("img")).toHaveAttribute("src", /global-materials\/images\/.*\?w=640/);
+  await expect
+    .poll(() => card.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await gallery.getByRole("article").filter({ hasText: "sunrise" }).getByRole("button", { name: "用作参考" }).click();
+  const prompt = page.getByRole("textbox", { name: "描述想生成的画面" });
+  await prompt.fill("云海日出");
+  await card.click();
+  const preview = page.getByRole("dialog", { name: "sunrise" });
+  await expect(preview).toBeVisible();
+  await expect(preview.locator("img")).not.toHaveAttribute("src", /\?w=/);
+  await page.keyboard.press("Escape");
+  await expect(prompt).toHaveValue("云海日出");
+  await expect(page.getByRole("button", { name: /参考图 · sunrise/ })).toBeVisible();
 });

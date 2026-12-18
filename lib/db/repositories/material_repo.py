@@ -44,7 +44,9 @@ class MaterialRepository:
         if until is not None:
             stmt = stmt.where(GlobalMaterial.created_at <= until)
         if q:
-            stmt = stmt.where(GlobalMaterial.name.icontains(q, autoescape=True))
+            stmt = stmt.where(
+                GlobalMaterial.name.icontains(q, autoescape=True) | GlobalMaterial.prompt.icontains(q, autoescape=True)
+            )
         total = await self.session.scalar(select(func.count()).select_from(stmt.subquery()))
         order = {
             "name": func.lower(GlobalMaterial.name),
