@@ -146,14 +146,10 @@ function StageSkeleton({ stage, stagePx }: { stagePx: number; stage: StudioStage
 export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation }) {
   const layout = useStudioLayout(location);
   const chrome = useWindowChrome();
-  const mac = chrome === "darwin";
-  const rail = layout.sidebar === "rail";
   const stage = location.view === "workbench" ? location.episode === null ? "shots" : location.stage : location.view;
-  return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
-    style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
-    {mac && rail && <div aria-hidden data-desktop-drag className="fixed left-0 top-0 z-20 h-[50px] w-[88px]" />}
-    <div style={{ width: layout.sidebarPx, paddingTop: mac && !rail ? 44 : undefined }}
-      className={`surface-island shrink-0 space-y-6 overflow-hidden p-3 ${mac && rail ? "mt-[42px]" : ""}`}>
+  const body = <>
+    <div style={{ width: layout.sidebarPx }}
+      className="surface-island shrink-0 space-y-6 overflow-hidden p-3">
       <Bar className="h-10 w-full" />
       {["w-3/4", "w-1/2", "w-2/3", "w-4/5", "w-1/3"].map(width =>
         <div key={width} className="flex items-center gap-3">
@@ -162,7 +158,7 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
     </div>
     {layout.agentPx > 0 && <div className="surface-island shrink-0 p-3" style={{ width: layout.agentPx }}><Bar /></div>}
     <div className={`flex min-w-0 flex-1 flex-col ${chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
-      <TopBar />
+      {chrome === null && <TopBar />}
       {stage === "settings" ? <ProjectSettingsSkeleton /> : (
         <div className="flex min-h-0 flex-1 gap-(--studio-gap)">
           {layout.binPx > 0 && <div className="surface-island shrink-0 space-y-2 overflow-hidden p-2" style={{ width: layout.binPx }}>
@@ -178,6 +174,17 @@ export function StudioWorkbenchSkeleton({ location }: { location: StudioLocation
         </div>
       )}
     </div>
+  </>;
+  if (chrome) {
+    return <div className="surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-(--studio-gap) pb-(--studio-gap) pt-0"
+      style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
+      <TopBar />
+      <div className="flex min-h-0 flex-1 gap-(--studio-gap)">{body}</div>
+    </div>;
+  }
+  return <div className="surface-canvas flex h-dvh gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
+    style={{ "--studio-gap": `${layout.gap}px` } as CSSProperties}>
+    {body}
   </div>;
 }
 

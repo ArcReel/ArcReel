@@ -78,17 +78,14 @@ export function useTopBarChrome(shell: "global" | "studio") {
   const insets = useDesktopChromeInsets();
   if (os === null) return { className: "glass-surface h-[52px] rounded-[1.125rem]" };
 
-  const global = shell === "global";
   const windows = os === "win32";
-  const edge = global ? "-mx-[8px]" : windows
-    ? "-mt-(--studio-gap) -mr-(--studio-gap)"
-    : "-mt-(--studio-gap)";
+  const edge = shell === "global" ? "-mx-[8px]" : "col-span-full -mx-(--studio-gap)";
   return {
     "data-desktop-drag": true,
     className: `h-[50px] ${edge}`,
     style: {
-      paddingLeft: global ? (windows ? 16 : insets.left) : 12,
-      paddingRight: windows ? Math.max(insets.right, 138) + 16 : global ? 16 : 8,
+      paddingLeft: windows ? 16 : insets.left,
+      paddingRight: windows ? Math.max(insets.right, 138) + 16 : 16,
     },
   };
 }

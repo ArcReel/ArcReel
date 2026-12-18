@@ -45,17 +45,8 @@ async function capture(page: Page, name: string, windowId?: string) {
     expect(box).toMatchObject({
       width: rail ? 64 : 224,
       x: 8,
-      y: process.platform === "darwin" && rail ? stage!.y : 8,
+      y: 50,
     });
-    if (process.platform === "darwin") {
-      const back = await sidebar.locator("a").first().boundingBox();
-      expect(back!.y).toBeGreaterThanOrEqual(50);
-      if (rail) {
-        const strip = page.locator('[data-testid="studio-shell"] > [data-desktop-drag]');
-        await expect(strip).toHaveCSS("app-region", "drag");
-        expect(await strip.boundingBox()).toEqual({ x: 0, y: 0, width: 88, height: 50 });
-      }
-    }
     for (const control of [page.locator("header .sg-seg"), page.getByTestId("studio-next-step")]) {
       expect(await control.boundingBox()).toMatchObject({ y: 8, height: 34 });
     }

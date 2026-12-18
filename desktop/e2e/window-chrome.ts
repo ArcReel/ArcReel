@@ -51,6 +51,7 @@ export async function expectSingleHeader(page: Page, studio = false) {
     pageOverflow: 0,
     overflow: 0,
     controlsClickable: true,
+    x: 0,
     y: 0,
     height: 50,
     glass: false,
@@ -58,15 +59,14 @@ export async function expectSingleHeader(page: Page, studio = false) {
     border: "0px",
     radius: "0px",
     shadow: "none",
-    paddingLeft: studio ? 12 : process.platform === "win32" ? 16 : 92,
-    rightGap: studio && process.platform === "darwin" ? 8 : 0,
+    paddingLeft: process.platform === "win32" ? 16 : 92,
+    rightGap: 0,
   });
-  if (!studio) expect(layout.x).toBe(0);
   if (process.platform === "win32") {
     expect(layout.paddingRight).toBeGreaterThanOrEqual(154);
     expect(layout.captionStart - layout.lastControl).toBeGreaterThanOrEqual(14);
     expect(layout.lastControl).toBeLessThanOrEqual(layout.width - layout.paddingRight);
   } else {
-    expect(layout.paddingRight).toBe(studio ? 8 : 16);
+    expect(layout.paddingRight).toBe(16);
   }
 }

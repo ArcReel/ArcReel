@@ -79,14 +79,14 @@ it("keeps web gutters and glass headers when native chrome is absent", () => {
     });
   }
 });
-it("reserves traffic lights only in the global header", () => {
+it("reserves traffic lights in both global and studio headers", () => {
   install();
   expect(renderHook(useGlobalShellClass).result.current).toBe("surface-canvas flex h-dvh flex-col gap-0 overflow-hidden px-[8px] pb-[8px] pt-0");
   expect(renderHook(() => useTopBarChrome("global")).result.current).toEqual({
     "data-desktop-drag": true, className: "h-[50px] -mx-[8px]", style: { paddingLeft: 92, paddingRight: 16 },
   });
   expect(renderHook(() => useTopBarChrome("studio")).result.current).toEqual({
-    "data-desktop-drag": true, className: "h-[50px] -mt-(--studio-gap)", style: { paddingLeft: 12, paddingRight: 8 },
+    "data-desktop-drag": true, className: "h-[50px] col-span-full -mx-(--studio-gap)", style: { paddingLeft: 92, paddingRight: 16 },
   });
 });
 it.each(["global", "studio"] as const)("tracks Windows controls in the %s header", shell => {
@@ -97,18 +97,17 @@ it.each(["global", "studio"] as const)("tracks Windows controls in the %s header
   const overlay = Object.assign(new EventTarget(), { getTitlebarAreaRect: () => ({ x: 0, width, height: 50 }) });
   Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
   const { result } = renderHook(() => useTopBarChrome(shell));
-  const paddingLeft = shell === "global" ? 16 : 12;
   expect(result.current).toEqual({
     "data-desktop-drag": true,
-    className: shell === "global" ? "h-[50px] -mx-[8px]" : "h-[50px] -mt-(--studio-gap) -mr-(--studio-gap)",
-    style: { paddingLeft, paddingRight: 154 },
+    className: shell === "global" ? "h-[50px] -mx-[8px]" : "h-[50px] col-span-full -mx-(--studio-gap)",
+    style: { paddingLeft: 16, paddingRight: 154 },
   });
   width = window.innerWidth - 120;
   act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
-  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 154 });
+  expect(result.current.style).toEqual({ paddingLeft: 16, paddingRight: 154 });
   width = window.innerWidth - 156;
   act(() => { overlay.dispatchEvent(new Event("geometrychange")); });
-  expect(result.current.style).toEqual({ paddingLeft, paddingRight: 172 });
+  expect(result.current.style).toEqual({ paddingLeft: 16, paddingRight: 172 });
 });
 it("hides server login advice and persists the power setting", async () => {
   const user = userEvent.setup();
