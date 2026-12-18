@@ -86,6 +86,7 @@ export default {
   mat_queued: "已加入生成队列",
   mat_prompt: "描述想生成的画面",
   mat_model: "模型",
+  mat_system_default: "系统默认",
   mat_ratio: "画幅",
   mat_resolution: "分辨率",
   mat_duration: "时长",
