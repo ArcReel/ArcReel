@@ -569,7 +569,7 @@ class _Planner:
                             unsplit_by_scene[sid] = record
 
         for index, group in enumerate(group_scenes_by_segment_break(self._items, self._id_field)):
-            by_model: dict[tuple[str | None, str | None], list[dict[str, Any]]] = {}
+            by_model: dict[str | None, list[dict[str, Any]]] = {}
             unsplit_groups: dict[str, tuple[GridGeneration, list[dict[str, Any]]]] = {}
             for item in group:
                 sid = self._id(item)
@@ -578,13 +578,13 @@ class _Planner:
                 if grid := unsplit_by_scene.get(sid):
                     unsplit_groups.setdefault(grid.id, (grid, []))[1].append(item)
                     continue
-                by_model.setdefault(_grid_settings_key(item), []).append(item)
+                by_model.setdefault(_grid_settings_key(item)[0], []).append(item)
             for grid, unsplit_items in unsplit_groups.values():
                 for chunk, layout in plan_grid_chunks(unsplit_items, self._aspect_ratio):
                     ids = tuple(self._id(item) for item in chunk)
                     self._append(index, chunk, layout, ids, GridChunkAction.UNSPLIT, grid)
-            for key, members in by_model.items():
-                self._plan_members(index, members, self._settings[key], missing_only=missing_only)
+            for members in by_model.values():
+                self._plan_members(index, members, missing_only=missing_only)
         withheld: list[BlockedScene] = []
         holding = [b.scene_id for b in self._blocked if b.problem.code != "image_reference_images_exceeded"]
         if holding and not partial:
@@ -613,14 +613,12 @@ class _Planner:
             section=self._section,
         )
 
-    def _plan_members(
-        self, index: int, members: list[dict[str, Any]], settings: _ImageSettings, *, missing_only: bool
-    ) -> None:
+    def _plan_members(self, index: int, members: list[dict[str, Any]], *, missing_only: bool) -> None:
         # 客户端只提交估算放行的镜头。去掉整块也会移动后续 25 镜的边界，改变通道和参考图上限。
         # 保留跳过和受阻的结论，只重排仍需生成的镜头。每轮要么结束，要么严格缩小选区。
         while members:
             start = len(self._chunks)
-            for chunk, layout in self._chunks_of(members, settings):
+            for chunk, layout in self._chunks_of(members):
                 ids = tuple(self._id(item) for item in chunk)
                 from lib.script.shot_models import resolve_grid_spec
 
@@ -661,7 +659,7 @@ class _Planner:
         self._blocked.extend(BlockedScene.from_state(self._targets[key], problem) for key in chunk.report_ids)
         return replace(chunk, action=GridChunkAction.BLOCKED)
 
-    def _chunks_of(self, members: list[dict[str, Any]], settings: _ImageSettings):
+    def _chunks_of(self, members: list[dict[str, Any]]):
         # 先试排大图。只有实际携带参考图的联合图才使用图生图分辨率。
         from lib.generation.spec import generation_options
 
@@ -675,6 +673,7 @@ class _Planner:
                     [self._id(item) for item in chunk],
                     (None, ""),
                 )
+                settings = self._settings[_grid_settings_key(chunk[0])]
                 if not (settings.large_i2i if (references or extra_refs) else settings.large_t2i):
                     yield from plan_grid_chunks(chunk, self._aspect_ratio)
                     continue
