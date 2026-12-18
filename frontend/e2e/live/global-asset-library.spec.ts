@@ -151,6 +151,7 @@ test("global material upload uses a thumbnail and keeps the generation draft thr
   await card.click();
   const preview = page.getByRole("dialog", { name: "sunrise" });
   await expect(preview).toBeVisible();
+  await expect(preview.locator("img")).toHaveCount(1);
   await expect(preview.locator("img")).not.toHaveAttribute("src", /\?w=/);
   await page.keyboard.press("Escape");
   await expect(prompt).toHaveValue("云海日出");
