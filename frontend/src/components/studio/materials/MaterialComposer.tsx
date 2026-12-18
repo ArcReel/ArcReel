@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { materialsApi } from "@/api/materials";
+import { AlertCircle, Cpu, Image, Ratio, Sparkles, Undo2, Video, Volume2, VolumeX, X } from "lucide-react";
+import { API } from "@/api";
+import { materialsApi, materialUrl } from "@/api/materials";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
@@ -19,7 +21,8 @@ import { lookupResolutions, lookupVideoAudioControl } from "@/utils/providers/pr
 import { errMsg } from "@/utils/async";
 import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { useStudioStore } from "../studio-store";
-import { control } from "./Gallery";
+import { StudioSelect } from "../shared/StudioSelect";
+import { Textarea } from "@/components/ui/textarea";
 import { PickerButton } from "./MaterialPickerDialog";
 
 const initial: Draft = { media_type: "image", aspect_ratio: "16:9", count: 1, prompt: "", reference_inputs: [] };
@@ -33,7 +36,12 @@ function restore(key: string): Draft {
 }
 function reference(item: LibraryItem, role: string): ReferenceInput {
   return "id" in item
-    ? { kind: item.scope === "global" ? "global_material" : "material", material_id: item.id, label: item.name, role }
+    ? {
+        kind: item.scope === "global" ? "global_material" : "material",
+        material_id: item.id,
+        label: item.name,
+        role,
+      }
     : { kind: "project_path", locator: item.relative_path, label: item.name, role };
 }
 function switchMode(draft: Draft, media_type: Draft["media_type"]): Draft {
@@ -49,6 +57,59 @@ function switchMode(draft: Draft, media_type: Draft["media_type"]): Draft {
       };
 }
 
+function referenceId(ref: ReferenceInput) {
+  return ref.material_id || (ref.kind === "global_material" || ref.kind === "material" ? ref.locator : null);
+}
+
+// Saved drafts only carry IDs. Share each page across missing references in the same scope.
+function useReferencePreviews(
+  project: string | undefined,
+  refs: ReferenceInput[],
+  picked: Record<string, string>,
+) {
+  const [resolved, resolve] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const scopes = new Map<string | undefined, Set<string>>();
+    for (const ref of refs) {
+      const id = referenceId(ref);
+      if (!id || picked[id]) continue;
+      const scope = ref.kind === "global_material" ? undefined : project;
+      const ids = scopes.get(scope) ?? new Set<string>();
+      ids.add(id);
+      scopes.set(scope, ids);
+    }
+    async function load(scope: string | undefined, ids: Set<string>) {
+      let offset = 0;
+      while (ids.size && !signal.aborted) {
+        const query = new URLSearchParams({ media_type: "image", limit: "200", offset: String(offset) });
+        const page = await materialsApi.list(scope, query, signal);
+        if (signal.aborted || !page.items.length) return;
+        const found: Record<string, string> = {};
+        for (const item of page.items) {
+          if (ids.delete(item.id)) found[item.id] = materialUrl(scope, item, 160);
+        }
+        if (Object.keys(found).length) resolve((prev) => ({ ...prev, ...found }));
+        offset += page.items.length;
+        if (offset >= page.total) return;
+      }
+    }
+    for (const [scope, ids] of scopes) {
+      void load(scope, ids).catch(() => {
+        /* A missing preview must not block editing the draft. */
+      });
+    }
+    return () => controller.abort();
+  }, [project, refs, picked]);
+  return (ref: ReferenceInput) => {
+    const id = referenceId(ref);
+    if (id) return picked[id] ?? resolved[id];
+    if (!project || !ref.locator) return;
+    return API.getFileUrl(project, ref.locator.split("/").map(encodeURIComponent).join("/"), null, { width: 160 });
+  };
+}
+
 export function useComposer(project?: string) {
   const { t } = useTranslation("dashboard");
   const key = "arcreel.materials.v1." + (project ? "project." + project : "global");
@@ -59,13 +120,14 @@ export function useComposer(project?: string) {
   const [draft, set] = useState(() => incoming?.draft ?? restore(key));
   const [needsModel, requireSelection] = useState(!!incoming && !incoming.draft.model);
   useEffect(() => {
-    if (incoming && useStudioStore.getState().materialDraft === incoming) useStudioStore.setState({ materialDraft: undefined });
+    if (incoming && useStudioStore.getState().materialDraft === incoming)
+      useStudioStore.setState({ materialDraft: undefined });
   }, [incoming]);
   const config = useMediaModelConfig("materials");
   const [busy, lock] = useState(false);
   const [failure, warn] = useState<{ draft: Draft; message: string }>();
   const error = failure?.draft === draft ? failure.message : "";
-  const [undo, remember] = useState<Draft | undefined>(() => incoming ? restore(key) : undefined);
+  const [undo, remember] = useState<Draft | undefined>(() => (incoming ? restore(key) : undefined));
   const pending = useRef(false);
   const retry = useRef<{ signature: string; id: string } | null>(null);
   const models = (mode: Draft["media_type"]) =>
@@ -79,7 +141,15 @@ export function useComposer(project?: string) {
       /* Storage may be disabled. */
     }
   }, [draft, key, incoming]);
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   function add(items: LibraryItem[], role = "reference_image") {
+    setThumbnails((prev) => {
+      const next = { ...prev };
+      for (const item of items) {
+        if ("id" in item) next[item.id] = materialUrl(project, item, 160);
+      }
+      return next;
+    });
     set((prev) => {
       const base = role === "reference_image" ? prev : switchMode(prev, "video");
       const refs = base.reference_inputs.filter((r) => role === "reference_image" || r.role !== role);
@@ -145,38 +215,86 @@ export function useComposer(project?: string) {
       reuse,
     );
   }
-  return { project, draft, set, config, models, add, repeat, run, busy, error, undo, remember, needsModel, requireSelection };
+  return {
+    project,
+    thumbnails,
+    draft,
+    set,
+    config,
+    models,
+    add,
+    repeat,
+    run,
+    busy,
+    error,
+    undo,
+    remember,
+    needsModel,
+    requireSelection,
+  };
 }
 
 export function MaterialComposer({ composer }: { composer: ReturnType<typeof useComposer> }) {
   const { t, i18n } = useTranslation("dashboard");
-  const { project, draft, set, config, models, run, busy, error, add, undo, remember, needsModel, requireSelection } = composer;
-  const data = useProjectsStore((s) => (project && s.currentProjectName === project ? s.currentProjectData : null));
+  const {
+    project,
+    draft,
+    set,
+    config,
+    models,
+    run,
+    busy,
+    error,
+    add,
+    undo,
+    remember,
+    needsModel,
+    requireSelection,
+  } = composer;
+  const data = useProjectsStore((s) =>
+    project && s.currentProjectName === project ? s.currentProjectData : null,
+  );
   const { providers, customProviders } = useProviderCatalog(i18n.language);
   const video = draft.media_type === "video";
   const refs = draft.reference_inputs;
+  const preview = useReferencePreviews(project, refs, composer.thumbnails);
   const referenceRoute = refs.some((r) => r.role === "reference_image");
   const model =
     draft.model || defaultMediaModel(draft.media_type, data, config?.settings, referenceRoute, !!refs.length);
+  const options = models(draft.media_type);
+  const missing = config !== undefined && !!draft.model && !options.includes(draft.model);
+  // Historical drafts carry an explicit model. Preserve server validation of their saved parameters.
+  const canEstimate = !needsModel && !!model && (!!draft.model || options.length > 0);
+  const hint =
+    config === undefined || canEstimate || missing
+      ? ""
+      : !options.length
+        ? t(video ? "mat_configure_video" : "mat_configure_image")
+        : t("mat_select_model");
   const caps = useModelCapabilities({
     projectName: project,
     videoBackend: model,
     videoResolution: draft.resolution,
     usesReferenceImages: referenceRoute,
     usesEndFrame: refs.some((r) => r.role === "end_frame"),
-    enabled: video,
+    enabled: video && canEstimate && !missing,
   });
-  const [result, quote] = useState<{ draft: Draft; value?: FreeGenerationEstimateResponse; error?: string }>();
+  const [result, quote] = useState<{
+    draft: Draft;
+    model: string;
+    value?: FreeGenerationEstimateResponse;
+    error?: string;
+  }>();
   useEffect(() => {
-    if (!draft.prompt.trim() || needsModel) return;
+    if (!draft.prompt.trim() || !canEstimate) return;
     let live = true;
     const timer = setTimeout(() => {
       void materialsApi.estimate(project, draft).then(
         (value) => {
-          if (live) quote({ draft, value });
+          if (live) quote({ draft, model, value });
         },
         (e: unknown) => {
-          if (live) quote({ draft, error: errMsg(e) });
+          if (live) quote({ draft, model, error: errMsg(e) });
         },
       );
     }, 300);
@@ -184,8 +302,8 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
       live = false;
       clearTimeout(timer);
     };
-  }, [draft, project, needsModel]);
-  const current = result?.draft === draft ? result : null;
+  }, [draft, project, canEstimate, model]);
+  const current = canEstimate && result?.draft === draft && result.model === model ? result : null;
   const estimate = current?.value;
   const selected = draft.model || estimate?.model || model;
   const resolutions = [
@@ -197,35 +315,122 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
   ];
   const durations = caps.supportedDurations ?? estimate?.capabilities.durations ?? caps.rawDurations ?? [];
   const audio = lookupVideoAudioControl(providers, selected, referenceRoute ? "r2v" : "i2v", customProviders);
-  const options = models(draft.media_type);
   const invalidResolution =
     !!draft.resolution &&
     resolutions.length > 0 &&
     !resolutions.some((r) => r.toLowerCase() === draft.resolution?.toLowerCase());
-  const missing = config !== undefined && !!draft.model && !options.includes(draft.model);
-  const incompatible = !!estimate && ((draft.model && draft.model !== estimate.model) ||
-    (draft.duration_seconds != null && draft.duration_seconds !== estimate.resolved_params.duration_seconds) ||
-    (draft.generate_audio != null && draft.generate_audio !== estimate.resolved_params.generate_audio) ||
-    (draft.resolution && draft.resolution.toLowerCase() !== estimate.resolved_params.resolution?.toLowerCase()));
+  const incompatible =
+    !!estimate &&
+    ((draft.model && draft.model !== estimate.model) ||
+      (draft.duration_seconds != null && draft.duration_seconds !== estimate.resolved_params.duration_seconds) ||
+      (draft.generate_audio != null && draft.generate_audio !== estimate.resolved_params.generate_audio) ||
+      (draft.resolution && draft.resolution.toLowerCase() !== estimate.resolved_params.resolution?.toLowerCase()));
   const patch = (fields: Partial<Draft>) => set({ ...draft, ...fields });
+  const sound =
+    draft.generate_audio ??
+    estimate?.resolved_params.generate_audio ??
+    config?.settings.video_generate_audio ??
+    false;
+  const ready = !!draft.prompt.trim() && !busy && !missing && !incompatible && !invalidResolution && !!estimate;
+  const warning =
+    current?.error ||
+    (missing ? t("mat_unavailable") : incompatible || invalidResolution ? t("mat_incompatible") : error);
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = dock.current;
+    const library = node?.parentElement;
+    if (!node || !library) return;
+    const measure = () => library.style.setProperty("--dock-height", node.offsetHeight + "px");
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => {
+      observer.disconnect();
+      library.style.removeProperty("--dock-height");
+    };
+  }, []);
+  const defaultLabel = project ? t("shots_model_inherit") : t("mat_system_default");
+  const displayModel = (id: string) => config?.options.model_names?.[id] ?? id;
+  const size = resolutions.find((v) => v.toLowerCase() === draft.resolution?.toLowerCase());
   return (
-    <fieldset
-      disabled={busy}
-      className="glass-surface mx-2 mb-2 max-h-[46dvh] min-w-0 shrink-0 space-y-2 overflow-y-auto rounded-2xl border p-3 text-sm shadow-sm"
+    <div
+      ref={dock}
+      className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-background/90 via-background/40 to-transparent px-3 pt-3 pb-4"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <SegmentedControl
-          label={t("mat_type")}
-          value={draft.media_type}
-          options={[
-            { value: "image", label: t("mat_image") },
-            { value: "video", label: t("mat_video") },
-          ]}
-          onChange={(v) => set(switchMode(draft, v))}
+      <fieldset
+        disabled={busy}
+        className="mat-composer glass-surface pointer-events-auto mx-auto max-h-[46dvh] w-full max-w-4xl min-w-0 space-y-2 overflow-y-auto rounded-[1.5rem] p-3 text-sm ring-1 ring-black/[0.08] shadow-[0_14px_38px_-12px_rgba(15,23,42,0.18),0_2px_8px_-2px_rgba(15,23,42,0.08)] focus-within:ring-(--sg-brand-line) dark:ring-white/[0.11] dark:shadow-(--sg-shadow-lift)"
+      >
+        {(refs.length > 0 || undo) && (
+          <div className="flex items-center gap-2 overflow-x-auto p-1">
+            {refs.map((r, i) => {
+              const slot = r.role || r.kind;
+              const role = t(
+                slot === "start_frame" || slot === "end_frame" ? "mat_" + slot : "mat_reference_short",
+              );
+              const description = [role, r.label || r.locator?.split("/").at(-1) || i + 1].join(" · ");
+              return (
+                <Button
+                  key={i}
+                  size="sm"
+                  variant="secondary"
+                  className="h-10 gap-2 rounded-xl pr-2 pl-1"
+                  aria-label={t("mat_remove_reference") + " · " + description}
+                  title={description}
+                  onClick={() => patch({ reference_inputs: refs.filter((_, j) => j !== i) })}
+                >
+                  <ReferenceThumbnail url={preview(r)} />
+                  {role}
+                  <X />
+                </Button>
+              );
+            })}
+            {undo && (
+              <Button
+                className="ml-auto rounded-full"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  requireSelection(false);
+                  set(undo);
+                  remember(undefined);
+                }}
+              >
+                <Undo2 />
+                {t("mat_undo")}
+              </Button>
+            )}
+          </div>
+        )}
+        <Textarea
+          variant="plain"
+          rows={2}
+          aria-label={t("mat_prompt")}
+          placeholder={t("mat_prompt")}
+          className="block max-h-[18dvh] min-h-14 border-0 bg-transparent px-2 py-1.5 text-[15px] leading-relaxed placeholder:text-muted-foreground/70 focus-visible:ring-0"
+          value={draft.prompt}
+          onChange={(e) => patch({ prompt: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (ready && !e.repeat) void run(draft);
+            }
+          }}
         />
-        {(video ? (["start_frame", "end_frame", "reference_image"] as const) : (["reference_image"] as const)).map(
-          (role) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SegmentedControl
+            className="shot-seg"
+            label={t("mat_generate")}
+            value={draft.media_type}
+            options={[
+              { value: "image", label: t("mat_image"), badge: <Image aria-hidden className="size-3.5" /> },
+              { value: "video", label: t("mat_video"), badge: <Video aria-hidden className="size-3.5" /> },
+            ]}
+            onChange={(v) => set(switchMode(draft, v))}
+          />
+          {(video ? ["start_frame", "end_frame", "reference_image"] : ["reference_image"]).map((role) => (
             <PickerButton
+              compact
               key={role}
               projectName={project}
               purpose="reference_image"
@@ -233,169 +438,140 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
               label={t("mat_" + role)}
               onPick={(items) => add(items, role)}
             />
-          ),
-        )}
-        {refs.map((r, i) => (
-          <Button
-            key={i}
-            size="sm"
-            variant="secondary"
-            className="max-w-56"
-            onClick={() => patch({ reference_inputs: refs.filter((_, j) => j !== i) })}
-          >
-            <span className="truncate">
-              {t("mat_" + (r.role ?? "reference_image"))} · {r.label || r.material_id || r.locator}
-            </span>{" "}
-            ×
-          </Button>
-        ))}
-        {undo && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
+          ))}
+          <StudioSelect
+            label={t("mat_model")}
+            className="max-w-44"
+            icon={<Cpu aria-hidden />}
+            value={needsModel ? "?" : (draft.model ?? "")}
+            onChange={(v) => {
               requireSelection(false);
-              set(undo);
-              remember(undefined);
+              patch({
+                model: v || undefined,
+                resolution: undefined,
+                duration_seconds: undefined,
+                generate_audio: undefined,
+              });
             }}
-          >
-            {t("mat_undo")}
-          </Button>
-        )}
-      </div>
-      <textarea
-        aria-label={t("mat_prompt")}
-        placeholder={t("mat_prompt")}
-        rows={2}
-        className="block w-full resize-y rounded-lg bg-muted/60 p-2 focus-visible:ring-2 focus-visible:ring-ring"
-        value={draft.prompt}
-        onChange={(e) => patch({ prompt: e.target.value })}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          className={control + " max-w-56"}
-          aria-label={t("mat_model")}
-          value={needsModel ? "?" : draft.model ?? ""}
-          onChange={(e) => {
-            requireSelection(false);
-            patch({
-              model: e.target.value || undefined,
-              resolution: undefined,
-              duration_seconds: undefined,
-              generate_audio: undefined,
-            });
-          }}
-        >
-          {needsModel && <option value="?" disabled>{t("candidate_missing")}</option>}
-          <option value="">
-            {[project ? t("shots_model_inherit") : t("mat_system_default"), draft.model ? t("mat_model") : selected]
-              .filter(Boolean)
-              .join(" · ")}
-          </option>
-          {missing && <option value={draft.model}>{draft.model}</option>}
-          {options.map((v) => (
-            <option key={v} value={v}>
-              {config?.options.model_names?.[v] ?? v}
-            </option>
-          ))}
-        </select>
-        <select
-          className={control}
-          aria-label={t("mat_ratio")}
-          value={draft.aspect_ratio}
-          onChange={(e) => patch({ aspect_ratio: e.target.value })}
-        >
-          {[...new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", draft.aspect_ratio])].map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-        {invalidResolution && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => patch({ resolution: undefined, duration_seconds: undefined })}
-          >
-            {draft.resolution} ×
-          </Button>
-        )}
-        {resolutions.length > 1 ? (
-          <select
-            className={control}
-            aria-label={t("mat_resolution")}
-            value={draft.resolution ?? ""}
-            onChange={(e) => patch({ resolution: e.target.value || undefined, duration_seconds: undefined })}
-          >
-            <option value="">{estimate?.resolved_params.resolution ?? t("mat_resolution")}</option>
-            {resolutions.map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-        ) : (
-          <span>{resolutions[0] ?? estimate?.resolved_params.resolution}</span>
-        )}
-        {video && durations.length > 0 && (
-          <select
-            className={control}
-            aria-label={t("mat_duration")}
-            value={draft.duration_seconds ?? ""}
-            onChange={(e) => patch({ duration_seconds: Number(e.target.value) || undefined })}
-          >
-            <option value="">{t("mat_duration")}</option>
-            {durations.map((v) => (
-              <option key={v} value={v}>
-                {v}s
-              </option>
-            ))}
-          </select>
-        )}
-        {video && audio === "controllable" && (
-          <label>
-            <input
-              type="checkbox"
-              checked={
-                draft.generate_audio ??
-                estimate?.resolved_params.generate_audio ??
-                config?.settings.video_generate_audio ??
-                false
-              }
-              onChange={(e) => patch({ generate_audio: e.target.checked })}
-            />{" "}
-            {t("mat_sound")}
-          </label>
-        )}
-        <select
-          className={control}
-          aria-label={t("mat_count")}
-          value={draft.count}
-          onChange={(e) => patch({ count: Number(e.target.value) })}
-        >
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((v) => (
-            <option key={v} value={v}>
-              × {v}
-            </option>
-          ))}
-        </select>
-        {estimate && (
-          <output className="rounded-full bg-muted px-3 py-1 text-xs tabular-nums">
-            {estimate.target_count} × {estimate.count_per_target} = {estimate.total_calls} ·{" "}
-            {estimate.estimated_cost ?? "—"} {estimate.currency}
-          </output>
-        )}
-        <Button
-          className="ml-auto"
-          disabled={!draft.prompt.trim() || needsModel || missing || !!incompatible || invalidResolution || !estimate}
-          onClick={(e) => {
-            if (e.detail < 2) void run(draft);
-          }}
-        >
-          {t("mat_generate")}
-        </Button>
-      </div>
-      {(error || current?.error || missing || incompatible) && (
-        <p role="alert" className="text-destructive">
-          {current?.error || (missing ? t("mat_unavailable") : incompatible ? t("mat_incompatible") : error)}
-        </p>
-      )}
-    </fieldset>
+            options={[
+              ...(needsModel ? [{ value: "?", label: t("candidate_missing"), disabled: true }] : []),
+              {
+                value: "",
+                label: [defaultLabel, !draft.model && selected && displayModel(selected)]
+                  .filter(Boolean)
+                  .join(" · "),
+              },
+              ...(missing && draft.model ? [{ value: draft.model, label: draft.model }] : []),
+              ...options.map((value) => ({ value, label: displayModel(value) })),
+            ]}
+          />
+          <StudioSelect
+            label={t("mat_ratio")}
+            icon={<Ratio aria-hidden />}
+            value={draft.aspect_ratio}
+            options={[...new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", draft.aspect_ratio])].map(
+              (value) => ({ value, label: value }),
+            )}
+            onChange={(aspect_ratio) => patch({ aspect_ratio })}
+          />
+          {invalidResolution && (
+            <Button
+              size="sm"
+              variant="destructive"
+              className="rounded-full"
+              onClick={() => patch({ resolution: undefined, duration_seconds: undefined })}
+            >
+              {draft.resolution}
+              <X />
+            </Button>
+          )}
+          {resolutions.length > 1 ? (
+            <StudioSelect
+              label={t("mat_resolution")}
+              value={size ?? ""}
+              options={[
+                { value: "", label: estimate?.resolved_params.resolution ?? t("mat_resolution") },
+                ...resolutions.map((value) => ({ value, label: value })),
+              ]}
+              onChange={(v) => patch({ resolution: v || undefined, duration_seconds: undefined })}
+            />
+          ) : (
+            (resolutions[0] || estimate?.resolved_params.resolution) && (
+              <span className="rounded-full bg-muted/70 px-3 py-2 text-xs text-muted-foreground">
+                {resolutions[0] ?? estimate?.resolved_params.resolution}
+              </span>
+            )
+          )}
+          {video && durations.length > 0 && (
+            <StudioSelect
+              label={t("mat_duration")}
+              value={String(draft.duration_seconds ?? "")}
+              options={[
+                { value: "", label: t("mat_duration") },
+                ...durations.map((v) => ({ value: String(v), label: v + "s" })),
+              ]}
+              onChange={(v) => patch({ duration_seconds: Number(v) || undefined })}
+            />
+          )}
+          {video && audio === "controllable" && (
+            <Button
+              variant="ghost"
+              className="rounded-full bg-muted/70 text-xs aria-pressed:bg-primary/10 aria-pressed:text-primary"
+              aria-pressed={sound}
+              onClick={() => patch({ generate_audio: !sound })}
+            >
+              {sound ? <Volume2 /> : <VolumeX />}
+              {t("mat_sound")}
+            </Button>
+          )}
+          <StudioSelect
+            label={t("mat_count")}
+            value={String(draft.count)}
+            options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: String(n), label: "×" + n }))}
+            onChange={(v) => patch({ count: Number(v) })}
+          />
+          <div className="ml-auto">
+            <Button
+              className="rounded-full px-4"
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              disabled={!ready}
+              onClick={(e) => {
+                if (e.detail < 2) void run(draft);
+              }}
+            >
+              <Sparkles />
+              {t("mat_generate")}
+            </Button>
+          </div>
+        </div>
+        <div className="min-h-4 px-2 text-xs leading-4 text-muted-foreground">
+          {warning ? (
+            <p role="alert" className="flex items-start gap-1.5 wrap-anywhere text-destructive">
+              <AlertCircle className="size-4 shrink-0" />
+              {warning}
+            </p>
+          ) : (
+            <output className="block tabular-nums">
+              {hint ||
+                (estimate && (
+                  <>
+                    {t("mat_calls", { n: estimate.total_calls })} · {estimate.estimated_cost ?? "—"}{" "}
+                    {estimate.currency}
+                  </>
+                ))}
+            </output>
+          )}
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
+function ReferenceThumbnail({ url }: { url?: string }) {
+  const [failed, fail] = useState<string>();
+  return url && failed !== url ? (
+    <img className="surface-media size-8 rounded-lg object-cover" src={url} alt="" onError={() => fail(url)} />
+  ) : (
+    <Image aria-hidden className="size-5" />
   );
 }

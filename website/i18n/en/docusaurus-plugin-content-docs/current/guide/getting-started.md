@@ -201,6 +201,8 @@ Choose an episode. Start with a blank script or ask the Agent to edit the existi
 
 In **Project assets**, select a card to review its sheet or choose **Fill missing sheets for this episode** to generate the sheets you select. You can also upload an existing picture as an asset sheet. Continue once key character looks and product details are ready.
 
+To try an image or video, open **Materials** and enter a prompt at the bottom. To use an existing image, select **Use as reference** on its thumbnail. Review the estimate, then select **Generate** or press Ctrl + Enter (⌘ + Enter on macOS) in the prompt field.
+
 ### 5.4 Storyboard Images {#storyboard-images}
 
 For Storyboard to Video, write visual prompts for a few shots and produce their storyboard images. Check the composition and assets before generating more. For Reference to Video, go to [Video Clips](#video-clips).

@@ -6,6 +6,7 @@ import { materialsApi } from "@/api/materials";
 import { useAppStore } from "@/stores/app-store";
 import { createDeferred } from "@/test/deferred";
 import type { FreeGenerationResponse, MaterialRecord, ProjectSourceItem } from "@/types/materials";
+import { useStudioStore } from "../studio-store";
 import { MaterialLibrary } from "./MaterialLibrary";
 
 const photo: MaterialRecord = {
@@ -83,8 +84,53 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it("guides users to Settings without estimating an unconfigured image or video model", async () => {
+  const config = await API.getSystemConfig();
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    ...config,
+    settings: { ...config.settings, default_image_backend: "" },
+    options: { ...config.options, image_backends: [] },
+  });
+  vi.useFakeTimers();
+  render(<MaterialLibrary />);
+  const generate = screen.getByRole("button", { name: "开始生成" });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "moon" } });
+  for (const type of ["图片", "视频"]) {
+    fireEvent.click(within(screen.getByRole("group", { name: "开始生成" })).getByRole("button", { name: type }));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(materialsApi.estimate).not.toHaveBeenCalled();
+    expect(generate).toBeDisabled();
+    expect(screen.getByText(`请在设置中配置${type}模型`)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  }
+});
+
+it("fills the first row then places each new card below the shortest stack", async () => {
+  const items = [1600, 450, 900, 1600, 0, 900].map((height, i): MaterialRecord => ({
+    ...photo,
+    id: String(i),
+    relative_path: `materials/${i}`,
+    name: `素材${i}`,
+    media_type: height ? "image" : "audio",
+    height,
+  }));
+  vi.mocked(materialsApi.list).mockResolvedValue(page(...items));
+  render(<MaterialLibrary />);
+  const cards = await screen.findAllByRole("article");
+  expect(cards).toHaveLength(6);
+  const columns = [...new Set(cards.map((card) => card.parentElement!))];
+  expect(
+    columns.map((column) =>
+      within(column)
+        .getAllByRole("article")
+        .map((card) => within(card).getByText(/^素材\d$/).textContent),
+    ),
+  ).toEqual([["素材0"], ["素材1", "素材4"], ["素材2", "素材5"], ["素材3"]]);
 });
 
 it("keeps read-only sources out of deletion and saves the selected version", async () => {
@@ -110,7 +156,7 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
   });
   render(<MaterialLibrary projectName="demo" />);
   await user.type(screen.getByRole("searchbox"), "月光");
-  await user.selectOptions(screen.getByRole("combobox", { name: "全部类型" }), "image");
+  await user.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: "图片" }));
   await waitFor(() => expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("q")).toBe("月光"));
   expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("media_type")).toBe("image");
   await user.click(await screen.findByRole("button", { name: /更多操作 · 月色/ }));
@@ -192,7 +238,12 @@ it("refreshes global candidates, compares siblings and restores the draft after 
   await user.type(screen.getByRole("textbox"), "海浪");
   await user.click(screen.getByRole("button", { name: /^月色/ }));
   const dialog = within(await screen.findByRole("dialog"));
-  await user.selectOptions(dialog.getByRole("combobox", { name: "版本对比" }), "two");
+  const compare = dialog.getByRole("combobox", { name: "对比候选 (1)" });
+  expect(compare).toHaveTextContent("对比候选 (1)");
+  expect(dialog.getByTitle("p/new")).toHaveTextContent("new");
+  await user.click(compare);
+  await user.click(await screen.findByRole("option", { name: /夜色/ }));
+  expect(dialog.getByRole("button", { name: "并排" })).toHaveAttribute("aria-pressed", "true");
   await user.click(dialog.getByRole("button", { name: "卷帘" }));
   const slider = dialog.getByRole("slider");
   fireEvent.keyDown(slider, { key: "ArrowRight" });
@@ -201,4 +252,83 @@ it("refreshes global candidates, compares siblings and restores the draft after 
   expect(await screen.findByRole("textbox")).toHaveValue("月光");
   await user.click(screen.getByRole("button", { name: "恢复原草稿" }));
   expect(screen.getByRole("textbox")).toHaveValue("海浪");
+});
+
+it("only submits a quoted prompt by shortcut, ignoring composition and held keys", async () => {
+  const submit = vi.spyOn(materialsApi, "generate").mockResolvedValue({} as FreeGenerationResponse);
+  render(<MaterialLibrary />);
+  const prompt = screen.getByRole("textbox");
+  fireEvent.change(prompt, { target: { value: "月色" } });
+  fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(screen.getByRole("button", { name: "开始生成" })).toBeEnabled());
+  fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true, isComposing: true });
+  fireEvent.keyDown(prompt, { key: "Enter", metaKey: true, repeat: true });
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+});
+
+it("clears an empty favorites filter and resets batch selection without leaving selection mode", async () => {
+  const user = userEvent.setup();
+  vi.mocked(materialsApi.list).mockImplementation(async (_, params) =>
+    params.has("favorite") ? page<MaterialRecord>() : page(photo),
+  );
+  render(<MaterialLibrary />);
+  const filter = screen.getByRole("button", { name: "筛选与排序" });
+  filter.focus();
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("combobox", { name: "全部来源" }));
+  await user.click(await screen.findByRole("option", { name: "生成" }));
+  await user.click(screen.getByRole("combobox", { name: "排序" }));
+  await user.click(await screen.findByRole("option", { name: "最早创建" }));
+  await user.click(screen.getByRole("button", { name: "只看收藏" }));
+  await user.keyboard("{Escape}");
+  expect(filter).toHaveTextContent("3");
+  expect(Object.fromEntries(vi.mocked(materialsApi.list).mock.lastCall![1])).toMatchObject({
+    source_kind: "generated",
+    sort: "oldest",
+    favorite: "true",
+  });
+  await user.click(await screen.findByRole("button", { name: "清除筛选" }));
+  await user.click(screen.getByRole("button", { name: "批量选择" }));
+  const tile = await screen.findByRole("button", { name: /^月色/ });
+  await user.click(tile);
+  expect(tile).toHaveAttribute("aria-pressed", "true");
+  await user.click(screen.getByRole("button", { name: "清空选择" }));
+  expect(tile).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
+});
+
+it("resolves renamed references from later pages of a historical draft without changing their IDs", async () => {
+  useStudioStore.setState({
+    materialDraft: {
+      project: "demo",
+      draft: {
+        prompt: "山水",
+        media_type: "image",
+        model: "p/new",
+        aspect_ratio: "16:9",
+        count: 1,
+        reference_inputs: [{ kind: "material", role: "reference_image", material_id: photo.id, label: "旧名称" }],
+      },
+    },
+  });
+  vi.mocked(materialsApi.list).mockImplementation(async (_, params) => {
+    if (!params.has("media_type")) return page<MaterialRecord>();
+    return params.get("offset") === "0" ? { ...page({ ...photo, id: "different" }), total: 2 } : page(photo);
+  });
+  render(<MaterialLibrary projectName="demo" />);
+  const chip = screen.getByRole("button", { name: /参考图 · 旧名称/ });
+  expect(await within(chip).findByRole("presentation")).toHaveAttribute(
+    "src",
+    expect.stringContaining("moon.png?w=160"),
+  );
+  await waitFor(() =>
+    expect(materialsApi.estimate).toHaveBeenCalledWith(
+      "demo",
+      expect.objectContaining({
+        reference_inputs: [expect.objectContaining({ material_id: photo.id })],
+      }),
+    ),
+  );
 });

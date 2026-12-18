@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, Star, Upload } from "lucide-react";
+import { Ellipsis, ImagePlus, ListChecks, Star, Trash2, Upload } from "lucide-react";
 import { materialsApi } from "@/api/materials";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -13,7 +13,7 @@ import { MaterialActions, type Action } from "./MaterialActions";
 import { MaterialComposer, useComposer } from "./MaterialComposer";
 import { MaterialDarkroomModal } from "./MaterialDarkroomModal";
 
-export function MaterialLibrary({ projectName: project }: { projectName?: string }) {
+export function MaterialLibrary({ projectName: project, leading }: { projectName?: string; leading?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const composer = useComposer(project);
   const [tab, select] = useState("owned");
@@ -33,60 +33,82 @@ export function MaterialLibrary({ projectName: project }: { projectName?: string
   function write(promise: Promise<unknown>) {
     void promise.then(done, (e: unknown) => useAppStore.getState().pushToast(errMsg(e), "error"));
   }
-  const tools = (
-    <>
-      {project && (
-        <SegmentedControl
-          label={t("mat_origin")}
-          value={tab}
-          onChange={(v) => {
-            select(v);
-            choose(undefined);
-          }}
-          options={[
-            { value: "owned", label: t("studio_materials") },
-            { value: "sources", label: t("mat_sources") },
-          ]}
-        />
-      )}
-      {!sources && (
+  const upload = () => input.current?.click();
+  const navigation = project ? (
+    <SegmentedControl
+      className="shot-seg"
+      label={t("mat_origin")}
+      value={tab}
+      onChange={(v) => {
+        select(v);
+        choose(undefined);
+      }}
+      options={[
+        { value: "owned", label: t("studio_materials") },
+        { value: "sources", label: t("mat_sources") },
+      ]}
+    />
+  ) : (
+    leading
+  );
+  const tools = !sources && (
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <input
+        hidden
+        ref={input}
+        type="file"
+        multiple
+        accept="image/*,video/mp4,audio/*"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          write(Promise.all(files.map((file) => materialsApi.upload(project, file))));
+        }}
+      />
+      {selected ? (
+        <div className="flex flex-wrap items-center gap-1 rounded-2xl bg-primary/8 py-1 pr-1 pl-3 text-xs">
+          <output className="font-medium tabular-nums">{t("mat_selected", { n: selected.length })}</output>
+          <Button size="sm" variant="ghost" disabled={!selected.length} onClick={() => choose([])}>
+            {t("mat_clear_selection")}
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={!selected.length}
+            onClick={() => ask({ kind: "delete", items: selected })}
+          >
+            <Trash2 />
+            {t("common:delete")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => choose(undefined)}>
+            {t("common:cancel")}
+          </Button>
+        </div>
+      ) : (
         <>
-          <input
-            hidden
-            ref={input}
-            type="file"
-            multiple
-            accept="image/*,video/mp4,audio/*"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = "";
-              write(Promise.all(files.map((file) => materialsApi.upload(project, file))));
-            }}
-          />
-          <Button size="sm" onClick={() => input.current?.click()}>
+          <Button size="sm" className="rounded-full" variant="ghost" onClick={() => choose([])}>
+            <ListChecks />
+            {t("mat_batch")}
+          </Button>
+          <Button className="rounded-full px-4" onClick={upload}>
             <Upload />
             {t("common:upload")}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => choose(selected ? undefined : [])}>
-            {selected ? t("common:cancel") : t("mat_batch")}
-          </Button>
-          {selected && (
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={!selected.length}
-              onClick={() => ask({ kind: "delete", items: selected })}
-            >
-              {t("common:delete")} · {selected.length}
-            </Button>
-          )}
         </>
       )}
-    </>
+    </div>
   );
   return (
-    <section className="surface-island flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-foreground">
-      <Gallery key={tab} project={project} sources={sources} revision={revision} toolbar={tools}>
+    <section className="mat-library surface-island relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-foreground">
+      <Gallery
+        key={tab}
+        project={project}
+        sources={sources}
+        revision={revision}
+        leading={navigation}
+        toolbar={tools}
+        onUpload={sources ? undefined : upload}
+      >
         {(item, items, card) => {
           const owned = "id" in item ? item : null;
           const picked = selected?.some((i) => i.id === owned?.id);
@@ -107,7 +129,7 @@ export function MaterialLibrary({ projectName: project }: { projectName?: string
             <>
               <button
                 type="button"
-                className="focus-ring block w-full hover:bg-muted aria-pressed:bg-primary/20"
+                className="mat-preview focus-ring block w-full text-left"
                 aria-pressed={picked}
                 disabled={!!selected && !picked && selected.length >= 200}
                 onClick={() =>
@@ -119,21 +141,29 @@ export function MaterialLibrary({ projectName: project }: { projectName?: string
                 {card}
               </button>
               {!selected && (
-                <div className="flex items-center justify-end gap-1 px-2 pb-2">
+                <div className="mat-actions mat-reveal glass-media absolute right-2 bottom-2 flex rounded-full p-0.5">
                   {image && (
-                    <Button className="mr-auto" size="sm" variant="secondary" onClick={() => composer.add([item])}>
-                      {t("mat_use")}
+                    <Button
+                      className="rounded-full"
+                      size="icon"
+                      variant="ghost"
+                      title={t("mat_use")}
+                      aria-label={t("mat_use")}
+                      onClick={() => composer.add([item])}
+                    >
+                      <ImagePlus />
                     </Button>
                   )}
                   {owned && (
                     <Button
-                      size="icon-sm"
+                      size="icon"
+                      className="rounded-full"
                       variant="ghost"
                       aria-pressed={owned.favorite}
                       aria-label={t("mat_favorite")}
                       onClick={() => write(materialsApi.patch(project, owned.id, { favorite: !owned.favorite }))}
                     >
-                      <Star className={owned.favorite ? "fill-current" : ""} />
+                      <Star className={owned.favorite ? "fill-amber-300 text-amber-300" : ""} />
                     </Button>
                   )}
                   <Popover
@@ -142,7 +172,12 @@ export function MaterialLibrary({ projectName: project }: { projectName?: string
                   >
                     <PopoverTrigger
                       render={
-                        <Button variant="ghost" size="icon-sm" aria-label={t("mat_actions") + " · " + item.name} />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="rounded-full"
+                          aria-label={t("mat_actions") + " · " + item.name}
+                        />
                       }
                     >
                       <Ellipsis />

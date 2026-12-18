@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { Plus, Search, Shapes } from "lucide-react";
@@ -73,7 +73,7 @@ function useLibraryGrid(type: Category, q: string, { items, loading, error }: As
   return { type, items: loading ? cached : items };
 }
 
-export function AssetLibraryPage() {
+export function AssetLibraryPage({ leading }: { leading?: ReactNode }) {
   const { t } = useTranslation("assets");
   const confirmLeave = useConfirmLeave();
   const [pathname, navigate] = useLocation();
@@ -148,6 +148,7 @@ export function AssetLibraryPage() {
       <main className="surface-island min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-7xl space-y-6 p-5 md:p-7">
           <header className="flex flex-wrap items-center gap-3">
+            {leading}
             <h1 className="mr-auto text-xl font-semibold">{t("library_title")}</h1>
             <InputGroup className="w-56">
               <InputGroupAddon>
