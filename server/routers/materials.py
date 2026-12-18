@@ -46,7 +46,7 @@ async def _errors(_t: Translator):
             raise HTTPException(422, _t("material_invalid")) from exc
 
 
-router = APIRouter(dependencies=[Depends(_errors)])
+router = APIRouter(dependencies=[Depends(_errors), Depends(reject_embedded_agent)])
 PROJECT = "/projects/{project_name}/materials"
 GLOBAL = "/materials/global"
 
@@ -250,7 +250,7 @@ async def delete_project(project: Project, material_id: str):
     return {"success": True, "trash_id": record.id}
 
 
-@router.delete(GLOBAL + "/{material_id}", dependencies=[Depends(reject_embedded_agent)])
+@router.delete(GLOBAL + "/{material_id}")
 async def delete_global(root: Root, material_id: str):
     await global_materials.delete_global_material(root, material_id)
     return {"success": True}
@@ -277,7 +277,7 @@ async def batch_project(project: Project, body: DeleteBatch):
     return await _batch(project, body, scope="project")
 
 
-@router.post(GLOBAL + "/batch-delete", dependencies=[Depends(reject_embedded_agent)])
+@router.post(GLOBAL + "/batch-delete")
 async def batch_global(root: Root, body: DeleteBatch):
     return await _batch(root, body, scope="global")
 

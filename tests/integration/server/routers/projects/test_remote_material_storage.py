@@ -1541,17 +1541,27 @@ def test_embedded_agent_cannot_delete_global_materials(api):
     from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 
     glob = "/api/v1/materials/global"
+    proj = "/api/v1/projects/demo/materials"
     created = api.post(glob + "/upload", files={"file": ("shared.png", solid_png_bytes((20, 40, 60)))})
     assert created.status_code == 200, created.text
     material_id = created.json()["id"]
+    proj_created = api.post(proj + "/upload", files={"file": ("local.png", solid_png_bytes((60, 40, 20)))})
+    assert proj_created.status_code == 200, proj_created.text
+    proj_material_id = proj_created.json()["id"]
 
     previous = api.app.dependency_overrides.get(get_current_user)
     api.app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
         id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
     )
     try:
+        assert api.patch(f"{glob}/{material_id}", json={"name": "hijacked", "favorite": True}).status_code == 403
+        assert api.post(glob + "/upload", files={"file": ("other.png", solid_png_bytes((1, 2, 3)))}).status_code == 403
         assert api.delete(f"{glob}/{material_id}").status_code == 403
         assert api.post(f"{glob}/batch-delete", json={"material_ids": [material_id]}).status_code == 403
+        assert api.post(glob + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
+        assert api.post(proj + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
+        assert api.delete(f"{proj}/{proj_material_id}").status_code == 403
+        assert api.post(f"{proj}/batch-delete", json={"material_ids": [proj_material_id]}).status_code == 403
     finally:
         if previous is None:
             api.app.dependency_overrides.pop(get_current_user, None)
@@ -1559,4 +1569,6 @@ def test_embedded_agent_cannot_delete_global_materials(api):
             api.app.dependency_overrides[get_current_user] = previous
 
     assert [item["id"] for item in api.get(glob).json()["items"]] == [material_id]
+    assert api.get(glob).json()["items"][0]["name"] == "shared"
     assert api.delete(f"{glob}/{material_id}").status_code == 200
+    assert api.delete(f"{proj}/{proj_material_id}").status_code == 200

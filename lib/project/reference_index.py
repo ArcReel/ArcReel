@@ -48,6 +48,7 @@ __all__ = [
     "FileReference",
     "FileRole",
     "ReferenceIndex",
+    "find_active_tasks_referencing_material",
     "inspect_material_impact",
     "is_infrastructure_path",
     "scan_material_references",
@@ -512,17 +513,14 @@ def scan_material_references(project_dir: Path, item: Any) -> dict[str, Any]:
     }
 
 
-async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[str, Any]:
-    """Report references without treating a saved copy's provenance as a live use."""
-    import asyncio
-
+async def find_active_tasks_referencing_material(
+    project_name: str, item: Any, *, session_factory: Any = None
+) -> list[dict[str, Any]]:
     from sqlalchemy import select
 
     from lib.db import async_session_factory
     from lib.db.models.task import Task
-    from lib.material.materials import get_project_material
 
-    item = await asyncio.to_thread(get_project_material, project_dir, material_id)
     identities = {item.id, item.relative_path}
     if item.source_kind == "legacy_bgm":
         identities.add((item.source_detail or {})["bgm_id"])
@@ -541,16 +539,27 @@ async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[s
             return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
         return []
 
-    result = await asyncio.to_thread(scan_material_references, project_dir, item)
-    async with async_session_factory() as session:
+    factory = session_factory or async_session_factory
+    async with factory() as session:
         rows = await session.execute(
             select(
                 Task.task_id, Task.status, Task.payload_json, Task.execution_checkpoint_json, Task.resource_id
-            ).where(Task.project_name == project_dir.name, Task.status.in_(("queued", "running")))
+            ).where(Task.project_name == project_name, Task.status.in_(("queued", "running")))
         )
-        result["active_tasks"] = [
+        return [
             {"task_id": key, "status": status}
             for key, status, payload, checkpoint, resource_id in rows
             if uses([payload, checkpoint, resource_id])
         ]
+
+
+async def inspect_material_impact(project_dir: Path, material_id: str) -> dict[str, Any]:
+    """Report references without treating a saved copy's provenance as a live use."""
+    import asyncio
+
+    from lib.material.materials import get_project_material
+
+    item = await asyncio.to_thread(get_project_material, project_dir, material_id)
+    result = await asyncio.to_thread(scan_material_references, project_dir, item)
+    result["active_tasks"] = await find_active_tasks_referencing_material(project_dir.name, item)
     return result

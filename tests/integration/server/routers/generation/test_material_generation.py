@@ -21,6 +21,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.routers import materials
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
+from tests.factories import image_bytes
 from tests.fakes import use_generation_queue, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
@@ -328,3 +329,118 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
         total = estimate.json()["estimated_cost"]
         assert total
         assert sum(r.cost_amount for r in rows) == pytest.approx(sum(total.values()) * 38 / 40)
+
+
+async def test_candidate_group_rejection_and_delete_blocks_sibling_auto_select(tmp_path):
+    from datetime import UTC, datetime
+
+    from lib.artifacts.version_manager import VersionManager
+    from lib.generation.generation_queue import claimed_media_task
+
+    project = tmp_path / "demo"
+    project.mkdir()
+    vm = VersionManager(project)
+    current = project / "storyboards" / "E1S01.png"
+    staged_a = project / "stage_a.png"
+    staged_b = project / "stage_b.png"
+    staged_a.write_bytes(image_bytes(1))
+    staged_b.write_bytes(image_bytes(2))
+    queued_at = datetime.now(UTC).isoformat()
+
+    token = claimed_media_task.set(
+        {"candidate_group_id": "grp-1", "candidate_index": 0, "batch_id": "b1", "queued_at": queued_at}
+    )
+    try:
+        commit_a = vm.commit_staged_paid_version(
+            resource_type="storyboards",
+            resource_id="E1S01",
+            prompt="p",
+            staged_file=staged_a,
+            current_file=current,
+            select_current=True,
+        )
+    finally:
+        claimed_media_task.reset(token)
+    assert commit_a.selected is True
+    assert (
+        vm.reject_current_version("storyboards", "E1S01", rejected_version=commit_a.version, current_file=current)
+        is True
+    )
+    snap_a = vm.get_versions("storyboards", "E1S01")["versions"][0]["file"]
+    vm.delete_history_version(snap_a)
+
+    token = claimed_media_task.set(
+        {"candidate_group_id": "grp-1", "candidate_index": 1, "batch_id": "b1", "queued_at": queued_at}
+    )
+    try:
+        commit_b = vm.commit_staged_paid_version(
+            resource_type="storyboards",
+            resource_id="E1S01",
+            prompt="p",
+            staged_file=staged_b,
+            current_file=current,
+            select_current=True,
+        )
+    finally:
+        claimed_media_task.reset(token)
+    assert commit_b.selected is False
+    assert vm.get_versions("storyboards", "E1S01")["current_version"] == 0
+
+
+async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_updates_spec(
+    monkeypatch, tmp_path, bound_db_factory
+):
+    from lib.db.models.task import Task
+    from lib.db.repositories.project_records import restore_project_records, retire_project_records
+    from lib.generation.generation_queue import GenerationQueue
+    from lib.generation.spec import GenerationSpec, ReferenceInput
+    from lib.infra.api_errors import ConflictError
+    from lib.material.materials import create_project_material_from_bytes, delete_project_material
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(tmp_path / "projects")
+    project_path = pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "anime", "narration", aspect_ratio="16:9")
+    use_project_manager(monkeypatch, pm)
+
+    item = await create_project_material_from_bytes(project_path, image_bytes(3), "ref.png", name="ref")
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+    spec = GenerationSpec(
+        scope_kind="project",
+        project_name="demo",
+        media_type="video",
+        task_type="free_video",
+        model="p/v",
+        prompt="animate",
+        references=(ReferenceInput(role="reference_image", kind="material", material_id=item.id),),
+        count=1,
+    )
+    receipt = await queue.submit_free(spec, "default", None)
+    task_id = receipt["tasks"][0]["task_id"]
+    assert task_id
+
+    with pytest.raises(ConflictError) as exc_info:
+        await delete_project_material(
+            project_path, item.id, require_unreferenced=True, session_factory=bound_db_factory
+        )
+    assert exc_info.value.key == "file_view_delete_not_allowed"
+
+    async with bound_db_factory() as session:
+        task_row = await session.get(Task, task_id)
+        assert task_row is not None
+        task_row.status = "running"
+        task_row.execution_checkpoint_json = {"spec": spec.model_dump(mode="json"), "job_id": "job-1"}
+        await session.commit()
+
+    async with bound_db_factory() as session:
+        tombstone, running = await retire_project_records(session, "demo")
+        assert running == [task_id]
+        await restore_project_records(session, tombstone, "demo-restored")
+        await session.commit()
+
+    async with bound_db_factory() as session:
+        restored = await session.get(Task, task_id)
+        assert restored is not None
+        assert restored.project_name == "demo-restored"
+        assert restored.payload_json["spec"]["project_name"] == "demo-restored"
+        assert restored.execution_checkpoint_json["spec"]["project_name"] == "demo-restored"

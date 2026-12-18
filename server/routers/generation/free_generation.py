@@ -1,12 +1,12 @@
 """Material generation preview and submission share one resolved request."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from lib.generation.generation_queue import GenerationBatchNotFound, get_generation_queue
 from lib.infra.api_errors import NotFoundError
-from server.http.auth import CurrentUser
+from server.http.auth import CurrentUser, reject_embedded_agent
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(reject_embedded_agent)])
 
 
 from server.services.media.free_generation import FreeRequest, resolve, submit

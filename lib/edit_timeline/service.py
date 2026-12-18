@@ -564,12 +564,13 @@ class EditTimelineService:
                     latest_revision=latest.number,
                     action="correct_operations",
                 )
-            if any(isinstance(operation, SetSubtitle) for operation in operations):
-                # 取回素材时脚本可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文。
+            touches_bgm = any(getattr(operation, "bgm_id", None) for operation in operations)
+            if touches_bgm or any(isinstance(operation, SetSubtitle) for operation in operations):
+                # 取回素材时脚本或 BGM 列表可独立改写。按时间线 → 项目顺序锁到落盘，由批内操作逐句核对原文与素材。
                 root = self._projects.get_project_path(project_name)
                 locks.enter_context(project_metadata_lock(root, journal=False))
                 script = load_episode_script_units(self._projects, project_name, document.episode)
-                if script != sources.script:
+                if touches_bgm or script != sources.script:
                     sources = episode_sources(self._projects, project_name, script, unit_ids)
             try:
                 applied = apply_operations(

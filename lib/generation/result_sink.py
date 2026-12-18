@@ -40,6 +40,9 @@ class CandidateSelection:
         manual = history.get("manual_selection_at")
         if manual and datetime.fromisoformat(manual) >= datetime.fromisoformat(self.queued_at).replace(tzinfo=UTC):
             return False
+        auto_groups = history.get("auto_selected_groups")
+        if isinstance(auto_groups, list) and self.candidate_group_id in auto_groups:
+            return False
         return not any(
             v.get("candidate_group_id") == self.candidate_group_id and v.get("group_auto_selected")
             for v in history["versions"]
