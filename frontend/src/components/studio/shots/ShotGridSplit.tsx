@@ -194,7 +194,7 @@ function GridVersions({ project, id, disabled }: { project: string; id: string; 
   const [comparison, compare] = useState<string>();
   const list = history.list ?? [];
   const { blocked, restore } = useRestore("grids", id, disabled, list);
-  if (!list.length) return null;
+  if (!list.length && !history.retry) return null;
   return <>
     <ShotVersionPopover id={id} resource="grids" history={history} disabled={disabled} compare={group => compare(group ?? "")} />
     {comparison !== undefined && <ImageComparison project={project} resource="grids" id={id} list={list}

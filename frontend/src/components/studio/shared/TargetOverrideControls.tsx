@@ -23,7 +23,7 @@ export function TargetOverrideControls({ media, options, project, defaultModel, 
   defaultModel: string; value: Overrides; patch: (fields: Overrides) => void; disabled: boolean;
 }) {
   const { t } = useTranslation("dashboard");
-  const { providers, customProviders } = useContext(CatalogContext)!;
+  const { providers, customProviders, error, reload } = useContext(CatalogContext)!;
   const field = `${media}_model` as const;
   const size = `${media}_resolution` as const;
   const model = value[field] || defaultModel;
@@ -57,7 +57,19 @@ export function TargetOverrideControls({ media, options, project, defaultModel, 
         { value: "", label: [follow, inherited].filter(Boolean).join(" · ") },
         ...(!valid && selected ? [{ value: selected, label: selected, disabled: true }] : []),
         ...resolutions.map(r => ({ value: r, label: r })),
-      ]} /> : <span className="text-xs text-muted-foreground">{resolutions[0] ?? selected ?? inherited}</span>}
+      ]} /> : (
+        <>
+          {(resolutions[0] ?? selected ?? inherited) && (
+            <span className="text-xs text-muted-foreground">{resolutions[0] ?? selected ?? inherited}</span>
+          )}
+          {error && !resolutions.length && (
+            <span className="inline-flex items-center gap-1 text-xs text-destructive" role="alert">
+              <span>{error}</span>
+              <Button type="button" variant="ghost" size="xs" onClick={reload}>{t("common:retry")}</Button>
+            </span>
+          )}
+        </>
+      )}
     {selected && resolutions.length > 0 && !valid && <span role="alert" className="text-xs text-destructive">{t("mat_incompatible")} · {selected}</span>}
     {(value[field] || selected) && <Button type="button" size="xs" variant="ghost"
       onClick={() => patch({ [field]: null, [size]: null })}>{t("target_reset")}</Button>}

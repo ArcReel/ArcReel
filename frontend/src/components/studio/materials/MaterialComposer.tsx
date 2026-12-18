@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Cpu, Image, Ratio, Sparkles, Undo2, Video, Volume2, VolumeX, X } from "lucide-react";
 import { API } from "@/api";
@@ -111,14 +111,22 @@ function useReferencePreviews(
   };
 }
 
+const DraftCacheContext = createContext<Map<string, Draft> | null>(null);
+
+export function MaterialDraftCacheProvider({ children }: { children: ReactNode }) {
+  const [cache] = useState(() => new Map<string, Draft>());
+  return <DraftCacheContext.Provider value={cache}>{children}</DraftCacheContext.Provider>;
+}
+
 export function useComposer(project?: string) {
   const { t } = useTranslation("dashboard");
+  const sessionDrafts = useContext(DraftCacheContext);
   const key = "arcreel.materials.v1." + (project ? "project." + project : "global");
   const [incoming] = useState(() => {
     const entry = useStudioStore.getState().materialDraft;
     return entry && entry.project === project ? entry : undefined;
   });
-  const [draft, set] = useState(() => incoming?.draft ?? restore(key));
+  const [draft, setDraftState] = useState(() => incoming?.draft ?? sessionDrafts?.get(key) ?? restore(key));
   const [needsModel, requireSelection] = useState(!!incoming && !incoming.draft.model);
   useEffect(() => {
     if (incoming && useStudioStore.getState().materialDraft === incoming)
@@ -128,12 +136,21 @@ export function useComposer(project?: string) {
   const [busy, lock] = useState(false);
   const [failure, warn] = useState<{ draft: Draft; message: string }>();
   const error = failure?.draft === draft ? failure.message : "";
-  const [undo, remember] = useState<Draft | undefined>(() => (incoming ? restore(key) : undefined));
+  const [undo, remember] = useState<Draft | undefined>(() => (incoming ? sessionDrafts?.get(key) ?? restore(key) : undefined));
   const pending = useRef(false);
+  const reuseSeq = useRef(0);
+  const cancelReuse = () => {
+    reuseSeq.current += 1;
+  };
+  const set: typeof setDraftState = (update) => {
+    reuseSeq.current += 1;
+    setDraftState(update);
+  };
   const retry = useRef<{ signature: string; id: string } | null>(null);
   const models = (mode: Draft["media_type"]) =>
     config?.options[mode === "image" ? "image_backends" : "video_backends"] ?? [];
   useEffect(() => {
+    sessionDrafts?.set(key, draft);
     if (draft === incoming?.draft) return;
     const params = { ...draft, prompt: undefined, reference_inputs: undefined };
     try {
@@ -141,7 +158,7 @@ export function useComposer(project?: string) {
     } catch {
       /* Storage may be disabled. */
     }
-  }, [draft, key, incoming]);
+  }, [draft, key, incoming, sessionDrafts]);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   function add(items: LibraryItem[], role = "reference_image") {
     setThumbnails((prev) => {
@@ -157,41 +174,54 @@ export function useComposer(project?: string) {
       return { ...base, reference_inputs: [...refs, ...items.map((item) => reference(item, role))] };
     });
   }
-  async function run(next: Draft, reuse = false) {
+  async function run(next: Draft, reuse = false, confirmed?: FreeGenerationEstimateResponse) {
     if (pending.current) return false;
     pending.current = true;
+    const seq = reuse ? ++reuseSeq.current : reuseSeq.current;
     lock(true);
     warn(undefined);
     try {
       if (next.model && !models(next.media_type).includes(next.model))
         throw new Error(t("mat_unavailable"));
-      const quote = await materialsApi.estimate(project, next);
+      const bound: Draft = !reuse && !next.model && confirmed?.model ? { ...next, model: confirmed.model } : next;
+      const quote = await materialsApi.estimate(project, bound);
       if (
-        (next.model && quote.model !== next.model) ||
-        (next.resolution && quote.resolved_params.resolution?.toLowerCase() !== next.resolution.toLowerCase()) ||
-        (next.duration_seconds && quote.resolved_params.duration_seconds !== next.duration_seconds) ||
-        (next.generate_audio !== undefined && quote.resolved_params.generate_audio !== next.generate_audio)
+        (bound.model && quote.model !== bound.model) ||
+        (bound.resolution && quote.resolved_params.resolution?.toLowerCase() !== bound.resolution.toLowerCase()) ||
+        (bound.duration_seconds && quote.resolved_params.duration_seconds !== bound.duration_seconds) ||
+        (bound.generate_audio !== undefined && quote.resolved_params.generate_audio !== bound.generate_audio) ||
+        (confirmed &&
+          (quote.model !== confirmed.model ||
+            quote.estimated_cost !== confirmed.estimated_cost ||
+            quote.currency !== confirmed.currency ||
+            quote.resolved_params.resolution?.toLowerCase() !== confirmed.resolved_params.resolution?.toLowerCase() ||
+            quote.resolved_params.duration_seconds !== confirmed.resolved_params.duration_seconds ||
+            quote.resolved_params.generate_audio !== confirmed.resolved_params.generate_audio))
       )
         throw new Error(t("mat_incompatible"));
       if (reuse) {
+        if (seq !== reuseSeq.current) return false;
         requireSelection(false);
         remember(draft);
-        set(next);
+        setDraftState(next);
       } else {
-        const signature = JSON.stringify(next);
+        const submitPayload: Draft = bound.model ? bound : { ...bound, model: quote.model };
+        const signature = JSON.stringify(submitPayload);
         // getRandomValues also works on self-hosted HTTP origins.
         if (retry.current?.signature !== signature) {
           retry.current = { signature, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-") };
         }
-        await materialsApi.generate(project, { ...next, client_request_id: retry.current.id });
+        await materialsApi.generate(project, { ...submitPayload, client_request_id: retry.current.id });
         retry.current = null;
         void useTasksStore.getState().refreshTasks();
         useAppStore.getState().pushToast(t("mat_queued"), "success");
       }
       return true;
     } catch (e) {
-      warn({ draft, message: errMsg(e) });
-      useAppStore.getState().pushToast(errMsg(e), "error");
+      if (!reuse || seq === reuseSeq.current) {
+        warn({ draft, message: errMsg(e) });
+        useAppStore.getState().pushToast(errMsg(e), "error");
+      }
       return false;
     } finally {
       pending.current = false;
@@ -225,6 +255,7 @@ export function useComposer(project?: string) {
     models,
     add,
     repeat,
+    cancelReuse,
     run,
     busy,
     error,
@@ -414,7 +445,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (ready && !e.repeat) void run(draft);
+              if (ready && !e.repeat) void run(draft, false, estimate);
             }
           }}
         />
@@ -537,7 +568,7 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
               aria-keyshortcuts="Meta+Enter Control+Enter"
               disabled={!ready}
               onClick={(e) => {
-                if (e.detail < 2) void run(draft);
+                if (e.detail < 2) void run(draft, false, estimate);
               }}
             >
               <Sparkles />

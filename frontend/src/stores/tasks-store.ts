@@ -364,10 +364,19 @@ export const useTasksStore = create<TasksState>((set, get) => {
       const prev = get();
       const protectedIds = new Set([...prev.activeTaskIds].filter((id) => (writeRevisions.get(id) ?? 0) > start));
       const notDeletedLocally = (row: TaskItem) => !writeRevisions.has(row.task_id) || prev.rowsById.has(row.task_id);
+      const mergedRecent = [
+        ...new Map([...(global?.items ?? []), ...recent.items].map((row) => [row.task_id, row])).values(),
+      ]
+        .filter(notDeletedLocally)
+        .sort(
+          (a, b) =>
+            (b.updated_at ?? "").localeCompare(a.updated_at ?? "") ||
+            (b.queued_at ?? "").localeCompare(a.queued_at ?? ""),
+        );
       const next = mergeTaskSnapshot(
         prev,
         { ...active, items: active.items.filter(notDeletedLocally) },
-        [...new Map([...(global?.items ?? []), ...recent.items].map(row => [row.task_id, row])).values()].filter(notDeletedLocally),
+        mergedRecent,
         protectedIds,
       );
       for (const progress of events.values()) {

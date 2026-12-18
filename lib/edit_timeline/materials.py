@@ -1,6 +1,6 @@
 """Shared version checks and loudness policy for timeline material references."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from math import isfinite
 from pathlib import Path
 
@@ -14,11 +14,17 @@ from lib.material.work_files import ensure_work_file
 type MaterialSources = Mapping[str, MaterialRecord]
 
 
-def project_sources(root: Path, content: EditTimelineContent | None = None) -> dict[str, MaterialRecord]:
+def project_sources(
+    root: Path,
+    content: EditTimelineContent | None = None,
+    *,
+    verify_ids: Collection[str] | None = None,
+) -> dict[str, MaterialRecord]:
     ids = None if content is None else {s.material_id for s in references(content)}
-    sources = {}
+    sources: dict[str, MaterialRecord] = {}
     if ids is not None and not ids:
         return sources
+    to_verify = ids if ids is not None else (set(verify_ids) if verify_ids is not None else None)
     resolved_root = root.resolve()
     for item in read_index(root):
         if item.scope != "project" or (ids is not None and item.id not in ids):
@@ -27,7 +33,7 @@ def project_sources(root: Path, content: EditTimelineContent | None = None) -> d
         if path != resolved_root / item.relative_path:
             continue
         if path.is_file():
-            if ids is not None and sha256_file(path) != item.content_digest:
+            if to_verify is not None and item.id in to_verify and sha256_file(path) != item.content_digest:
                 continue
         elif not item.storage:
             continue

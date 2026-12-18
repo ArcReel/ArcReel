@@ -90,15 +90,23 @@ function StudioProject({
   const href = buildStudioPath(location);
   const appLinkId = useHistoryState<{ appLinkId?: number } | null>()?.appLinkId;
 
+  const confirmLeave = useConfirmLeave();
+
   const go = useCallback<StudioContextValue["go"]>(
     (next, options) => {
       const target = buildStudioPath(next);
-      if (next.view === "materials" && (location.view === "assets" || (location.view === "workbench" && location.episode !== null))) {
-        useStudioStore.getState().pushReturnPoint(href);
-      }
-      if (target !== href) navigate(target, next.review && appLinkId !== undefined ? { ...options, state: { appLinkId } } : options);
+      const navOptions = next.review && appLinkId !== undefined ? { ...options, state: { appLinkId } } : options;
+      const shouldPushReturn =
+        next.view === "materials" && (location.view === "assets" || (location.view === "workbench" && location.episode !== null));
+      if (target === href) return;
+      const proceed = () => {
+        if (shouldPushReturn) useStudioStore.getState().pushReturnPoint(href);
+        navigate(target, navOptions);
+      };
+      if (shouldPushReturn) confirmLeave(proceed);
+      else proceed();
     },
-    [appLinkId, href, location.view, location.episode, navigate],
+    [appLinkId, confirmLeave, href, location.view, location.episode, navigate],
   );
 
   const setLastWorkbenchHref = useStudioStore((s) => s.setLastWorkbenchHref);
@@ -126,7 +134,6 @@ function StudioProject({
     if (store.pendingShotHref && store.pendingShotHref !== href) store.setPendingShotHref(null);
   }, [href]);
 
-  const confirmLeave = useConfirmLeave();
   const openFocus = useCallback(
     (target: FocusTarget, stage?: StudioLocation["stage"]) => {
       const next = resolveStudioFocus(target, location);

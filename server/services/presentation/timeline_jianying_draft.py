@@ -23,7 +23,7 @@ from lib.edit_timeline import (
     IssueSeverity,
     TimelineIssue,
 )
-from lib.edit_timeline.materials import prepare_images, project_sources
+from lib.edit_timeline.materials import prepare_images, project_sources, references
 from lib.edit_timeline.model import microseconds_to_seconds
 from lib.edit_timeline.store import EditTimelineStore
 from lib.episode.episode_ids import episode_file_label
@@ -245,7 +245,13 @@ class TimelineJianyingDraftService:
         try:
             placement = place_timeline(target.content, unit_materials.materials, materials)
         except UnitMaterialUnavailableError as exc:
-            raise JianyingDraftError("jianying_draft_blocked", str(exc), unit_id=exc.unit_id) from exc
+            is_material = any(ref.material_id == exc.unit_id for ref in references(target.content))
+            issue = (
+                {"code": "timeline_material_missing", "params": {"material_id": exc.unit_id}}
+                if is_material
+                else {"code": "timeline_unit_missing", "unit_id": exc.unit_id}
+            )
+            raise JianyingDraftError("jianying_draft_blocked", str(exc), unit_id=exc.unit_id, issues=[issue]) from exc
         return JianyingDraftJob(
             project_dir=project_dir,
             episode=episode,

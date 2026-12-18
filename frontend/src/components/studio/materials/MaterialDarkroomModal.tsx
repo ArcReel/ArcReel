@@ -38,8 +38,19 @@ export function MaterialDarkroomModal({
   const params = "id" in item ? item.generation_params : null;
   const group = params?.candidate_group_id;
   const [siblings, update] = useState<MaterialRecord[]>([]);
+  const [refresh, bump] = useState(0);
   const prompt = "prompt" in item ? item.prompt : null;
   const count = params?.count ?? 1;
+  useEffect(() => {
+    if (!group) return;
+    const eventName = project ? "project-materials-change" : "global-materials-change";
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<string | undefined>).detail;
+      if (!project || !detail || detail === project) bump((n) => n + 1);
+    };
+    window.addEventListener(eventName, onChange);
+    return () => window.removeEventListener(eventName, onChange);
+  }, [group, project]);
   // A filter or a page boundary may hide siblings. Match the group, never just the prompt.
   useEffect(() => {
     if (
@@ -71,7 +82,7 @@ export function MaterialDarkroomModal({
       if (!signal.aborted) console.warn("material candidates", e);
     });
     return () => controller.abort();
-  }, [group, count, item.media_type, items, project, prompt]);
+  }, [group, count, item.media_type, items, project, prompt, refresh]);
   const candidates = [...new Map([...items, ...siblings].map((i) => [i.relative_path, i])).values()];
   const others = group
     ? candidates.filter(

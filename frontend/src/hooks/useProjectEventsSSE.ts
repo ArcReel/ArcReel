@@ -273,6 +273,7 @@ export function useProjectEventsSSE(
           void useTasksStore.getState().refreshTasks();
           useAppStore.getState().invalidateTrash();
           useAppStore.getState().invalidateGrids();
+          window.dispatchEvent(new CustomEvent("project-materials-change", { detail: projectName }));
         }
         useAssistantStore.getState().requestSessionResync(projectName, reconnected);
       },

@@ -75,7 +75,16 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          write(Promise.all(files.map((file) => materialsApi.upload(project, file))));
+          if (!files.length) return;
+          void Promise.allSettled(files.map((file) => materialsApi.upload(project, file))).then((results) => {
+            const succeeded = results.filter((r) => r.status === "fulfilled").length;
+            const failed = results.flatMap((r, i) =>
+              r.status === "rejected" ? [`${files[i].name}: ${errMsg(r.reason)}`] : [],
+            );
+            if (succeeded > 0) bump((n) => n + 1);
+            if (!failed.length) useAppStore.getState().pushToast(t("common:success"), "success");
+            else useAppStore.getState().pushToast(failed.join("; "), "error");
+          });
         }}
       />
       <Button
@@ -231,7 +240,10 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         <MaterialDarkroomModal
           project={project}
           {...preview}
-          close={() => view(undefined)}
+          close={() => {
+            composer.cancelReuse();
+            view(undefined);
+          }}
           error={composer.error}
           reuse={(item) => composer.repeat(item, true)}
         />

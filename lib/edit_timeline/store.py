@@ -67,24 +67,24 @@ def timeline_ids_in(directory: Path) -> list[str]:
     return sorted(path.stem for path in directory.glob("*.json") if is_timeline_id(path.stem))
 
 
+def _legacy_bgm_map(root: Path, prepared: list[MaterialRecord] | None) -> dict[Any, MaterialRecord]:
+    return {
+        (m.source_detail or {}).get("bgm_id"): m
+        for m in (prepared if prepared is not None else read_index(root))
+        if m.source_kind == "legacy_bgm"
+    }
+
+
 def upgrade_content(
     root: Path, content: dict[str, Any], *, prepared: list[MaterialRecord] | None = None
 ) -> dict[str, Any]:
-    """旧快照只在读取时转换，保留未能映射的 BGM 身份和原剪辑区间。"""
+    """旧快照只在读取时转换，保留未能映射的 BGM 身份和原剪辑区间；后续读到已登记的旧 BGM 时自动补齐。"""
     for clip in content.get("clips", ()):
         if "unit_id" in clip:
             clip["source"] = {"kind": "shot", "unit_id": clip.pop("unit_id")}
     if "bgm" in content:
         tracks = content.pop("bgm")
-        legacy = (
-            {
-                (m.source_detail or {}).get("bgm_id"): m
-                for m in (prepared if prepared is not None else read_index(root))
-                if m.source_kind == "legacy_bgm"
-            }
-            if tracks
-            else {}
-        )
+        legacy = _legacy_bgm_map(root, prepared) if tracks else {}
         for track in tracks:
             old = track.pop("bgm_id")
             item = legacy.get(old)
@@ -96,6 +96,20 @@ def upgrade_content(
             if not item:
                 track["legacy_bgm_id"] = old
         content["audio_clips"] = tracks
+    else:
+        unresolved = [
+            track
+            for track in content.get("audio_clips", ())
+            if isinstance(track, dict) and track.get("legacy_bgm_id") and not track.get("content_version_id")
+        ]
+        if unresolved:
+            legacy = _legacy_bgm_map(root, prepared)
+            for track in unresolved:
+                item = legacy.get(track["legacy_bgm_id"])
+                if item:
+                    track["material_id"] = item.id
+                    track["content_version_id"] = item.content_version_id
+                    track.pop("legacy_bgm_id", None)
     return content
 
 
@@ -108,6 +122,10 @@ def _parse_document(
             raw["schema_version"] = EDIT_TIMELINE_DOCUMENT_SCHEMA
             raw["next_audio_number"] = raw.pop("next_bgm_number", 1)
             upgrade_content(material_root or path.parents[2], raw["latest"]["content"])
+        elif raw.get("schema_version") == EDIT_TIMELINE_DOCUMENT_SCHEMA and isinstance(raw.get("latest"), dict):
+            content = raw["latest"].get("content")
+            if isinstance(content, dict):
+                upgrade_content(material_root or path.parents[2], content)
         document = EditTimelineDocument.model_validate(raw)
     except (OSError, ValueError, ValidationError, KeyError, AttributeError, TypeError) as exc:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件无法解析：{path.name}", file=path.name) from exc

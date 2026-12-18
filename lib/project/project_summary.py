@@ -185,16 +185,23 @@ class ProjectSummaryService(ProjectFactsReader):
             from lib.edit_timeline.model import MaterialClipSource
 
             available = {ep.episode: ep.video_ids for ep in episodes}
-            materials = None
-            for document in EditTimelineStore(self.pm, name).list_documents():
-                if document.episode not in available:
-                    continue
+            documents = [
+                document
+                for document in EditTimelineStore(self.pm, name).list_documents()
+                if document.episode in available
+            ]
+            referenced_materials = {
+                clip.source.material_id
+                for document in documents
+                for clip in document.latest.content.clips
+                if isinstance(clip.source, MaterialClipSource)
+            }
+            materials = project_sources(root, verify_ids=referenced_materials) if referenced_materials else {}
+            for document in documents:
                 track = document.latest.content.clips
                 clips += len(track)
                 for clip in track:
                     if isinstance(clip.source, MaterialClipSource):
-                        if materials is None:
-                            materials = project_sources(root)
                         video_clips += int(resolve(materials, clip.source) is not None)
                     elif clip.unit_id in available[document.episode]:
                         video_clips += 1

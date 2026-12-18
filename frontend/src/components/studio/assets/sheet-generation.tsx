@@ -49,6 +49,11 @@ export function receiptText(member: GenerationMember) {
   return memberReceiptText(member, sheetReason);
 }
 
+export function summarizeReceipts(members: readonly GenerationMember[]) {
+  const unique = [...new Set(members.map(receiptText))];
+  return unique.join(" · ");
+}
+
 export function useSheetGeneration(project: string, id: string, force: boolean, enabled: boolean, count = 1, reset?: () => void) {
   const request = useMemo<GenerationEstimateRequest>(
     () => ({ action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) }), [id, force, count],
@@ -72,10 +77,10 @@ export function sheetGeneration(project: string, id: string, force: boolean, quo
     const { pushToast } = useAppStore.getState();
     try {
       const { generation_batch: batch } = await enqueueGeneration(project, { action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) });
-      if (batch.members.some(m => m.receipt === "submitted" && m.task_id)) reset?.();
-      const member = batch.members[0];
-      const submitted = member?.receipt === "submitted" && member.task_id;
-      pushToast(member ? receiptText(member) : sheetReason("reuse"), submitted ? "success" : "info");
+      const submitted = batch.members.some(m => m.receipt === "submitted" && m.task_id);
+      if (submitted) reset?.();
+      const text = batch.members.length ? summarizeReceipts(batch.members) : sheetReason("reuse");
+      pushToast(text, submitted ? "success" : "info");
     } catch (error) {
       pushToast(errMsg(error), "error");
     }

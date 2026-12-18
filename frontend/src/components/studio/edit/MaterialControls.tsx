@@ -23,13 +23,22 @@ export function RebindMaterial({ clip, audio, disabled }: { clip: string; audio:
   const { t } = useTranslation("dashboard");
   const [items, setItems] = useState<TimelineMaterial[]>([]);
   const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<string | undefined>).detail;
+      if (!detail || detail === session.project) setReload((n) => n + 1);
+    };
+    window.addEventListener("project-materials-change", onChange);
+    return () => window.removeEventListener("project-materials-change", onChange);
+  }, [session.project]);
   useEffect(() => {
     const controller = new AbortController();
     API.listTimelineMaterials(session.project, controller.signal).then(setItems, (reason: unknown) => {
       if (!controller.signal.aborted) setError(errMsg(reason));
     });
     return () => controller.abort();
-  }, [session.project, session.view?.readout.revision]);
+  }, [session.project, session.view?.readout.revision, reload]);
   return <label className="grid gap-1 text-xs text-warn">{error || t("edit_clip_status_missing")}
     <select className={control} value="" disabled={disabled} onChange={event => {
       void session.commit(t("edit_rebind"), [{ op: "rebind_material", clip, material_id: event.target.value }]);

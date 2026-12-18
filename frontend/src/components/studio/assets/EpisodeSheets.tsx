@@ -2,7 +2,7 @@ import { CandidateCount, CandidateEstimate } from "../shared/CandidateControls";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles } from "lucide-react";
-import { receiptText, sheetPrice, sheetReason } from "./sheet-generation";
+import { sheetPrice, sheetReason, summarizeReceipts } from "./sheet-generation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -39,8 +39,14 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
   const generate = () => {
     const unit_ids = picked.map((row) => row.unit_id);
     void submit({ action: "asset", scope: "batch", episode_id: episode ?? undefined, unit_ids, ...(count > 1 ? { count } : {}) }, ({ generation_batch: batch }) => {
-      const receipts = new Map(batch.members.map((row) => [row.unit_id, receiptText(row)]));
-      for (const row of batch.skipped) receipts.set(row.unit_id, sheetReason("reuse"));
+      const grouped = new Map<string, typeof batch.members>();
+      for (const row of batch.members) {
+        const list = grouped.get(row.unit_id) ?? [];
+        list.push(row);
+        grouped.set(row.unit_id, list);
+      }
+      const receipts = new Map(Array.from(grouped, ([unitId, members]) => [unitId, summarizeReceipts(members)]));
+      for (const row of batch.skipped) if (!receipts.has(row.unit_id)) receipts.set(row.unit_id, sheetReason("reuse"));
       return receipts;
     }, (receipts) => {
       const [type, ...parts] = unit_ids[0].split("/");

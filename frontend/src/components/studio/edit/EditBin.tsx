@@ -113,6 +113,14 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<string | undefined>).detail;
+      if (!detail || detail === session.project) setReload((n) => n + 1);
+    };
+    window.addEventListener("project-materials-change", onChange);
+    return () => window.removeEventListener("project-materials-change", onChange);
+  }, [session.project]);
   if (playing && !(narrow ? open : visible)) setPlaying(undefined);
   // 离开拦截放行后，由目标地址的素材库消费这一次请求。后退、刷新不会再次打开。
   if (returning && open !== narrow) setOpen(narrow);
@@ -168,6 +176,7 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
       const result = await API.uploadTimelineMaterial(session.project, file);
       const refreshed = await refreshAfterWrite(session.project, t, { scope: { episodes: [session.episode] } });
       setReload((n) => n + 1);
+      window.dispatchEvent(new CustomEvent("project-materials-change", { detail: session.project }));
       if (refreshed === "success") report(t("edit_material_uploaded", { name: result.name }), "success");
       else if (!input.current) report(t("common:write_refresh_failed"), "warning");
     } catch (error) {

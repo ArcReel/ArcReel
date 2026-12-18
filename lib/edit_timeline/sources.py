@@ -1,7 +1,7 @@
 """剪辑时间线读取与新建所依据的一集素材事实：按脚本顺序的视频单元、发声归属与 current 媒体。"""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from math import ceil
 from typing import Any
@@ -181,6 +181,7 @@ def episode_sources(
     script: EpisodeScriptUnits,
     unit_ids: set[str],
     *,
+    material_ids: Collection[str] | None = None,
     pending: PendingMedia | None = None,
 ) -> EpisodeSources:
     project_path = projects.get_project_path(project_name)
@@ -203,19 +204,26 @@ def episode_sources(
         script=script,
         media=media,
         tts_narration=project_narration_delivery(project) == USE_TTS,
-        materials=project_sources(project_path),
+        materials=project_sources(project_path, verify_ids=material_ids),
     )
 
 
 async def load_episode_sources(
-    projects: ProjectManager, project_name: str, script: EpisodeScriptUnits, unit_ids: set[str]
+    projects: ProjectManager,
+    project_name: str,
+    script: EpisodeScriptUnits,
+    unit_ids: set[str],
+    *,
+    material_ids: Collection[str] | None = None,
 ) -> EpisodeSources:
     pending: PendingMedia = {}
-    sources = await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, pending=pending)
+    sources = await asyncio.to_thread(
+        episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids, pending=pending
+    )
     if not pending:
         return sources
     await prepare_remote_media(projects, project_name, pending)
-    return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids)
+    return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids)
 
 
 async def prepare_remote_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:

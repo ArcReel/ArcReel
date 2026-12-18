@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.materials import references
 from lib.edit_timeline.model import (
     EditClip,
     EditTimelineContent,
@@ -418,7 +419,11 @@ class EditTimelineService:
         document, target = await asyncio.to_thread(load)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {c.unit_id for c in target.content.clips if c.unit_id}
+            self._projects,
+            project_name,
+            script,
+            {c.unit_id for c in target.content.clips if c.unit_id},
+            material_ids={ref.material_id for ref in references(target.content)},
         )
 
         def commit() -> _Written:
@@ -505,7 +510,10 @@ class EditTimelineService:
         unit_ids |= {
             operation.unit_id for operation in operations if isinstance(operation, InsertClip) and operation.unit_id
         }
-        sources = await load_episode_sources(self._projects, project_name, script, unit_ids)
+        material_ids = {ref.material_id for ref in references(document.latest.content)} | {
+            mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
+        }
+        sources = await load_episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
         written, sources = await run_sync_transaction(
             self._edit_sync,
             project_name,
@@ -576,7 +584,10 @@ class EditTimelineService:
                 root = self._projects.get_project_path(project_name)
                 locks.enter_context(project_metadata_lock(root, journal=False))
                 script = load_episode_script_units(self._projects, project_name, document.episode)
-                sources = episode_sources(self._projects, project_name, script, unit_ids)
+                material_ids = {ref.material_id for ref in references(latest.content)} | {
+                    mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
+                }
+                sources = episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
             try:
                 applied = apply_operations(
                     latest.content,
@@ -623,7 +634,11 @@ class EditTimelineService:
     ) -> EditTimelineReadout:
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {clip.unit_id for clip in target.content.clips if clip.unit_id}
+            self._projects,
+            project_name,
+            script,
+            {clip.unit_id for clip in target.content.clips if clip.unit_id},
+            material_ids={ref.material_id for ref in references(target.content)},
         )
         return project_readout(document, target, sources)
 

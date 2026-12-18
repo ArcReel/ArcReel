@@ -157,7 +157,8 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
     try:
 
         def _sync():
-            vm = get_version_manager(project_name)
+            canonical = get_project_manager().get_project_path(project_name).name
+            vm = get_version_manager(canonical)
             versions_info = vm.get_versions(resource_type, resource_id)
             for record in versions_info.get("versions", []):
                 if isinstance(record, dict):
@@ -166,15 +167,15 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
                         record["kept_from_older_prompt"] = bool(record.get(KEPT_SHEET_BASIS_DIGEST))
                     record["restorable"] = is_typed_media_version_restorable(resource_type, record)
                     record["presentation_available"] = is_presentation_version_available(resource_type, record)
-            return {"resource_type": resource_type, "resource_id": resource_id, **versions_info}
+            return canonical, {"resource_type": resource_type, "resource_id": resource_id, **versions_info}
 
-        result = await asyncio.to_thread(_sync)
+        canonical_project, result = await asyncio.to_thread(_sync)
         records = result.get("versions", [])
         groups = {
             row["candidate_group_id"] for row in records if isinstance(row, dict) and row.get("candidate_group_id")
         }
         if groups:
-            failures = await get_generation_queue().candidate_failures(project_name, groups)
+            failures = await get_generation_queue().candidate_failures(canonical_project, groups)
             for row in records:
                 if isinstance(row, dict) and (group := row.get("candidate_group_id")):
                     row["candidate_failed_count"] = failures.get(group, 0)

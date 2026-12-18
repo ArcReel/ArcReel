@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { materialsApi } from "@/api/materials";
@@ -66,6 +66,10 @@ export function MaterialActions({
   const data = useProjectsStore((s) => s.currentProjectData);
   const [busy, lock] = useState(false);
   const [error, warn] = useState("");
+  const saved = useRef<MaterialRecord | null>(null);
+  useEffect(() => {
+    saved.current = null;
+  }, [action]);
   const [name, rename] = useState(action.kind === "rename" ? action.item.name : "");
   const [targets, load] = useState<{ id: string; label: string }[]>();
   const [impact, report] = useState<MaterialImpact[]>();
@@ -138,8 +142,8 @@ export function MaterialActions({
         await materialsApi.apply(project, action.item.id, request);
         await refreshAfterWrite(project, t);
       } else if (project && action.kind === "edit") {
+        const item = "id" in action.item ? action.item : (saved.current ??= await materialsApi.save(project, action.item));
         const timeline = await API.getEditTimeline(project, target);
-        const item = "id" in action.item ? action.item : await materialsApi.save(project, action.item);
         await API.editTimeline(project, target, {
           base_revision: timeline.revision,
           summary: t("mat_edit") + " · " + item.name,

@@ -59,9 +59,12 @@ export function AssetOriginalsField({
     if (!busy && !uploading && !rejectIfImageBusy()) inputRef.current?.click();
   };
 
-  const upload = async (files: File[]) => {
+  const upload = async (files: File[], rethrow = false) => {
     if (files.length === 0 || busy || uploading) return;
-    if (rejectIfImageBusy()) return;
+    if (rejectIfImageBusy()) {
+      if (rethrow) throw new Error(t("assets:gallery_busy_hint"));
+      return;
+    }
     setUploading(true);
     let uploaded = 0;
     try {
@@ -74,6 +77,7 @@ export function AssetOriginalsField({
         })(),
       );
     } catch (err) {
+      if (rethrow) throw err;
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
       if (uploaded > 0) {
@@ -133,7 +137,7 @@ export function AssetOriginalsField({
         </div>
       )}
       <PickerButton projectName={projectName} purpose="reference_image" disabled={disabled} multiple={multiple}
-        onPick={async items => upload(await Promise.all(items.map(item => materialsApi.file(projectName, item))))} />
+        onPick={async items => upload(await Promise.all(items.map(item => materialsApi.file(projectName, item))), true)} />
       <input
         ref={inputRef}
         type="file"

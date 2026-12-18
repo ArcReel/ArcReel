@@ -1,5 +1,5 @@
 import { Check, ImagePlus, UploadCloud } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { materialsApi } from "@/api/materials";
 import { Button } from "@/components/ui/button";
@@ -29,15 +29,29 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
   const [busy, setBusy] = useState(false);
   const [dragging, drag] = useState(false);
   const [error, setError] = useState("");
+  const uploaded = useRef(new Map<File, LibraryItem>());
   const tabs = [...(projectName ? ["project", ...(type === "image" ? ["sources"] : [])] : []), "global", "local"];
   async function accept(items: LibraryItem[], files: File[] = []) {
     if (busy) return;
+    setError("");
+    for (const file of files) {
+      if (!types.some((m) => file.type.startsWith(m + "/"))) {
+        setError(t("mat_invalid"));
+        return;
+      }
+    }
     setBusy(true);
     try {
       const result: LibraryItem[] = [];
       for (const file of files) {
-        if (!types.some((m) => file.type.startsWith(m + "/"))) throw new Error(t("mat_invalid"));
-        result.push(await materialsApi.upload(projectName, file));
+        const cached = uploaded.current.get(file);
+        if (cached) {
+          result.push(cached);
+        } else {
+          const created = await materialsApi.upload(projectName, file);
+          uploaded.current.set(file, created);
+          result.push(created);
+        }
       }
       for (const item of items) {
         if (projectName && "id" in item && item.scope === "global")

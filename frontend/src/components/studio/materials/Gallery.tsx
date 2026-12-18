@@ -300,19 +300,27 @@ export function Gallery({
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
+      const seen = new Set<string>();
       const items: LibraryItem[] = [];
       let total = 0;
+      let offset = 0;
       for (let page = 0; page < paging.pages; page++) {
         const filters = new URLSearchParams(query);
-        filters.set("offset", String(items.length));
+        filters.set("offset", String(offset));
         const result =
           sources && project
             ? await materialsApi.sources(project, filters, signal)
             : await materialsApi.list(project, filters, signal);
         if (signal.aborted) return;
         total = result.total;
-        items.push(...result.items);
-        if (items.length >= total || !result.items.length) break;
+        offset += result.items.length;
+        for (const item of result.items) {
+          if (!seen.has(item.relative_path)) {
+            seen.add(item.relative_path);
+            items.push(item);
+          }
+        }
+        if (offset >= total || !result.items.length) break;
       }
       set((previous) => {
         const known = previous?.key === key ? new Set(previous.items.map((i) => i.relative_path)) : null;
@@ -323,7 +331,13 @@ export function Gallery({
       });
     }
     void load().catch((error: unknown) => {
-      if (!signal.aborted) set({ key, scope, request, error: errMsg(error), items: [], total: 0, pages: 0 });
+      if (!signal.aborted) {
+        set((previous) =>
+          previous?.key === key && previous.items.length > 0
+            ? { ...previous, request, error: errMsg(error) }
+            : { key, scope, request, error: errMsg(error), items: [], total: 0, pages: 0 },
+        );
+      }
     });
     return () => controller.abort();
   }, [query, key, scope, request, paging.pages, project, sources]);

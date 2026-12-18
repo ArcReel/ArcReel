@@ -406,13 +406,17 @@ export function usePreviewPlayer(
     };
   }, [align, loop, stopLoop]);
 
-  const play = useCallback(() => {
-    const state = clock.current;
-    if (state.playing || !clipsRef.current.length) return;
+  const ensureGainContext = useCallback(() => {
     if (typeof AudioContext !== "undefined" && audioRef.current.some(item => item.volume > 1)) {
       context.current ??= new AudioContext();
       if (context.current.state === "suspended") void context.current.resume().catch(() => setBlocked(true));
     }
+  }, []);
+
+  const play = useCallback(() => {
+    const state = clock.current;
+    if (state.playing || !clipsRef.current.length) return;
+    ensureGainContext();
     if (state.t >= durationRef.current) state.t = 0;
     setBlocked(false);
     state.inspecting = false;
@@ -420,7 +424,7 @@ export function usePreviewPlayer(
     state.last = performance.now();
     setPlaying(true);
     state.frame = requestAnimationFrame(loop);
-  }, [loop]);
+  }, [ensureGainContext, loop]);
 
   const pause = useCallback(() => {
     stopLoop();
@@ -457,8 +461,9 @@ export function usePreviewPlayer(
     for (let i = sounds.length - 1; i >= 0; i--) {
       if (!audioKeys.has(sounds[i].key)) release(sounds.splice(i, 1)[0]);
     }
+    if (state.playing) ensureGainContext();
     align(state.t, state.playing);
-  }, [align, audio, audioUrl, clips, duration]);
+  }, [align, audio, audioUrl, clips, duration, ensureGainContext]);
 
   useEffect(() => {
     const slots = pool.current;

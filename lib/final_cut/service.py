@@ -28,7 +28,7 @@ from lib.artifacts.rendered_artifact import (
 )
 from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.materials import prepare_images, project_sources
+from lib.edit_timeline.materials import prepare_images, project_sources, references
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
 from lib.edit_timeline.readout import (
     IssueScope,
@@ -204,7 +204,11 @@ class FinalCutService:
         )
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
         sources = await load_episode_sources(
-            self._projects, project_name, script, {clip.unit_id for clip in target.content.clips if clip.unit_id}
+            self._projects,
+            project_name,
+            script,
+            {clip.unit_id for clip in target.content.clips if clip.unit_id},
+            material_ids={ref.material_id for ref in references(target.content)},
         )
         readout = project_readout(document, target, sources)
         applicable = [issue for issue in readout.issues if _applies(issue, variant)]
