@@ -46,7 +46,7 @@ from lib.generation.generation_result import (
     record_batch_outcomes,
     select_observed_targets,
 )
-from lib.generation.spec import resolve_target_settings
+from lib.generation.spec import generation_options, resolve_target_settings
 from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, is_reference_video_project
@@ -1040,6 +1040,8 @@ class _StoryboardBatch:
         for group in groups.values():
             effective = resolve_target_settings(self.sb.project, items_by_id[group[0].resource_id])
             members = [items_by_id[spec.resource_id] for spec in group]
+            if duration := generation_options.get().get("duration_seconds"):
+                members = [{**item, "duration_seconds": duration} for item in members]
             facts, end_frame_facts = await storyboard_video_request_facts(
                 effective,
                 self.call.services.capabilities,
@@ -1066,7 +1068,8 @@ class _StoryboardBatch:
         admission = BatchAdmission(operation=self.operation, selection=self.selection, tickets=tuple(tickets))
         if self.call.preview:
             durations = {
-                spec.resource_id: (
+                spec.resource_id: generation_options.get().get("duration_seconds")
+                or (
                     items_by_id[spec.resource_id].get("duration_seconds")
                     if items_by_id[spec.resource_id].get("duration_seconds") is not None
                     else self.sb.project.get("default_duration")
@@ -1367,18 +1370,6 @@ async def _generate_selected(
     )
 
 
-async def preview_video_generation(
-    request: ToolRequest[GenerateVideosRequest],
-    scope: ProjectScope,
-    caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[GenerationToolValue]:
-    result = await preview_video_quote(request, scope, caller, services)
-    if not isinstance(result.value, dict) or "video_quote" not in result.value:
-        return result
-    return ToolOutcome(value={**result.value, "video_quote": result.value["video_quote"].to_payload()})
-
-
 async def preview_video_quote(
     request: ToolRequest[GenerateVideosRequest],
     scope: ProjectScope,
@@ -1433,7 +1424,6 @@ __all__ = [
     "GenerateVideosRequest",
     "SceneTarget",
     "SelectedTarget",
-    "preview_video_generation",
     "preview_video_quote",
     "submit_video_generation",
 ]

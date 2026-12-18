@@ -1,4 +1,4 @@
-"""宫格分镜工具（generate_grid / split_grids）的 handler 行为：经声明入口调用，断言 ``ToolOutcome``。"""
+"""宫格分镜工具（grid_generation / split_grids）的 handler 行为：经声明入口调用，断言 ``ToolOutcome``。"""
 
 import asyncio
 from typing import Any
@@ -64,7 +64,7 @@ def _fake_grid_waiter(enqueue, wait=None):
     return _waiter
 
 
-async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(fake_ctx: ToolHarness) -> None:
+async def test_grid_generation_wait_timeout_is_reported_as_interrupted_not_failed(fake_ctx: ToolHarness) -> None:
     """宫格工具经共享 batch waiter 等待时，同样不能把等待被
     打断（任务可能仍在跑）报成终态失败——那会诱导调用方重试、造成重复付费提交。"""
     from lib.generation.generation_queue_client import TaskWaitTimeoutError
@@ -84,7 +84,12 @@ async def test_generate_grid_wait_timeout_is_reported_as_interrupted_not_failed(
 
     batch_waiter = _fake_grid_waiter(fake_enqueue, fake_wait)
 
-    out = await run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter)
+    out = await run_declared_tool(
+        "submit_generation",
+        fake_ctx,
+        {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+        batch_waiter=batch_waiter,
+    )
 
     result = read_generation_result(out)
     assert result.succeeded == []
@@ -136,22 +141,6 @@ def _saved_grid(fake_ctx: ToolHarness, scene_ids: list[str], *, status: str) -> 
     return grid
 
 
-async def test_regenerate_grid_rejects_mixed_models_before_reset(fake_ctx: ToolHarness) -> None:
-    from dataclasses import replace
-
-    from lib.script.grid.grid_manager import GridManager
-
-    fake_ctx.caller = replace(fake_ctx.caller, source="mcp", batch_waiter=None)
-    grid = _saved_grid(fake_ctx, _enable_grid(fake_ctx), status="failed")
-    fake_ctx.pm.script_payload["segments"][1]["image_model"] = "openai/gpt-image-2"
-
-    out = await run_declared_tool("regenerate_grid", fake_ctx, {"grid_id": grid.id})
-
-    assert out.problem is not None
-    assert out.problem.code == "grid_image_model_mismatch"
-    assert GridManager(fake_ctx.project_path).get(grid.id) == grid
-
-
 def _queue_backed_enqueue(fake_ctx: ToolHarness, enqueued: list[str]):
     """入队落到测试队列（worker 不认领 image lane，任务一直 queued），规划时能探测到在途任务。"""
 
@@ -175,8 +164,18 @@ async def test_concurrent_submissions_share_one_grid_instead_of_paying_twice(fak
 
     batch_waiter = _fake_grid_waiter(_queue_backed_enqueue(fake_ctx, enqueued), fake_wait)
     outs = await asyncio.gather(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
     )
 
     (grid,) = GridManager(fake_ctx.project_path).list_all()
@@ -201,11 +200,21 @@ async def test_a_submission_does_not_hold_back_others_while_its_grid_generates(f
 
     batch_waiter = _fake_grid_waiter(_queue_backed_enqueue(fake_ctx, enqueued), fake_wait)
     first = asyncio.create_task(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter)
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        )
     )
     await asyncio.wait_for(first_enqueued.wait(), timeout=5)
     second = await asyncio.wait_for(
-        run_declared_tool("generate_grid", fake_ctx, {"script": "episode_1.json"}, batch_waiter=batch_waiter),
+        run_declared_tool(
+            "submit_generation",
+            fake_ctx,
+            {"target": "storyboards", "episode_id": 1, "storyboard_method": "grid"},
+            batch_waiter=batch_waiter,
+        ),
         timeout=5,
     )
     second_done.set()

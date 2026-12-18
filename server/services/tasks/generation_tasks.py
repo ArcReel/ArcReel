@@ -62,7 +62,7 @@ from lib.generation.generation_queue import (
 from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.request_identity import video_request_basis
-from lib.generation.spec import resolve_target_settings
+from lib.generation.spec import generation_options, resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
@@ -513,7 +513,7 @@ async def execute_storyboard_task(
                 resource_id=resource_id,
                 artifact_path=artifact_path,
                 prompt=frozen.prompt,
-                aspect_ratio=inputs.generation_input.canvas_ratio,
+                aspect_ratio=generation_options.get().get("aspect_ratio") or inputs.generation_input.canvas_ratio,
                 request_basis=frozen.basis.digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
@@ -1101,6 +1101,7 @@ async def execute_video_task(
         if task_id is not None and isinstance(item, dict)
         else payload.get("duration_seconds")
     )
+    duration_seconds = generation_options.get().get("duration_seconds", duration_seconds)
     if duration_seconds is None:
         duration_seconds = project.get("default_duration")
     if not duration_seconds:
@@ -1890,28 +1891,35 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     if executor is None:
         raise ValueError(f"unsupported task_type: {task_type}")
 
-    with project_change_source("worker"), claimed_media_task.set(task):
+    from lib.generation.free_generation import stage_formal_references
+
+    with (
+        project_change_source("worker"),
+        claimed_media_task.set(task),
+        generation_options.set(payload.get("generation_options", {})),
+    ):
         try:
-            if task_type in ("video", "reference_video"):
-                result = await executor(
-                    project_name,
-                    resource_id,
-                    payload,
-                    script_file=task.get("script_file"),
-                    user_id=user_id,
-                    task_id=queue_task_id,
-                    claimed_provider_id=claimed_provider_id,
-                    poll_timeout_seconds=video_poll_timeout_seconds,
-                )
-            else:
-                result = await executor(
-                    project_name,
-                    resource_id,
-                    payload,
-                    user_id=user_id,
-                    task_id=queue_task_id,
-                    claimed_provider_id=claimed_provider_id,
-                )
+            async with stage_formal_references(project_name):
+                if task_type in ("video", "reference_video"):
+                    result = await executor(
+                        project_name,
+                        resource_id,
+                        payload,
+                        script_file=task.get("script_file"),
+                        user_id=user_id,
+                        task_id=queue_task_id,
+                        claimed_provider_id=claimed_provider_id,
+                        poll_timeout_seconds=video_poll_timeout_seconds,
+                    )
+                else:
+                    result = await executor(
+                        project_name,
+                        resource_id,
+                        payload,
+                        user_id=user_id,
+                        task_id=queue_task_id,
+                        claimed_provider_id=claimed_provider_id,
+                    )
         except GenerationTargetDeletedError as deleted:
             return deleted.result
         await run_noninterruptible_sync(

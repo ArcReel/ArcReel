@@ -32,7 +32,7 @@ def _make_executable(path: Path) -> Path:
 def _make_spec(
     tmp_path: Path,
     *,
-    role: Literal["main", "general", "review"] = "main",
+    role: Literal["main", "general", "probe"] = "main",
     permission_mode: PermissionMode = "full-access",
     connection: Agent | None = None,
     mcp_servers: tuple[ResolvedMcpServer, ...] = (),

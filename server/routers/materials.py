@@ -19,9 +19,16 @@ from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.project.reference_index import inspect_material_impact
-from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.auth import (
+    CurrentUserInfo,
+    get_current_user,
+    is_auth_enabled,
+    oauth2_scheme_optional,
+    require_bearer_user,
+)
 from server.http.i18n import Translator
 from server.routers.generation import free_generation
+from server.services.media.material_upload import fingerprint, stage_upload
 from server.services.project.end_frame import EndFrameError
 from server.services.project.material_apply import apply_material_to_target
 
@@ -158,6 +165,23 @@ async def _upload(
         return await create(root, path, name=name or filename.stem, source_kind=source_kind, created_by_user_id=user.id)
     finally:
         await asyncio.to_thread(temp.cleanup)
+
+
+@router.post(PROJECT + "/upload-ticket")
+async def upload_ticket(
+    project: Project,
+    root: Root,
+    file: UploadFile,
+    user: User,
+    token: Annotated[str | None, Depends(oauth2_scheme_optional)],
+):
+    if not token:
+        raise HTTPException(401)
+    if not is_auth_enabled():
+        user = await require_bearer_user(token)
+    return await run_sync_transaction(
+        stage_upload, root, project.name, user.id, fingerprint(token), file.filename or "", file.file
+    )
 
 
 @router.post(PROJECT + "/upload")

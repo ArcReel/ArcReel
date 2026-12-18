@@ -67,6 +67,10 @@ def register_formal_task_artifact(
 
 
 def get_aspect_ratio(project: dict, resource_type: str) -> str:
+    from lib.generation.spec import generation_options
+
+    if ratio := generation_options.get().get("aspect_ratio"):
+        return str(ratio)
     if resource_type in ("characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE):
         return ASSET_SHEET_CANVAS_RATIO
     return resolve_video_aspect_ratio(project, resource_type)

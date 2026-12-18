@@ -265,12 +265,16 @@ def list_project_materials(
     favorite: bool | None = None,
     q: str | None = None,
     sort: str = "newest",
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> dict[str, Any]:
     items = [
         m
         for m in _items(project_dir)
         if (media_type is None or m.media_type == media_type)
         and (source_kind is None or m.source_kind == source_kind)
+        and (since is None or m.created_at >= since)
+        and (until is None or m.created_at <= until)
         and (favorite is None or m.favorite == favorite)
         and (not q or q.casefold() in m.name.casefold())
     ]

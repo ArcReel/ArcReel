@@ -863,12 +863,15 @@ class MediaGenerator:
         if self._image_backend is None:
             raise RuntimeError("image_backend not configured")
 
+        from lib.generation.free_generation import formal_references
+
         ref_images: list[ReferenceImage] = []
         for ref in reference_images or ():
             source = ref.get("image") if isinstance(ref, dict) else ref
             path = os.fspath(source) if isinstance(source, (str, os.PathLike)) else ""
             ref_images.append(ReferenceImage(path=path))
 
+        ref_images.extend(ReferenceImage(path=str(path)) for path in formal_references.get())
         from lib.backends.image_capabilities import gate_image_request
 
         spec = GenerationSpec.formal(
@@ -1207,6 +1210,12 @@ class MediaGenerator:
         from lib.custom_provider import is_custom_provider
 
         service_tier = version_metadata.get("service_tier", "default")
+        from lib.generation.free_generation import formal_references
+
+        if extra := formal_references.get():
+            reference_images = [*(reference_images or []), *extra]
+            if reference_image_asset_uris is not None:
+                reference_image_asset_uris = [*reference_image_asset_uris, *([None] * len(extra))]
         slot_plan = plan_frame_slots(
             start_image=start_image,
             end_image=end_image,

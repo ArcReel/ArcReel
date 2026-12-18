@@ -34,7 +34,7 @@ from lib.generation.generation_batch import (
 )
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
 from lib.generation.request_identity import request_input
-from lib.generation.spec import GenerationSpec, resolve_target_settings
+from lib.generation.spec import GenerationSpec, generation_options, request_settings, resolve_target_settings
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
@@ -62,7 +62,9 @@ def _normalized_script_file(script_file: str | None) -> str | None:
 
 
 _VIDEO_EXECUTION_IDENTITY_KEYS = frozenset({"video_provider_i2v", "video_provider_r2v"})
-_REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset({"script_file", "reference_request_options", "count"})
+_REFERENCE_VIDEO_ENQUEUE_PAYLOAD_KEYS = frozenset(
+    {"script_file", "reference_request_options", "count", "generation_options"}
+)
 
 
 _LEGACY_TEXT_PAYLOAD_KEYS = frozenset({"projects_root"})
@@ -416,18 +418,21 @@ def load_queued_task_project(
 
     pm = projects or get_project_manager()
     project = pm.load_project(project_name)
+    options = (payload or {}).get("generation_options", {})
     if resource_id and task_type in ("character", "scene", "product", "prop", "character_derivative"):
         from lib.generation.spec import asset_settings
 
-        return asset_settings(project, task_type, resource_id)
+        return request_settings(asset_settings(project, task_type, resource_id), options)
     if not script_file or not resource_id or task_type not in ("storyboard", "grid", "video", "reference_video"):
-        return project
+        return request_settings(project, options)
     if task_type == "grid":
         ids = (payload or {}).get("scene_ids")
-        return resolve_grid_spec(project, pm.load_script(project_name, script_file), ids) if ids else project
+        return request_settings(
+            resolve_grid_spec(project, pm.load_script(project_name, script_file), ids) if ids else project, options
+        )
     items, key, _ = resolve_items(pm.load_script(project_name, script_file))
     item = next((entry for entry in items if entry.get(key) == resource_id), None)
-    return resolve_target_settings(project, item) if item is not None else project
+    return request_settings(resolve_target_settings(project, item) if item is not None else project, options)
 
 
 async def _derive_execution_model_for_enqueue(
@@ -487,7 +492,13 @@ async def _derive_execution_model_for_enqueue(
         elif is_audio:
             resolved = await AudioRuntime(resolver).read_identity(project, payload or {})
         else:
-            generation_type = "i2i" if has_references or task_type in I2I_ONLY_TASK_TYPES else "t2i"
+            generation_type = (
+                "i2i"
+                if has_references
+                or (payload or {}).get("generation_options", {}).get("reference_inputs")
+                or task_type in I2I_ONLY_TASK_TYPES
+                else "t2i"
+            )
             resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload or {})
         settings = _request_model_settings(project or {}, resolved, media_type)
     except ModelNotInCatalogError as exc:
@@ -657,14 +668,30 @@ class GenerationQueue:
             return await repo.free_receipt(project_name, user_id, client_request_id)
 
     async def submit_free(
-        self, spec: GenerationSpec, user_id: str, client_request_id: str | None = None
+        self,
+        spec: GenerationSpec,
+        user_id: str,
+        client_request_id: str | None = None,
+        *,
+        source: str = "webui",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
     ) -> dict[str, Any]:
         from lib.generation.user_events import emit_user_event
 
         if spec.project_name:
             await self.assert_project_migration_ok(spec.project_name)
         async with self._task_repo() as repo:
-            receipt = await repo.submit_free(spec, user_id, client_request_id)
+            receipt = await repo.submit_free(
+                spec,
+                user_id,
+                client_request_id,
+                source=source,
+                origin_session_id=origin_session_id,
+                origin_tool_call_id=origin_tool_call_id,
+                origin_input_command=origin_input_command,
+            )
         if spec.scope_kind == "global" and not receipt["deduped"]:
             for task in receipt["tasks"]:
                 emit_user_event(user_id, {"entity_type": "task", "action": "task_queued", "entity_id": task["task_id"]})
@@ -696,6 +723,8 @@ class GenerationQueue:
             raise ValueError("submit free generation through submit_free")
         await self.assert_project_migration_ok(project_name)
 
+        if options := generation_options.get():
+            payload = {**(payload or {}), "generation_options": options}
         count = (payload or {}).get("count", candidate_count.get()) if count is None else count
         if type(count) is not int or not 1 <= count <= 8:
             raise ValueError("invalid candidate count")
@@ -898,6 +927,15 @@ class GenerationQueue:
             logger.debug("任务去重 task_id=%s", result["task_id"])
         return result
 
+    async def formal_request_batch(
+        self, project_name: str, user_id: str, client_request_id: str
+    ) -> GenerationBatchReadModel | None:
+        async with self._task_repo() as repo:
+            key = await repo.formal_request_batch(project_name, user_id, client_request_id)
+        if key:
+            return await self.get_generation_batch(project_name=project_name, user_id=user_id, batch_id=key)
+        return None
+
     async def create_generation_batch(
         self,
         *,
@@ -919,6 +957,7 @@ class GenerationQueue:
         try:
             async with self._task_repo() as repo:
                 await repo.create_batch(
+                    client_request_id=generation_options.get().get("client_request_id"),
                     batch_id=batch_id,
                     project_name=project_name,
                     operation=operation,

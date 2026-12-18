@@ -1,5 +1,7 @@
 """Global material queries. The caller owns the transaction."""
 
+from datetime import datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +28,8 @@ class MaterialRepository:
         favorite: bool | None = None,
         q: str | None = None,
         sort: str = "newest",
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> tuple[list[GlobalMaterial], int]:
         stmt = select(GlobalMaterial)
         for col, val in (
@@ -35,6 +39,10 @@ class MaterialRepository:
         ):
             if val is not None:
                 stmt = stmt.where(col == val)
+        if since is not None:
+            stmt = stmt.where(GlobalMaterial.created_at >= since)
+        if until is not None:
+            stmt = stmt.where(GlobalMaterial.created_at <= until)
         if q:
             stmt = stmt.where(GlobalMaterial.name.icontains(q, autoescape=True))
         total = await self.session.scalar(select(func.count()).select_from(stmt.subquery()))

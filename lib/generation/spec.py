@@ -2,11 +2,35 @@
 
 from collections import ChainMap
 from collections.abc import Mapping
+from contextvars import ContextVar
+from types import MappingProxyType
 from typing import Any, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.infra.api_errors import BadRequestError
+
+# Per-submission overrides are persisted in each queue payload and restored on claim.
+generation_options: ContextVar[Mapping[str, Any]] = ContextVar("generation_options", default=MappingProxyType({}))
+
+
+def request_settings(project: dict, options: dict | None = None) -> dict:
+    opts = generation_options.get() if options is None else options
+    if not opts:
+        return project
+    if opts.get("media_type") == "audio":
+        return {**project, "audio_backend": opts["model"]} if opts.get("model") else project
+    video = opts.get("media_type") == "video"
+    media = "video" if video else "image"
+    overrides = {media + "_" + key: opts[key] for key in ("model", "resolution") if key in opts}
+    view = TargetOverrides.model_validate(overrides).settings(project)
+    slots = {
+        key: opts[field]
+        for key, field in (("aspect_ratio", "aspect_ratio"), ("video_generate_audio", "generate_audio"))
+        if field in opts
+    }
+    return cast(dict, ChainMap(slots, view)) if slots else view
+
 
 ExecutionScope = Literal["project", "global"]
 
@@ -57,7 +81,7 @@ class TargetOverrides(BaseModel):
 
 
 def resolve_target_settings(project: dict, item: Mapping[str, Any]) -> dict:
-    return TargetOverrides.model_validate(item).settings(project)
+    return request_settings(TargetOverrides.model_validate(item).settings(project))
 
 
 class GenerationSpec(BaseModel):

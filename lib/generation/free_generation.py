@@ -2,7 +2,10 @@
 
 import asyncio
 import shutil
+import tempfile
 from collections.abc import Awaitable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +64,32 @@ async def reference_path(ref: ReferenceInput, project: Path | None, stage: Path 
         dest = stage.with_suffix(path.suffix)
         await asyncio.to_thread(shutil.copyfile, path, dest)
         return dest
+
+
+formal_references: ContextVar[tuple[Path, ...]] = ContextVar("formal_references", default=())
+
+
+@asynccontextmanager
+async def stage_formal_references(project_name: str):
+    """Hold immutable, task-local copies through the provider call."""
+    from lib.generation.spec import generation_options
+
+    refs = generation_options.get().get("reference_inputs")
+    if not refs:
+        yield
+        return
+    root = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
+    directory = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="arcreel-refs-")
+    try:
+        paths = []
+        for i, ref in enumerate(refs):
+            paths.append(
+                await reference_path(ReferenceInput.model_validate(ref), root, Path(directory.name) / f"ref-{i}")
+            )
+        with formal_references.set(tuple(paths)):
+            yield
+    finally:
+        await asyncio.to_thread(directory.cleanup)
 
 
 async def execute_free(task: dict[str, Any], *, job_id: str | None = None) -> dict[str, Any]:

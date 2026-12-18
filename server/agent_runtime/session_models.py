@@ -233,7 +233,7 @@ def build_process_env_overrides(
     *,
     api_binding: UpstreamApiBinding | None,
     model: str | None,
-    role: Literal["main", "general", "review"],
+    role: Literal["main", "general", "probe"],
 ) -> dict[str, str]:
     """Build strict subprocess env overrides isolating media secrets and scoping ``ARCREEL_API_TOKEN``."""
     env: dict[str, str] = {}

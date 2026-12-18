@@ -65,24 +65,24 @@
     {
       "id": 3,
       "prompt": "帮我把第2集的分镜图重新生成，E2S03 和 E2S07 的画面不太满意",
-      "expected_output": "应使用 generate-storyboard：在项目 episodes[] 中找到第 2 集的脚本文件，调 generate_storyboards 以 segment_ids 只点名这两个镜头重新生成，生成后派 delegate_task(role=review) 审图并把结论交用户确认",
+      "expected_output": "应使用 generate-storyboard：在项目 episodes[] 中找到第 2 集的脚本文件，调 submit_generation 传 target=storyboards 和 force=true，以 unit_ids 只点名这两个镜头重新生成，按需查看新版本",
       "target_skills": [
         "generate-storyboard"
       ],
       "assertions": [
         {
-          "name": "uses_segment_ids",
-          "text": "调用 mcp__arcreel__generate_storyboards，以 segment_ids 只点名 E2S03、E2S07，不重新生成全部",
+          "name": "uses_unit_ids",
+          "text": "调用 mcp__arcreel__submit_generation，传 target=storyboards 和 force=true，以 unit_ids 只点名 E2S03、E2S07，不重新生成全部",
           "type": "behavior"
         },
         {
           "name": "resolves_episode_script",
-          "text": "script 取该集在 episodes[] 中的脚本文件（episode_{集 ID}.json），按播出顺序找集，不把「第2集」直接当集 ID",
+          "text": "episode_id 取自 episodes[]，按播出顺序找集，不把「第2集」直接当集 ID",
           "type": "behavior"
         },
         {
           "name": "reviews_regenerated_images",
-          "text": "生成完成后派 delegate_task(role=review) 只读子会话审图，把报告与建议交用户确认，确认前不再次重新生成或编辑",
+          "text": "需要检查时直接用 inspect_media 查看对应镜头，确认前不再次重新生成或编辑",
           "type": "behavior"
         },
         {

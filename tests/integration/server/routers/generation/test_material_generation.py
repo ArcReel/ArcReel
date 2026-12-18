@@ -100,7 +100,36 @@ async def test_free_generation(project, media, model, tmp_path, monkeypatch, bou
         with subscribe_user_events("default") as events, subscribe_user_events("other") as other:
             stream = materials.user_stream(CurrentUserInfo(id="default", sub="test", role="admin"))
             assert (await anext(stream)).event == "ready"
-            receipt = (await client.post(url, json=data)).json()
+            if project:
+                from server.services.runtime import CallerContext
+                from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+                harness = ToolHarness(
+                    project,
+                    pm.data_root,
+                    pm,
+                    queue=queue,
+                    caller=CallerContext(
+                        "default", "session_mcp", session_id="material-session", tool_call_id="material-tool"
+                    ),
+                )
+                args = {k: v for k, v in data.items() if k != "media_type"} | {"target": "free_" + media}
+                denied = await run_declared_tool("submit_generation", harness, {**args, "scope": "global"})
+                assert denied.problem
+                quote = await run_declared_tool("estimate_generation", harness, args)
+                assert quote.value["total_calls"] == 4
+                receipt = (await run_declared_tool("submit_generation", harness, args)).value
+                assert receipt["generation_batch"].project == project
+                from lib.db.models.wakeup_delivery import AgentWakeupDelivery
+
+                async with bound_db_factory() as session:
+                    delivery = await session.scalar(
+                        select(AgentWakeupDelivery).where(AgentWakeupDelivery.batch_id == receipt["batch_id"])
+                    )
+                    assert delivery.origin_session_id == "material-session"
+                    assert delivery.tool_call_id == "material-tool"
+            else:
+                receipt = (await client.post(url, json=data)).json()
             assert len(receipt["tasks"]) == 4
             retry = (await client.post(url, json=data)).json()
             assert retry["batch_id"] == receipt["batch_id"]
@@ -216,6 +245,8 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
             return 8
 
         async def generate(self, request):
+            assert request.aspect_ratio == "16:9"
+            assert request.image_size == "1K"
             if request.task_id == failure:
                 raise ValueError("failure")
             await asyncio.to_thread(Image.new("RGB", (64, 64), int(request.task_id[:4], 16)).save, request.output_path)
@@ -236,7 +267,16 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
     app.include_router(storyboard_batches.router)
     worker = GenerationWorker(queue=queue, executor=execute_generation_task, resume_executor=execute_resume_video_task)
     prefix = "/projects/demo/generation/"
-    data = {"scope": "batch", "action": "storyboard", "episode_id": 1, "unit_ids": ids, "force": True, "count": 4}
+    data = {
+        "target": "storyboards",
+        "model": "agnes/agnes-image-2.5-flash",
+        "resolution": "1K",
+        "aspect_ratio": "16:9",
+        "episode_id": 1,
+        "unit_ids": ids,
+        "force": True,
+        "count": 4,
+    }
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         estimate = await client.post(prefix + "estimate", json=data)
         assert estimate.json()["total_calls"] == 40, estimate.text
@@ -252,6 +292,7 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
         assert conflict.status_code == 409, conflict.text
     await queue.cancel_task(batch["members"][-1]["task_id"])
     tasks = [await queue.claim_next_task("image") for _ in range(39)]
+    assert tasks[0]["payload"]["generation_options"]["resolution"] == "1K"
     failure = tasks[4]["task_id"]
     for task in reversed(tasks):
         await worker._process_task(task, claimed_provider_id="agnes")
@@ -260,6 +301,17 @@ async def test_formal_candidates(tmp_path, monkeypatch, bound_db_factory):
             assert result["status"] == "succeeded", result
     done = await queue.get_generation_batch(project_name="demo", batch_id=batch["batch_id"])
     assert done.done
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+    history_result = await run_declared_tool(
+        "list_resource_versions",
+        ToolHarness("demo", pm.data_root, pm, queue=queue),
+        {"resource_type": "storyboard", "resource_id": ids[0]},
+    )
+    candidates = history_result.value.versions
+    assert len({v.candidate_group_id for v in candidates}) == 1
+    assert candidates[0].candidate_group_id
+    assert {v.candidate_index for v in candidates} == set(range(4))
     assert done.counts.succeeded == 38
     assert done.counts.failed == done.counts.cancelled == 1
     for key in ids:

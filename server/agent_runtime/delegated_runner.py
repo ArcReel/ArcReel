@@ -4,12 +4,9 @@ import logging
 from uuid import uuid4
 
 from lib.agent.session_config import (
-    AgentSessionConfig,
     InvalidAgentSelectionError,
     ResolvedRuntimeSource,
-    resolve_agent_session_defaults,
     resolve_session_runtime_source,
-    resolve_switch_target,
 )
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.billing.ledger import Ledger
@@ -18,7 +15,6 @@ from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.data_root_layout import DataRootLayout
-from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.delegation import (
@@ -76,25 +72,19 @@ class DriverDelegatedSessionRunner:
             role=spec.role,
         )
         role_prompt = (
-            "You are a read-only visual/content review child agent. "
-            "Use ONLY the read-only MCP tools to inspect assets/scripts/videos and return a clear review summary. "
-            "Do NOT attempt to modify files or enqueue paid generation."
-            if spec.role == "review"
-            else "You are a managed general child agent for a bounded subtask. "
+            "You are a managed general child agent for a bounded subtask. "
             "Complete the assigned task using the provided ArcReel MCP tools and return a concise summary."
         )
-        child_mcp_servers: tuple[ResolvedMcpServer, ...] = ()
-        if spec.role != "review":
-            child_mcp_servers = await load_session_mcp_servers(
-                self._session_factory,
-                data_root=spec.data_root,
-                project_name=spec.project_name,
-                session_id=spec.parent_session_id,
-                user_id=spec.user_id or DEFAULT_USER_ID,
-            )
+        child_mcp_servers = await load_session_mcp_servers(
+            self._session_factory,
+            data_root=spec.data_root,
+            project_name=spec.project_name,
+            session_id=spec.parent_session_id,
+            user_id=spec.user_id or DEFAULT_USER_ID,
+        )
 
         permissions = spec.permissions or SessionPermissions(mode="approval-required")
-        requested = "approval-required" if spec.role == "review" else permissions.mode
+        requested = permissions.mode
         engine_spec = EngineSessionSpec(
             session_id=spec.delegated_session_id,
             project_name=spec.project_name,
@@ -226,42 +216,12 @@ class DriverDelegatedSessionRunner:
         self,
         spec: DelegatedSessionSpec,
     ) -> tuple[ResolvedRuntimeSource, dict[str, str], str | None]:
-        if spec.role == "general" and spec.agent_id is not None:
-            raise InvalidAgentSelectionError(
-                "Delegated general child sessions must inherit parent credentials and cannot switch Agent"
-            )
         parent_meta = await self._meta_store.get(spec.parent_session_id)
         async with self._session_factory() as db:
             settings = await SystemSettingRepository(db).get_all()
-            if spec.agent_id is not None:
-                cfg = AgentSessionConfig()
-            elif parent_meta is not None:
-                cfg = AgentSessionConfig(
-                    source_kind=parent_meta.source_kind,
-                    agent_id=parent_meta.agent_id,
-                    provider_id=parent_meta.provider_id,
-                    credential_type=parent_meta.credential_type,
-                    credential_id=parent_meta.credential_id,
-                    state_namespace=parent_meta.state_namespace,
-                    engine_kind=parent_meta.engine_kind,
-                    wire_protocol=parent_meta.wire_protocol,
-                    model=parent_meta.model,
-                )
-            else:
-                cfg, _, _ = await resolve_agent_session_defaults(db, enabled_drivers=self._drivers.engine_kinds)
-
-            if spec.agent_id is not None or spec.model is not None:
-                resolved = await resolve_switch_target(
-                    db,
-                    cfg,
-                    from_defaults=parent_meta is None,
-                    enabled_drivers=self._drivers.engine_kinds,
-                    agent_id_provided=spec.agent_id is not None,
-                    agent_id=spec.agent_id,
-                    model_provided=spec.model is not None,
-                    model=spec.model,
-                )
-                cfg = resolved.config
+            if parent_meta is None:
+                raise InvalidAgentSelectionError("Parent session no longer exists")
+            cfg = parent_meta
             source = await resolve_session_runtime_source(
                 db,
                 source_kind=cfg.source_kind,

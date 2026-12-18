@@ -16,7 +16,7 @@ DELETE_PROJECT_FILE = ToolDeclaration(
     name="delete_project_file",
     risk=ToolRisk.DESTRUCTIVE,
     description=(
-        "将未引用文件或非当前历史版本移入项目回收站（30 天内可用 restore_trash_record 恢复；仅在创作者明确要求时删除）。"
+        "将项目素材（传 relative_path）、未引用文件或非当前历史版本移入项目回收站（30 天内可用 restore_trash_record 恢复；仅在创作者明确要求时删除）。"
         "被引用文件或当前版本会被拒绝；彻底删除仅限 Web「项目设置 → 项目文件」。"
     ),
     request_model=DeleteProjectFileRequest,

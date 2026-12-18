@@ -68,9 +68,10 @@ class CallerContext:
     session_id: str | None = None
     tool_call_id: str | None = None
     input_command: str | None = None
-    role: Literal["main", "general", "review"] = "main"
+    role: Literal["main", "general"] = "main"
     parent_session_id: str | None = None
     parent_tool_call_id: str | None = None
+    token_fingerprint: str | None = field(default=None, repr=False)
 
     @property
     def blocks_for_completion(self) -> bool:

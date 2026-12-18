@@ -346,7 +346,7 @@ export default async function arcreelPiExtension(pi) {
   }
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
   let permissionMode = config.permissionMode || "auto";
-  const role = config.role || "main";
+  if (config.role === "probe") return;
   const projectCwd = config.projectCwd || process.cwd();
   const agentDir = process.env.PI_CODING_AGENT_DIR || "";
   const clients = [];
@@ -395,7 +395,7 @@ export default async function arcreelPiExtension(pi) {
     };
   }
 
-  if (role !== "review" && Array.isArray(config.thirdPartyServers)) {
+  if (Array.isArray(config.thirdPartyServers)) {
     const startupDeadline = Date.now() + THIRD_PARTY_MCP_STARTUP_BUDGET_MS;
     const attachThirdParty = async (srv) => {
       if (!srv || !srv.name || RESERVED_NAMES.has(String(srv.name).toLowerCase())) return;

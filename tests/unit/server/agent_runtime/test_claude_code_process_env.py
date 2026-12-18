@@ -26,7 +26,7 @@ async def _spawned_call(
     env_overrides: dict[str, str],
     *,
     api_binding: UpstreamApiBinding | None = None,
-    role: Literal["main", "general", "review"] = "main",
+    role: Literal["main", "general", "probe"] = "main",
     mcp_url: str | None = None,
     mcp_bearer_token: str | None = None,
     mcp_servers: tuple[ResolvedMcpServer, ...] = (),

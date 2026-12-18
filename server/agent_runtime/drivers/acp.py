@@ -62,7 +62,6 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
-from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -339,7 +338,7 @@ def build_acp_mcp_servers(
     - Built-in ``arcreel`` prefers direct loopback Streamable HTTP with revocable Bearer header
       when the ACP agent advertises ``mcpCapabilities.http``; otherwise automatically falls back
       to ``server/mcp/session_mcp_stdio_bridge.py`` over stdio (token passed via env, never argv).
-    - ``role="review"`` strictly mounts ONLY read-only ``arcreel`` and omits all third-party MCPs.
+    - ``role="probe"`` mounts no MCPs.
     - Third-party stdio MCP servers run through ``server/mcp/mcp_stdio_launcher.py`` so their
       subprocess environment uses ``build_third_party_mcp_env`` isolation.
     """
@@ -368,7 +367,7 @@ def build_acp_mcp_servers(
                 }
             )
 
-    if spec.role == "review":
+    if spec.role == "probe":
         return servers
 
     for index, srv in enumerate(spec.mcp_servers, start=1):
@@ -632,24 +631,6 @@ def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str])
     return None
 
 
-_REVIEW_MCP_NAMES = frozenset(
-    prefix + tool_id for prefix in ("mcp__arcreel__", "mcp_arcreel_") for tool_id in REVIEW_ROLE_TOOL_IDS
-)
-
-
-def _review_allows_tool_call(tool_call: Mapping[str, Any]) -> bool:
-    kind = tool_call.get("kind")
-    read_kind = kind in ("read", "search", "think", "fetch")
-    if not read_kind and kind not in (None, "other"):
-        return False
-    names = [tool_call[key] for key in ("toolName", "name") if tool_call.get(key) is not None]
-    if not names:
-        names = [tool_call.get("title", "")]
-    if any(isinstance(name, str) and name.startswith("mcp_") for name in names):
-        return all(isinstance(name, str) and name in _REVIEW_MCP_NAMES for name in names)
-    return read_kind
-
-
 def _select_permission_option_id(
     options: Sequence[Mapping[str, Any]],
     *,
@@ -843,7 +824,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             timeout_s=_RPC_INIT_TIMEOUT_S,
         )
         self._capabilities, self._features = negotiate_acp_capabilities(init_result)
-        if self._spec.role != "review":
+        if self._spec.role != "probe":
             self._capabilities.resolve_permission_mode(self._spec.permission_mode)
         else:
             self._resolve_permission_mode(self._spec.permission_mode)
@@ -1037,11 +1018,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         raw_input_obj = tool_call.get("rawInput")
         raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
 
-        if self._spec.role == "review":
-            read_only = self._spec.allow_review_tools and _review_allows_tool_call(tool_call)
-            if read_only:
-                options = [opt for opt in options if opt.get("kind") == "allow_once"]
-            decision = "allow_once" if read_only else "deny"
+        if self._spec.role == "probe":
+            decision = "deny"
         elif self._effective_permission_mode == "full-access":
             decision = "allow_once"
         elif self._spec.on_approval is None:
@@ -1385,9 +1363,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._active_model = cleaned
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:
-        if self._spec.role == "review":
+        if self._spec.role == "probe":
             if not self._capabilities.enforces_approval_required:
-                raise EngineConnectionError("ACP review session requires an agent that enforces approval-required")
+                raise EngineConnectionError("ACP connection probe requires an agent that enforces approval-required")
             return "approval-required"
         if (
             mode == "approval-required"

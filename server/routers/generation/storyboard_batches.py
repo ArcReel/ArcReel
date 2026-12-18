@@ -14,7 +14,6 @@ from server.http.auth import CurrentUser
 from server.services.media.batch_submission import generation_structured
 from server.services.media.generation import (
     GenerationRequest,
-    GridApprovalEstimate,
     estimate_generation,
     submit_generation,
 )
@@ -48,7 +47,7 @@ async def _run(project_name: str, user_id: str, request: GenerationRequest, *, p
 
 
 @router.post("/estimate")
-async def estimate(project_name: str, request: GenerationRequest | GridApprovalEstimate, user: CurrentUser):
+async def estimate(project_name: str, request: GenerationRequest, user: CurrentUser):
     return await _run(project_name, user.id, request, preview=True)
 
 

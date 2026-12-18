@@ -997,7 +997,7 @@ def build_storyboard_video_specs(
                 resolver=resolver,
             )
         except (OSError, ValueError) as exc:
-            advice = "，请先运行 generate_storyboards" if isinstance(exc, StoryboardImageUnavailable) else ""
+            advice = "，请先调用 submit_generation 生成分镜图" if isinstance(exc, StoryboardImageUnavailable) else ""
             refused.append(
                 refused_ticket(
                     str(item_id),

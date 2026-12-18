@@ -253,6 +253,8 @@ class TaskRepository(BaseRepository):
         )
         if batch is None:
             return None
+        if batch.operation not in ("free_image", "free_video"):
+            raise ValueError("client_request_id already used for formal generation")
         tasks = (
             await self.session.scalars(
                 select(Task).where(Task.batch_id == batch.batch_id).order_by(Task.candidate_index)
@@ -260,7 +262,17 @@ class TaskRepository(BaseRepository):
         ).all()
         return _receipt(tasks, True)
 
-    async def submit_free(self, spec: GenerationSpec, user_id: str, client_request_id: str | None) -> dict[str, Any]:
+    async def submit_free(
+        self,
+        spec: GenerationSpec,
+        user_id: str,
+        client_request_id: str | None,
+        *,
+        source: str = "webui",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
+    ) -> dict[str, Any]:
         if existing := await self.free_receipt(spec.project_name, user_id, client_request_id):
             return existing
         now = utc_now()
@@ -272,12 +284,15 @@ class TaskRepository(BaseRepository):
             "user_id": user_id,
             "scope_kind": spec.scope_kind,
             "client_request_id": client_request_id,
-            "source": "webui",
+            "source": source,
         }
         self.session.add(
             GenerationBatch(
                 **common,
                 operation=spec.task_type,
+                origin_session_id=origin_session_id,
+                origin_tool_call_id=origin_tool_call_id,
+                origin_input_command=origin_input_command,
                 created_at=now,
                 submission_state="submitted",
                 requested_json={"selection": "explicit", "requested": [{"unit_id": group}]},
@@ -314,6 +329,10 @@ class TaskRepository(BaseRepository):
             BatchTask(batch_id=batch_id, task_id=t.task_id, unit_id=group, candidate_index=i)
             for i, t in enumerate(tasks)
         )
+        if spec.project_name:
+            await self._add_wakeup(
+                batch_id, spec.task_type, spec.project_name, user_id, origin_session_id, origin_tool_call_id
+            )
         receipt = _receipt(tasks, False)
         await self.session.commit()
         return receipt
@@ -551,37 +570,26 @@ class TaskRepository(BaseRepository):
             "_existing_payload": existing_payload,
         }
 
-    async def create_batch(
-        self,
-        *,
-        batch_id: str,
-        project_name: str,
-        operation: str,
-        requested: dict[str, Any],
-        blocked: list[dict[str, Any]],
-        source: str,
-        user_id: str,
-        submission_state: str = "submitting",
-        origin_session_id: str | None = None,
-        origin_tool_call_id: str | None = None,
-        origin_input_command: str | None = None,
-    ) -> None:
-        self.session.add(
-            GenerationBatch(
-                batch_id=batch_id,
-                project_name=project_name,
-                operation=operation,
-                requested_json=requested,
-                blocked_json=blocked,
-                source=source,
-                submission_state=submission_state,
-                origin_session_id=origin_session_id,
-                origin_tool_call_id=origin_tool_call_id,
-                origin_input_command=origin_input_command,
-                user_id=user_id,
-                created_at=utc_now(),
+    async def formal_request_batch(self, project_name: str, user_id: str, client_request_id: str) -> str | None:
+        return await self.session.scalar(
+            select(GenerationBatch.batch_id).where(
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+                GenerationBatch.scope_kind == "project",
+                GenerationBatch.client_request_id == client_request_id,
+                GenerationBatch.operation.not_in(("free_image", "free_video")),
             )
         )
+
+    async def _add_wakeup(
+        self,
+        batch_id: str,
+        operation: str,
+        project_name: str,
+        user_id: str,
+        origin_session_id: str | None,
+        origin_tool_call_id: str | None,
+    ) -> None:
         if origin_session_id:
             await self.session.flush()
             self.session.add(
@@ -598,6 +606,41 @@ class TaskRepository(BaseRepository):
                     dispatch_attempt_count=0,
                 )
             )
+
+    async def create_batch(
+        self,
+        *,
+        batch_id: str,
+        project_name: str,
+        operation: str,
+        requested: dict[str, Any],
+        blocked: list[dict[str, Any]],
+        source: str,
+        client_request_id: str | None = None,
+        user_id: str,
+        submission_state: str = "submitting",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
+    ) -> None:
+        self.session.add(
+            GenerationBatch(
+                batch_id=batch_id,
+                project_name=project_name,
+                operation=operation,
+                client_request_id=client_request_id,
+                requested_json=requested,
+                blocked_json=blocked,
+                source=source,
+                submission_state=submission_state,
+                origin_session_id=origin_session_id,
+                origin_tool_call_id=origin_tool_call_id,
+                origin_input_command=origin_input_command,
+                user_id=user_id,
+                created_at=utc_now(),
+            )
+        )
+        await self._add_wakeup(batch_id, operation, project_name, user_id, origin_session_id, origin_tool_call_id)
         await self.session.commit()
 
     async def mark_batch_submitted(

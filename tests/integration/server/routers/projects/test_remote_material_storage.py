@@ -1343,6 +1343,20 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessi
     await restore_project_material(root, record.id)
     assert get_project_material(root, adopted.id) == adopted
     assert not (root / adopted.relative_path).exists()
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+
+    inspected = await run_declared_tool(
+        "inspect_media",
+        ToolHarness("demo", project.data_root, project),
+        {
+            "targets": [
+                {"kind": "material", "material_id": adopted.id},
+                {"kind": "material", "scope": "global", "material_id": promoted.id},
+            ]
+        },
+    )
+    assert len(inspected.value.images) == 2
+    assert (root / adopted.relative_path).read_bytes() == data
     assert api.get("/api/v1/files/demo/" + adopted.relative_path).content == data
     url = "/api/v1/global-materials/images/" + Path(promoted.relative_path).name
     assert api.get(url + "?w=160").headers["content-type"] == "image/webp"

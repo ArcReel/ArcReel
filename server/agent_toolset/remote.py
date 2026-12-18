@@ -31,6 +31,7 @@ from server.agent_toolset.declaration import (
 )
 from server.agent_toolset.envelope import encode_outcome
 from server.mcp.tool_metadata import tool_annotations, tool_description
+from server.services.media.material_upload import fingerprint
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 PROJECT_PROPERTY: dict[str, Any] = {
@@ -43,7 +44,7 @@ def authenticated_caller() -> CallerContext:
     token = get_access_token()
     if token is None:
         raise RuntimeError("authenticated MCP request has no access token")
-    return CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
+    return CallerContext(user_id=DEFAULT_USER_ID, source="mcp", token_fingerprint=fingerprint(token.token))
 
 
 def resolve_project_scope(project: object, projects: ProjectManager) -> ProjectScope:

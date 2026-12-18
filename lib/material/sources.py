@@ -1,6 +1,7 @@
 """Read-only media picker entries. Saving creates a separate owned record."""
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,9 @@ def list_project_sources(
     source_category: str | None = None,
     media_type: str | None = None,
     q: str | None = None,
+    sort: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> dict[str, Any]:
     entries = list_project_media(project_dir)
     currents = {
@@ -42,6 +46,8 @@ def list_project_sources(
     }
     items = []
     seen = set()
+    stamps: dict[str, float] = {}
+    metadata = {entry.path: entry.updated_at for entry in entries}
 
     def add(kind: str, key: str, version: int | None, rel: str, current: bool):
         category = _CATEGORIES.get(kind)
@@ -55,6 +61,19 @@ def list_project_sources(
             return
         if rel in seen:
             return
+        if since or until or sort in ("newest", "oldest", "updated"):
+            recorded = metadata.get(rel)
+            try:
+                if isinstance(recorded, str):
+                    date = datetime.fromisoformat(recorded)
+                    stamp = (date if date.tzinfo else date.replace(tzinfo=UTC)).timestamp()
+                else:
+                    stamp = safe_join(project_dir, rel).stat().st_mtime
+            except OSError, ValueError:
+                stamp = 0.0
+            if (since and stamp < since.timestamp()) or (until and stamp > until.timestamp()):
+                return
+            stamps[rel] = stamp
         seen.add(rel)
         items.append(
             {
@@ -86,6 +105,10 @@ def list_project_sources(
     items.sort(
         key=lambda item: (not item["current"], item["resource_type"], item["resource_id"], -(item["version"] or 0))
     )
+    if sort == "name":
+        items.sort(key=lambda row: row["name"].casefold())
+    elif sort:
+        items.sort(key=lambda row: stamps[row["relative_path"]], reverse=sort != "oldest")
     return {"items": items[offset : offset + limit], "total": len(items), "limit": limit, "offset": offset}
 
 

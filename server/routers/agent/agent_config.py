@@ -89,8 +89,6 @@ from server.agent_runtime.cli_manager import get_cli_lifecycle_manager, get_expl
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     AgentEngineDriver,
-    ApprovalRequest,
-    ApprovalResolution,
     DriverRegistry,
     EngineAuthProbe,
     EngineCapabilities,
@@ -1380,14 +1378,6 @@ async def _resolve_probe(session: AsyncSession, registry: DriverRegistry, conn: 
     return _ProbeTarget(conn, source, driver, path)
 
 
-async def _deny_probe_approval(_: ApprovalRequest) -> ApprovalResolution:
-    return ApprovalResolution(decision="deny")
-
-
-async def _decline_probe_question(_: dict) -> dict[str, str]:
-    return {}
-
-
 class _MessageProbe:
     def __init__(self) -> None:
         self.queue = asyncio.Queue[_ProbeEvent | None]()
@@ -1432,7 +1422,7 @@ class _MessageProbe:
                     project_cwd=Path(tmp.name),
                     data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
                     user_id=conn.user_id,
-                    role="review",
+                    role="probe",
                     permission_mode="approval-required",
                     max_turns=1,
                     connection=source.connection,
@@ -1443,11 +1433,8 @@ class _MessageProbe:
                     verified_account_ref=account,
                     pricing=source.pricing,
                     env_overrides=build_process_env_overrides(
-                        api_binding=source.api_binding, model=model, role="review"
+                        api_binding=source.api_binding, model=model, role="probe"
                     ),
-                    allow_review_tools=False,
-                    on_approval=_deny_probe_approval,
-                    on_question=_decline_probe_question,
                 )
                 handle = await target.driver.open_session(spec)
                 await handle.start()

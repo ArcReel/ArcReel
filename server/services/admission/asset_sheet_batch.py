@@ -1,4 +1,4 @@
-"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``get_asset_sheet_status`` / ``generate_assets`` 共用的服务命令。
+"""资产图批量生成：Web 集层 / 画廊入口与 Agent 的 ``get_asset_sheet_status`` / ``submit_generation`` 共用的服务命令。
 
 一次请求按范围选出目标：
 

@@ -423,7 +423,11 @@ def _problem(code: str, *, blocking: bool, **params: object) -> ProjectionProble
 
 
 def _planned_duration(unit: dict) -> int:
-    raw = unit.get("duration_seconds", DEFAULT_PLANNED_DURATION_SECONDS)
+    from lib.generation.spec import generation_options
+
+    raw = generation_options.get().get("duration_seconds") or unit.get(
+        "duration_seconds", DEFAULT_PLANNED_DURATION_SECONDS
+    )
     if isinstance(raw, bool):
         raise ValueError("duration_seconds must be a positive integer")
     value = int(raw or DEFAULT_PLANNED_DURATION_SECONDS)
