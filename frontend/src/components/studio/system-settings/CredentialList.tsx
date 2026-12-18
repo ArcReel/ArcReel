@@ -1,4 +1,4 @@
-import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
+import { CredentialRowSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Loader2, MoreHorizontal, Pencil, Plus, Trash2, Upload, Wifi } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -291,7 +291,7 @@ export function CredentialList({
         </div>
       </div>
       {loading ? (
-        <ProviderRowsSkeleton rows={1} />
+        <CredentialRowSkeleton />
       ) : loadError ? (
         <div role="alert" className="flex items-center gap-3 px-4 py-3 text-sm text-warn">
           <span className="min-w-0 flex-1 wrap-break-word">{loadError}</span>

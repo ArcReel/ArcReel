@@ -1,5 +1,5 @@
 import { ModelBatchBar, type BatchAction } from "./ModelBatchBar";
-import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
+import { ProviderModelsSkeleton } from "../shared/StudioSkeleton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Play, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -256,7 +256,8 @@ export function ProviderModelList({
         setSelectedIds(new Set());
       }
       changed();
-      pushToast(t("pm_batch_done", { count: ids.length }), "success");
+      const message = { enable: "pm_batch_enabled", disable: "pm_batch_disabled", delete: "pm_batch_deleted" } as const;
+      pushToast(t(message[action], { count: ids.length }), "success");
     } catch (err) {
       pushToast(errMsg(err), "error");
     } finally {
@@ -396,7 +397,7 @@ export function ProviderModelList({
         </h3>
         <p className="text-xs text-muted-foreground">{t(subscription ? "provider_included" : "provider_estimate")}</p>
       </div>
-      {!showToolbar && actions}
+      {!showToolbar && (loadError || models) && actions}
       {showSearch && (
         <Input type="search" aria-label={t("search_models")} placeholder={t("search_models")}
           className="ml-auto w-48 sm:w-56" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -455,8 +456,7 @@ export function ProviderModelList({
     return withSheet(
       <section aria-labelledby={headingId} className="flex flex-col gap-3">
         {header}
-        {runningControls}
-        <ProviderRowsSkeleton />
+        <ProviderModelsSkeleton actions={actions} runningControls={runningControls} />
       </section>
     );
   }
@@ -579,7 +579,7 @@ export function ProviderModelList({
                     <div className="flex items-center gap-2.5">
                       {versionUnmet ? <span aria-hidden className="size-4 shrink-0" /> : (
                         <Checkbox
-                          className="pointer-fine:opacity-60 hover:opacity-100 focus-visible:opacity-100 data-checked:opacity-100"
+                          className="border-muted-foreground/70"
                           checked={selectedIds.has(model.model_id)}
                           disabled={saving || testRunner.running}
                           aria-label={t("pm_select_model", { name })}

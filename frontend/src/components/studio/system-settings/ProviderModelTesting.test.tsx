@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
+import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { API } from "@/api";
 import type {
@@ -133,14 +134,17 @@ describe("Unified model connection testing", () => {
     expect(all).toBeChecked();
     await user.click(screen.getByRole("button", { name: "启用" }));
     expect(batch).toHaveBeenCalledWith("acme", "enable", ["text-2"]);
+    expect(useAppStore.getState().toast?.text).toBe("已启用 1 个模型");
     await user.click(screen.getByRole("button", { name: "停用" }));
     expect(batch).toHaveBeenCalledWith("acme", "disable", ["text-1"]);
+    expect(useAppStore.getState().toast?.text).toBe("已停用 1 个模型");
     await user.click(screen.getByRole("button", { name: "删除（1）" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("text-2")).toBeVisible();
     expect(within(dialog).queryByText("text-1")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "删除" }));
     expect(batch).toHaveBeenCalledWith("acme", "delete", ["text-2"]);
+    expect(useAppStore.getState().toast?.text).toBe("已删除 1 个模型");
   });
 
   it("syncs directly, reports the outcome and refreshes once", async () => {

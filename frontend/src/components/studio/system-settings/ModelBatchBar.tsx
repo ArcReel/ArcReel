@@ -39,7 +39,7 @@ export function ModelBatchBar({ visible, selected, disabled, onSelect, onApply, 
           aria-label={t("pm_select_visible")}
           checked={all}
           indeterminate={mixed}
-          className={mixed ? "border-primary bg-primary text-primary-foreground before:h-0.5 before:w-2.5 before:bg-current [&_svg]:hidden" : undefined}
+          className="border-muted-foreground/70"
           disabled={disabled || selectable.length === 0}
           onCheckedChange={(next) => {
             const updated = new Set(ids);

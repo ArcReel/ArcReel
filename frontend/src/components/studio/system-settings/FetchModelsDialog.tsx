@@ -6,7 +6,6 @@ import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { errMsg } from "@/utils/async";
-import { ProviderRowsSkeleton } from "../shared/StudioSkeleton";
 
 type SyncResult = Awaited<ReturnType<typeof API.syncProviderModels>>;
 
@@ -52,18 +51,20 @@ function SyncBody({ providerName, sync, close, pending, setPending }: Pick<Props
       <DialogTitle>{t("pm_fetch_title", { name: providerName })}</DialogTitle>
       <DialogDescription>{t("pm_fetch_description")}</DialogDescription>
     </DialogHeader>
-    {(pending || result || error) && <DialogBody>
-      {pending && <ProviderRowsSkeleton rows={1} />}
-      {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
-      {result && <div className="space-y-2 text-sm">
-        <p role="status" className="surface-well px-3 py-2 font-medium tabular-nums">{t("pm_sync_result", result)}</p>
+    <DialogBody className="space-y-2 text-sm">
+      {error ? <p role="alert" className="wrap-anywhere text-destructive">{error}</p> : (
+        <p role="status" aria-busy={pending} className="surface-well px-3 py-2 font-medium tabular-nums">
+          {pending ? t("common:loading") : t("pm_sync_result", result ?? { added: "—", updated: "—", removed: "—" })}
+        </p>
+      )}
+      {result && <>
         {result.warnings.map((warning) => <p key={warning} className="text-warn">{warning}</p>)}
         {result.skipped.length > 0 && <details>
           <summary>{t("pm_sync_skipped", { count: result.skipped.length })}</summary>
           <p className="text-xs wrap-anywhere text-muted-foreground">{result.skipped.join(", ")}</p>
         </details>}
-      </div>}
-    </DialogBody>}
+      </>}
+    </DialogBody>
     <DialogFooter>
       <Button variant="outline" onClick={close} disabled={pending}>{t(result ? "common:close" : "common:cancel")}</Button>
       {!result && <Button onClick={() => void run()} disabled={pending}>
