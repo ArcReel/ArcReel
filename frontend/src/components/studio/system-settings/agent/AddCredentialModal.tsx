@@ -35,30 +35,36 @@ interface Props {
   initial?: Partial<CreateAgentRequest>;
   onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
+  onClosed?: () => void;
+  onBack?: () => void;
+  children?: ReactNode;
 }
 
-type PickerProps = Pick<Props, "open" | "mode" | "onClose"> & { children: ReactNode; busy: boolean };
+type PickerProps = Pick<Props, "open" | "mode" | "onClose" | "onClosed"> & { children: ReactNode; busy: boolean };
 
 export function AddCredentialModal(props: Props | PickerProps) {
   const { t } = useTranslation("dashboard");
   const confirmLeave = useConfirmLeave();
   const [submitting, setSubmitting] = useState(false);
-  const picking = "children" in props;
+  const picking = !("onSubmit" in props);
   const cancel = () => {
     if (picking) {
       if (!props.busy) props.onClose();
     } else if (!submitting) {
-      confirmLeave(props.onClose, { scope: "direct-agent" });
+      confirmLeave(props.onBack ?? props.onClose, { scope: "direct-agent" });
     }
   };
 
   return (
-    <Dialog open={props.open} onOpenChange={next => { if (!next) cancel(); }}>
+    <Dialog open={props.open} onOpenChange={next => { if (!next) cancel(); }}
+      onOpenChangeComplete={next => { if (!next) props.onClosed?.(); }}>
       <DialogContent size="lg" className={props.mode === "edit" ? undefined : "@container/page h-[46rem]"}>
         <DialogHeader>
           <DialogTitle>{t(props.mode === "edit" ? "edit_credential_title" : "add_credential")}</DialogTitle>
         </DialogHeader>
-        {picking ? props.children : <DirectAgentForm {...props} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
+        {/* 预设详情沿用当前弹窗，返回时保留已加载的列表和搜索词。 */}
+        <div hidden={!picking} className={picking ? "contents" : undefined}>{props.children}</div>
+        {!picking && <DirectAgentForm {...props} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
       </DialogContent>
     </Dialog>
   );
@@ -71,6 +77,7 @@ function DirectAgentForm({
   initial,
   onSubmit,
   onClose,
+  onBack,
   cancel,
   submitting,
   setSubmitting,
@@ -284,7 +291,7 @@ function DirectAgentForm({
     dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
     save: submitDisabled ? null : handleSubmit,
-    discard: onClose,
+    discard: onBack ?? onClose,
   });
 
   return (

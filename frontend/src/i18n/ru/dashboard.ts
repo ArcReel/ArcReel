@@ -1274,6 +1274,7 @@ export default {
   'agent_failure_details_label': 'Подробности',
   'agent_failure_copy': 'Копировать диагностику',
   'agent_failure_copied': 'Диагностика скопирована',
+  'agent_failure_copy_failed': 'Не удалось скопировать. Скопируйте вручную.',
   'agent_failure_open_settings': 'Настройки агента',
   'agent_failure_retry_startup': 'Повторить',
   'agent_failure_payload_label': "Диагностика",

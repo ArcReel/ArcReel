@@ -22,8 +22,19 @@ it("启动失败直接说明原因，展开后可复制完整诊断并重试", a
   expect(await screen.findByText(/invalid option/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "复制诊断信息" }));
   expect(JSON.parse(await navigator.clipboard.readText())).toEqual(failure);
+  expect(screen.getByRole("button", { name: "已复制诊断信息" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "重试" }));
   expect(retry).toHaveBeenCalledOnce();
+});
+
+it("剪贴板写入失败时提示手动复制，并保留诊断内容", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+  render(<AgentFailureCard failure={failure} />);
+  await user.click(screen.getByRole("button", { name: "详情" }));
+  await user.click(screen.getByRole("button", { name: "复制诊断信息" }));
+  expect(await screen.findByText("复制失败，请手动复制")).toBeVisible();
+  expect(screen.getByText(/invalid option/)).toBeVisible();
 });
 
 it.each([
