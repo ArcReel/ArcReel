@@ -231,7 +231,7 @@ User-uploaded and provider-supplied media crosses into the bundled ffmpeg and wo
 
 The current Docker deployment:
 
-- Drops privileges from root to the non-root `arcreel` user (`uid=1000`) via `scripts/docker-entrypoint.sh` and `gosu` after normalizing mounted volume permissions, allowing all four Claude Code permission modes including `full-access` inside Docker. When ArcReel is explicitly run as root outside the official image, Claude Code disables only `full-access` (since Claude CLI prohibits `bypassPermissions` as root) while keeping `auto` enabled and surfacing a root-specific fallback notice. General delegated sessions inherit at most the parent’s effective permission level and route approval requests to the parent. Review sessions only receive read-only ArcReel tools.
+- Drops privileges from root to the non-root `arcreel` user (`uid=1000`) via `scripts/docker-entrypoint.sh` and `gosu` after normalizing mounted volume permissions, allowing all four Claude Code permission modes including `full-access` inside Docker. When ArcReel is explicitly run as root outside the official image, Claude Code disables only `full-access` (since Claude CLI prohibits `bypassPermissions` as root) while keeping `auto` enabled and surfacing a root-specific fallback notice. General delegated sessions inherit at most the parent’s effective permission level and route approval requests to the parent. Connection probe sessions (`role="probe"`) mount no MCP tools.
 - Pre-bundles the standalone `pi` CLI binary in `/opt/pi` alongside Node.js so API-key-only deployments work out of the box without runtime binary downloads.
 - Publishes port 1241.
 - Uses Docker's default seccomp and AppArmor profiles without requiring `NET_ADMIN` or nested bubblewrap.

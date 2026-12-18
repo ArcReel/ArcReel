@@ -21,12 +21,14 @@ def resolve_grid_spec(project: dict, script: dict, ids: Sequence[str]) -> dict:
     settings = [resolve_target_settings(project, by_id[unit]) for unit in ids]
 
     def config(view: dict):
-        model = view.get("image_provider_i2i") or view.get("default_image_backend") or view.get("image_provider_t2i")
-        provider, _, name = (model or "").partition("/")
-        return model, project_resolution(view, provider, name)
+        i2i = view.get("image_provider_i2i") or view.get("default_image_backend")
+        t2i = view.get("image_provider_t2i") or view.get("default_image_backend")
+        models = (i2i, t2i)
+        resolutions = tuple(project_resolution(view, *(m or "").partition("/")[::2]) for m in models)
+        return models, resolutions
 
     pairs = {config(view) for view in settings}
-    if len({model for model, _ in pairs}) != 1:
+    if len({models for models, _ in pairs}) != 1:
         raise GridImageModelMismatch()
     if len(pairs) != 1:
         raise GridImageModelMismatch("grid_image_config_mismatch")

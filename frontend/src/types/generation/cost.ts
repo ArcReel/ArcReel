@@ -26,14 +26,46 @@ type GenerationSelection =
 
 type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
 
+interface GenerationRequestOptions {
+  target?: string;
+  count?: number;
+  model?: string;
+  resolution?: string;
+  aspect_ratio?: string;
+  duration_seconds?: number;
+  generate_audio?: boolean;
+  extra_ref_material_ids?: string[];
+  reference_inputs?: Record<string, unknown>[];
+  client_request_id?: string;
+}
+
 /** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
-export type GenerationEstimateRequest =
-  | { scope: "batch"; action: "free_image" | "free_video" | "image_edits" | "narration_audio"; episode_id?: number; unit_ids?: string[]; force?: boolean }
+export type GenerationEstimateRequest = (
+  | { scope: "batch"; action: "free_image" | "free_video"; prompt: string; episode_id?: never; unit_ids?: never; force?: never }
+  | {
+      scope: "batch";
+      action: "image_edits";
+      resource_type: string;
+      edits: { id: string; instruction: string }[];
+      episode_id?: number;
+      unit_ids?: never;
+      force?: boolean;
+    }
+  | {
+      scope: "batch";
+      action: "narration_audio";
+      episode_id?: number;
+      script_file?: string;
+      unit_ids?: string[];
+      force?: boolean;
+    }
   | (GenerationSelection & { action: "storyboard"; episode_id: number; storyboard_method?: "single" | "grid" })
   | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
   | (GenerationSelection & { action: "asset"; episode_id?: number; asset_type?: never })
   | (MissingOnly & { scope: "batch"; action: "asset"; asset_type: (typeof GENERATION_ASSET_TYPES)[number] })
-  | ({ scope: "export"; action: "video"; timeline_id: string; revision?: number; unit_ids?: string[]; episode_id?: never; force?: false } & VideoConfirmation);
+  | ({ scope: "export"; action: "video"; timeline_id: string; revision?: number; unit_ids?: string[]; episode_id?: never; force?: false } & VideoConfirmation)
+) &
+  GenerationRequestOptions;
 
 export interface GenerationTarget {
   unit_id: string;

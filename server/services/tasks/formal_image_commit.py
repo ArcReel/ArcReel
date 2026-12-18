@@ -117,6 +117,7 @@ def _commit_staged_formal_image(
     commit_metadata: MetadataCommitter,
     selected_upload: bool = False,
     on_commit: ContentVersionCommitHook | None = None,
+    request_basis: str | None = None,
 ) -> FormalImageCommitOutcome:
     """Commit metadata → selected bytes/version → Manifest through one nested transaction.
 
@@ -188,7 +189,8 @@ def _commit_staged_formal_image(
     if CandidateSelection.current():
 
         def matches() -> bool:
-            if basis is None:
+            expected = request_basis if request_basis is not None else (basis.digest if basis is not None else None)
+            if expected is None:
                 return True
             try:
                 from lib.generation.generation_queue import claimed_media_task
@@ -199,7 +201,7 @@ def _commit_staged_formal_image(
                 current, _ = request_input(
                     None, task["project_name"], task["task_type"], resource_id, task.get("script_file"), task["payload"]
                 )
-                return current == basis.digest
+                return current == expected
             except ValueError, KeyError, FileNotFoundError:
                 return False
 
@@ -256,6 +258,7 @@ def staged_formal_image_callback(
     commit_metadata: MetadataCommitter,
     selected_upload: bool = False,
     on_commit: ContentVersionCommitHook | None = None,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Wrap one metadata committer into the staged activation callback of an image task."""
 
@@ -276,6 +279,7 @@ def staged_formal_image_callback(
             commit_metadata=commit_metadata,
             selected_upload=selected_upload,
             on_commit=on_commit,
+            request_basis=request_basis,
         )
         outcome_box.append(outcome)
         return outcome.version
@@ -338,6 +342,7 @@ def asset_sheet_formal_image_callback(
     basis: ArtifactBasis | ArtifactBasisDescriptor | None,
     outcome_box: list[FormalImageCommitOutcome],
     project_manager: ProjectManager,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Build the shared staged activation callback for every asset-sheet task."""
 
@@ -366,6 +371,7 @@ def asset_sheet_formal_image_callback(
         basis=basis,
         outcome_box=outcome_box,
         commit_metadata=_commit_metadata,
+        request_basis=request_basis,
     )
 
 
@@ -382,6 +388,7 @@ def storyboard_formal_image_callback(
     outcome_box: list[FormalImageCommitOutcome],
     project_manager: ProjectManager,
     selected_upload: bool = False,
+    request_basis: str | None = None,
 ) -> StagedImageCommit:
     """Build a staged storyboard activation using the shared formal image seam."""
 
@@ -413,6 +420,7 @@ def storyboard_formal_image_callback(
         outcome_box=outcome_box,
         commit_metadata=_commit_metadata,
         selected_upload=selected_upload,
+        request_basis=request_basis,
     )
 
 

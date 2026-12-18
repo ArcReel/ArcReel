@@ -747,6 +747,8 @@ class VersionManager:
             )
         )
         resource_data["current_version"] = new_version
+        if metadata.get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
+            resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
         return new_version
 
     def commit_installed_version(

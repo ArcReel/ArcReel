@@ -64,7 +64,7 @@ async def apply_material_to_target(
             else:
                 rel = resource_relative_path(ASSET_SPECS[asset_type].bucket_key, owner)
                 async with formal_commit(name):
-                    await run_sync_transaction(
+                    installed = await run_sync_transaction(
                         install_manual_asset_sheet_upload,
                         project_manager=manager,
                         project_name=name,
@@ -75,17 +75,30 @@ async def apply_material_to_target(
                         original_filename=item.name,
                         require_asset=True,
                     )
+                    if installed is None:
+                        raise FileNotFoundError(owner)
     elif target_kind == "storyboard" and script_file and unit_id:
         rel = resource_relative_path("storyboards", unit_id)
+
+        staged_files: list[Path] = []
 
         def stage():
             items, field, *_ = get_storyboard_items(manager.load_script(name, script_file))
             if find_storyboard_item(items, field, unit_id) is None:
                 raise FileNotFoundError(unit_id)
             target = safe_join(project_dir, rel)
-            return target, stage_uploaded_bytes(png, target), VersionManager(project_dir)
+            staged_path = stage_uploaded_bytes(png, target)
+            staged_files.append(staged_path)
+            return target, staged_path, VersionManager(project_dir)
 
-        target, staged, versions = await run_sync_transaction(stage)
+        try:
+            target, staged, versions = await run_sync_transaction(stage)
+        except BaseException:
+            from lib.infra.async_thread import run_noninterruptible_sync
+
+            for path in staged_files:
+                await run_noninterruptible_sync(path.unlink, missing_ok=True)
+            raise
         await commit_manual_storyboard_upload(
             project_name=name,
             script_file=script_file,

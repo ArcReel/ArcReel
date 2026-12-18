@@ -266,4 +266,20 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
       expect(getPendingApprovalFromEvent({ ...event, estimate_request: { ...estimate_request, ...invalid } })?.estimate_request).toBeNull();
     }
   });
+
+  it("accepts image_edits approval estimate requests with force=false and force=true without unit_ids", () => {
+    const base = {
+      scope: "batch",
+      action: "image_edits",
+      target: "image_edits",
+      resource_type: "character",
+      edits: [{ id: "小林", instruction: "改成红发" }],
+    };
+    const read = (estimate_request: object) =>
+      getPendingApprovalFromEvent({ approval_id: "a1", tool_name: "submit_generation", estimate_request })?.estimate_request;
+    expect(read({ ...base, force: false })).toEqual({ ...base, force: false });
+    expect(read({ ...base, force: true })).toEqual({ ...base, force: true });
+    expect(read({ ...base, edits: [] })).toBeNull();
+    expect(read({ scope: "batch", action: "storyboard", episode_id: 1, force: true })).toBeNull();
+  });
 });

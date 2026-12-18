@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { UsageStatsBlock, UsageSummary } from "@/types";
+import type { UsageScopeKind, UsageStatsBlock, UsageSummary } from "@/types";
 import { viewPatch } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
 import { UsageCostCell } from "./UsageCostCell";
@@ -58,6 +58,12 @@ export function UsageBreakdownCard({
   const rows = buildRows(dim, summary, filters, {
     providerLabel,
     projectLabel: (name: string) => usageProjectLabel(name, t, i18n.language, titleOf(name)),
+    scopeLabel: (scope: UsageScopeKind) =>
+      scope === "global"
+        ? t("usage_scope_global")
+        : scope === "endpoint_trial"
+          ? t("usage_purpose_endpoint_trial")
+          : t("usage_project_untitled"),
     other: (count: number) => t("usage_breakdown_other", { count }),
     agentSessions: t("usage_breakdown_agent_sessions"),
   });
@@ -163,6 +169,7 @@ function BreakdownRow({
 interface RowLabels {
   providerLabel: (provider: string | null) => string;
   projectLabel: (name: string) => string;
+  scopeLabel: (scope: UsageScopeKind) => string;
   other: (count: number) => string;
   agentSessions: string;
 }
@@ -179,16 +186,29 @@ function buildRows(
 
   if (dim === "project") {
     for (const row of summary.breakdown.project.rows) {
+      if (row.project_name === null) {
+        const scope: UsageScopeKind = row.scope_kind ?? "endpoint_trial";
+        const active = filters.scopeKind === scope && filters.project === null;
+        rows.push({
+          key: `scope:${scope}`,
+          name: labels.scopeLabel(scope),
+          sub: null,
+          stats: row,
+          active,
+          filters: active ? { scopeKind: null } : { project: null, scopeKind: scope },
+        });
+        continue;
+      }
+      const active = filters.project === row.project_name && filters.scopeKind === null;
       rows.push({
         key: `project:${row.project_name}`,
         name: labels.projectLabel(row.project_name),
         sub: null,
         stats: row,
-        active: filters.project === row.project_name,
-        filters:
-          filters.project === row.project_name
-            ? { project: null }
-            : { project: row.project_name },
+        active,
+        filters: active
+          ? { project: null }
+          : { project: row.project_name, scopeKind: null },
       });
     }
   } else if (dim === "provider") {

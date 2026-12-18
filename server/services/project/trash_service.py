@@ -101,19 +101,19 @@ async def delete_project_file(
             raise NotFoundError("file_not_found", path=path) from exc
         return {"record": record.to_dict()}
 
-    if path.startswith("materials/"):
-        from lib.material.materials import delete_project_material, get_project_material
+    from lib.material.materials import delete_project_material, read_index
 
+    matched = next((m for m in await asyncio.to_thread(read_index, project_dir) if m.relative_path == path), None)
+    if matched is not None:
         try:
-            material = await asyncio.to_thread(get_project_material, project_dir, Path(path).stem)
-            if material.relative_path != path:
-                raise FileNotFoundError
-            record = await delete_project_material(project_dir, material.id)
+            record = await delete_project_material(project_dir, matched.id)
             return ToolOutcome(value={"record": record.to_dict()})
         except ValueError, FileNotFoundError:
             return _problem(NotFoundError("file_not_found", path=path))
         except ApiError as exc:
             return _problem(exc)
+    if path.startswith("materials/"):
+        return _problem(NotFoundError("file_not_found", path=path))
     try:
         async with local_file(project_dir, path, deleting=True):
             return await _run("delete_project_file", True, delete)

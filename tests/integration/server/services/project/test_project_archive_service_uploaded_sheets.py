@@ -202,7 +202,13 @@ def test_current_package_carries_only_the_selected_upload_and_keeps_the_source_c
         packed = {name for name in archive.namelist() if name.startswith(f"demo/versions/{spec.bucket_key}/")}
         payload = json.loads(archive.read("demo/versions/versions.json"))
     assert packed == {f"demo/versions/{spec.bucket_key}/", f"demo/{upload['file']}"}
-    assert payload[spec.bucket_key] == {"Hero": {"current_version": upload["version"], "versions": [upload]}}
+    assert payload[spec.bucket_key] == {
+        "Hero": {
+            "current_version": upload["version"],
+            "manual_selection_at": history[spec.bucket_key]["Hero"]["manual_selection_at"],
+            "versions": [upload],
+        }
+    }
 
     shutil.rmtree(project_dir)
     service.import_project_archive(archive_path, uploaded_filename="demo.zip")

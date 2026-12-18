@@ -45,6 +45,19 @@ def _cleanup_orphan_render_staging(project_name: str) -> None:
     cleanup_interrupted_render_staging(get_project_manager().get_project_path(project_name))
 
 
+async def _cleanup_free_image_staging(task: dict[str, Any]) -> None:
+    """清理自由图片任务的暂存目录（输出图与参考图副本）。"""
+    import shutil
+
+    from lib.script.reference_video.execution_checkpoint import free_staging_path
+
+    try:
+        stage = await asyncio.to_thread(free_staging_path, task)
+        await asyncio.to_thread(shutil.rmtree, stage, ignore_errors=True)
+    except Exception:
+        logger.warning("清理自由图片暂存目录失败 task_id=%s", task.get("task_id"), exc_info=True)
+
+
 def _committed_video_result(task: dict[str, Any]) -> dict[str, Any] | None:
     if task.get("task_type") not in ("video", "reference_video") or task.get("resource_id") is None:
         return None
@@ -146,7 +159,10 @@ class RestartRecovery:
         if written is None:
             await fail_task_of_deleted_project(self._writes, task)
         elif written:
-            await cleanup_video_staging(task)
+            if task.get("task_type") == "free_image":
+                await _cleanup_free_image_staging(task)
+            else:
+                await cleanup_video_staging(task)
         else:
             self._request_rescan()
         return True
@@ -235,6 +251,8 @@ class RestartRecovery:
                 task_id,
                 encode_failure("restart_lost_image"),
             )
+            if task_type == "free_image":
+                await _cleanup_free_image_staging(task)
             return None
 
         if media_type == "audio":

@@ -1622,16 +1622,30 @@ async def execute_grid_task(
     if grid is None:
         raise ValueError(f"grid not found: {resource_id}")
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+    from lib.artifacts.version_manager import VersionManager
+    from lib.generation.result_sink import CandidateSelection
+
+    candidate = CandidateSelection.current()
     if grid.status == "completed":
-        grid_path = f"grids/{resource_id}.png"
-        resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-        comparison = await asyncio.to_thread(
-            resolver.compare, ArtifactKey.episode_grid(grid.episode, resource_id), artifact_path=grid_path
+        already_committed = candidate is None or (
+            task_id is not None
+            and any(
+                v.get("task_id") == task_id
+                for v in (await asyncio.to_thread(VersionManager(project_path).get_versions, "grids", resource_id))[
+                    "versions"
+                ]
+            )
         )
-        if not comparison.usable:
-            raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
-        logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
-        return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
+        if already_committed:
+            grid_path = f"grids/{resource_id}.png"
+            resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
+            comparison = await asyncio.to_thread(
+                resolver.compare, ArtifactKey.episode_grid(grid.episode, resource_id), artifact_path=grid_path
+            )
+            if not comparison.usable:
+                raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
+            logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
+            return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
     script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
     script_input = await asyncio.to_thread(
         resolve_usable_episode_script_input,
@@ -1647,9 +1661,15 @@ async def execute_grid_task(
     frozen_references: FrozenImageReferences | None = None
     status_before_claim, error_before_claim = grid.status, grid.error_message
     try:
-        grid.status = "generating"
-        grid.error_message = None
-        await run_sync_transaction(grid_manager.save, grid)
+
+        def _mark_generating() -> None:
+            current = grid_manager.get(resource_id) or grid
+            if current.status != "completed":
+                current.status = "generating"
+                current.error_message = None
+                grid_manager.save(current)
+
+        await run_sync_transaction(_mark_generating)
 
         items, id_field, _char_field, _scene_field, _prop_field = get_storyboard_items(script)
         item_by_id = {str(item.get(id_field)): item for item in items if isinstance(item, dict)}
@@ -1719,15 +1739,22 @@ async def execute_grid_task(
                 )
             )
             reference_images = frozen_references.reference_images
-            grid.reference_images = []
+            grid_refs: list[ReferenceImage] = []
             for reference in assembled:
                 visual = reference.visual
                 if visual.logical_type is None or visual.logical_id is None:
                     raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
-                grid.reference_images.append(
+                grid_refs.append(
                     ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
                 )
-            await run_sync_transaction(grid_manager.save, grid)
+
+            def _save_refs() -> None:
+                current = grid_manager.get(resource_id) or grid
+                if current.status != "completed":
+                    current.reference_images = list(grid_refs)
+                    grid_manager.save(current)
+
+            await run_sync_transaction(_save_refs)
 
             members = tuple(
                 GridStoryboardVisual(
@@ -1764,10 +1791,15 @@ async def execute_grid_task(
             generator = ctx.generator
             aspect_ratio = grid_aspect_ratio
 
-            grid.provider = ctx.image.provider_model.provider_id
-            grid.model = ctx.image.backend_model
-            grid.prompt = prompt_text
-            await run_sync_transaction(grid_manager.save, grid)
+            def _save_execution_meta() -> None:
+                current = grid_manager.get(resource_id) or grid
+                if current.status != "completed":
+                    current.provider = ctx.image.provider_model.provider_id
+                    current.model = ctx.image.backend_model
+                    current.prompt = prompt_text
+                    grid_manager.save(current)
+
+            await run_sync_transaction(_save_execution_meta)
             image_size = grid_image_size(
                 ctx.image.resolution, ctx.image.provider_model.provider_id, ctx.image.backend_model
             )
@@ -1814,9 +1846,10 @@ async def execute_grid_task(
 
         def _restore_status_before_claim() -> None:
             restored = grid_manager.get(resource_id) or grid
-            restored.status = status_before_claim
-            restored.error_message = error_before_claim
-            grid_manager.save(restored)
+            if restored.status != "completed":
+                restored.status = status_before_claim
+                restored.error_message = error_before_claim
+                grid_manager.save(restored)
 
         await run_sync_transaction(_restore_status_before_claim)
         raise
@@ -1827,9 +1860,10 @@ async def execute_grid_task(
 
         def _record_failure() -> None:
             failed = grid_manager.get(resource_id) or grid
-            failed.status = "failed"
-            failed.error_message = failure_text
-            grid_manager.save(failed)
+            if failed.status != "completed":
+                failed.status = "failed"
+                failed.error_message = failure_text
+                grid_manager.save(failed)
 
         await run_sync_transaction(_record_failure)
         raise
@@ -1839,7 +1873,7 @@ async def execute_grid_task(
 
     grid_result: dict[str, Any] = {
         "version": outcome.version,
-        "file_path": f"grids/{resource_id}.png",
+        "file_path": outcome.historical_path or f"grids/{resource_id}.png",
         "created_at": outcome.created_at,
         "resource_type": "grids",
         "resource_id": resource_id,

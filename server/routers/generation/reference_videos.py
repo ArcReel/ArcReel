@@ -320,14 +320,13 @@ async def add_unit(
 
 class PatchUnitRequest(BaseModel):
     base_revision: int = Field(ge=1, strict=True)
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     prompt: str | None = None
     duration_seconds: int | None = Field(default=None, ge=1)
-    video_model: str | None = None
-    video_resolution: str | None = None
-    image_resolution: str | None = None
-    extra_reference_materials: list[str] | None = None
+    video_model: str | None = Field(default=None, min_length=1)
+    video_resolution: str | None = Field(default=None, min_length=1)
+    image_resolution: str | None = Field(default=None, min_length=1)
     note: str | None = None
 
 

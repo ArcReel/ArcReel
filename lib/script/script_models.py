@@ -442,6 +442,8 @@ class ReferenceVideoUnit(BaseModel):
         """保留旧迁移空壳的零秒标记。撰稿时未知时长留空。"""
         if self.duration_seconds == 0 and (self.text.strip() or not self.needs_replan):
             raise ValueError("duration must be positive or null")
+        if self.extra_reference_materials:
+            raise ValueError("extra_reference_materials is not supported for reference video units")
         return self
 
 
