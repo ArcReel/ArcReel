@@ -1535,3 +1535,28 @@ def test_owned_material_apply_survives_removing_the_source(api, project):
         project.load_project("demo")["style_image"],
     ):
         assert api.get("/api/v1/files/demo/" + rel).content == content
+
+
+def test_embedded_agent_cannot_delete_global_materials(api):
+    from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
+
+    glob = "/api/v1/materials/global"
+    created = api.post(glob + "/upload", files={"file": ("shared.png", solid_png_bytes((20, 40, 60)))})
+    assert created.status_code == 200, created.text
+    material_id = created.json()["id"]
+
+    previous = api.app.dependency_overrides.get(get_current_user)
+    api.app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
+    )
+    try:
+        assert api.delete(f"{glob}/{material_id}").status_code == 403
+        assert api.post(f"{glob}/batch-delete", json={"material_ids": [material_id]}).status_code == 403
+    finally:
+        if previous is None:
+            api.app.dependency_overrides.pop(get_current_user, None)
+        else:
+            api.app.dependency_overrides[get_current_user] = previous
+
+    assert [item["id"] for item in api.get(glob).json()["items"]] == [material_id]
+    assert api.delete(f"{glob}/{material_id}").status_code == 200
