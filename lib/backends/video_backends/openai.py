@@ -65,7 +65,10 @@ def _explicit_size(resolution: str | None) -> str | None:
     match = _EXPLICIT_SIZE_RE.match(resolution)
     if match is None:
         return None
-    return f"{int(match.group(1))}x{int(match.group(2))}"
+    width, height = int(match.group(1)), int(match.group(2))
+    if width <= 0 or height <= 0:
+        return None
+    return f"{width}x{height}"
 
 
 def _video_status(video: object) -> ProviderJobStatus:
