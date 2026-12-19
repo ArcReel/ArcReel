@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from types import EllipsisType
 from typing import ClassVar
@@ -55,6 +56,17 @@ _SORA_SIZES_1080P: tuple[str, ...] = ("1080x1920", "1920x1080")
 _SORA_LEGAL_SIZES: tuple[str, ...] = _SORA_SIZES_720P + _SORA_SIZES_1080P
 _SORA_1080P_MIN_SHORT = 1080
 
+_EXPLICIT_SIZE_RE = re.compile(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$")
+
+
+def _explicit_size(resolution: str | None) -> str | None:
+    if not resolution:
+        return None
+    match = _EXPLICIT_SIZE_RE.match(resolution)
+    if match is None:
+        return None
+    return f"{int(match.group(1))}x{int(match.group(2))}"
+
 
 def _video_status(video: object) -> ProviderJobStatus:
     """SDK Video 对象 → canonical 状态。
@@ -94,7 +106,11 @@ def _video_error_message(video: object) -> str:
 def _resolve_size(
     model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | EllipsisType | None
 ) -> str:
-    """按条目上的分辨率与端点合法尺寸吸附，比例优先；未收录时只受端点约束。"""
+    """显式宽高尺寸按配置直通；档位值仍吸附到 Sora 合法尺寸。"""
+    explicit = _explicit_size(resolution)
+    if explicit is not None:
+        logger.info("OpenAI video: model=%s 采用配置分辨率 %s（跳过 sora 档位吸附）", model, explicit)
+        return explicit
     aw, ah = parse_aspect_ratio(aspect_ratio)
     target = aw / ah
     short = resolution_to_short_edge(resolution, tier_map=VIDEO_TIER_SHORT_EDGE)
