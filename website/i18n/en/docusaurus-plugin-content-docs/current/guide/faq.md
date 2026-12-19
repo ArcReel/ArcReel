@@ -118,6 +118,14 @@ The built-in providers, model list, and capability markers currently shown in Se
 
 Do not infer capabilities from the model name alone. After adding or changing a model, reconfirm its media type, call endpoint, and account permissions.
 
+### Can I use BytePlus (ModelArk) for Seedream and Seedance instead of Volcengine Ark? {#byteplus-modelark}
+
+Yes. The built-in Volcengine Ark provider targets the mainland China endpoint and mainland China model IDs. Connect an international BytePlus ModelArk account as a custom provider:
+
+1. Under Settings → Providers & Models, add a [custom provider](./providers.md#custom-providers) using your regional ModelArk API base URL from the BytePlus console (for example, `https://ark.ap-southeast.bytepluses.com/api/v3`) and BytePlus API Key, then add your BytePlus model IDs or inference endpoint IDs.
+2. In Model Settings, verify the call endpoint (`Seedream (1K)` or `Seedream (2K)` for Seedream; `Volcengine Ark (Seedance 1.x)`, `Volcengine Ark (Seedance 2.0)`, or `Volcengine Ark (Seedance 2.5)` for Seedance), link a catalog entry under Model info if needed, and run Trial Run to verify generation.
+3. To use `asset://` asset library references with Seedance 2.0 or 2.5, add a BytePlus (international) account under Settings → Providers & Models → Asset Library Accounts and bind it to that custom provider; see [Asset Libraries and Object Storage](./asset-storage.md#configure-asset-storage).
+
 ### How should I enter the Base URL? {#base-url-format}
 
 Prefer a built-in provider so ArcReel can use its built-in address. For a custom provider, enter the protocol root URL specified in the provider's API documentation. Do not enter a console webpage address or blindly append the same `/v1` or `/v1/messages` suffix to every URL.
