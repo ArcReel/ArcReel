@@ -121,7 +121,7 @@ Image and video models offer an **Image input mode** option under Advanced. It d
 
 The interface shows the parameters in effect. This usually means the range supported by both the catalog and the call endpoint, with the smaller limit for any count. "Not recorded" means ArcReel has no data for that limit.
 
-For OpenAI video endpoints, a resolution configured as explicit width × height pixels is sent as configured instead of being snapped to a built-in Sora tier. Make sure the endpoint accepts that size. Tier values such as `720p` continue to map according to endpoint rules.
+For OpenAI video endpoints, a resolution configured as explicit width × height pixels is sent as configured instead of being snapped to a built-in Sora tier. Make sure the endpoint accepts that size. Pricing still uses the existing Sora tier mapping; requests using tier values such as `720p` are unchanged.
 
 The endpoint protocol determines whether it accepts an audio switch. For editable video models, choose whether the output has audio. Reference video inherits the main route unless you set it separately. Kling v3 Omni always produces silent video from multiple subject references. Duration options are read-only when a ComfyUI endpoint fixes the duration.
 

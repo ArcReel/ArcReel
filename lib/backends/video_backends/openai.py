@@ -114,6 +114,13 @@ def _resolve_size(
     if explicit is not None:
         logger.info("OpenAI video: model=%s 采用配置分辨率 %s（跳过 sora 档位吸附）", model, explicit)
         return explicit
+    return _resolve_sora_size(model, resolution, aspect_ratio, entry=entry)
+
+
+def _resolve_sora_size(
+    model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | EllipsisType | None
+) -> str:
+    """按条目分辨率与 Sora 合法尺寸吸附，供档位请求和计费沿用。"""
     aw, ah = parse_aspect_ratio(aspect_ratio)
     target = aw / ah
     short = resolution_to_short_edge(resolution, tier_map=VIDEO_TIER_SHORT_EDGE)
@@ -227,10 +234,11 @@ class OpenAIVideoBackend(
     ) -> Usage:
         """这次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
 
-        分辨率取下发的 ``size`` 的短边档（如 ``1024x1792`` 记为 1024p），``size`` 与请求构造按模型对应的同一个
-        条目（``entry``）求得。请求没有音轨开关，通道本身不声明音轨维度；模型无声覆盖由共享计量层处理。
+        显式像素尺寸的请求仍按配置直通，但计费分辨率沿用此前的 Sora 档位映射，避免价目表维度失配。
+        请求没有音轨开关，通道本身不声明音轨维度；模型无声覆盖由共享计量层处理。
         """
-        width, _, height = _resolve_size(model, request.resolution, request.aspect_ratio, entry=entry).partition("x")
+        metered_size = _resolve_sora_size(model, request.resolution, request.aspect_ratio, entry=entry)
+        width, _, height = metered_size.partition("x")
         return video_usage(
             request,
             result,
