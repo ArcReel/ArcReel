@@ -297,7 +297,7 @@ Grok TTS 的配音语速范围是 0.7～1.5。超出范围时合成任务在提�
 **选择或适配调用端点**
 
 - **OpenRouter 图片**：为 OpenRouter 图像模型选择「OpenRouter 图片」，以便用同一个端点进行文生图与图生图。
-- **火山方舟**：Seedream 区分「Seedream (1K)」与「Seedream (2K)」。Seedance 按 1.x、2.0 或 2.5 选择对应端点。模型 ID 没写明代际时，例如方舟推理接入点 ID，请手动核对。
+- **火山方舟与 BytePlus（ModelArk）**：内置「火山方舟」默认指向中国大陆站（`https://ark.cn-beijing.volces.com/api/v3`）与国内模型 ID；使用海外 BytePlus ModelArk 账号接入 Seedream 或 Seedance 时，建议添加自定义供应商，填写 BytePlus 控制台对应区域的 API 地址（例如 `https://ark.ap-southeast.bytepluses.com/api/v3`）与 API Key，并添加 BytePlus 模型 ID 或推理接入点 ID。Seedream 区分「Seedream (1K)」与「Seedream (2K)」，Seedance 按 1.x、2.0 或 2.5 选择「火山方舟 (Seedance 1.x / 2.0 / 2.5)」对应端点；模型 ID 未写明代际（例如推理接入点 ID）时请手动核对端点，并在「模型信息」按需关联目录条目。如需在 Seedance 2.0 或 2.5 中配合 BytePlus 供应商素材库以 `asset://` 引用参考图（其他模型仍直接传入图片内容），另在「设置 → 供应商与模型 → 素材库账号」添加「BytePlus（国际站）」账号并绑定到该自定义供应商，见[素材库与对象存储](./asset-storage.md#configure-asset-storage)。
 - **Gemini 视频**：Gemini Omni 使用 Interactions API，与 Veo 调用端点分开。对兼容 Interactions API 的服务，可用「Gemini 视频 (Omni)」并分别覆盖提交与轮询路径。Vertex AI 的调用端点只用于内置供应商。
 - **可灵图片与视频**：按模型支持的 API 版本选择端点。新版 API 分别使用「Kling 图片（新版 API）」与「Kling 视频（新版 API，固定有声）」，均需要 API Key。
 - **阿里百炼 PixVerse 与 Vidu**：PixVerse V6 Max 文生/首帧图生视频使用「阿里百炼（PixVerse 视频）」，Vidu 异步图像生成使用「阿里百炼（Vidu 异步图片）」。内置阿里百炼仅配置常规 API Key 时会走通用域名，使用这两个端点须在「设置 → 供应商与模型 → 阿里百炼 → 高级配置」的「业务空间接口地址（Wan 3.0 / PixVerse / Vidu）」（`wan3_base_url`）填写北京地域业务空间地址（如 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`）。两类端点的首帧与参考图只接受 HTTP/HTTPS 外部图片 URL，传图前需在「设置 → 存储与回收站 → 媒体存储」配置对象存储或实例公网访问地址（纯文生图与文生视频无需配置）。

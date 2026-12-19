@@ -118,6 +118,14 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 
 不要仅根据模型名称猜测能力。新增或调整模型后，应重新确认其媒体类型、调用端点和账号权限。
 
+### 海外账号可以用 BytePlus（ModelArk）接入 Seedream 和 Seedance 吗？ {#byteplus-modelark}
+
+可以。内置「火山方舟」面向中国大陆站接口地址与国内模型 ID；海外 BytePlus ModelArk 账号请按自定义供应商接入：
+
+1. 在「设置 → 供应商与模型」添加[自定义供应商](./providers.md#custom-providers)，接口地址填 BytePlus 控制台对应区域的 ModelArk API 地址（例如 `https://ark.ap-southeast.bytepluses.com/api/v3`），填 BytePlus API Key，添加 BytePlus 模型 ID 或推理接入点 ID。
+2. 在「模型设置」核对调用端点：Seedream 选「Seedream (1K)」或「Seedream (2K)」，Seedance 选对应的「火山方舟 (Seedance 1.x / 2.0 / 2.5)」，按需在「模型信息」关联目录条目，再用「试生成」验证真实调用。
+3. 如需在 Seedance 2.0 / 2.5 使用素材库 `asset://` 引用，在「设置 → 供应商与模型 → 素材库账号」添加「BytePlus（国际站）」账号并绑定到该自定义供应商，见[素材库与对象存储](./asset-storage.md#configure-asset-storage)。
+
 ### Base URL 应该怎样填写？ {#base-url-format}
 
 优先选择内置供应商，让 ArcReel 使用内置地址。自定义供应商应填写服务商 API 文档给出的协议根地址，不要填写控制台网页地址，也不要盲目为所有地址追加同一个 `/v1` 或 `/v1/messages` 后缀。
