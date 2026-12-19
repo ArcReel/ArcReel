@@ -30,9 +30,29 @@ ArcReel Agent 支持两类来源：
 
 > 统一供应商 API 密钥仅通过受控会话子进程环境或会话级临时配置注入，不会写入全局进程环境，也不会修改宿主机既有的 CLI 配置文件。
 
-同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同 Harness 下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层 Harness，请新建会话。模型选择器中的收藏对所有会话生效。所选权限模式不受当前 Harness 支持时，会话改用 Harness 支持的更安全档位，对话栏显示实际档位与原因；Harness 无法强制执行 `approval-required` 时，会话拒绝启动，不会降级。
+同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同 Harness 下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层 Harness，请新建会话。模型选择器中的收藏对所有会话生效。所选权限模式不受当前 Harness 支持时，会话降级到 Harness 支持的最接近且更安全的档位，对话栏显示实际档位与原因；不存在可用的更安全档位，或 Harness 无法强制执行 `approval-required` 时，会话拒绝启动，不会自动升级或降级。各档位放行规则与 `root` 环境限制见[权限档位与降级说明](#permission-modes)。
 
 Agent 申请生成宫格联合图时，审批卡列出可生成的镜头和跳过原因。`submit_generation` 仅提交符合条件的组，费用只按这些组估算。
+
+### 权限档位与降级说明 {#permission-modes}
+
+内嵌会话按工具声明的风险类别（只读、编辑、付费生成、删除覆盖）执行审批。包含多项操作的批次按其中最高风险审批一次；拒绝批次不会写入数据，也不会发送上游请求。
+
+| 权限模式 | 界面名称 | 自动放行（ArcReel 工具） | 仍需弹窗审批 |
+| --- | --- | --- | --- |
+| `approval-required` | 每次审批 | 仅只读操作 | 编辑、付费生成、删除覆盖 |
+| `auto-accept-edits` | 自动接受编辑 | 只读与编辑 | 付费生成（含批量生成）、删除覆盖 |
+| `auto`（默认） | 智能放行 | 优先委托 Harness 原生判断；无原生判断时放行只读、编辑与付费生成 | 原生判断标记需确认的调用；无原生判断时仅删除覆盖 |
+| `full-access` | 完全访问 | 全部操作 | 无 |
+
+审批卡仅对**项目编辑（`edit`）和 Harness 文件写入（`file_write`）**提供「本会话都允许」，两类分别授权，授权后当前会话内同类操作不再弹窗；收紧权限档位后需要重新授权。付费生成（`generate`，含批量生成）、删除覆盖、命令执行以及第三方 MCP 工具的交互式授权（`mcp_elicitation`）均不提供「本会话都允许」，当前档位未自动放行时每次仍需单独确认。
+
+**Docker 与 `root` 环境下的权限限制及处理**：
+
+官方 Docker 镜像在启动入口修正挂载目录属主后会切换到非 root 用户（`arcreel`，UID 1000）运行，Claude Code 可完整使用含「完全访问」在内的全部四档权限。若在自定义环境或旧版镜像中以 `root` 身份运行服务（`euid == 0`），Claude Code 会禁用「完全访问」并保留「每次审批」「自动接受编辑」「智能放行」，选择「完全访问」时自动降级为「智能放行」并在界面提示原因；此外，若所用的 Claude Code CLI 或账号不支持原生「智能放行」，会话初始化时会回退到「自动接受编辑」，此时付费生成每次仍会弹窗审批。详见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。如需恢复完整四档或减少弹窗，可选用以下方式：
+
+- **使用新版官方 Docker 镜像或非 root 用户运行**：避免以 `root` 身份启动服务，即可在 Claude Code 中启用「完全访问」。
+- **改用不受 `root` 限制的 Harness**：Codex 与 Pi 在 `root` 环境下仍支持全部四档权限。官方 Docker 镜像已预置独立 Pi（`/opt/pi`）与 Node.js；使用统一供应商的 Anthropic Messages 或 OpenAI Responses 文本模型时，可在「我的 Agent」编辑对应 Agent 将 Harness 切换为 **Pi**，或直接选用由 Pi 承载的 OpenAI Chat Completions / Gemini 文本模型。
 
 ### 排队、插话与改写消息 {#queued-messages}
 
@@ -60,15 +80,6 @@ Agent 工作时，你可以继续发消息。服务器保存待发消息，重�
 
 同一供应商可以供多个 Agent 使用。点击卡片上的「复制 Agent」，再编辑副本的名称、模型范围或推理强度。对话栏按 Agent 列出可用模型，每个 Agent 的收藏独立保存。新会话中选择的 Agent、模型和推理强度会同步到设置。删除默认 Agent 时，系统按创建顺序选择下一个可用的 Agent。删除 Agent 不会删除聊天记录。
 
-要连接外部 Agent，请打开「设置 → Agent → 外部接入」。访问 `/mcp` 需要以 `arc-` 开头的访问令牌。创建后请立即保存完整令牌。令牌列表只显示前缀。
-
-- 选择「自动配置」后，准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
-- 选择「手动配置」后，先确认令牌有效，或点击「创建访问令牌」。页面会显示当前实例的 `/mcp` 端点。选择客户端，复制命令或配置。在本页刚创建的令牌会自动填入，请勿分享含令牌的内容或将它提交到代码仓库。点击「隐藏令牌」、吊销该令牌、离开或刷新页面都会清除临时填入的令牌。看到 `<YOUR_ARC_TOKEN>` 时，请手动替换为完整令牌。
-  - **Claude Code** 在终端运行复制的命令。
-  - **Codex** 将配置写入 `~/.codex/config.toml`。如果配置中使用了 `bearer_token_env_var`，启动前在同一终端运行 `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>`。
-  - **Cursor** 将配置写入 `.cursor/mcp.json`。
-  - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
-
 Docker 运行镜像预置独立 [Pi 发行包](https://github.com/earendil-works/pi/releases)（`/opt/pi`）和 Node.js，仅配置统一供应商 API 密钥即可开箱即用；Claude Code、Codex、Antigravity 与其他本地 ACP 程序直接复用当前运行环境（源码部署为宿主机，Docker 部署为容器内安装或挂载的可执行文件）的 `PATH` 或显式配置路径（本地 ACP 预设支持从官方 ACP Registry 动态发现并本地缓存）。若源码部署需要自行安装 Pi，可使用 `npm install -g @earendil-works/pi-coding-agent`。
 
 ArcReel 依次查找显式配置的路径、对应环境变量和登录 Shell 的 `PATH`。使用供应商密钥调用 Pi 时，ArcReel 会探测版本以选择密钥引用格式；若包装脚本未输出版本号，则默认采用现代显式环境变量引用格式。
@@ -91,13 +102,28 @@ ArcReel 的订阅登录严格委托各 Harness 官方未修改 CLI 流程，不�
 
 > **团队共享自托管实例建议使用允许团队使用的商业/按量统一供应商 API 密钥**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号或限个人单席位的 API 订阅套餐（例如火山方舟 Agent Plan 等个人套餐条款同样限制密钥仅限本人单席位使用）。具体席位与共享权限以各模型厂商的服务条款为准；按量统一供应商密钥也便于在「设置 → 用量与费用」中查看按量调用的估算费用。
 
-## 3. 统一 MCP 服务登记 {#mcp-registry}
+## 3. 统一 MCP 服务与外部 Agent 接入 {#mcp-registry}
 
 内嵌会话启动时自动挂载内置 `arcreel` 回环 Streamable HTTP MCP 服务（仅监听 `127.0.0.1`，使用可吊销 `Authorization: Bearer` 请求头鉴权），与外部 `/mcp` 共享同一套单源 Agent 工具集及统一的异步批次句柄契约。
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
 升级后请检查已保存的授权规则。查询视频报价用 `estimate_generation`，提交付费批次用 `submit_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+
+### 3.1 外部 Agent 接入 ArcReel（远程 MCP） {#external-agent-mcp}
+
+要连接外部 Agent，请打开「设置 → Agent → 外部接入」。访问 `/mcp` 需要以 `arc-` 开头的访问令牌。创建后请立即保存完整令牌。令牌列表只显示前缀。
+
+- 选择「自动配置」后，准备好令牌，将提示词复制给外部 Agent。它会安装 `ArcReel/skills`、配置 `/mcp`、提示你提供令牌，并调用 `list_projects` 验证连接。
+- 选择「手动配置」后，先确认令牌有效，或点击「创建访问令牌」。页面会显示当前实例的 `/mcp` 端点。选择客户端，复制命令或配置。在本页刚创建的令牌会自动填入，请勿分享含令牌的内容或将它提交到代码仓库。点击「隐藏令牌」、吊销该令牌、离开或刷新页面都会清除临时填入的令牌。看到 `<YOUR_ARC_TOKEN>` 时，请手动替换为完整令牌。
+  - **Claude Code** 在终端运行复制的命令。
+  - **Codex** 将配置写入 `~/.codex/config.toml`。如果配置中使用了 `bearer_token_env_var`，启动前在同一终端运行 `export ARCREEL_API_KEY=<YOUR_ARC_TOKEN>`。
+  - **Cursor** 将配置写入 `.cursor/mcp.json`。
+  - **通用 JSON** 适用于支持 Streamable HTTP 的其他 MCP 客户端。
+
+远程访问与反向代理要求（HTTPS、SSE 长连接、`CORS_ORIGINS` 白名单以及即使 `AUTH_ENABLED=false` 也必须携带 `arc-` 令牌）见[环境变量](../ops/deployment.md#environment-variables)。
+
+### 3.2 为内嵌 Agent 登记第三方 MCP 服务 {#third-party-mcp}
 
 打开「设置 → Agent → MCP 服务」时，默认选中「整个实例（所有项目）」，在此范围内的修改会影响所有项目。只想修改某个项目时，先在「服务生效范围」中选中该项目，核对项目名后再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 
