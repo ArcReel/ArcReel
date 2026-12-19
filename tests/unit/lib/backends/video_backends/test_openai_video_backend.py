@@ -110,6 +110,39 @@ class TestOutboundWireAndGeneration:
         assert retrieve.call_count == 1
         assert content.call_count == 1
 
+    @pytest.mark.parametrize(
+        ("resolution", "expected"),
+        [
+            ("704x1280", "704x1280"),
+            ("704 X 1280", "704x1280"),
+            ("704×1280", "704x1280"),
+            ("704*1280", "704x1280"),
+            ("0x0", "720x1280"),
+            ("0x1280", "720x1280"),
+            ("704x0", "720x1280"),
+            (None, "720x1280"),
+            ("720p", "720x1280"),
+            ("1080p", "1080x1920"),
+            ("704", "720x1280"),
+        ],
+    )
+    async def test_resolution_is_sent_or_snapped_by_format(
+        self, tmp_path: Path, resolution: str | None, expected: str
+    ):
+        with capture_http() as router, bounded_poll_clock():
+            create, _, _ = _wire_completed(router)
+            await _backend("wan-model").generate(
+                VideoGenerationRequest(
+                    prompt="test",
+                    output_path=tmp_path / "out.mp4",
+                    aspect_ratio="9:16",
+                    resolution=resolution,
+                    duration_seconds=8,
+                )
+            )
+
+        assert request_form_fields(only_request(create))["size"] == expected
+
     async def test_image_to_video_uploads_multipart_and_offloads_file_read(self, tmp_path: Path, monkeypatch):
         start_image = tmp_path / "start.png"
         raw = image_bytes()
