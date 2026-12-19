@@ -118,7 +118,12 @@ def _resolve_size(
 
 
 def _resolve_sora_size(
-    model: str, resolution: str | None, aspect_ratio: str, *, entry: CatalogEntry | EllipsisType | None
+    model: str,
+    resolution: str | None,
+    aspect_ratio: str,
+    *,
+    entry: CatalogEntry | EllipsisType | None,
+    warn_on_snap: bool = True,
 ) -> str:
     """按条目分辨率与 Sora 合法尺寸吸附，供档位请求和计费沿用。"""
     aw, ah = parse_aspect_ratio(aspect_ratio)
@@ -136,7 +141,7 @@ def _resolve_sora_size(
     supported_shorts = [720, _SORA_1080P_MIN_SHORT] if ceiling >= 1080 else [720]
     achieved_short = min(supported_shorts, key=lambda s: (abs(s - short), -s))
     legal = _SORA_SIZES_1080P if achieved_short == _SORA_1080P_MIN_SHORT else _SORA_SIZES_720P
-    if short > achieved_short:
+    if warn_on_snap and short > achieved_short:
         logger.warning(
             "OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）",
             model,
@@ -151,7 +156,7 @@ def _resolve_sora_size(
 
     chosen = min(legal, key=_score)
     cw, ch = (int(x) for x in chosen.split("x"))
-    if abs(cw / ch - target) > 0.01:
+    if warn_on_snap and abs(cw / ch - target) > 0.01:
         logger.warning(
             "OpenAI video: aspect_ratio=%s 无精确 sora 档，吸附到 %s（比例偏差，输出非项目设定比例）",
             aspect_ratio,
@@ -237,7 +242,9 @@ class OpenAIVideoBackend(
         显式像素尺寸的请求仍按配置直通，但计费分辨率沿用此前的 Sora 档位映射，避免价目表维度失配。
         请求没有音轨开关，通道本身不声明音轨维度；模型无声覆盖由共享计量层处理。
         """
-        metered_size = _resolve_sora_size(model, request.resolution, request.aspect_ratio, entry=entry)
+        metered_size = _resolve_sora_size(
+            model, request.resolution, request.aspect_ratio, entry=entry, warn_on_snap=False
+        )
         width, _, height = metered_size.partition("x")
         return video_usage(
             request,
