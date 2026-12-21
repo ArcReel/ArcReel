@@ -474,7 +474,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 async with ClientSession(s2c_recv, c2s_send) as stdio_client:
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
-                    assert tools == set(SESSION_ALLOWED_TOOL_IDS)
+                    assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
                     ok = await stdio_client.call_tool("get_project_content", {})
                     assert ok.is_error is False
                     assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
@@ -496,7 +496,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
             ):
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
-                assert tools == set(SESSION_ALLOWED_TOOL_IDS)
+                assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
 
 
 async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:

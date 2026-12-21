@@ -83,4 +83,4 @@ async def test_session_mcp_stdio_bridge_real_subprocess_handshake(
             tools_result = await proc_client.list_tools()
 
     tool_names = {tool.name for tool in tools_result.tools}
-    assert tool_names == set(SESSION_ALLOWED_TOOL_IDS)
+    assert tool_names == set(SESSION_ALLOWED_TOOL_IDS) - {"memory_save", "memory_forget"}
