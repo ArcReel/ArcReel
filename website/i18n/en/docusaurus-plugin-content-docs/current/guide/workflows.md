@@ -294,7 +294,7 @@ Adapt these stages to your project. You can create a blank script and write dial
 
 Episode planning and script writing show the current phase and elapsed time. After 15 seconds, the workspace reminds you that you can switch pages while the task runs.
 
-Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**. You can also choose **Split with AI** to have the text model split the remaining text. Review the scope and cost before confirming. Each episode owns its copy of the text. Changes to the full source leave these copies intact.
+Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**. You can also choose **Split with AI** to have the text model split the remaining text. Review the scope and cost before confirming. Each episode owns its copy of the text. Changes to the full source leave these copies intact. After the final split, you can still read and search the full text in **Source & episodes** or select **Import** to add more text.
 
 In the episode’s **Script** stage, save the episode source and select **Generate script**. Check the scope and cost before confirming. For a complete script, open the **···** menu for **Continue writing** or **Rewrite entire episode**. You only need a text model. Each complete shot appears in the script with its visual prompts.
 
@@ -353,7 +353,7 @@ Check references and speakers against registered assets. In reference-to-video p
 
 ### Stage 3: Asset sheets {#stage-reference-assets}
 
-In **Project assets**, you can create characters, scenes, props and ad products before adding an episode. Filter by type, name or sheet status. Select an episode to show its assets first. Other cards show **Not in this episode**. Episode numbers follow broadcast order, so you can distinguish episodes with the same title.
+In **Project assets**, you can create characters, scenes, props and ad products before adding an episode. The default is **All episodes**. Filter by type, name or sheet status. Select an episode to show its assets first. Other cards show **Not in this episode**. Episode numbers follow broadcast order, so you can distinguish episodes with the same title.
 
 The sidebar and progress ring show how many base assets have usable sheets out of the total. Stale sheets still count as usable. Episode batches include character looks separately. Hover over a pending card and choose **Generate Asset Sheet** to review the estimate and confirm.
 

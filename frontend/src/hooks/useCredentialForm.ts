@@ -7,8 +7,7 @@ export function useCredentialForm(
 ) {
   const authMode: AgentAuthMode = initial?.source_kind === "local_acp" ? "local_acp" : "oauth";
   const engineKind = initial?.engine_kind ?? (authMode === "local_acp" ? "acp" : "claude_code");
-  const [effort, setEffort] = useState(initial?.reasoning_effort ?? null);
-  const [presetId, setPresetId] = useState<string>(initial?.preset_id ?? "");
+  const [effort, setEffort] = useState(initial?.reasoning_effort ?? "medium");
   const [cliPath, setCliPath] = useState<string>(initial?.cli_path ?? "");
   const [cliArgs, setCliArgs] = useState<string[]>(initial?.cli_args ? [...initial.cli_args] : []);
   const [displayName, setDisplayName] = useState<string>(initial?.display_name ?? "");
@@ -17,8 +16,7 @@ export function useCredentialForm(
   const [models, setModels] = useState<string[]>(initial?.models ?? []);
 
   const isDirty = (init: Partial<CreateAgentRequest> | undefined): boolean =>
-    effort !== (init?.reasoning_effort ?? null) ||
-    presetId !== (init?.preset_id ?? "") ||
+    effort !== (init?.reasoning_effort ?? "medium") ||
     cliPath !== (init?.cli_path ?? "") ||
     JSON.stringify(cliArgs) !== JSON.stringify(init?.cli_args ?? []) ||
     displayName !== (init?.display_name ?? "") ||
@@ -30,7 +28,6 @@ export function useCredentialForm(
     reasoning_effort: effort,
     billing_mode: "subscription",
     engine_kind: authMode === "local_acp" ? "acp" : engineKind || "claude_code",
-    preset_id: presetId || undefined,
     display_name: displayName.trim() || undefined,
     cli_path: authMode === "local_acp" && cliPath.trim() ? cliPath.trim() : undefined,
     cli_args: authMode === "local_acp" ? cliArgs : undefined,
@@ -41,14 +38,12 @@ export function useCredentialForm(
   return {
     authMode,
     engineKind, effort, setEffort,
-    presetId,
     cliPath,
     cliArgs,
     displayName,
     model,
     models,
     setModels,
-    setPresetId,
     setCliPath,
     setCliArgs,
     setDisplayName,

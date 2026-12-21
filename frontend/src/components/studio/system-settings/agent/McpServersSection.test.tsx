@@ -77,6 +77,7 @@ describe("McpServersSection", () => {
     });
 
     render(<McpServersSection />);
+    expect(screen.getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
     expect(await screen.findByText("Context7 Docs")).toBeInTheDocument();
     expect(screen.getByText(/1 项加密密钥/)).toBeInTheDocument();
 
@@ -136,4 +137,19 @@ it("fills query secrets and independent HTTP headers into their own fields", asy
       secret_headers: { TOKEN: "TOKEN-value" },
     }),
   );
+});
+
+it("keeps the stored OAuth mode on edit without offering a relay selector", async () => {
+  const row = { ...sampleServer, oauth: { ...sampleServer.oauth, enabled: true, relay_mode: "reverse_relay" as const } };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [row], effective: [] });
+  const patch = vi.spyOn(API, "updateMcpServer").mockResolvedValue(row);
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  expect(screen.getByLabelText("客户端 ID")).toBeVisible();
+  expect(screen.queryByText("OAuth 中继模式")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "Docs" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(patch).toHaveBeenCalledWith(row.id, expect.objectContaining({
+    oauth: expect.objectContaining({ relay_mode: "reverse_relay" }),
+  }));
 });

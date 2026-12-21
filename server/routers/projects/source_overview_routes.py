@@ -8,10 +8,12 @@ from pydantic import BaseModel, Field
 
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
+    ExhaustedSource,
+    Remainder,
     SourceEdit,
     cut_episodes,
     read_episode_source,
-    read_remainder,
+    read_whole_source,
     set_episode_source_text,
 )
 from lib.infra.api_errors import ConflictError, NotFoundError
@@ -122,9 +124,9 @@ async def preview_source(name: str, file: UploadFile, _t: Translator):
 
 
 @router.get("/projects/{name}/whole-source")
-async def whole_source(name: str, _t: Translator):
+async def whole_source(name: str, _t: Translator) -> Remainder | ExhaustedSource | None:
     try:
-        return await asyncio.to_thread(read_remainder, get_project_manager(), name)
+        return await asyncio.to_thread(read_whole_source, get_project_manager(), name)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t) from exc
     except FileNotFoundError as exc:
@@ -147,6 +149,15 @@ async def cut_source(name: str, req: SplitRequest, _t: Translator):
         return {"episode": ids[0], "cursor": cursor, "source_exhausted": exhausted}
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t) from exc
+
+
+@router.post("/projects/{name}/overview/generate", dependencies=[Depends(require_project_migration_ok)])
+async def generate_overview(name: str, _t: Translator, names: DisplayNamesCatalog):
+    """按需补全空白故事设定，保留已保存的内容。"""
+    manager = get_project_manager()
+    if not await asyncio.to_thread(manager.project_exists, name):
+        raise NotFoundError("project_not_found", name=name)
+    return await initial_overview(manager, name, _t, names, include_updated_at=True)
 
 
 @router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])

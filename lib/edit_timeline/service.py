@@ -46,7 +46,7 @@ from lib.edit_timeline.sources import (
     episode_sources,
     load_episode_script_units,
     load_episode_sources,
-    prepare_remote_media,
+    prepare_media,
 )
 from lib.edit_timeline.store import EditTimelineStore
 from lib.generation.render_lane import is_render_task_type
@@ -311,7 +311,7 @@ class EditTimelineService:
         create = self._create_from_script_sync
         result = await run_sync_transaction(create, project_name, episode, normalized, author, pending)
         if result is None:
-            await prepare_remote_media(self._projects, project_name, pending)
+            await prepare_media(self._projects, project_name, pending)
             result = await run_sync_transaction(create, project_name, episode, normalized, author, None)
             assert result is not None
         return result

@@ -21,7 +21,7 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
   }, [t]);
 
   const tasks = useTasksStore(useShallow(selectRecentTasks));
-  const connected = useTasksStore((s) => s.connected);
+  const connected = useTasksStore((s) => s.connected && s.refreshScope?.projectName === projectName);
   const projectData = useProjectsStore((s) => s.currentProjectData);
   const projectDataRef = useRef(projectData);
   useEffect(() => {
@@ -30,7 +30,6 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
 
   const prevStatusRef = useRef<Map<string, TaskStatus>>(new Map());
   const seededRef = useRef(false);
-  const lastSeenProjectNameRef = useRef<string | null | undefined>(projectName);
   const requestScope = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -42,8 +41,6 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
   }, [projectName]);
 
   useEffect(() => {
-    const isTransitionCommit = lastSeenProjectNameRef.current !== projectName;
-    lastSeenProjectNameRef.current = projectName;
     if (!connected) return;
     const prev = prevStatusRef.current;
     const next = new Map<string, TaskStatus>();
@@ -105,9 +102,7 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
       next.set(tk.task_id, tk.status);
     }
     prevStatusRef.current = next;
-    if (!isTransitionCommit) {
-      seededRef.current = true;
-    }
+    seededRef.current = true;
     const signal = requestScope.current?.signal;
     if (pending.size && projectName && signal) {
       const locate = async () => {

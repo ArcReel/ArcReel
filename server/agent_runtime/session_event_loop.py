@@ -59,7 +59,7 @@ class SessionEventLoop:
                     await self.record_turn_usage(managed, "error")
                     await self._host.persist_status(managed.session_id, "error")
                 finally:
-                    managed.status = "error"
+                    managed.settle("error")
                     self._host._lifecycle.detach_resident(managed)
                     managed.channel.broadcast(
                         {
@@ -87,7 +87,7 @@ class SessionEventLoop:
             if managed.turn_result is not None
             else ("interrupted" if managed.interrupt_requested else "idle")
         )
-        managed.status = final_status
+        managed.settle(final_status)
         try:
             await self._host.persist_status(managed.session_id, final_status)
         except SQLAlchemyError, OSError:
@@ -260,7 +260,7 @@ class SessionEventLoop:
                 else ("interrupted" if managed.interrupt_requested else "completed")
             )
             managed.interrupt_requested = False
-            managed.status = final_status
+            managed.settle(final_status)
             await self._host.persist_status(managed.session_id, final_status)
             epoch = managed._running_epoch
             revision = self._host.config_revision(managed.session_id)

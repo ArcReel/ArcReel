@@ -14,7 +14,6 @@ import { useStudio, useStudioAgent } from "./studio-context";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import type { StudioLocation } from "./studio-location";
 
-/** 草稿引用的对象：随画布选中项变化，首次输入时冻结。 */
 function refFromLocation(location: StudioLocation): DraftRef | null {
   const selection = location.selection;
   if (selection?.kind === "asset") return { kind: "asset", asset_type: selection.asset_type, asset_id: selection.asset_id };
@@ -124,7 +123,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
       )}
     >
       <div className="flex min-h-0 flex-1 flex-col">
-        <AgentHeader child={openSubagent} onClose={closeAgent} />
+        <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
         {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
         <SubagentNavContext.Provider value={enter}>
           <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">

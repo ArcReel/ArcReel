@@ -9,6 +9,7 @@ import json
 import logging
 import os
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -53,12 +54,11 @@ from lib.db.base import dt_to_iso
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.video_request_facts import ResolutionOverride, VideoRequestFactsError
-from lib.i18n import render_message, translate_or
+from lib.i18n import _, render_message, translate_or
 from lib.infra.api_errors import BadRequestError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from server.http.auth import reject_embedded_agent
-from server.http.dependencies import get_config_service
 from server.http.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
@@ -452,32 +452,47 @@ def _image_quality_options(provider_id: str, model_id: str) -> list[str]:
 
 @router.get("", response_model=ProvidersListResponse)
 async def list_providers(
-    _t: Translator,
     locale: Locale,
-    svc: Annotated[ConfigService, Depends(get_config_service)],
-) -> ProvidersListResponse:
-    """返回所有供应商及其状态。"""
-    statuses = await svc.get_all_providers_status()
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    """Only readiness and credential counts vary with DB state in this projection."""
+    repo = CredentialRepository(session)
+    active = await repo.get_active_credentials_bulk()
+    counts = await repo.count_by_provider_bulk()
+    state = tuple(
+        (name, catalog.provider_revision(name), name in active, counts.get(name, 0)) for name in PROVIDER_REGISTRY
+    )
+    return Response(_providers_json(locale, state), media_type="application/json")
+
+
+@lru_cache(maxsize=8)
+def _providers_json(locale: str, state: tuple[tuple[str, object | None, bool, int], ...]) -> bytes:
+    """Cache validated bytes only. No credential objects or request state are retained."""
     providers = []
-    for s in statuses:
-        meta = PROVIDER_REGISTRY.get(s.name)
+    for name, _revision, ready, count in state:
+        meta = PROVIDER_REGISTRY[name]
         models: dict[str, ModelInfoResponse] = {}
-        for mid, minfo in (s.models or {}).items():
+        for mid, model in catalog.list_models(name).items():
             silent = VideoAudioMode.ALWAYS_OFF.value
-            media_type = minfo.get("media_type", "")
-            vcaps = _video_model_caps(s.name, mid) if media_type == "video" else None
+            media_type = model.media_type
+            vcaps = _video_model_caps(name, mid) if media_type == "video" else None
             audio_track = vcaps.audio_track_for_route("i2v").value if vcaps is not None else silent
             reference_route_audio_track = vcaps.audio_track_for_route("r2v").value if vcaps is not None else silent
             reference_audio_mode = vcaps.reference_audio_mode.value if vcaps is not None else "none"
             routes, default_route = effective_builtin_agent_protocols(
-                s.name,
+                name,
                 media_type=media_type,
-                model_protocols=minfo.get("agent_protocols"),
-                model_default=minfo.get("default_agent_protocol"),
+                model_protocols=model.agent_protocols,
+                model_default=model.default_agent_protocol,
             )
             models[mid] = ModelInfoResponse(
-                **{k: v for k, v in minfo.items() if k not in ("agent_protocols", "default_agent_protocol")},
-                qualities=_image_quality_options(s.name, mid) if media_type == "image" else [],
+                display_name=model.display_name,
+                media_type=media_type,
+                capabilities=list(model.capabilities),
+                default=model.default,
+                supported_durations=model.supported_durations,
+                resolutions=model.resolutions,
+                qualities=_image_quality_options(name, mid) if media_type == "image" else [],
                 audio_track=audio_track,
                 reference_route_audio_track=reference_route_audio_track,
                 voice_consistency=derive_voice_consistency(
@@ -491,20 +506,20 @@ async def list_providers(
             )
         providers.append(
             ProviderSummary(
-                id=s.name,
-                display_name=translate_or(f"provider_name_{s.name}", s.display_name, locale),
-                description=_t(f"provider_desc_{s.name}"),
-                status=s.status,
-                media_types=s.media_types,
-                capabilities=s.capabilities,
-                credential_count=s.credential_count,
+                id=name,
+                display_name=translate_or(f"provider_name_{name}", meta.display_name, locale),
+                description=_(f"provider_desc_{name}", locale=locale),
+                status="ready" if ready else "unconfigured",
+                media_types=sorted({m.media_type for m in models.values()}),
+                capabilities=sorted({c for m in models.values() for c in m.capabilities}),
+                credential_count=count,
                 models=models,
-                agent_protocols=list(meta.agent_protocols) if meta is not None else [],
-                default_agent_protocol=meta.default_agent_protocol if meta is not None else None,
-                **_vendor_metadata(s.name, locale, fallback_name=s.display_name),
+                agent_protocols=list(meta.agent_protocols),
+                default_agent_protocol=meta.default_agent_protocol,
+                **_vendor_metadata(name, locale, fallback_name=meta.display_name),
             )
         )
-    return ProvidersListResponse(providers=providers)
+    return ProvidersListResponse(providers=providers).model_dump_json().encode()
 
 
 @router.get("/video-capabilities")

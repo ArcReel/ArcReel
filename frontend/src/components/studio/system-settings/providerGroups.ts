@@ -10,6 +10,7 @@ interface Plan {
   media: string[];
   models: number;
   displayName?: string;
+  description?: string;
   sponsor?: ProviderInfo["sponsor"];
 }
 
@@ -48,6 +49,7 @@ export function providerGroups(
       media: provider.media_types,
       models: Object.keys(provider.models).length,
       displayName: provider.display_name,
+      description: provider.description,
       sponsor: provider.sponsor,
       configured: provider.status === "ready",
     });

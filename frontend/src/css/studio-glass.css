@@ -114,7 +114,7 @@ html[data-studio-glass] {
     --sg-glass-ink-2: #414752;
 
     --sg-ok: #23804C;
-    --sg-warn: #9A6200;
+    --sg-warn: #8C5800;
     --sg-err: #C0392F;
 }
 
@@ -377,8 +377,6 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     column-gap: 0;
 
     & > [data-testid="studio-sidebar"] { grid-column: 1; margin-right: var(--studio-gap); }
-    /* 外层裁切，内部始终按最终列宽排版，避免收起面板时挤压标签。 */
-    &[data-sidebar="full"] [data-sidebar-inner] { width: calc(var(--sg-sidebar-full-w, 240px) - 1rem); }
     & > [data-testid="studio-workarea"] { grid-column: 3; }
     & .sg-resize { opacity: 0; pointer-events: none; }
 }
@@ -560,7 +558,7 @@ html:not([data-sg-motion="reduce"]) .sg-press:active:not(:disabled, :focus-visib
     pointer-events: none;
     background: var(--sg-glass-thumb);
     box-shadow: var(--sg-glass-thumb-shadow);
-    transition: transform 265ms var(--sg-ease-spring), width 265ms var(--sg-ease-spring);
+    transition: transform 265ms var(--sg-ease-out), width 265ms var(--sg-ease-out);
 }
 .sg-seg:has(:focus-visible) .sg-seg-thumb, [data-sg-motion="reduce"] .sg-seg-thumb { transition: none; }
 .sg-orb {

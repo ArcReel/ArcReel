@@ -32,6 +32,19 @@ async def runtime(tmp_path, file_db_factory):
         await service.shutdown()
 
 
+async def test_explicit_references_reach_agent_but_not_session_title(runtime):
+    from lib.project.focus import AssetTarget, ShotTarget
+
+    service, _ = runtime
+    result = await service.send_or_create(
+        "demo",
+        "Make it rain",
+        references=[ShotTarget(episode_id=2, shot_id="B02"), AssetTarget(asset_type="prop", asset_id="Umbrella")],
+    )
+    assert (await service.meta_store.get(result["session_id"])).title == "Make it rain"
+    assert result["entry"]["content"][0]["text"] == "Make it rain\n@episode/2/shot/B02\n@prop/Umbrella"
+
+
 async def test_new_session_uses_global_permission_when_omitted(runtime, file_db_factory):
     service, driver = runtime
     async with file_db_factory() as db:
@@ -57,6 +70,7 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     assert driver.opened_specs[-1].permission_mode == "approval-required"
     persisted = await service.meta_store.get(meta.id)
     assert persisted.agent_id == conn.id
+    assert persisted.reasoning_effort == "medium"
     assert persisted.permission_mode == "approval-required"
 
 
@@ -167,6 +181,7 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
         await waiting.wait()
     [listed] = await service.list_sessions("demo")
     assert (listed.status, listed.attention) == ("running", "approval")
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("waiting", None, "resident")
 
     await service.respond_approval(meta.id, "gen", ApprovalResolution(decision="allow_once"))
     async with asyncio.timeout(5):
@@ -174,8 +189,15 @@ async def test_closed_panel_reads_status_and_pending_approval_from_project_activ
         await completed.wait()
     [listed] = await service.list_sessions("demo")
     assert (listed.status, listed.attention) == ("completed", None)
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("idle", "completed", "resident")
+    await service.session_manager.close_session(meta.id)
+    [listed] = await service.list_sessions("demo")
+    assert (listed.activity, listed.last_outcome, listed.process_status) == ("idle", "completed", "detached")
     assert {project for project, _ in activity} == {"demo"}
-    assert [(p["status"], p["attention"]) for _, p in activity][-2:] == [("running", None), ("completed", None)]
+    assert [(p["status"], p["attention"]) for _, p in activity if p["process_status"] == "resident"][-2:] == [
+        ("running", None),
+        ("completed", None),
+    ]
 
 
 async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_projects(runtime, tmp_path, file_db_factory):
@@ -231,10 +253,11 @@ async def test_lobby_capsule_lists_live_running_or_waiting_sessions_across_proje
     async with asyncio.timeout(5):
         await asyncio.gather(approval.wait(), completed.wait())
     assert await active() == expected
-    # 驻留会话出错后仍需从大厅定位；恢复后立刻从错误计数中移除。
+    # 驻留进程上次出错或已完成，都不计入活跃会话。
     resident = service.session_manager.sessions[finished.id]
     resident.status = "error"
-    assert await active() == expected | {("demo", finished.id, "已结束", "error", None)}
+    assert await active() == expected
+    assert (await service.get_session(finished.id)).last_outcome == "error"
     resident.status = "completed"
     assert await active() == expected
 

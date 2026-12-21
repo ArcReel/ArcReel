@@ -448,3 +448,40 @@ async def test_close_with_interrupt_value_error_still_shuts_down_subprocess(monk
     await handle.close(interrupt_first=True)
 
     assert proc.reaped.is_set()
+
+
+async def test_unknown_effort_flag_restarts_before_sending_user_input(monkeypatch, tmp_path):
+    processes = []
+
+    async def spawn(*args, **kwargs):
+        proc = CliProcess(args)
+        processes.append(proc)
+        if "--effort" in args:
+
+            def reject(raw):
+                proc.stderr.feed_data(b"unknown option --effort\n")
+                proc.exit(1)
+
+            proc.stdin.write.side_effect = reject
+        return proc
+
+    stub_cli_spawn(monkeypatch, spawn)
+    handle = await ClaudeCodeDriver(default_cli_path=sys.executable).open_session(
+        EngineSessionSpec(
+            session_id="s",
+            project_name="p",
+            data_root=tmp_path,
+            project_cwd=tmp_path,
+            user_id="u",
+            reasoning_effort="high",
+        )
+    )
+    try:
+        await handle.start()
+        await handle.send_message("hello", message_uuid="message")
+        first, second = processes
+        assert "--effort" in first.argv
+        assert "--effort" not in second.argv
+        assert second.written[-1]["message"]["content"] == "hello"
+    finally:
+        await handle.close()

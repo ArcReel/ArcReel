@@ -75,7 +75,7 @@ flowchart TB
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
-本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 返回下一份余段和切分基线。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
+本集原文由 `GET /episodes/{episode}/source` 或 `get_episode_source` 返回。`PUT` 同一路径或调用 `edit_source_text` 时，整段 `text`、局部 `replacements` 与类型 `source_kind` 都要携带实际读取的 `revision`。服务端在项目锁内核对，过期时 Web 返回 409。原文只存当前稿，和正式脚本各用自己的修订标识。`GET /whole-source` 没有整本原文时返回 `null`。还有余段时返回 `exhausted: false`、下一份余段和切分基线。全部切完后只返回 `exhausted: true` 和只读全文 `text`，多个文件按导入顺序用空行分隔。手动 `POST /whole-source/cut` 在 `revision` 对应的余段上按 Unicode 码点指定不含终点的 `end`。模型续切也在同一锁内核对进度并追加新集。
 
 单集脚本的修订号是递增的正整数。项目接口以 `/api/v1/projects/{name}` 为前缀。`GET /scripts/{file}` 返回正文和 `revision`。`POST /script-edits` 将实际读到的编号作为 `expected_revision`，单镜接口和 MCP 使用 `base_revision`。写锁内核对镜号和插入位置，省略 `after_id` 或传 `null` 都插在开头。不同镜头的修改可以并发提交。修改后又改回原文也算改动。冲突时 HTTP 返回 409，整批不写入，响应中的 `revision` 和 `changes` 用于核对变更。
 
@@ -100,7 +100,7 @@ flowchart TB
 | 创作技能 | `agent_runtime_profile/.agents/skills/` 维护共享的创作方法和判断标准，发布到 `ArcReel/skills` 供外部 Agent 使用。 |
 | 单层委派 | 回环 MCP 的 `delegate_task` 只向主会话开放。子会话继承父会话的连接、模型与权限上限。 |
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md) |
-| 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
+| 全局和项目记忆 | 按作用域加锁并原子写入 `users/<user_id>/memory-facts.json` 和 `.arcreel/memory-facts.json`，直接检索条目。首次快照记录旧 Markdown 的导入结果。调用 `/clear` 会清空该作用域的条目和旧文件，保留开关设置和空快照，防止恢复的旧文件被再次导入。 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) |
 
 `agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 

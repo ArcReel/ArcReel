@@ -47,6 +47,7 @@ export interface EngineCapabilities {
   supports_approvals: boolean;
   supports_hot_model_switch: boolean;
   supports_hot_effort_switch?: boolean;
+  native_reasoning_efforts?: Partial<Record<ReasoningEffort, string>> | null;
   supports_context_usage: boolean;
   usage_reporting: "per_request" | "per_turn" | "unavailable";
   supports_account_limits: boolean;
@@ -82,8 +83,31 @@ export interface ContextUsageSnapshot {
   updated_at?: string | null;
 }
 
-/** 大厅活跃胶囊：跨项目运行中、出错或等你确认的会话，只含定位与状态。 */
-export interface ActiveAgentSession {
+/** 会话的当前活动、上一轮结果与引擎进程状态相互独立。 */
+export interface SessionRuntime {
+  activity?: "running" | "waiting" | "idle";
+  last_outcome?: "completed" | "error" | "interrupted" | null;
+  process_status?: "resident" | "starting" | "detached";
+}
+
+export function sessionActivity(session: SessionRuntime & { status: SessionStatus; attention?: SessionAttention | null }) {
+  return session.activity ?? (session.attention ? "waiting" : session.status === "running" ? "running" : "idle");
+}
+
+export function readSessionRuntime(data: Record<string, unknown>): SessionRuntime {
+  const { activity, last_outcome, process_status } = data;
+  const runtime: SessionRuntime = {};
+  if (activity === "waiting" || activity === "running" || activity === "idle") runtime.activity = activity;
+  if (last_outcome === null || last_outcome === "completed" || last_outcome === "error" || last_outcome === "interrupted") {
+    runtime.last_outcome = last_outcome;
+  }
+  if (process_status === "resident" || process_status === "starting" || process_status === "detached") {
+    runtime.process_status = process_status;
+  }
+  return runtime;
+}
+
+export interface ActiveAgentSession extends SessionRuntime {
   episode_id: number | null;
   id: string;
   project_name: string;
@@ -97,7 +121,7 @@ export interface ActiveAgentSessionsResponse {
   sessions: ActiveAgentSession[];
 }
 
-export interface SessionMeta {
+export interface SessionMeta extends SessionRuntime {
   id: string;
   project_name: string;
   title: string;
@@ -153,7 +177,7 @@ export interface AgentSessionConfig {
 export interface AgentSessionConfigPatch {
   agent_id?: number | null;
   model?: string | null;
-  reasoning_effort?: ReasoningEffort | null;
+  reasoning_effort?: ReasoningEffort;
   permission_mode?: PermissionMode;
 }
 
@@ -187,18 +211,6 @@ export interface AgentSessionDefaultsResponse {
   hide_reasoning_effort: boolean;
   reasoning_effort_reset?: boolean;
   reasoning_effort_reset_from?: ReasoningEffort | null;
-}
-
-export interface AgentModelCapabilitiesResponse {
-  source_kind?: AgentSourceKind | null;
-  agent_id: number | null;
-  provider_id?: string | null;
-  model: string | null;
-  effective_model: string | null;
-  entry_display_name: string | null;
-  reasoning_efforts_known: boolean;
-  allowed_reasoning_efforts: ReasoningEffort[];
-  hide_reasoning_effort: boolean;
 }
 
 export interface ImagePayload {

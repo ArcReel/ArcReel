@@ -39,6 +39,25 @@ function Paragraphs() {
   </div>;
 }
 
+export function MemorySkeleton() {
+  return <Skeleton className="flex h-full flex-col gap-5 overflow-hidden">
+    <div className="surface-island flex items-center gap-4 p-5">
+      <Bar className="size-10 shrink-0 rounded-xl" />
+      <div className="flex-1 space-y-3"><Bar className="h-4 w-24" /><Bar className="h-3 w-3/4" /></div>
+      <Bar className="h-5 w-9 rounded-full" />
+    </div>
+    <div className="space-y-3">
+      <div className="flex gap-3"><Bar className="h-9 flex-1" /><Bar className="h-9 w-28" /></div>
+      <Bar className="h-8 w-2/3" />
+      {[1, 2, 3, 4].map(row => (
+        <div key={row} className="surface-island flex items-center gap-3 p-4">
+          <Bar className="h-6 w-12" /><Bar className="h-4 w-1/2" /><Bar className="ml-auto h-7 w-24" />
+        </div>
+      ))}
+    </div>
+  </Skeleton>;
+}
+
 export function EpisodeSourceSkeleton() {
   return <Skeleton className="space-y-5 p-4">
     <Bar className="h-10 w-full" />
@@ -434,6 +453,47 @@ export function HistorySkeleton() {
   </div>;
 }
 
+export function AgentSettingsSkeleton() {
+  return <Skeleton className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div>
+      <div className="mb-3 flex h-7 items-center"><Bar className="h-5 w-20" /></div>
+      <div className="surface-raised divide-y divide-border/60 ring-1 ring-border/60">
+        {["h-8 w-48", "h-[calc(2.5rem+6px)] w-64"].map(size => (
+          <div key={size} className="flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between">
+            <div className="flex h-10 min-w-0 flex-col justify-center gap-2 @3xl/page:flex-1">
+              <Bar className="h-3.5 w-24" /><Bar className="h-3 w-2/3" />
+            </div>
+            <Bar className={`max-w-full ${size}`} />
+          </div>
+        ))}
+      </div>
+    </div>
+    <div className="flex items-center justify-between"><Bar className="h-5 w-28" /><Bar className="h-8 w-28" /></div>
+    <div className="grid grid-cols-1 gap-4 @2xl/page:grid-cols-2">
+      {[0, 1].map(id => <div key={id} className="surface-raised space-y-4 p-4 ring-1 ring-border/60">
+        <div className="flex h-11 items-center gap-3">
+          <Bar className="size-9" />
+          <div className="flex-1 space-y-2"><Bar className="h-4 w-1/3" /><Bar className="h-3 w-1/2" /></div>
+        </div>
+        <div className="flex items-center justify-between"><Bar className="h-3 w-1/3" /><Bar className="h-7 w-28" /></div>
+      </div>)}
+    </div>
+  </Skeleton>;
+}
+
+export function McpServersSkeleton() {
+  return <Skeleton className="surface-raised flex items-center justify-between gap-3 p-4 ring-1 ring-border/60">
+    <div className="flex h-11.5 flex-1 flex-col justify-center gap-2">
+      <Bar className="h-4 w-1/3" /><Bar className="h-3 w-2/3" />
+    </div>
+    <Bar className="h-6 w-36 max-w-1/3" />
+  </Skeleton>;
+}
+
+export function AgentActivitySkeleton() {
+  return <Bar className="size-3 shrink-0" />;
+}
+
 export function AgentTranscriptSkeleton() {
   return <Skeleton className="min-h-0 flex-1 space-y-5 overflow-hidden p-4">
     {[1, 2].map(row => <div key={row} className="space-y-3">
@@ -467,5 +527,71 @@ export function AssetGridSkeleton({ type = "character" }: { type?: AssetSheetTyp
       <div style={{ aspectRatio: assetAspect[type] }} className="rounded-2xl bg-foreground/10" />
       <Bar className="h-4 w-2/3" /><Bar className="h-3 w-1/3" />
     </div>)}
+  </Skeleton>;
+}
+
+export function ProviderRowsSkeleton({ rows = 4 }: { rows?: number }) {
+  return <Skeleton className="divide-y divide-border/60">
+    {Array.from({ length: rows }, (_, i) => (
+      <div key={i} className="flex h-16 items-center gap-3 px-4">
+        <Bar className="size-4" /><Bar className="h-4 w-7 rounded-full" />
+        <div className="mr-auto w-1/2 space-y-2"><Bar className="h-3.5 w-1/2" /><Bar /></div>
+        <Bar className="h-6 w-14" />
+      </div>
+    ))}
+  </Skeleton>;
+}
+
+export function CredentialRowSkeleton() {
+  return <Skeleton className="flex h-20 items-center gap-2 px-4">
+    <Bar className="size-6 rounded-full" />
+    <div className="mr-auto w-1/2 space-y-1.5"><Bar className="h-4 w-24" /><Bar /><Bar className="h-3 w-2/3" /></div>
+    <Bar className="h-8 w-20" />
+  </Skeleton>;
+}
+
+export function ProviderModelsSkeleton({ actions, runningControls }: { actions?: ReactNode; runningControls?: ReactNode }) {
+  return <>
+    <div className="flex flex-wrap items-center gap-2">
+      <Bar className="h-[calc(2rem+6px)] w-40 rounded-full" />
+      <Bar className="h-[calc(2rem+6px)] w-48 rounded-full" />
+      {actions ?? <Bar className="ml-auto h-8 w-44" />}
+    </div>
+    {runningControls ?? <Bar className="h-11" />}
+    <div className="flex flex-col gap-1">
+      <div className="flex h-4 items-center px-1"><Bar className="h-3 w-14" /></div>
+      <div className="surface-raised overflow-hidden ring-1 ring-border/60"><ProviderRowsSkeleton /></div>
+    </div>
+  </>;
+}
+
+export function ProviderDetailSkeleton() {
+  return <Skeleton className="mx-auto flex w-full max-w-4xl flex-col gap-6 overflow-hidden px-4 pt-3 sm:px-6 xl:px-8">
+    <div className="flex h-13.5 items-start gap-3">
+      <Bar className="size-12" /><div className="w-1/2 space-y-2"><Bar className="h-6 w-2/3" /><Bar /></div>
+    </div>
+    <div className="surface-raised overflow-hidden ring-1 ring-border/60">
+      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3.5">
+        <div className="flex h-11 w-1/2 flex-col justify-between"><Bar className="h-5 w-24" /><Bar /></div>
+        <Bar className="h-8 w-32" />
+      </div>
+      <CredentialRowSkeleton />
+    </div>
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between"><Bar className="h-10 w-32" /><Bar className="h-8 w-56" /></div>
+      <ProviderModelsSkeleton />
+    </div>
+  </Skeleton>;
+}
+
+export function ProviderGallerySkeleton() {
+  return <Skeleton className="space-y-5 overflow-hidden p-6">
+    <div className="flex justify-between"><Bar className="h-9 w-1/3" /><Bar className="h-9 w-1/4" /></div>
+    <Bar className="h-5 w-24" />
+    <div className="grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-3">
+      {Array.from({ length: 15 }, (_, i) => <div key={i} className="surface-raised flex items-center gap-3 p-4">
+        <Bar className="size-7" /><div className="w-2/3 space-y-2"><Bar className="h-4 w-3/4" /><Bar /></div>
+      </div>)}
+    </div>
   </Skeleton>;
 }

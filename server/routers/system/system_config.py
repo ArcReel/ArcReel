@@ -474,8 +474,6 @@ class SystemConfigPatchRequest(BaseModel):
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
     video_poll_timeout_seconds: int | None = None
-    agent_session_cleanup_delay_seconds: int | None = None
-    agent_max_concurrent_sessions: int | None = None
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     text_reasoning_effort_simple: str | None = None
@@ -525,8 +523,6 @@ async def get_system_config(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
         ),
         "agent_configured": agent_configured,
-        "agent_session_cleanup_delay_seconds": int(all_s.get("agent_session_cleanup_delay_seconds") or "300"),
-        "agent_max_concurrent_sessions": int(all_s.get("agent_max_concurrent_sessions") or "5"),
         "text_backend_simple": all_s.get("text_backend_simple") or "",
         "text_backend_complex": all_s.get("text_backend_complex") or "",
         "text_reasoning_effort_simple": all_s.get("text_reasoning_effort_simple") or "",
@@ -950,20 +946,6 @@ async def patch_system_config(
             await svc.set_video_poll_timeout_seconds(patch["video_poll_timeout_seconds"])
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=_t("video_poll_timeout_minimum")) from exc
-
-    _INT_SETTINGS_RANGES = {
-        "agent_session_cleanup_delay_seconds": (10, 3600),
-        "agent_max_concurrent_sessions": (1, 20),
-    }
-    for key, (min_val, max_val) in _INT_SETTINGS_RANGES.items():
-        if key in patch and patch[key] is not None:
-            value = int(patch[key])
-            if not (min_val <= value <= max_val):
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{key} 应在 {min_val}-{max_val} 之间",
-                )
-            await svc.set_setting(key, str(value))
 
     await session.commit()
 

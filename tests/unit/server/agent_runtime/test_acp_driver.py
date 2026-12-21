@@ -105,6 +105,7 @@ def test_negotiate_parses_config_options_and_gracefully_handles_custom_modes() -
     assert "auto" in caps.supported_permission_modes
     assert features.reasoning_config_id == "thought_level"
     assert features.reasoning_option_values == ("low", "medium", "high")
+    assert caps.native_reasoning_efforts == {"low": "low", "medium": "medium", "high": "high"}
 
 
 @pytest.mark.parametrize(
@@ -196,7 +197,6 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
             self.stderr = asyncio.StreamReader()
             self.stdin = _FakeStdin(self.stdout)
             self.returncode: int | None = None
-            self.pid = 424242
             self._exited = asyncio.Event()
 
         def terminate(self) -> None:

@@ -43,7 +43,7 @@ ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separa
 
 Open **Global settings** from the project lobby. In a project, click the account at the bottom of the sidebar and choose **Global settings**. Under **General**, change the language, check sign-in status or select the Light, Dark or System theme preview. Transparency and motion follow your system accessibility preferences.
 
-Use **Storage & Trash** to restore deleted projects, configure media storage or download diagnostics. Choose generation defaults under **Providers & Models → Default models**.
+Use **Storage & Trash** to restore deleted projects, or configure media storage. Download diagnostics from **About**. Choose generation defaults under **Providers & Models → Default models**.
 
 #### Unified Provider Credentials {#media-and-text-credentials}
 
@@ -119,7 +119,7 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Providers & Models → Default models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install the matching CLI on the host and verify it in Section 3.2.
+Add keys under Settings → Providers & Models (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Providers & Models → Default models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available Harness driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence. The default Docker image pre-bundles the Pi CLI so unified provider API-key users work out of the box; if you want to use Claude Code, Codex, or Antigravity, install or configure the matching CLI under Settings → Agent → Harness.
 
 ### 3.2 Confirm Agent CLI Readiness and Optional Direct Connections {#configure-assistant}
 
@@ -139,7 +139,7 @@ Narration and drama projects without episodes open in **Source & episodes**. Pro
 
 #### Novel {#source-novel}
 
-Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. ArcReel does not automatically overwrite the story setting afterward.
+Select **Novel**. Choose a file, drop it onto the text area, or paste text. After creation, open **Source & episodes** to split the full source. On the first import, ArcReel tries once to generate the story setting (synopsis, genre, theme, and world) with the text model. This may incur charges. The source stays saved if generation fails. If the story setting is empty, select **Generate story setting with AI** to retry or **Fill in manually** in the right panel of **Source & episodes**. ArcReel does not automatically overwrite the story setting afterward.
 
 In the project sidebar, open **Project Settings → Basics**, edit the story setting, and click **Save**. Future episode planning and script writing use the new setting. Existing scripts stay unchanged. If another window saves the same field first, your edits remain in the form. Copy any text you want to keep before clicking **Discard changes** to see the latest version.
 
@@ -208,6 +208,8 @@ To try an image or video, open **Materials** and enter a prompt at the bottom. T
 For Storyboard to Video, write visual prompts for a few shots and produce their storyboard images. Check the composition and assets before generating more. For Reference to Video, go to [Video Clips](#video-clips).
 
 ### 5.5 Video Clips {#video-clips}
+
+Select a shot in **Storyboard**. If the video model offers a continuous range of at least five whole-second values, drag the slider or enter the duration in seconds in the inspector. Press Enter or leave the field to bring an out-of-range value back to the nearest limit. Click **Save** to keep the change.
 
 Generate one video first: in Storyboard to Video, pick a shot and generate from its selected storyboard image; in Reference to Video, pick a video clip entry and generate from the images and other references in the script. Review motion, duration, and audio before submitting the remaining clips. See [Generation Routes](./workflows.md#video-production-routes) for grids and reference selection.
 

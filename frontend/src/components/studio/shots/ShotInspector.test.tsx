@@ -1,5 +1,5 @@
 import { materialsApi } from "@/api/materials";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
@@ -17,9 +17,9 @@ const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "�
 const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
   shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
 
-function inspector() {
+function inspector(script = read) {
   render(<StudioContext.Provider value={context}>
-    <ShotReadContext.Provider value={read}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
+    <ShotReadContext.Provider value={script}><ShotInspectorTitle /><ShotInspector /></ShotReadContext.Provider>
   </StudioContext.Provider>);
 }
 
@@ -36,13 +36,13 @@ afterEach(() => {
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
 });
 
-it("protects a filtered-out shot until the editor explicitly resumes", () => {
+it("protects a filtered-out shot until the editor explicitly resumes", async () => {
   useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "E1S02", picked: [] });
   inspector();
   expect(screen.getByTestId("shot-filtered-out")).toHaveTextContent("只读");
   const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
   expect(prompt).toBeDisabled();
-  expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: /生成分镜图/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "继续编辑 E1S01" }));
   expect(prompt).toBeEnabled();
   expect(screen.queryByTestId("shot-filtered-out")).not.toBeInTheDocument();
@@ -51,6 +51,7 @@ it("protects a filtered-out shot until the editor explicitly resumes", () => {
 it("counts narration as speech even without a dialogue row", async () => {
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
   inspector();
+  expect(screen.getByPlaceholderText("分镜标题")).toHaveValue("");
   expect(await screen.findByText(/旁白约 8s/)).toBeVisible();
   expect(screen.queryByText(/纯画面/)).not.toBeInTheDocument();
 });
@@ -74,27 +75,64 @@ it("rebases the edited prompt on the remote revision and retries only the local 
   })));
 });
 
-it("offers model setup alongside a missing reference without probing an empty video catalog", async () => {
+function emptyCatalog() {
   vi.mocked(API.getSystemConfig).mockResolvedValue({
     settings: {
       default_video_backend: "", default_image_backend: "", default_text_backend: "",
       text_backend_simple: "", text_backend_complex: "", video_generate_audio: false,
-      video_poll_timeout_seconds: 3600, agent_session_cleanup_delay_seconds: 300, agent_max_concurrent_sessions: 5,
+      video_poll_timeout_seconds: 3600,
     },
     options: { image_backends: [], video_backends: [], text_backends: [] },
   });
   useProjectsStore.setState({ currentProjectName: target.project });
+}
+
+const withPreview = { ...read, shots: [{ ...read.shots[0], image: "a.png", video: "a.mp4" }] };
+
+it("shows setup and missing reference without flashing actions while config and estimate load", async () => {
+  emptyCatalog();
   const capabilities = vi.spyOn(API, "getVideoCapabilities");
-  vi.mocked(API.estimateGeneration).mockResolvedValue({
-    targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0,
-  });
-  inspector();
+  let resolveEstimate!: (result: Awaited<ReturnType<typeof API.estimateGeneration>>) => void;
+  vi.mocked(API.estimateGeneration).mockReturnValue(new Promise(resolve => { resolveEstimate = resolve; }));
+  const expectNoActions = () => {
+    expect(screen.queryAllByRole("button", { name: /重做分镜图|重新生成视频/ })).toHaveLength(0);
+    expect(screen.queryByLabelText("每项数量")).not.toBeInTheDocument();
+  };
+  inspector(withPreview);
+  expectNoActions();
   expect(await screen.findByText("需要图像和视频模型")).toBeVisible();
+  expectNoActions();
+  resolveEstimate({ targets: [], skipped: [{ unit_id: target.id, reason: "reference_asset_missing" }], estimated_cost: null, unpriced_count: 0 });
+  expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
+  expectNoActions();
   expect(capabilities).not.toHaveBeenCalled();
   expect(screen.queryByTestId("shot-inspector-footer")).not.toBeInTheDocument();
-  expect(await screen.findByText("引用的资产还没有资产图。")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "去配置" }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+});
+
+it("keeps storyboard controls stable when applying and discarding the estimated video duration", async () => {
+  emptyCatalog();
+  vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 3 });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [], skipped: [{ unit_id: target.id, reason: "image_default_model_not_set" }], estimated_cost: null, unpriced_count: 0,
+  });
+  inspector(withPreview);
+  const board = within(screen.getByRole("region", { name: "分镜图" }));
+  const expectStableBoard = () => {
+    expect(board.queryByRole("button", { name: /重做分镜图/ })).not.toBeInTheDocument();
+    expect(board.queryByLabelText("每项数量")).not.toBeInTheDocument();
+    expect(board.getByRole("button", { name: "从库选分镜图" })).toBeEnabled();
+  };
+  const adopt = await screen.findByRole("button", { name: "采用估算的 3 秒" });
+  expectStableBoard();
+  fireEvent.click(adopt);
+  expect(screen.getByRole("spinbutton")).toHaveValue(3);
+  expectStableBoard();
+  fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+  expect(screen.getByRole("button", { name: "采用估算的 3 秒" })).toBeVisible();
+  expect(screen.getByRole("spinbutton")).toHaveValue(null);
+  expectStableBoard();
 });
 
 it("shows resolved project default models and effective project params in the media cards", async () => {
@@ -125,8 +163,6 @@ it("shows resolved project default models and effective project params in the me
       text_backend_complex: "",
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
-      agent_session_cleanup_delay_seconds: 300,
-      agent_max_concurrent_sessions: 5,
     },
     options: {
       image_backends: ["volcengine/seedream-4.0"],
@@ -148,6 +184,9 @@ it("shows resolved project default models and effective project params in the me
     voice_consistency: "none",
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
   });
+  vi.mocked(API.estimateGeneration).mockResolvedValue({
+    targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
+  });
   inspector();
   expect(await screen.findByText(/跟随项目.*Seedream 4.0/)).toBeVisible();
   expect(await screen.findByText(/跟随项目.*Veo 3.1/)).toBeVisible();
@@ -157,9 +196,16 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByText("含原生音频")).toBeVisible();
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
+  const boardAction = await screen.findByRole("button", { name: /生成分镜图/ });
+  expect(boardAction).toBeEnabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "视频提示词" }), { target: { value: "推近" } });
+  expect(boardAction).toBeEnabled();
+  expect(boardAction).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新画面" } });
+  expect(boardAction).toBeDisabled();
 });
 
-it("uses a compact select dropdown when a video model exposes 5 or more discrete durations", async () => {
+function setupDuration(slots: number[]) {
   useProjectsStore.setState({
     currentProjectName: target.project,
     currentProjectData: {
@@ -181,8 +227,6 @@ it("uses a compact select dropdown when a video model exposes 5 or more discrete
       text_backend_complex: "",
       video_generate_audio: false,
       video_poll_timeout_seconds: 3600,
-      agent_session_cleanup_delay_seconds: 300,
-      agent_max_concurrent_sessions: 5,
     },
     options: {
       image_backends: [],
@@ -195,15 +239,50 @@ it("uses a compact select dropdown when a video model exposes 5 or more discrete
   vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
     provider_id: "gemini-aistudio",
     model: "gemini-omni-1.2-flash",
-    supported_durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    supported_durations: slots,
     max_duration: 15,
     max_reference_images: null,
     first_frame: true,
     last_frame: false,
     source: "registry",
     voice_consistency: "none",
-    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], excluded: {} },
+    duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: slots, excluded: {} },
   });
+}
+
+it("syncs a continuous range with typed values and clamps incomplete input only on commit", async () => {
+  setupDuration(Array.from({ length: 13 }, (_, i) => i + 3));
+  vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
+  inspector();
+  const slider = await screen.findByRole("slider", { name: "时长（秒）" });
+  const number = screen.getByRole("spinbutton", { name: "时长（秒）" });
+  expect(screen.getByText("3–15s")).toBeVisible();
+  fireEvent.change(slider, { target: { value: "6" } });
+  expect(number).toHaveValue(6);
+  fireEvent.click(await screen.findByRole("button", { name: /延长至 8/ }));
+  expect(slider).toHaveValue("8");
+  expect(number).toHaveValue(8);
+  number.focus();
+  fireEvent.change(number, { target: { value: "1" } });
+  expect(slider).toHaveValue("8");
+  fireEvent.change(number, { target: { value: "12" } });
+  expect(slider).toHaveValue("12");
+  fireEvent.change(number, { target: { value: "99" } });
+  fireEvent.keyDown(number, { key: "Enter" });
+  expect(slider).toHaveValue("15");
+  expect(number).toHaveValue(15);
+  fireEvent.change(number, { target: { value: "-1" } });
+  fireEvent.blur(number);
+  expect(slider).toHaveValue("3");
+  fireEvent.change(number, { target: { value: "" } });
+  fireEvent.blur(number);
+  expect(number).toHaveValue(3);
+  fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+  expect(number).toHaveValue(null);
+});
+
+it("uses a compact select dropdown for a non-contiguous duration list", async () => {
+  setupDuration([3, 5, 8, 10, 15]);
   inspector();
   const trigger = await screen.findByRole("combobox", { name: "时长（秒）" });
   expect(trigger).toBeVisible();
@@ -227,7 +306,7 @@ it("分镜图过期时，行内编辑器禁止重新生成视频并提示处理�
     </StudioContext.Provider>
   );
   const { rerender } = render(editor("current"));
-  const button = screen.getByRole("button", { name: /重新生成视频/ });
+  const button = await screen.findByRole("button", { name: /重新生成视频/ });
   await waitFor(() => expect(button).toBeEnabled());
   rerender(editor("stale"));
   expect(button).toBeDisabled();
@@ -249,11 +328,11 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
     fireEvent.click(await screen.findByRole("button",{name:/项目已有/}));
     fireEvent.click(await screen.findByRole("button",{name:/E1S02.*分镜图/}));
   }
-  await choose("尾帧");
+  await choose("选择尾帧");
   await waitFor(()=>expect(end).toHaveBeenCalledWith("demo",target.id,read.file,image.relative_path));
   expect(save).not.toHaveBeenCalled();
   await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await choose("构图参考");
+  await choose("添加构图参考");
   vi.mocked(API.estimateGeneration).mockRejectedValue(new Error("参考图超出模型限制"));
   fireEvent.click(screen.getByRole("button",{name:"选择 · 1"}));
   await waitFor(()=>expect(API.estimateGeneration).toHaveBeenCalledWith("demo",expect.objectContaining({
@@ -279,10 +358,10 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
       <ShotInspector inlineId={target.id} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  const count = screen.getByLabelText("每项数量");
+  const count = await screen.findByLabelText("每项数量");
   expect(count).toHaveValue("1");
   fireEvent.change(count, { target: { value: "4" } });
-  const button = screen.getByRole("button", { name: resource === "storyboard" ? /生成分镜图/ : /生成视频/ });
+  const button = await screen.findByRole("button", { name: resource === "storyboard" ? /生成分镜图/ : /生成视频/ });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({

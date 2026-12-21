@@ -15,9 +15,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
-
-import httpx2
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.cli_lifecycle import resolve_cli_executable
@@ -30,7 +27,6 @@ from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -54,9 +50,11 @@ from server.agent_runtime.drivers.base import (
     fail_pending_futures,
     iter_json_object_lines,
     shutdown_subprocess,
+    spawn_cli,
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
@@ -395,6 +393,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._write_lock = asyncio.Lock()
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
+        self._effort_rejected = False
+        self._active_reasoning_effort: ReasoningEffort | None = spec.reasoning_effort
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
@@ -562,8 +562,38 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         env = await run_sync_transaction(self._build_env)
         cmd = self._build_command(cli_path, mcp_path)
         try:
-            proc = await asyncio.create_subprocess_exec(
+            await self._initialize(cmd, env)
+        except (EngineConnectionError, EngineProcessError) as exc:
+            if self._stderr_task is not None:
+                await asyncio.wait({self._stderr_task}, timeout=0.5)
+            if not self._spec.reasoning_effort or not (self._effort_rejected or self._rejects_effort(str(exc))):
+                raise
+            await shutdown_subprocess(self._process, close_stdin_wait=1.0)
+            await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            self._event_queue = asyncio.Queue()
+            flag = "--thinking" if self._spec.reasoning_effort == "off" else "--effort"
+            index = cmd.index(flag)
+            del cmd[index : index + 2]
+            self._active_reasoning_effort = None
+            await self._initialize(cmd, env)
+
+    @staticmethod
+    def _rejects_effort(message: str) -> bool:
+        return bool(
+            re.search(r"(?:--thinking|effort)", message, re.I)
+            and re.search(r"unknown|invalid|unsupported|not supported|does not support|unrecognized", message, re.I)
+        )
+
+    def _observe_stderr(self, line: str) -> None:
+        if self._rejects_effort(line):
+            self._effort_rejected = True
+
+    async def _initialize(self, cmd: list[str], env: dict[str, str]) -> None:
+        try:
+            proc = await spawn_cli(
                 *cmd,
+                engine="claude_code",
+                spec=self._spec,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -572,13 +602,15 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cli_path!r}") from exc
+            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cmd[0]!r}") from exc
         except (OSError, NotImplementedError) as exc:
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
         self._process = proc
         self._stdout_task = asyncio.create_task(self._read_stdout(), name=f"claude-stdout-{self._spec.session_id}")
-        self._stderr_task = asyncio.create_task(self._read_stderr(), name=f"claude-stderr-{self._spec.session_id}")
+        self._stderr_task = asyncio.create_task(
+            self._read_stderr(self._observe_stderr), name=f"claude-stderr-{self._spec.session_id}"
+        )
 
         try:
             async with asyncio.timeout(_INITIALIZE_TIMEOUT_S):
@@ -857,16 +889,15 @@ _terminate_process = terminate_subprocess
 
 
 async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+    proc = await spawn_cli(
+        *cmd, engine="claude_code", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
     )
     try:
         async with asyncio.timeout(deadline_seconds):
             stdout, _ = await proc.communicate()
         return stdout
-    except BaseException:
+    finally:
         await _terminate_process(proc)
-        raise
 
 
 class ClaudeCodeDriver:
@@ -1008,12 +1039,13 @@ class ClaudeCodeDriver:
             env["BROWSER"] = "echo"
             env["NO_BROWSER"] = "1"
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_cli(
             resolved,
             "auth",
             "login",
             "--claudeai",
             stdin=asyncio.subprocess.PIPE,
+            engine="claude_code",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=env,
@@ -1094,17 +1126,7 @@ class ClaudeCodeDriver:
             return self._to_oauth_response(state)
 
         if callback_url and callback_url.strip():
-            parsed = urlparse(callback_url.strip())
-            if parsed.scheme not in ("http", "https") or parsed.hostname not in ("localhost", "127.0.0.1"):
-                raise ValueError("callback_url must target localhost / 127.0.0.1")
-            port = parsed.port
-            if port is None:
-                raise ValueError("callback_url must include the local callback port")
-            local_url = f"http://127.0.0.1:{port}{parsed.path}"
-            if parsed.query:
-                local_url = f"{local_url}?{parsed.query}"
-            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, verify=default_ssl_context()) as client:
-                await client.get(local_url)
+            await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             proc = state.process
             if proc is not None and proc.stdin is not None and not proc.stdin.is_closing():

@@ -1,4 +1,4 @@
-import { CheckCircle, Loader2, RefreshCw } from "lucide-react";
+import { CheckCircle, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,7 +8,6 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -22,33 +21,71 @@ import type {
   EngineAuthProbe,
   OAuthLoginStart,
 } from "@/types/agent/agent-connection";
+import { copyText } from "@/utils/clipboard";
 import { errMsg } from "@/utils/async";
 
 import { ALL_REASONING_EFFORTS } from "@/types/system/system";
+import { StableButtonLabel } from "./StableButtonLabel";
 import { AgentChoice } from "./AgentChoice";
 import { ACP_CUSTOM_PRESET_ID, AcpLocalCommandEditor } from "./AcpLocalCommandEditor";
 
 const ANTIGRAVITY_PRESET_ID = "antigravity";
 interface Props {
   open: boolean;
-  registry?: AcpRegistryEntry[];
+  preset?: AcpRegistryEntry;
   mode?: "create" | "edit";
   initial?: Partial<CreateAgentRequest>;
   onSubmit: (req: CreateAgentRequest) => Promise<void>;
   onClose: () => void;
+  onClosed?: () => void;
+  onBack?: () => void;
+  children?: ReactNode;
 }
 
-export function AddCredentialModal({
+type PickerProps = Pick<Props, "open" | "mode" | "onClose" | "onClosed"> & { children: ReactNode; busy: boolean };
+
+export function AddCredentialModal(props: Props | PickerProps) {
+  const { t } = useTranslation("dashboard");
+  const confirmLeave = useConfirmLeave();
+  const [submitting, setSubmitting] = useState(false);
+  const picking = !("onSubmit" in props);
+  const cancel = () => {
+    if (picking) {
+      if (!props.busy) props.onClose();
+    } else if (!submitting) {
+      confirmLeave(props.onBack ?? props.onClose, { scope: "direct-agent" });
+    }
+  };
+
+  return (
+    <Dialog open={props.open} onOpenChange={next => { if (!next) cancel(); }}
+      onOpenChangeComplete={next => { if (!next) props.onClosed?.(); }}>
+      <DialogContent size="lg" className={props.mode === "edit" ? undefined : "@container/page h-[46rem]"}>
+        <DialogHeader>
+          <DialogTitle>{t(props.mode === "edit" ? "edit_credential_title" : "add_credential")}</DialogTitle>
+        </DialogHeader>
+        {/* 预设详情沿用当前弹窗，返回时保留已加载的列表和搜索词。 */}
+        <div hidden={!picking} className={picking ? "contents" : undefined}>{props.children}</div>
+        {!picking && <DirectAgentForm {...props} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DirectAgentForm({
   open,
-  registry,
+  preset,
   mode = "create",
   initial,
   onSubmit,
   onClose,
-}: Props) {
+  onBack,
+  cancel,
+  submitting,
+  setSubmitting,
+}: Props & { cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const { t } = useTranslation("dashboard");
   const form = useCredentialForm(initial);
-  const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [oauthProbe, setOauthProbe] = useState<EngineAuthProbe | null>(null);
@@ -56,8 +93,8 @@ export function AddCredentialModal({
   const [probingOAuth, setProbingOAuth] = useState(false);
   const [oauthLogin, setOauthLogin] = useState<OAuthLoginStart | null>(null);
   const [oauthCallbackInput, setOauthCallbackInput] = useState("");
+  const [callbackError, setCallbackError] = useState<string | null>(null);
   const [busyLoginOperation, setBusyLoginOperation] = useState<number | null>(null);
-  const confirmLeave = useConfirmLeave();
   const oauthBusy = busyLoginOperation !== null;
 
   const loginOperation = useRef(0);
@@ -127,6 +164,7 @@ export function AddCredentialModal({
     setOauthLogin(result);
     setSubmitError(result.status === "failed" ? result.error || t("auth:login_failed") : null);
     if (result.status === "completed") {
+      setCallbackError(null);
       setOauthCallbackInput("");
       setOauthProbe(null);
       setOauthProbeError(null);
@@ -164,38 +202,56 @@ export function AddCredentialModal({
     };
   }, [open, isLocalAcp, oauthBusy, pendingLoginId, loginEngine]);
 
-  const submitLoginAction = async (request: () => Promise<OAuthLoginStart>) => {
+  const submitLoginAction = async (
+    request: () => Promise<OAuthLoginStart>,
+    reportError = setSubmitError,
+  ) => {
     const operation = ++loginOperation.current;
     setBusyLoginOperation(operation);
+    setCallbackError(null);
     setSubmitError(null);
     setOauthProbeError(null);
     try {
       const result = await request();
       if (operation === loginOperation.current) applyLoginResult(result);
     } catch (err) {
-      if (operation === loginOperation.current) setSubmitError(errMsg(err));
+      if (operation === loginOperation.current) reportError(errMsg(err));
     } finally {
       setBusyLoginOperation((current) => (current === operation ? null : current));
     }
   };
 
-  const handleStartOAuth = (loginMode: "browser" | "remote_callback") => {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
+  useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = setTimeout(() => setCopyState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+
+  const handleStartOAuth = () => {
+    setCopyState("idle");
     setOauthLogin(null);
     setOauthCallbackInput("");
-    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: loginMode }));
+    return submitLoginAction(() => API.startAgentOAuthLogin({ ...oauthScope, mode: "remote_callback" }));
   };
 
   const handleCompleteOAuthCallback = () => {
     const input = oauthCallbackInput.trim();
     if (!oauthLogin || !input) return;
-    return submitLoginAction(() =>
-      API.completeAgentOAuthCallback(oauthLogin.login_id, {
+    return submitLoginAction(
+      () => API.completeAgentOAuthCallback(oauthLogin.login_id, {
         engine_kind: oauthLogin.engine_kind,
         ...(/^https?:\/\//i.test(input) ? { callback_url: input } : { code: input }),
       }),
+      setCallbackError,
     );
   };
 
+  const link = pendingLoginId ? oauthLogin?.authorize_url : null;
+  const authorization = link && URL.canParse(link) && new URL(link).protocol === "https:" ? new URL(link) : null;
+  const callbackReady = isCodexOAuth
+    ? /^https?:\/\/(localhost|127\.0\.0\.1):\d+\/[^?#]*\?.+/i.test(oauthCallbackInput.trim())
+    : !!oauthCallbackInput.trim();
   const completedLogin = oauthLogin?.status === "completed" ? oauthLogin : null;
   const detectedAccount = oauthProbe ? (oauthProbe.logged_in ? oauthProbe : null) : completedLogin;
   const account = completedLogin ? detectedAccount : detectedAccount ?? initial;
@@ -213,7 +269,7 @@ export function AddCredentialModal({
           ...req,
           source_kind: "local_acp",
           engine_kind: "acp",
-          preset_id: form.presetId || ACP_CUSTOM_PRESET_ID,
+          preset_id: initial?.preset_id || ACP_CUSTOM_PRESET_ID,
           cli_path: form.cliPath.trim(),
           cli_args: form.cliArgs,
         });
@@ -257,41 +313,19 @@ export function AddCredentialModal({
     dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
     save: submitDisabled ? null : handleSubmit,
-    discard: onClose,
+    discard: onBack ?? onClose,
   });
-  const cancel = () => confirmLeave(onClose, { scope: "direct-agent" });
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !submitting && cancel()}>
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>{mode === "edit" ? t("edit_credential_title") : t("add_credential")}</DialogTitle>
-          <DialogDescription>{t("agent_provider_dialog_desc")}</DialogDescription>
-        </DialogHeader>
+    <>
         <DialogBody>
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/30 p-4">
               {isLocalAcp ? (
                 <AcpLocalCommandEditor
-                  registry={registry}
-                  mode={mode}
-                  presetId={form.presetId || ACP_CUSTOM_PRESET_ID}
+                  selectedEntry={preset}
                   cliPath={form.cliPath}
                   cliArgs={form.cliArgs}
-                  onSelectPreset={(entry) => {
-                    if (entry === null) {
-                      form.setPresetId(ACP_CUSTOM_PRESET_ID);
-                      form.setCliPath("");
-                      form.setCliArgs([]);
-                    } else {
-                      form.setPresetId(entry.entry_id);
-                      form.setCliPath(entry.command);
-                      form.setCliArgs([...entry.args]);
-                      if (!form.displayName.trim()) {
-                        form.setDisplayName(entry.display_name);
-                      }
-                    }
-                  }}
                   onChangeCliPath={form.setCliPath}
                   onChangeCliArgs={form.setCliArgs}
                 />
@@ -334,7 +368,7 @@ export function AddCredentialModal({
                     </Button>
                   </div>
 
-                  {detectedAccount ? (
+                  {detectedAccount && !pendingLoginId ? (
                     <div className="flex items-center gap-2 rounded-md border border-good/40 bg-good/10 px-3 py-2 text-xs text-good">
                       <CheckCircle aria-hidden className="size-4 shrink-0" />
                       <span>
@@ -347,92 +381,76 @@ export function AddCredentialModal({
                         {detectedAccount.plan_tier ? ` · ${detectedAccount.plan_tier}` : ""}
                       </span>
                     </div>
+                  ) : !pendingLoginId && !oauthProbeError && oauthProbe && !oauthProbe.cli_installed ? (
+                    <p className="text-sm text-muted-foreground">{t("agent_oauth_install_first")}</p>
                   ) : (
-                    <div className="flex flex-col gap-2">
-                      {oauthProbeError ? (
-                        <p role="alert" className="text-xs text-destructive">
-                          {oauthProbeError}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">
-                          {oauthProbe && !oauthProbe.cli_installed
-                            ? t(
-                                isCodexOAuth
-                                  ? "agent_oauth_codex_cli_missing"
-                                  : isAntigravity
-                                    ? "agent_oauth_antigravity_cli_missing"
-                                    : "agent_oauth_cli_missing",
-                              )
-                            : t(
-                                isCodexOAuth
-                                  ? "agent_oauth_codex_not_logged_in"
-                                  : isAntigravity
-                                    ? "agent_oauth_antigravity_not_logged_in"
-                                    : "agent_oauth_not_logged_in",
-                              )}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={oauthBusy}
-                          onClick={() => void handleStartOAuth("browser")}
-                        >
-                          {t("agent_oauth_login_browser")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={oauthBusy}
-                          onClick={() => void handleStartOAuth("remote_callback")}
-                        >
-                          {t("agent_oauth_login_remote")}
-                        </Button>
+                    <div className="flex flex-col gap-4 rounded-xl bg-card/75 p-4 ring-1 ring-border/70">
+                      {oauthProbeError && <p role="alert" className="text-xs text-destructive">{oauthProbeError}</p>}
+                      <div className="flex min-h-18 flex-col justify-center gap-4">
+                        {pendingLoginId ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span role="status" className="inline-flex items-center gap-2 text-sm font-medium">
+                              <Loader2 aria-hidden className="size-4 text-primary motion-safe:animate-spin" />
+                              {t("agent_oauth_waiting")}
+                            </span>
+                            <Button variant="ghost" size="sm" disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
+                              {t("agent_oauth_restart")}
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button className="self-center" disabled={oauthBusy} onClick={() => void handleStartOAuth()}>
+                            {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                            {t("agent_oauth_login_remote")}
+                          </Button>
+                        )}
+                        {authorization && link ? (
+                          <div className="flex flex-wrap items-center gap-2 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200">
+                            <a href={link} target="_blank" rel="noopener noreferrer"
+                              className="inline-flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-lg text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                              <ExternalLink aria-hidden className="size-4 shrink-0" />
+                              <span>{t("agent_oauth_open_url_hint")}</span>
+                              <span className="truncate text-xs text-muted-foreground" translate="no">{authorization.host}</span>
+                            </a>
+                            <Button variant="outline" size="sm" onClick={() => void copyText(link).then(
+                              () => setCopyState("copied"), () => setCopyState("manual"),
+                            )}>
+                              {copyState === "copied" ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
+                              <StableButtonLabel active={copyState === "copied"} label={t("agent_oauth_copy")} alternate={t("common:copied")} />
+                            </Button>
+                            {copyState === "manual" && (
+                              <Input readOnly aria-label={t("agent_oauth_copy")} value={link} onFocus={(event) => event.target.select()} />
+                            )}
+                          </div>
+                        ) : pendingLoginId && (
+                          <div aria-hidden className="h-7 rounded-lg bg-muted motion-safe:animate-pulse" />
+                        )}
                       </div>
-                    </div>
-                  )}
-
-                  {oauthLogin && oauthLogin.status === "pending" && (
-                    <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-xs">
-                      {oauthLogin.user_code && (
-                        <p className="text-muted-foreground">
-                          {t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}
-                        </p>
-                      )}
-                      {oauthLogin.authorize_url && (
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium">{t("agent_oauth_open_url_hint")}</span>
-                          <a
-                            href={oauthLogin.authorize_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="break-all font-mono text-primary underline-offset-4 hover:underline"
-                          >
-                            {oauthLogin.authorize_url}
-                          </a>
+                      {oauthLogin?.user_code ? (
+                        <p className="text-sm">{t("agent_oauth_device_code_hint", { code: oauthLogin.user_code })}</p>
+                      ) : oauthLogin?.status !== "failed" && (
+                        <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
+                          <label htmlFor="oauth-callback" className="text-sm/6 text-muted-foreground">
+                            {t("agent_oauth_callback_help")}
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input id="oauth-callback" autoComplete="off" spellCheck={false}
+                              aria-invalid={!!callbackError} aria-describedby={callbackError ? "oauth-callback-error" : undefined}
+                              value={oauthCallbackInput} onChange={(e) => {
+                                setOauthCallbackInput(e.target.value);
+                                setCallbackError(null);
+                              }}
+                              placeholder={t(isCodexOAuth ? "agent_oauth_url_placeholder" : "agent_oauth_callback_placeholder")}
+                              disabled={!authorization || oauthBusy} className="min-w-0 flex-1 basis-48" />
+                            <Button disabled={!authorization || oauthBusy || !callbackReady} onClick={() => void handleCompleteOAuthCallback()}>
+                              {oauthBusy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                              {t("agent_oauth_submit_callback")}
+                            </Button>
+                          </div>
+                          <div className="min-h-4">
+                            {callbackError && <p id="oauth-callback-error" role="alert" className="text-xs text-destructive">{callbackError}</p>}
+                          </div>
                         </div>
                       )}
-                      <div className="flex items-center gap-2">
-                        <Input
-                          mono
-                          value={oauthCallbackInput}
-                          onChange={(e) => setOauthCallbackInput(e.target.value)}
-                          placeholder={t("agent_oauth_callback_placeholder")}
-                          disabled={oauthBusy}
-                          className="h-8 flex-1"
-                        />
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={oauthBusy || !oauthCallbackInput.trim()}
-                          onClick={() => void handleCompleteOAuthCallback()}
-                        >
-                          {t("agent_oauth_submit_callback")}
-                        </Button>
-                      </div>
                     </div>
                   )}
                 </>
@@ -443,9 +461,9 @@ export function AddCredentialModal({
                   {t("agent_engine_override_label")} · {isLocalAcp ? "ACP" : isAntigravity ? "Antigravity" : isCodexOAuth ? "Codex" : "Claude Code"}
                 </p>
               )}
-              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort ?? "default"}
-                items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
+              <AgentChoice label={t("agent_reasoning_effort_label")} value={form.effort}
+                items={ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
+                onChange={id => form.setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? form.effort)} />
               <Field label={t("display_name")} htmlFor="cred-name">
                 <Input
                   id="cred-name"
@@ -489,8 +507,7 @@ export function AddCredentialModal({
             {mode === "edit" ? t("common:save") : t("common:add")}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </>
   );
 }
 

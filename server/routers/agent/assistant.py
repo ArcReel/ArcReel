@@ -30,6 +30,7 @@ from lib.infra.api_errors import (
     UnprocessableError,
 )
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import ActiveSession, SessionMeta
@@ -163,8 +164,8 @@ class ImageRequest(BaseModel):
 
 
 class SendRequest(ImageRequest):
+    references: list[EpisodeTarget | ShotTarget | AssetTarget] = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")
-    episode_id: int | None = Field(default=None, gt=0)
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
@@ -218,8 +219,11 @@ async def send_message(
             "locale": get_locale(request),
             "client_key": req.client_key,
         }
-        if req.episode_id is not None:
-            kwargs["episode_id"] = req.episode_id
+        if req.references:
+            kwargs["references"] = req.references
+            episodes = {ref.episode_id for ref in req.references if isinstance(ref, EpisodeTarget | ShotTarget)}
+            if len(episodes) == 1:
+                kwargs["episode_id"] = episodes.pop()
         if "agent_id" in req.model_fields_set:
             kwargs["agent_id_provided"] = True
             kwargs["agent_id"] = req.agent_id

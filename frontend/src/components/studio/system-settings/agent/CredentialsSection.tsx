@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, CircleAlert, Copy, Ellipsis, Gauge, KeyRound, Loader2, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Bot, Check, ChevronDown, CircleAlert, Ellipsis, Gauge, KeyRound, Pencil, Play, Plus, Star, Terminal, Trash2, UserCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
+import { AgentActivitySkeleton, AgentSettingsSkeleton } from "@/components/studio/shared/StudioSkeleton";
+import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import Antigravity from "@lobehub/icons/es/Antigravity/components/Mono";
 import Claude from "@lobehub/icons/es/Claude/components/Color";
@@ -28,11 +30,11 @@ import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatc
 import type {
   AcpRegistryEntry, Agent, AgentProviderGroup, CreateAgentRequest, AgentTestResult,
 } from "@/types/agent/agent-connection";
-import { ALL_REASONING_EFFORTS } from "@/types/system/system";
+import { DEFAULT_AGENT_REASONING_EFFORTS, selectedEffort } from "@/types/agent/agent-connection";
 import { errMsg, voidCall } from "@/utils/async";
 import { createProviderLabel } from "@/utils/providers/provider-models";
 
-import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker, useAcpRegistry } from "./AcpLocalCommandEditor";
+import { ACP_CUSTOM_PRESET_ID, AcpPresetPicker } from "./AcpLocalCommandEditor";
 import { AddCredentialModal } from "./AddCredentialModal";
 import { AgentChoice } from "./AgentChoice";
 
@@ -55,11 +57,13 @@ export function CredentialsSection() {
   const { t } = useTranslation("dashboard");
   const issues = useSectionConfigIssues("arcreel-agent");
   const [data, setData] = useState<Sources | null>(null);
+  const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<Source | Agent | null>(null);
   const [statuses, setStatuses] = useState<CliEngineStatus[] | null>(null);
-  const [dialog, setDialog] = useState<{ edit?: Agent; registry?: AcpRegistryEntry[]; initial: CreateAgentRequest } | null>(null);
+  const [dialog, setDialog] = useState<{ edit?: Agent; preset?: AcpRegistryEntry; initial: CreateAgentRequest } | null>(null);
   const [remove, setRemove] = useState<Agent | null>(null);
   const [busy, setBusy] = useState(false);
+  const [permissionSave, setPermissionSave] = useState<Promise<boolean> | null>(null);
   const [error, setError] = useState("");
   const confirmLeave = useConfirmLeave();
   const request = useRef<AbortController | null>(null);
@@ -99,27 +103,30 @@ export function CredentialsSection() {
     return () => controller.abort();
   }, []);
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
+  async function run(action: () => Promise<void>, permissionOnly = false) {
+    if (!permissionOnly) setBusy(true);
     setError("");
     try {
+      // 权限保存期间仍可选择模型，后续写入按顺序执行，避免旧响应覆盖新默认值。
+      if (permissionSave) await permissionSave;
       await action();
       return true;
     } catch (err) {
       setError(errMsg(err));
       return false;
     } finally {
-      setBusy(false);
+      if (permissionOnly) setPermissionSave(null);
+      else setBusy(false);
     }
   }
 
   async function afterChange() {
-    setEditor(null);
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }
 
   async function saveDirect(req: CreateAgentRequest) {
+    if (permissionSave) await permissionSave;
     const edit = dialog?.edit;
     if (edit) {
       await API.updateAgent(edit.id, {
@@ -135,22 +142,26 @@ export function CredentialsSection() {
 
   if (!data) return error ? (
     <div role="alert">{error} <Button variant="outline" onClick={() => void load()}>{t("common:retry")}</Button></div>
-  ) : <Loader2 aria-label={t("common:loading")} className="size-4 animate-spin" />;
+  ) : <AgentSettingsSkeleton />;
 
   const { agents, groups, defaults } = data;
   async function save(patch: AgentSessionConfigPatch) {
-    return run(async () => {
+    const permissionOnly = "permission_mode" in patch;
+    const result = run(async () => {
       const updated = await API.updateAgentSessionDefaults(patch);
       if ("agent_id" in patch || "reasoning_effort" in patch || updated.agent_id !== defaults.agent_id ||
           (updated.agent_id !== null && !agents.some(agent => agent.id === updated.agent_id))) {
         await load(updated);
       } else setData(old => old && { ...old, defaults: updated });
       voidCall(useConfigStatusStore.getState().refresh());
-    });
+    }, permissionOnly);
+    if (permissionOnly) setPermissionSave(result);
+    return result;
   }
 
   const changeEditor = (next: typeof editor) => confirmLeave(() => {
-    setEditor(next);
+    setOpen(next !== null);
+    if (next) setEditor(next);
     setError("");
   }, { scope: "agent-target" });
 
@@ -160,47 +171,80 @@ export function CredentialsSection() {
     return (
       <AgentCard key={agent.id} agent={agent} active={agent.id === defaults.agent_id}
         group={groups.find(g => g.provider_id === agent.provider_id)} busy={busy}
-        onEdit={() => provider ? changeEditor(agent) : setDialog({ edit: agent, initial: agent })}
+        onEdit={() => {
+          if (provider) changeEditor(agent);
+          else {
+            setDialog({ edit: agent, initial: agent });
+            setOpen(true);
+          }
+        }}
         onPromote={() => void run(async () => { await API.setDefaultAgent(agent.id); await afterChange(); })}
-        onClone={() => void run(async () => { await API.cloneAgent(agent.id); await afterChange(); })}
         onDelete={() => setRemove(agent)} />
     );
   }
 
+  const cancel = () => changeEditor(null);
+  const sources = typeof editor === "string" && (
+    <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
+      onConnect={(initial, preset) => setDialog({ initial, preset })} />
+  );
+
+  function resetEditor() {
+    setDialog(null);
+    setEditor(null);
+  }
+
+  const modalProps = dialog ? {
+    initial: dialog.initial,
+    preset: dialog.preset,
+    onSubmit: saveDirect,
+    onClose: () => setOpen(false),
+    onBack: editor ? () => setDialog(null) : undefined,
+  } : { busy, onClose: cancel };
+
   return (
-    <section className={cn("mx-auto flex w-full flex-col gap-5", editor ? "max-w-3xl" : "max-w-5xl")}>
+    <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       {agents.length > 0 && <ConfigIssueNotice issues={issues} />}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!editor && agents.length > 0 && <SessionDefaults {...data} busy={busy} save={save} />}
+      {error && !editor && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {agents.length > 0 && <SessionDefaults {...data} savingPermission={permissionSave !== null} busy={busy} save={save} />}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-semibold tracking-tight">
-          {t(editing ? "edit_credential_title" : editor ? "add_credential" : "settings_arcreel_agent")}{" "}
-          {!editor && agents.length > 0 && <span className="text-sm font-normal text-muted-foreground">· {agents.length}</span>}
+          {t("settings_arcreel_agent")}{" "}
+          {agents.length > 0 && <span className="text-sm font-normal text-muted-foreground">· {agents.length}</span>}
         </h2>
-        {editor ? <Button key="cancel-add-agent" variant="ghost" disabled={busy} onClick={() => changeEditor(null)}>{t("common:cancel")}</Button>
-          : <Button key="add-agent" variant={agents.length ? "default" : "ghost"} disabled={busy}
-              onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>}
+        <Button variant={agents.length ? "default" : "ghost"} disabled={busy}
+          onClick={() => changeEditor(groups.length ? "provider" : "oauth")}><Plus aria-hidden />{t("add_credential")}</Button>
       </div>
-      {typeof editor === "string" && (
-        <AgentSources selected={editor} groups={groups} statuses={statuses} onSelect={changeEditor}
-          onConnect={(initial, registry) => setDialog({ initial, registry })} />
-      )}
-      {(editor === "provider" || editing) && (groups.length || editing
-        ? <ProviderTarget groups={groups} agent={editing} busy={busy} save={req => run(async () => {
-            if (editing) await API.updateAgent(editing.id, req);
-            else await API.createAgent({ ...req, source_kind: "provider" });
-            await afterChange();
-          })} />
-        : <p className="sg-settings-enter surface-raised p-4 text-sm ring-1 ring-border/60">{t("agent_no_compatible")}{" "}
-            <Link className="text-primary underline" href={textProviders}>{t("provider_enable")} →</Link>
-          </p>)}
-      {!editor && (agents.length === 0 ? (
+      {agents.length === 0 ? (
         <AgentWelcome hasProviders={groups.length > 0} onSelect={changeEditor} />
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 @2xl/page:grid-cols-2">{agents.map(renderCard)}</div>
-      ))}
-      {dialog && <AddCredentialModal open mode={dialog.edit ? "edit" : "create"} initial={dialog.initial} registry={dialog.registry}
-        onSubmit={saveDirect} onClose={() => setDialog(null)} />}
+      )}
+      {(dialog || editor) && (
+        <AddCredentialModal open={open} mode={editing || dialog?.edit ? "edit" : "create"} onClosed={resetEditor} {...modalProps}>
+          {editor && (editing || (editor === "provider" && groups.length > 0) ? (
+            <ProviderTarget groups={groups} agent={editing} busy={busy} error={error} cancel={cancel}
+              save={req => run(async () => {
+                if (editing) await API.updateAgent(editing.id, req);
+                else await API.createAgent({ ...req, source_kind: "provider" });
+                setOpen(false);
+                await afterChange();
+              })}>
+              {sources}
+            </ProviderTarget>
+          ) : (
+            <>
+              <DialogBody className="flex flex-col gap-5">
+                {sources}
+                {editor === "provider" && <p className="text-sm">{t("agent_no_compatible")}{" "}
+                  <Link className="text-primary underline" href={textProviders}>{t("provider_enable")} →</Link>
+                </p>}
+              </DialogBody>
+              <DialogFooter><Button variant="outline" onClick={cancel}>{t("common:cancel")}</Button></DialogFooter>
+            </>
+          ))}
+        </AddCredentialModal>
+      )}
       <AlertDialog open={!!remove} onOpenChange={(open) => { if (!open && !busy) setRemove(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -227,7 +271,7 @@ interface SourceProps {
   groups: AgentProviderGroup[];
   statuses: CliEngineStatus[] | null;
   onSelect: (source: Source) => void;
-  onConnect: (initial: CreateAgentRequest, registry?: AcpRegistryEntry[]) => void;
+  onConnect: (initial: CreateAgentRequest, preset?: AcpRegistryEntry) => void;
 }
 
 function AgentSources({ selected, groups, statuses, onSelect, onConnect }: SourceProps) {
@@ -292,17 +336,13 @@ function AgentSources({ selected, groups, statuses, onSelect, onConnect }: Sourc
 }
 
 function AcpQuickStart({ onConnect }: Pick<SourceProps, "onConnect">) {
-  const registry = useAcpRegistry(true);
   return (
     <div className="sg-settings-enter surface-raised flex flex-col gap-3 p-4 ring-1 ring-border/60">
       <AcpPresetPicker
-        entries={registry.entries}
-        loadingRegistry={registry.loadingRegistry}
-        onRefresh={registry.refreshRegistry}
         onSelect={(entry) => onConnect({
           engine_kind: "acp", source_kind: "local_acp", preset_id: entry?.entry_id ?? ACP_CUSTOM_PRESET_ID,
           display_name: entry?.display_name, cli_path: entry?.command, cli_args: entry?.args,
-        }, registry.loadingRegistry ? undefined : registry.entries)}
+        }, entry ?? undefined)}
       />
     </div>
   );
@@ -457,10 +497,10 @@ function TestReply({ tray, dismiss }: { tray: TestTray; dismiss: () => void }) {
           <Button variant="ghost" size="icon-xs" aria-label={t("common:close")} onClick={dismiss}><X /></Button>
         </div>
       ) : (
-        <span className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 aria-hidden className="size-3 animate-spin" />
+        <div className="flex min-h-6 items-center gap-2 text-muted-foreground">
+          <AgentActivitySkeleton />
           {t(phase === "probing" ? "cred_test_probing" : "pm_test_status_running")}
-        </span>
+        </div>
       )}
       {reply && <p className="mt-1 whitespace-pre-wrap">{reply}</p>}
       {diagnosis && <p className="mt-1">{diagnosis}</p>}
@@ -469,14 +509,13 @@ function TestReply({ tray, dismiss }: { tray: TestTray; dismiss: () => void }) {
   );
 }
 
-function AgentCard({ agent, group, active, busy, onEdit, onPromote, onClone, onDelete }: {
+function AgentCard({ agent, group, active, busy, onEdit, onPromote, onDelete }: {
   agent: Agent;
   group?: AgentProviderGroup;
   active: boolean;
   busy: boolean;
   onEdit: () => void;
   onPromote: () => void;
-  onClone: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation("dashboard");
@@ -520,7 +559,6 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onClone, onD
         <DropdownMenuContent align="end" className="w-auto">
           <DropdownMenuItem onClick={onEdit}><Pencil />{t("cred_edit_label")}</DropdownMenuItem>
           {!active && health === "ready" && <DropdownMenuItem onClick={onPromote}><Star />{t("agent_set_default")}</DropdownMenuItem>}
-          <DropdownMenuItem onClick={onClone}><Copy />{t("agent_clone")}</DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2 />{t("cred_delete_label")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -551,7 +589,10 @@ function AgentCard({ agent, group, active, busy, onEdit, onPromote, onClone, onD
   );
 }
 
-function ProviderTarget({ groups, agent, busy, save }: {
+function ProviderTarget({ groups, agent, busy, save, error, cancel, children }: {
+  children: ReactNode;
+  cancel: () => void;
+  error: string;
   groups: AgentProviderGroup[];
   agent: Agent | null;
   busy: boolean;
@@ -563,7 +604,7 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const [model, setModel] = useState(agent?.model ?? "");
   const [engine, setEngine] = useState(agent?.engine_kind);
   const [subset, setSubset] = useState(agent?.models ?? null);
-  const [effort, setEffort] = useState(agent?.reasoning_effort ?? null);
+  const [preferred, setEffort] = useState(agent?.reasoning_effort ?? null);
   const group = provider ? groups.find(item => item.provider_id === provider) : groups[0];
   const providers = groups.map(item => ({ value: item.provider_id, label: item.provider_name }));
   if (agent?.provider_id && !groups.some(item => item.provider_id === agent.provider_id)) {
@@ -578,75 +619,86 @@ function ProviderTarget({ groups, agent, busy, save }: {
   const subsetChanged = subset !== (agent?.models ?? null) &&
     (!subset || !agent?.models || subset.length !== agent.models.length || subset.some(id => !agent.models?.includes(id)));
   const routeChanged = providerChanged || engine !== agent?.engine_kind || model !== (agent?.model ?? "") || subsetChanged;
+  const pin = agent?.wire_protocol;
+  const supportsPin = (m: AgentProviderGroup["models"][number]) =>
+    m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
+  // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
+  const compatible = subset ? choices.every(supportsPin)
+    : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
+  const routed = !providerChanged && pin && compatible ? choices.filter(supportsPin) : choices;
+  const levels = (routed.find(m => m.model_id === selected) ?? routed[0])?.allowed_reasoning_efforts ?? DEFAULT_AGENT_REASONING_EFFORTS;
+  const effort = selectedEffort(levels, preferred);
   const fields: CreateAgentRequest = {};
   if (!agent || name.trim() !== agent.display_name) fields.display_name = name.trim() || group?.provider_name;
-  if (!agent || effort !== agent.reasoning_effort) fields.reasoning_effort = effort;
+  const effortChanged = preferred !== (agent?.reasoning_effort ?? null);
+  if (!agent || ((routeChanged || effortChanged) && effort !== agent.reasoning_effort)) fields.reasoning_effort = effort;
   if (group && (!agent || routeChanged)) {
     if (!agent || providerChanged) fields.provider_id = group.provider_id;
     if (!agent || kind !== agent.engine_kind) fields.engine_kind = kind;
     if (!agent || (selected ?? null) !== agent.model) fields.model = selected ?? null;
     if (!agent || subsetChanged) fields.models = subset ? choices.map(m => m.model_id) : null;
-    const pin = agent?.wire_protocol;
-    const supportsPin = (m: AgentProviderGroup["models"][number]) =>
-      m.engine_options.some(r => r.engine_kind === kind && r.wire_protocol === pin);
-    // A subset must be fully routable. In automatic mode the pin can filter the provider's models.
-    const compatible = subset ? choices.every(supportsPin)
-      : choices.some(m => (!selected || m.model_id === selected) && supportsPin(m));
     if (!agent || providerChanged || (pin && !compatible)) fields.wire_protocol = null;
   }
   const apply = () => save(fields);
-  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!effort;
-  const renameOnly = agent && !routeChanged && effort === agent.reasoning_effort;
+  const dirty = agent ? Object.keys(fields).length > 0 : !!name || routeChanged || !!preferred;
+  const renameOnly = agent && !routeChanged && !effortChanged;
   const canSave = renameOnly ? dirty && !!name.trim() : choices.length > 0;
   useLeaveGuard({ scope: "agent-target", dirty, saving: busy, save: canSave ? apply : null });
   const link = !group ? textProviders : providerSettingsPath(group.credential_type === "custom"
     ? { custom: group.credential_id, model: selected } : { preset: group.provider_id, model: selected });
 
   return (
-    <div className="sg-settings-enter surface-raised flex min-w-0 flex-col gap-4 p-4 ring-1 ring-border/60">
-      <label className="text-sm font-medium">{t("display_name")}
-        <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
-      </label>
-      <AgentChoice label={t("providers")} value={provider ?? group?.provider_id ?? ""} disabled={busy || providers.length === 1}
-        items={providers}
-        onChange={id => { setProvider(id); setModel(""); setEngine(undefined); setSubset(null); }} />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="text-muted-foreground wrap-anywhere">
-          {group ? [group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")
-            : agent && t(`agent_health_${agent.health_status}`)}
-        </span>
-        <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
-      </div>
-      {group && kind && <>
-        <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({
-          value, label: value === "acp" ? "Antigravity / ACP" : harnesses.find(h => h.kind === value)?.name ?? value,
-        }))}
-          onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
-            onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
-          {models.map(({ model_id: id, display_name }) => {
-            const included = !!subset?.includes(id);
-            return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
-              onClick={() => {
-                const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
-                setSubset(next?.length ? next : null);
-                if (!next?.includes(model)) setModel("");
-              }}>{display_name || id}</Button>;
-          })}
+    <>
+      <DialogBody>
+        <div className="flex min-w-0 flex-col gap-4">
+          {children}
+          <label className="text-sm font-medium">{t("display_name")}
+            <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
+          </label>
+          <AgentChoice label={t("providers")} value={provider ?? group?.provider_id ?? ""} disabled={busy || providers.length === 1}
+            items={providers}
+            onChange={id => { setProvider(id); setModel(""); setEngine(undefined); setSubset(null); }} />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground wrap-anywhere">
+              {group ? [group.plan_label, group.credential_label, t("agent_billing_mode_" + group.billing_mode)].filter(Boolean).join(" · ")
+                : agent && t(`agent_health_${agent.health_status}`)}
+            </span>
+            <Link className="text-primary underline underline-offset-4" href={link}>{t("agent_manage_provider")}</Link>
+          </div>
+          {group && kind && <>
+            <AgentChoice label={t("agent_engine_override_label")} value={kind} items={kinds.map(value => ({
+              value, label: value === "acp" ? "Antigravity / ACP" : harnesses.find(h => h.kind === value)?.name ?? value,
+            }))}
+              onChange={id => { setEngine(id); setSubset(null); setModel(""); }} />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
+                onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
+              {models.map(({ model_id: id, display_name }) => {
+                const included = !!subset?.includes(id);
+                return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
+                  onClick={() => {
+                    const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];
+                    setSubset(next?.length ? next : null);
+                    if (!next?.includes(model)) setModel("");
+                  }}>{display_name || id}</Button>;
+              })}
+            </div>
+            <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
+              items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
+              onChange={setModel} />
+            {effort && <AgentChoice label={t("agent_reasoning_effort_label")} value={effort}
+              items={levels.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))}
+              onChange={id => setEffort(levels.find(value => value === id) ?? effort)} />}
+          </>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
-        <AgentChoice label={t("default_model")} value={selected ?? ""} disabled={busy}
-          items={[{ value: "", label: t("agent_first_model") }, ...choices.map(item => ({ value: item.model_id, label: item.display_name || item.model_id }))]}
-          onChange={setModel} />
-        <AgentChoice label={t("agent_reasoning_effort_label")} value={effort ?? "default"}
-          items={[{ value: "default", label: t("agent_reasoning_effort_engine") }, ...ALL_REASONING_EFFORTS.map(value => ({ value, label: t(`pm_cap_reasoning_effort_${value}`) }))]}
-          onChange={id => setEffort(ALL_REASONING_EFFORTS.find(value => value === id) ?? null)} />
-      </>}
-      <div className="flex flex-wrap items-center gap-2">
+      </DialogBody>
+      <DialogFooter>
+        <p className="mr-auto text-xs text-muted-foreground">{t("agent_defaults_hint")}</p>
+        <Button variant="outline" disabled={busy} onClick={cancel}>{t("common:cancel")}</Button>
         <Button disabled={busy || !canSave} onClick={() => void apply()}>{t(agent ? "common:save" : "common:add")}</Button>
-        <p className="text-xs text-muted-foreground">{t("agent_defaults_hint")}</p>
-      </div>
-    </div>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -662,7 +714,7 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger disabled={busy || !ready.length} title={modelLabel} aria-label={`${t("default_model")} · ${modelLabel}`}
-        render={<Button variant="outline" className="min-w-0 max-w-72 shrink rounded-full" />}>
+        render={<Button variant="outline" className="min-w-0 max-w-full shrink rounded-full" />}>
         {selected && <AgentIcon agent={selected} className="size-4 shrink-0" />}
         <span className="truncate">{modelLabel}</span><ChevronDown aria-hidden />
       </PopoverTrigger>
@@ -698,15 +750,16 @@ function DefaultModelPicker({ defaults, agents, groups, busy, save }: DefaultPro
   );
 }
 
-function SessionDefaults(props: DefaultProps) {
+function SessionDefaults(props: DefaultProps & { savingPermission: boolean }) {
   const { t } = useTranslation("dashboard");
   const { defaults, busy, save } = props;
   const current = defaults.permission_mode;
   const caps = defaults.capabilities;
-  const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : ALL_REASONING_EFFORTS;
-  const effortLabel = (effort: Agent["reasoning_effort"]) =>
-    effort ? t(`pm_cap_reasoning_effort_${effort}`) : t("agent_reasoning_effort_engine");
+  const efforts = defaults.reasoning_efforts_known ? defaults.allowed_reasoning_efforts : DEFAULT_AGENT_REASONING_EFFORTS;
   const row = "flex flex-col gap-3 p-4 @3xl/page:flex-row @3xl/page:items-center @3xl/page:justify-between";
+  const currentEffort = defaults.agent_id === null ? null
+    : (defaults.reasoning_effort ?? selectedEffort(efforts, null));
+  const effortLabel = (effort: NonNullable<typeof defaults.reasoning_effort>) => t(`pm_cap_reasoning_effort_${effort}`);
   return (
     <section>
       <h2 className="mb-3 text-xl font-semibold tracking-tight">{t("agent_new_sessions")}</h2>
@@ -718,18 +771,21 @@ function SessionDefaults(props: DefaultProps) {
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <DefaultModelPicker {...props} />
-            {!defaults.hide_reasoning_effort && (
+            {currentEffort && (
               <DropdownMenu>
                 <DropdownMenuTrigger disabled={busy || defaults.agent_id === null}
-                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(defaults.reasoning_effort)}`}
+                  aria-label={`${t("agent_reasoning_effort_label")} · ${effortLabel(currentEffort)}`}
                   render={<Button variant="outline" className="min-w-0 shrink rounded-full" />}>
-                  <Gauge aria-hidden /><span className="truncate">{effortLabel(defaults.reasoning_effort)}</span><ChevronDown aria-hidden />
+                  <Gauge aria-hidden /><span className="truncate">{effortLabel(currentEffort)}</span><ChevronDown aria-hidden />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuRadioGroup value={defaults.reasoning_effort ?? "default"}
-                    onValueChange={value => void save({ reasoning_effort: efforts.find(e => e === value) ?? null })}>
-                    {[null, ...efforts].map(effort => (
-                      <DropdownMenuRadioItem key={effort ?? "default"} value={effort ?? "default"} closeOnClick>
+                  <DropdownMenuRadioGroup value={currentEffort}
+                    onValueChange={value => {
+                      const level = efforts.find(e => e === value);
+                      if (level) void save({ reasoning_effort: level });
+                    }}>
+                    {efforts.map(effort => (
+                      <DropdownMenuRadioItem key={effort} value={effort} closeOnClick>
                         {effortLabel(effort)}
                       </DropdownMenuRadioItem>
                     ))}
@@ -754,12 +810,12 @@ function SessionDefaults(props: DefaultProps) {
               )}
             </p>
           </div>
-          <div className="min-w-0 overflow-x-auto py-1">
-            <SegmentedControl variant="square" label={t("agent_default_session_permission")} value={current}
+          <div className="min-w-0 py-1">
+            <SegmentedControl variant="square" className="max-w-full [&_button]:min-w-0 [&_button]:px-2 [&_.sg-seg-label]:truncate" label={t("agent_default_session_permission")} value={current}
               options={ALL_PERMISSION_MODES.map(mode => ({
                 value: mode,
                 label: t(`agent_permission_mode_${mode.replaceAll("-", "_")}`),
-                disabled: busy || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
+                disabled: busy || props.savingPermission || (!!caps && (!caps.supported_permission_modes.includes(mode) ||
                   (mode === "approval-required" && !caps.enforces_approval_required))),
               }))}
               onChange={mode => { if (mode !== current) void save({ permission_mode: mode }); }}

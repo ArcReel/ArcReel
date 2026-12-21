@@ -58,9 +58,10 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   const save = vi.spyOn(API, "createAgent").mockResolvedValue(second);
 
   render(<CredentialsSection />);
+  expect(screen.getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
   expect(within(await screen.findByRole("article", { name: "#37 Twin" })).getByText("默认")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "添加 Agent" }));
-  expect(screen.queryByRole("heading", { name: "新会话" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "添加 Agent" })).toBeVisible();
   expect(screen.getByRole("button", { name: "供应商模型", pressed: true })).toHaveTextContent("3 个供应商 · 4 个模型");
   const choice = screen.getByRole("combobox", { name: "供应商" });
   await user.click(choice);
@@ -102,6 +103,7 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   await user.click(within(selected).getByRole("button", { name: /更多操作/ }));
   expect(await screen.findByRole("menuitem", { name: "设为默认" })).toBeVisible();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));
+  expect(screen.getByRole("dialog", { name: "编辑 Agent" })).toBeVisible();
   expect(screen.getByRole("link", { name: "管理接入方案" })).toHaveAttribute("href", expect.stringContaining("custom=8"));
   const update = vi.spyOn(API, "updateAgent").mockResolvedValue(second);
   await user.type(screen.getByLabelText("显示名"), " 2");
@@ -180,7 +182,8 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   expect(within(card).getByText("缺少密钥")).toBeVisible();
   expect(screen.getByRole("heading", { name: "我的 Agent · 4" })).toBeVisible();
   await user.click(within(card).getByRole("button", { name: /更多操作/ }));
-  expect(await screen.findByRole("menuitem", { name: "复制 Agent" })).toBeVisible();
+  expect(await screen.findByRole("menuitem", { name: "编辑" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "复制 Agent" })).not.toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "删除" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "发送测试消息" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("menuitem", { name: "编辑" }));
@@ -284,10 +287,12 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
     .mockResolvedValueOnce({ agents: [{ ...first, reasoning_effort: "high" }, other, broken], provider_groups: [] })
     .mockResolvedValue({ agents: [first, { ...other, model: "opus" }, broken], provider_groups: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
+  let finishPermission!: (value: AgentSessionDefaultsResponse) => void;
+  const pendingPermission = new Promise<AgentSessionDefaultsResponse>(resolve => { finishPermission = resolve; });
   const patch = vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValueOnce(high).mockResolvedValueOnce(next)
-    .mockResolvedValue({ ...next, permission_mode: "approval-required" });
+    .mockReturnValue(pendingPermission);
   render(<CredentialsSection />);
-  await user.click(await screen.findByRole("button", { name: /推理强度.*由 Harness 决定/ }));
+  await user.click(await screen.findByRole("button", { name: /推理强度.*低/ }));
   expect(screen.queryByRole("menuitemradio", { name: "中" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("menuitemradio", { name: "高" }));
   expect(patch).toHaveBeenLastCalledWith({ reasoning_effort: "high" });
@@ -307,6 +312,9 @@ it("新会话只保存改动项，切换模型后按新 Agent 的能力和默认
   const permissions = within(screen.getByRole("group", { name: "权限" }));
   await user.click(permissions.getByRole("button", { name: "每次审批" }));
   expect(patch).toHaveBeenLastCalledWith({ permission_mode: "approval-required" });
+  expect(permissions.getByRole("button", { name: "每次审批" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /默认模型.*#8 Twin · opus/ })).toBeEnabled();
+  await act(async () => finishPermission({ ...next, permission_mode: "approval-required" }));
   expect(permissions.getByRole("button", { name: "每次审批", pressed: true })).toBeVisible();
 });
 

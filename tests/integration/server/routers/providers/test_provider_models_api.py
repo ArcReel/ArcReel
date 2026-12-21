@@ -1076,3 +1076,77 @@ def test_manual_catalog_entry_duration_limits(models_client, durations, status):
     assert response.status_code == status
     if status == 422:
         assert "durations" in response.json()["detail"]
+
+
+async def test_batch_custom_atomic_toggle_delete_and_sync(models_client, db_factory, monkeypatch):
+    provider = await _custom_provider(
+        db_factory,
+        [
+            {
+                "model_id": "alpha",
+                "display_name": "My alpha",
+                "endpoint": "openai-chat",
+                "is_default": True,
+                "multiplier": 2.5,
+            },
+            {"model_id": "beta", "display_name": "beta", "endpoint": "openai-chat"},
+        ],
+    )
+    pid = f"custom-{provider}"
+    path = f"/api/v1/providers/{pid}/models"
+
+    def batch(action, *ids):
+        return models_client.post(f"{path}/batch", json={"action": action, "model_ids": ids})
+
+    assert batch("disable", "alpha", "missing").status_code == 404
+    assert _models(models_client, pid)["alpha"]["is_default"]
+    assert batch("disable", "alpha", "beta").status_code == 204
+    assert batch("enable", "beta", "beta").status_code == 204
+    discovery = provider_models.DiscoverProviderModelsResponse(
+        models=[
+            provider_models.DiscoveredModelItem(
+                model_id=mid, display_name=mid.upper(), media_type="text", endpoint="openai-chat", recognized=False
+            )
+            for mid in ("alpha", "beta", "gamma", "gamma")
+        ]
+    )
+    monkeypatch.setattr(provider_models, "discover_provider_models", AsyncMock(return_value=discovery))
+    assert models_client.post(f"{path}/sync").json() == {
+        "added": 1,
+        "updated": 1,
+        "removed": 0,
+        "warnings": [],
+        "skipped": [],
+    }
+    assert models_client.post(f"{path}/sync").json()["added"] == 0
+    models = _models(models_client, pid)
+    assert models["beta"]["enabled"]
+    assert models["beta"]["display_name"] == "BETA"
+    assert not models["alpha"]["enabled"]
+    assert not models["alpha"]["is_default"]
+    async with db_factory() as session:
+        row = await CustomProviderRepository(session).get_model_by_ids(provider, "alpha")
+        assert (row.multiplier, row.display_name, row.endpoint) == (2.5, "My alpha", "openai-chat")
+    assert batch("delete", "beta", "gamma").status_code == 204
+    assert list(_models(models_client, pid)) == ["alpha"]
+
+
+def test_batch_builtin_protection_and_sync_preserves_disabled(models_client, monkeypatch):
+    path = "/api/v1/providers/agnes/models"
+    official = "agnes-3.0-flash"
+    discovery = provider_models.DiscoverProviderModelsResponse(
+        models=[
+            provider_models.DiscoveredModelItem(model_id=mid, display_name=mid, media_type="text", recognized=False)
+            for mid in (official, "new-chat")
+        ]
+    )
+    monkeypatch.setattr(provider_models, "discover_provider_models", AsyncMock(return_value=discovery))
+    assert models_client.post(f"{path}/batch", json={"action": "disable", "model_ids": [official]}).status_code == 204
+    assert models_client.post(f"{path}/sync").json()["added"] == 1
+    assert not _models(models_client, "agnes")[official]["enabled"]
+    ids = ["new-chat", official]
+    assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids}).status_code == 422
+    assert models_client.post(f"{path}/batch", json={"action": "enable", "model_ids": ids}).status_code == 204
+    assert all(_models(models_client, "agnes")[mid]["enabled"] for mid in ids)
+    assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids[:1]}).status_code == 204
+    assert "new-chat" not in _models(models_client, "agnes")

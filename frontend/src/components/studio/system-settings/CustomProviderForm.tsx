@@ -29,8 +29,6 @@ import type {
   ConnectivityCheckResult,
   CustomProviderInfo,
   EndpointKey,
-  FetchedProviderModel,
-  FetchProviderModelsResponse,
   ProviderMultiplierInfo,
 } from "@/types";
 import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
@@ -41,7 +39,7 @@ import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
 import { DURATION_ERROR_KEY } from "./durationErrors";
-import { FetchModelsDialog, type FetchSelection } from "./FetchModelsDialog";
+import { FetchModelsDialog } from "./FetchModelsDialog";
 import { BillingModeToggle } from "./BillingModeToggle";
 import { ComfyuiWorkflowImport } from "./ComfyuiWorkflowImport";
 import { ProviderModelList } from "./ProviderModelList";
@@ -56,9 +54,7 @@ import {
 } from "./customProviderHelpers";
 import {
   DEFAULT_PROVIDER_MULTIPLIER,
-  discoveredToFetched,
   effectiveModelRows,
-  fetchedToRow,
   formFromProvider,
   newModelRow,
   newProviderDefaultMultiplier,
@@ -405,35 +401,37 @@ export function CustomProviderForm({
     if (!checkConnectionInputs()) return;
     setFetchConnection({ discovery_format: discoveryFormat, base_url: value.baseUrl, api_key: value.apiKey });
   };
-  const loadFetched = useCallback(
-    async (signal: AbortSignal): Promise<FetchProviderModelsResponse> => {
-      if (!fetchConnection) return { models: [], not_applicable: false, reason: null };
-      const res = await API.discoverModels(fetchConnection, { signal });
-      const mediaMap = useEndpointCatalogStore.getState().endpointToMediaType;
-      return { ...res, models: res.models.map((m) => discoveredToFetched(m, (endpoint) => mediaMap[endpoint])) };
-    },
-    [fetchConnection],
-  );
-  const isFetchedAdded = useCallback(
-    (fetched: FetchedProviderModel) => models.some((m) => m.model_id.trim() === fetched.model_id),
-    [models],
-  );
-  const addFetched = useCallback(
-    (selections: FetchSelection[]) => {
-      const { endpointToMediaType: mediaMap, endpointToImageCapabilities: capsMap } =
-        useEndpointCatalogStore.getState();
-      const seenMedia = new Set<string>();
-      const rows = selections.map((selection) => {
-        const media = selection.endpoint ? mediaMap[selection.endpoint] : undefined;
-        const isDefault = media !== undefined && !seenMedia.has(media);
-        if (media !== undefined) seenMedia.add(media);
-        return fetchedToRow(selection, isDefault);
-      });
-      updateModels((prev) => mergeDiscoveredModels(prev, rows, mediaMap, capsMap));
-      return Promise.resolve(selections.map(() => null));
-    },
-    [updateModels],
-  );
+  const syncDraft = async () => {
+    if (!fetchConnection) throw new Error(t("discovery_not_applicable"));
+    const res = await API.discoverModels(fetchConnection);
+    if (res.not_applicable) throw new Error(res.reason ?? t("discovery_not_applicable"));
+    const { endpointToMediaType, endpointToImageCapabilities } = useEndpointCatalogStore.getState();
+    const discoveredById = new Map(res.models.map((m) => [m.model_id, m]));
+    let updated = 0;
+    const nextExisting = models.map((row) => {
+      const match = discoveredById.get(row.model_id.trim());
+      const nextName = match?.display_name?.trim();
+      if (nextName && !row.display_name.trim()) {
+        updated += 1;
+        return { ...row, display_name: nextName };
+      }
+      return row;
+    });
+    const known = new Set(models.map((m) => m.model_id.trim()));
+    const rows = res.models.filter((m) => !known.has(m.model_id)).map((model) => newModelRow({
+      model_id: model.model_id,
+      display_name: model.display_name,
+      endpoint: model.endpoint,
+      is_default: model.is_default,
+      matched_entry: model.matched_entry,
+    }));
+    if (rows.length || updated > 0) {
+      updateModels(() => (rows.length
+        ? mergeDiscoveredModels(nextExisting, rows, endpointToMediaType, endpointToImageCapabilities)
+        : nextExisting));
+    }
+    return { added: rows.length, updated, removed: 0, skipped: [], warnings: [] };
+  };
 
   const handleTest = async () => {
     if (!checkConnectionInputs()) {
@@ -806,10 +804,7 @@ export function CustomProviderForm({
                 if (!open) setFetchConnection(null);
               }}
               providerName={value.displayName.trim() || t("add_custom_provider_title")}
-              load={loadFetched}
-              isAdded={isFetchedAdded}
-              protocol={discoveryFormat}
-              onAdd={addFetched}
+              sync={syncDraft}
             />
           </section>
         )}

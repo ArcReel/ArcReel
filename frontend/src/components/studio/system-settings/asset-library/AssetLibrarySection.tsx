@@ -1,5 +1,5 @@
+import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
@@ -50,10 +50,7 @@ export function AssetLibrarySection() {
       </div>
 
       {accounts.status === "loading" ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
-          {t("common:loading")}
-        </p>
+        <FileRowsSkeleton />
       ) : accounts.status === "error" ? (
         <StudioErrorBanner
           error={accounts.error}

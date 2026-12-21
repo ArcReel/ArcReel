@@ -83,7 +83,7 @@ docker compose up -d --force-recreate
 1. 确认供应商凭证和文本模型已启用，或订阅账号已登录、本地 ACP 命令可用。核对模型 ID 与服务端提供的 ID 是否一致。可在「设置 → Agent → Harness」查看本机 CLI 探测状态并[配置路径](./agent-engines.md#cli-lifecycle)（Docker 镜像已内置 Pi CLI）。
 2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
 3. OAuth 接入在容器重建后是否挂载了对应 Harness 的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
-4. 在「设置 → 存储与回收站 → 诊断」下载诊断包，查看报错时间点附近的具体上游状态码。
+4. 在「设置 → 关于 → 诊断包」下载诊断包，查看报错时间点附近的具体上游状态码。
 
 连通性检查只代表最小请求成功；长会话仍可能受到额度、上下文长度、限流或代理超时影响。
 
@@ -311,7 +311,7 @@ ArcReel 按 [AGPL-3.0](https://github.com/ArcReel/ArcReel/blob/main/LICENSE) 发
 docker compose logs arcreel
 ```
 
-也可以在「设置 → 存储与回收站 → 诊断」下载诊断包。诊断包会尝试遮蔽系统摘要中的已知凭据，但不会在下载时对已有日志再次全文脱敏；分享前必须人工检查整个诊断包，并删除 API Key、Token、密码、完整 `.env`、私人接口地址和项目内容。
+也可以在「设置 → 关于 → 诊断包」下载诊断包。诊断包会尝试遮蔽系统摘要中的已知凭据，但不会在下载时对已有日志再次全文脱敏；分享前必须人工检查整个诊断包，并删除 API Key、Token、密码、完整 `.env`、私人接口地址和项目内容。
 
 ### 怎样提交一个可以有效排查的问题？ {#how-to-report-issue}
 

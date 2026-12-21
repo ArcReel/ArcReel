@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -590,3 +591,27 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
     reference = config["mcpServers"]["docs"]["headers"]["Authorization"]
     assert env[reference[2:-1]] == "Bearer fixture"
     assert "private" not in config["mcpServers"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith(("linux", "darwin")), reason="POSIX installers")
+async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path, monkeypatch):
+    async def stall(*args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("server.agent_runtime.cli_installer._run", stall)
+    monkeypatch.delenv("ARCREEL_CODEX_CLI_PATH", raising=False)
+    manager = CliLifecycleManager(data_root=tmp_path)
+    app = _build_test_app(session_factory, cli_manager=manager)
+    base = "/api/v1/agent/cli"
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post(f"{base}/pi/jobs/install")).status_code == 422
+        assert (await client.post(f"{base}/unknown/jobs/install")).status_code == 404
+        response = await client.post(f"{base}/codex/jobs/install")
+        assert response.status_code == 202
+        job = response.json()
+        assert job["action"] == "install"
+        assert (await client.post(f"{base}/codex/jobs/update")).status_code == 409
+        assert (await client.get(f"{base}/codex/job")).json() == job
+        cancelled = await client.delete(f"{base}/codex/jobs/{job['id']}")
+        assert cancelled.json()["phase"] == "cancelled"
+        assert (await client.get(f"{base}/codex/job")).json()["phase"] == "cancelled"

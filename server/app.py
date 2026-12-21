@@ -320,6 +320,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     await startup_http_client()
 
     session_manager = assistant.assistant_service.session_manager
+    from server.agent_runtime.process_registry import sweep_orphans
+
+    await asyncio.to_thread(sweep_orphans, session_manager.data_root)
     session_manager.reset_streams()
     session_manager.start_patrol()
 
@@ -371,7 +374,10 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         logger.info("ProjectEventService 已停止")
 
         logger.info("正在停止 Agent 会话与 GenerationWorker...")
+        from server.agent_runtime.cli_manager import get_cli_lifecycle_manager
+
         results = await asyncio.gather(
+            get_cli_lifecycle_manager().shutdown(),
             assistant.assistant_service.shutdown(),
             worker.stop(),
             return_exceptions=True,

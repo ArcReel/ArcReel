@@ -455,6 +455,7 @@ class _ProviderIndex:
 
     models: dict[str, _IndexedModel]
     version_gated: dict[str, _IndexedModel]
+    revision: object = field(default_factory=object, compare=False, repr=False)
 
 
 def meets_min_app_version(required: str | None, current: str) -> bool:
@@ -818,6 +819,12 @@ def provider_model_entry(provider_id: str, model_id: str, media_type: str) -> Ca
     """
     indexed = _indexed_model(provider_id, model_id, media_type)
     return indexed.entry if indexed is not None else None
+
+
+def provider_revision(provider_id: str) -> object | None:
+    """Opaque token for derived projections. Replaced on index rebuild and UTC day rollover."""
+    index = _provider_index(provider_id)
+    return index.revision if index else None
 
 
 def list_models(provider_id: str) -> dict[str, CatalogModel]:

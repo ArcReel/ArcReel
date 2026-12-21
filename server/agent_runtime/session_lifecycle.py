@@ -5,10 +5,9 @@ import contextlib
 import logging
 import time
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
-
-from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.permissions import SESSION_ALLOWABLE_CATEGORIES, ApprovalCategory, PermissionMode
@@ -17,6 +16,7 @@ from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
     MissingAgentError,
     ResolvedRuntimeSource,
+    evaluate_agent_model_capability,
     resolve_session_runtime_source,
 )
 from lib.config.repository import SystemSettingRepository
@@ -68,39 +68,25 @@ class SessionLifecycle:
     def __init__(self, host: SessionManager) -> None:
         self._host = host
 
-    async def resolve_max_sessions(self) -> int:
-        if self._host.max_sessions is not None:
-            return max(1, self._host.max_sessions)
-        try:
-            factory = self._host._db_session_factory()
-            async with factory() as db:
-                raw = await SystemSettingRepository(db).get("agent_max_concurrent_sessions")
-            return max(1, int(raw)) if raw else 5
-        except SQLAlchemyError, OSError, ValueError, TypeError:
-            logger.warning("读取 agent_max_concurrent_sessions 配置失败，使用默认值 5", exc_info=True)
-            return 5
-
-    async def resolve_idle_timeout_seconds(self) -> float:
-        if self._host.idle_timeout_seconds is not None:
-            return float(self._host.idle_timeout_seconds)
-        try:
-            factory = self._host._db_session_factory()
-            async with factory() as db:
-                raw = await SystemSettingRepository(db).get("agent_session_cleanup_delay_seconds")
-            return float(max(10, int(raw))) if raw else 300.0
-        except SQLAlchemyError, OSError, ValueError, TypeError:
-            logger.warning("读取 agent_session_cleanup_delay_seconds 配置失败，使用默认值 300", exc_info=True)
-            return 300.0
+    def _idle_cutoff(self, managed: ManagedSession) -> float:
+        timeout = self._host.idle_timeout_seconds
+        if timeout is None:
+            if managed.channel.subscriber_count:
+                timeout = 12 * 60 * 60
+            else:
+                timeout = 120 if managed.handle.capabilities.supports_cold_resume else 1800
+        return time.monotonic() - timeout
 
     async def evict_idle_sessions(self) -> None:
-        idle_timeout = await self.resolve_idle_timeout_seconds()
-        cutoff = time.monotonic() - idle_timeout
         for managed in list(self._host.sessions.values()):
-            if managed.can_evict(idle_before=cutoff):
-                await self.close_resident(managed, reason="idle timeout", only_if_idle=True, idle_before=cutoff)
+            if managed.can_evict(idle_before=self._idle_cutoff(managed)):
+                await self.close_resident(managed, reason="idle timeout", only_if_idle=True, check_timeout=True)
 
     async def evict_if_at_capacity(self, *, excluding: str | None = None) -> None:
-        max_sessions = await self.resolve_max_sessions()
+        # An explicit host limit is optional. Legacy persisted settings are ignored.
+        max_sessions = self._host.max_sessions
+        if max_sessions is None:
+            return
         while len(self._host.sessions) >= max_sessions:
             candidates = (m for sid, m in self._host.sessions.items() if sid != excluding and m.can_evict())
             oldest = min(candidates, key=lambda m: m.last_activity, default=None)
@@ -301,6 +287,10 @@ class SessionLifecycle:
 
         project_cwd = self._host._project_cwd(project_name)
         pricing = runtime_source.pricing
+        if reasoning_effort is None:
+            reasoning_effort = evaluate_agent_model_capability(
+                provider_id=pricing.provider_id, model=model, entry_binding=pricing.entry_binding
+            ).default_effort
         billing_mode = runtime_source.billing_mode
         env_overrides = build_process_env_overrides(api_binding=api_binding, model=model, role="main")
 
@@ -317,6 +307,7 @@ class SessionLifecycle:
         permissions = SessionPermissions(mode=effective_permission, prompt=on_approval, ready=False)
         mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions)
         handle = None
+        self._host.starting.add(session_id)
         try:
             effective_mcp_servers = await load_session_mcp_servers(
                 self._host._db_session_factory(),
@@ -326,6 +317,14 @@ class SessionLifecycle:
                 user_id=DEFAULT_USER_ID,
             )
 
+            prompt = partial(
+                build_append_system_prompt,
+                project_name=project_name,
+                project_cwd=project_cwd,
+                data_root=self._host.data_root,
+                locale=locale,
+            )
+            deferred = driver.engine_kind == "acp"
             spec = EngineSessionSpec(
                 session_id=session_id,
                 project_name=project_name,
@@ -346,12 +345,8 @@ class SessionLifecycle:
                 resume_thread_id=resume_thread_id,
                 fork_from_thread_id=fork_from_thread_id,
                 fork_anchor_uuid=fork_anchor_uuid,
-                append_system_prompt=build_append_system_prompt(
-                    project_name=project_name,
-                    project_cwd=project_cwd,
-                    data_root=self._host.data_root,
-                    locale=locale,
-                ),
+                append_system_prompt="" if deferred else await asyncio.to_thread(prompt),
+                deferred_system_prompt=prompt if deferred else None,
                 env_overrides=env_overrides,
                 pricing=pricing,
                 on_stderr=_on_stderr,
@@ -399,6 +394,7 @@ class SessionLifecycle:
             managed_holder.append(managed)
 
             await handle.start()
+            managed.reasoning_effort = getattr(handle, "active_reasoning_effort", managed.reasoning_effort)
             permissions.activate(permission_mode, handle.capabilities)
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()
@@ -406,9 +402,7 @@ class SessionLifecycle:
             self.note_account_change(expected_account_ref, actual_account_ref)
             managed.account_ref = actual_account_ref or expected_account_ref
         except BaseException as exc:
-            pending_channel = self._host._pending_channels.get(session_id)
-            if pending_channel is not None and not pending_channel.has_subscribers:
-                self._host._pending_channels.pop(session_id, None)
+            self._abort_startup(session_id)
             if self._host._mcp_token_registry is not None and mcp_token:
                 self._host._mcp_token_registry.revoke(mcp_token)
             if handle is not None:
@@ -427,10 +421,19 @@ class SessionLifecycle:
                 sdk_stderr="\n".join(stderr_lines),
             ) from exc
 
+        # Keep the channel pinned across the caller's metadata writes until install or rollback.
         return managed
 
+    def _abort_startup(self, session_id: str) -> None:
+        self._host.starting.discard(session_id)
+        pending = self._host._pending_channels.get(session_id)
+        if pending is not None and not pending.has_subscribers:
+            self._host._pending_channels.pop(session_id)
+
     def install_resident(self, managed: ManagedSession) -> None:
-        self._host._pending_channels.pop(managed.session_id, None)
+        self._host.starting.discard(managed.session_id)
+        if self._host._pending_channels.get(managed.session_id) is managed.channel:
+            self._host._pending_channels.pop(managed.session_id)
         self._host.sessions[managed.session_id] = managed
         managed._event_task = asyncio.create_task(
             self._host._event_loop.consume_handle_events(managed),
@@ -574,6 +577,7 @@ class SessionLifecycle:
             existing_channel=resident.channel if resident else None,
             existing_allowed_rules=resident.session_allowed_rules if resident else None,
         )
+        managed.last_outcome = meta.last_outcome
         try:
             conn = runtime_source.connection
             account_changed = (
@@ -603,10 +607,12 @@ class SessionLifecycle:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
+            effort_changed = managed.reasoning_effort != meta.reasoning_effort
             if (
                 managed.permissions.fallback_reason
                 or managed.handle.capabilities != driver.capabilities
                 or account_changed
+                or effort_changed
             ):
                 rev = self._host.config_revision(session_id) + 1
                 self._host._config_revisions[session_id] = rev
@@ -617,6 +623,7 @@ class SessionLifecycle:
                         "config_epoch": self._host.config_epoch,
                         "config_revision": rev,
                         **meta.config_payload(),
+                        "reasoning_effort": managed.reasoning_effort,
                         "engine_kind": managed.engine_kind,
                         "permission_mode": managed.permission_mode,
                         "permission_fallback_reason": managed.permissions.fallback_reason,
@@ -648,7 +655,7 @@ class SessionLifecycle:
             return
         if managed.attention():
             self._cancel_interactions(managed)
-            self._host.notify_activity(sid)
+        self._host.notify_activity(sid, detached=True)
         self._host.sessions.pop(sid)
         if managed.channel.has_subscribers:
             self._host._pending_channels[sid] = managed.channel
@@ -666,12 +673,14 @@ class SessionLifecycle:
         *,
         reason: str,
         only_if_idle: bool = False,
-        idle_before: float | None = None,
+        check_timeout: bool = False,
     ) -> None:
         async with managed.send_lock:
             if self._host.sessions.get(managed.session_id) is not managed:
                 return
-            if only_if_idle and not managed.can_evict(idle_before=idle_before):
+            if only_if_idle and not managed.can_evict(
+                idle_before=self._idle_cutoff(managed) if check_timeout else None
+            ):
                 return
             was_running = managed.status == "running"
             await self._host._event_loop.settle_disconnected_turn(managed)
@@ -682,6 +691,8 @@ class SessionLifecycle:
     async def teardown_managed(
         self, managed: ManagedSession, *, close_channel: bool = False, interrupt_first: bool = False
     ) -> None:
+        if managed._event_task is None:  # The candidate was rolled back before installation.
+            self._abort_startup(managed.session_id)
         self.revoke_mcp_token(managed)
         self._cancel_interactions(managed)
         try:

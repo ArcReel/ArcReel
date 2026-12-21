@@ -271,7 +271,7 @@ describe("useAssistantSession", () => {
         <AgentComposer
           draftKey={draftKey} currentRef={{ kind: "episode", episode_id: 1 }}
           disabled={false} running={false} sending={false} placeholder=""
-          onSend={(text, images, episode) => result.current.sendMessage(text, images, draftKey, episode)}
+          onSend={(text, images) => result.current.sendMessage(text, images, draftKey)}
           onQueueAction={result.current.updateQueuedMessage}
           onInterrupt={result.current.interrupt}
           onSwitchConfig={result.current.updateSessionConfig}
@@ -294,7 +294,7 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().currentSessionId).toBe(id);
       panel.rerender(conversation(`demo:${id}`));
       expect(input()).toHaveValue(expected);
-      expect(useAssistantStore.getState().composerDrafts[`demo:${id}`]?.reference).toEqual(expected ? reference : undefined);
+      expect(useAssistantStore.getState().composerDrafts[`demo:${id}`]?.references).toEqual(expected ? (accepted ? [] : [reference]) : undefined);
       expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toBeUndefined();
     });
 

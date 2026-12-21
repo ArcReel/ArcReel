@@ -16,6 +16,7 @@ import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.artifacts.version_manager import VersionManager
+from lib.edit_timeline import EditTimelineService
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
 from lib.generation.generation_result import GenerationAction, decode_generation_problem
@@ -213,3 +214,33 @@ async def test_upload_material_edits_age_both_narrated_exports(tmp_path: Path, e
     draft = await drafts.status("demo", timeline_id, narration="with_narration")
     assert cut.status is ArtifactStatus.STALE
     assert draft.status is ArtifactStatus.STALE
+
+
+@pytest.mark.parametrize("entry", ["read", "preview", "render", "draft"])
+async def test_local_sqlite_media_without_measurements(tmp_path: Path, entry: str) -> None:
+    pm, root = setup_project(tmp_path)
+    timeline_id = await edited_timeline(pm)
+    versions = VersionManager(root)
+    history = json.loads(versions.versions_file.read_text())
+    for kind in ("videos", "audio"):
+        record = history[kind]["E1S01"]["versions"][0]
+        record.pop("media_info")
+        if kind == "audio" or entry == "read":
+            record.pop("content_version_id")
+            record.pop("content_digest")
+    versions.versions_file.unlink()
+    versions.enable_sqlite_history(history)
+
+    if entry == "preview":
+        preview = await TimelinePreviewService(pm).media("demo", timeline_id)
+        assert preview.schedule.clips[0].media_duration_us == 2_000_000
+        assert preview.schedule.narrations[0].duration_us == 1_200_000
+    elif entry == "render":
+        result = await _service(pm).render("demo", timeline_id)
+        assert (root / result.artifact_path).is_file()
+    elif entry == "draft":
+        draft = await TimelineJianyingDraftService(pm).render("demo", timeline_id, narration="with_narration")
+        assert draft.duration == 3.0
+    readout = await EditTimelineService(pm).read("demo", timeline_id)
+    assert readout.clips[0].source_duration == 2.0
+    assert VersionManager(root).get_current_record("videos", "E1S01")["media_info"]["video_us"] == 2_000_000

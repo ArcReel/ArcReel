@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -223,10 +223,10 @@ describe("工作台定位", () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", () => {
+  it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", async () => {
     const router = renderWorkbench("episodes/1/assets?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
     expect(router.history.at(-1)).toContain("/assets?");
-    expect(screen.getByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
     fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
     expect(router.history.at(-1)).toContain("/episodes/1/script");
@@ -285,6 +285,25 @@ describe("工作台抽屉", () => {
     expect(input()).toHaveValue("留在这里");
   });
 
+  it("查看子会话期间收到审批，点击标题栏的等你确认返回主会话处理", () => {
+    renderWorkbench("episodes/1/shots?session=s1");
+    act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
+      { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
+    ] }] }));
+    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
+    const header = within(screen.getByRole("heading", { name: "检查光线" }).closest("header")!);
+    expect(header.queryByRole("button", { name: "等你确认" })).not.toBeInTheDocument();
+    act(() => useAssistantStore.getState().upsertPendingApproval({
+      session_id: "s1", approval_id: "edit", category: "edit", tool_name: "Edit",
+    }));
+    expect(screen.getByTestId("studio-agent-subagent")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "待审批操作" })).not.toBeInTheDocument();
+    fireEvent.click(header.getByRole("button", { name: "等你确认" }));
+    expect(screen.queryByTestId("studio-agent-subagent")).not.toBeInTheDocument();
+    expect(header.getByRole("status")).toHaveTextContent("等你确认");
+    expect(screen.getByRole("region", { name: "待审批操作" })).toBeVisible();
+  });
+
   it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {
     const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
     fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
@@ -293,7 +312,7 @@ describe("工作台抽屉", () => {
     fireEvent.keyDown(target, { key: "Escape" });
     expect(screen.getByTestId("studio-inspector")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
-    expect(router.history.at(-1)).toMatch(/\/shots$/);
+    expect(router.history.at(-1)).toMatch(/\/shots\?shot=E1S1$/);
   });
 
   it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", () => {
