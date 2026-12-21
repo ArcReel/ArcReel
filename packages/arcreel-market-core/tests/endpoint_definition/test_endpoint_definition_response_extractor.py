@@ -75,7 +75,9 @@ def test_jsonpath_evaluation_errors_are_normalized():
         extract_value(["$[?@.a == 1e400]"], {"a": 1})
 
     # jsonpath-rfc9535 2.2 起将浮点溢出包装为 JSONPathValueError。
-    assert isinstance(caught.value.__cause__, (OverflowError, JSONPathError))
+    cause = caught.value.__cause__
+    assert isinstance(cause, (OverflowError, JSONPathError))
+    assert "cannot convert float infinity to integer" in str(cause)
     assert caught.value.code.value == "jsonpath_evaluation_failed"
     assert caught.value.message.params == {"path_expression": "$[?@.a == 1e400]"}
     assert str(caught.value) == caught.value.message.render(code_translator)
