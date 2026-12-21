@@ -14,7 +14,7 @@ from lib.agent.session_config import AgentSessionConfig, save_agent_session_defa
 from lib.db import safe_session_factory
 from lib.db.models.session import AgentSession
 from lib.db.repositories.session_repo import SessionRepository
-from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus
+from server.agent_runtime.models import ContextUsageSnapshot, SessionMeta, SessionStatus, turn_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,7 @@ def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
         project_name=d["project_name"],
         title=d.get("title") or "",
         status=d["status"],
+        last_outcome=turn_outcome(d["status"]),
         superseded_by=d.get("superseded_by"),
         fork_parent_session_id=d.get("fork_parent_session_id"),
         fork_anchor_uuid=d.get("fork_anchor_uuid"),

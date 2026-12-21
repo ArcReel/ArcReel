@@ -42,8 +42,6 @@ export interface SystemConfigSettings {
   video_generate_audio: boolean;
   video_poll_timeout_seconds: number;
   agent_configured?: boolean;
-  agent_session_cleanup_delay_seconds: number;
-  agent_max_concurrent_sessions: number;
   market_github_proxy_prefix?: string;
 }
 
@@ -161,7 +159,5 @@ export interface SystemConfigPatch {
   text_reasoning_effort_complex?: string;
   video_generate_audio?: boolean;
   video_poll_timeout_seconds?: number;
-  agent_session_cleanup_delay_seconds?: number;
-  agent_max_concurrent_sessions?: number;
   market_github_proxy_prefix?: string;
 }

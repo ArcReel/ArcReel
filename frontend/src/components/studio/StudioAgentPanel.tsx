@@ -123,7 +123,7 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
       )}
     >
       <div className="flex min-h-0 flex-1 flex-col">
-        <AgentHeader child={openSubagent} onClose={closeAgent} />
+        <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
         {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
         <SubagentNavContext.Provider value={enter}>
           <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">

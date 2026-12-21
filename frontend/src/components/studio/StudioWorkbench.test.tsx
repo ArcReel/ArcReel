@@ -512,3 +512,31 @@ it("从历史设定图带参进入项目素材库，保留失效模型并返回�
   fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
   expect(decodeURIComponent(router.history.at(-1)!)).toContain("/live/assets?asset=character:Alice");
 });
+
+it("侧栏与标题栏区分等待、运行和上次错误，空闲时收起标题状态", async () => {
+  const session = { id: "s1", project_name: "live", title: "拟稿", status: "idle" as const, created_at: "", updated_at: "" };
+  vi.mocked(API.listAssistantSessions).mockResolvedValue({ sessions: [session] });
+  vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session });
+  await openWorkbench("live");
+  const row = screen.getByRole("button", { name: "拟稿 · 空闲" });
+  await act(async () => { fireEvent.click(row); });
+  const header = within(screen.getByRole("heading", { name: "拟稿" }).closest("header")!);
+  expect(header.queryByRole("status")).not.toBeInTheDocument();
+  const agent = useAssistantStore.getState();
+  act(() => agent.updateSessionMeta({ ...session, activity: "running", last_outcome: "error" }));
+  expect(header.getByRole("status")).toHaveTextContent("运行中");
+  expect(row).toHaveAttribute("data-session-state", "running");
+  act(() => {
+    agent.updateSessionMeta({ ...session, activity: "waiting", attention: "approval" });
+    agent.upsertPendingApproval({ session_id: "s1", approval_id: "ask", category: "generate", tool_name: "generate" });
+  });
+  expect(header.getByRole("status")).toHaveTextContent("等你确认");
+  expect(row).toHaveAttribute("data-session-state", "attention");
+  act(() => agent.updateSessionMeta({ ...session, activity: "idle", last_outcome: "error" }));
+  expect(header.getByRole("status")).toHaveTextContent("等你确认");
+  act(() => agent.clearPendingApprovals());
+  expect(header.getByRole("status")).toHaveTextContent("出错");
+  expect(row).toHaveAttribute("data-session-state", "error");
+  act(() => agent.updateSessionMeta({ ...session, activity: "idle", last_outcome: "completed" }));
+  expect(header.queryByRole("status")).not.toBeInTheDocument();
+});

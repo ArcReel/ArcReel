@@ -52,6 +52,7 @@ from server.agent_runtime.drivers.base import (
     iter_json_object_lines,
     probe_cli_version,
     shutdown_subprocess,
+    spawn_cli,
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -745,8 +746,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         cmd = [cli_path, "app-server", "--stdio", *config_overrides]
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_cli(
                 *cmd,
+                engine="codex",
+                spec=self._spec,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -1473,11 +1476,12 @@ async def _run_codex_rpc_probe(
     deadline_seconds: float = _PROBE_TIMEOUT_S,
 ) -> tuple[dict[str, Any], dict[str, Any], str | None]:
     """Run a short-lived ``codex app-server`` handshake to read account and rate-limit windows."""
-    proc = await asyncio.create_subprocess_exec(
+    proc = await spawn_cli(
         cli_path,
         "app-server",
         "--stdio",
         stdin=asyncio.subprocess.PIPE,
+        engine="codex",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
@@ -1653,11 +1657,12 @@ class CodexDriver:
             await asyncio.to_thread(codex_home.mkdir, parents=True, exist_ok=True)
         env = await asyncio.to_thread(_codex_env, codex_home)
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_cli(
             resolved,
             "app-server",
             "--stdio",
             stdin=asyncio.subprocess.PIPE,
+            engine="codex",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,

@@ -157,6 +157,9 @@ export function createAssistantSessionActions(deps: {
           if (activity) {
             newSession.status = activity.status;
             newSession.attention = activity.attention;
+            newSession.activity = activity.activity;
+            newSession.last_outcome = activity.last_outcome;
+            newSession.process_status = activity.process_status;
           }
           lifecycle.writeSessions(projectName, [newSession, ...sessions]);
         }

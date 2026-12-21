@@ -50,6 +50,7 @@ from server.agent_runtime.drivers.base import (
     fail_pending_futures,
     iter_json_object_lines,
     shutdown_subprocess,
+    spawn_cli,
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -589,8 +590,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
     async def _initialize(self, cmd: list[str], env: dict[str, str]) -> None:
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await spawn_cli(
                 *cmd,
+                engine="claude_code",
+                spec=self._spec,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -886,16 +889,15 @@ _terminate_process = terminate_subprocess
 
 
 async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+    proc = await spawn_cli(
+        *cmd, engine="claude_code", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
     )
     try:
         async with asyncio.timeout(deadline_seconds):
             stdout, _ = await proc.communicate()
         return stdout
-    except BaseException:
+    finally:
         await _terminate_process(proc)
-        raise
 
 
 class ClaudeCodeDriver:
@@ -1037,12 +1039,13 @@ class ClaudeCodeDriver:
             env["BROWSER"] = "echo"
             env["NO_BROWSER"] = "1"
 
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_cli(
             resolved,
             "auth",
             "login",
             "--claudeai",
             stdin=asyncio.subprocess.PIPE,
+            engine="claude_code",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=env,

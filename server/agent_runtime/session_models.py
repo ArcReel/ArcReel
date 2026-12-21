@@ -49,7 +49,10 @@ from server.agent_runtime.models import (
     ContextUsageSnapshot,
     InFlightInput,
     SessionAttention,
+    SessionState,
     SessionStatus,
+    TurnOutcome,
+    turn_outcome,
 )
 from server.agent_runtime.usage_extraction import ModelTurnUsage, TurnUsageMeter
 from server.http.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
@@ -329,6 +332,7 @@ class ManagedSession:
     handle: EngineSessionHandle
     engine_kind: str
     status: SessionStatus = "idle"
+    last_outcome: TurnOutcome | None = None
     project_name: str = ""
     channel: SseChannel = field(default_factory=make_session_channel)
     pending_questions: dict[str, PendingQuestion] = field(default_factory=dict)
@@ -395,6 +399,19 @@ class ManagedSession:
             self.active_episode = self.pending_episode[1]
             self.pending_episode = None
 
+    def state(self, status: SessionStatus | None = None) -> SessionState:
+        status = status or self.status
+        return SessionState(
+            activity="waiting" if self.attention() else "running" if status == "running" else "idle",
+            last_outcome=turn_outcome(status) or self.last_outcome,
+            process_status="resident",
+        )
+
+    def settle(self, status: SessionStatus) -> None:
+        self.status = status
+        self.last_outcome = turn_outcome(status) or self.last_outcome
+        self.last_activity = time.monotonic()
+
     def enter_running(self) -> bool:
         self._running_epoch += 1
         self.last_activity = time.monotonic()
@@ -418,7 +435,7 @@ class ManagedSession:
             and not self.pending_questions
             and not self.pending_approvals
             and not self.permissions.children
-            and (idle_before is None or self.last_activity < idle_before)
+            and (idle_before is None or self.last_activity <= idle_before)
         )
 
 
