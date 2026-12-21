@@ -1,6 +1,7 @@
 """声明式端点响应提取与状态映射。"""
 
 import pytest
+from jsonpath_rfc9535 import JSONPathValueError
 
 from arcreel_market_core.endpoint_definition import JsonPathEvaluationError, extract_value, map_status
 from arcreel_market_core.validation_messages import code_translator
@@ -73,7 +74,8 @@ def test_jsonpath_evaluation_errors_are_normalized():
     with pytest.raises(JsonPathEvaluationError) as caught:
         extract_value(["$[?@.a == 1e400]"], {"a": 1})
 
-    assert isinstance(caught.value.__cause__, OverflowError)
+    # jsonpath-rfc9535 2.2 起将浮点溢出包装为 JSONPathValueError。
+    assert isinstance(caught.value.__cause__, (OverflowError, JSONPathValueError))
     assert caught.value.code.value == "jsonpath_evaluation_failed"
     assert caught.value.message.params == {"path_expression": "$[?@.a == 1e400]"}
     assert str(caught.value) == caught.value.message.render(code_translator)

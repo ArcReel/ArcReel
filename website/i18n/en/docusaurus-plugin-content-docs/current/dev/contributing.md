@@ -38,8 +38,9 @@ cd ArcReel-links
 uv sync
 cd frontend && pnpm install && cd ..
 
+# Run this again if you installed hooks from the root virtual environment.
 # Install the pre-commit hooks once (ruff / eslint / actionlint / zizmor)
-uv run pre-commit install
+uv run --project .github/hooks --locked pre-commit install
 
 # Initialize the database
 uv run alembic upgrade head

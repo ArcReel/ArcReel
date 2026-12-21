@@ -31,8 +31,9 @@ cd ArcReel-links
 uv sync
 cd frontend && pnpm install && cd ..
 
+# 之前从根目录虚拟环境安装过钩子，也需重新执行此命令。
 # 一次性安装 pre-commit 钩子（ruff / eslint / actionlint / zizmor）
-uv run pre-commit install
+uv run --project .github/hooks --locked pre-commit install
 
 # 初始化数据库
 uv run alembic upgrade head

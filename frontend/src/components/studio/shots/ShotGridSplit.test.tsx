@@ -27,8 +27,8 @@ function inspector(shot = first, shots = [first, second, other]) {
 }
 
 beforeEach(() => {
-  URL.createObjectURL ??= () => "blob:grid";
-  URL.revokeObjectURL ??= () => {};
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:grid");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   useAppStore.setState(useAppStore.getInitialState(), true);
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   vi.spyOn(API, "listGrids").mockResolvedValue([grid]);
