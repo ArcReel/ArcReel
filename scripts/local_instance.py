@@ -108,6 +108,7 @@ def build_backend_env(
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """构造隔离的后端进程环境变量，移除父进程数据库与供应商密钥。"""
+    source = os.environ if base_env is None else base_env
     env = tool_env(base_env)
     env.update(
         ARCREEL_DATA_DIR=str(data_dir / "data"),
@@ -117,6 +118,7 @@ def build_backend_env(
         ARCREEL_SKIP_LEGACY_LOG_MIGRATION="1",
         PYTHON_DOTENV_DISABLED="1",
         ARCREEL_SKIP_CATALOG_SYNC="1",
+        ARCREEL_OFFICIAL_SERVICE_URL=source.get("ARCREEL_OFFICIAL_SERVICE_URL", ""),
         AUTH_ENABLED="true" if auth_enabled else "false",
     )
     if auth_enabled:

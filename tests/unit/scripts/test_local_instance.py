@@ -13,6 +13,12 @@ def test_isolated_processes_use_utf8_even_with_legacy_parent_encoding() -> None:
         assert env["PYTHONUTF8"] == "1"
         assert env["PYTHONIOENCODING"] == "utf-8"
         assert "DATABASE_URL" not in env
+    assert local_instance.build_backend_env(Path("项目"), base_env=parent)["ARCREEL_OFFICIAL_SERVICE_URL"] == ""
+    mock_env = {**parent, "ARCREEL_OFFICIAL_SERVICE_URL": "http://127.0.0.1:18999"}
+    assert (
+        local_instance.build_backend_env(Path("项目"), base_env=mock_env)["ARCREEL_OFFICIAL_SERVICE_URL"]
+        == "http://127.0.0.1:18999"
+    )
 
 
 def test_status_writes_utf8_to_legacy_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
