@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const ARTIFACT_RE =
@@ -175,7 +176,11 @@ export function pruneR2({
   return plan;
 }
 
-if (import.meta.main) {
+const isMain =
+  Boolean(process.argv[1]) &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
   const { values } = parseArgs({
     options: {
       bucket: { type: "string" },
