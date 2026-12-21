@@ -1548,6 +1548,7 @@ export default {
   'agent_memory_edit_existing': "Chỉnh sửa ghi nhớ hiện có",
   'agent_memory_empty': "Chưa có ghi nhớ",
   'agent_memory_example': "Hãy nói “Hãy nhớ ưu tiên cắt thẳng khi chuyển cảnh trong phim này.”",
+  'agent_memory_example_global': "Hãy nói “Hãy nhớ ưu tiên cắt thẳng khi chuyển cảnh cho mọi dự án.”",
   'agent_memory_search': "Tìm ghi nhớ hoặc lý do",
   'agent_memory_no_matches': "Không có ghi nhớ phù hợp",
   'agent_memory_reset': "Xóa bộ lọc",

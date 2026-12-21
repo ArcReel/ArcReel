@@ -1586,6 +1586,7 @@ export default {
   'agent_memory_edit_existing': "Изменить существующую запись",
   'agent_memory_empty': "Записей пока нет",
   'agent_memory_example': "Скажите в чате «Запомни, в этом фильме лучше использовать прямые склейки».",
+  'agent_memory_example_global': "Скажите в чате «Запомни, во всех проектах лучше использовать прямые склейки».",
   'agent_memory_search': "Поиск по записям и причинам",
   'agent_memory_no_matches': "Совпадений нет",
   'agent_memory_reset': "Сбросить фильтры",

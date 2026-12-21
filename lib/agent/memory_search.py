@@ -1,5 +1,6 @@
 """Small per-query BM25 index over the current memory snapshot."""
 
+import itertools
 import math
 import re
 import unicodedata
@@ -12,17 +13,32 @@ if TYPE_CHECKING:
 _CJK = r"\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7af"
 _WORD = rf"[^\W_{_CJK}]+"
 _TOKEN = re.compile(rf"([{_CJK}]+)|{_WORD}(?:[-:]{_WORD})*")
+_PART_SPLIT = re.compile(r"[-:]")
 
 
 def _normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-def _tokens(text: str, singles: set[str] | None = None):
+def _tokens(text: str, singles: set[str] | None = None, *, expand_compounds: bool = False):
     for match in _TOKEN.finditer(text):
         run = match[1]
         if not run or len(run) == 1:
-            yield match[0]
+            token = match[0]
+            yield token
+            if expand_compounds and not run and ("-" in token or ":" in token):
+                seen = {token}
+                colon_parts = token.split(":")
+                for left, right in itertools.pairwise(colon_parts):
+                    if left.isdigit() and right.isdigit():
+                        ratio = f"{left}:{right}"
+                        if ratio not in seen:
+                            seen.add(ratio)
+                            yield ratio
+                for part in _PART_SPLIT.split(token):
+                    if part and part not in seen:
+                        seen.add(part)
+                        yield part
         else:
             for i in range(len(run) - 1):
                 yield run[i : i + 2]
@@ -45,7 +61,13 @@ def search_facts(facts: list[ScopedFact], query: str = "") -> list[ScopedFact]:
         return []
     singles = {term for term in terms if len(term) == 1}
     fields = [(_normalize(f.text), _normalize(f.why or "")) for f in recent]
-    docs = [(Counter(_tokens(text, singles)), Counter(_tokens(why, singles))) for text, why in fields]
+    docs = [
+        (
+            Counter(_tokens(text, singles, expand_compounds=True)),
+            Counter(_tokens(why, singles, expand_compounds=True)),
+        )
+        for text, why in fields
+    ]
     n = len(docs)
     avg_text = sum(text.total() for text, _ in docs) / n
     avg_why = sum(why.total() for _, why in docs) / n

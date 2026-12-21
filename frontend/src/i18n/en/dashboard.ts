@@ -1557,6 +1557,7 @@ export default {
   'agent_memory_edit_existing': "Edit existing memory",
   'agent_memory_empty': "No memories yet",
   'agent_memory_example': "Try saying “Remember to use hard cuts between scenes in this film.”",
+  'agent_memory_example_global': "Try saying “Remember to prefer hard cuts across all projects.”",
   'agent_memory_search': "Search memories or reasons",
   'agent_memory_no_matches': "No matching memories",
   'agent_memory_reset': "Clear filters",

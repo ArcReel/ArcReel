@@ -108,6 +108,13 @@ def test_search_terms(memory, query, expected):
     assert (hits[0].text if hits else None) == expected
 
 
+def test_search_compound_token_boundaries(memory):
+    for text in ("Aspect ratio:16:9", "Use 35mm-lens for night exteriors", "116:9 framing"):
+        memory.project_store.save(FactInput(text=text, kind="style"), "agent")
+    assert [f.text for f in memory.search("16:9")] == ["Aspect ratio:16:9"]
+    assert [f.text for f in memory.search("35mm")] == ["Use 35mm-lens for night exteriors"]
+
+
 def test_search_prioritizes_body_scope_and_phrase(memory):
     for store in (memory.project_store, memory.global_store):
         store.save(FactInput(text="blue hour", kind="style"), "agent")

@@ -1557,6 +1557,7 @@ export default {
   'agent_memory_edit_existing': "编辑已有记忆",
   'agent_memory_empty': "还没有记忆",
   'agent_memory_example': "在对话中直接说「记住，这部片的转场尽量用硬切」",
+  'agent_memory_example_global': "在对话中直接说「记住，以后所有项目的转场都优先用硬切」",
   'agent_memory_search': "搜索记忆或原因",
   'agent_memory_no_matches': "没有匹配的记忆",
   'agent_memory_reset': "清除筛选",

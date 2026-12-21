@@ -75,4 +75,19 @@ describe("useAgentMemory", () => {
     expect(result.current.overview).toEqual(OVERVIEW);
   });
 
+  it("旧闭包触发 reload 时使用最新搜索词，不覆盖新查询", async () => {
+    const getFacts = vi.spyOn(API, "getMemoryFacts").mockResolvedValue(OVERVIEW);
+    const { result, rerender } = renderHook(
+      ({ q }: { q: string }) => useAgentMemory({ level: "user" }, q),
+      { initialProps: { q: "" } },
+    );
+    await waitFor(() => expect(getFacts).toHaveBeenCalledTimes(1));
+    const staleReload = result.current.reload;
+    rerender({ q: "夜景 35mm" });
+    await act(async () => {
+      await staleReload();
+    });
+    expect(getFacts).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "夜景 35mm" }));
+  });
+
 });

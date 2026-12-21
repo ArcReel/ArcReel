@@ -130,6 +130,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
   const add = <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => open()} disabled={busy}>
     <Plus aria-hidden />{t("agent_memory_add")}
   </Button>;
+  const exampleKey = project ? "agent_memory_example" : "agent_memory_example_global";
   const alert = failure && <p role="alert" className="text-sm text-destructive">{failure}</p>;
   return (
     <section className={cn("flex min-w-0 flex-col gap-5", frame)}>
@@ -169,7 +170,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
           {enabled ? <BookOpen aria-hidden className="size-8 text-primary" /> : <CirclePause aria-hidden className="size-8 text-muted-foreground" />}
           <h3 className="font-medium">{t(enabled ? "agent_memory_empty" : blocked ? "agent_memory_blocked" : "agent_memory_off")}</h3>
           <p className="mb-2 max-w-sm text-sm text-muted-foreground">
-            {t(enabled ? "agent_memory_example" : blocked ? "agent_memory_blocked_hint" : "agent_memory_off_hint")}
+            {t(enabled ? exampleKey : blocked ? "agent_memory_blocked_hint" : "agent_memory_off_hint")}
           </p>
           {enabled && add}
           {blocked && (
@@ -203,7 +204,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
           </div>
           {!matches.length && (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              {emptyActive ? <p>{t("agent_memory_example")}</p> : (
+              {emptyActive ? <p>{t(exampleKey)}</p> : (
                 <>
                   <p>{t("agent_memory_no_matches")}</p>
                   <Button variant="link" onClick={reset}>{t("agent_memory_reset")}</Button>

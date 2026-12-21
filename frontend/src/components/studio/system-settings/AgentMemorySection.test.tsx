@@ -153,4 +153,27 @@ describe("AgentMemorySection", () => {
     fireEvent.click(screen.getByText("保存"));
     await waitFor(() => expect(screen.getByRole("article")).toHaveTextContent("固定机位"));
   });
+
+  it("全局与项目空状态给出匹配作用域的引导示例", async () => {
+    vi.spyOn(API, "getMemoryFacts").mockResolvedValue({ ...overview, facts: [], total_active: 0 });
+    const { unmount } = render(<AgentMemorySection />);
+    expect(await screen.findByText(/以后所有项目的转场都优先用硬切/)).toBeInTheDocument();
+    unmount();
+    render(<MemoryWorkspace scope={{ level: "project", projectName: "demo" }} />);
+    expect(await screen.findByText(/这部片的转场尽量用硬切/)).toBeInTheDocument();
+  });
+
+  it("归档延迟返回期间修改搜索词，刷新仍使用最新搜索词", async () => {
+    let finishArchive!: () => void;
+    const getFacts = vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    vi.spyOn(API, "deleteMemoryFact").mockImplementationOnce(
+      () => new Promise((resolve) => { finishArchive = () => resolve({ archived: fact.id }); }),
+    );
+    render(<AgentMemorySection />);
+    const search = await screen.findByRole("searchbox");
+    fireEvent.click(screen.getByRole("button", { name: "归档" }));
+    fireEvent.change(search, { target: { value: "夜景" } });
+    finishArchive();
+    await waitFor(() => expect(getFacts).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "夜景" })));
+  });
 });

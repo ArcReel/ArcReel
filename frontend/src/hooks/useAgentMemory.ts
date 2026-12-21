@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useDebouncedValue } from "./useDebouncedValue";
 import { API } from "@/api";
@@ -32,17 +32,23 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
   const [loaded, setLoaded] = useState<LoadedMemory | null>(null);
   const [reloadingToken, setReloadingToken] = useState<number | null>(null);
   const tokenRef = useRef(0);
+  const trimmedQuery = query.trim();
+  const queryRef = useRef(trimmedQuery);
+  useLayoutEffect(() => {
+    queryRef.current = trimmedQuery;
+  }, [trimmedQuery]);
   const requestRef = useRef<{ target: AgentMemoryScope; controller: AbortController } | null>(null);
 
   const fetchMemory = useCallback(
-    async (trackReloading: boolean) => {
+    async (trackReloading: boolean, activeQuery?: string) => {
       requestRef.current?.controller.abort();
       const controller = new AbortController();
       requestRef.current = { target, controller };
       const token = ++tokenRef.current;
+      const search = activeQuery ?? queryRef.current;
       if (trackReloading) setReloadingToken(token);
       try {
-        const next = await API.getMemoryFacts(target, { signal: controller.signal, q });
+        const next = await API.getMemoryFacts(target, { signal: controller.signal, q: search });
         if (controller.signal.aborted) return;
         setLoaded({ target, data: next, error: null });
       } catch (err) {
@@ -53,15 +59,15 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
         setReloadingToken((current) => (current === token ? null : current));
       }
     },
-    [target, q],
+    [target],
   );
 
   const reload = useCallback(() => fetchMemory(true), [fetchMemory]);
 
   useEffect(() => {
-    void fetchMemory(false);
+    void fetchMemory(false, q);
     return () => requestRef.current?.controller.abort();
-  }, [fetchMemory]);
+  }, [fetchMemory, q]);
 
   const current = loaded !== null && loaded.target === target ? loaded : null;
   return {
