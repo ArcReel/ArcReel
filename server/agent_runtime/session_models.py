@@ -230,8 +230,8 @@ def _project_mode_prompt(project_cwd: Path) -> str:
     else:
         parts.append(
             "Generate a storyboard image with image_prompt, then animate it with video_prompt. "
-            "Describe staging and camera movement in plain text without @[Name] tags. "
-            f"Bind asset sheets via {skeleton.chars_field}, scenes and props."
+            f"Bind asset sheets via {skeleton.chars_field}, scenes and props; "
+            "@[Name] in image_prompt only refers to bound sheets and video_prompt uses plain text."
         )
 
     if content == "ad":

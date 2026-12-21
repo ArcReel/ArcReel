@@ -825,7 +825,7 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
 ):
     service, driver, host, effects = authorized_host
     manager = service.session_manager
-    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
+    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits", locale="en")
     await _wait_idle(service, sid)
 
     async def generate(ctx):
@@ -855,7 +855,10 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
                 assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
         result = (await call).structured_content["delegated_task"]
-        assert driver.opened_specs[-1].permission_mode == "auto-accept-edits"
+        child = driver.opened_specs[-1]
+        assert child.permission_mode == "auto-accept-edits"
+        assert child.locale == "en"
+        assert "Preferred user response locale: `en`" in child.append_system_prompt
         assert prompt["delegated_session_id"] == result["delegated_session_id"]
         assert prompt["parent_tool_use_id"] == "task-1"
         assert result["summary"] == "permission_denied"

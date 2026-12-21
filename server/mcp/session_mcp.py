@@ -38,6 +38,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lib.agent.memory_facts import SessionMemory
 from lib.db.base import DEFAULT_USER_ID
+from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
@@ -99,6 +100,7 @@ class SessionMCPTokenGrant:
     parent_tool_call_id: str | None = None
     allowed_relay_servers: frozenset[str] = frozenset()
     created_at: float = 0.0
+    locale: str = DEFAULT_LOCALE
 
     @property
     def allow_delegate(self) -> bool:
@@ -131,6 +133,7 @@ class SessionMCPTokenRegistry:
         data_root: Path,
         user_id: str = DEFAULT_USER_ID,
         role: SessionRole = "main",
+        locale: str = DEFAULT_LOCALE,
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
         permissions: SessionPermissions | None = None,
@@ -158,6 +161,7 @@ class SessionMCPTokenRegistry:
             parent_tool_call_id=parent_tool_call_id,
             allowed_relay_servers=frozenset(allowed_relay_servers),
             created_at=time.monotonic(),
+            locale=locale,
         )
         with self._lock:
             if grant.permissions.parent:
@@ -420,7 +424,7 @@ def build_session_mcp_server(
             ):
                 return _problem_call_result(ToolProblem("permission_denied", denial))
             outcome = await orchestrator.delegate(
-                parsed, scope=scope, caller=caller, parent_permissions=grant.permissions
+                parsed, scope=scope, caller=caller, parent_permissions=grant.permissions, locale=grant.locale
             )
             return _delegate_outcome_result(outcome)
 

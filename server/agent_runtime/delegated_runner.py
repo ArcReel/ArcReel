@@ -75,7 +75,7 @@ class DriverDelegatedSessionRunner:
             role=spec.role,
         )
         user_id = spec.user_id or DEFAULT_USER_ID
-        locale = settings.get("locale") or DEFAULT_LOCALE
+        locale = spec.locale or DEFAULT_LOCALE
         context = await asyncio.to_thread(
             build_append_system_prompt,
             project_name=spec.project_name,

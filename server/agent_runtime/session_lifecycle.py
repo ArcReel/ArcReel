@@ -154,7 +154,7 @@ class SessionLifecycle:
             )
 
     def _issue_mcp_token(
-        self, session_id: str, project_name: str, permissions: SessionPermissions, user_id: str
+        self, session_id: str, project_name: str, permissions: SessionPermissions, user_id: str, locale: str
     ) -> tuple[str | None, str | None]:
         if self._host._mcp_token_registry is None or self._host._mcp_url_provider is None:
             return None, None
@@ -166,6 +166,7 @@ class SessionLifecycle:
                 data_root=self._host.data_root,
                 user_id=user_id,
                 role="main",
+                locale=locale,
                 permissions=permissions,
             )
             return mcp_url, issued.token
@@ -306,7 +307,7 @@ class SessionLifecycle:
         on_question, on_approval = self._make_interactive_handlers(session_id, managed_holder)
 
         permissions = SessionPermissions(mode=effective_permission, prompt=on_approval, ready=False)
-        mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions, user_id)
+        mcp_url, mcp_token = self._issue_mcp_token(session_id, project_name, permissions, user_id, locale)
         handle = None
         self._host.starting.add(session_id)
         try:

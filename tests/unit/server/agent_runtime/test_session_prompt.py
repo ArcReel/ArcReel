@@ -31,7 +31,8 @@ def test_prompt_only_describes_locked_project_mode(tmp_path: Path, content, gene
         assert "image_prompt" not in prompt
         assert "utterances" not in prompt
     else:
-        assert all(term in prompt for term in ("image_prompt", "video_prompt", "plain text", "@[Name]"))
+        assert "@[Name] in image_prompt only refers to bound sheets" in prompt
+        assert "video_prompt uses plain text" in prompt
         assert "@[AssetName]" not in prompt
 
 
