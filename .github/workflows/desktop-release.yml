@@ -97,6 +97,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-*
@@ -131,6 +135,14 @@ jobs:
           for file in latest-mac.yml latest.yml; do
             aws s3 cp "$file" "s3://$R2_BUCKET/arcreel/$file" --endpoint-url "$R2_ENDPOINT" --cache-control no-cache
           done
+          if ! node "$GITHUB_WORKSPACE/desktop/scripts/prune-r2.mjs" \
+            --bucket "$R2_BUCKET" \
+            --endpoint "$R2_ENDPOINT" \
+            --prefix arcreel/ \
+            --keep 3 \
+            --release-dir .; then
+            echo "::warning::R2 retention cleanup failed; published binaries and feeds are intact"
+          fi
       - name: Attach public downloads to the tag release
         if: github.event_name == 'push'
         working-directory: release

@@ -111,6 +111,7 @@ it("shows local diagnostics controls inside AboutSettingsView in local mode", as
   });
   const user = userEvent.setup();
   render(<AboutSettingsView />);
+  expect(screen.getByText("Beta")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "打开日志目录" }));
   expect(openLogsDir).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "导出合并诊断包" }));

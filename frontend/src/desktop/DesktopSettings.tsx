@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SettingCard, SettingRow } from "@/components/studio/system-settings/SettingRows";
@@ -103,7 +104,10 @@ export function DesktopVersions({ desktop }: Props) {
     <section className="surface-raised flex flex-col gap-3 p-4 text-sm ring-1 ring-border/60">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-lg font-semibold">{t("desktop_release", { version: versions?.releaseVersion ?? "—" })}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-lg font-semibold">{t("desktop_release", { version: versions?.releaseVersion ?? "—" })}</h3>
+            <Badge variant="secondary">Beta</Badge>
+          </div>
           <p className="text-muted-foreground">{t("desktop_engine", { version: versions?.engineVersion ?? "—" })}</p>
         </div>
         {state.status === "ready" ? (
