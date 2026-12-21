@@ -130,6 +130,15 @@ describe("CustomProviderForm", () => {
     expect(screen.getByLabelText("名称")).toHaveValue("Draft");
   });
 
+  it("opens the endpoint market from a text model without a media filter", async () => {
+    renderForm();
+    await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole("button", { name: "高级 · 模型目录、绑定与端点" }));
+    expect(screen.getByRole("link", { name: "没有合适的端点？从市场获取" }))
+      .toHaveAttribute("href", "/app/settings?section=market&type=endpoint");
+  });
+
   it("trims discovered IDs before matching existing draft names and adding new rows", async () => {
     vi.spyOn(API, "discoverModels").mockResolvedValue({
       not_applicable: false, reason: null,

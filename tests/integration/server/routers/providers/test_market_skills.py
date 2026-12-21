@@ -152,9 +152,19 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         pm.create_project_metadata("second", "Second", "", "narration")
         assert client.post(ENTRY + "/skill", json={**body, "project": "second"}).is_success
         assert report.call_count == 1
+        assert client.post("/official-service/instance-id/reset").is_success
+        for project in ("demo", "second"):
+            assert client.post(
+                ENTRY + "/skill", json={**body, "project": project, "confirm_overwrite": True}
+            ).is_success
+        assert report.call_count == 2
+        assert (
+            report.calls[0].request.headers["X-ArcReel-Instance"]
+            != report.calls[1].request.headers["X-ArcReel-Instance"]
+        )
         call(lambda: gateway.update(enabled=False, notice_seen=True))
         assert client.post(ENTRY + "/skill", json={"digest": body["digest"]}).is_success
-        assert report.call_count == 1
+        assert report.call_count == 2
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
         managed = client.get("/agent/skills").json()["skills"]
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
@@ -165,7 +175,7 @@ def test_ratings_follow_official_service_instance(instance):
     with capture_http(assert_all_called=True) as remote:
         remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
         remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
-        remote.post(OFFICIAL + "installs").respond(204)
+        report = remote.post(OFFICIAL + "installs").respond(204)
         preview = client.get(ENTRY + "/skill").json()
         assert client.post(ENTRY + "/skill", json={"digest": preview["digest"], "project": "demo"}).is_success
         rating = remote.put(OFFICIAL + "ratings").respond(204)
@@ -193,7 +203,11 @@ def test_ratings_follow_official_service_instance(instance):
         assert stats["my_rating"] is None
         assert stats["rating_count"] == 1
 
+        assert report.call_count == 1
+
         async def reset_during_rating(request):
+            assert report.call_count == 2
+            assert report.calls.last.request.headers["X-ArcReel-Instance"] == request.headers["X-ArcReel-Instance"]
             await gateway.reset_instance_id()
             return httpx2.Response(204, request=request)
 

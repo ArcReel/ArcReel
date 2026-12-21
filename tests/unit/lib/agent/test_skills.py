@@ -19,6 +19,24 @@ def _text(name: str, description: str = "example") -> bytes:
     return f"---\nname: {name}\ndescription: {description}\n---\nInstructions".encode()
 
 
+def test_fork_requires_skill_markdown():
+    with pytest.raises(ValueError, match="Missing SKILL.md"):
+        Skill("original", {}, "unmanaged", {}).with_frontmatter(name="copy", fork=True)
+
+
+@pytest.mark.parametrize(
+    ("body", "description"), [(b"# Guide\nWrite dialogue.\n", "Write dialogue."), (b"# Guide", "original")]
+)
+def test_fork_plain_markdown_preserves_body_and_builds_valid_metadata(body, description):
+    original = Skill("original", {"SKILL.md": body}, "unmanaged", {})
+    copy = original.with_frontmatter(name="copy", title="My guide", fork=True)
+    assert copy.metadata().name == "copy"
+    assert copy.metadata().title == "My guide"
+    assert copy.metadata().description == description
+    assert copy.files["SKILL.md"].endswith(body)
+    assert copy.entry["sourceType"] == "local"
+
+
 def test_clean_hash_matches_cli_and_ignores_caches(tmp_path):
     (tmp_path / "SKILL.md").write_bytes(b"a\r\n")
     (tmp_path / "docs").mkdir()

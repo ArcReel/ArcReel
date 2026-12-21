@@ -192,8 +192,11 @@ def test_skill_archive_preview_fork_promotion_and_safe_export(instance):
     assert copy["title"] == "New dialogue"
     assert copy["files"][1:] == item["files"][1:]
     assert "forked_from:" in copy["content"]
-    (pm.layout.global_skills_dir / "dialogue/scripts/check.py").write_text("secret=literal-value")
+    script = pm.layout.global_skills_dir / "dialogue/scripts/fetch.py"
+    script.write_text("token = get_access_token()")
+    assert client.get("/agent/skills/global/dialogue/export").status_code == 200
+    script.write_text('token = "my-secret-passphrase-123"')
     blocked = client.get("/agent/skills/global/dialogue/export")
     assert blocked.status_code == 422
-    assert "scripts/check.py" in blocked.json()["detail"]
-    assert "literal-value" not in blocked.text
+    assert "scripts/fetch.py" in blocked.json()["detail"]
+    assert "my-secret-passphrase-123" not in blocked.text
