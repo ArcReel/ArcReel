@@ -52,12 +52,14 @@ def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
     local = SkillManager(pm, "demo")
     projected = project / ".agents/skills" / name
     bridge = project / ".claude/skills" / name / "SKILL.md"
+    lock = project / "skills-lock.json"
+    assert not lock.exists()
     assert not projected.is_symlink()
     assert bridge.read_bytes() == _text(name, "shared")
     assert shared.root in pm.layout.system_dirs
     local.change("install", "project", [name], packages=[Skill(name, {"SKILL.md": _text(name)}, "project", {})])
     assert bridge.read_bytes() == _text(name)
-    cli = json.loads((project / "skills-lock.json").read_text())
+    cli = json.loads(lock.read_text())
     assert cli == {
         "version": 2,
         "skills": {
@@ -70,7 +72,7 @@ def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
     }
     local.change("toggle", "project", [name], enabled=False)
     assert bridge.read_bytes() == _text(name, "shared")
-    assert read_lock(project) == {"version": 2, "skills": {}}
+    assert not lock.exists()
     shared.change("toggle", "global", [name], enabled=False)
     assert b"edit-video" in bridge.read_bytes()
     assert bridge.read_bytes() != _text(name, "shared")
@@ -81,7 +83,7 @@ def test_priority_toggles_create_and_uninstall(tmp_path, monkeypatch):
     assert bridge.read_bytes() == _text(name)
     assert read_lock(project) == cli
     local.change("remove", "project", [name])
-    assert not read_lock(project)["skills"]
+    assert not lock.exists()
     assert not (local.root / name).exists()
     assert not bridge.exists()
     shared.change("toggle", "global", [name], enabled=True)

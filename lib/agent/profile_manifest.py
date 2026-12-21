@@ -1102,8 +1102,13 @@ def _publish_cli_lock(project: Path, manifest: Manifest, desired: dict[str, Skil
             continue
         entries[name] = _cli_entry(skill)
         record.update(entries[name])
+    path = checked_path(project, LOCK)
+    if not entries:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return
     data = {"version": 2, "skills": entries}
-    if not checked_path(project, LOCK).exists() or read_lock(project) != data:
+    if not path.exists() or read_lock(project) != data:
         save_lock(project, data)
 
 
