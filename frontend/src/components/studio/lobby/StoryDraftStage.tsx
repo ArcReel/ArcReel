@@ -31,7 +31,7 @@ export function StoryDraftStage() {
       {active && draft && <i className="sb-caret" />}
     </div>
     <div className="flex flex-wrap gap-2 border-t pt-4">
-      {text.length > 0 && <Button disabled={author.pending || !!draft} onClick={() => author.send(t("idea_to_script", { episode }))}>
+      {text.length > 0 && <Button disabled={author.pending} onClick={() => author.send(t("idea_to_script", { episode }))}>
         <Sparkles aria-hidden />{t("writing_start")}
       </Button>}
       <Button variant="outline" onClick={() => {

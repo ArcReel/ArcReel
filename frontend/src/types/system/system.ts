@@ -2,6 +2,7 @@ export const ALL_REASONING_EFFORTS = ["off", "low", "medium", "high", "xhigh", "
 export type ReasoningEffort = (typeof ALL_REASONING_EFFORTS)[number];
 
 export interface SystemConfigSettings {
+  text_generation_model?: string;
   default_video_backend: string;
   default_video_backend_i2v?: string;
   default_video_backend_r2v?: string;
@@ -18,6 +19,10 @@ export interface SystemConfigSettings {
 }
 
 export interface SystemConfigOptions {
+  auxiliary_text_models?: Array<{ value: string; label: string; supports_vision: boolean; is_lightweight: boolean } & (
+    | { kind: "http"; provider_id: string; model_id: string }
+    | { kind: "agent"; agent_id: number; engine_kind: string; model: string | null }
+  )>;
   video_backends: string[];
   image_backends: string[];
   text_backends: string[];
@@ -115,6 +120,7 @@ export interface OnboardingStatus {
 }
 
 export interface SystemConfigPatch {
+  text_generation_model?: string;
   default_video_backend?: string;
   default_video_backend_i2v?: string;
   default_video_backend_r2v?: string;

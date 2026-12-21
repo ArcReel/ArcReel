@@ -293,7 +293,9 @@ If someone changes the script during generation, the new video may appear only i
 
 Adapt these stages to your project. You can create a blank script and write dialogue, action and prompts without a video model. Check supported durations and reference materials before generating video.
 
-Selecting **Split with AI**, **Generate story setting with AI**, or **Generate script** sends the request to the project Agent and opens the conversation. You can add instructions, check progress, or stop the Agent there. Requests may incur charges.
+**Split with AI** opens a new conversation. Script requests use the current conversation if it belongs to this episode and is idle. Otherwise, ArcReel opens the most recent idle conversation for the episode or starts a new one.
+
+Choose **Auxiliary text model** under **Providers and models** in **Default models**. It names conversations and fills in an empty story setting after a source upload. You can also generate the synopsis on the source page. These actions run without opening chat. Model calls may incur charges.
 
 Open **Source & episodes** in the sidebar. Click where the episode ends and select **Create episode N up to here**, or choose **Split with AI** to ask the Agent to divide the remaining text by story arc. Each episode owns its own copy. Later changes to the full source leave those copies intact. After the final split, you can still read and search the full text or select **Import** to add more text.
 
@@ -323,7 +325,7 @@ Select a shot ID beside a paragraph to open it in **Compare**. Select the paragr
 - Rewriting replaces the episode's shots and counts as an overwrite. Check the impact and session permissions first.
 - Check the revision history before undoing changes. Later edits to the same shot may cause a conflict.
 
-Embedded Agents and external MCP clients read the remaining source with `read_source_window` and pass the window revision and absolute file offsets to `cut_episodes`. To write a script, read `get_episode_source` and `get_episode_script`, then pass the script revision as `base_revision` to `patch_episode_script`. Use `append` for batches of new shots with the same `generation_id` for the drafting run. Submit `replace` on its own for an authorized rewrite. On a conflict, reread the latest script and review concurrent edits first.
+Embedded Agents and external MCP clients read the remaining source with `read_source_window` and pass the window revision and absolute file offsets to `cut_episodes`. To write a script, read `get_episode_source` and `get_episode_script`, then pass the script revision as `base_revision` to `patch_episode_script`. Use `append` for batches of new shots. Submit `replace` on its own for an authorized rewrite. On a conflict, reread the latest script and review concurrent edits first.
 
 In Studio’s Script stage, choose **Write the first shot** or select a passage from the episode text. Edit text, visuals, camera directions and dialogue directly in each card. Save or discard changes before editing another shot. Select a rhythm bar in **Episode outline** to focus a shot, or an asset name to open its sheet. Leave the duration blank or start with the speech estimate and adjust it to the action. If a line runs long, extend the shot to the shortest supported duration that fits or split it in two. Without a model, you can use the estimated duration. If a model doesn’t support a saved duration, choose the nearest available duration or split the shot.
 
@@ -372,7 +374,7 @@ Sheets with an image or a generation in progress are skipped. Clear any rows you
 
 If a generated sheet says **Description changed**, you can still use it for video. To keep it, save the description, select **Keep existing sheet**, and check the image and text together. Confirming costs nothing and leaves the image and version intact. When you switch back to that version, the workbench remembers the description you accepted for it. Other versions keep their own records. Changes to the project style or reference images can still make the sheet stale. Older versions without a record of the original inputs may lack this option.
 
-You can upload a style reference without a model. Saving selects the new image and clears the previous style template and description.
+You can upload a style reference without a model. Saving selects the new image and clears the previous style template and description. If a model supports images, ArcReel describes the new reference automatically. You can also request a new description in project settings.
 
 When you generate reference audio with TTS in the character details, you can play the voice sample and confirm to save it when it is ready. If the dialog says the sample is no longer available, generate a new one or close the dialog.
 

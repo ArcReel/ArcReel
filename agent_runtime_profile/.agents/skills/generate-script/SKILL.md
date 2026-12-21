@@ -36,7 +36,7 @@ description: 从灵感、小说、剧本或广告简报起稿，切分整本原�
 
 ### 保存与续写
 
-用 `mcp__arcreel__get_episode_script` 核对已写镜头和修订号。长集每完成一个戏剧段落就调用一次 `mcp__arcreel__patch_episode_script`，在 `operations` 中用 `op="append"` 追加完整镜头，避免整集 JSON 在一次回复中截断。同集同轮各批共用唯一的 `generation_id`，下一批用刚返回的修订号。中断或冲突先重读，只补缺口。局部修订按稳定镜头 ID 更新，整集覆盖只在委托重做时单独提交 `replace`。
+用 `mcp__arcreel__get_episode_script` 核对已写镜头和修订号。长集每完成一个戏剧段落就调用一次 `mcp__arcreel__patch_episode_script`，在 `operations` 中用 `op="append"` 追加完整镜头，避免整集 JSON 在一次回复中截断。下一批用刚返回的修订号。中断或冲突先重读，只补缺口。局部修订按稳定镜头 ID 更新，整集覆盖只在委托重做时单独提交 `replace`。
 
 ## 第二遍，通读整集再改重头戏
 

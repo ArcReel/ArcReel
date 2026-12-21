@@ -61,6 +61,25 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
+  it("saves the selected auxiliary Agent separately from media defaults", async () => {
+    const user = userEvent.setup();
+    const options = { ...CONFIG.options, auxiliary_text_models: [
+      { kind: "agent" as const, value: "agent:8", label: "Studio · Haiku", agent_id: 8, engine_kind: "claude_code",
+        model: "claude-haiku-5-5", supports_vision: true, is_lightweight: true },
+    ] };
+    vi.mocked(API.getSystemConfig).mockResolvedValue({ ...CONFIG, options });
+    const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue({
+      options, settings: { ...CONFIG.settings, text_generation_model: "agent:8" },
+    });
+    render(<MediaModelSection />);
+    const picker = await screen.findByRole("combobox", { name: "辅助文本模型" });
+    expect(picker).toHaveTextContent("自动（推荐）");
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Studio · Haiku" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(patch).toHaveBeenCalledWith({ text_generation_model: "agent:8" });
+  });
+
   it("preserves audio edits made while an applied recommendation refreshes", async () => {
     const user = userEvent.setup();
     const current = "dashscope/first";

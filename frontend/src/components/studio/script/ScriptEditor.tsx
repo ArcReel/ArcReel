@@ -120,7 +120,7 @@ function EmptyScript() {
 function ScriptToolbar() {
   const { t } = useTranslation("dashboard");
   const { items, begin, at, author, askAgent, writing, canEdit, meta, episode,
-    revision, commit, setHistory, setNotice, draft, sourceDirty } = useScript();
+    revision, setHistory, setNotice, draft, sourceDirty } = useScript();
   const source = meta?.source_origin === "own";
   const partial = (writing && !writing.completed_source_digest) || meta?.script_status === "segmented";
   const generate = source && (!items.length || partial);
@@ -137,15 +137,14 @@ function ScriptToolbar() {
     {!!revision && <Button size="icon-sm" variant="ghost" aria-label={history} title={history}
       onMouseEnter={warmHistory} onFocus={warmHistory}
       onClick={() => { if (!readOnly) setNotice(""); setHistory(true); }}><History /></Button>}
-    {!readOnly && !!revision && (writing || (source && !!items.length)) && <DropdownMenu>
+    {!readOnly && !!revision && source && !!items.length && <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("more_actions")} />}><MoreHorizontal /></DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {source && !generate && <DropdownMenuItem disabled={author.pending} onClick={() => askAgent()}>{t("writing_continue")}</DropdownMenuItem>}
-        {writing && <DropdownMenuItem onClick={() => void commit(revision, { op: "undo_generation", revision: writing.revision })}>{t("script_undo_generation")}</DropdownMenuItem>}
-        {source && !!items.length && <>
-          {(!generate || writing) && <DropdownMenuSeparator />}
-          <DropdownMenuItem variant="destructive" disabled={author.pending} onClick={() => author.send(t("redo_request", { episode }))}>{t("writing_redo")}…</DropdownMenuItem>
+        {!generate && <>
+          <DropdownMenuItem disabled={author.pending} onClick={() => askAgent()}>{t("writing_continue")}</DropdownMenuItem>
+          <DropdownMenuSeparator />
         </>}
+        <DropdownMenuItem variant="destructive" disabled={author.pending} onClick={() => author.send(t("redo_request", { episode }))}>{t("writing_redo")}…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>}
   </>;

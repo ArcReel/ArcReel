@@ -365,6 +365,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             await assistant.assistant_service.startup()
             yield
     finally:
+        from server.services.auxiliary_text import shutdown_auxiliary_tasks
+
+        await shutdown_auxiliary_tasks()
         await material_maintenance.stop()
         await stop_asset_ingest(asset_ingest)
         await stop_trash_expiry(trash_expiry)

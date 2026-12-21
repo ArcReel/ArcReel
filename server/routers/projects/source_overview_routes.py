@@ -30,6 +30,8 @@ from server.routers.projects.schemas import (
     UpdateEpisodeRequest,
     UpdateOverviewRequest,
 )
+from server.services.project.story_overview import generate_overview
+from server.services.project.style_reference import describe_style
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -172,3 +174,13 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
+
+
+@router.post("/projects/{name}/overview/generate", dependencies=[Depends(require_project_migration_ok)])
+async def generate_story(name: str):
+    return {"overview": await generate_overview(get_project_manager(), name)}
+
+
+@router.post("/projects/{name}/style-image/describe", dependencies=[Depends(require_project_migration_ok)])
+async def describe_style_image(name: str):
+    return await describe_style(get_project_manager(), name)

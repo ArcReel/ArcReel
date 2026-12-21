@@ -122,6 +122,7 @@ export interface ActiveAgentSessionsResponse {
 }
 
 export interface SessionMeta extends SessionRuntime {
+  episode_id?: number | null;
   id: string;
   project_name: string;
   title: string;

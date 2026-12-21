@@ -33,9 +33,7 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
 
 def _patch_risk(request: PatchEpisodeScriptRequest) -> ToolRisk:
     return ToolRisk.highest(
-        ToolRisk.DESTRUCTIVE
-        if item.op in {"replace", "remove", "undo", "restore", "undo_generation"}
-        else ToolRisk.EDIT
+        ToolRisk.DESTRUCTIVE if item.op in {"replace", "remove", "undo", "restore"} else ToolRisk.EDIT
         for item in request.operations
     )
 
@@ -45,7 +43,7 @@ PATCH_EPISODE_SCRIPT = ToolDeclaration(
     risk=ToolRisk.DESTRUCTIVE,
     request_risk=_patch_risk,
     description=(
-        "以 get_episode_script 返回的整数 revision 作为 base_revision。首次 append 可在无稿时建稿。支持 append / update / insert / move / remove / split。整集覆盖 replace、undo、restore、undo_generation 须单独提交。"
+        "以 get_episode_script 返回的整数 revision 作为 base_revision。首次 append 可在无稿时建稿。支持 append / update / insert / move / remove / split。整集覆盖 replace、undo、restore 须单独提交。"
         "任一校验失败整批零写入并返回 problems（含 code、operation_index、location 与 action）；"
         "改了提示词的条目列在 regeneration_required_ids，remove 条目进回收站。"
     ),

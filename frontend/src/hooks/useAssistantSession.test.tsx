@@ -114,6 +114,20 @@ describe("useAssistantSession", () => {
   });
 
   describe("timeline, streaming, and terminal lifecycle", () => {
+    it("sends the episode reference and applies a generated title on the live stream", async () => {
+      mockIdleSession();
+      const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+        status: "accepted", session_id: "session-1", entry: userEntry(0, "继续写稿"), queued_message: null,
+      });
+      const { result } = await openSession();
+      await act(async () => {
+        await result.current.sendMessage("继续写稿", undefined, undefined, 2);
+      });
+      expect(send.mock.calls[0][6]).toEqual([{ kind: "episode", episode_id: 2 }]);
+      act(() => FakeSseStream.instances.at(-1)!.emit("session_title", { session_id: "session-1", title: "雨夜" }));
+      expect(useAssistantStore.getState().sessions[0].title).toBe("雨夜");
+    });
+
     it("loads idle session timeline from entries endpoint and opens stream after last seq", async () => {
       mockIdleSession([
         userEntry(0, "历史消息"),

@@ -75,6 +75,7 @@ export interface ProjectDeletedPayload {
 }
 
 export interface AssistantSessionActivityPayload extends SessionRuntime {
+  title?: string;
   project_name: string;
   session_id: string;
   status: SessionStatus;

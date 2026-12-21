@@ -7,7 +7,8 @@ import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import type { ProjectSummary } from "@/types";
 import { errMsg } from "@/utils/async";
 import { CredentialsSection } from "./agent/CredentialsSection";
-import type { SettingsSection } from "@/app-routes";
+import { Link } from "wouter";
+import { settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
 import { AgentMemorySection } from "@/components/studio/system-settings/AgentMemorySection";
 import { McpServersSection } from "@/components/studio/system-settings/agent/McpServersSection";
@@ -29,7 +30,12 @@ export function AgentSettingsView({ section }: { section: SettingsSection }) {
   return (
     <SubnavPage label={t("settings_nav_agent")} items={items} active={active}>
       {active === "arcreel-agent" && <CredentialsSection />}
-      {active === "agent-harness" && <AgentConfigTab />}
+      {active === "agent-harness" && <>
+        <AgentConfigTab />
+        <Link className="text-sm underline" href={settingsSectionPath("default-models")}>
+          {t("settings_default_models")} · {t("auxiliary_text_model")}
+        </Link>
+      </>}
       {active === "mcp-servers" && <McpSettings />}
       {active === "agent-memory" && <AgentMemorySection />}
       {active === "agent-skills" && <SkillWorkspace />}

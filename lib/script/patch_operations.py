@@ -174,5 +174,5 @@ class PatchSplitOperation[Shot = dict[str, Any]](BaseModel):
 class HistoryOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    op: Literal["undo", "restore", "undo_generation"]
+    op: Literal["undo", "restore"]
     revision: int = Field(ge=1, strict=True, description="撤销这一版的修改、恢复到这一版，或撤销这一版所属的整次生成")

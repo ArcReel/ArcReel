@@ -355,3 +355,16 @@ class TestBrokenCustomEndpointResilience:
         assert healthy_option in body["video"]["default"]
         assert all("broken-model" not in opt for opt in body["video"]["default"])
         assert any("ce-999999" in rec.message for rec in caplog.records)
+
+
+def test_auxiliary_text_config_round_trip(make_client):
+    with make_client(["anthropic"]) as client:
+        url = "/api/v1/system/config"
+        current = client.get(url).json()
+        assert current["settings"]["text_generation_model"] == ""
+        choice = next(t for t in current["options"]["auxiliary_text_models"] if t["kind"] == "http")
+        assert choice["value"] == f"http:anthropic/{choice['model_id']}"
+        assert client.put(url, json={"text_generation_model": choice["value"]}).status_code == 200
+        assert client.get(url).json()["settings"]["text_generation_model"] == choice["value"]
+        assert client.patch(url, json={"text_generation_model": "agent:1:gpt-6"}).status_code == 200
+        assert client.patch(url, json={"text_generation_model": "agent:bad"}).status_code == 422

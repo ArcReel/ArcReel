@@ -15,14 +15,11 @@ from typing import Any, ClassVar, Literal
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.memory_facts import SessionMemory
 from lib.agent.permissions import ApprovalCategory, PermissionMode
-from lib.agent.pricing import AgentPricing, UpstreamApiBinding, build_anthropic_env
+from lib.agent.pricing import AgentPricing, UpstreamApiBinding
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
-from lib.billing.metering import Usage, token_usage
-from lib.config.env_keys import ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, PROVIDER_SECRET_KEYS
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.mcp_server_repo import McpServerRepository
-from lib.db.repositories.usage_repo import AgentModelCall
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
 from lib.infra.json_io import load_json_or_none
 from lib.infra.logging_utils import redact_diagnostic_text
@@ -35,13 +32,9 @@ from server.agent_runtime.context_usage import (
 from server.agent_runtime.driver import (
     ApprovalRequest,
     ApprovalResolution,
-    DriverRegistry,
     EngineSessionHandle,
 )
-from server.agent_runtime.drivers.acp import AcpEngineDriver
-from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
-from server.agent_runtime.drivers.codex import CodexDriver
-from server.agent_runtime.drivers.pi import PiDriver
+from server.agent_runtime.driver_setup import agent_model_call, default_driver_registry, isolated_env_overrides
 from server.agent_runtime.entry_pipeline import SessionEntryPipeline
 from server.agent_runtime.failure_observation import (
     build_startup_failure_observation,
@@ -56,7 +49,7 @@ from server.agent_runtime.models import (
     TurnOutcome,
     turn_outcome,
 )
-from server.agent_runtime.usage_extraction import ModelTurnUsage, TurnUsageMeter
+from server.agent_runtime.usage_extraction import TurnUsageMeter
 from server.http.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
 from server.services.sse_channel import EvictNonCriticalAndSignal, SseChannel
 
@@ -149,30 +142,6 @@ def make_agent_startup_error(
     )
 
 
-def agent_model_call(usage: ModelTurnUsage) -> AgentModelCall:
-    total = usage.total
-    return AgentModelCall(
-        model=usage.model,
-        requests=tuple(
-            Usage(
-                quantities=token_usage(
-                    input_tokens=request.total_input,
-                    output_tokens=request.output,
-                    cache_read_tokens=request.cache_read,
-                    cache_write_5m_tokens=request.cache_write_5m,
-                    cache_write_1h_tokens=request.cache_write_1h,
-                )
-            )
-            for request in usage.requests
-        ),
-        input_tokens=total.total_input,
-        output_tokens=total.output,
-        cache_read_tokens=total.cache_read,
-        cache_write_5m_tokens=total.cache_write_5m,
-        cache_write_1h_tokens=total.cache_write_1h,
-    )
-
-
 def content_text(content: str | list[dict[str, Any]]) -> str:
     if isinstance(content, str):
         return content
@@ -192,15 +161,6 @@ def make_session_channel() -> SseChannel:
             is_critical=lambda message: message.get("type") in ManagedSession._CRITICAL_MESSAGE_TYPES,
         ),
     )
-
-
-def default_driver_registry() -> DriverRegistry:
-    registry = DriverRegistry()
-    registry.register(ClaudeCodeDriver())
-    registry.register(CodexDriver())
-    registry.register(PiDriver())
-    registry.register(AcpEngineDriver())
-    return registry
 
 
 def _project_mode_prompt(project_cwd: Path) -> str:
@@ -321,27 +281,7 @@ def build_process_env_overrides(
     role: Literal["main", "general", "probe"],
 ) -> dict[str, str]:
     """Build strict subprocess env overrides isolating media secrets and scoping ``ARCREEL_API_TOKEN``."""
-    env: dict[str, str] = {}
-    for key in OTHER_PROVIDER_ENV_KEYS:
-        env[key] = ""
-    for key in PROVIDER_SECRET_KEYS:
-        env[key] = ""
-    for key in ANTHROPIC_ENV_KEYS:
-        env[key] = ""
-    env["ARCREEL_UPSTREAM_API_KEY"] = ""
-    env["ARCREEL_UPSTREAM_BASE_URL"] = ""
-
-    if api_binding is not None:
-        if api_binding.wire_protocol == "anthropic":
-            env.update(build_anthropic_env(api_binding, model))
-        else:
-            api_key = api_binding.api_key.strip()
-            if api_key:
-                env["ARCREEL_UPSTREAM_API_KEY"] = api_key
-            if api_binding.base_url.strip():
-                env["ARCREEL_UPSTREAM_BASE_URL"] = api_binding.base_url.strip()
-
-    env["ARCREEL_API_TOKEN"] = ""
+    env = isolated_env_overrides(api_binding, model)
     if role == "main":
         env["ARCREEL_EMBEDDED_AGENT"] = "1"
         env["ARCREEL_API_BASE"] = (os.environ.get("ARCREEL_API_BASE") or _DEFAULT_EMBEDDED_API_BASE).rstrip("/")

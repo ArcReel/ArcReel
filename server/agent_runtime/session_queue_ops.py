@@ -126,6 +126,7 @@ class SessionQueueOps:
                 session_id,
                 user_id=user_id,
                 title=resolved_title,
+                episode_id=episode_id,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
                 source_kind=managed.source_kind,
@@ -218,7 +219,7 @@ class SessionQueueOps:
                     title = extract_title_from_content(content)
                 if title:
                     try:
-                        await self._host.meta_store.update_title(session_id, title)
+                        await self._host.meta_store.update_title(session_id, title, expected="")
                     except SQLAlchemyError, OSError:
                         logger.debug("persisting session title failed session_id=%s", session_id, exc_info=True)
 

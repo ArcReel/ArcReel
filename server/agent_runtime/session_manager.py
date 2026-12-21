@@ -163,7 +163,13 @@ class SessionManager:
         )
 
     def notify_activity(
-        self, session_id: str, *, status: SessionStatus | None = None, resumed: bool = False, detached: bool = False
+        self,
+        session_id: str,
+        *,
+        status: SessionStatus | None = None,
+        resumed: bool = False,
+        detached: bool = False,
+        title: str | None = None,
     ) -> None:
         """广播会话的当前状态和待确认事项。resumed 表示引擎自行开始了新一轮（例如唤醒投递）。"""
         listener = self._activity_listener
@@ -180,6 +186,7 @@ class SessionManager:
             "attention": managed.attention(),
             **state.model_dump(),
             "resumed": resumed,
+            **({"title": title} if title is not None else {}),
         }
         try:
             listener(managed.project_name, payload)

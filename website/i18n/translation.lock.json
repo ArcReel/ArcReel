@@ -1,7 +1,7 @@
 {
   "CONTRIBUTING.md": "8eab928832f1ed5eeaae4840c2efd9ce93d9beb3135065898dd2ab6d5c8b1bd4",
   "README.md": "be43864366d5cddd3ede0e0751b801c8c6a479fe11ecb6de2784d470a058e981",
-  "website/docs/dev/architecture.md": "421da798440af68447c1b31bb628685931d68f0e6d8e99553eee134e4ee7c1c6",
+  "website/docs/dev/architecture.md": "fe7b844f62574d8680560dae316fcd8cbf12cd4661a6785d056ea3eaa25df45d",
   "website/docs/guide/agent-engines.md": "5ba13602390ca65c6de56812d897d9e72d439b74a8b2a069e0ff4f56cdb7323d",
   "website/docs/guide/asset-storage.md": "1bb13a366ae2bc01a92db7d5f42a08c5188e21242c74e8de68f508c2dcecee0a",
   "website/docs/guide/comfyui.md": "2b86f7eea6a97a5d7af70cfb68064dffac57dcc4f67c51772ae78b6224400c20",
@@ -12,7 +12,7 @@
   "website/docs/guide/market.md": "42eda15da997aad23d833837b47ec4bf0d82337be62d80a2cc46ddb3c2b0e476",
   "website/docs/guide/providers.md": "8be66139ebb60dbcbffeac7531a5340681f803b73cbe14774d12aee6c46c57e2",
   "website/docs/guide/upgrade-1.0.md": "cc9377ece1223da447118169bdeb38053a8c4f9cfab7ca433bdc1d19f89cd657",
-  "website/docs/guide/workflows.md": "9fef975e064fd0f642e4e52f02d966cf6daffe8a6f6c4ed6bf14f8922488e8a2",
+  "website/docs/guide/workflows.md": "e11e4159fe10ea2d0d3801cd3650989d573e2fe4da811bb5763c86950788ae5d",
   "website/docs/index.mdx": "b298cbf2a05c3ac79f003d34d523569a7424ab6391abf363eeb6d462a25aaf99",
   "website/docs/ops/deployment.md": "0f4f9c8be6bd8323a1a25c65ae94e0c422909e61a73e3821712406378016441b",
   "website/docs/ops/migrate-to-postgres.md": "56d54aeef441439856a7e976d46158099671c8d919380fe6d63bd6f71c0f2356"

@@ -155,9 +155,8 @@ export default function RevisionPair({ file, cache }: Props) {
   if (failed) return <>{header}<p className="px-5" role="alert">{t("script_history_error")}</p></>;
   if (!latest || !left || !right) return <>{header}<HistorySkeleton /></>;
   const versions = [...latest.history].reverse();
-  const selected = versions.find(rev => rev.number === right);
   const canUndo = latest.history.some((rev) => rev.number === right - 1);
-  const apply = async (op: "undo" | "undo_generation" | "restore") => {
+  const apply = async (op: "undo" | "restore") => {
     setConfirm(false);
     if (await commit(latest.revision, { op, revision: right })) return;
     // 写入失败后保留操作目标，重新展示它与最新稿的差异，等作者再次决定。
@@ -229,11 +228,6 @@ export default function RevisionPair({ file, cache }: Props) {
             {canUndo && (
               <Button variant="outline" disabled={!changes} onClick={() => void apply("undo")}>
                 {t("script_undo", { number: right })}
-              </Button>
-            )}
-            {selected?.generation_id && (
-              <Button variant="outline" disabled={!changes} onClick={() => void apply("undo_generation")}>
-                {t("script_undo_generation")}
               </Button>
             )}
             {right !== latest.revision && (

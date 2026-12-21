@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.artifact_planner import plan_artifact_target_state
 from lib.artifacts.formal_write import project_metadata_lock
@@ -214,9 +214,10 @@ class _Env:
 def media_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    db_engine: AsyncEngine,
+    file_db_factory: async_sessionmaker[AsyncSession],
 ) -> _Env:
-    session_factory = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+    # Background descriptions can outlive the request loop and its connection.
+    session_factory = file_db_factory
     bind_session_factory(monkeypatch, session_factory)
 
     pm = ProjectManager(tmp_path / "data")
@@ -1144,3 +1145,26 @@ def test_product_original_hint_follows_journal_settlement(media_env: _Env) -> No
         assert events == [("demo", "webui", ("project.json",))]
     finally:
         unregister()
+
+
+def test_describe_evicted_style_image(media_env: _Env, monkeypatch):
+    from server.services.auxiliary_text import AuxiliaryTextService
+
+    media_env.enable_object_storage()
+    response = media_env.client.post(
+        "/api/v1/projects/demo/style-image", files={"file": ("style.png", _img_bytes("PNG", (1, 2, 3)), "image/png")}
+    )
+    assert response.status_code == 200
+    path = media_env.project_dir / response.json()["style_image"]
+    expected = path.read_bytes()
+    assert media_env.evict_all_cache() >= 1
+    assert not path.exists()
+
+    async def describe(self, name, prompt, purpose, *, images):
+        assert await asyncio.to_thread(images[0].read_bytes) == expected
+        return "浅蓝色"
+
+    monkeypatch.setattr(AuxiliaryTextService, "generate", describe)
+    described = media_env.client.post("/api/v1/projects/demo/style-image/describe")
+    assert described.status_code == 200, described.text
+    assert media_env.pm.load_project("demo")["style_description"] == "浅蓝色"

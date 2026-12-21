@@ -30,7 +30,6 @@ class ScriptChange:
     moved_ids: set[str] = field(default_factory=set)
     restored_from: int | None = None
     restored_source_digests: dict[str, str | None] = field(default_factory=dict)
-    generation_id: str | None = None
     writing_base: int | None = None
 
     def conflicts(self, later: list[RevisionInfo]) -> bool:
@@ -85,7 +84,6 @@ def record_script_change(project_dir: Path, before: dict | None, script: dict, c
         anchors=sorted(change.anchors, key=lambda a: a or ""),
         moved_ids=sorted(change.moved_ids),
         restored_from=change.restored_from,
-        generation_id=change.generation_id,
         writing_base=change.writing_base,
     )
 
@@ -111,7 +109,7 @@ def apply_history(
     number: int,
     base: int,
 ) -> None:
-    """整版恢复要求最新稿。撤销逆序还原所选批次，只重排曾移动、删除的镜头。"""
+    """整版恢复要求最新稿。撤销还原所选修订，只重排曾移动、删除的镜头。"""
     if number > base:
         raise HistoryConflict
     target = store.read(number)
@@ -145,58 +143,41 @@ def apply_history(
                 predecessor = identity
         return
 
-    selected = [target.number]
-    if action == "undo_generation":
-        if not target.generation_id:
-            raise HistoryConflict
-        selected = [e.number for e in entries if e.generation_id == target.generation_id]
-        if selected[-1] > base or selected[0] != target.generation_start:
-            raise HistoryConflict
-    for n in reversed(selected):
-        row = store.read(n)
-        # 从无稿开始的首批只有新增镜头，没有第 0 版快照。
-        prior: dict[str, Any] = {kind: []} if n == 1 and row.writing_base == 0 else dict(store.read(n - 1).content)
-        previous = shot_map(prior)
-        checkpoint = candidate.get("metadata", {}).get("writing")
-        # 仅撤销较早的一批时，后续镜头仍然有效，不应让续写从头开始。
-        if checkpoint and checkpoint["revision"] == n and checkpoint["generation_id"] == row.generation_id:
-            if old := prior.get("metadata", {}).get("writing"):
-                candidate["metadata"]["writing"] = old
-            else:
-                candidate["metadata"].pop("writing")
-        touched = {str(i) for i in row.changed_ids}
-        # 同一生成组可跨多个快照，逆序撤销时以每镜最终恢复的那一版为准。
-        change.restored_source_digests.update(
-            dict.fromkeys(touched, prior.get("metadata", {}).get("revision_source_digest"))
-        )
-        inverse = ScriptChange(changed_ids=list(touched))
-        after = shot_map(dict(row.content))
-        reposition = set(row.moved_ids) | (previous.keys() - after.keys())
-        change.moved_ids.update(row.moved_ids)
-        retained = [
-            item
-            for item in items
-            if item[key] not in touched or (item[key] in previous and item[key] not in reposition)
-        ]
-        items[:] = [previous[item[key]] if item[key] in touched else item for item in retained]
-        predecessor = None
-        for identity, item in previous.items():
-            if identity in reposition:
-                inverse.anchors.add(predecessor)
-                position = (
-                    0
-                    if predecessor is None
-                    else next((i + 1 for i, entry in enumerate(items) if entry[key] == predecessor), -1)
-                )
-                if position == -1:
-                    raise HistoryConflict
-                items.insert(position, item)
-            predecessor = identity
-        later = changes_since(entries, n, entries[-1].number)
-        if inverse.conflicts([e for e in later if e.number not in selected]):
-            raise HistoryConflict
-        change.anchors.update(inverse.anchors)
-        change.changed_ids.extend(i for i in row.changed_ids if isinstance(i, str) and i not in change.changed_ids)
+    # 从无稿开始的首批只有新增镜头，没有第 0 版快照。
+    prior: dict[str, Any] = (
+        {kind: []} if number == 1 and target.writing_base == 0 else dict(store.read(number - 1).content)
+    )
+    previous = shot_map(prior)
+    touched = {str(i) for i in target.changed_ids}
+    change.restored_source_digests.update(
+        dict.fromkeys(touched, prior.get("metadata", {}).get("revision_source_digest"))
+    )
+    inverse = ScriptChange(changed_ids=list(touched))
+    after = shot_map(dict(target.content))
+    reposition = set(target.moved_ids) | (previous.keys() - after.keys())
+    change.moved_ids.update(target.moved_ids)
+    retained = [
+        item for item in items if item[key] not in touched or (item[key] in previous and item[key] not in reposition)
+    ]
+    items[:] = [previous[item[key]] if item[key] in touched else item for item in retained]
+    predecessor = None
+    for identity, item in previous.items():
+        if identity in reposition:
+            inverse.anchors.add(predecessor)
+            position = (
+                0
+                if predecessor is None
+                else next((i + 1 for i, entry in enumerate(items) if entry[key] == predecessor), -1)
+            )
+            if position == -1:
+                raise HistoryConflict
+            items.insert(position, item)
+        predecessor = identity
+    later = changes_since(entries, number, entries[-1].number)
+    if inverse.conflicts(later):
+        raise HistoryConflict
+    change.anchors.update(inverse.anchors)
+    change.changed_ids.extend(i for i in target.changed_ids if isinstance(i, str) and i not in change.changed_ids)
 
 
 def public_history(entries: tuple[RevisionInfo, ...]) -> tuple[RevisionSummary, ...]:
